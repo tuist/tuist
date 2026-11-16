@@ -5,12 +5,14 @@ defmodule Tuist.RunnersTest do
   import TuistTestSupport.Fixtures.AccountsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures, only: [sandbox_fixture: 1]
 
+  alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: K8sClient
   alias Tuist.Repo
   alias Tuist.Runners
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.APIJobs
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.CacheGrant
   alias Tuist.Runners.CacheVolumes
@@ -38,6 +40,11 @@ defmodule Tuist.RunnersTest do
   alias Tuist.VCS
 
   setup :verify_on_exit!
+
+  setup do
+    stub(FeatureFlags, :runner_payload_minimization_enabled?, fn -> true end)
+    :ok
+  end
 
   @volume "macos-" <> String.duplicate("a", 64)
 
@@ -2433,6 +2440,80 @@ defmodule Tuist.RunnersTest do
       assert credential.report_token == "report-token"
     end
 
+    defp stub_api_dispatch(account, candidate) do
+      expect(K8sClient, :get_pod, fn "tuist-runners", "pod-1" ->
+        {:ok, pod_with_image("pod-1", "ghcr.io/tuist/tuist-runner@sha256:current")}
+      end)
+
+      expect(K8sClient, :get_service_account, fn "tuist-runners", "pod-1" ->
+        {:ok, sa_with_pool_label("pod-1", "fleet-a")}
+      end)
+
+      expect(K8sClient, :get_runner_pool, fn "tuist-runners", "fleet-a" -> {:error, :not_found} end)
+      stub(Jobs, :pick_queued_top_k, fn "fleet-a", [], [], _excluded, _k -> {:ok, [candidate]} end)
+
+      stub(Claims, :attempt, fn _job_id, _account_id, "fleet-a", "pod-1", _resources, nil ->
+        {:ok, %{claimed_at: DateTime.utc_now()}}
+      end)
+
+      stub(Jobs, :record_claimed, fn ^candidate, "pod-1", _claimed_at -> :ok end)
+
+      stub(Dispatch, :pool_summary_by_name, fn "fleet-a" ->
+        {:ok, %{dispatch_label: "tuist-linux", runner_labels: ["self-hosted", "Linux", "X64"]}}
+      end)
+
+      stub(K8sClient, :patch_pod, fn _ns, _pod, _patch -> {:ok, %{}} end)
+
+      expect(APIJobs, :mint_acquisition, fn account_id, job_id ->
+        assert account_id == account.id
+        assert job_id == candidate.workflow_job_id
+        {:ok, %{"script" => "make test", "secrets" => %{"TOKEN" => "secret"}}}
+      end)
+
+      stub(APIJobs, :dispatch_started, fn _job_id -> :ok end)
+      stub(Claims, :record_execution, fn _runner_name, _job_id, _account_id -> :matched end)
+    end
+
+    test "clears an API job's payload once its dispatch commits" do
+      %{account: account} = organization_fixture(preload: [:account])
+      candidate = %{buildkite_candidate(account) | provider: "api", platform: "linux"}
+      stub_api_dispatch(account, candidate)
+      stub(Claims, :mark_running, fn _job_id, _runner_name, _claimed_at -> :ok end)
+      stub(Jobs, :record_running, fn _job_id, _runner_name -> :ok end)
+
+      expect(APIJobs, :purge_payload, fn job_id ->
+        assert job_id == candidate.workflow_job_id
+        :ok
+      end)
+
+      assert {:ok, %{credential: %{kind: :api}}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "does not discard dispatched secrets before the rollout gate is enabled" do
+      stub(FeatureFlags, :runner_payload_minimization_enabled?, fn -> false end)
+      %{account: account} = organization_fixture(preload: [:account])
+      candidate = %{buildkite_candidate(account) | provider: "api", platform: "linux"}
+      stub_api_dispatch(account, candidate)
+      stub(Claims, :mark_running, fn _job_id, _runner_name, _claimed_at -> :ok end)
+      stub(Jobs, :record_running, fn _job_id, _runner_name -> :ok end)
+      reject(&APIJobs.purge_payload/1)
+      reject(&GitLab.strip_dispatched_payload/1)
+
+      assert {:ok, %{credential: %{kind: :api}}} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
+    test "keeps an API job's payload when its dispatch fails before committing, so the retry can mint it" do
+      %{account: account} = organization_fixture(preload: [:account])
+      candidate = %{buildkite_candidate(account) | provider: "api", platform: "linux"}
+      stub_api_dispatch(account, candidate)
+      stub(Claims, :mark_running, fn _job_id, _runner_name, _claimed_at -> :ok end)
+      stub(Jobs, :record_running, fn _job_id, _runner_name -> raise "ClickHouse unavailable" end)
+      stub(Claims, :release, fn _job_id, _claimed_at -> :ok end)
+      reject(&APIJobs.purge_payload/1)
+
+      assert {:error, _} = Runners.dispatch_for_sa("tuist-runners", "pod-1")
+    end
+
     test "dispatches the exact GitLab assignment with an execution binding and no cache grant" do
       %{account: account} = organization_fixture(preload: [:account])
       candidate = %{buildkite_candidate(account) | provider: "gitlab"}
@@ -2486,6 +2567,13 @@ defmodule Tuist.RunnersTest do
         assert job_id == candidate.workflow_job_id
         assert account_id == account.id
         :matched
+      end)
+
+      # Only once the dispatch committed: an earlier failure requeues the job,
+      # and the next dispatch mints from the full payload.
+      expect(GitLab, :strip_dispatched_payload, fn job_id ->
+        assert job_id == candidate.workflow_job_id
+        :ok
       end)
 
       assert {:ok, %{credential: credential, cache_signing_grant: nil}} =

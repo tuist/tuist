@@ -5,6 +5,8 @@ own node: [`cache_volumes/AGENTS.md`](cache_volumes/AGENTS.md). GitLab
 acquisition: [`gitlab/AGENTS.md`](gitlab/AGENTS.md). Bitrise pools:
 [`bitrise/AGENTS.md`](bitrise/AGENTS.md).
 
+- Enable the global `:runner_payload_minimization` flag only after every dispatch and poll replica has the replay guards. Keep the guards when disabling cleanup or rolling back; discarded payloads cannot be restored. See `server/data-export.md` for the retention and rollout contract.
+
 ## Webhook account and spend boundaries
 
 - A github.com `workflow_job` delivery resolves its account only through the
@@ -146,9 +148,10 @@ reports through the job-scoped report endpoints, and outcomes reach the caller
 as `runner_job.started` / `runner_job.completed` webhooks.
 
 - Jobs are untrusted: no cache signing grant, no shared cache volumes.
-- The encrypted payload (script, env, secrets, clone token) is cleared on
-  completion, cancellation, lost Pod, and by `ExpireAPIJobWorker` a day after
-  creation. Never log or return it.
+- With early cleanup enabled, the encrypted payload (script, env, secrets, clone token) is cleared once
+  dispatch commits the job to a VM, which is never minted again, or when a job
+  that never started is cancelled or expires a day after creation.
+  `ExpireAPIJobWorker` also runs hourly as a backstop. Never log or return it.
 - `idempotency_key` is unique per account; a reused key returns the existing
   job. Cancellation of a running job travels back on the executor's log-post
   response (`cancel_requested`), so the executor polls with empty batches.

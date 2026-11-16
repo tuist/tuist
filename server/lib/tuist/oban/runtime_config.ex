@@ -88,6 +88,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Runners.Workers.BuildkitePollWorker},
     {"* * * * *", Tuist.Runners.Workers.BitrisePollWorker},
     {"* * * * *", Tuist.Runners.Workers.GitLabPollWorker},
+    {"@hourly", Tuist.Runners.Workers.ExpireAPIJobWorker},
     {"* * * * *", Tuist.Runners.Workers.StaleClaimsWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedRunnersWorker},
     {"* * * * *", Tuist.Runners.Workers.PodReconciliationWorker},

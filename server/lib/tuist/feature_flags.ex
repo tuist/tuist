@@ -251,6 +251,13 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Default-off rollout gate for discarding runner execution secrets before
+  completion. Enable globally only after every dispatch/poller replica has the
+  replay guards; old replicas must not receive stripped GitLab assignments.
+  """
+  def runner_payload_minimization_enabled?, do: FunWithFlags.enabled?(:runner_payload_minimization)
+
+  @doc """
   Whether the account's Linux jobs get a persistent Docker data root per
   repository (`Tuist.Runners.CacheVolumes.allocate_docker/1`). Production
   requires the `:runner_docker_cache` flag for the account during the rollout.

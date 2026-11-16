@@ -105,6 +105,7 @@ defmodule Tuist.Runners do
   """
 
   alias Tuist.Accounts
+  alias Tuist.FeatureFlags
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client, as: K8sClient
@@ -1481,6 +1482,8 @@ defmodule Tuist.Runners do
             Claims.record_execution(runner_name, candidate.workflow_job_id, candidate.account_id)
           end
 
+          clear_dispatched_payload(candidate)
+
           if provider(candidate) == "api", do: dispatch_api_job_started(candidate.workflow_job_id)
 
           Logger.info("runners: dispatched",
@@ -1782,10 +1785,32 @@ defmodule Tuist.Runners do
   defp mint_api_acquisition(account, candidate, name_prefix) do
     case APIJobs.mint_acquisition(account.id, candidate.workflow_job_id) do
       {:ok, job} -> {:ok, %{kind: :api, job: job}, runner_name(name_prefix)}
-      # A missing payload is that one job settling (cancelled or expired) while
-      # it was being claimed, so only it is passed over.
+      # A missing payload is a settled job, or a previously dispatched job that
+      # reconciliation requeued. APIJobs settles the latter instead of replaying.
       {:error, _reason} -> {:error, {:api_job_mint_failed, :workflow_job}}
     end
+  end
+
+  # Drop secrets only the executor needed. A pre-commit failure can still retry
+  # from the full payload. If reconciliation requeues a dispatched job later,
+  # acquisition fails it rather than replaying a cleared or stripped payload.
+  # A Pod polling after a lost response gets a 410. Best effort:
+  # completion and the expiry sweeps clear whatever this misses.
+  defp clear_dispatched_payload(candidate) do
+    if provider(candidate) in ["api", "gitlab"] and FeatureFlags.runner_payload_minimization_enabled?() do
+      case provider(candidate) do
+        "api" -> APIJobs.purge_payload(candidate.workflow_job_id)
+        "gitlab" -> GitLab.strip_dispatched_payload(candidate.workflow_job_id)
+      end
+    end
+  rescue
+    exception ->
+      Logger.warning("runners: clearing dispatched payload failed",
+        workflow_job_id: candidate.workflow_job_id,
+        reason: inspect(exception.__struct__)
+      )
+
+      :ok
   end
 
   # Best effort, after the dispatch committed: a lost event costs the caller

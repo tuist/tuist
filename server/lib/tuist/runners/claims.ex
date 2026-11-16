@@ -436,16 +436,15 @@ defmodule Tuist.Runners.Claims do
   neither, rather than stamping the losing runner's name on the
   winner's claim and lifecycle row.
 
-  Returns `:ok` whether or not the row is still around (the
-  `workflow_job.completed` webhook can arrive between mint and
-  the call to `mark_running/3`, deleting the row out from
-  under us).
+  Returns `{:error, :stale_claim}` if the claim disappeared or was replaced
+  while minting. Dispatch must stop before handing out credentials or clearing
+  the payload belonging to the replacement claim.
   """
   def mark_running(workflow_job_id, runner_name, %DateTime{} = claimed_at)
       when is_integer(workflow_job_id) and is_binary(runner_name) do
-    {:ok, _} =
+    {:ok, result} =
       Repo.transaction(fn ->
-        {_count, _} =
+        {count, _} =
           Repo.update_all(
             from(c in Claim,
               where:
@@ -455,10 +454,15 @@ defmodule Tuist.Runners.Claims do
             set: [lifecycle_state: "running", runner_name: runner_name]
           )
 
-        WorkflowJobs.transition_running(workflow_job_id, runner_name, claimed_at)
+        if count == 1 do
+          WorkflowJobs.transition_running(workflow_job_id, runner_name, claimed_at)
+          :ok
+        else
+          {:error, :stale_claim}
+        end
       end)
 
-    :ok
+    result
   end
 
   @doc """
