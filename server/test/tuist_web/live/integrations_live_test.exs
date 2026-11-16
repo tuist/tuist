@@ -1260,6 +1260,12 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
       {:ok, lv, html} = live(conn, ~p"/#{account.name}/settings/integrations")
       assert html =~ "connect-bitrise-form"
+      assert html =~ "Custom issuer support has not been verified with Bitrise."
+
+      assert html
+             |> Floki.parse_document!()
+             |> Floki.find("#connect-bitrise-form input[name]")
+             |> Enum.map(&Floki.attribute(&1, "name")) == [["api_token"], ["oidc_policy_id"]]
 
       assert html |> Floki.parse_document!() |> Floki.find("input#bitrise-api-token") |> Floki.attribute("type") == [
                "password"
@@ -1293,6 +1299,32 @@ defmodule TuistWeb.IntegrationsLiveTest do
       lv |> element("#connect-bitrise-form") |> render_submit(%{workspace_slug: "b2"})
 
       assert %{workspace_slug: "b2", api_token: "personal"} = Bitrise.get_connection(account.id)
+    end
+
+    test "connects with an OIDC trust policy and shows the issuer and sub to configure", %{
+      conn: conn,
+      account: account
+    } do
+      account_id = account.id
+
+      stub(BitriseClient, :list_workspaces, fn %{account_id: ^account_id, oidc_policy_id: "policy-1"} ->
+        {:ok, [%{slug: "a1", name: "Acme"}]}
+      end)
+
+      stub(BitriseClient, :list_self_hosted_pools, fn _connection -> {:ok, []} end)
+
+      {:ok, lv, html} = live(conn, ~p"/#{account.name}/settings/integrations")
+      assert html =~ Tuist.Runners.Bitrise.Federation.issuer(account_id)
+      assert html =~ "account:#{account_id}:bitrise-runners"
+
+      lv |> form("#connect-bitrise-form", %{oidc_policy_id: "policy-1", api_token: ""}) |> render_submit()
+      assert %{oidc_policy_id: "policy-1", api_token: nil} = Bitrise.get_connection(account_id)
+
+      html = render_async(lv)
+
+      assert html |> Floki.parse_document!() |> Floki.attribute("#bitrise-oidc-policy-id-connected", "value") == [
+               "policy-1"
+             ]
     end
 
     test "explains a rejected token", %{conn: conn, account: account} do
@@ -1371,7 +1403,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       assert Bitrise.get_connection(account.id).api_token == "first"
 
       html = lv |> form("#bitrise-token-form", %{api_token: "rotated"}) |> render_submit()
-      assert html =~ "Bitrise API token updated."
+      assert html =~ "Bitrise credential updated."
       refute html =~ "rotated"
       assert Bitrise.get_connection(account.id).api_token == "rotated"
     end
@@ -1506,38 +1538,6 @@ defmodule TuistWeb.IntegrationsLiveTest do
       assert GitLab.list_connections(account.id) == []
       assert has_element?(lv, "#connect-gitlab-form")
       refute has_element?(lv, "button[phx-click=disconnect-gitlab]")
-    end
-
-    test "stores an optional API token without reflecting it and keeps it on a blank save", %{
-      conn: conn,
-      account: account
-    } do
-      {:ok, lv, html} = live(conn, ~p"/#{account.name}/settings/integrations")
-
-      assert html |> Floki.parse_document!() |> Floki.find("input#gitlab-api-token") |> Floki.attribute("type") == [
-               "password"
-             ]
-
-      html =
-        lv
-        |> form("#connect-gitlab-form", %{
-          url: "https://gitlab.com",
-          runner_token: "glrt-private-token",
-          api_token: "glpat-private-api-token"
-        })
-        |> render_submit()
-
-      [connection] = GitLab.list_connections(account.id)
-      assert connection.api_token == "glpat-private-api-token"
-      refute html =~ "glpat-private-api-token"
-
-      html =
-        lv
-        |> form("#gitlab-connection-#{connection.id}", %{runner_token: "", api_token: ""})
-        |> render_submit()
-
-      assert [%{api_token: "glpat-private-api-token"}] = GitLab.list_connections(account.id)
-      refute html =~ "glpat-private-api-token"
     end
 
     test "rejects invalid credentials without exposing the submitted token", %{conn: conn, account: account} do

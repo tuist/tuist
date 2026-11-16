@@ -391,7 +391,7 @@ defmodule Tuist.Runners.CacheVolumes.IdentityTest do
     end
   end
 
-  test "GitLab merge request pipelines write under the source branch only with the connection's API token" do
+  test "GitLab merge request pipelines write under the source branch the job token reads" do
     {assigned, payload, remote} = gitlab()
     job = %{provider: "gitlab", account_id: 7, workflow_job_id: 10}
 
@@ -403,20 +403,17 @@ defmodule Tuist.Runners.CacheVolumes.IdentityTest do
     }
 
     remote = %{put_in(remote, ["pipeline", "source"], "merge_request_event") | "ref" => "refs/merge-requests/4846/merge"}
-    connection = %GitLab.Connection{id: 3, account_id: 7, url: "https://gitlab.com", api_token: "glpat-secret"}
     stub(GitLab, :get_job, fn 10 -> assigned end)
     stub(GitLab.Client, :get_running_job, fn _, _ -> {:ok, remote} end)
     stub(GitLab.Client, :cache_branches, fn _, _, 123, _ -> {:ok, []} end)
+    # No stored customer credential takes part.
+    reject(&GitLab.get_connection/1)
 
-    expect(GitLab, :get_connection, fn 3 -> connection end)
-
-    expect(GitLab.Client, :get_merge_request, fn "https://gitlab.com", "glpat-secret", 123, 4846 ->
+    expect(GitLab.Client, :get_merge_request, fn "https://gitlab.com", "assigned-token", 123, 4846 ->
       {:ok, %{"iid" => 4846, "project_id" => 123, "source_project_id" => 123, "source_branch" => "feature/x"}}
     end)
 
     assert {:ok, %{trusted: false, writer_branch: "feature/x"}} = Identity.resolve(job)
-
-    expect(GitLab, :get_connection, fn 3 -> connection end)
 
     expect(GitLab.Client, :get_merge_request, fn _, _, _, _ ->
       {:ok, %{"iid" => 4846, "project_id" => 123, "source_project_id" => 999, "source_branch" => "feature/x"}}
@@ -424,25 +421,7 @@ defmodule Tuist.Runners.CacheVolumes.IdentityTest do
 
     assert {:ok, %{writer_branch: nil}} = Identity.resolve(job)
 
-    expect(GitLab, :get_connection, fn 3 -> connection end)
     expect(GitLab.Client, :get_merge_request, fn _, _, _, _ -> {:error, :unauthorized} end)
-    assert {:ok, %{writer_branch: nil}} = Identity.resolve(job)
-
-    reject(GitLab.Client, :get_merge_request, 4)
-
-    for other <- [
-          %{connection | api_token: nil},
-          %{connection | api_token: ""},
-          %{connection | account_id: 8},
-          %{connection | url: "https://gitlab.example.com"},
-          nil
-        ] do
-      expect(GitLab, :get_connection, fn 3 -> other end)
-      assert {:ok, %{writer_branch: nil}} = Identity.resolve(job)
-    end
-
-    stub(GitLab, :get_job, fn 10 -> %{assigned | connection_id: nil} end)
-    reject(GitLab, :get_connection, 1)
     assert {:ok, %{writer_branch: nil}} = Identity.resolve(job)
   end
 

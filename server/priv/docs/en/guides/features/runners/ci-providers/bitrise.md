@@ -14,7 +14,7 @@
 
 Tuist serves your Bitrise workspace's self-hosted runner pools. A build that selects one of those pools runs on a Tuist machine of the <.localized_link href="/guides/features/runners/profiles">profile</.localized_link> you pair with the pool. Your workflows, triggers, and logs stay on Bitrise; only the machines change.
 
-1. **Connect your workspace.** In Bitrise, open **Workspace settings → Security → Workspace API tokens** and create a token with the **Viewer** workspace role and **Tester/QA** access to Bitrise CI for all projects. In your Tuist dashboard, go to **Settings → Integrations**, choose **Connect** on the Bitrise card, and paste the token. Tuist reads the workspace from the token, stores the token encrypted, and never shows it again.
+1. **Connect your workspace.** Create a Bitrise workspace API token with the **Viewer** workspace role and **Tester/QA** access to Bitrise CI for all projects. In your Tuist dashboard, go to **Settings → Integrations**, choose **Connect** on the Bitrise card, and paste the token. Tuist stores it encrypted and never shows it again; you can replace it on the card later without reconnecting.
 2. **Create a runner pool.** In Bitrise, open **Workspace settings → Infrastructure**, choose **Add Runner pool**, and name it after the machine it stands for, for example `tuist-macos`. Copy the pool token: Bitrise shows it only once.
 3. **Pair the pool with a Tuist profile.** On the Bitrise card in Tuist, under **Runner pools**, choose the pool, the Tuist profile its builds should run on, paste the pool token, and choose **Add pool**. Every enabled account starts with two profiles, `tuist-linux` and `tuist-macos`. Add one pool per profile you want to use.
 4. **Select the pool in your workflow.** In Bitrise's Workflow Editor, open **Stacks & Machines** and choose **Self-Hosted Runner: tuist-macos**. In `bitrise.yml`, set the pool's stack, which Tuist shows under the pool's name:
@@ -26,6 +26,12 @@ Tuist serves your Bitrise workspace's self-hosted runner pools. A build that sel
    ```
 
 5. **Run a build.** Within a few seconds, a Tuist machine connects to the pool, takes the build, and disconnects when it finishes. The build appears in the **Runners** section of your Tuist dashboard with its machine metrics and a link back to Bitrise, where its logs stay.
+
+## Experimental OIDC alternative {#oidc}
+
+Bitrise documents [OIDC trust policies](https://docs.bitrise.io/en/bitrise-platform/integrations/oidc-authentication/oidc-for-bitrise.html), but Tuist's custom issuer has not been verified against a real Bitrise workspace. Use the API token setup above unless you have confirmed that your workspace accepts it.
+
+To try OIDC, use the issuer URL and `sub` value shown in Tuist's connection dialog. In Bitrise, open **Workspace settings → Security → OIDC trust policies** and create a policy with that issuer, the matching rule `{"sub": "<the sub value>"}`, the **Viewer** workspace role and **Tester/QA** access to Bitrise CI for all projects. Leave the API token empty and paste the policy ID instead. Tuist exchanges its signed identity token for short-lived Bitrise tokens, cached only in memory. The policy's session duration sets their lifetime. Saving a policy on an existing connection deletes its stored API token; saving a replacement API token switches it back.
 
 ## Dedicated pools {#dedicated-pools}
 

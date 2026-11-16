@@ -10,6 +10,7 @@ defmodule Tuist.Runners.BitriseTest do
   alias Tuist.Runners.Bitrise
   alias Tuist.Runners.Bitrise.Build
   alias Tuist.Runners.Bitrise.Client
+  alias Tuist.Runners.Bitrise.Connection
   alias Tuist.Runners.Bitrise.ReportToken
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Concurrency
@@ -386,6 +387,38 @@ defmodule Tuist.Runners.BitriseTest do
       assert Bitrise.get_connection(account.id).api_token == "first"
     end
 
+    test "switching to an OIDC trust policy erases the stored token, and back", %{account: account} do
+      account_id = account.id
+      expect(Client, :list_workspaces, fn "bitwat_token" -> {:ok, [%{slug: "a1", name: "Acme"}]} end)
+      assert {:ok, _connection} = Bitrise.connect(account_id, "bitwat_token")
+
+      expect(Client, :list_workspaces, fn %Connection{account_id: ^account_id, oidc_policy_id: "policy-1", api_token: nil} ->
+        {:ok, [%{slug: "a1", name: "Acme"}]}
+      end)
+
+      assert {:ok, %{oidc_policy_id: "policy-1", api_token: nil}} =
+               Bitrise.connect(account_id, {:oidc_policy, " policy-1 "})
+
+      %{rows: [[nil]]} =
+        Repo.query!("SELECT api_token FROM runner_bitrise_connections WHERE account_id = $1", [account_id])
+
+      # A policy that names another workspace is refused like a token would be.
+      expect(Client, :list_workspaces, fn %Connection{} -> {:ok, [%{slug: "b2", name: "Beta"}]} end)
+      assert {:error, :workspace_not_visible} = Bitrise.connect(account_id, {:oidc_policy, "policy-2"})
+      assert %{oidc_policy_id: "policy-1"} = Bitrise.get_connection(account_id)
+
+      expect(Client, :list_workspaces, fn "bitwat_new" -> {:ok, [%{slug: "a1", name: "Acme"}]} end)
+      assert {:ok, %{api_token: "bitwat_new", oidc_policy_id: nil}} = Bitrise.connect(account_id, "bitwat_new")
+    end
+
+    test "a connection holds exactly one credential", %{account: account} do
+      attrs = %{account_id: account.id, workspace_slug: "a1"}
+      refute Connection.changeset(%Connection{}, attrs).valid?
+      refute Connection.changeset(%Connection{}, Map.merge(attrs, %{api_token: "t", oidc_policy_id: "p"})).valid?
+      assert Connection.changeset(%Connection{}, Map.put(attrs, :oidc_policy_id, "p")).valid?
+      assert Connection.changeset(%Connection{}, Map.put(attrs, :api_token, "t")).valid?
+    end
+
     test "passes Bitrise's refusal through and stores nothing", %{account: account} do
       stub(Client, :list_workspaces, fn _token -> {:error, :unauthorized} end)
 
@@ -423,7 +456,7 @@ defmodule Tuist.Runners.BitriseTest do
     test "records a rejected token on the connection", %{connection: connection} do
       {:ok, connection} = Bitrise.record_poll_result(connection, {:error, :unauthorized})
 
-      assert connection.last_error == "Bitrise rejected the API token."
+      assert connection.last_error == "Bitrise rejected the credential. Update it in the Bitrise settings."
     end
 
     test "does not record a connection without pools as an error", %{connection: connection} do

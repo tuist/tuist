@@ -5,6 +5,7 @@ defmodule Tuist.Runners.Bitrise.ClientTest do
 
   alias Tuist.Runners.Bitrise.Client
   alias Tuist.Runners.Bitrise.Connection
+  alias Tuist.Runners.Bitrise.Federation
 
   setup :verify_on_exit!
 
@@ -21,6 +22,22 @@ defmodule Tuist.Runners.Bitrise.ClientTest do
     end)
 
     assert {:ok, [%{slug: "6f7fab30975d4c3a", name: "Acme"}]} = Client.list_workspaces("bitwat_token")
+  end
+
+  test "a connection with an OIDC trust policy authorizes with a federated token" do
+    expect(Federation, :token, fn 7, "policy-1" -> {:ok, "short-lived"} end)
+
+    expect(Req, :request, fn opts ->
+      assert {"authorization", "short-lived"} in opts[:headers]
+      {:ok, %{status: 200, body: %{"data" => [%{"name" => "Acme", "slug" => "a1"}]}}}
+    end)
+
+    connection = %Connection{account_id: 7, oidc_policy_id: "policy-1"}
+    assert {:ok, [%{slug: "a1"}]} = Client.list_workspaces(connection)
+
+    expect(Federation, :token, fn _, _ -> {:error, :federation_rejected} end)
+    reject(&Req.request/1)
+    assert {:error, :federation_rejected} = Client.list_workspaces(connection)
   end
 
   test "lists only self-hosted pools among the workspace's stacks, by pool name" do

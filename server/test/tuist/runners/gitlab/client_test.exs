@@ -59,25 +59,53 @@ defmodule Tuist.Runners.GitLab.ClientTest do
     assert {:ok, [%{"default" => true}]} = Client.cache_branches("https://gitlab.com", "job-secret", 123, "release/v1.2")
   end
 
-  test "reads a merge request with only the API token" do
+  test "reads a merge request with the job token" do
     expect(SSRFGuard, :pin, fn "https://gitlab.com/api/v4/projects/123/merge_requests/7" ->
       {:ok, "https://1.1.1.1/api/v4/projects/123/merge_requests/7", "gitlab.com"}
     end)
 
     expect(Req, :request, fn opts ->
       assert opts[:method] == :get
-      assert {"private-token", "glpat-secret"} in opts[:headers]
-      refute Enum.any?(opts[:headers], fn {name, _} -> name in ["job-token", "runner-token"] end)
+      assert {"job-token", "job-secret"} in opts[:headers]
+      refute Enum.any?(opts[:headers], fn {name, _} -> name in ["private-token", "runner-token"] end)
       refute Keyword.has_key?(opts, :json)
       assert opts[:redirect] == false
       {:ok, %{status: 200, body: JSON.encode!(%{iid: 7, source_project_id: 123})}}
     end)
 
-    assert {:ok, %{"iid" => 7}} = Client.get_merge_request("https://gitlab.com", "glpat-secret", 123, 7)
+    assert {:ok, %{"iid" => 7}} = Client.get_merge_request("https://gitlab.com", "job-secret", 123, 7)
 
     for token <- [nil, ""] do
       assert {:error, :unauthorized} = Client.get_merge_request("https://gitlab.com", token, 123, 7)
     end
+  end
+
+  test "resets the runner token with the current token and reads the new expiry" do
+    connection = %Connection{id: 3, url: "https://gitlab.com", runner_token: "glrt-current"}
+
+    expect(SSRFGuard, :pin, 3, fn "https://gitlab.com/api/v4/runners/reset_authentication_token" = url ->
+      {:ok, url, "gitlab.com"}
+    end)
+
+    expect(Req, :request, fn opts ->
+      assert opts[:method] == :post
+      assert opts[:json] == %{token: "glrt-current"}
+      assert {"runner-token", "glrt-current"} in opts[:headers]
+      assert opts[:redirect] == false
+      {:ok, %{status: 201, body: JSON.encode!(%{token: "glrt-next", token_expires_at: "2026-12-01T10:00:00.123Z"})}}
+    end)
+
+    assert {:ok, %{token: "glrt-next", expires_at: ~U[2026-12-01 10:00:00Z]}} = Client.reset_runner_token(connection)
+
+    expect(Req, :request, fn _ ->
+      {:ok, %{status: 201, body: JSON.encode!(%{token: "glrt-next", token_expires_at: nil})}}
+    end)
+
+    assert {:ok, %{token: "glrt-next", expires_at: nil}} = Client.reset_runner_token(connection)
+
+    # A response without a runner token must never replace the stored one.
+    expect(Req, :request, fn _ -> {:ok, %{status: 201, body: JSON.encode!(%{token: "not-a-runner-token"})}} end)
+    assert {:error, :invalid_response} = Client.reset_runner_token(connection)
   end
 
   test "writes a routing error to the job trace before failing the job" do

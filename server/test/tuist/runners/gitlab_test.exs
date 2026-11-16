@@ -38,11 +38,16 @@ defmodule Tuist.Runners.GitLabTest do
         runner_token: "glrt-secret"
       })
 
+    # Already rotated, so polls in these tests do not rotate it first.
+    connection = connection |> Ecto.Changeset.change(runner_token_rotated_at: now()) |> Repo.update!()
+
     reject(&Req.request/1)
     stub(Client, :update_job, fn _, _, _, _ -> {:ok, %{}} end)
     stub(Client, :write_trace, fn _, _, _ -> {:ok, nil} end)
     %{account: account, connection: connection}
   end
+
+  defp now, do: DateTime.truncate(DateTime.utc_now(), :second)
 
   defp payload do
     %{
@@ -71,17 +76,70 @@ defmodule Tuist.Runners.GitLabTest do
     refute inspect(updated) =~ "glrt-secret"
   end
 
-  test "encrypts the optional API token and preserves it on blank rotation", %{account: account, connection: connection} do
-    assert is_nil(connection.api_token)
-    assert {:ok, updated} = GitLab.save_connection(account.id, %{id: connection.id, api_token: "glpat-secret"})
-    assert updated.api_token == "glpat-secret"
-    %{rows: [[stored]]} = Repo.query!("SELECT api_token FROM runner_gitlab_connections WHERE id = $1", [connection.id])
-    refute stored =~ "glpat-secret"
-    refute inspect(updated) =~ "glpat-secret"
+  test "a pasted token is rotated on the next poll and stops working", %{account: account, connection: connection} do
+    {:ok, pasted} = GitLab.save_connection(account.id, %{id: connection.id, runner_token: "glrt-pasted"})
+    assert is_nil(pasted.runner_token_rotated_at)
 
-    assert {:ok, kept} = GitLab.save_connection(account.id, %{id: connection.id, runner_token: "", api_token: ""})
-    assert kept.api_token == "glpat-secret"
-    assert kept.runner_token == "glrt-secret"
+    expect(Client, :reset_runner_token, fn %{runner_token: "glrt-pasted"} ->
+      {:ok, %{token: "glrt-rotated", expires_at: nil}}
+    end)
+
+    expect(Client, :request_job, fn %{runner_token: "glrt-rotated"} -> {:ok, nil} end)
+    assert {:ok, 0} = GitLab.poll(pasted)
+
+    rotated = GitLab.get_connection(connection.id)
+    assert rotated.runner_token == "glrt-rotated"
+    assert rotated.runner_token_rotated_at
+
+    # A blank save keeps the rotated token and its rotation time.
+    assert {:ok, kept} = GitLab.save_connection(account.id, %{id: connection.id, runner_token: ""})
+    assert kept.runner_token == "glrt-rotated"
+    assert kept.runner_token_rotated_at == rotated.runner_token_rotated_at
+  end
+
+  test "a refused rotation continues polling with the current token", %{account: account, connection: connection} do
+    {:ok, pasted} = GitLab.save_connection(account.id, %{id: connection.id, runner_token: "glrt-pasted"})
+
+    for reason <- [:unauthorized, :not_found, :rate_limited, {:http_status, 422}] do
+      expect(Client, :reset_runner_token, fn _ -> {:error, reason} end)
+      expect(Client, :request_job, fn %{runner_token: "glrt-pasted"} -> {:ok, nil} end)
+      assert {:ok, 0} = GitLab.poll(pasted)
+    end
+
+    assert %{runner_token: "glrt-pasted", runner_token_rotated_at: nil} = GitLab.get_connection(connection.id)
+  end
+
+  test "an uncertain rotation outcome does not acquire jobs", %{account: account, connection: connection} do
+    {:ok, pasted} = GitLab.save_connection(account.id, %{id: connection.id, runner_token: "glrt-pasted"})
+    reject(&Client.request_job/1)
+
+    for reason <- [:transport, :invalid_response, {:http_status, 408}, {:http_status, 500}] do
+      expect(Client, :reset_runner_token, fn _ -> {:error, reason} end)
+      assert {:error, ^reason} = GitLab.poll(pasted)
+    end
+
+    assert %{runner_token: "glrt-pasted", runner_token_rotated_at: nil} = GitLab.get_connection(connection.id)
+  end
+
+  test "rotation is due at three quarters of GitLab's lifetime, or after a week" do
+    rotated_at = ~U[2026-11-01 00:00:00Z]
+    due? = &GitLab.runner_token_rotation_due?/2
+    week = GitLab.runner_token_max_age()
+
+    assert due?.(%GitLab.Connection{runner_token_rotated_at: nil}, rotated_at)
+
+    no_expiry = %GitLab.Connection{runner_token_rotated_at: rotated_at}
+    refute due?.(no_expiry, DateTime.add(rotated_at, week - 1))
+    assert due?.(no_expiry, DateTime.add(rotated_at, week))
+
+    # A four-day lifetime rotates after three days, before the weekly cap.
+    short = %{no_expiry | runner_token_expires_at: DateTime.add(rotated_at, 4 * 86_400)}
+    refute due?.(short, DateTime.add(rotated_at, 3 * 86_400 - 1))
+    assert due?.(short, DateTime.add(rotated_at, 3 * 86_400))
+
+    # A long lifetime still rotates weekly.
+    long = %{no_expiry | runner_token_expires_at: DateTime.add(rotated_at, 90 * 86_400)}
+    assert due?.(long, DateTime.add(rotated_at, week))
   end
 
   test "maps and encrypts exactly the acquired job in one transaction", %{connection: connection, account: account} do

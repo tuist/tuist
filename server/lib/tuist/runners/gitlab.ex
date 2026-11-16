@@ -42,6 +42,7 @@ defmodule Tuist.Runners.GitLab do
   @payload_retention_seconds 12 * 60 * 60
   @waiting_statuses ["queued", "claimed"]
   @waiting_section "tuist_waiting_for_runner"
+  @runner_token_max_age_seconds 7 * 24 * 60 * 60
 
   def list_connections(account_id),
     do: Repo.all(from(c in Connection, where: c.account_id == ^account_id, order_by: c.id))
@@ -86,10 +87,9 @@ defmodule Tuist.Runners.GitLab do
   defp save_connection_record(connection, account_id, attrs) do
     attrs = attrs |> Map.put(:account_id, account_id) |> Map.put(:enabled, true)
 
+    # A blank token keeps the current one: it is never shown again.
     attrs =
-      Enum.reduce([:runner_token, :api_token], attrs, fn field, attrs ->
-        if connection.id && Map.get(attrs, field) in [nil, ""], do: Map.delete(attrs, field), else: attrs
-      end)
+      if connection.id && Map.get(attrs, :runner_token) in [nil, ""], do: Map.delete(attrs, :runner_token), else: attrs
 
     connection |> Connection.changeset(attrs) |> Repo.insert_or_update()
   end
@@ -121,7 +121,8 @@ defmodule Tuist.Runners.GitLab do
     waiting = settle_waiting(connection, not connection.enabled)
     if not connection.enabled, do: delete_if_drained(connection, waiting)
 
-    with %Connection{enabled: true} = current <- connection,
+    with %Connection{enabled: true} <- connection,
+         {:ok, current} <- rotate_runner_token_if_due(connection),
          {:ok, account} <- Accounts.get_account_by_id(current.account_id),
          true <- Environment.runners_available?(),
          false <- Allowance.exhausted?(account) do
@@ -140,6 +141,86 @@ defmodule Tuist.Runners.GitLab do
       %Connection{} -> {:ok, 0}
       {:error, _} = error -> error
     end
+  end
+
+  @doc """
+  The maximum age before Tuist attempts to rotate a runner authentication
+  token, even when GitLab sets no expiry. A refused reset can extend its use.
+  """
+  def runner_token_max_age, do: @runner_token_max_age_seconds
+
+  @doc """
+  Rotates the connection's runner authentication token with
+  `POST /runners/reset_authentication_token` when it is due: a token Tuist has
+  not rotated yet (one the customer pasted), at three quarters of the lifetime
+  GitLab gives it (as GitLab Runner does), or after `runner_token_max_age/0`.
+  GitLab revokes the old token at once, so the row stays locked from reading
+  the token to storing its successor.
+  """
+  def rotate_runner_token_if_due(%Connection{} = connection) do
+    if runner_token_rotation_due?(connection, DateTime.utc_now()) do
+      rotate_runner_token(connection.id)
+    else
+      {:ok, connection}
+    end
+  end
+
+  def runner_token_rotation_due?(%Connection{runner_token_rotated_at: nil}, _now), do: true
+
+  def runner_token_rotation_due?(
+        %Connection{runner_token_rotated_at: rotated_at, runner_token_expires_at: expires_at},
+        now
+      ) do
+    max_age_deadline = DateTime.add(rotated_at, @runner_token_max_age_seconds)
+
+    deadline =
+      if expires_at do
+        expiry_deadline = DateTime.add(rotated_at, div(DateTime.diff(expires_at, rotated_at) * 3, 4))
+        Enum.min([max_age_deadline, expiry_deadline], DateTime)
+      else
+        max_age_deadline
+      end
+
+    DateTime.compare(now, deadline) != :lt
+  end
+
+  defp rotate_runner_token(id) do
+    # Allow the client's one-minute total reset budget plus database lock/save
+    # time. The default transaction deadline can expire before GitLab replies.
+    Repo.transaction(
+      fn ->
+        now = DateTime.truncate(DateTime.utc_now(), :second)
+
+        with %Connection{} = current <-
+               Repo.one(from(c in Connection, where: c.id == ^id, lock: "FOR UPDATE"), timeout: to_timeout(second: 5)),
+             true <- runner_token_rotation_due?(current, now),
+             {:ok, %{token: token, expires_at: expires_at}} <- Client.reset_runner_token(current) do
+          current
+          |> Ecto.Changeset.change(runner_token: token, runner_token_rotated_at: now, runner_token_expires_at: expires_at)
+          |> Repo.update!()
+        else
+          nil ->
+            Repo.rollback(:not_found)
+
+          # Another poll rotated it while this one waited for the lock.
+          false ->
+            Repo.get!(Connection, id)
+
+          {:error, reason} when reason in [:unauthorized, :not_found, :rate_limited] ->
+            Logger.warning("GitLab refused runner token rotation for connection #{id}; continuing with the current token")
+            Repo.get!(Connection, id)
+
+          {:error, {:http_status, status}} when status in 400..499 and status != 408 ->
+            Logger.warning("GitLab refused runner token rotation for connection #{id}; continuing with the current token")
+            Repo.get!(Connection, id)
+
+          # A transport failure or malformed success may hide a completed reset.
+          {:error, reason} ->
+            Repo.rollback(reason)
+        end
+      end,
+      timeout: to_timeout(minute: 2)
+    )
   end
 
   defp persist_assignment(connection, account, %{"id" => id, "token" => token} = payload)
@@ -530,7 +611,7 @@ defmodule Tuist.Runners.GitLab do
           nil
 
         {:error, :unauthorized} ->
-          "GitLab rejected the runner token. Rotate it in GitLab and update this connection."
+          "GitLab rejected the runner token. Reset it in GitLab and paste the new token here."
 
         {:error, :invalid_job_tags} ->
           @routing_poll_error

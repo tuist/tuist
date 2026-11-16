@@ -432,6 +432,7 @@ defmodule Tuist do
       Runners.Bitrise,
       Runners.Bitrise.Build,
       Runners.Bitrise.Connection,
+      Runners.Bitrise.Federation,
       Runners.Bitrise.Pool,
       Runners.Bitrise.ReportToken,
       Runners.Buildkite,

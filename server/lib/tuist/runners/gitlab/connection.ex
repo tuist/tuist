@@ -1,8 +1,12 @@
 defmodule Tuist.Runners.GitLab.Connection do
   @moduledoc """
   An encrypted GitLab runner credential bound to an account and GitLab instance.
-  The optional API token reads merge requests, so pipelines of the project's own
-  merge requests can save cache volumes.
+
+  Tuist rotates the runner authentication token itself
+  (`Tuist.Runners.GitLab.rotate_runner_token/1`): the token a customer pastes is
+  replaced on the first poll, and its successors before GitLab's expiry or
+  after `GitLab.runner_token_max_age/0`, whichever comes first.
+  `runner_token_rotated_at` is nil until Tuist has rotated the current token.
   """
   use Ecto.Schema
 
@@ -14,7 +18,8 @@ defmodule Tuist.Runners.GitLab.Connection do
   schema "runner_gitlab_connections" do
     field :url, :string, default: "https://gitlab.com"
     field :runner_token, Binary, redact: true
-    field :api_token, Binary, redact: true
+    field :runner_token_rotated_at, :utc_datetime
+    field :runner_token_expires_at, :utc_datetime
     field :enabled, :boolean, default: true
     field :last_polled_at, :utc_datetime
     field :last_error, :string
@@ -24,7 +29,7 @@ defmodule Tuist.Runners.GitLab.Connection do
 
   def changeset(connection, attrs) do
     connection
-    |> cast(attrs, [:account_id, :url, :runner_token, :api_token, :enabled])
+    |> cast(attrs, [:account_id, :url, :runner_token, :enabled])
     |> validate_required([:account_id, :url, :runner_token])
     |> update_change(:url, &String.trim_trailing(&1, "/"))
     |> validate_change(:url, fn :url, url ->
@@ -36,7 +41,20 @@ defmodule Tuist.Runners.GitLab.Connection do
           [url: "must be an HTTPS GitLab instance URL without credentials, query or fragment"]
       end
     end)
+    |> clear_rotation_on_new_token()
     |> validate_format(:runner_token, ~r/\Aglrt-/, message: "must be a runner authentication token (starts with glrt-)")
     |> unique_constraint([:account_id, :url])
+  end
+
+  # A pasted token is rotated on the next poll, so no copy a person saw stays valid.
+  defp clear_rotation_on_new_token(changeset) do
+    if get_change(changeset, :runner_token) do
+      # The poller may have set these since this connection was read.
+      changeset
+      |> force_change(:runner_token_rotated_at, nil)
+      |> force_change(:runner_token_expires_at, nil)
+    else
+      changeset
+    end
   end
 end

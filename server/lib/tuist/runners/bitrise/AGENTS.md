@@ -5,9 +5,16 @@ pools on the shared fleet. A connection holds the workspace slug and an API
 token; each pool binds a build `stack_identifier` to one Tuist profile and holds
 that pool's intro secret.
 
-- Customers connect with an API token only: `connect/3` reads the workspace
-  from `GET /organizations` (a workspace API token sees exactly its own), and a
-  rotated token must still see the connected workspace. The settings card lists
+- Customers connect with a Bitrise OIDC trust policy ID or an API token:
+  `connect/3` reads the workspace from `GET /organizations` (a workspace token
+  sees exactly its own), and a replacement credential must still see the
+  connected workspace. A connection holds exactly one of the two; switching
+  erases the other. With a policy, `Federation` signs an ES256 identity token
+  as the account's issuer (`/oidc/accounts/<id>`, shared with Anthropic
+  federation, own key purpose), `sub` `account:<id>:bitrise-runners`, and
+  exchanges it at `app.bitrise.io/oidc/token`; the access token is cached on
+  the node only. Whether Bitrise accepts a custom issuer is not yet verified
+  against a real workspace. The settings card lists
   pools from `available-stacks` and falls back to a typed stack ID when Bitrise
   cannot be read.
 - Bitrise has no per-build runner credential and no pool queue API. Demand comes

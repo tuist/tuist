@@ -66,27 +66,50 @@ defmodule Tuist.Runners.Bitrise do
   end
 
   @doc """
-  Connects the account to the Bitrise workspace `api_token` can see, or
-  rotates the token of the existing connection. A rotated token must still
-  see the connected workspace.
+  Connects the account to the Bitrise workspace its credential can see, or
+  replaces the credential of the existing connection without touching its
+  pools. A replacement must still see the connected workspace.
+
+  The credential is an API token, or `{:oidc_policy, policy_id}` for a Bitrise
+  OIDC trust policy that trusts the account's Tuist issuer
+  (`Tuist.Runners.Bitrise.Federation`). Switching to a policy erases the stored
+  API token, and the other way round.
 
   Returns `{:ok, connection}`, `{:choose_workspace, workspaces}` when the
-  token sees several workspaces and `workspace_slug` names none of them, or
-  `{:error, reason}`.
+  credential sees several workspaces and `workspace_slug` names none of them,
+  or `{:error, reason}`.
   """
-  def connect(account_id, api_token, workspace_slug \\ nil) when is_integer(account_id) do
-    api_token = String.trim(api_token || "")
+  def connect(account_id, credential, workspace_slug \\ nil) when is_integer(account_id) do
     existing = get_connection(account_id)
     workspace_slug = (existing && existing.workspace_slug) || workspace_slug
 
-    with :ok <- if(api_token == "", do: {:error, :invalid_token}, else: :ok),
-         {:ok, workspaces} <- Client.list_workspaces(api_token),
+    with {:ok, credential_attrs} <- credential_attrs(credential),
+         {:ok, workspaces} <- list_workspaces(account_id, credential_attrs),
          {:ok, workspace} <- pick_workspace(workspaces, workspace_slug) do
-      upsert_connection(account_id, %{
-        api_token: api_token,
-        workspace_slug: workspace.slug,
-        workspace_name: workspace.name
-      })
+      upsert_connection(
+        account_id,
+        Map.merge(credential_attrs, %{workspace_slug: workspace.slug, workspace_name: workspace.name})
+      )
+    end
+  end
+
+  defp list_workspaces(_account_id, %{api_token: api_token}) when is_binary(api_token),
+    do: Client.list_workspaces(api_token)
+
+  defp list_workspaces(account_id, %{oidc_policy_id: policy_id}),
+    do: Client.list_workspaces(%Connection{account_id: account_id, oidc_policy_id: policy_id})
+
+  defp credential_attrs({:oidc_policy, policy_id}) do
+    case String.trim(policy_id || "") do
+      "" -> {:error, :invalid_token}
+      policy_id -> {:ok, %{oidc_policy_id: policy_id, api_token: nil}}
+    end
+  end
+
+  defp credential_attrs(api_token) do
+    case String.trim(api_token || "") do
+      "" -> {:error, :invalid_token}
+      api_token -> {:ok, %{api_token: api_token, oidc_policy_id: nil}}
     end
   end
 
@@ -514,8 +537,12 @@ defmodule Tuist.Runners.Bitrise do
     |> Repo.update()
   end
 
-  defp describe_error(:unauthorized), do: "Bitrise rejected the API token."
-  defp describe_error(:forbidden), do: "The API token cannot list this workspace's builds."
+  defp describe_error(:unauthorized), do: "Bitrise rejected the credential. Update it in the Bitrise settings."
+  defp describe_error(:forbidden), do: "The credential cannot list this workspace's builds."
+
+  defp describe_error(:federation_rejected),
+    do: "Bitrise rejected Tuist's identity token. Check that the OIDC trust policy still exists and matches it."
+
   defp describe_error(:not_found), do: "Bitrise does not recognize this workspace."
   defp describe_error(:runners_disabled), do: "Runners are not enabled for this account."
 

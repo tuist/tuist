@@ -1,13 +1,15 @@
 defmodule TuistWeb.OIDCIssuerController do
   @moduledoc """
-  The per-account OpenID Connect issuer Anthropic Workload Identity
-  Federation verifies Tuist-signed tokens against
-  (`Tuist.Sandboxes.Anthropic.Federation`).
+  The per-account OpenID Connect issuer that Anthropic Workload Identity
+  Federation (`Tuist.Sandboxes.Anthropic.Federation`) and Bitrise OIDC trust
+  policies (`Tuist.Runners.Bitrise.Federation`) verify Tuist-signed tokens
+  against.
   """
   use TuistWeb, :controller
 
   alias Tuist.Accounts
   alias Tuist.Accounts.ClaudeLinkedBilling
+  alias Tuist.Runners.Bitrise.Federation, as: BitriseFederation
   alias Tuist.Sandboxes.Anthropic.Federation
 
   def openid_configuration(conn, %{"account_id" => account_id}) do
@@ -15,7 +17,11 @@ defmodule TuistWeb.OIDCIssuerController do
   end
 
   def jwks(conn, %{"account_id" => account_id}) do
-    with_account(conn, account_id, fn conn, _id -> json(conn, Federation.jwks()) end)
+    with_account(conn, account_id, fn conn, _id -> json(conn, jwks()) end)
+  end
+
+  defp jwks do
+    %{"keys" => Federation.jwks()["keys"] ++ BitriseFederation.public_keys()}
   end
 
   @doc "Tuist's own issuer for its Claude Platform linked billing app (`ClaudeLinkedBilling`)."

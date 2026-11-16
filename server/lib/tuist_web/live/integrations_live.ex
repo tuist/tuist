@@ -12,6 +12,7 @@ defmodule TuistWeb.IntegrationsLive do
   alias Tuist.Origin.Client, as: OriginClient
   alias Tuist.Projects
   alias Tuist.Runners.Bitrise
+  alias Tuist.Runners.Bitrise.Federation, as: BitriseFederation
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.GitLab
   alias Tuist.Runners.Profile
@@ -242,7 +243,7 @@ defmodule TuistWeb.IntegrationsLive do
     if Environment.runners_available?() do
       attrs =
         params
-        |> Map.take(["_id", "url", "runner_token", "api_token"])
+        |> Map.take(["_id", "url", "runner_token"])
         |> Map.new(fn
           {"_id", value} -> {:id, String.trim(value)}
           {key, value} -> {String.to_existing_atom(key), String.trim(value)}
@@ -283,18 +284,14 @@ defmodule TuistWeb.IntegrationsLive do
   end
 
   @impl true
-  # The token is the only thing a customer pastes: Tuist reads the
-  # workspace from it. A token that sees several workspaces is held in
-  # the socket while the customer picks one.
+  # The credential (an OIDC trust policy ID or an API token) is the only
+  # thing a customer pastes: Tuist reads the workspace from it. A token that
+  # sees several workspaces is held in the socket while the customer picks one.
   def handle_event("connect-bitrise", params, %{assigns: %{selected_account: account}} = socket) do
     if Environment.runners_available?() do
-      api_token =
-        case Map.get(params, "api_token") do
-          token when token in [nil, ""] -> socket.assigns.bitrise_pending_token
-          token -> token
-        end
+      credential = bitrise_credential(params) || socket.assigns.bitrise_pending_token
 
-      case Bitrise.connect(account.id, api_token, Map.get(params, "workspace_slug")) do
+      case Bitrise.connect(account.id, credential, Map.get(params, "workspace_slug")) do
         {:ok, _connection} ->
           {:noreply,
            socket
@@ -307,7 +304,7 @@ defmodule TuistWeb.IntegrationsLive do
            assign(socket,
              bitrise_error: nil,
              bitrise_workspace_choices: workspaces,
-             bitrise_pending_token: String.trim(api_token)
+             bitrise_pending_token: credential
            )}
 
         {:error, reason} ->
@@ -319,14 +316,14 @@ defmodule TuistWeb.IntegrationsLive do
   end
 
   @impl true
-  def handle_event("rotate-bitrise-token", %{"api_token" => api_token}, %{assigns: %{selected_account: account}} = socket) do
-    case Bitrise.connect(account.id, api_token) do
+  def handle_event("rotate-bitrise-token", params, %{assigns: %{selected_account: account}} = socket) do
+    case Bitrise.connect(account.id, bitrise_credential(params)) do
       {:ok, _connection} ->
         {:noreply,
          socket
          |> assign(
            bitrise_error: nil,
-           bitrise_flash: {"success", dgettext("dashboard_integrations", "Bitrise API token updated.")}
+           bitrise_flash: {"success", dgettext("dashboard_integrations", "Bitrise credential updated.")}
          )
          |> assign_bitrise()}
 
@@ -1033,6 +1030,34 @@ defmodule TuistWeb.IntegrationsLive do
     """
   end
 
+  attr :id, :string, required: true
+  attr :issuer, :string, required: true
+  attr :subject, :string, required: true
+  attr :value, :string, default: nil
+
+  # The policy's issuer and sub rule are the account's own, so the hint shows
+  # exactly what to type into Bitrise.
+  defp bitrise_oidc_policy_input(assigns) do
+    ~H"""
+    <.text_input
+      id={@id}
+      name="oidc_policy_id"
+      type="basic"
+      label={dgettext("dashboard_integrations", "Alternative: OIDC trust policy ID (experimental)")}
+      hint={
+        dgettext(
+          "dashboard_integrations",
+          "Custom issuer support has not been verified with Bitrise. Use an API token unless you have confirmed it works for your workspace. Set the policy's issuer to %{issuer} and add the matching rule {\"sub\": \"%{subject}\"}.",
+          issuer: @issuer,
+          subject: @subject
+        )
+      }
+      placeholder="00000000-0000-0000-0000-000000000000"
+      value={@value || ""}
+    />
+    """
+  end
+
   attr :any_pools?, :boolean, required: true
   attr :paired?, :boolean, required: true
 
@@ -1194,6 +1219,8 @@ defmodule TuistWeb.IntegrationsLive do
     socket =
       assign(socket,
         bitrise_connection: connection,
+        bitrise_oidc_issuer: BitriseFederation.issuer(account.id),
+        bitrise_oidc_subject: BitriseFederation.subject(account.id),
         bitrise_pools: if(connection, do: Bitrise.list_pools(account.id), else: []),
         bitrise_profile_labels:
           if(connection, do: Enum.map(Profiles.list_for_account(account), &Profile.dispatch_label/1), else: [])
@@ -1221,6 +1248,23 @@ defmodule TuistWeb.IntegrationsLive do
   end
 
   defp available_pool_name(_socket, _stack), do: nil
+
+  # A pasted API token wins: the connected form keeps showing the current
+  # policy ID, so a token submitted beside it is the change being made.
+  defp bitrise_credential(params) do
+    case {String.trim(params["api_token"] || ""), String.trim(params["oidc_policy_id"] || "")} do
+      {"", ""} -> nil
+      {"", policy_id} -> {:oidc_policy, policy_id}
+      {token, _} -> token
+    end
+  end
+
+  defp bitrise_connect_error(:federation_rejected),
+    do:
+      dgettext(
+        "dashboard_integrations",
+        "Bitrise rejected Tuist's identity token. Check the trust policy's issuer, its sub matching rule and its ID."
+      )
 
   defp bitrise_connect_error(reason) when reason in [:invalid_token, :unauthorized, :forbidden],
     do: dgettext("dashboard_integrations", "Bitrise rejected this API token.")

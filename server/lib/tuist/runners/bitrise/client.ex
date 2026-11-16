@@ -9,6 +9,7 @@ defmodule Tuist.Runners.Bitrise.Client do
   """
 
   alias Tuist.Runners.Bitrise.Connection
+  alias Tuist.Runners.Bitrise.Federation
 
   @base_url "https://api.bitrise.io/v0.1"
   @request_timeout to_timeout(second: 15)
@@ -51,12 +52,15 @@ defmodule Tuist.Runners.Bitrise.Client do
   end
 
   @doc """
-  The workspaces `api_token` can see, as `%{slug, name}`. A workspace API
-  token sees only its own workspace; a personal access token sees every
-  workspace its user belongs to.
+  The workspaces the connection's credential can see, as `%{slug, name}`. A
+  workspace API token, or a token issued under a workspace's OIDC trust
+  policy, sees only its own workspace; a personal access token sees every
+  workspace its user belongs to. Takes an API token or a `%Connection{}`.
   """
-  def list_workspaces(api_token) when is_binary(api_token) do
-    case request(%Connection{api_token: api_token}, "/organizations") do
+  def list_workspaces(api_token) when is_binary(api_token), do: list_workspaces(%Connection{api_token: api_token})
+
+  def list_workspaces(%Connection{} = connection) do
+    case request(connection, "/organizations") do
       {:ok, %{"data" => workspaces}} when is_list(workspaces) ->
         {:ok, for(%{"slug" => slug} = workspace <- workspaces, do: %{slug: slug, name: workspace["name"] || slug})}
 
@@ -133,21 +137,35 @@ defmodule Tuist.Runners.Bitrise.Client do
 
   defp parse_datetime(_value), do: nil
 
-  defp request(%Connection{api_token: token}, path, opts \\ []) do
-    options =
-      [
-        method: :get,
-        url: @base_url <> path,
-        headers: [
-          {"authorization", token},
-          {"accept", "application/json"},
-          {"user-agent", "tuist-runners"}
-        ],
-        receive_timeout: @request_timeout,
-        retry: false,
-        finch: Tuist.Finch
-      ] ++ opts
+  defp request(connection, path, opts \\ []) do
+    with {:ok, token} <- credential(connection) do
+      options =
+        [
+          method: :get,
+          url: @base_url <> path,
+          headers: [
+            {"authorization", token},
+            {"accept", "application/json"},
+            {"user-agent", "tuist-runners"}
+          ],
+          receive_timeout: @request_timeout,
+          retry: false,
+          finch: Tuist.Finch
+        ] ++ opts
 
+      send_request(options)
+    end
+  end
+
+  defp credential(%Connection{api_token: token}) when is_binary(token) and token != "", do: {:ok, token}
+
+  defp credential(%Connection{account_id: account_id, oidc_policy_id: policy_id})
+       when is_integer(account_id) and is_binary(policy_id) and policy_id != "",
+       do: Federation.token(account_id, policy_id)
+
+  defp credential(_connection), do: {:error, :unauthorized}
+
+  defp send_request(options) do
     case Req.request(options) do
       {:ok, %{status: status, body: body}} when status in 200..299 -> {:ok, body}
       {:ok, %{status: 401}} -> {:error, :unauthorized}

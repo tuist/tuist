@@ -7,6 +7,7 @@ defmodule Tuist.Runners.GitLab.Client do
   # supported by the shell executor in our isolated runner images.
   @version "19.5.2"
   @max_response_bytes 16 * 1024 * 1024
+  @reset_timeout to_timeout(minute: 1)
 
   def request_job(connection) do
     request(connection.url, :post, "/jobs/request", %{
@@ -39,6 +40,44 @@ defmodule Tuist.Runners.GitLab.Client do
     })
   end
 
+  @doc """
+  Replaces the connection's runner authentication token with a new one and
+  revokes the current one, as GitLab Runner does before a token expires.
+  Returns `{:ok, %{token: token, expires_at: datetime | nil}}`.
+  """
+  def reset_runner_token(connection) do
+    # Bound DNS, connection-pool waits, TLS and response streaming together.
+    # The database transaction holding the connection row outlives this budget.
+    task = Task.async(fn -> do_reset_runner_token(connection) end)
+
+    case Task.yield(task, @reset_timeout) || Task.shutdown(task, :brutal_kill) do
+      {:ok, result} -> result
+      nil -> {:error, :transport}
+    end
+  end
+
+  defp do_reset_runner_token(connection) do
+    case request(connection.url, :post, "/runners/reset_authentication_token", %{token: connection.runner_token}) do
+      {:ok, %{"token" => "glrt-" <> _ = token} = response} ->
+        {:ok, %{token: token, expires_at: parse_expiry(response["token_expires_at"])}}
+
+      {:ok, _} ->
+        {:error, :invalid_response}
+
+      error ->
+        error
+    end
+  end
+
+  defp parse_expiry(value) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, datetime, _offset} -> DateTime.truncate(datetime, :second)
+      _ -> nil
+    end
+  end
+
+  defp parse_expiry(_), do: nil
+
   def get_running_job(url, token) when is_binary(token) and token != "" do
     request(url, :get, "/job", %{token: token})
   end
@@ -51,9 +90,11 @@ defmodule Tuist.Runners.GitLab.Client do
     request(url, :get, "/projects/#{project_id}/repository/branches?#{query}", %{token: token})
   end
 
-  def get_merge_request(url, api_token, project_id, iid)
-      when is_binary(api_token) and api_token != "" and is_integer(project_id) and is_integer(iid) do
-    request(url, :get, "/projects/#{project_id}/merge_requests/#{iid}", %{private_token: api_token})
+  # Job tokens can read the job's own project's merge requests on every GitLab
+  # version the integration supports, so no customer access token is stored.
+  def get_merge_request(url, job_token, project_id, iid)
+      when is_binary(job_token) and job_token != "" and is_integer(project_id) and is_integer(iid) do
+    request(url, :get, "/projects/#{project_id}/merge_requests/#{iid}", %{token: job_token})
   end
 
   def get_merge_request(_, _, _, _), do: {:error, :unauthorized}
@@ -117,11 +158,12 @@ defmodule Tuist.Runners.GitLab.Client do
   defp handle_response({:ok, %{status: status}}, _method), do: {:error, {:http_status, status}}
   defp handle_response({:error, _}, _method), do: {:error, :transport}
 
-  defp request_headers(url, _path, %{private_token: token}), do: [{"private-token", token} | base_headers(url)]
-
   defp request_headers(url, path, body) do
     headers = base_headers(url)
-    token_header = if path == "/jobs/request", do: "runner-token", else: "job-token"
+
+    token_header =
+      if path in ["/jobs/request", "/runners/reset_authentication_token"], do: "runner-token", else: "job-token"
+
     [{token_header, body.token} | headers]
   end
 

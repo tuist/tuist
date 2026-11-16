@@ -11,7 +11,22 @@ retry. Persist the encrypted assignment and lifecycle together for routable jobs
 assignment upstream if persistence fails.
 
 - Keep reusable runner credentials on the server. Dispatch only the acquired
-  job response and a job-scoped Tuist report token.
+  job response and a job-scoped Tuist report token. Store no customer access
+  token: use the job token for project reads.
+- The poller rotates the runner token (`rotate_runner_token_if_due/1`,
+  `POST /runners/reset_authentication_token`) before acquiring: a pasted token
+  at once, then at three quarters of GitLab's `token_expires_at` or after a
+  week. GitLab revokes the old token immediately, so read and replace it under
+  the connection row lock. An explicit 4xx refusal (except a timeout) keeps
+  polling with the current token; an uncertain reset outcome stops acquisition
+  for that pass because GitLab may already have revoked it.
+- Keep the reset's total network deadline shorter than its row-lock transaction:
+  the client bounds the whole operation to one minute, the lock query to five
+  seconds, and the transaction to two minutes. Replacement saves must force-clear
+  both rotation timestamps even when their originally read values were nil.
+- The legacy `api_token` column remains selectable for old replicas, but a
+  database trigger discards their writes. Drop the trigger and its function
+  together with the column only after those replicas have drained.
 - `Client` pins public DNS and disables redirects through the existing SSRF
   guard. Self-managed instances must be reachable over public HTTPS.
 - Assignment responses contain objects; successful job updates may return a
@@ -36,7 +51,7 @@ assignment upstream if persistence fails.
   Linux directory volumes use `../cache_volumes/identity.ex`: verify GET /job
   against the assignment, then list the exact branch to establish default-branch
   eligibility. Push, schedule and web branch pipelines also carry their ref as
-  the writer branch for the runner profile's policy; merge request pipelines do only when the connection's optional `api_token` reads the merge request (`Client.get_merge_request/4`, `PRIVATE-TOKEN`) and its source project is the project; they write under its source branch. Job token API responses, never CI variables, supply authority.
+  the writer branch for the runner profile's policy; merge request pipelines do when the job's own job token reads the merge request (`Client.get_merge_request/4`, `JOB-TOKEN`) and its source project is the project; they write under its source branch. Job token API responses, never CI variables, supply authority.
   Branch listing returns arrays; preserve the existing response size/SSRF bounds.
 - GitLab's `cache:` keyword is backed by `Cache` through
   `RunnerJobCacheController` (`/runners/jobs/cache/*`): a presigned download

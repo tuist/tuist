@@ -557,21 +557,6 @@
               required
               show_required
             />
-            <.text_input
-              id="gitlab-api-token"
-              name="api_token"
-              type="password"
-              input_type="password"
-              label={dgettext("dashboard_integrations", "API access token")}
-              label_tooltip={
-                dgettext(
-                  "dashboard_integrations",
-                  "Lets merge request pipelines save cache volumes. Needs the read_api scope."
-                )
-              }
-              placeholder="glpat-…"
-              value=""
-            />
             <div data-part="actions">
               <.button
                 type="submit"
@@ -631,23 +616,14 @@
           type="password"
           input_type="password"
           label={dgettext("dashboard_integrations", "Runner authentication token")}
-          value=""
-          placeholder="••••••••••••"
-        />
-        <.text_input
-          id={"gitlab-api-token-#{connection.id}"}
-          name="api_token"
-          type="password"
-          input_type="password"
-          label={dgettext("dashboard_integrations", "API access token")}
           label_tooltip={
             dgettext(
               "dashboard_integrations",
-              "Lets merge request pipelines save cache volumes. Needs the read_api scope."
+              "Tuist attempts to replace this token on the first poll and weekly thereafter. A successful reset revokes the old token immediately. If GitLab refuses the reset, Tuist keeps using the current token. Paste a replacement if it no longer works."
             )
           }
           value=""
-          placeholder={if connection.api_token, do: "••••••••••••", else: "glpat-…"}
+          placeholder="••••••••••••"
         />
       </div>
       <div data-part="actions">
@@ -778,7 +754,10 @@
                 label={dgettext("dashboard_integrations", "Cluster agent token")}
                 placeholder="bkct_..."
                 hint={
-                  dgettext("dashboard_integrations", "Stored encrypted and never shown again.")
+                  dgettext(
+                    "dashboard_integrations",
+                    "Stored encrypted and never shown again. Give it an expiry in Buildkite and paste its replacement on this card before it expires."
+                  )
                 }
                 error={@buildkite_field_errors["agent_token"]}
                 required
@@ -1010,7 +989,7 @@
           description={
             dgettext(
               "dashboard_integrations",
-              "In Bitrise, open Workspace settings, then Security, and create a workspace API token with the Viewer role and Tester/QA access to Bitrise CI. Tuist only uses it to read your builds."
+              "Create a Bitrise workspace API token with the Viewer role and Tester/QA access to Bitrise CI. Tuist stores it encrypted and only uses it to read your builds. You can replace it here later without reconnecting."
             )
           }
           header_size="large"
@@ -1057,11 +1036,21 @@
               name="api_token"
               type="password"
               input_type="password"
-              label={dgettext("dashboard_integrations", "API token")}
+              label={dgettext("dashboard_integrations", "Workspace API token")}
+              label_tooltip={
+                dgettext(
+                  "dashboard_integrations",
+                  "Use a token scoped to this workspace with the Viewer role and Tester/QA access to Bitrise CI."
+                )
+              }
               placeholder="bitwat_…"
               value=""
-              required
-              show_required
+            />
+            <.bitrise_oidc_policy_input
+              :if={is_nil(@bitrise_workspace_choices)}
+              id="bitrise-oidc-policy-id"
+              issuer={@bitrise_oidc_issuer}
+              subject={@bitrise_oidc_subject}
             />
             <div data-part="actions">
               <.button
@@ -1177,12 +1166,17 @@
           label_tooltip={
             dgettext(
               "dashboard_integrations",
-              "Paste a new token to replace the stored one. It must belong to the same workspace."
+              "Paste a new token to replace the stored one. It must belong to the same workspace. Saving a trust policy instead deletes the stored token."
             )
           }
           value=""
-          placeholder="••••••••••••"
-          required
+          placeholder={if @bitrise_connection.api_token, do: "••••••••••••", else: "bitwat_…"}
+        />
+        <.bitrise_oidc_policy_input
+          id="bitrise-oidc-policy-id-connected"
+          issuer={@bitrise_oidc_issuer}
+          subject={@bitrise_oidc_subject}
+          value={@bitrise_connection.oidc_policy_id}
         />
       </div>
       <div data-part="actions">

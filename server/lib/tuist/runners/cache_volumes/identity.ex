@@ -86,7 +86,9 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
          {:ok, identity} <- gitlab_identity(assigned, payload, remote),
          {:ok, branches} <-
            GitLabClient.cache_branches(assigned.url, payload["token"], identity.repository_id, remote["ref"]) do
-      writer_branch = gitlab_writer_branch(remote) || gitlab_merge_request_writer_branch(assigned, identity, remote)
+      writer_branch =
+        gitlab_writer_branch(remote) || gitlab_merge_request_writer_branch(assigned, payload, identity, remote)
+
       {:ok, Map.merge(identity, %{trusted: gitlab_writer?(remote, branches), writer_branch: writer_branch})}
     else
       _ -> {:error, :unavailable}
@@ -446,16 +448,14 @@ defmodule Tuist.Runners.CacheVolumes.Identity do
 
   def gitlab_writer_branch(_), do: nil
 
-  # A merge request pipeline saves under its source branch when the connection's
-  # API token shows the merge request comes from the project itself. GitLab sets
-  # the ref, so the merge request number can't be supplied by the pipeline. A
-  # missing token or a failed lookup leaves the job read-only.
-  defp gitlab_merge_request_writer_branch(assigned, identity, remote) do
-    with %GitLab.Connection{account_id: account_id, url: url, api_token: api_token} <-
-           assigned.connection_id && GitLab.get_connection(assigned.connection_id),
-         true <- account_id == assigned.account_id and url == assigned.url and is_binary(api_token) and api_token != "",
-         {:ok, iid} <- gitlab_merge_request_iid(remote),
-         {:ok, merge_request} <- GitLabClient.get_merge_request(url, api_token, identity.repository_id, iid) do
+  # A merge request pipeline saves under its source branch when the job token
+  # reads a merge request of the project whose source is the project itself.
+  # GitLab sets the ref, so the merge request number can't be supplied by the
+  # pipeline. A failed lookup leaves the job read-only.
+  defp gitlab_merge_request_writer_branch(assigned, payload, identity, remote) do
+    with {:ok, iid} <- gitlab_merge_request_iid(remote),
+         {:ok, merge_request} <-
+           GitLabClient.get_merge_request(assigned.url, payload["token"], identity.repository_id, iid) do
       gitlab_merge_request_source_branch(merge_request, identity.repository_id, iid)
     else
       _ -> nil
