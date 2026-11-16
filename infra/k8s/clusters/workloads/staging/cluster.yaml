@@ -72,6 +72,16 @@ spec:
       # ExternalIP first, so their behaviour is unchanged.
       - name: kubeletPreferredAddressTypes
         value: ExternalIP,InternalIP,Hostname,InternalDNS,ExternalDNS
+      # CI deployers authenticate with GitHub OIDC (infra/k8s/ci-deployers.md).
+      # Rolls the control plane when set or changed.
+      - name: githubActionsOIDCAudience
+        value: tuist-k8s-staging
+      - name: githubActionsOIDCEnvironments
+        value: [server-k8s-staging, eso-token-staging]
+      # Staging accepts deploys from branches, as it does today; canary and
+      # production accept only runs on main.
+      - name: githubActionsOIDCRequireMain
+        value: false
     workers:
       machineDeployments:
         # General-purpose pool: Phoenix server, system DaemonSets.

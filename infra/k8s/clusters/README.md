@@ -285,7 +285,7 @@ Everything below the PR is a human operation:
 
    ```bash
    export KUBECONFIG=$(mktemp)
-   op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt > "$KUBECONFIG"
+   op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin > "$KUBECONFIG"
    for m in $(kubectl -n org-tuist get machines \
        -l cluster.x-k8s.io/cluster-name=<cluster>,topology.cluster.x-k8s.io/deployment-name=md-clickhouse -o name); do
      kubectl -n org-tuist patch "$m" --type merge -p '{"spec":{"version":"v1.35.10"}}'
