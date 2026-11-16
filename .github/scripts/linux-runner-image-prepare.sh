@@ -15,6 +15,11 @@ trap 'rm -rf "$work"' EXIT
 now="${NOW:-$(date -u +%s)}"
 timeout="${LINUX_IMAGE_STAGING_TIMEOUT_SECONDS:-3600}"
 wait_seconds="${LINUX_IMAGE_STAGING_WAIT_SECONDS:-0}"
+# Pre-pull DaemonSets run in their own namespace (Pod Security `restricted`,
+# no Secrets), not beside the RunnerPools: whoever may create them there
+# cannot mount the server's Secrets or run privileged pods
+# (infra/k8s/mgmt/ci-deployers.yaml).
+helper_namespace="${LINUX_IMAGE_STAGING_NAMESPACE:-tuist-linux-image-staging}"
 [[ "$wait_seconds" =~ ^[0-9]+$ ]] || { echo 'Invalid Linux image staging wait.' >&2; exit 1; }
 deadline=$((SECONDS + wait_seconds))
 hash() {
@@ -54,14 +59,14 @@ while IFS= read -r group; do
   fi
   sum="$(printf '%s/%s' "$owner" "$target" | hash)"
   name="tuist-linux-prepull-${sum:0:20}"
-  jq -n --argjson target "$target" --arg name "$name" --arg owner "$owner" \
+  jq -n --argjson target "$target" --arg name "$name" --arg owner "$owner" --arg namespace "$helper_namespace" \
     -f "$script_dir/linux-runner-image-daemonset.jq" > "$work/daemonset.json"
   # apply preserves creationTimestamp: later deployments must not restart the
   # one-hour staging allowance for the same target.
   kubectl --request-timeout=30s apply -f "$work/daemonset.json" >&2
-  jq --arg key "$namespace/$name" '. + [$key]' "$work/keep.json" > "$work/next.json"
+  jq --arg key "$helper_namespace/$name" '. + [$key]' "$work/keep.json" > "$work/next.json"
   mv "$work/next.json" "$work/keep.json"
-  kubectl --request-timeout=30s -n "$namespace" get daemonset "$name" -o json > "$work/live.json"
+  kubectl --request-timeout=30s -n "$helper_namespace" get daemonset "$name" -o json > "$work/live.json"
   uid="$(jq -er .metadata.uid "$work/live.json")"
   announced_at="$(jq -r '.metadata.creationTimestamp | fromdateiso8601' "$work/live.json")"
   if (( wait_seconds == 0 && now - announced_at >= timeout )); then
@@ -70,7 +75,7 @@ while IFS= read -r group; do
   fi
   ready=false
   while :; do
-    kubectl --request-timeout=30s -n "$namespace" get pods -l "tuist.dev/linux-image-prepull=$name" -o json > "$work/pods.json"
+    kubectl --request-timeout=30s -n "$helper_namespace" get pods -l "tuist.dev/linux-image-prepull=$name" -o json > "$work/pods.json"
     if jq -e --arg uid "$uid" --slurpfile manifest "$work/daemonset.json" --slurpfile pods "$work/pods.json" \
       -f "$script_dir/linux-runner-image-ready.jq" "$work/nodes.json" >/dev/null; then
       ready=true
@@ -98,7 +103,9 @@ done < "$work/targets"
 # Only this release owns these helpers. Keep pending pulls across deployments;
 # remove targets once pools have actually moved or a deployment supersedes
 # them. Retain their timestamps/proof if Helm later fails or rolls back.
-# A cleanup failure must not discard the readiness decision.
+# Listed across namespaces so helpers left beside the RunnerPools by earlier
+# releases are removed too. A cleanup failure must not discard the readiness
+# decision.
 if kubectl --request-timeout=30s get daemonsets --all-namespaces -l "$selector" -o json > "$work/daemonsets.json"; then
   jq -r --arg owner "$owner" --slurpfile keep "$work/keep.json" '.items[]
     | select(.metadata.labels["tuist.dev/linux-image-staging-owner"] == $owner)

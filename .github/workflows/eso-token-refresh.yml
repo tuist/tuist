@@ -10,10 +10,12 @@ name: ESO Token Refresh
 # gated on a synced secret (server deploy, observability, tailscale) stalls.
 #
 # Two things have to happen to recover, and this workflow does both:
-#   1. Re-stamp onepassword-sa-token from the env's OP_SERVICE_ACCOUNT_TOKEN —
-#      the same service account, scoped to the tuist-k8s-<env> vault the store
-#      reads, that CI already uses to fetch the kubeconfig (so it's current by
-#      construction).
+#   1. Re-stamp onepassword-sa-token from OP_SERVICE_ACCOUNT_TOKEN in the
+#      eso-token-<env> GitHub environment: the ESO service account itself,
+#      scoped to the tuist-k8s-<env> vault the store reads. No other workflow
+#      holds it, and it cannot read the admin kubeconfig, which lives in
+#      tuist-k8s-<env>-admin. The job reaches the cluster with GitHub OIDC
+#      and RBAC limited to this repair (infra/k8s/mgmt/ci-deployers.yaml).
 #   2. Restart the ESO controller. Its onepasswordSDK provider builds its
 #      1Password client once and caches it for the controller's lifetime; it
 #      does NOT re-read the token on a plain reconcile, so a rotated token only
@@ -44,8 +46,11 @@ jobs:
   refresh:
     name: Refresh ESO 1Password token (${{ inputs.environment }})
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      id-token: write
     environment:
-      name: server-k8s-${{ inputs.environment }}
+      name: eso-token-${{ inputs.environment }}
     timeout-minutes: 10
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
@@ -53,17 +58,13 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/mise
         with:
-          install_args: "--locked kubectl"
+          install_args: "--locked kubectl jq"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Verify cluster reachability
         run: |
           set -euo pipefail
@@ -78,18 +79,25 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
           set -euo pipefail
-          kubectl create namespace onepassword \
-            --dry-run=client -o yaml | kubectl apply -f -
           kubectl -n onepassword create secret generic onepassword-sa-token \
             --from-literal=token="$OP_SERVICE_ACCOUNT_TOKEN" \
             --dry-run=client -o yaml | kubectl apply -f -
       - name: Restart ESO so it reloads the token
         # Always restart: this workflow is invoked because ESO is misbehaving,
         # so even an unchanged token may be paired with a stale cached client.
+        # Deletes the controller's pods instead of patching the Deployment:
+        # this job may delete pods in `platform` but not change any pod
+        # template, which would let it run code as ESO's ServiceAccount.
         run: |
           set -euo pipefail
-          kubectl -n platform rollout restart deployment platform-external-secrets
-          kubectl -n platform rollout status deployment platform-external-secrets --timeout=180s
+          selector="$(kubectl -n platform get deployment platform-external-secrets -o json \
+            | jq -er '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")')"
+          kubectl -n platform delete pod -l "$selector" --wait=true --timeout=120s
+          for _ in $(seq 60); do
+            [ -n "$(kubectl -n platform get pod -l "$selector" -o name)" ] && break
+            sleep 2
+          done
+          kubectl -n platform wait --for=condition=Ready pod -l "$selector" --timeout=180s
       - name: Force reconcile + verify ExternalSecrets recover
         run: |
           set -euo pipefail

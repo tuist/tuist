@@ -233,6 +233,10 @@ jobs:
     needs: [check, release]
     if: needs.check.outputs.should-release == 'true'
     runs-on: tuist-linux
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
     environment:
       name: production
       url: https://atlas.tuist.dev
@@ -254,19 +258,22 @@ jobs:
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.ATLAS_OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: atlas-production" \
-            --vault atlas-k8s-production --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
-
+      - name: Check out the OIDC kubeconfig action
+        # The deployed ref may predate the action, so take it from the
+        # revision of this workflow run.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: atlas-production
       - name: Verify cluster reachability
-        # Fail fast if the 1P-stored kubeconfig points at an unreachable
+        # Fail fast if the kube-oidc cluster endpoint points at an unreachable
         # apiserver. Without this, helm upgrade would hang for `--timeout`
         # against a phantom endpoint and partially mutate cluster state
         # before erroring.

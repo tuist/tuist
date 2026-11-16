@@ -92,6 +92,9 @@ run
 held
 test "$(grep -c 'apply -f' "$work/calls")" = 1
 test "$(grep -c 'get pods' "$work/calls")" = 1
+# Helpers live in their own namespace, never beside the RunnerPools.
+jq -e '.metadata.namespace == "tuist-linux-image-staging"' "$work/applied.json" >/dev/null
+grep -q -- '-n tuist-linux-image-staging get pods' "$work/calls"
 test -n "$(ls "$work/daemonsets/")"
 if grep -q 'delete daemonset' "$work/calls"; then echo 'Deleted background preparation' >&2; exit 1; fi
 run
@@ -180,10 +183,13 @@ jq -e --arg old "$old" '.runnersFleetLinux.imageHolds == {shape:$old}' "$work/ou
 # Superseded helpers are cleaned only within this release's ownership scope.
 cp "$work/applied.json" "$work/foreign.json"
 jq '.metadata.name="foreign" | .metadata.labels["tuist.dev/linux-image-staging-owner"]="someone-else"' "$work/foreign.json" > "$work/daemonsets/foreign.json"
+# Helpers earlier releases left beside the RunnerPools are removed too.
+jq '.metadata.name="legacy" | .metadata.namespace="runners"' "$work/applied.json" > "$work/daemonsets/legacy.json"
 echo '[]' > "$work/off.json"
 run "$work/off.json"
 moving
 test "$(ls "$work/daemonsets/")" = foreign.json
+grep -q -- '-n runners delete daemonset legacy' "$work/calls"
 
 # Reads/applies fail for the caller to warn and fail open, just like macOS.
 for operation in read apply; do

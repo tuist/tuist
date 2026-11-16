@@ -123,6 +123,10 @@ jobs:
     needs: [guard, build-template, build-sandboxd]
     if: always() && needs.guard.result == 'success' && needs.guard.outputs.enabled == 'true' && (needs.build-template.result == 'success' || needs.build-template.result == 'skipped') && (needs.build-sandboxd.result == 'success' || needs.build-sandboxd.result == 'skipped')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
     # Allow time for the gateway rollout, rollback, rolling workers (each
     # replacement may wait five minutes for its worker to drain, and on a
     # full host for a runner job to end) and DNS publication.
@@ -151,15 +155,20 @@ jobs:
               exit 1
             fi
           done
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      - name: Check out the OIDC kubeconfig action
+        # The deployed ref may predate the action, so take it from the
+        # revision of this workflow run.
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .kube-oidc
+          sparse-checkout: .github/actions/kube-oidc
+          persist-credentials: false
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.kube-oidc/.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Verify cluster reachability
         run: kubectl --request-timeout=10s get --raw /version >/dev/null
       - name: Require the sandbox namespace

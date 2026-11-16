@@ -25,6 +25,9 @@ jobs:
   ownership:
     if: github.ref == 'refs/heads/main' && github.repository == 'tuist/tuist'
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 10
     environment: server-k8s-staging
     concurrency:
@@ -47,15 +50,11 @@ jobs:
           cache: "false"
       - name: Validate metadata-only repair safety guards
         run: node --test .github/scripts/staging-sandbox-ownership.test.mjs
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
-      - name: Load staging deployment identity in CI only
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get 'kubeconfig: tuist-staging' --vault tuist-k8s-staging --output "$KUBECONFIG"
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-staging
       - name: Inspect or reconcile the existing sandbox identity
         run: bash .github/scripts/staging-sandbox-ownership.sh
       - name: Remove deployment credential

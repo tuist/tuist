@@ -29,6 +29,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && github.repository == 'tuist/tuist'
     runs-on: tuist-linux
     timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment }}
     concurrency:
@@ -40,23 +43,18 @@ jobs:
       PULSE_REWRITE_DAY: ${{ inputs.rewrite_day }}
       MODE: ${{ inputs.mode }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked kubectl jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@v4
-      - name: Load selected deployment identity in CI only
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          set -euo pipefail
-          umask 077
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          case "$DEPLOY_ENV" in staging|canary|production) ;; *) exit 1 ;; esac
-          op document get "kubeconfig: tuist-$DEPLOY_ENV" --vault "tuist-k8s-$DEPLOY_ENV" --output "$KUBECONFIG"
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Run ${{ inputs.mode }}
         run: bash .github/scripts/pulse-metric-split.sh "$MODE"
       - name: Remove probe

@@ -195,6 +195,9 @@ jobs:
     needs: checks
     if: github.repository == 'tuist/tuist' && github.event_name == 'push' && needs.checks.outputs.environments != '[]'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     timeout-minutes: 10
     strategy:
       matrix:
@@ -212,15 +215,11 @@ jobs:
         with:
           install_args: "--locked jq kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-$ENVIRONMENT" \
-            --vault "tuist-k8s-$ENVIRONMENT" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ env.ENVIRONMENT }}
       - name: Apply the CRD and the objects of each site in this env
         run: |
           set -euo pipefail

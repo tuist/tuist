@@ -34,6 +34,9 @@ jobs:
   apply:
     name: Cilium (${{ inputs.environment }})
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment }}
     # Shares a lane with hccm-deployment.yml and csi-deployment.yml, which
@@ -68,19 +71,14 @@ jobs:
           install_args: "--locked helm kubectl jq"
           cache: "false"
 
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ inputs.environment }}" \
-            --vault "tuist-k8s-${{ inputs.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
-
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ inputs.environment }}
       - name: Verify cluster reachability
         # Same pre-flight as server-deployment.yml — fail fast if the
-        # stored kubeconfig points at a phantom apiserver instead of
+        # cluster endpoint points at a phantom apiserver instead of
         # letting helm hang for the full --timeout.
         run: |
           set -euo pipefail

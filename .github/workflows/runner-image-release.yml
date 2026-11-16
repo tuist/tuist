@@ -559,6 +559,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -577,17 +578,11 @@ jobs:
           install_args: "--locked kubectl jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
         with:
-          version: 2.31.1
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-${{ matrix.environment }}" \
-            --vault "tuist-k8s-${{ matrix.environment }}" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
+          cluster: tuist-${{ matrix.environment }}
       - name: Write the upcoming runner images ConfigMap
         id: announce
         env:

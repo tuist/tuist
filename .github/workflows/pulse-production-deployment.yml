@@ -79,6 +79,10 @@ jobs:
     needs: [check, release]
     if: ${{ !cancelled() && needs.check.result == 'success' }}
     uses: ./.github/workflows/pulse-deployment.yml
+    # The called deploy job authenticates with GitHub OIDC.
+    permissions:
+      contents: read
+      id-token: write
     with:
       environment: staging
       dashboard: true
@@ -89,6 +93,10 @@ jobs:
     needs: staging
     if: ${{ !cancelled() && needs.staging.result == 'success' }}
     uses: ./.github/workflows/pulse-deployment.yml
+    # The called deploy job authenticates with GitHub OIDC.
+    permissions:
+      contents: read
+      id-token: write
     with:
       environment: canary
       dashboard: true
@@ -99,6 +107,10 @@ jobs:
     needs: canary
     if: ${{ !cancelled() && needs.canary.result == 'success' }}
     uses: ./.github/workflows/pulse-deployment.yml
+    # The called deploy job authenticates with GitHub OIDC.
+    permissions:
+      contents: read
+      id-token: write
     with:
       environment: production
       dashboard: true

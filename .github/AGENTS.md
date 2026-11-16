@@ -128,6 +128,13 @@ third-party actions by full commit SHA with the exact version in a trailing
 comment (`@<sha> # v4.4.0`). Renovate pins new references in those files and
 bumps SHA and comment together. `tuist/*` actions stay on major tags.
 
+Jobs that reach a Tuist cluster use `actions/kube-oidc` with `permissions:
+id-token: write` and a GitHub environment the cluster accepts; never load a
+kubeconfig from 1Password or a secret. Callers of reusable deploy workflows
+must grant `id-token: write` too. A new workflow file has no cluster access
+until it is bound in `infra/k8s/mgmt/ci-deployers*.yaml`; see
+`infra/k8s/ci-deployers.md`.
+
 ## Server production deployment
 
 `workflows/server-production-deployment.yml` decides whether a push deploys by

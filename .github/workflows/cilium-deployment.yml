@@ -66,6 +66,10 @@ jobs:
       || inputs.environment == 'all'
       || inputs.environment == 'staging')
     uses: ./.github/workflows/cilium-apply.yml
+    # The called deploy job authenticates with GitHub OIDC.
+    permissions:
+      contents: read
+      id-token: write
     with:
       environment: staging
       force_restart: ${{ inputs.force_restart == true }}
@@ -86,6 +90,10 @@ jobs:
           || inputs.environment == 'all'
           || inputs.environment == 'canary')
     uses: ./.github/workflows/cilium-apply.yml
+    # The called deploy job authenticates with GitHub OIDC.
+    permissions:
+      contents: read
+      id-token: write
     with:
       environment: canary
       force_restart: ${{ inputs.force_restart == true }}
@@ -100,6 +108,10 @@ jobs:
           || inputs.environment == 'all'
           || inputs.environment == 'production')
     uses: ./.github/workflows/cilium-apply.yml
+    # The called deploy job authenticates with GitHub OIDC.
+    permissions:
+      contents: read
+      id-token: write
     with:
       environment: production
       force_restart: ${{ inputs.force_restart == true }}

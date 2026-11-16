@@ -56,14 +56,20 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'tuist/tuist'
     needs: validate
     uses: ./.github/workflows/openobserve-instance-deployment.yml
+    # The called deploy job authenticates with GitHub OIDC.
+    permissions:
+      contents: read
+      id-token: write
     with:
       environment: staging
-    secrets: inherit
 
   canary:
     if: inputs.target == 'canary'
     needs: staging
     uses: ./.github/workflows/openobserve-instance-deployment.yml
+    # The called deploy job authenticates with GitHub OIDC.
+    permissions:
+      contents: read
+      id-token: write
     with:
       environment: canary
-    secrets: inherit

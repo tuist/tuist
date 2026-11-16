@@ -40,6 +40,9 @@ jobs:
     name: Restore drill (${{ inputs.environment || 'staging' }})
     if: github.repository == 'tuist/tuist'
     runs-on: tuist-linux
+    permissions:
+      contents: read
+      id-token: write
     environment:
       name: server-k8s-${{ inputs.environment || 'staging' }}
     concurrency:
@@ -58,7 +61,6 @@ jobs:
         with:
           install_args: "--locked kubectl"
           cache: "false"
-      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
       - name: Resolve namespace
         run: |
           case "$ENVIRONMENT" in
@@ -67,16 +69,13 @@ jobs:
             *) echo "::error::Unsupported environment: $ENVIRONMENT"; exit 1 ;;
           esac
           echo "NS=$NS" >> "$GITHUB_ENV"
-      - name: Load kubeconfig from 1Password
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          set -euo pipefail
-          mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-$ENVIRONMENT" \
-            --vault "tuist-k8s-$ENVIRONMENT" --output "$KUBECONFIG"
-          chmod 600 "$KUBECONFIG"
-          kubectl --request-timeout=10s get --raw /version >/dev/null
+      - name: Authenticate to the cluster with GitHub OIDC
+        # No stored credential: see infra/k8s/ci-deployers.md.
+        uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-${{ env.ENVIRONMENT }}
+      - name: Verify cluster reachability
+        run: kubectl --request-timeout=10s get --raw /version >/dev/null
 
       - name: Read live cluster spec + baseline
         run: |
