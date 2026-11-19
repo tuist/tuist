@@ -276,6 +276,12 @@ config :logger, :console,
     # Explicit sign-in outcome. Every outcome redirects, so the response status
     # cannot distinguish a failure from a success.
     :auth_outcome,
+    # Keyed pseudonym of the sign-in email: counts distinct usernames tried
+    # per client_address without logging addresses (Tuist.ThreatIndicators).
+    :auth_principal,
+    # Attack-tool fingerprint kind and the account/project it was seen on.
+    :threat_indicator,
+    :threat_subject,
     :selected_account_id,
     :selected_account_handle,
     :selected_project_id,

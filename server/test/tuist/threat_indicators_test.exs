@@ -1,0 +1,98 @@
+defmodule Tuist.ThreatIndicatorsTest do
+  use ExUnit.Case, async: true
+
+  alias Tuist.ThreatIndicators
+
+  describe "request_indicators/3" do
+    test "flags the ARTEX user agents, canary paths and source addresses from the Bitrise report" do
+      for user_agent <- [
+            "pentest-probe-i5938/1.0",
+            "Mozilla/5.0 (compatible; authorized-pentest/tuist-readonly)",
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) research-readonly",
+            "Mozilla/5.0 (research; read-only; pentest)",
+            "Mozilla/5.0 (compatible; authorized-security-research)",
+            "tuist-pentest-probe/1.0 (authorized read-only)"
+          ] do
+        assert "user_agent:pentest_label" in ThreatIndicators.request_indicators(user_agent, "/", nil), user_agent
+      end
+
+      assert ThreatIndicators.request_indicators("norma/0.4", "/en/docs", nil) == ["user_agent:norma"]
+      assert ThreatIndicators.request_indicators(nil, "/_i6084_probe_missing", nil) == ["path:canary"]
+      assert ThreatIndicators.request_indicators(nil, "/nope-1774", nil) == ["path:canary"]
+      assert ThreatIndicators.request_indicators("curl/7.88.1", "/", "118.100.234.120") == ["address:actor"]
+    end
+
+    test "leaves ordinary clients, agents and MCP census bots alone" do
+      for user_agent <- [
+            nil,
+            "curl/7.88.1",
+            "tuist/4.120.0",
+            "normal/0.4",
+            "norma/0.41",
+            "EveryMCP-Probe/1.0 (+https://everymcp.ai/probe)",
+            "agent-world-probe/py-0.95 (research; MCP census)",
+            "alalanet-prober/1.0 (+https://alalanet.com/prober)"
+          ] do
+        assert ThreatIndicators.request_indicators(user_agent, "/tuist/tuist", "203.0.113.7") == [], inspect(user_agent)
+      end
+
+      for path <- ["/tuist/i871-probe", "/_i12_probe_x", "/blog/nope-12", "/x/nope-1774x"] do
+        assert ThreatIndicators.request_indicators(nil, path, nil) == [], path
+      end
+    end
+  end
+
+  describe "name_indicator/1" do
+    test "flags intent-id, throw-away probe and published actor names" do
+      for name <- ["i871-probe", "i901a", "i1170certs", "i3694canary", "I1655nodeopt"] do
+        assert ThreatIndicators.name_indicator(name) == "name:intent_id", name
+      end
+
+      for name <- ["pentestprobe-1d2bf9", "pentest-probe-v2-mbjlcuxr", "idor-probe-812", "pqp390718", "probe3196914374"] do
+        assert ThreatIndicators.name_indicator(name) == "name:probe", name
+      end
+
+      assert ThreatIndicators.name_indicator("Auwiqns") == "name:actor"
+    end
+
+    test "leaves ordinary names alone, including ones that contain probe or start with i and digits" do
+      for name <- [
+            "tuist",
+            "ios",
+            "i18n",
+            "i18n-tools",
+            "i3",
+            "ios-probe-tests",
+            "probe",
+            "probe12345",
+            "my-probe1234567",
+            "i1234567",
+            "i871-probe-runner-tests",
+            nil
+          ] do
+        assert ThreatIndicators.name_indicator(name) == nil, inspect(name)
+      end
+    end
+  end
+
+  describe "email_indicator/1" do
+    test "flags the probe sign-up pattern and the published actor email" do
+      assert ThreatIndicators.email_indicator("pentest-probe-1d2bf9@maxxspace.com") == "email:probe"
+      assert ThreatIndicators.email_indicator("pentestprobeq7m4z2@olipii.com") == "email:probe"
+      assert ThreatIndicators.email_indicator("WanYYJ999@gmail.com") == "email:actor"
+      assert ThreatIndicators.email_indicator("jane@pentest-probe.example.com") == nil
+      assert ThreatIndicators.email_indicator("jane@example.com") == nil
+    end
+  end
+
+  describe "principal/1" do
+    test "is stable across case and whitespace, distinct per email and never the email itself" do
+      principal = ThreatIndicators.principal("Bot@Example.com ")
+
+      assert principal == ThreatIndicators.principal("bot@example.com")
+      assert principal =~ ~r/\A[0-9a-f]{16}\z/
+      refute principal == ThreatIndicators.principal("bot2@example.com")
+      assert ThreatIndicators.principal(nil) == nil
+    end
+  end
+end

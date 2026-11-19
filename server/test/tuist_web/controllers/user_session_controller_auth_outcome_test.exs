@@ -40,6 +40,40 @@ defmodule TuistWeb.UserSessionControllerAuthOutcomeTest do
 
       assert log =~ "auth_outcome=success"
     end
+
+    # A username spray (one attempt each against several accounts from one
+    # address) shows up as distinct principals per client_address, without
+    # logging the emails tried.
+    test "records a distinct pseudonymous principal per username tried", %{conn: conn, user: user} do
+      log =
+        capture_info_log(fn ->
+          for email <- [user.email, "ci-bot@example.com", "release-bot@example.com"] do
+            post(conn, ~p"/users/log_in", %{"user" => %{"email" => email, "password" => "not-the-password"}})
+          end
+        end)
+
+      principals = Regex.scan(~r/auth_principal=([0-9a-f]{16})/, log, capture: :all_but_first)
+      assert principals |> List.flatten() |> Enum.uniq() |> length() == 3
+      assert log =~ "client_address="
+      refute log =~ "ci-bot@example.com"
+      refute log =~ user.email
+    end
+  end
+
+  describe "POST /api/auth" do
+    test "records the outcome, principal and address of a password attempt", %{conn: conn, user: user} do
+      log =
+        capture_info_log(fn ->
+          conn
+          |> put_req_header("content-type", "application/json")
+          |> post("/api/auth", %{email: user.email, password: "not-the-password"})
+        end)
+
+      assert log =~ "auth_outcome=invalid_credentials"
+      assert log =~ ~r/auth_principal=[0-9a-f]{16}/
+      assert log =~ "client_address="
+      refute log =~ user.email
+    end
   end
 
   defp capture_info_log(fun) do

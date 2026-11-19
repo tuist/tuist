@@ -74,6 +74,7 @@ defmodule TuistWeb.Endpoint do
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: false
   plug TuistCommon.RequestLoggerPlug
   plug TuistWeb.Plugs.RequestKindPlug
+  plug TuistWeb.Plugs.ThreatIndicatorPlug
   plug TuistWeb.Plugs.SCIMErrorFormatPlug
 
   plug Sentry.PlugContext,

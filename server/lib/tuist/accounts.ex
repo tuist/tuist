@@ -50,6 +50,7 @@ defmodule Tuist.Accounts do
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.Profiles, as: RunnerProfiles
   alias Tuist.Sandboxes.Archives, as: SandboxArchives
+  alias Tuist.ThreatIndicators
 
   require Logger
 
@@ -760,6 +761,7 @@ defmodule Tuist.Accounts do
       {:ok, %{organization: organization}} ->
         organization = Repo.preload(organization, :account)
         broadcast_organization_memberships_changed(attrs.creator.id)
+        flag_threat_indicators(organization.account, nil)
 
         {:ok, organization}
 
@@ -1260,6 +1262,7 @@ defmodule Tuist.Accounts do
       {:ok, %{user: user}} ->
         user = Repo.preload(user, :account)
         Tuist.Analytics.user_create(user)
+        flag_threat_indicators(user.account, user.email)
 
         {:ok, user}
 
@@ -1323,6 +1326,15 @@ defmodule Tuist.Accounts do
   # attempt runs in a savepoint: a failed insert would otherwise abort the
   # transaction, including one the caller wraps around `create_user/2`, such as
   # SCIM provisioning, and every later attempt in it would raise.
+  # ARTEX-style throw-away sign-ups (i3694canary, pentestprobe-1d2bf9). Flagged
+  # for review, not refused: a name alone is too weak a signal to block on.
+  defp flag_threat_indicators(%Account{id: id, name: handle}, email) do
+    ThreatIndicators.observed(
+      [ThreatIndicators.name_indicator(handle), ThreatIndicators.email_indicator(email)],
+      threat_subject: "account:#{id}"
+    )
+  end
+
   defp insert_user_account(repo, attrs, email, opts) do
     {handle, opts} = user_handle(email, opts)
     changeset = Account.create_changeset(%Account{}, Map.put(attrs, :name, handle))
