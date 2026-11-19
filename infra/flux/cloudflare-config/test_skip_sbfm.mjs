@@ -44,8 +44,14 @@ function evaluate(source, request) {
   if (source === 'http.response.headers["x-tuist-public"][0] eq "1"') return request.publicHeader === '1';
 
   let match;
-  if ((match = source.match(/^http\.request\.uri\.path matches r"([^"]+)"$/))) {
-    return new RegExp(match[1]).test(request[field]);
+  if ((match = source.match(/^(http\.[\w.]+) matches r"([^"]+)"$/))) {
+    // Cloudflare's Rust regex takes a leading inline (?i); JavaScript needs the flag.
+    const [, name, pattern] = match;
+    const insensitive = pattern.startsWith('(?i)');
+    return new RegExp(insensitive ? pattern.slice(4) : pattern, insensitive ? 'i' : '').test(request[name] ?? '');
+  }
+  if ((match = source.match(/^http\.host contains "([^"]+)"$/))) {
+    return request['http.host'].includes(match[1]);
   }
   if ((match = source.match(/^(http\.[\w.]+) in \{(.*?)\}$/s))) {
     assert.ok(Object.hasOwn(request, match[1]));
@@ -258,8 +264,60 @@ test('both crawler classes count header-free public reads and retain existing pu
   }
 });
 
+const artexRule = expression('artex-fingerprints.yaml');
+
+function artex(path, userAgent = 'Mozilla/5.0', host = 'tuist.dev', method = 'GET') {
+  return evaluate(artexRule, { [field]: path, 'http.user_agent': userAgent, 'http.host': host, 'http.request.method': method });
+}
+
+test('ARTEX rule matches the published user agents, canary paths and probe host', () => {
+  for (const userAgent of ['pentest-probe-i5938/1.0', 'Mozilla/5.0 (compatible; authorized-pentest/bitrise-readonly)',
+    'Mozilla/5.0 (compatible; authorized-pentest/tuist-readonly)', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) research-readonly',
+    'Mozilla/5.0 (research; read-only; pentest)', 'Mozilla/5.0 (compatible; authorized-security-research)',
+    'tuist-pentest-probe/1.0 (authorized read-only)', 'pentest-probe-readonly/1.0 (authorized read-only baseline)',
+    'PENTEST-PROBE-I1/1.0']) {
+    assert.equal(artex('/', userAgent), true, userAgent);
+  }
+  for (const path of ['/_i6084_probe_missing', '/_i871_probe_x', '/api/_i12345_probe_ok', '/nope-1774', '/x/nope-123/']) {
+    assert.equal(artex(path), true, path);
+  }
+  assert.equal(artex('/', 'curl/7.88.1', 'zzq-random-nonexist-9182.tuist.dev'), true);
+});
+
+test('ARTEX rule leaves ordinary, agent and census traffic alone', () => {
+  // norma/0.4 is deliberately alerted on at the origin, not challenged: other agents share it.
+  for (const userAgent of ['norma/0.4', 'curl/7.88.1', 'Go-http-client/2.0', 'python-requests/2.34.2',
+    'Fuzz Faster U Fool v2.3.0', 'git/2.39.5', 'tuist/4.120.0', 'Tuist/4.120.0 (Darwin; arm64)',
+    'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    'EveryMCP-Probe/1.0 (+https://everymcp.ai/probe)', 'agent-world-probe/py-0.95 (research; MCP census)',
+    'alalanet-prober/1.0 (+https://alalanet.com/prober)', 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)']) {
+    assert.equal(artex('/tuist/tuist', userAgent), false, userAgent);
+  }
+  for (const path of ['/api/auth/oidc/token', '/mcp', '/threads/socket/websocket', '/en/docs/guides/install-tuist',
+    '/tuist/tuist', '/tuist/i871-probe', '/i3694canary', '/tuist/tuist/previews/nope-1774x', '/blog/nope-12',
+    '/_i12_probe_x', '/marketing-markdown/cache', '/pricing']) {
+    assert.equal(artex(path), false, path);
+  }
+  assert.equal(artex('/', 'curl/7.88.1', 'search.tuist.dev'), false);
+});
+
+test('ARTEX rule is a non-skip custom rule that SBFM skips cannot bypass', () => {
+  const content = readFileSync(new URL('artex-fingerprints.yaml', import.meta.url), 'utf8');
+  assert.match(content, /^ {2}action: managed_challenge$/m);
+  assert.match(content, /^ {2}mode: read_only$/m);
+  // The skip rules must only skip SBFM, never the custom-rule phase this rule runs in.
+  for (const file of ['skip-sbfm-api-paths.yaml', 'skip-sbfm-marketing-pages.yaml']) {
+    const skip = readFileSync(new URL(file, import.meta.url), 'utf8');
+    assert.match(skip, /phases:\n\s+- http_request_sbfm\n(?!\s+- )/, file);
+    assert.doesNotMatch(skip, /\b(ruleset|phase): /, file);
+  }
+  // An attacker label on a skip-exempt machine path is still matched.
+  assert.equal(exempt(apiRule, '/api/projects', 'GET'), true);
+  assert.equal(artex('/api/projects', 'pentest-probe-i5938/1.0'), true);
+});
+
 test('all expressions fit Cloudflare limits', () => {
-  for (const rule of [apiRule, marketingRule, ...['public-pages-rate-limit.yaml', 'verified-crawlers-rate-limit.yaml']
+  for (const rule of [apiRule, marketingRule, artexRule, ...['public-pages-rate-limit.yaml', 'verified-crawlers-rate-limit.yaml']
     .flatMap((file) => [expression(file), expression(file, 'countingExpression')])]) {
     assert.ok(Buffer.byteLength(rule) <= 4096);
   }

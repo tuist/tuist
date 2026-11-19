@@ -26,6 +26,11 @@ These resources are reconciled by Flux through the Cloudflare operator. Editing 
 - Keep `/globe`, newsletter verification and database-backed project sitemaps outside this exemption. Project sitemap caching requires a separate visibility/SSO-safe design; no-store responses alone do not protect their SQL reads. Deploy BazelShowcase's bounded shared read-through cache before opening dated articles: cached values must not bypass current project/account privacy checks.
 - The rule was created in `read_only`. Activate it in a separate change only after the operator reports the expected proposed create, both updated rate limits reconcile, and the required server behavior is deployed. A local expression evaluator does not establish Cloudflare API validation or live reconciliation.
 
+## Attack-tool fingerprints
+
+- `artex-fingerprints.yaml` challenges only exact ARTEX labels (self-labelled pentest user agents, `/_i<n>_probe_*` and `/nope-<n>` canary paths). Never widen it to bare `probe` user agents: MCP census bots send those to `/mcp` hourly. `norma/0.4` stays origin-alerted, not challenged, because other agents share it and docs are open to agents.
+- The zone's plan has no `log` action, so the rule is `read_only` until an approved change sets `mode: active`. The SBFM skip rules must keep skipping only `http_request_sbfm`, or they would bypass it.
+
 ## Validation
 
 - Run `node --test infra/flux/cloudflare-config/test_skip_sbfm.mjs` from the repository root for complete-rule scope regression coverage of both SBFM skip rules (public docs/Markdown, marketing routes, project roots, protected dashboards, methods and existing machine paths). `.github/workflows/cloudflare-config-tests.yml` runs this credential-free check on pull requests and main changes.
