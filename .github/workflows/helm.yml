@@ -184,6 +184,8 @@ jobs:
         run: bash infra/helm/k8s-monitoring/test-runner-16vcpu-queue-alert.sh
       - name: Test remote execution alerts
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
+      - name: Test threat indicator alerts
+        run: python3 infra/helm/k8s-monitoring/test-threat-indicator-alerts.py
       - name: Test alert copies split across Pulse environments
         run: bash infra/helm/k8s-monitoring/test-pulse-environment-copies.sh
       - name: Test Kura thin pool alerts

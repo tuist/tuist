@@ -10022,6 +10022,72 @@ from Tempo's metrics generator; D is `$A / $B < 0.9 && $B >= 50`. Unpause only
 after previewing B: the span-metrics series and their environment label were
 not verified, and an empty B reads as healthy.
 
+### Threat indicator rules
+
+Three rules in folder `Alerts`, group **Threat indicators**, watch for the
+fingerprints of the ARTEX autonomous pentest platform from Bitrise's incident
+report (<https://bitrise.io/artex-incident-report>, Nov 19, 2026). They are
+recorded in
+[`threat-indicator-alert-rules.json`](threat-indicator-alert-rules.json) and
+checked by `test-threat-indicator-alerts.py`. They are not provisioned yet:
+create them through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true` once approved, and change the live rule and the
+file together afterwards. All three are production only, read Pulse SQL
+(`pulse-sql`), fire with no pending period, and route through the policy tree
+(`#notifications`).
+
+| Rule | UID |
+| --- | --- |
+| Threat indicator observed | `threat-indicator-observed` |
+| Attack-tool fingerprint at ingress | `threat-indicator-ingress-fingerprint` |
+| Sign-in attempts across many usernames | `threat-indicator-sign-in-username-spray` |
+
+#### Threat indicator observed
+
+`Tuist.ThreatIndicators` logs `threat indicator observed` with a bounded
+`threat_indicator` kind when a request carries a self-labelled pentest user
+agent (`user_agent:pentest_label`), the `norma/0.4` agent-SDK fetcher
+(`user_agent:norma`), a task-numbered canary path (`path:canary`) or a
+published actor address (`address:actor`), and when a user, organization or
+project is created with an intent-id or probe-style name (`name:intent_id`,
+`name:probe`, `name:actor`, `email:probe`, `email:actor`). The rule fires per
+kind on any line in the last 15 minutes.
+
+Find the lines in Pulse with `body LIKE '%threat indicator observed%'`. Request
+lines carry `client_address`, `method` and `request_path`; creation lines carry
+`threat_subject` (`account:<id>` or `project:<id>`). `user_agent:norma` alone
+is weak: other agents built on the same SDK send it. A pentest label, canary
+path or actor address is the tool introducing itself; check what the source
+did around it and whether the Cloudflare rule `artex-fingerprints`
+(`infra/flux/cloudflare-config/artex-fingerprints.yaml`) should move from
+`read_only` to `active`. A probe-named account or project is not proof alone;
+look at the account's sign-up source and activity before suspending it.
+
+#### Attack-tool fingerprint at ingress
+
+The same user-agent and canary-path patterns over ingress-nginx access lines,
+so requests that never reach the server's endpoint (or fail before it logs)
+are still seen. Access lines carry no host, so the `zzq-random-nonexist` host
+probe is covered only at Cloudflare. The line's first field is a Cloudflare
+edge address; take the client from the server line with the same request ID or
+from Cloudflare Security Events.
+
+#### Sign-in attempts across many usernames
+
+Bitrise's high-confidence behavioural indicator: one source making a single
+sign-in attempt against each of several usernames. Browser sign-in and
+`POST /api/auth` log `authentication attempt` with `auth_outcome`,
+`client_address` and `auth_principal`, an HMAC pseudonym of the email tried
+(keyed with the server secret, so emails are never logged). The rule counts
+distinct principals per `client_address` over failed attempts in the last hour
+and fires at four or more when there are at most two attempts per principal on
+average, so one person retrying a forgotten password does not count.
+
+Shared egress addresses (offices, VPNs, CI providers) can trip it. Check how
+many principals and attempts the address made and whether any later succeeded;
+the Cloudflare `leaked-credentials-challenge` rule and the sign-in rate limit
+already slow the attempts themselves.
+
 ## Useful investigation queries
 
 Current Kubernetes requests in flight:

@@ -1,0 +1,200 @@
+[
+  {
+    "annotations": {
+      "description": "Tuist.ThreatIndicators matched an ARTEX fingerprint (Bitrise incident report, Nov 2026): a self-labelled pentest or norma/0.4 user agent, a task-numbered canary path, a published actor address, or a probe-style account, organization or project name. The log line carries client_address and threat_subject.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#threat-indicator-observed",
+      "summary": "{{ $values.A.Value }} '{{ $labels.threat_indicator }}' threat indicator lines from the server in the last 15 minutes"
+    },
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "pulse-sql",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pulse-sql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT threat_indicator, count(*) AS value\nFROM (\n  SELECT COALESCE(regexp_match(body, 'threat_indicator=([^ ]+)')[1], 'unknown') AS threat_indicator\n  FROM opentelemetry_logs\n  WHERE timestamp > now() - INTERVAL '15 minutes'\n    AND json_get_string(resource_attributes, 'cluster') = 'tuist-production' AND json_get_string(resource_attributes, 'service_name') = 'tuist'\n    AND body LIKE '%threat indicator observed%'\n) l\nGROUP BY threat_indicator",
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "math"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "Threat indicators",
+    "title": "Threat indicator observed",
+    "uid": "threat-indicator-observed"
+  },
+  {
+    "annotations": {
+      "description": "Fallback for the server plug: ingress-nginx access lines that match the user-agent and path terms of the Cloudflare rule artex-fingerprints (infra/flux/cloudflare-config/artex-fingerprints.yaml; access lines carry no host). Fires even for requests the server never logs.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#attack-tool-fingerprint-at-ingress",
+      "summary": "{{ $values.A.Value }} ingress requests carried an ARTEX pentest label or canary path in the last 15 minutes"
+    },
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 900,
+          "to": 0
+        },
+        "datasourceUid": "pulse-sql",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pulse-sql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT count(*) AS value\nFROM opentelemetry_logs\nWHERE timestamp > now() - INTERVAL '15 minutes'\n  AND json_get_string(resource_attributes, 'cluster') = 'tuist-production' AND json_get_string(resource_attributes, 'service_name') = 'ingress-nginx'\n  AND regexp_like(body, '(?i)pentest-probe|authorized-pentest|authorized-security-research|research-readonly|research; read-only; pentest|[(]authorized read-only|/_i[0-9]{3,5}_probe_[a-z_]+|/nope-[0-9]{3,5}[/ ?]')",
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A > 0",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "math"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "Threat indicators",
+    "title": "Attack-tool fingerprint at ingress",
+    "uid": "threat-indicator-ingress-fingerprint"
+  },
+  {
+    "annotations": {
+      "description": "Bitrise's high-confidence behavioural indicator: one source trying a single sign-in against each of several usernames. Counts distinct auth_principal (HMAC pseudonyms of the email tried) per client_address over failed browser and POST /api/auth attempts. Retrying one forgotten password does not count; neither does a successful sign-in.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#sign-in-attempts-across-many-usernames",
+      "summary": "{{ $labels.client_address }} tried {{ $values.A.Value }} different usernames with at most two attempts each in the last hour"
+    },
+    "condition": "B",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 3600,
+          "to": 0
+        },
+        "datasourceUid": "pulse-sql",
+        "model": {
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "pulse-sql"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "rawQuery": true,
+          "rawSql": "SELECT client_address, count(DISTINCT principal) AS value\nFROM (\n  SELECT regexp_match(body, 'client_address=([^ ]+)')[1] AS client_address, regexp_match(body, 'auth_principal=([0-9a-f]+)')[1] AS principal, regexp_match(body, 'auth_outcome=([a-z_]+)')[1] AS outcome\n  FROM opentelemetry_logs\n  WHERE timestamp > now() - INTERVAL '1 hour'\n    AND json_get_string(resource_attributes, 'cluster') = 'tuist-production' AND json_get_string(resource_attributes, 'service_name') = 'tuist'\n    AND body LIKE '%authentication attempt%'\n) l\nWHERE outcome <> 'success' AND client_address IS NOT NULL AND principal IS NOT NULL\nGROUP BY client_address\nHAVING count(*) <= 2 * count(DISTINCT principal)",
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "B",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "$A >= 4",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "B",
+          "type": "math"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "Threat indicators",
+    "title": "Sign-in attempts across many usernames",
+    "uid": "threat-indicator-sign-in-username-spray"
+  }
+]
