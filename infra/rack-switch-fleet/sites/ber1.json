@@ -97,7 +97,20 @@
         }
       },
       "inter_site": {
-        "vlan": 4002
+        "vlan": 4002,
+        "prefix": "10.255.254.0/29",
+        "address": "10.255.254.1",
+        "members": [
+          {
+            "node": "ber1-edge-a",
+            "address": "10.255.254.2"
+          },
+          {
+            "node": "ber1-edge-b",
+            "address": "10.255.254.3"
+          }
+        ],
+        "status": "planned"
       }
     },
     "controller": {

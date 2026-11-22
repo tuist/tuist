@@ -574,8 +574,10 @@ fleet_prefix_mask() {
 # port, the carrier's link to another site's rack, carries the edges' link
 # VLAN (management.edge.inter_site.vlan) untagged and nothing else the same
 # way, so neither site's VLANs, which reuse the same ids, cross it. Until the
-# edges route over the link, no edge port or ISL tags that VLAN, so landing the
-# link's ports changes nothing a live port carries.
+# site's link is `live` (management.edge.inter_site.status), no edge port or
+# ISL tags that VLAN, so landing the link's ports changes nothing a live port
+# carries; once it is, the edges' legs and the ISL carry it tagged like the
+# other VLANs `carried_by` the edges, so either edge reaches the link.
 #
 # At a site with no management switch the management VLAN is one the edges
 # carry, and a port carries it untagged only when a management link lands on
@@ -591,7 +593,8 @@ fleet_port_settings() {
   local site_file="$1" device="$2" spec="$3"
   jq -r --argjson d "$device" --argjson spec "$spec" '
     ([.vlans[]? | select(.carried_by == null) | .id]) as $site_vlans |
-    ([.vlans[]? | select(.carried_by == "edges") | .id] - [.management.edge.inter_site.vlan // empty]) as $edge_vlans |
+    ([.vlans[]? | select(.carried_by == "edges") | .id] -
+      (if .management.edge.inter_site.status == "live" then [] else [.management.edge.inter_site.vlan // empty] end)) as $edge_vlans |
     (.management.vlan as $v | $edge_vlans | index($v) != null) as $management_on_uplinks |
     ([.nodes[]? | .links[] | select(.purpose == "management" and .switch == $d.name and .port != null) | .port]) as $management_ports |
     (.management.edge.wan.vlan // null) as $wan_vlan |
@@ -876,7 +879,8 @@ fleet_render() {
     printf '#\n'
   done < <(jq -r --argjson d "$device" '
     ([.vlans[]? | select(.carried_by == null) | .id]) as $site_vlans |
-    ([.vlans[]? | select(.carried_by == "edges") | .id] - [.management.edge.inter_site.vlan // empty]) as $edge_vlans |
+    ([.vlans[]? | select(.carried_by == "edges") | .id] -
+      (if .management.edge.inter_site.status == "live" then [] else [.management.edge.inter_site.vlan // empty] end)) as $edge_vlans |
     ([.nodes[]? | select(.role == "edge") | .links[] |
       select(.purpose == "data" and .switch == $d.name and .port != null) | .port]) as $edge_ports |
     $d.lags[]? |
