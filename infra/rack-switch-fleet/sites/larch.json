@@ -95,7 +95,20 @@
         }
       },
       "inter_site": {
-        "vlan": 4002
+        "vlan": 4002,
+        "prefix": "10.255.254.0/29",
+        "address": "10.255.254.4",
+        "members": [
+          {
+            "node": "larch-edge-a",
+            "address": "10.255.254.5"
+          },
+          {
+            "node": "larch-edge-b",
+            "address": "10.255.254.6"
+          }
+        ],
+        "status": "planned"
       }
     },
     "picos": {
