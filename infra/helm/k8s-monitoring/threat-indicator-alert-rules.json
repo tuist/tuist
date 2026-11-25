@@ -25,7 +25,7 @@
           "intervalMs": 1000,
           "maxDataPoints": 43200,
           "rawQuery": true,
-          "rawSql": "SELECT threat_indicator, count(*) AS value\nFROM (\n  SELECT COALESCE(regexp_match(body, 'threat_indicator=([^ ]+)')[1], 'unknown') AS threat_indicator\n  FROM opentelemetry_logs\n  WHERE timestamp > now() - INTERVAL '15 minutes'\n    AND json_get_string(resource_attributes, 'cluster') = 'tuist-production' AND json_get_string(resource_attributes, 'service_name') = 'tuist'\n    AND body LIKE '%threat indicator observed%'\n) l\nGROUP BY threat_indicator",
+          "rawSql": "SELECT threat_indicator, count(*) AS value\nFROM (\n  SELECT COALESCE(regexp_match(body, '.*threat_indicator=([a-z_]+:[a-z_]+)')[1], 'unknown') AS threat_indicator\n  FROM opentelemetry_logs\n  WHERE timestamp > now() - INTERVAL '15 minutes'\n    AND json_get_string(resource_attributes, 'cluster') = 'tuist-production' AND json_get_string(resource_attributes, 'service_name') = 'tuist'\n    AND body LIKE '%] threat indicator observed'\n) l\nGROUP BY threat_indicator",
           "refId": "A"
         }
       },
@@ -133,9 +133,9 @@
   },
   {
     "annotations": {
-      "description": "Bitrise's high-confidence behavioural indicator: one source trying a single sign-in against each of several usernames. Counts distinct auth_principal (HMAC pseudonyms of the email tried) per client_address over failed browser and POST /api/auth attempts. Retrying one forgotten password does not count; neither does a successful sign-in.",
+      "description": "Bitrise's high-confidence behavioural indicator: one source trying a single sign-in against each of several usernames. Counts, per client_address, the distinct auth_principal values (HMAC pseudonyms of the email tried) with at most two failed browser or POST /api/auth attempts in the last hour. Usernames tried more often (a forgotten password) are not counted, and do not hide the ones tried once; successful sign-ins are ignored.",
       "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#sign-in-attempts-across-many-usernames",
-      "summary": "{{ $labels.client_address }} tried {{ $values.A.Value }} different usernames with at most two attempts each in the last hour"
+      "summary": "{{ $labels.client_address }} made at most two failed sign-in attempts each against {{ $values.A.Value }} different usernames in the last hour"
     },
     "condition": "B",
     "data": [
@@ -157,7 +157,7 @@
           "intervalMs": 1000,
           "maxDataPoints": 43200,
           "rawQuery": true,
-          "rawSql": "SELECT client_address, count(DISTINCT principal) AS value\nFROM (\n  SELECT regexp_match(body, 'client_address=([^ ]+)')[1] AS client_address, regexp_match(body, 'auth_principal=([0-9a-f]+)')[1] AS principal, regexp_match(body, 'auth_outcome=([a-z_]+)')[1] AS outcome\n  FROM opentelemetry_logs\n  WHERE timestamp > now() - INTERVAL '1 hour'\n    AND json_get_string(resource_attributes, 'cluster') = 'tuist-production' AND json_get_string(resource_attributes, 'service_name') = 'tuist'\n    AND body LIKE '%authentication attempt%'\n) l\nWHERE outcome <> 'success' AND client_address IS NOT NULL AND principal IS NOT NULL\nGROUP BY client_address\nHAVING count(*) <= 2 * count(DISTINCT principal)",
+          "rawSql": "SELECT client_address, count(*) AS value\nFROM (\n  SELECT client_address, principal\n  FROM (\n    SELECT regexp_match(body, '.*client_address=([^ ]+)')[1] AS client_address, regexp_match(body, '.*auth_principal=([0-9a-f]{16})')[1] AS principal, regexp_match(body, '.*auth_outcome=([a-z_]+)')[1] AS outcome\n    FROM opentelemetry_logs\n    WHERE timestamp > now() - INTERVAL '1 hour'\n      AND json_get_string(resource_attributes, 'cluster') = 'tuist-production' AND json_get_string(resource_attributes, 'service_name') = 'tuist'\n      AND body LIKE '%] authentication attempt'\n  ) l\n  WHERE outcome <> 'success' AND client_address IS NOT NULL AND principal IS NOT NULL\n  GROUP BY client_address, principal\n  HAVING count(*) <= 2\n) p\nGROUP BY client_address",
           "refId": "A"
         }
       },

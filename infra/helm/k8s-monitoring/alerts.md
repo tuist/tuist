@@ -10053,7 +10053,7 @@ project is created with an intent-id or probe-style name (`name:intent_id`,
 `name:probe`, `name:actor`, `email:probe`, `email:actor`). The rule fires per
 kind on any line in the last 15 minutes.
 
-Find the lines in Pulse with `body LIKE '%threat indicator observed%'`. Request
+Find the lines in Pulse with `body LIKE '%] threat indicator observed'`. Request
 lines carry `client_address`, `method` and `request_path`; creation lines carry
 `threat_subject` (`account:<id>` or `project:<id>`). `user_agent:norma` alone
 is weak: other agents built on the same SDK send it. A pentest label, canary
@@ -10062,6 +10062,16 @@ did around it and whether the Cloudflare rule `artex-fingerprints`
 (`infra/flux/cloudflare-config/artex-fingerprints.yaml`) should move from
 `read_only` to `active`. A probe-named account or project is not proof alone;
 look at the account's sign-up source and activity before suspending it.
+
+`request_id` and `request_path` print before the other metadata and carry
+client-chosen text (Plug accepts any 20–200 byte `x-request-id`), so both
+server queries take the last `client_address=`, `auth_principal=` and
+`threat_indicator=` in the line and match the message at its end;
+`test-threat-indicator-alerts.py` replays injected lines in the metadata order
+of `server/config/config.exs`. Off the Cloudflare path the client address
+falls back to `X-Forwarded-For`, which the client controls; the server logs it
+only when it parses as an IP, but a direct-to-origin client can still name
+any address, including a published actor address.
 
 #### Attack-tool fingerprint at ingress
 
@@ -10078,10 +10088,11 @@ Bitrise's high-confidence behavioural indicator: one source making a single
 sign-in attempt against each of several usernames. Browser sign-in and
 `POST /api/auth` log `authentication attempt` with `auth_outcome`,
 `client_address` and `auth_principal`, an HMAC pseudonym of the email tried
-(keyed with the server secret, so emails are never logged). The rule counts
-distinct principals per `client_address` over failed attempts in the last hour
-and fires at four or more when there are at most two attempts per principal on
-average, so one person retrying a forgotten password does not count.
+(keyed with a key derived from the server secret, so emails are never
+logged). The rule counts, per `client_address`, the principals with at most two
+failed attempts in the last hour and fires at four or more. A username tried
+more often (someone retrying a forgotten password) is left out without hiding
+the ones tried once.
 
 Shared egress addresses (offices, VPNs, CI providers) can trip it. Check how
 many principals and attempts the address made and whether any later succeeded;
