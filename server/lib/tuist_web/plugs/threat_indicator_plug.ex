@@ -13,7 +13,7 @@ defmodule TuistWeb.Plugs.ThreatIndicatorPlug do
 
   def call(conn, _opts) do
     user_agent = conn |> Plug.Conn.get_req_header("user-agent") |> List.first()
-    address = TuistWeb.RemoteIp.get(conn)
+    address = conn |> TuistWeb.RemoteIp.get() |> ThreatIndicators.client_address()
 
     case ThreatIndicators.request_indicators(user_agent, conn.request_path, address) do
       [] ->

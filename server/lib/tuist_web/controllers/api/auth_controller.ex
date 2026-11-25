@@ -393,7 +393,7 @@ defmodule TuistWeb.API.AuthController do
       auth_outcome: password_outcome(result),
       auth_principal: Tuist.ThreatIndicators.principal(email),
       # This pipeline has no observability context, so attach the source here.
-      client_address: RemoteIp.get(conn)
+      client_address: conn |> RemoteIp.get() |> Tuist.ThreatIndicators.client_address()
     )
 
     case result do

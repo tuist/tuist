@@ -986,7 +986,14 @@ duration, a correlation identifier, and the originating client network address.
 The network address is recorded so that authentication failures, which carry no
 account, can be attributed to a source at all; it is the only personal data in
 these records beyond the account handle. Sign-in attempts additionally carry an
-explicit outcome. Logs deliberately exclude credentials, tokens, and request
+explicit outcome and `auth_principal`, a keyed pseudonym (truncated HMAC-SHA256
+under a key derived from the server secret) of the email tried, never the email
+itself; it lets alerts count distinct usernames tried per address. To find an
+account's attempts for an export, compute the pseudonym of its email with
+`Tuist.ThreatIndicators.principal/1` and search for it. Requests, sign-ups and
+project creations matching attack-tool fingerprints carry a bounded
+`threat_indicator` kind and, for creations, `threat_subject` (`account:<id>` or
+`project:<id>`). Logs deliberately exclude credentials, tokens, and request
 bodies. Genuine action-cache misses additionally carry `cache_outcome=miss`;
 only 1% of their routine GET 404 completion entries are retained. Operator-access
 audit records and unexpected failures are exempt from that sampling. Oban

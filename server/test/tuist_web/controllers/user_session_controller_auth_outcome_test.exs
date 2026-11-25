@@ -7,10 +7,12 @@ defmodule TuistWeb.UserSessionControllerAuthOutcomeTest do
 
   import TuistTestSupport.Fixtures.AccountsFixtures
 
+  alias TuistWeb.RateLimit.Auth
+
   setup do
     # The login bucket is keyed by client address, which every test shares, so
     # earlier sign-in tests in the suite can exhaust it and log `rate_limited`.
-    stub(TuistWeb.RateLimit.Auth, :hit, fn _conn -> {:allow, 1} end)
+    stub(Auth, :hit, fn _conn -> {:allow, 1} end)
     %{user: user_fixture(preload: [:account])}
   end
 
@@ -57,6 +59,21 @@ defmodule TuistWeb.UserSessionControllerAuthOutcomeTest do
       assert log =~ "client_address="
       refute log =~ "ci-bot@example.com"
       refute log =~ user.email
+    end
+  end
+
+  describe "POST /users/log_in when rate limited" do
+    # A spray that trips the rate limit still has to count per username.
+    test "records the principal of a rate-limited attempt", %{conn: conn, user: user} do
+      stub(Auth, :hit, fn _conn -> {:deny, 1} end)
+
+      log =
+        capture_info_log(fn ->
+          post(conn, ~p"/users/log_in", %{"user" => %{"email" => user.email, "password" => "x"}})
+        end)
+
+      assert log =~ "auth_outcome=rate_limited"
+      assert log =~ ~r/auth_principal=[0-9a-f]{16}/
     end
   end
 

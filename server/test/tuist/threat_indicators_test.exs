@@ -1,5 +1,6 @@
 defmodule Tuist.ThreatIndicatorsTest do
   use ExUnit.Case, async: true
+  use Mimic
 
   alias Tuist.ThreatIndicators
 
@@ -68,6 +69,10 @@ defmodule Tuist.ThreatIndicatorsTest do
             "my-probe1234567",
             "i1234567",
             "i871-probe-runner-tests",
+            "i386",
+            "i686-linux",
+            "i7000",
+            "i123",
             nil
           ] do
         assert ThreatIndicators.name_indicator(name) == nil, inspect(name)
@@ -93,6 +98,28 @@ defmodule Tuist.ThreatIndicatorsTest do
       assert principal =~ ~r/\A[0-9a-f]{16}\z/
       refute principal == ThreatIndicators.principal("bot2@example.com")
       assert ThreatIndicators.principal(nil) == nil
+    end
+
+    test "is not derived from the session secret directly and is omitted without a secret" do
+      secret = Tuist.Environment.secret_key_base()
+      email = "bot@example.com"
+
+      refute ThreatIndicators.principal(email) ==
+               :hmac |> :crypto.mac(:sha256, secret, email) |> binary_part(0, 8) |> Base.encode16(case: :lower)
+
+      stub(Tuist.Environment, :secret_key_base, fn -> nil end)
+      assert ThreatIndicators.principal(email) == nil
+    end
+  end
+
+  describe "client_address/1" do
+    test "keeps IPv4 and IPv6 addresses and drops anything else" do
+      assert ThreatIndicators.client_address("203.0.113.7") == "203.0.113.7"
+      assert ThreatIndicators.client_address("2001:db8::1") == "2001:db8::1"
+
+      for value <- ["spoofed-ip", "1.2.3.4 auth_principal=00", "", nil] do
+        assert ThreatIndicators.client_address(value) == nil, inspect(value)
+      end
     end
   end
 end

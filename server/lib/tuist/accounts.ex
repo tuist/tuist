@@ -1322,10 +1322,6 @@ defmodule Tuist.Accounts do
     end
   end
 
-  # Tries the next numeric suffix when an email-derived handle is taken. Each
-  # attempt runs in a savepoint: a failed insert would otherwise abort the
-  # transaction, including one the caller wraps around `create_user/2`, such as
-  # SCIM provisioning, and every later attempt in it would raise.
   # ARTEX-style throw-away sign-ups (i3694canary, pentestprobe-1d2bf9). Flagged
   # for review, not refused: a name alone is too weak a signal to block on.
   defp flag_threat_indicators(%Account{id: id, name: handle}, email) do
@@ -1335,6 +1331,10 @@ defmodule Tuist.Accounts do
     )
   end
 
+  # Tries the next numeric suffix when an email-derived handle is taken. Each
+  # attempt runs in a savepoint: a failed insert would otherwise abort the
+  # transaction, including one the caller wraps around `create_user/2`, such as
+  # SCIM provisioning, and every later attempt in it would raise.
   defp insert_user_account(repo, attrs, email, opts) do
     {handle, opts} = user_handle(email, opts)
     changeset = Account.create_changeset(%Account{}, Map.put(attrs, :name, handle))

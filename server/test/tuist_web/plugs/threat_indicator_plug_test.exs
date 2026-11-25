@@ -24,6 +24,20 @@ defmodule TuistWeb.Plugs.ThreatIndicatorPlugTest do
     assert log =~ "request_path=/_i6084_probe_missing"
   end
 
+  test "does not log a forwarded-for value that is not an address" do
+    log =
+      capture_log([level: :warning], fn ->
+        :get
+        |> conn("/_i6084_probe_missing")
+        |> put_req_header("x-forwarded-for", "x client_address=74.211.97.67")
+        |> ThreatIndicatorPlug.call([])
+      end)
+
+    assert log =~ "threat_indicator=path:canary"
+    refute log =~ "client_address="
+    refute log =~ "address:actor"
+  end
+
   test "logs nothing for an ordinary request" do
     log =
       capture_log([level: :warning], fn ->

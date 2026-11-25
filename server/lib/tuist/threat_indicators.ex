@@ -29,7 +29,10 @@ defmodule Tuist.ThreatIndicators do
   # (i871-probe, i1170certs, i3694canary), the throw-away probe accounts
   # (pentestprobe-1d2bf9, pentest-probe-v2-..., idor-probe-812) and the
   # pq/probe-numbered sign-up bursts (pqp390718, probe3196914374).
-  @intent_name ~r/^i\d{3,5}[a-z-]{0,12}$/i
+  # A letter must follow the digits (after an optional hyphen), so bare
+  # numbers (i7000, email-derived i123) and x86 names (i386, i686-linux) do
+  # not match.
+  @intent_name ~r/^(?!i[3-6]86(?:-|$))i\d{3,5}-?[a-z][a-z-]{0,11}$/i
   @probe_name ~r/^(pentest-?prob|idor-probe)|^(pqprobe|pqp|probe)\d{6,10}$/i
   @probe_email ~r/^pentest-?prob[a-z0-9-]*@/i
   # Published actor identities and source addresses.
@@ -82,15 +85,39 @@ defmodule Tuist.ThreatIndicators do
   known emails.
   """
   def principal(email) when is_binary(email) do
-    key = Tuist.Environment.secret_key_base() || ""
+    # Without a secret the pseudonym could be reversed by hashing a list of
+    # known emails, so log none rather than an unkeyed one.
+    case Tuist.Environment.secret_key_base() do
+      secret when is_binary(secret) and secret != "" ->
+        # A key derived for this purpose only, not the session-signing secret.
+        key = :crypto.mac(:hmac, :sha256, secret, "tuist auth principal")
 
-    :hmac
-    |> :crypto.mac(:sha256, key, email |> String.trim() |> String.downcase())
-    |> binary_part(0, 8)
-    |> Base.encode16(case: :lower)
+        :hmac
+        |> :crypto.mac(:sha256, key, email |> String.trim() |> String.downcase())
+        |> binary_part(0, 8)
+        |> Base.encode16(case: :lower)
+
+      _ ->
+        nil
+    end
   end
 
   def principal(_email), do: nil
+
+  @doc """
+  The address when it parses as an IP, else nil. Off the Cloudflare path the
+  client address falls back to the first `X-Forwarded-For` entry, which the
+  client controls; logging only real addresses keeps that from writing
+  arbitrary text into the fields alerts group by.
+  """
+  def client_address(address) when is_binary(address) do
+    case :inet.parse_address(String.to_charlist(address)) do
+      {:ok, _ip} -> address
+      {:error, _reason} -> nil
+    end
+  end
+
+  def client_address(_address), do: nil
 
   @doc "Logs every indicator kind with the given metadata."
   def observed(indicators, metadata \\ []) do

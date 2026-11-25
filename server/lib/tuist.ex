@@ -11,6 +11,7 @@ defmodule Tuist do
     # that `Tuist.OnceEvents` projects from.
     deps: [Once],
     exports: [
+      ThreatIndicators,
       # Marketing
       # -----
       # These modules contain utilities that are used for the marketing-related
