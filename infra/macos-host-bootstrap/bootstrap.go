@@ -453,6 +453,10 @@ type Config struct {
 	// Actions cache entries. Set with CustomCacheURL, tart-kubelet serves the
 	// Actions cache to the host's guests and the VM guard lets them reach it.
 	ActionsCacheStoreURL string
+	// BlockCacheVolumes serves custom cache volumes as USB disks Tart hot-plugs
+	// (podagent.BlockVolumes in tart-kubelet). It needs a Tart built from
+	// infra/tart-build; only staging sets it.
+	BlockCacheVolumes bool
 }
 
 // Run executes the bootstrap. Idempotent: re-running on a partially-
@@ -1180,6 +1184,9 @@ func renderLaunchdPlist(cfg Config) string {
 			runnerCacheArg += fmt.Sprintf("\n    <string>--custom-cache-url=%s</string>\n    <string>--custom-cache-namespace=%s</string>\n    <string>--custom-cache-service-account=%s</string>", xmlEscape(cfg.CustomCacheURL), xmlEscape(cfg.CustomCacheNamespace), xmlEscape(cfg.CustomCacheServiceAccount))
 			if cfg.ActionsCacheStoreURL != "" {
 				runnerCacheArg += fmt.Sprintf("\n    <string>--actions-cache-store=%s</string>", xmlEscape(cfg.ActionsCacheStoreURL))
+			}
+			if cfg.BlockCacheVolumes {
+				runnerCacheArg += "\n    <string>--block-cache-volumes</string>"
 			}
 		}
 	}
