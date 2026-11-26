@@ -14124,6 +14124,16 @@ components:
           type: string
           x-struct:
           x-validate:
+        matched_pattern:
+          description: "On `tracked_file_changed`, the tracked-file pattern `matched_path` matched: one of the build system's defaults or one of the request's `tracked_files`."
+          type: string
+          x-struct:
+          x-validate:
+        matched_pattern_default:
+          description: "Sent with `matched_pattern`: whether it's one of the build system's defaults rather than one of the request's `tracked_files`. A default can be opted out of with a `!` pattern."
+          type: boolean
+          x-struct:
+          x-validate:
         outcome:
           description: "`selected` or `fallback`. On `fallback` the client runs default selective testing: the tests in the modules hashing left. A plain string so new outcomes don't break older clients, which treat an unknown outcome as `fallback`."
           type: string
@@ -18238,7 +18248,7 @@ components:
           items:
             properties:
               affected_modules:
-                description: "The test modules the file can affect, from the client's project graph. An empty list means no target owns the file; absent means the client couldn't classify it."
+                description: "The test modules the file is test code of, from the client's project graph; empty when it's none's. A module that gained a file (status `A`) is never skipped whole, so a test the file adds runs. Selection doesn't otherwise read it: a changed file no coverage evidence includes selects nothing unless it's a tracked file."
                 items:
                   type: string
                   x-struct:
@@ -18340,6 +18350,15 @@ components:
         platform:
           description: The platform the tests run on. Absent where the build system has none.
           type: string
+          x-struct:
+          x-validate:
+        tracked_files:
+          description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          type: array
           x-struct:
           x-validate:
         xcode:
@@ -52738,7 +52757,7 @@ paths:
                   items:
                     properties:
                       affected_modules:
-                        description: "The test modules the file can affect, from the client's project graph. An empty list means no target owns the file; absent means the client couldn't classify it."
+                        description: "The test modules the file is test code of, from the client's project graph; empty when it's none's. A module that gained a file (status `A`) is never skipped whole, so a test the file adds runs. Selection doesn't otherwise read it: a changed file no coverage evidence includes selects nothing unless it's a tracked file."
                         items:
                           type: string
                           x-struct:
@@ -52840,6 +52859,15 @@ paths:
                 platform:
                   description: The platform the tests run on. Absent where the build system has none.
                   type: string
+                  x-struct:
+                  x-validate:
+                tracked_files:
+                  description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+                  items:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  type: array
                   x-struct:
                   x-validate:
                 xcode:
