@@ -26502,7 +26502,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/TestImpactRun/outcome`.
             public var outcome: Swift.String
-            /// Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, or `tracked_file_changed`.
+            /// Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `tracked_file_changed`, or `dirty_checkout`.
             ///
             /// - Remark: Generated from `#/components/schemas/TestImpactRun/reason`.
             public var reason: Swift.String?
@@ -26517,7 +26517,7 @@ public enum Components {
             ///   - id: The impact run. Sent as `test_impact_run_id` when planning shards (on `selected`) and when uploading the test run (always).
             ///   - matched_path: The file that caused the fallback, such as the tracked file that changed.
             ///   - outcome: `selected` or `fallback`. On `fallback` the client runs default selective testing: the tests in the modules hashing left. A plain string so new outcomes don't break older clients, which treat an unknown outcome as `fallback`.
-            ///   - reason: Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, or `tracked_file_changed`.
+            ///   - reason: Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `tracked_file_changed`, or `dirty_checkout`.
             ///   - skipped_tests: The tests not to run, present when the outcome is `selected`. Sharded runs ignore it and read each shard's list from the shard instead. A test the server doesn't know, such as one added in this change, is never on it and runs.
             public init(
                 counts: Components.Schemas.TestImpactRun.countsPayload? = nil,
@@ -32283,6 +32283,10 @@ public enum Components {
                 ///
                 /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/changed_filesPayload/blob`.
                 public var blob: Swift.String?
+                /// Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/changed_filesPayload/dirty`.
+                public var dirty: Swift.Bool?
                 /// The repository-relative path.
                 ///
                 /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/changed_filesPayload/path`.
@@ -32296,22 +32300,26 @@ public enum Components {
                 /// - Parameters:
                 ///   - affected_modules: The test modules the file can affect, from the client's project graph. An empty list means no target owns the file; absent means the client couldn't classify it.
                 ///   - blob: The file's blob in the checkout. Required except for deleted files.
+                ///   - dirty: Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell.
                 ///   - path: The repository-relative path.
                 ///   - status: The change, as `git diff --raw` reports it.
                 public init(
                     affected_modules: [Swift.String]? = nil,
                     blob: Swift.String? = nil,
+                    dirty: Swift.Bool? = nil,
                     path: Swift.String,
                     status: Swift.String
                 ) {
                     self.affected_modules = affected_modules
                     self.blob = blob
+                    self.dirty = dirty
                     self.path = path
                     self.status = status
                 }
                 public enum CodingKeys: String, CodingKey {
                     case affected_modules
                     case blob
+                    case dirty
                     case path
                     case status
                 }
@@ -129272,6 +129280,10 @@ public enum Operations {
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/changed_filesPayload/blob`.
                         public var blob: Swift.String?
+                        /// Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/changed_filesPayload/dirty`.
+                        public var dirty: Swift.Bool?
                         /// The repository-relative path.
                         ///
                         /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/changed_filesPayload/path`.
@@ -129285,22 +129297,26 @@ public enum Operations {
                         /// - Parameters:
                         ///   - affected_modules: The test modules the file can affect, from the client's project graph. An empty list means no target owns the file; absent means the client couldn't classify it.
                         ///   - blob: The file's blob in the checkout. Required except for deleted files.
+                        ///   - dirty: Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell.
                         ///   - path: The repository-relative path.
                         ///   - status: The change, as `git diff --raw` reports it.
                         public init(
                             affected_modules: [Swift.String]? = nil,
                             blob: Swift.String? = nil,
+                            dirty: Swift.Bool? = nil,
                             path: Swift.String,
                             status: Swift.String
                         ) {
                             self.affected_modules = affected_modules
                             self.blob = blob
+                            self.dirty = dirty
                             self.path = path
                             self.status = status
                         }
                         public enum CodingKeys: String, CodingKey {
                             case affected_modules
                             case blob
+                            case dirty
                             case path
                             case status
                         }
