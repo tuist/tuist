@@ -1,0 +1,29 @@
+name: Automation App key
+
+# Fails when a job outside a main-only environment can use the Tuist
+# Automation GitHub App key. See .github/scripts/automation-app-key-check.py.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - .github/**
+  pull_request:
+    paths:
+      - .github/**
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Automation App key stays in main-only environments
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - run: python3 -m pip install PyYAML==6.0.3
+      - run: python3 .github/scripts/automation-app-key-check.py

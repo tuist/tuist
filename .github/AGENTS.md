@@ -92,8 +92,9 @@ guard also lives in the workflow it protects. The `server-k8s-production`
 environment's main-only branch policy and required reviewers remain the
 control; those settings are not in the repository.
 
-The repository-level `OP_SERVICE_ACCOUNT_TOKEN` reads the `tuist` vault (Cloudflare,
-the Automation GitHub App key). Set it only in the env of the
+The repository-level `OP_SERVICE_ACCOUNT_TOKEN` reads the `tuist` vault (Cloudflare).
+Every branch's workflows can read repository secrets, so never put a credential
+that can write to `main` behind it. Set it only in the env of the
 steps that call `op`, never at job or workflow level, and never in a job that
 builds pull request or branch code, including team members' pull requests.
 
@@ -113,8 +114,12 @@ Never add a personal access token. Use `github.token` with job `permissions:`
 first; jobs a pull request can reach use the read-only Tuist CI App
 (`vars.TUIST_CI_APP_CLIENT_ID`, `secrets.TUIST_CI_APP_PRIVATE_KEY`); writes
 `GITHUB_TOKEN` cannot make (other repositories, tags at off-main commits) use
-`actions/github-app-token` in main-only release jobs, naming every repository
-and permission. A job that checks out a release branch loads that action from
+`actions/github-app-token` with `secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY`,
+naming every repository and permission. That secret exists only in the
+main-only environments `github-automation`, `gradle-plugin-portal` and
+`hex-publish`, so the job must name one of them literally (not through an
+expression); `scripts/automation-app-key-check.py` (`automation-app-key.yml`)
+enforces it. A job that checks out a release branch loads that action from
 `github.sha`, since older branches lack it. See "GitHub tokens in CI" in
 `infra/credential-rotation.md`.
 

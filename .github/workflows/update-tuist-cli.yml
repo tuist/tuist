@@ -32,6 +32,8 @@ jobs:
     name: Update Tuist CLI
     if: github.repository == 'tuist/tuist'
     runs-on: ubuntu-latest
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -86,35 +88,18 @@ jobs:
           # Installing tuist unlocked rewrites its mise.lock entry across all
           # platforms (checksums come from the release SHASUMS, so one host
           # covers macOS and Linux).
-          install_args: "tuist 1password-cli"
+          install_args: "tuist"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
-      - name: Load GitHub App credentials from 1Password
-        id: app-credentials
-        if: steps.resolve.outputs.changed == 'true'
-        env:
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-        run: |
-          set -euo pipefail
-          # Not GITHUB_ENV: its values are printed unmasked in every later step's
-          # env. add-mask matches single lines, so each PEM line is masked.
-          key="$(op read 'op://tuist/Tuist Automation GitHub App/private-key')"
-          while IFS= read -r line; do
-            [ -n "$line" ] && echo "::add-mask::$line"
-          done <<< "$key"
-          {
-            echo "app-id=$(op read 'op://tuist/Tuist Automation GitHub App/app-id')"
-            echo "private-key<<__OP_PEM__"
-            printf '%s\n' "$key"
-            echo "__OP_PEM__"
-          } >> "$GITHUB_OUTPUT"
       - name: Mint a GitHub App token
         id: app-token
         if: steps.resolve.outputs.changed == 'true'
         uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547 # v1.12.0
         with:
-          app-id: ${{ steps.app-credentials.outputs.app-id }}
-          private-key: ${{ steps.app-credentials.outputs.private-key }}
+          # The Tuist Automation App. Its key exists only in the main-only
+          # github-automation environment this job runs in.
+          app-id: 4086013
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
       - name: Open pull request
         id: pr
         if: steps.resolve.outputs.changed == 'true'

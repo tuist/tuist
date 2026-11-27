@@ -58,6 +58,8 @@ jobs:
     needs: check
     if: needs.check.outputs.should-release == 'true'
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -92,7 +94,7 @@ jobs:
       - id: app-token
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           repositories: agent-skills,agent-plugin,cursor-plugin,claude-plugin
           permission-contents: write
 

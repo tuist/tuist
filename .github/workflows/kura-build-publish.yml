@@ -289,6 +289,8 @@ jobs:
     name: Publish Kura GitHub Release
     needs: [release-kura-prepare, release-kura-binaries, release-kura-docker]
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     permissions:
       contents: write
@@ -315,7 +317,7 @@ jobs:
       - id: release-token
         uses: ./.github-app-token/.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
 

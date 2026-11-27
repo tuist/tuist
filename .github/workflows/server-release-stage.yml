@@ -659,6 +659,8 @@ jobs:
         needs.check-releases.outputs.xcresult-processor-image-should-release == 'true'
       )
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 30
     concurrency:
       group: publish-releases-${{ github.run_id }}
@@ -684,7 +686,7 @@ jobs:
       - id: release-token
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
 
@@ -831,6 +833,8 @@ jobs:
     # promote trains, so it is no longer tagged here.
     if: always() && needs.check-releases.result == 'success'
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 10
     # `publish-releases` gates its GitHub Release steps on these so it can
     # never create, through `action-gh-release`'s `tag_name`, a tag this job
@@ -859,7 +863,7 @@ jobs:
       - id: release-token
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
       - name: Create and push fleet/runtime component tags

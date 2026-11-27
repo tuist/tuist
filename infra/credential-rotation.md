@@ -133,7 +133,7 @@ takes for a rotated value to be used.
 | Per-env ESO service account token | 1Password `Founders`, referenced by item UUID (`bootstrap-workload.sh` step 9, `op://Founders/${OP_TOKEN_ID}/credential`) | `onepassword/onepassword-sa-token` in each workload cluster; read by ESO's `onepassword` ClusterSecretStore (vault `tuist-k8s-<env>`, [`k8s/mgmt/bootstrap/onepassword-secretstore.yaml`](k8s/mgmt/bootstrap/onepassword-secretstore.yaml)) | **Restart ESO**: its 1Password SDK client caches the token for the controller's lifetime | Same service account as the env's GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` ([`eso-token-refresh.yml`](../.github/workflows/eso-token-refresh.yml)), which also reads `kubeconfig: tuist-<env>`. Recovery workflow: **ESO Token Refresh**. |
 | Mgmt ESO service account token (`tuist-mgmt-k8s`) | 1Password `Founders`, item `sfbjwcktutbhtilzjatwx3rkdy` | `onepassword/onepassword-sa-token` on the mgmt cluster; read-only on `tuist-k8s-mgmt` | Restart ESO on mgmt | Procedure in the header of [`k8s/mgmt/external-secrets.yaml`](k8s/mgmt/external-secrets.yaml). |
 | GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` (`server-k8s-<env>`, `mgmt-hetzner`, others) | GitHub Environment secrets | Deploy and mgmt workflows (`op document get "kubeconfig: tuist-<env>"`, `op read`) | Next workflow run | Scope per token is **unverified** from the repo. |
-| Repo-level `OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret | Reads vault `tuist` (Cloudflare, Tuist Automation GitHub App) for docs, handbook, status and automation jobs | Next run | Signing and publish keys moved out to per-environment tokens; see [Release signing and publishing credentials](#release-signing-and-publishing-credentials). Until that rollout's step 6, the vault still holds them. |
+| Repo-level `OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret | Reads vault `tuist` (Cloudflare; until the cut-over below, also the Tuist Automation GitHub App key) for docs, handbook, status and automation jobs | Next run | Signing and publish keys moved out to per-environment tokens; see [Release signing and publishing credentials](#release-signing-and-publishing-credentials). Until that rollout's step 6, the vault still holds them. |
 | Release environment `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` (`apple-signing`, `app-release`, `google-play`, `gradle-plugin-portal`) | GitHub Environment secrets | One read-only service account per environment | Next run | Rotate with 1Password's Rotate Token (sets an overlap), then `gh secret set RELEASE_OP_SERVICE_ACCOUNT_TOKEN --env <environment>`. |
 | `CACHE_OP_SERVICE_ACCOUNT_TOKEN`, `ATLAS_OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secrets | Cache and Atlas deploy workflows (vaults `cache`, `atlas-k8s-production`) | Next run | |
 | 1Password `Founders` vault | 1Password | Humans; bootstrap scripts read `tuist-workloads` (Hetzner), `cloudflare-tuist-dns`, `cloudflare-origin-cert-tuist-dev`, the ESO tokens | n/a | Root of trust for every env. A Founders compromise means rotating everything below. |
@@ -282,7 +282,7 @@ then revoke the old value.
 | `GITHUB_APP` | app_id, client_id, client_secret, webhook_secret, `private-key.pem` | GitHub App settings (Tuist GitHub App) | Separate Secret `<release>-github-external-secrets`. GitHub allows two private keys at once: generate the new key, deploy, then delete the old one. The webhook secret is a hard cut. Key rotation and permission review: [GitHub App thread](https://ampcode.com/threads/T-01a1e430-e75d-72d2-b718-9c50ba61d9c3). |
 | `BUILDERS_FLEET_GITHUB_APP` | app-id, installation-id, private-key | GitHub App | VM image builder runners. |
 | `FLUX_GITHUB_APP` (mgmt) | app_id, installation_id, `private-key.pem` | GitHub App | `flux-system/flux-system`; Flux reconnects on the next fetch. |
-| Tuist Automation GitHub App | vault `tuist` (app-id, private-key) | GitHub App | CI release and deploy jobs on main; see [GitHub tokens in CI](#github-tokens-in-ci). |
+| Tuist Automation GitHub App | Environment secret `TUIST_AUTOMATION_APP_PRIVATE_KEY` of `github-automation`, `gradle-plugin-portal` and `hex-publish` (all main-only); app ID 4086013 | GitHub App | CI release and deploy jobs on main; see [GitHub tokens in CI](#github-tokens-in-ci). |
 | Tuist CI GitHub App | repository variable `TUIST_CI_APP_CLIENT_ID`, secret `TUIST_CI_APP_PRIVATE_KEY` | GitHub App | Read-only, reachable from pull requests; see [GitHub tokens in CI](#github-tokens-in-ci). |
 | `GITHUB_TOKEN_UPDATE_PACKAGE_RELEASES` | PAT | GitHub | Stays for now; see [PATs that remain](#pats-that-remain). |
 | `REGISTRY/REGISTRY_GITHUB_TOKEN` | PAT | GitHub | Fallback for the registry mirror; see [PATs that remain](#pats-that-remain). |
@@ -572,36 +572,70 @@ first of these that is enough:
    `app.yml` and `community-notifications.yml`. Fork pull requests get no
    secrets and skip those steps, as before.
 3. **Tuist Automation GitHub App**, for writes `GITHUB_TOKEN` cannot make, only
-   in release and deploy jobs that run on main. The
-   `.github/actions/github-app-token` composite reads the key from 1Password
-   (`op://tuist/Tuist Automation GitHub App`) and requires explicit
-   repositories and permissions:
+   in release and deploy jobs that run on main. The key is
+   `TUIST_AUTOMATION_APP_PRIVATE_KEY`, a secret of the main-only environments
+   `github-automation`, `gradle-plugin-portal` and `hex-publish` and of
+   nothing else, so a job outside them, or on any branch but main, gets an
+   empty key. Each job below names one of them (`github-automation` unless it
+   already needed another), passes the secret to the
+   `.github/actions/github-app-token` composite, and names every repository
+   and permission. `automation-app-key.yml` runs
+   `.github/scripts/automation-app-key-check.py`, which fails when a job uses
+   the composite or the secret without naming one of those environments
+   literally, or when anything reads the key from 1Password:
 
 | Need | Workflows | Repositories | Permissions |
 | --- | --- | --- | --- |
-| Create a tag or ref at a commit whose workflow files differ from main's (release branches, patch releases, a main that moved during the run) | `cli-`, `server-`, `kura-`, `pulse-build-publish.yml`, the four `*-rc.yml` branch cuts, `app-release.yml`, `gradle-release.yml`, `tuist-ex-release.yml`, `condukt-release.yml`, `runner-image-release.yml`, `linux-runner-image-release.yml`, `atlas-release.yml`, `server-production-deployment.yml` (`tag-infra-releases`, and the Helm release in `publish-releases`) | `tuist` | contents, workflows: write |
+| Create a tag or ref at a commit whose workflow files differ from main's (release branches, patch releases, a main that moved during the run) | `cli-`, `server-`, `kura-`, `pulse-build-publish.yml`, the four `*-rc.yml` branch cuts, `app-release.yml`, `gradle-release.yml`, `tuist-ex-release.yml`, `condukt-release.yml`, `runner-image-release.yml`, `linux-runner-image-release.yml`, `atlas-release.yml`, `server-release-stage.yml` (`tag-infra-releases` and `publish-releases`, called by `server-production-deployment.yml`) | `tuist` | contents, workflows: write |
 | Dispatch the Homebrew formula and cask workflows | `cli-build-publish.yml`, `app-release.yml` | `homebrew-tuist` | actions: write |
 | Push distributions | `install-action.yml` | `install` | contents: write |
 | | `cache-volume-action.yml` | `cache-volume`, `cache-volume-buildkite-plugin`, `cache-volume-gitlab` | contents: write |
 | | `runner-cache-actions.yml` | the nine in `ci/runner-caches/distributions` | contents: write |
 | | `skills-release.yml` | `agent-skills`, `agent-plugin`, `cursor-plugin`, `claude-plugin` | contents: write |
 
-`mise-lock.yml` and `update-tuist-cli.yml` already used this App, with the
-App's full permission set; narrowing them is a follow-up.
+`mise-lock.yml` (Renovate's branches, through `pull_request_target`, which
+runs main's copy and enters the environment as main) and `update-tuist-cli.yml`
+also use this App, with the App's full permission set; narrowing them is a
+follow-up.
 
 Installation tokens expire after an hour and the action revokes them when the
 job ends, so jobs mint them right before use. Publish jobs that check out a
 release branch load the composite from the workflow's own revision
 (`.github-app-token/`), since older branches do not contain it.
 
-Tradeoff: minting through 1Password puts `OP_SERVICE_ACCOUNT_TOKEN`, which can
-read the whole `tuist` vault, into the env of one step in each of these jobs.
-Storing the Automation App's key as a secret of a main-only GitHub Environment
-instead would keep that token out of them.
+Why an environment and not 1Password: the key used to live in vault `tuist`,
+read with the repository-level `OP_SERVICE_ACCOUNT_TOKEN`. Repository secrets
+reach every workflow run in this repository except fork pull requests, so a
+branch with a modified `push` or `pull_request` workflow could read the key
+and mint contents and workflows write tokens on every repository the App is
+installed on. The App is a bypass actor on the `main` and `releases/**`
+rulesets, so that was an unreviewed push to main for anyone with write access.
+A main-only environment's branch policy is enforced by GitHub before the job
+starts, so a modified workflow on a branch cannot get the secret.
 
-Rotation: each App holds up to 25 private keys. Generate a new key, update
-1Password (Automation) or `gh secret set TUIST_CI_APP_PRIVATE_KEY` (CI), run
-one release or pull request, then delete the old key in the App's settings.
+Cut-over (each step needs a maintainer with admin access; nothing else can do
+it):
+
+1. Create environment `github-automation` with a deployment branch policy of
+   `main` only (custom branch policies, one `main` branch rule), no reviewers.
+2. Generate a new private key in the App's settings (the old one was readable
+   from any branch) and set it as `TUIST_AUTOMATION_APP_PRIVATE_KEY` in
+   `github-automation`, `gradle-plugin-portal` and `hex-publish`:
+   `gh secret set TUIST_AUTOMATION_APP_PRIVATE_KEY --env <environment> < key.pem`.
+   Delete the downloaded file.
+3. Land the workflow change and watch one release (a canary or the deploy
+   cascade's Publish releases job).
+4. Delete every older private key in the App's settings, then delete the
+   `Tuist Automation GitHub App` item from vault `tuist`. The
+   repository-level `OP_SERVICE_ACCOUNT_TOKEN` then reaches only Cloudflare.
+5. Review the App's recent activity (the organization audit log, filtered to
+   the App) for pushes or tag creations no workflow on main explains.
+
+Rotation: each App holds up to 25 private keys. Generate a new key, set it
+with `gh secret set TUIST_AUTOMATION_APP_PRIVATE_KEY --env <environment>` in
+all three environments (Automation) or `gh secret set TUIST_CI_APP_PRIVATE_KEY`
+(CI), run one release or pull request, then delete the old key in the App's
+settings.
 There is nothing to revoke per run.
 
 #### PATs that remain

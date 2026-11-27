@@ -6,18 +6,20 @@ description: |
   tuist repository, dispatching its workflows, or creating a ref whose push
   must trigger workflows or pass a ruleset that lists the App as a bypass actor.
 
-  The App's private key is read from 1Password, so only trusted jobs that
-  already receive OP_SERVICE_ACCOUNT_TOKEN (release and deploy jobs on main)
-  may use this action. Jobs that also run on pull requests use the read-only
+  The App's private key is TUIST_AUTOMATION_APP_PRIVATE_KEY, a secret of the
+  main-only environments github-automation, gradle-plugin-portal and
+  hex-publish, and of nothing else. A job outside them gets an empty key and
+  this action fails. Jobs that also run on pull requests use the read-only
   Tuist CI App instead (infra/credential-rotation.md, "GitHub tokens in CI").
+  automation-app-key.test.py fails CI when a job outside those environments
+  uses this action or the secret.
 
   Name every repository and permission the job needs. At least one permission
   is required: without one, the token would carry every permission the App has.
-  The job must have installed the 1Password CLI (mise's 1password-cli).
 
 inputs:
-  op_service_account_token:
-    description: secrets.OP_SERVICE_ACCOUNT_TOKEN
+  private-key:
+    description: secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY
     required: true
   repositories:
     description: Comma-separated repository names under the tuist organization. Empty means the current repository only.
@@ -57,35 +59,22 @@ runs:
           echo "::error::github-app-token needs at least one permission-* input"
           exit 1
         fi
-        if ! command -v op >/dev/null; then
-          echo "::error::github-app-token needs the 1Password CLI: add 1password-cli to the job's mise install_args"
-          exit 1
-        fi
-    - name: Load GitHub App credentials from 1Password
-      id: credentials
+    - name: Require the environment's key
       shell: bash
       env:
-        OP_SERVICE_ACCOUNT_TOKEN: ${{ inputs.op_service_account_token }}
+        PRIVATE_KEY: ${{ inputs.private-key }}
       run: |
-        set -euo pipefail
-        # Not GITHUB_ENV: its values are printed unmasked in every later step's
-        # env. add-mask matches single lines, so each PEM line is masked.
-        key="$(op read 'op://tuist/Tuist Automation GitHub App/private-key')"
-        while IFS= read -r line; do
-          [ -n "$line" ] && echo "::add-mask::$line"
-        done <<< "$key"
-        {
-          echo "app-id=$(op read 'op://tuist/Tuist Automation GitHub App/app-id')"
-          echo "private-key<<__OP_PEM__"
-          printf '%s\n' "$key"
-          echo "__OP_PEM__"
-        } >> "$GITHUB_OUTPUT"
+        if [ -z "$PRIVATE_KEY" ]; then
+          echo "::error::TUIST_AUTOMATION_APP_PRIVATE_KEY is empty: the job must run in the github-automation environment, on main"
+          exit 1
+        fi
     - name: Mint a GitHub App token
       id: token
       uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
       with:
-        app-id: ${{ steps.credentials.outputs.app-id }}
-        private-key: ${{ steps.credentials.outputs.private-key }}
+        # The Tuist Automation App's ID (not a secret).
+        app-id: 4086013
+        private-key: ${{ inputs.private-key }}
         repositories: ${{ inputs.repositories }}
         permission-actions: ${{ inputs.permission-actions }}
         permission-contents: ${{ inputs.permission-contents }}
