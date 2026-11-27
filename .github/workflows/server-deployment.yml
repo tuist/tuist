@@ -1246,6 +1246,20 @@ jobs:
           API="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')"
           echo "Reaching apiserver at $API"
           kubectl --request-timeout=10s get --raw /version >/dev/null
+      - name: Check the server's trusted proxies resolve
+        # The server believes forwarding headers only from the ingress Pods
+        # that `server.trustedProxies` names through a platform-chart Service.
+        # Without that Service it trusts no proxy and every client shares one
+        # rate-limit budget, so refuse the deploy instead. Restoring an older
+        # platform revision (`staging_platform_revision`) can remove it.
+        # Rolling back to a commit from before this check skips it: that
+        # commit's server trusts any private peer and names no proxies.
+        run: |
+          preflight=.github/scripts/trusted-proxies-preflight.sh
+          [ -x "$preflight" ] || exit 0
+          "$preflight" \
+            "$HELM_CHART_PATH/values-managed-common.yaml" \
+            "$HELM_CHART_PATH/values-managed-${{ inputs.environment }}.yaml"
       - name: Hold runner pools on images their hosts have not staged
         # A runner image release announces its images and the macOS hosts
         # pull them in the background (infra/tart-kubelet/AGENTS.md). Until

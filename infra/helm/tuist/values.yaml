@@ -1111,6 +1111,12 @@ server:
   #   ip: "1.2.3.4"
   #   vendor: ovh
   #   pool: kura-eu-west
+  # The proxies whose forwarding headers (X-Forwarded-For, CF-Connecting-IP,
+  # X-Tuist-Edge-Address) the server believes: addresses, CIDRs or DNS names,
+  # resolved every few seconds (TUIST_TRUSTED_PROXIES). Empty trusts every
+  # private peer, which is unsafe when untrusted Pods can reach the server
+  # directly, as runner Pods can.
+  trustedProxies: []
   # Erlang distribution / libcluster configuration. Emits a headless Service
   # and wires TUIST_CLUSTER_DNS_SERVICE + TUIST_CLUSTER_APP_NAME into the pod.
   cluster:

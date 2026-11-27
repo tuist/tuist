@@ -121,6 +121,11 @@ server:
     type: ClusterIP
     port: 80
     targetPort: 8080
+  # The main ingress controller's Pods, listed by the platform chart's
+  # headless Service. Runner Pods share their Pod network, so a private peer
+  # alone must not be enough to speak for a client.
+  trustedProxies:
+    - platform-ingress-nginx-controller-peers.platform.svc.cluster.local
 
   # Once events ingress. gRPC does not go through the main ingress controller
   # or through Cloudflare:

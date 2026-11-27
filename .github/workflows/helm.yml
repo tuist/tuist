@@ -41,6 +41,7 @@ on:
       - .github/scripts/helm-move-release-objects*
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
+      - .github/scripts/trusted-proxies-preflight*
       - .github/scripts/sandboxd-upgrade*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
@@ -62,6 +63,7 @@ on:
       - .github/scripts/helm-move-release-objects*
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
+      - .github/scripts/trusted-proxies-preflight*
       - .github/scripts/sandboxd-upgrade*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
@@ -346,6 +348,10 @@ jobs:
         run: bash .github/scripts/tart-kubelet-rollout-gate.test.sh
       - name: Production deploys only ship commits main contains
         run: bash .github/scripts/production-source-guard.test.sh
+      - name: Server deploys refuse trusted proxies the cluster cannot resolve
+        run: |
+          mise use -g yq@4.52.5
+          bash .github/scripts/trusted-proxies-preflight.test.sh
       - name: In-place sandboxd upgrades hand over only to an armed daemon
         run: bash .github/scripts/sandboxd-upgrade.test.sh
       # The xcresult processor chart renders the tuist chart's processor

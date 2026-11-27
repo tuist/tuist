@@ -440,6 +440,10 @@ environment.
             {{- include "tuist.googleEnv" . | nindent 12 }}
             {{- include "tuist.stripePricesEnv" . | nindent 12 }}
             {{- include "tuist.mailingEnv" . | nindent 12 }}
+            {{- with .Values.server.trustedProxies }}
+            - name: TUIST_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- if .Values.server.cluster.enabled }}
             - name: TUIST_CLUSTER_DNS_SERVICE
               value: {{ include "tuist.serverHeadlessServiceName" . | quote }}
