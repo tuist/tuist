@@ -1951,6 +1951,24 @@ defmodule Tuist.Environment do
     end
   end
 
+  @doc """
+  The proxies allowed to report a client's address through forwarding headers
+  (`TUIST_TRUSTED_PROXIES`, comma-separated addresses, CIDRs and DNS names), or
+  `nil` to trust every private peer. See `TuistWeb.TrustedProxies`.
+  """
+  def trusted_proxies(secrets \\ secrets()) do
+    case get([:trusted_proxies], secrets) do
+      value when is_binary(value) ->
+        case split_endpoints(value) do
+          [] -> nil
+          entries -> entries
+        end
+
+      _ ->
+        nil
+    end
+  end
+
   def rate_limit_fallback_replicas do
     Application.get_env(:tuist, :rate_limit_fallback_replicas, 5)
   end

@@ -164,6 +164,118 @@ defmodule TuistWeb.RemoteIpTest do
     end
   end
 
+  describe "behind named proxies" do
+    # The production ingress Pod and a runner Pod share 192.168.0.0/16. Only
+    # the ingress Pod is named, so the runner calling the server's Service
+    # directly is attributed to its own address whatever headers it writes.
+    setup do
+      stub(TuistWeb.TrustedProxies, :ranges, fn -> [{{192, 168, 8, 90}, 32}] end)
+      :ok
+    end
+
+    test "ignores the edge headers of a private peer that is not a named proxy" do
+      # Given
+      conn =
+        build_conn()
+        |> Map.put(:remote_ip, {192, 168, 1, 5})
+        |> Plug.Conn.put_req_header("x-tuist-edge-address", "104.16.0.1")
+        |> Plug.Conn.put_req_header("cf-connecting-ip", "6.6.6.6")
+        |> Plug.Conn.put_req_header("cf-ipcountry", "JP")
+        |> Plug.Conn.put_req_header("cf-ray", "8f2b6c1d9e0a1b2c-FRA")
+
+      # When
+      got = {TuistWeb.RemoteIp.get(conn), TuistWeb.RemoteIp.origin(conn), TuistWeb.RemoteIp.cloudflare_ray_id(conn)}
+
+      # Then
+      assert got == {"192.168.1.5", nil, nil}
+    end
+
+    test "ignores the forwarded-for chain of a private peer that is not a named proxy" do
+      # Given
+      conn =
+        build_conn()
+        |> Map.put(:remote_ip, {0, 0, 0, 0, 0, 0xFFFF, 0xC0A8, 0x0105})
+        |> Plug.Conn.put_req_header("x-forwarded-for", "7.7.7.7")
+
+      # When
+      got = TuistWeb.RemoteIp.get(conn)
+
+      # Then
+      assert got == "::ffff:192.168.1.5"
+    end
+
+    test "believes the edge headers of the named proxy" do
+      # Given: Bandit reports the ingress Pod as IPv4-mapped IPv6.
+      conn =
+        build_conn()
+        |> Map.put(:remote_ip, {0, 0, 0, 0, 0, 0xFFFF, 0xC0A8, 0x085A})
+        |> Plug.Conn.put_req_header("x-tuist-edge-address", "104.16.0.1")
+        |> Plug.Conn.put_req_header("cf-connecting-ip", "203.0.113.10")
+        |> Plug.Conn.put_req_header("cf-ipcountry", "JP")
+
+      # When
+      got = {TuistWeb.RemoteIp.get(conn), TuistWeb.RemoteIp.origin(conn)}
+
+      # Then
+      assert got == {"203.0.113.10", "JP"}
+    end
+
+    test "walks the forwarded-for chain the named proxy appended to" do
+      # Given: the client prepended its own entry; the ingress appended the
+      # address it accepted the connection from.
+      conn =
+        build_conn()
+        |> Map.put(:remote_ip, {192, 168, 8, 90})
+        |> Plug.Conn.put_req_header("x-forwarded-for", "7.7.7.7, 198.18.0.50")
+
+      # When
+      got = TuistWeb.RemoteIp.get(conn)
+
+      # Then
+      assert got == "198.18.0.50"
+    end
+
+    test "accepts the Cloudflare ray ID through the named proxy" do
+      # Given
+      conn =
+        build_conn()
+        |> Map.put(:remote_ip, {192, 168, 8, 90})
+        |> Plug.Conn.put_req_header("x-tuist-edge-address", "104.16.0.1")
+        |> Plug.Conn.put_req_header("cf-ray", "8f2b6c1d9e0a1b2c-FRA")
+
+      # When
+      got = TuistWeb.RemoteIp.cloudflare_ray_id(conn)
+
+      # Then
+      assert got == "8f2b6c1d9e0a1b2c-FRA"
+    end
+  end
+
+  describe "with proxies configured that resolve to nothing" do
+    # An empty list trusts no peer. It must not fall back to trusting every
+    # private peer, which is what an unconfigured server does.
+    setup do
+      stub(TuistWeb.TrustedProxies, :ranges, fn -> [] end)
+      :ok
+    end
+
+    test "attributes even a private peer's request to the peer" do
+      # Given
+      conn =
+        build_conn()
+        |> Map.put(:remote_ip, {192, 168, 8, 90})
+        |> Plug.Conn.put_req_header("x-tuist-edge-address", "104.16.0.1")
+        |> Plug.Conn.put_req_header("cf-connecting-ip", "203.0.113.10")
+        |> Plug.Conn.put_req_header("x-forwarded-for", "198.18.0.50")
+
+      # When
+      got = TuistWeb.RemoteIp.get(conn)
+
+      # Then
+      assert got == "192.168.8.90"
+    end
+  end
+
   describe "origin/1" do
     test "reads the country the edge resolved" do
       # Given

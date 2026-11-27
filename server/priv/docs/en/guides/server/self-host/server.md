@@ -342,6 +342,10 @@ The server keys sign-in and API rate limits, and logs requests, by client addres
 
 If the proxy connects to the server from a public address, the server ignores the header and every request counts as coming from the proxy, so all clients share one rate-limit budget. Connect the proxy to the server over a private network to keep per-client limits. Earlier versions took the leftmost `X-Forwarded-For` entry from any connection.
 
+If anything you do not trust can reach the server over that private network, such as other workloads in a Kubernetes cluster, it can send these headers itself and choose its address. Set `TUIST_TRUSTED_PROXIES` to the proxies, as a comma-separated list of addresses, CIDR ranges and DNS names, and the server believes forwarding headers only from them. DNS names are resolved every five seconds, so a headless Service that selects your ingress controller Pods keeps the list current as the Pods are replaced, for example `TUIST_TRUSTED_PROXIES=ingress-nginx-controller-peers.ingress-nginx.svc.cluster.local`. A request from any other peer counts as coming from that peer.
+
+Once `TUIST_TRUSTED_PROXIES` is set, a name that resolves to no address trusts no proxy. It does not fall back to trusting every private peer, so every request through the proxy counts as coming from the proxy and all clients share one rate-limit budget. The server logs an error every minute while that lasts. If the DNS server cannot be reached, the server keeps a name's last addresses for up to five minutes; if it answers that the name does not exist, the server drops them at once. At boot the server waits up to three seconds for the names to resolve, then starts without trusting them and keeps retrying. Create the Service before you set the variable.
+
 ### Database configuration {#database-configuration}
 
 The following environment variables are used to configure the database connection:
