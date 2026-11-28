@@ -1127,12 +1127,14 @@ build {
   # provisioner above for why its system file is out of reach).
   #
   # The check asserts the behaviour: as `runner`, both the PATH git and
-  # Apple's must accept a repository owned by root.
+  # Apple's must accept a repository owned by root. The repository goes under
+  # /private/tmp, not root's TMPDIR: that is a root-only /var/folders
+  # directory `runner` cannot enter, whatever the repository's own mode.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
       "sudo -u runner -H /bin/zsh -lc 'git config --global --add safe.directory \"*\"'",
-      "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(sudo mktemp -d); trap \"sudo rm -rf $tmp\" EXIT; sudo chmod 755 $tmp; sudo /usr/bin/git init -q $tmp/r; for g in git /usr/bin/git; do $g -C $tmp/r rev-parse --git-dir >/dev/null || { echo \"sanity check: $g refused a root-owned repository for runner; safe.directory is not set\" >&2; exit 1; }; done'"
+      "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(sudo mktemp -d /private/tmp/safe-dir.XXXXXX); trap \"sudo rm -rf $tmp\" EXIT; sudo chmod 755 $tmp; sudo /usr/bin/git init -q $tmp/r; for g in git /usr/bin/git; do $g -C $tmp/r rev-parse --git-dir >/dev/null || { echo \"sanity check: $g refused a root-owned repository for runner; safe.directory is not set\" >&2; exit 1; }; done'"
     ]
   }
 
