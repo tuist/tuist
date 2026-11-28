@@ -98,6 +98,44 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
     Client.stop(client)
   end
 
+  test "preserves configured MCP headers for automatic and pinned legacy connections" do
+    configured_headers = %{
+      "MCP-Protocol-Version" => "2025-03-26",
+      "MCP-Method" => "legacy-route",
+      "MCP-Name" => "legacy-service",
+      "Mcp-Param-Region" => "eu-west"
+    }
+
+    expected_headers = normalize_headers(configured_headers)
+    legacy_request = fake_http_request(self())
+
+    request = fn url, envelope, headers ->
+      if Enum.all?(expected_headers, &(&1 in headers)) do
+        legacy_request.(url, envelope, headers)
+      else
+        {:ok, 403, [], "Configured routing headers required"}
+      end
+    end
+
+    for protocol <- [:auto, "2025-03-26"] do
+      server = %Server{
+        name: "legacy",
+        protocol: protocol,
+        transport: {:streamable_http, url: "https://fake.example.com/mcp", headers: configured_headers}
+      }
+
+      assert {:ok, client} = Client.start_link(server, http_request: request)
+      assert {:ok, "pong"} = Client.call_tool(client, "ping", %{})
+
+      for method <- ["initialize", "notifications/initialized", "tools/list", "tools/call"] do
+        assert_receive {:streamable_request, %{"method" => ^method}, headers}, 1_000
+        assert Enum.all?(expected_headers, &(&1 in headers))
+      end
+
+      Client.stop(client)
+    end
+  end
+
   test "prepares mixed MCP image blocks before rendering successful and error results" do
     normal = Images.attachment().data
     wide = Images.attachment(Images.png(9001, 1)).data
@@ -204,6 +242,8 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
   end
 
   test "returns an error when a tool call exceeds its request timeout" do
+    parent = self()
+
     http_request = fn _url, envelope, _headers ->
       case envelope do
         %{"id" => id, "method" => "initialize"} ->
@@ -229,6 +269,7 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
 
         %{"method" => "tools/call"} ->
           Process.sleep(200)
+          send(parent, :effect_after_timeout)
           {:ok, 202, [], ""}
       end
     end
@@ -241,6 +282,7 @@ defmodule Condukt.MCP.Transport.StreamableHttpTest do
     {:ok, client} = Client.start_link(server, http_request: http_request)
 
     assert {:error, :request_timeout} = Client.call_tool(client, "slow", %{}, timeout: 20)
+    refute_receive :effect_after_timeout, 250
 
     Client.stop(client)
   end

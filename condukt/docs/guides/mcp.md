@@ -13,10 +13,66 @@ transports are supported:
 * `http_sse`: the legacy 2024-11 HTTP+SSE transport. A long-lived
   `text/event-stream` GET on the configured URL receives responses,
   and an SSE `endpoint` event tells the client where to POST requests.
-* `streamable_http`: the 2025-03-26 Streamable HTTP transport. A
+* `streamable_http`: legacy and 2026-07-28 stateless Streamable HTTP. A
   single endpoint URL accepts POSTs that return either a JSON-RPC
   response inline or a `text/event-stream` body containing one or
   more events. New HTTP-based MCP servers should target this transport.
+
+## Protocol selection and capabilities
+
+`Condukt.MCP.Server.protocol` accepts `:auto` (the default, also `"auto"`
+in maps), `"2025-03-26"`, or `"2026-07-28"`. Unknown revisions are rejected.
+The legacy pin requests 2025-03-26 and also accepts the older 2024-11-05
+revision. HTTP+SSE remains legacy-only.
+
+Auto mode sends `initialize` first. A valid JSON-RPC rejection, including
+one returned with HTTP 400, permits one `server/discover` attempt. An
+initialize result selecting 2026-07-28 also switches to discovery. Working
+legacy servers receive no extra probe. Authentication failures, timeouts,
+network errors and malformed successes do not trigger fallback. All startup
+phases share `init_timeout`; fallback does not renew that deadline.
+
+Pin 2026-07-28 to skip initialize, including on dual-era servers or stdio
+servers that exit when they receive legacy requests. Condukt never restarts
+a configured executable to negotiate a different protocol.
+
+The stateless client supports discovery and tools only. It advertises empty
+client capabilities, not roots, sampling, elicitation, subscriptions or tasks.
+Missing server tools capability produces an empty registry. Tool pagination
+is bounded to 100 pages and 10,000 tools. `Client.server_info/1` retains its
+initialization-shaped map; discovery without optional identity supplies an
+empty `serverInfo` name and version.
+
+Stateless requests carry version, client identity and capabilities in
+`params._meta`. HTTP requests mirror method, original remote tool name and
+annotated arguments into the MCP headers. Configured reserved MCP headers
+cannot override these values; resolved auth takes precedence over a static
+Authorization header. Legacy sessions are discarded on switching to
+stateless mode. Stateless clients never reuse session IDs, open GET streams,
+send DELETE requests, or resume SSE events.
+
+`x-mcp-header` annotations are supported on statically reachable nested
+`properties` paths with string, boolean or JavaScript-safe integer types
+(including nullable types). Missing/null values are omitted. Unicode,
+control characters, whitespace edges and sentinel-looking values use the
+protocol's base64 encoding. Invalid, duplicate or ambiguous annotations
+exclude the affected tool rather than sending incomplete routing headers.
+Schema walks, header counts and total header bytes are bounded. Annotated
+argument values are visible to HTTP intermediaries by design; do not annotate
+secrets unless that exposure is intended.
+
+Tool results with absent or `complete` result type retain existing rendering
+and image preparation. `input_required` returns
+`{:error, :unsupported_input_required}` without dispatching a continuation.
+Unknown result types are rejected. Continuation handlers are not supported.
+
+Tool calls are never retried automatically, including on header mismatch
+(`{:error, :stale_tool_headers}`), auth failure, timeout or disconnect. HTTP
+POST redirects are not followed. A timeout or a caller's death closes its
+HTTP request; this cannot undo an effect the server has already committed.
+Other calls remain usable after a request-local HTTP error or cancellation.
+MCP tools remain non-replay-safe in Durable sessions, irrespective of server
+idempotency hints.
 
 ## Declaring servers on an agent
 
