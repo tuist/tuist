@@ -663,6 +663,15 @@ runnersFleet:
     - xcodeVersion: "26.3"
     - xcodeVersion: "26.1.1"
     - xcodeVersion: "26.0.1"
+  # Xcode bundles: one image holding several catalog Xcodes of Tahoe, built by
+  # chaining (`infra/macos-xcode-image/AGENTS.md`, "Building a bundle") and
+  # released as the same-named `infra/runner-image/profiles.json` entry. Each
+  # renders one rack pool per shape (`…-macos-<site>-bundle-27`) once the
+  # deploy resolved its runner image. No profile routes to it yet, and its
+  # pools keep no warm floor, so hosts pull it (about 107 GB) only for a Pod.
+  bundles:
+    - name: "bundle-27"
+      xcodeVersions: ["27.0", "27.1", "27.2"]
   macosVersions:
     - osVersion: "macos-26"
       productVersion: "26.6.2"

@@ -1784,6 +1784,46 @@ the Tahoe image, whose pool keeps the `tuist.dev/xcode-default` label. Without
 {{- $images | toJson -}}
 {{- end -}}
 
+{{/*
+The macOS Xcode bundles (`runnersFleet.bundles`) whose rack pools render, as a
+JSON array of `{name, xcodeVersions}`. A bundle is one image holding several
+Xcodes of a catalog release (`infra/macos-xcode-image/AGENTS.md`), named like
+its `infra/runner-image/profiles.json` entry (`bundle-27`). Its Xcodes must be
+catalog Xcodes, since profiles naming them will route to it. A bundle renders
+only once the deploy resolved its runner image (`runnersFleet
+.runnerImageDigests`), which a runner image release listing it publishes, so
+the chart can name a bundle before that release without a pool whose image
+does not exist.
+*/}}
+{{- define "tuist.macosBundles" -}}
+{{- $catalog := list -}}
+{{- range (.Values.runnersFleet.xcodeVersions | default list) -}}
+{{- $catalog = append $catalog (.xcodeVersion | toString) -}}
+{{- end -}}
+{{- $digests := .Values.runnersFleet.runnerImageDigests | default dict -}}
+{{- $bundles := list -}}
+{{- range $bundle := (.Values.runnersFleet.bundles | default list) -}}
+{{- $name := required "runnersFleet.bundles[].name required" $bundle.name | toString -}}
+{{- if not (regexMatch "^bundle-[a-z0-9-]+$" $name) -}}
+{{- fail (printf "runnersFleet.bundles[].name must look like bundle-27, got %s" $name) -}}
+{{- end -}}
+{{- $xcodes := list -}}
+{{- range ($bundle.xcodeVersions | default list) -}}
+{{- if not (has (. | toString) $catalog) -}}
+{{- fail (printf "runnersFleet.bundles[%s] holds Xcode %s, which is not in runnersFleet.xcodeVersions" $name (. | toString)) -}}
+{{- end -}}
+{{- $xcodes = append $xcodes (. | toString) -}}
+{{- end -}}
+{{- if not $xcodes -}}
+{{- fail (printf "runnersFleet.bundles[%s].xcodeVersions required" $name) -}}
+{{- end -}}
+{{- if get $digests $name -}}
+{{- $bundles = append $bundles (dict "name" $name "xcodeVersions" $xcodes) -}}
+{{- end -}}
+{{- end -}}
+{{- $bundles | toJson -}}
+{{- end -}}
+
 {{- define "tuist.rackCatalogPools" -}}
 {{- $pools := list -}}
 {{- if .Values.runnersFleet.enabled -}}
