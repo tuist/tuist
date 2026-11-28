@@ -41,9 +41,9 @@ jobs:
           sw_vers; tart --version; sysctl -n hw.memsize hw.ncpu
           df -h /; tart list
           free=$(df -g / | awk 'NR==2 { print $4 }')
-          # At most two vanilla images and two clones exist at once, about
-          # 100 GB, all deleted by the last step.
-          if [ "$free" -lt 130 ]; then echo "::error::only ${free} GB free"; exit 1; fi
+          # One vanilla image (about 30 GB) and two APFS clones of it, all
+          # deleted by the last step. Releases keep Xcode images cached here.
+          if [ "$free" -lt 80 ]; then echo "::error::only ${free} GB free"; exit 1; fi
           rm -rf "$WORK"; mkdir -p "$WORK"; touch /tmp/gg-points-start
       # As in macos-xcode-image.yml: the builder's cached ghcr.io credentials
       # don't authorize ghcr.io/cirruslabs/* pulls.
