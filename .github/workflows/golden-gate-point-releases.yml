@@ -73,17 +73,14 @@ jobs:
           set -uo pipefail
           sh=.github/golden-gate-point-releases
           . "$sh/host.sh"
-          # UDIF retest: two 27.2 guests, each round interleaving the
-          # production sparseimage (control) with read-write UDIF images.
-          export FORMATS="sparse udrw udrw-share"
+          # Mount-option retest: two 27.2 guests, each round interleaving the
+          # production sparseimage mounted as tuist-cache-volume does (control)
+          # with -nocache, a sync mount and F_FULLFSYNC; every image is checked
+          # again after detach, in the guest and from the host.
+          export FORMATS="sparse nocache sync fullsync"
           boot c272 "$VANILLA:27.2" || exit 1
           boot d272 "$VANILLA:27.2" || exit 1
           for rep in 1 2 3 4 5; do pair c272 d272 "$rep"; done
-          retire d272
-          retire c272
-          # USB attach profile: where the 15 s of a Golden Gate attach goes.
-          . "$sh/usb-profile.sh"
-          usb_profile p272 5 2>&1 | tee "$WORK/usb.log"
           exit 0
       - name: Results
         if: always()

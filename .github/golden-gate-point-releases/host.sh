@@ -79,6 +79,30 @@ update() {
   echo "RESULT $vm: update to $label did not apply" | tee -a "$WORK/$vm.log"; return 1
 }
 
+# host_check VM ROUND attaches, read-only on the host, every image the guest
+# left on its share in ROUND and checks the files against the guest's source
+# checksums: whether the image file itself holds the data, independent of the
+# guest's view. Deletes the images after.
+host_check() {
+  local vm="$1" round="$2" dir="$WORK/share-$1/x-$2" m="$WORK/hc-$1" f k d bad
+  mkdir -p "$m"
+  for f in "$dir"/*.sparseimage; do
+    [ -e "$f" ] || continue
+    k=$(basename "$f" .sparseimage)
+    if hdiutil attach "$f" -readonly -noverify -owners off -nobrowse -mountpoint "$m" -quiet; then
+      for d in cp pc; do
+        bad=$(cd "$m/$d" 2>/dev/null && shasum -a 256 -c "$dir/src.sum" 2>/dev/null | grep -vc ': OK$' || echo missing)
+        echo "RESULT [$vm host] $round | $k on host | $d: bad=$bad of 400"
+      done
+      hdiutil detach "$m" -force -quiet
+    else
+      echo "RESULT [$vm host] $round | $k on host: attach failed"
+    fi
+    rm -f "$f"
+  done
+  rm -rf "$dir"
+}
+
 # pair A B runs the guest check in both VMs at once, twice: idle, then with
 # each guest under its own memory pressure (guest.sh). Host-side
 # memory_pressure got the job's step killed on a 16 GB builder.
@@ -94,6 +118,8 @@ pair() {
     wait "$ja" "$jb"
     sed -E "s/^(RESULT|TIMING) /\1 [$a with $b] /" "$WORK/$a-$b-$round-a.log" | grep -E '^(RESULT|TIMING)' > "$WORK/$a-$b-$round.log"
     sed -E "s/^(RESULT|TIMING) /\1 [$b with $a] /" "$WORK/$a-$b-$round-b.log" | grep -E '^(RESULT|TIMING)' >> "$WORK/$a-$b-$round.log"
+    host_check "$a" "$round" >> "$WORK/$a-$b-$round.log"
+    host_check "$b" "$round" >> "$WORK/$a-$b-$round.log"
     cat "$WORK/$a-$b-$round.log"
   done
 }
