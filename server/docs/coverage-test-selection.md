@@ -4,7 +4,7 @@ How Tuist skips the tests a change can't affect, using the per-test coverage evi
 
 **The invariant.** Coverage evidence only ever removes tests from what default selective testing would run, never adds to it, so off the default branch a coverage run never runs more than a default run. Within that, anything Tuist can't prove unaffected runs: new tests, tests without evidence, and every test whenever selection can't be computed. When coverage can't decide, the run is a plain selective testing run.
 
-The document has two parts. The [shared model](#strategy) (baselines, the rules, impact runs and their shards, storage, the API, the UI and the flag) holds for every build system and is written in build-system terms; a build system plugs in through the [hooks](#what-each-build-system-supplies), though some shared code still reads Xcode's names (listed under the hooks). The [Xcode](#xcode) and [Mix](#mix) parts describe what only each client and its evidence do. Xcode and Mix select; Gradle and Cargo get a part like them when their selection lands. Gradle already uploads the test-scoped evidence selection reads, from JUnit Platform tests (see [Code coverage](code-coverage.md#gradle)), reports its runs' platform as none, and has its own tracked files (`gradle:` in `@tracked_file_globs`); it still lacks module hashing, a build context block and a client for the runs endpoint.
+The document has two parts. The [shared model](#strategy) (baselines, the rules, impact runs and their shards, storage, the API, the UI and the flag) holds for every build system and is written in build-system terms; a build system plugs in through the [hooks](#what-each-build-system-supplies), though some shared code still reads Xcode's names (listed under the hooks). The [Xcode](#xcode), [Mix](#mix) and [Gradle](#gradle) parts describe what only each client and its evidence do. Xcode, Mix and Gradle select; Cargo gets a part like them when its selection lands.
 
 ## Strategy
 
@@ -17,7 +17,7 @@ Coverage is a second strategy for selective testing, chosen per project in the b
 
 - **Coverage runs on top of the default.** The client hashes and prunes test modules as today, and coverage decides the tests in the modules left. What coverage can't decide per test (tests without test-scoped evidence) keeps today's module-level behaviour. When every module's hash matched, nothing is left to decide: the client still records an impact run, with every module marked `skipped`, so its tests count as skipped, and the server records a selection of nothing without a diff or the rules.
 - **Hash decisions are reported as today.** Each build system already reports its module hashes and hits with the run, also when selective testing is off, and the run page and coverage carry read them. The runs request doesn't repeat them; it only sends the modules left.
-- **Turning it off** is the switch that already turns selective testing off for a run. There's no new flag or environment variable.
+- **Turning it off** is the switch that already turns selective testing off for a run, `TUIST_TEST_SELECTIVE_TESTING`, which the Gradle plugin reads too. There's no new flag or environment variable.
 - **Test-scoped evidence decides tests, not baselines.** A baseline needs none: each test's evidence comes from whichever run recorded it, and tests without any are selected by `no_evidence`. A scheme whose tests never record it (Swift Testing, targets without TestCoverageAttribution) gets a regular selection that runs every test hashing left. Which tests record it is up to each build system.
 
 ### Enabling it
@@ -43,9 +43,11 @@ When the project isn't enabled, the baseline request answers `not_enabled`, the 
 
 **Mix** supplies every hook but module hashing, which it doesn't have: `mix.exs` configuration, `test` and `target` evidence from ExUnit tests that run alone, no platform, the `mix` block (scheme, OTP application), its tracked files, `affected_modules` from the project's layout, and ExUnit filters. See [Mix](#mix).
 
+**Gradle** supplies every hook but module hashing too: the plugin's `selectiveTesting` DSL in `settings.gradle.kts`, `test` and `suite` evidence from JUnit Platform tests through JaCoCo, no platform, the `gradle` block (scheme, the root project's name), its tracked files, `affected_modules` from each project's unit test source sets, and test filters and `onlyIf`. See [Gradle](#gradle).
+
 **The server-side hooks live in `Tuist.TestImpactAnalysis.BuildSystem`**: which build systems select (`selects?/1`, which the sidebar reads), each one's request block and the keys an impact run stores from it (`context/1`, `context_keys/0`), the key that scopes baselines (`scheme/1`), and how a shard plan distributes a selection (`shard_granularity/1`). Adding a build system adds an entry there.
 
-**Scope.** Both endpoints accept `scope`, a nonempty string of at most 1,024 characters, without a build-system block. It takes precedence over the block's `scheme` (`xcode.scheme`, `mix.scheme`) and must match `scheme` on the client's test reports. The server uses it for the baseline and branch overlay and stores it under the existing `build_context.scheme` key, with the runs request's `coverage_policy`, so the run reads, baseline links and coverage carry keep the same scope. The optional legacy blocks still supply the rest of the context (Xcode's `test_plan` and `destination`, Mix's `app`). Clients omitting both scope forms retain their existing unscoped baseline lookup, so any commit whose measured set lists a scheme can be its baseline; clients needing isolated test groups must send a scope.
+**Scope.** Both endpoints accept `scope`, a nonempty string of at most 1,024 characters, without a build-system block. It takes precedence over the block's `scheme` (`xcode.scheme`, `mix.scheme`, `gradle.scheme`) and must match `scheme` on the client's test reports. The server uses it for the baseline and branch overlay and stores it under the existing `build_context.scheme` key, with the runs request's `coverage_policy`, so the run reads, baseline links and coverage carry keep the same scope. The optional legacy blocks still supply the rest of the context (Xcode's `test_plan` and `destination`, Mix's `app`). Clients omitting both scope forms retain their existing unscoped baseline lookup, so any commit whose measured set lists a scheme can be its baseline; clients needing isolated test groups must send a scope.
 
 One hook still reads Xcode's names directly:
 
@@ -156,7 +158,7 @@ The baseline isn't a rule: it's resolved first, and a run without one records th
 
 **Tracked files are the coverage carry list.** The check reads the setting coverage carry already stops at, so a commit where carry stops makes selection fall back. A test selection skips gets carried coverage straight from its stored decision: carry reads the map that decided the test (`evidence_snapshot_id`) and doesn't evaluate it again, since the decision already compared its files and the tracked files against the checkout ([Code coverage](code-coverage.md#the-pipeline), step 6). Any other skipped test is evaluated against the same baseline selection resolves, the nearest checkpoint of its scheme, preferring its platform. A narrower list would skip tests whose coverage then shows as unknown; a wider one would fall back for no reason. The defaults are the project's build system's (`GitHistory.settings/1` picks them by `build_system`), plus the patterns the project configured at the commit, which carry reads from the commit's own impact runs ([Tracked files](#tracked-files)), so a monorepo commit that only touches another toolchain's build files doesn't make selection fall back. Carry doesn't stop at them for a target skipped by its hash, which it trusts for every build input ([Code coverage](code-coverage.md#the-pipeline), step 5), so a fallback's modules that hashing skipped still carry. Xcode's is under [Rule inputs on Xcode](#rule-inputs-on-xcode).
 
-**`affected_modules` name a test file's modules.** For each changed file the client lists the test modules whose test code it is: the test targets that own it on Xcode, the modules a `*_test.exs` defines on Mix; empty for any other file. The server reads it only for added files (status `A`): a module that gained a file is never skipped whole (see [Applying the selection](#applying-the-selection)), so a test the file adds runs. Older clients that still send every dependent module only make the server prune less.
+**`affected_modules` name a test file's modules.** For each changed file the client lists the test modules whose test code it is: the test targets that own it on Xcode, the modules a `*_test.exs` defines on Mix, the projects whose unit test source sets hold it on Gradle; empty for any other file. The server reads it only for added files (status `A`): a module that gained a file is never skipped whole (see [Applying the selection](#applying-the-selection)), so a test the file adds runs. Older clients that still send every dependent module only make the server prune less.
 
 ## Tracked files
 
@@ -170,7 +172,7 @@ A tracked file is one whose change can affect any test without showing in covera
 | --- | --- |
 | Xcode | `Tuist.swift`: `.selectiveTesting(strategy: .coverage(trackedFiles: ["Fixtures/**", "!**/project.pbxproj"]))`, relative to the directory of `Tuist.swift` |
 | Mix | `mix.exs`: `tuist: [selective_testing: [strategy: :coverage, tracked_files: ["priv/gettext/**"]]]`, relative to the project's directory. The client also sends the `lib/**` and `priv/**` of every path dependency inside the repository, which aren't compiled with counters |
-| Gradle | The plugin's DSL, `tuist { selectiveTesting { trackedFiles.addAll("src/test/resources/**") } }`, relative to the root project, once Gradle selects by coverage |
+| Gradle | `settings.gradle.kts`: `tuist { selectiveTesting { trackedFiles.addAll(listOf("src/test/resources/**")) } }`, relative to the root project |
 | Cargo | `Cargo.toml`: `[workspace.metadata.tuist.selective_testing] tracked_files = ["tests/fixtures/**"]`, relative to the workspace root, once Cargo selects by coverage |
 | Bazel | `tuist.toml`: `[selective_testing] tracked_files = ["testdata/**"]`, relative to the workspace root, once Bazel reports coverage and selects by it |
 
@@ -257,7 +259,7 @@ The server sends a skip list of `{module, suite?, name?}` entries (`Runs.skip_en
 
 ### Per build system
 
-Every client receives the same list and turns it into its own filters; Xcode's are under [Applying the selection on Xcode](#applying-the-selection-on-xcode). Whatever the mechanism, a test missing from the list runs, and quarantine keeps its existing path.
+Every client receives the same list and turns it into its own filters; Xcode's are under [Applying the selection on Xcode](#applying-the-selection-on-xcode) and Gradle's under [Applying the selection on Gradle](#applying-the-selection-on-gradle). Whatever the mechanism, a test missing from the list runs, and quarantine keeps its existing path.
 
 ## Data model
 
@@ -305,7 +307,7 @@ The test maps are the evidence selection and coverage carry read. They're writte
 - **A baseline matches the request's platform.** The same test can execute different files on two platforms, so `Baselines` only picks a commit whose full runs recorded the requested platform. A test the matching baseline didn't run still falls to `no_evidence`. A request without a platform matches only runs that recorded none.
 - **Platform, not OS version.** CI pipelines almost always test one platform per invocation, and projects that test several run each in its own job at the same commit, so each finds a same-platform baseline. OS versions of one platform mostly change over time, as toolchains and simulators are upgraded: matching them would leave runs without a baseline after every upgrade. Evidence doesn't record the device or OS version either.
 
-What scope and platform mean for Xcode is under [Schemes and destinations](#schemes-and-destinations).
+What scope and platform mean for Xcode is under [Schemes and destinations](#schemes-and-destinations), and for Gradle under [Scope on Gradle](#scope-on-gradle).
 
 ## Server cost
 
@@ -339,7 +341,7 @@ There's no separate accuracy measurement. Default-branch runs are the safety net
 
 | Where | What it shows | Data |
 | --- | --- | --- |
-| Sidebar | "Test Selection" under Tests, for projects whose build system selects (`BuildSystem.selects?/1`: Xcode and Mix) when `test_impact_analysis_enabled?/3` (`TestSelectionsLive.enabled?/2`). The runs list names each run by its test plan, scheme or, for Mix, OTP application | |
+| Sidebar | "Test Selection" under Tests, for projects whose build system selects (`BuildSystem.selects?/1`: Xcode, Mix and Gradle) when `test_impact_analysis_enabled?/3` (`TestSelectionsLive.enabled?/2`). The runs list names each run by its test plan, scheme or, for Mix, OTP application | |
 | Test Selection page (`TuistWeb.TestSelectionsLive`, `/tests/test-selection`) | The period's selected and skipped tests, skip rate and runs, with trends. A run's `skipped_count` includes the tests in the modules selective testing skipped by hash, so a run's skip rate is `skipped / requested` (the share of modules hashing skipped for a run without a baseline). The period's skip rate and its trend are the dashboards' test selection effectiveness over the period's impact runs: their test runs' avoided tests over their tests in scope, pooled, as `test_run_selections` recorded them (`Tuist.Tests.RunSelections`), the avoided tests of an impact run several test runs share counted once; then the period's impact runs (one row per impact run, its tests run out of requested, opening the Selective Testing tab of the latest test run that points to it). A run with a reason decides no test but still skips modules by hash: one with a baseline stored the tests in those modules as skipped and reads like any selection, and one without a baseline has no tests to count, so it reads the test modules hashing left out of all requested and the share hashing skipped, with its reason. Only impact runs some test run points to count, so a run whose client timed out stays out of the figures and the list | `test_impact_runs` in the range, joined to the range's `test_runs` (from its start to a day past its end) grouped by `test_impact_run_id`, and to their rows in `test_run_selections` |
 | Test run page, Selective Testing tab (`TuistWeb.TestSelection.RunTab`) | Outcome, counts and baseline, then the Tests, Modules, Changed files and Debug sub-tabs. A sharded run's shards are on the Overview tab, and the Tests tab shows each test's shard. The rest of the invocation (scheme, destination, commit) is on the run's Overview tab. The counts are the selected tests out of requested and the skipped tests; the skip rate as on the Test Selection page; the skipped modules (the keys of `skipped_modules`) out of all requested modules; and the estimated time saved, from the baseline durations of every skipped test, in skipped modules too. The test run's overview card, Selective Testing, shows the selected tests out of requested and the skipped tests for a run with a baseline, the skip rate as on the Test Selection page, and the modules hashing skipped out of all requested modules. Whether a run shows as a selection depends only on its baseline (`Selections.has_baseline?/1`): a run with a reason and a baseline (`tracked_file_changed`, for one) shows its counts, baseline and sub-tabs, its Tests the tests that ran under its reason. A run without a baseline shows the reason, titled Coverage not applied, followed by the run page's existing selective testing table when the run has default selective testing data. The tab shows for a run with a `test_impact_run_id`, or when the run has default selective testing data, which alone shows only that table. A run without a baseline also shows only that table when it has one: coverage decided nothing to show. Once the impact run expired, the tab says so instead of hiding. | The run's impact run |
 | &nbsp;&nbsp;Tests | Every requested test, its decision and the rule, and its shard, filterable by decision, reason and shard; the outcome is on the Overview tab | The stored decision's bitmaps (`test_impact_run_decisions`), expanded only for the page shown and named through the checkpoint's tests (`test_impact_snapshot_tests`); a decision that's incomplete or expired lists none. The baseline's tests in the keys of `skipped_modules` follow, with reason `module_skipped`. For a run with a reason that found its baseline, nothing is stored: the baseline's tests in `requested_modules` are selected under the run's reason. The rows name the rule, not the file that triggered it; a test case run's tab shows the file |
@@ -372,7 +374,7 @@ The strategy is the run's latest `test_run_selections` row (`RunSelections.strat
 - **No excluded paths, so monorepos fall back on unrelated changes.** The diff spans the whole repository and the default tracked globs match anywhere in it (`**/Project.swift`, `**/Package.resolved`, `**/*.xcconfig`, …). In a monorepo such as tuist/tuist, editing a fixture's `Project.swift`, or anything under another product's folder, makes the CLI project's selection fall back with `tracked_file_changed`. Unrelated files also count toward the 5,000-file cap and inflate the stored diff. Unrelated sources are already harmless, since no test's evidence includes them.
   - **The addition:** repository-relative globs a project ignores, such as `cli/Tests/Fixtures/**`, `server/**` or `app/**`. They apply to both the tracked-file check and the diff, so carry and selection keep one rule set. They'd be configured under `coverage`, next to custom tracked files.
   - **The CLI drops excluded paths before sending the diff**, so they never count toward the cap or reach the server. The server applies the same globs to tracked files when it carries coverage.
-- Xcode and Mix select. Another build system sends the same requests with its own block, supplies the [hooks](#what-each-build-system-supplies), and adds its entry to `Tuist.TestImpactAnalysis.BuildSystem`.
+- Xcode, Mix and Gradle select. Another build system sends the same requests with its own block, supplies the [hooks](#what-each-build-system-supplies), and adds its entry to `Tuist.TestImpactAnalysis.BuildSystem`.
 
 ## Decided against
 
@@ -597,3 +599,67 @@ Evidence names more than `.ex` files. A template compiled into a module (a LiveV
 - **Recording runs modules one at a time**, so a suite that relies on `async: true` takes longer unless it's sharded. A selective run that skips most tests is short either way.
 - **Collection costs a read of every counted module once per test** (about 8 ms per 2,000 modules), so only projects that select collect.
 - **Large evidence is uploaded** to object storage with its lines (see [Code coverage](code-coverage.md#mix)). Only a server without evidence uploads gets it inline without lines past its body limit (carried coverage then has a gap for the tests a later run skips), or not at all past it even without lines.
+
+## Gradle
+
+What only the Tuist Gradle plugin and its evidence do. The plugin's code is `TuistTestSelection.kt`; sharding and reporting reach it from `TuistTestSharding.kt` and `TuistTestInsights.kt`.
+
+### Configuration on Gradle
+
+The strategy is set in `settings.gradle.kts`, next to the coverage option:
+
+```kotlin
+tuist {
+    coverage {
+        enabled = true
+    }
+    selectiveTesting {
+        strategy = "coverage" // leave it unset to run every test
+        trackedFiles.addAll(listOf("src/test/resources/**", "!**/*.md")) // optional
+    }
+}
+```
+
+- **Tracked files** (`trackedFiles`, empty by default) are globs relative to the root project's directory. The plugin sends them relative to the repository as `tracked_files`, keeping a leading `!`, and drops one that leaves the repository. See [Tracked files](#tracked-files).
+- **It requires coverage.** With coverage off (neither `coverage { enabled = true }` nor `TUIST_TEST_COVERAGE`), the plugin logs that selection needs it and runs every test. An unknown strategy fails configuration.
+- **Turning it off** is `TUIST_TEST_SELECTIVE_TESTING=false` (`0` and `no` too), the CLI's variable: nothing is skipped, no request is made and no impact run is created, so the run can be a baseline, as on the default branch. The variable never turns selection on.
+- **Every build that runs a `Test` task selects.** `./gradlew test`, `check`, `build` and `:core:test` all do; a build without test tasks makes no request. Stress-test repetitions don't select.
+- **It needs every project configured**, since it reads every project's test source sets: with Isolated Projects or configuration on demand it logs that it's off and every test runs.
+
+**Output.** `Tuist: Coverage-based test selection: N of R tests selected, M skipped.`, then the projects with nothing selected, whose test tasks are skipped; or `Tuist: Coverage-based test selection not applied:` with the reason and matched path. A failed request warns that selection is unavailable and runs every test; selection never fails the build.
+
+### Scope on Gradle
+
+- **The build context is the `gradle` block**: `scheme`, the root project's name. Gradle coverage runs record the same name in `coverage_runs.scheme`, so a baseline is a commit whose full runs ran that build whole; a run that ran some projects' test tasks, or that selection narrowed, is `partial` (see [Code coverage](code-coverage.md#gradle)).
+- **The modules are the build's test tasks' projects**, named as test insights names them (`:core`, or the root project's name), so they match the evidence's modules. Gradle has no module hashing, so every module is left to decide and none is sent as `skipped`.
+- **No platform.** Gradle coverage runs record an empty platform and the requests send none, so a request matches only runs without one: every Gradle run.
+
+### Rule inputs on Gradle
+
+- **Test-scoped evidence.** JUnit Platform tests (JUnit 5, or JUnit 4 through Vintage) record `test` and `suite` evidence through the plugin's listener and JaCoCo; tests that overlapped another under JUnit's parallel execution have none, so `no_evidence` selects them. Target-scoped evidence is each test task's execution data. See [Code coverage](code-coverage.md#gradle).
+- **Tracked files.** Gradle's `tracked_file_globs` in `GitHistory`: build scripts, `buildSrc` and `build-logic`, version catalogs, `gradle.properties`, dependency locks, the wrapper's properties and the JDK pins, at any depth. The project adds its own in `trackedFiles`.
+- **`affected_modules`.** The test modules in scope whose unit test source directories hold the changed file, as the CLI names a test file's owning targets: the Java source sets named after the project's test tasks (`src/test/java`, a JVM test suite's), and AGP's and Kotlin's unit test sets. Any other file, production code and build scripts included, has an empty list: its tests are selected by their evidence, or by a tracked pattern. The server reads it only for added files, so a project that gains a test file is never skipped whole.
+- **The diff** is the CLI's, ported: the checked-out commit and its parents, a shallow clone deepened once by 100 commits through named refs within `deepen_budget_seconds`, `ancestor_shas` after `history_unknown`, the files changed since the baseline including the working tree's, at most 5,000. Like the CLI's, it counts only files Git tracks: untracked files are neither changed files nor make the checkout dirty (`git status --porcelain --untracked-files=no`, the coverage run's dirty check), so the server's cached diff is reused when a job only wrote build outputs, and a new test file that isn't committed selects nothing. Each file the working tree changed is sent with `dirty: true`.
+- **The history is published once per build**, as the CLI does: selection publishes it before its baseline request, and the run's report reuses that collection and upload instead of publishing again. The two run in the same daemon, so selection hands its publisher over in memory (`GitHistoryHandoff`), named by an id in `.gradle/tuist/test-selection.json` that's new on every invocation; a report that finds no matching publisher, or one collected for another commit, publishes itself.
+
+### Applying the selection on Gradle
+
+`TestSelectionSkips` turns the skip list into each test task's configuration:
+
+| Entry | Becomes |
+| --- | --- |
+| `{module}` | An `onlyIf` that skips the project's test tasks, which then show as `SKIPPED` |
+| `{module, suite, name}` | Left out exactly, by class and name, by `TuistSelectionFilter`, a JUnit Platform `PostDiscoveryFilter` in the coverage listener's jar, which coverage already loads into the test JVM; the task's skipped tests are an input (`SelectionFilterArguments`) |
+| `{module, suite}` | Nothing: only the catch-all shard's list has it, for suites its `skip` already excludes |
+
+- **Filters are configured before execution**, so they're part of the test task's build cache key and an unfiltered run's results are never restored for a selected one, or the other way around. An unsharded build decides in a settings `ValueSource` obtained once the task graph is ready; Gradle obtains it again on every build that could reuse the configuration cache, so an unchanged selection reuses it and a changed one configures the build again. The decision is made once per invocation however often Gradle obtains it (`TestSelectionDecision`, cleared by a `FlowScope.always` action), so one invocation records one impact run.
+- **The impact run isn't part of the configuration.** It's new on every invocation, so the plugin writes it and the skipped identifiers to `.gradle/tuist/test-selection.json` when it decides, and the run's report reads them: `test_impact_run_id`, and the skipped tests and projects as `skip_test_identifiers`, with coverage `partial`. A test task restored from the build cache or up to date ran no test, so the report also names its project as skipped (see [restored test tasks](code-coverage.md#gradle)) and carries the current invocation's impact run. A build whose selection left no test to run still reports, as the CLI and Mix do: a completed run with no tests, its impact run and skip identifiers, partial; only a build that reached a test task does, since the record outlives the build.
+- **A skipped test is left out exactly**, not by a Gradle method pattern, which would also exclude a selected test of the same method name, such as a parameterized overload. **A name that isn't a plain method's isn't filtered**: a parameterized invocation (`adds(int)[1]`) or a display name is made while its test runs, after discovery. Those tests run, which keeps the invariant. JUnit Platform 1.7 and later load the filter; on older ones skipped tests run.
+- **A task whose tests selection filtered doesn't fail for having none left**, so a run its caller narrowed (`--tests`) to skipped tests passes with nothing to run.
+- **Quarantine is unchanged**: its skipped tests are still excluded by their own filters, and don't make the run partial.
+
+**Sharding.** `tuistPrepareTestShards` decides once, sends `test_impact_run_id` with the plan whatever the outcome, as the CLI does, and plans the selected suites when the outcome is `selected`; a fallback plans as without a selection. Each shard reads `skipped_tests` and `test_impact_run_id` with its shard (`getShard`) in the shard `ValueSource`, applies the skips like an unsharded build, at configuration time, and names the impact run in its report; it makes no selection request.
+
+### Tests on Gradle
+
+`TuistTestSelectionFunctionalTest` runs real Gradle builds with the configuration cache in a real Git checkout against a mock server: a run with selection off (a baseline, no requests), a selected run (which tests and tasks ran, the requests' `gradle` block, modules and changed files, the report's impact run and skip identifiers), a fallback, a project that isn't enabled, an unreachable server, coverage off, quarantine with selection, test tasks up to date and from the build cache with configuration-cache reuse and one impact run per invocation, a shard's skipped tests and the impact run its shard read names, a skipped test beside a selected parameterized overload of its method, a `--tests` run narrowed to skipped tests, a run whose selection skipped every test (reported once, not by a later build without tests), tracked files sent repository-relative, untracked files left out of the dirty check and the diff. `TuistTestSelectionTest` covers the skip list, `affected_modules`, tracked-file paths and the diff against a real repository. No automated test runs the plugin against a real server; it was checked by hand with a dev server on an open-source build over a sequence of commits.

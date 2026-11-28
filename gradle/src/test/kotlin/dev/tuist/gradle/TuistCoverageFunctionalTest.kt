@@ -288,10 +288,10 @@ class TuistCoverageFunctionalTest {
     }
 
     @Test
-    fun `test tasks restored from the build cache, or up to date, report the coverage of the run that executed them`() {
+    fun `test tasks restored from the build cache, or up to date, ran no test, so the run skips their projects`() {
         runner("test", "--build-cache").build()
         val executed = run()
-        val executedLines = lineCounts(file(executed.getAsJsonObject("coverage"), "core/src/main/java/dev/tuist/fixture/Calc.java"))
+        assertEquals(false, executed.getAsJsonObject("coverage").get("partial").asBoolean)
 
         // Up to date: no test runs, and the configuration cache is reused.
         val upToDate = runner("test", "--build-cache").build()
@@ -299,9 +299,10 @@ class TuistCoverageFunctionalTest {
         assertTrue(upToDate.output.contains("Reusing configuration cache"), upToDate.output)
         val restored = run(upToDate)
         assertEquals(0, restored.getAsJsonArray("test_modules").size())
-        assertEquals(false, restored.getAsJsonObject("coverage").get("partial").asBoolean)
-        assertEquals(executedLines, lineCounts(file(restored.getAsJsonObject("coverage"), "core/src/main/java/dev/tuist/fixture/Calc.java")))
-        // Its evidence is the run's that executed the tests, which reported it.
+        // Nothing ran, so nothing is measured: the projects are skipped and carried from their evidence.
+        assertEquals(true, restored.getAsJsonObject("coverage").get("partial").asBoolean)
+        assertEquals(listOf(":app", ":core"), restored.getAsJsonArray("skip_test_identifiers").map { it.asString })
+        assertEquals(0, restored.getAsJsonObject("coverage").getAsJsonArray("files").size(), restored.toString())
         assertFalse(restored.has("coverage_evidence"), restored.toString())
 
         // From the build cache, after the outputs are gone.
@@ -310,8 +311,17 @@ class TuistCoverageFunctionalTest {
         val fromCache = runner("test", "--build-cache").build()
         assertEquals(TaskOutcome.FROM_CACHE, fromCache.task(":core:test")?.outcome)
         val cached = run(fromCache)
-        assertEquals(false, cached.getAsJsonObject("coverage").get("partial").asBoolean)
-        assertEquals(executedLines, lineCounts(file(cached.getAsJsonObject("coverage"), "core/src/main/java/dev/tuist/fixture/Calc.java")))
+        assertEquals(true, cached.getAsJsonObject("coverage").get("partial").asBoolean)
+        assertEquals(listOf(":app", ":core"), cached.getAsJsonArray("skip_test_identifiers").map { it.asString })
+
+        // A run that executes one project again and restores the other measures only the one it ran.
+        val mixed = runner("test", ":core:test", "--rerun", "--build-cache").build()
+        assertEquals(TaskOutcome.SUCCESS, mixed.task(":core:test")?.outcome, mixed.output)
+        assertEquals(TaskOutcome.UP_TO_DATE, mixed.task(":app:test")?.outcome, mixed.output)
+        val partial = run(mixed)
+        assertEquals(true, partial.getAsJsonObject("coverage").get("partial").asBoolean)
+        assertEquals(listOf(":app"), partial.getAsJsonArray("skip_test_identifiers").map { it.asString })
+        assertTrue(lineCounts(file(partial.getAsJsonObject("coverage"), "core/src/main/java/dev/tuist/fixture/Calc.java")).values.any { it > 0 })
     }
 
     @Test
@@ -344,14 +354,15 @@ class TuistCoverageFunctionalTest {
         assertEquals(TaskOutcome.UP_TO_DATE, retry.task(":core:test")?.outcome, retry.output)
         assertEquals(1, reports(), retry.output)
 
-        // The same shard of another plan, up to date as well, reports its restored coverage.
+        // The same shard of another plan, up to date as well, reports that it ran nothing.
         shardPlanId = "00000000-0000-0000-0000-000000000002"
         val nextPlan = runner("test", environment = shard).build()
         assertEquals(TaskOutcome.UP_TO_DATE, nextPlan.task(":core:test")?.outcome, nextPlan.output)
         assertEquals(2, reports(), nextPlan.output)
         val restored = run(nextPlan)
         assertEquals(shardPlanId, restored.get("shard_plan_id").asString)
-        assertEquals(false, restored.getAsJsonObject("coverage").get("partial").asBoolean, nextPlan.output)
+        assertEquals(true, restored.getAsJsonObject("coverage").get("partial").asBoolean, nextPlan.output)
+        assertEquals(listOf(":app", ":core"), restored.getAsJsonArray("skip_test_identifiers").map { it.asString }, nextPlan.output)
     }
 
     @Test
@@ -453,7 +464,7 @@ class TuistCoverageFunctionalTest {
         assertFalse(run.has("skip_test_identifiers"), run.toString())
 
         // A test task the build never reached is still left out.
-        val narrowed = run(runner(":core:test").build())
+        val narrowed = run(runner(":core:test", "--rerun").build())
         assertEquals(true, narrowed.getAsJsonObject("coverage").get("partial").asBoolean)
         assertEquals(listOf(":core"), narrowed.getAsJsonArray("only_test_identifiers").map { it.asString })
     }
@@ -586,7 +597,7 @@ class TuistCoverageFunctionalTest {
         inlineThreshold = (compressed + uncompressed) / 2
         assertTrue(compressed < inlineThreshold && inlineThreshold < uncompressed, "compressed $compressed, uncompressed $uncompressed")
 
-        val result = runner("test").build()
+        val result = runner("test", "--rerun-tasks").build()
         val coverage = run(result).getAsJsonObject("coverage")
 
         assertFalse(coverage.has("files"), coverage.toString())

@@ -3,13 +3,13 @@ defmodule Tuist.TestImpactAnalysis.BuildSystem do
   What coverage-based test selection reads from each build system that
   selects, so the shared code never names one:
 
-  - its block in the baseline and runs requests (`xcode`, `mix`), whose
+  - its block in the baseline and runs requests (`xcode`, `mix`, `gradle`), whose
     keys an impact run stores as its `build_context`;
   - the key of that block that scopes baselines (`scheme`), which the
     generic `scope` of a request takes precedence over: a baseline's
     checkpoint must be of the same scheme, and a request without one accepts
     any;
-  - how a shard plan distributes a selection: Xcode's by the suites with
+  - how a shard plan distributes a selection: Xcode's and Gradle's by the suites with
     selected tests, each shard reading the skip list of its own suites; Mix's
     by the modules the plan job sends (which already leave out the ones with
     nothing selected), each shard reading the whole skip list and keeping
@@ -18,7 +18,8 @@ defmodule Tuist.TestImpactAnalysis.BuildSystem do
 
   @build_systems %{
     "xcode" => %{block: :xcode, keys: ~w(scheme test_plan destination), shards: "suite"},
-    "mix" => %{block: :mix, keys: ~w(scheme app), shards: "module"}
+    "mix" => %{block: :mix, keys: ~w(scheme app), shards: "module"},
+    "gradle" => %{block: :gradle, keys: ~w(scheme), shards: "suite"}
   }
 
   @doc "Whether projects of the build system select tests by coverage."

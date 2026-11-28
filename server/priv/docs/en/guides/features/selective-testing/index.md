@@ -12,6 +12,7 @@ As projects grow, running every test on every push stops being viable. Tuist Sel
 ## Supported build systems {#supported-build-systems}
 
 - <.localized_link href="/guides/features/selective-testing/generated-xcode-project">Generated Xcode project</.localized_link>
+- <.localized_link href="/guides/features/selective-testing/gradle">Gradle</.localized_link>, with the coverage strategy
 
 Support for other build systems is planned.
 
