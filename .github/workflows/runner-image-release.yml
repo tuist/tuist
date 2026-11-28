@@ -509,8 +509,10 @@ jobs:
         # failed jobs announces again.
         run: |
           set -euo pipefail
+          # awk reads every line: `head -n1` exits after the first, and with
+          # pipefail kubectl's SIGPIPE on the rest fails the step (exit 141).
           namespace="$(kubectl get runnerpools.tuist.dev -A -l tuist.dev/runner-image-variant \
-            -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | head -n1)"
+            -o jsonpath='{range .items[*]}{.metadata.namespace}{"\n"}{end}' | awk 'NR == 1')"
           if [ -z "$namespace" ]; then
             echo "No RunnerPool follows the runner image catalog in ${{ matrix.environment }}."
             exit 0
