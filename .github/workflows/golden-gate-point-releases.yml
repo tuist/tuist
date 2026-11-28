@@ -73,15 +73,15 @@ jobs:
           set -uo pipefail
           sh=.github/golden-gate-point-releases
           . "$sh/host.sh"
-          # Two 27.2 guests, each round interleaving the production sparseimage
-          # mounted as tuist-cache-volume does (control) with -nocache and a
-          # sync mount, every image checked again after detach in the guest
-          # and from the host; then 16 parallel writers into one plain file
-          # on the share, no disk image involved.
-          export FORMATS="sparse nocache sync"
+          # Fixed-size test: two 27.2 guests, each round interleaving a
+          # guest-made sparseimage, a host-made sparseimage (production) and a
+          # host-made fixed-size UDIF, every image checked after detach in the
+          # guest and from the host, plus one parallel write into a growing
+          # and a pre-sized plain file. A hung round stops the repeats.
+          export FORMATS="sparse sparse-host udrw-host"
           boot c272 "$VANILLA:27.2" || exit 1
           boot d272 "$VANILLA:27.2" || exit 1
-          for rep in 1 2 3 4 5; do pair c272 d272 "$rep"; done
+          for rep in 1 2 3 4 5; do pair c272 d272 "$rep" || break; done
           exit 0
       - name: Results
         if: always()

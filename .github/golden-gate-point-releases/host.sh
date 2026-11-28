@@ -79,6 +79,20 @@ update() {
   echo "RESULT $vm: update to $label did not apply" | tee -a "$WORK/$vm.log"; return 1
 }
 
+# host_prepare VM ROUND creates the host-made images FORMATS asks for in the
+# VM's share before the guest's round, the way tart-kubelet creates a cache
+# image (createCustomImage) for a sparseimage.
+host_prepare() {
+  local dir="$WORK/share-$1/x-$2" n
+  mkdir -p "$dir"
+  for n in 1 2 3; do
+    case " ${FORMATS:-} " in *" sparse-host "*)
+      hdiutil create -sectors $((100 * 1024 * 1024 * 1024 / 512)) -fs APFS -volname TuistCustomCache -type SPARSE -quiet "$dir/sparse-host-$n.sparseimage" ;; esac
+    case " ${FORMATS:-} " in *" udrw-host "*)
+      hdiutil create -size 4g -fs APFS -volname TuistCustomCache -type UDIF -quiet "$dir/udrw-host-$n.dmg" ;; esac
+  done
+}
+
 # host_check VM ROUND attaches, read-only on the host, every image the guest
 # left on its share in ROUND and checks the files against the guest's source
 # checksums: whether the image file itself holds the data, independent of the
@@ -86,10 +100,11 @@ update() {
 host_check() {
   local vm="$1" round="$2" dir="$WORK/share-$1/x-$2" m="$WORK/hc-$1" f k d bad
   mkdir -p "$m"
-  for f in "$dir"/*.sparseimage; do
+  for f in "$dir"/*.sparseimage "$dir"/*.dmg; do
     [ -e "$f" ] || continue
-    k=$(basename "$f" .sparseimage)
-    if hdiutil attach "$f" -readonly -noverify -owners off -nobrowse -mountpoint "$m" -quiet; then
+    k=$(basename "$f"); k=${k%.*}
+    echo "TIMING [$vm host] $round | $k file size=$(( $(stat -f %z "$f") / 1048576 ))MB allocated=$(( $(du -k "$f" | cut -f1) / 1024 ))MB"
+    if perl -e 'alarm 120; exec @ARGV' hdiutil attach "$f" -readonly -noverify -owners off -nobrowse -mountpoint "$m" -quiet; then
       for d in cp pc; do
         bad=$(cd "$m/$d" 2>/dev/null && shasum -a 256 -c "$dir/src.sum" 2>/dev/null | grep -vc ': OK$' || echo missing)
         echo "RESULT [$vm host] $round | $k on host | $d: bad=$bad of 400"
@@ -114,14 +129,28 @@ host_check() {
 # memory_pressure got the job's step killed on a 16 GB builder.
 # An optional third argument tags a repeat, so repeats keep their own logs.
 pair() {
-  local a="$1" b="$2" rep="${3:-}" round tag
+  local a="$1" b="$2" rep="${3:-}" round tag deadline
   for tag in idle pressure; do
     round="$tag${rep:+-$rep}"
+    host_prepare "$a" "$round"; host_prepare "$b" "$round"
     gx "$a" "bash '/Volumes/My Shared Files/custom-cache/guest.sh' $round '${FORMATS:-sparse}'" > "$WORK/$a-$b-$round-a.log" 2>&1 &
     local ja=$!
     gx "$b" "bash '/Volumes/My Shared Files/custom-cache/guest.sh' $round '${FORMATS:-sparse}'" > "$WORK/$a-$b-$round-b.log" 2>&1 &
     local jb=$!
-    wait "$ja" "$jb"
+    # A guest stuck in a read on the share never returns: give a round 20
+    # minutes, report what both guests printed, and stop the repeats.
+    deadline=$((SECONDS + 1200))
+    while kill -0 "$ja" 2>/dev/null || kill -0 "$jb" 2>/dev/null; do
+      if [ "$SECONDS" -ge "$deadline" ]; then
+        pkill -P "$ja"; pkill -P "$jb"; kill "$ja" "$jb" 2>/dev/null
+        sed -E "s/^(RESULT|TIMING) /\1 [$a with $b] /" "$WORK/$a-$b-$round-a.log" | grep -E '^(RESULT|TIMING)' > "$WORK/$a-$b-$round.log"
+        sed -E "s/^(RESULT|TIMING) /\1 [$b with $a] /" "$WORK/$a-$b-$round-b.log" | grep -E '^(RESULT|TIMING)' >> "$WORK/$a-$b-$round.log"
+        echo "RESULT [$a with $b] $round: round timed out; last guest lines: $(tail -2 "$WORK/$a-$b-$round-a.log" | tr '\n' ' ') / $(tail -2 "$WORK/$a-$b-$round-b.log" | tr '\n' ' ')" >> "$WORK/$a-$b-$round.log"
+        cat "$WORK/$a-$b-$round.log"
+        return 1
+      fi
+      sleep 10
+    done
     sed -E "s/^(RESULT|TIMING) /\1 [$a with $b] /" "$WORK/$a-$b-$round-a.log" | grep -E '^(RESULT|TIMING)' > "$WORK/$a-$b-$round.log"
     sed -E "s/^(RESULT|TIMING) /\1 [$b with $a] /" "$WORK/$a-$b-$round-b.log" | grep -E '^(RESULT|TIMING)' >> "$WORK/$a-$b-$round.log"
     host_check "$a" "$round" >> "$WORK/$a-$b-$round.log"
