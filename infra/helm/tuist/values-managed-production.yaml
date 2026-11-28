@@ -2477,6 +2477,11 @@ sandboxes:
     tag: "sha-1949e6dfc6f9"
   templateImage:
     tag: "sha-56965cb61732"
+  # The CI-parity `ci` template beside the default, for sessions that ask
+  # for `template: "ci"`, after a ci session ran on canary (2026-11-27). Its
+  # 16 GiB rootfs reserves about 30 GiB per 2x4096 sandbox of diskGiB.
+  ciTemplate:
+    enabled: true
   nodePools:
     - runners-linux
   tolerations:

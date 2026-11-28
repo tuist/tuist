@@ -909,8 +909,8 @@ sandboxes:
       effect: NoSchedule
   maxMemoryGiB: 48
   # The CI-parity `ci` template beside the default, for sessions that ask
-  # for `template: "ci"`. Canary first; production stays off until a ci
-  # session has run here.
+  # for `template: "ci"`. Enabled here first; production followed once a ci
+  # session ran here.
   ciTemplate:
     enabled: true
   # Firecracker in its own vmm container (step 2a of seamless daemon
