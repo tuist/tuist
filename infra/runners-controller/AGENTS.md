@@ -221,10 +221,15 @@ cancellable and leaves the reserve intact. See
     would otherwise retire another runner for it. While a growth waits, and
     for 30 s after the last one went through, the fleet's sandbox reporter
     taints the node `tuist.dev/sandbox-growth=true:PreferNoSchedule`, so
-    pools refill retired runners on other nodes while any has room. A runner
-    bound to the node after the growth was deferred took the memory it waits
-    for, so it is retired once unclaimed for 10 s (`arrivalGrace`) instead
-    of after `preemptionGrace`. Daemon Pods are read
+    pools refill retired runners on other nodes while any has room. The
+    `tuist.dev/sandbox-growth-since` annotation records when the taint went
+    on; the PodResizePending condition cannot, since the kubelet resets its
+    transition time whenever the deferral's message changes. A runner bound
+    to the node after that took the memory the growth waits for, so it is
+    retired once unclaimed for 10 s (`arrivalGrace`) instead of after
+    `preemptionGrace`, and a remembered runner that already left stops
+    counting as freeing once a runner bound after its retirement took its
+    memory. Daemon Pods are read
     through the uncached `APIReader`, since the manager caches only the
     runners namespace. A failed read propagates to the existing autoscaler
     fallback and prevents sandbox preemption or new host reservation.
