@@ -188,10 +188,15 @@ jobs:
           set -euo pipefail
           PROFILE="macos-${XCODE//./-}"
           echo "Building profile ${PROFILE} from base ${BASE_IMAGE}"
+          # Xcode bundles hold several Xcodes and need a bigger job disk to keep
+          # the 100 GiB the disk budget check requires. Set before the command:
+          # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
+          DISK_SIZE_GB=200
+          case "$XCODE" in bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
-            -var "disk_size_gb=$(case "$XCODE" in bundle-*) echo 240 ;; *) echo 200 ;; esac)" \
+            -var "disk_size_gb=${DISK_SIZE_GB}" \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
 
@@ -283,11 +288,16 @@ jobs:
           set -euo pipefail
           PROFILE="macos-${XCODE//./-}"
           echo "Building stacked profile ${PROFILE} on base ${BASE_IMAGE}"
+          # Xcode bundles hold several Xcodes and need a bigger job disk to keep
+          # the 100 GiB the disk budget check requires. Set before the command:
+          # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
+          DISK_SIZE_GB=200
+          case "$XCODE" in bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
-            -var "disk_size_gb=$(case "$XCODE" in bundle-*) echo 240 ;; *) echo 200 ;; esac)" \
+            -var "disk_size_gb=${DISK_SIZE_GB}" \
             -var "stacked=true" \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
