@@ -2,6 +2,7 @@ package controllers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -13,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/metrics"
@@ -26,6 +28,12 @@ import (
 // retires idle warm runners on a node whose growth the kubelet deferred for
 // lack of room. Runners executing a job are never chosen.
 //
+// While a growth waits, the node carries a PreferNoSchedule growth taint
+// (sandboxGrowthTaintKey), so the pools refill the runners they retired on
+// other nodes rather than on the one the growth waits on. A runner that lands
+// there anyway is retired without the usual grace once it has stayed
+// unclaimed for arrivalGrace.
+//
 // A remote execution worker (infra/helm/remote-execution) on a shared host
 // is a second daemon on the node with its own carve-out. It connects to the
 // server as `<node>.remote-execution`, so its grants carry that name.
@@ -37,6 +45,21 @@ const (
 	preemptedForSandboxes   = "sandboxes"
 	podResizePendingType    = corev1.PodConditionType("PodResizePending")
 	podResizeDeferredReason = "Deferred"
+
+	// sandboxGrowthTaintKey marks a node whose sandbox growth the kubelet
+	// deferred. PreferNoSchedule: the scheduler places runners elsewhere
+	// while another node has room, and still uses the node when none has.
+	sandboxGrowthTaintKey = "tuist.dev/sandbox-growth"
+	// sandboxGrowthTaintLinger keeps the taint after a growth goes through,
+	// because the server grows a carve-out in steps and the next one is
+	// usually deferred again within seconds.
+	sandboxGrowthTaintLinger = 30 * time.Second
+	// arrivalGrace replaces preemptionGrace for a runner scheduled onto a
+	// node after its growth was deferred. It took memory the growth was
+	// already waiting for, so the churn the grace guards against has
+	// already happened; it only gets long enough, several 2 s dispatch
+	// polls, to claim a job it was created for.
+	arrivalGrace = 10 * time.Second
 )
 
 // sandboxDaemon is one sandboxd Pod as the autoscaler sees it.
@@ -56,6 +79,9 @@ type sandboxDaemon struct {
 	// Linux daemon waits for: the server grows the request into the CPU
 	// idle warm runners hold, which they give up like memory.
 	deferredCPU int64
+	// deferredSince is when the kubelet deferred the daemon's growth, from
+	// the PodResizePending condition; zero when none is deferred.
+	deferredSince time.Time
 	// execution marks a remote execution worker rather than the node's
 	// agent sandbox daemon.
 	execution bool
@@ -128,6 +154,9 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		}
 		if cpuAsked, cpuAllocated := daemonCPU(pod); !native && pod.DeletionTimestamp.IsZero() && resizeDeferred(pod) && cpuAsked > cpuAllocated {
 			daemon.deferredCPU = cpuAsked - cpuAllocated
+		}
+		if !native && (daemon.deferred > 0 || daemon.deferredCPU > 0) {
+			daemon.deferredSince = resizeDeferredSince(pod)
 		}
 		daemons = append(daemons, daemon)
 	}
@@ -207,6 +236,15 @@ func resizeDeferred(pod *corev1.Pod) bool {
 		}
 	}
 	return false
+}
+
+func resizeDeferredSince(pod *corev1.Pod) time.Time {
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == podResizePendingType && condition.Status == corev1.ConditionTrue && condition.Reason == podResizeDeferredReason {
+			return condition.LastTransitionTime.Time
+		}
+	}
+	return time.Time{}
 }
 
 // sandboxMemoryOnNodes sums the daemons' memory on the given nodes.
@@ -325,6 +363,7 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 		inFleet[nodes.Items[i].Name] = !isReserved(&nodes.Items[i]) && !nodes.Items[i].Spec.Unschedulable
 	}
 	deficits := map[string]sandboxRoom{}
+	deferredSince := map[string]time.Time{}
 	daemons, err := r.sandboxDaemons(ctx)
 	if err != nil {
 		return false, err
@@ -337,6 +376,9 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 				deficit.cpuMilli += d.deferredCPU
 			}
 			deficits[d.node] = deficit
+			if since, ok := deferredSince[d.node]; !d.deferredSince.IsZero() && (!ok || d.deferredSince.Before(since)) {
+				deferredSince[d.node] = d.deferredSince
+			}
 		}
 	}
 	if len(deficits) == 0 {
@@ -396,7 +438,7 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 			continue
 		}
 		since, ok := warmSince(pod)
-		if !ok || now.Sub(since) < preemptionGrace {
+		if !ok || now.Sub(since) < sandboxPreemptionGrace(pod, deferredSince[node]) {
 			continue
 		}
 		candidates[node] = append(candidates[node], sandboxCandidate{pod: pod, pool: owner.Name, since: since})
@@ -508,4 +550,90 @@ func (r *AutoscalerReconciler) rememberRetiredForSandboxes(pod *corev1.Pod, now 
 		r.sandboxRetired[pod.Spec.NodeName] = map[types.UID]retiredRunner{}
 	}
 	r.sandboxRetired[pod.Spec.NodeName][pod.UID] = retiredRunner{memory: podMemory(pod), cpuMilli: allocationPodRequest(pod, corev1.ResourceCPU), at: now}
+}
+
+// sandboxPreemptionGrace is how long `pod` must have been warm before a
+// growth deferred on its node since `deferredSince` can retire it.
+func sandboxPreemptionGrace(pod *corev1.Pod, deferredSince time.Time) time.Duration {
+	if deferredSince.IsZero() {
+		return preemptionGrace
+	}
+	scheduled := pod.CreationTimestamp.Time
+	for _, condition := range pod.Status.Conditions {
+		if condition.Type == corev1.PodScheduled && condition.Status == corev1.ConditionTrue {
+			scheduled = condition.LastTransitionTime.Time
+		}
+	}
+	if scheduled.After(deferredSince) {
+		return arrivalGrace
+	}
+	return preemptionGrace
+}
+
+// markSandboxGrowthNodes taints the nodes whose sandbox growth waits for
+// room, and lifts the taint sandboxGrowthTaintLinger after the last one
+// went through. Runner Pods do not tolerate it, so replacements for the
+// runners retired for a growth prefer other nodes. Nodes are patched with
+// an optimistic lock so a taint another writer added since the read is
+// never dropped.
+func (r *AutoscalerReconciler) markSandboxGrowthNodes(ctx context.Context, nodes []corev1.Node, daemons []sandboxDaemon, now time.Time) error {
+	waiting := map[string]bool{}
+	for _, d := range daemons {
+		if d.deferred > 0 || d.deferredCPU > 0 {
+			waiting[d.node] = true
+		}
+	}
+	r.sandboxMu.Lock()
+	if r.sandboxGrowthSeen == nil {
+		r.sandboxGrowthSeen = map[string]time.Time{}
+	}
+	want := map[string]bool{}
+	for i := range nodes {
+		name := nodes[i].Name
+		if waiting[name] {
+			r.sandboxGrowthSeen[name] = now
+		}
+		if seen, ok := r.sandboxGrowthSeen[name]; ok {
+			if now.Sub(seen) < sandboxGrowthTaintLinger {
+				want[name] = true
+			} else {
+				delete(r.sandboxGrowthSeen, name)
+			}
+		}
+	}
+	r.sandboxMu.Unlock()
+
+	var errs []error
+	for i := range nodes {
+		node := &nodes[i]
+		if hasSandboxGrowthTaint(node) == want[node.Name] {
+			continue
+		}
+		patched := node.DeepCopy()
+		taints := make([]corev1.Taint, 0, len(patched.Spec.Taints)+1)
+		for _, taint := range patched.Spec.Taints {
+			if taint.Key != sandboxGrowthTaintKey {
+				taints = append(taints, taint)
+			}
+		}
+		if want[node.Name] {
+			taints = append(taints, corev1.Taint{Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule})
+		}
+		patched.Spec.Taints = taints
+		if err := r.Patch(ctx, patched, optimisticPatch(node)); err != nil {
+			errs = append(errs, fmt.Errorf("sandbox growth taint on %s: %w", node.Name, err))
+			continue
+		}
+		log.FromContext(ctx).Info("sandbox growth taint", "node", node.Name, "tainted", want[node.Name])
+	}
+	return errors.Join(errs...)
+}
+
+func hasSandboxGrowthTaint(node *corev1.Node) bool {
+	for _, taint := range node.Spec.Taints {
+		if taint.Key == sandboxGrowthTaintKey {
+			return true
+		}
+	}
+	return false
 }

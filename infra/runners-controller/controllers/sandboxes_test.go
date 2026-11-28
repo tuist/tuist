@@ -536,3 +536,94 @@ func TestSandboxMemoryKeepsAppliedResourcesDuringShrink(t *testing.T) {
 		t.Fatalf("daemons = %+v, want the still-applied 40 GiB", daemons)
 	}
 }
+
+// deferredAt sets when the kubelet deferred the daemon's growth.
+func deferredAt(pod *corev1.Pod, at time.Time) *corev1.Pod {
+	pod.Status.Conditions[0].LastTransitionTime = metav1.NewTime(at)
+	return pod
+}
+
+// scheduledAt sets when the runner was bound to its node.
+func scheduledAt(pod *corev1.Pod, at time.Time) *corev1.Pod {
+	pod.Status.Conditions = append(pod.Status.Conditions, corev1.PodCondition{
+		Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(at),
+	})
+	return pod
+}
+
+func TestAutoscaler_RetiresARunnerThatLandedOnAWaitingGrowthWithoutTheGrace(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 4, 8192, 0, 10)
+	deferred := preemptionNow.Add(-time.Minute)
+	r, c := sandboxFixture(t,
+		pool,
+		linuxNode("node-a", 64),
+		// Waits for 16 GiB: every eligible runner below would be taken.
+		deferredAt(sandboxDaemonPod("sandboxd-a", "node-a", 24, 8, true), deferred),
+		// On the node before the growth was deferred: keeps the grace.
+		scheduledAt(idleLinuxRunner("was-here", pool.Name, "node-a", 8, 90*time.Second), deferred.Add(-2*time.Minute)),
+		// A refill that took the memory the growth was waiting for.
+		scheduledAt(idleLinuxRunner("refill", pool.Name, "node-a", 8, 20*time.Second), deferred.Add(30*time.Second)),
+		// A refill that may still claim the job it was created for.
+		scheduledAt(idleLinuxRunner("refill-just-warm", pool.Name, "node-a", 8, 5*time.Second), deferred.Add(50*time.Second)),
+	)
+
+	reconcileOnce(t, r, pool.Name)
+
+	if marked := markedPods(t, c, pool.Name); fmt.Sprint(marked) != "[refill=sandboxes]" {
+		t.Fatalf("marked = %v, want only the refill that has stayed unclaimed past arrivalGrace", marked)
+	}
+}
+
+func TestAutoscaler_TaintsNodesWhileASandboxGrowthWaits(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 0, 8192, 0, 10)
+	tier := corev1.Taint{Key: "tuist.dev/runner-tier", Value: "bare-metal", Effect: corev1.TaintEffectNoSchedule}
+	nodeA := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	nodeA.Spec.Taints = []corev1.Taint{tier}
+	// node-b still carries a taint from before a controller restart.
+	nodeB := linuxNodeWithResources("node-b", "runners-linux", 32, 64*1024)
+	nodeB.Spec.Taints = []corev1.Taint{tier, {Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule}}
+	daemon := sandboxDaemonPod("sandboxd-a", "node-a", 16, 8, true)
+	r, c := sandboxFixture(t, pool, nodeA, nodeB, daemon, sandboxDaemonPod("sandboxd-b", "node-b", 8, 8, false))
+	now := preemptionNow
+	r.Now = func() time.Time { return now }
+
+	taints := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, name := range []string{"node-a", "node-b"} {
+			var node corev1.Node
+			if err := c.Get(context.Background(), client.ObjectKey{Name: name}, &node); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = fmt.Sprint(node.Spec.Taints)
+		}
+		return out
+	}
+	growth := fmt.Sprint([]corev1.Taint{tier, {Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule}})
+	plain := fmt.Sprint([]corev1.Taint{tier})
+
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != growth || got["node-b"] != plain {
+		t.Fatalf("taints = %v, want the growth taint only on node-a, beside its other taints", got)
+	}
+
+	// The growth goes through; the next step usually follows within seconds.
+	var pod corev1.Pod
+	_ = c.Get(context.Background(), client.ObjectKeyFromObject(daemon), &pod)
+	pod.Status.Conditions = nil
+	pod.Status.ContainerStatuses[0].AllocatedResources[corev1.ResourceMemory] = *resource.NewQuantity(16*gib, resource.BinarySI)
+	if err := c.Status().Update(context.Background(), &pod); err != nil {
+		t.Fatal(err)
+	}
+	now = preemptionNow.Add(sandboxGrowthTaintLinger - time.Second)
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != growth {
+		t.Fatalf("node-a taints = %s during the linger, want the growth taint kept", got["node-a"])
+	}
+
+	now = preemptionNow.Add(sandboxGrowthTaintLinger)
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != plain {
+		t.Fatalf("node-a taints = %s after the linger, want the growth taint lifted", got["node-a"])
+	}
+}

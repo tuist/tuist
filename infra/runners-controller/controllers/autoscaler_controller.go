@@ -147,6 +147,9 @@ type AutoscalerReconciler struct {
 	// per node, for preemptionSettle (see sandboxes.go).
 	sandboxMu      sync.Mutex
 	sandboxRetired map[string]map[types.UID]retiredRunner
+	// sandboxGrowthSeen is when each node last had a deferred sandbox
+	// growth, which keeps its growth taint through a short lull.
+	sandboxGrowthSeen map[string]time.Time
 }
 
 // +kubebuilder:rbac:groups=tuist.dev,resources=runnerpools,verbs=get;list;watch;update;patch

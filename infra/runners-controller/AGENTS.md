@@ -218,7 +218,13 @@ cancellable and leaves the reserve intact. See
     chosen; the growth then waits for them to finish. Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
-    would otherwise retire another runner for it. Daemon Pods are read
+    would otherwise retire another runner for it. While a growth waits, and
+    for 30 s after the last one went through, the fleet's sandbox reporter
+    taints the node `tuist.dev/sandbox-growth=true:PreferNoSchedule`, so
+    pools refill retired runners on other nodes while any has room. A runner
+    bound to the node after the growth was deferred took the memory it waits
+    for, so it is retired once unclaimed for 10 s (`arrivalGrace`) instead
+    of after `preemptionGrace`. Daemon Pods are read
     through the uncached `APIReader`, since the manager caches only the
     runners namespace. A failed read propagates to the existing autoscaler
     fallback and prevents sandbox preemption or new host reservation.
