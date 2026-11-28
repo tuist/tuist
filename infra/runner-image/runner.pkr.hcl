@@ -359,6 +359,11 @@ build {
       # first (about 3 s of a 9 s `brew install sysbench fio`). Runs before the
       # filter below, so the filtered store is the upgraded ca-certificates.
       "HOMEBREW_NO_ASK=1 /opt/homebrew/bin/brew upgrade --formula",
+      # Libraries GitHub's macOS 26 image preinstalls (`brew.common_packages`
+      # in actions/runner-images' toolset-26.json). Each formula a job's
+      # `brew install` pours costs it about 0.6 s, so a dependency it already
+      # finds installed is time saved; libpq brings icu4c and krb5 with it.
+      "HOMEBREW_NO_ASK=1 /opt/homebrew/bin/brew install --formula libpq libsodium openssl@3 openssl@4 zstd gmp",
       "/opt/homebrew/bin/brew cleanup --prune=all",
       "bash /tmp/tuist-pem-store.sh filter /opt/homebrew/etc/ca-certificates/cert.pem /tmp/tuist-homebrew-roots.pem",
       "sudo install -m 0644 /tmp/tuist-homebrew-roots.pem /opt/homebrew/etc/ca-certificates/cert.pem",
@@ -1122,12 +1127,14 @@ build {
   # provisioner above for why its system file is out of reach).
   #
   # The check asserts the behaviour: as `runner`, both the PATH git and
-  # Apple's must accept a repository owned by root.
+  # Apple's must accept a repository owned by root. The repository goes under
+  # /private/tmp, not root's TMPDIR: that is a root-only /var/folders
+  # directory `runner` cannot enter, whatever the repository's own mode.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
       "sudo -u runner -H /bin/zsh -lc 'git config --global --add safe.directory \"*\"'",
-      "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(sudo mktemp -d); trap \"sudo rm -rf $tmp\" EXIT; sudo chmod 755 $tmp; sudo /usr/bin/git init -q $tmp/r; for g in git /usr/bin/git; do $g -C $tmp/r rev-parse --git-dir >/dev/null || { echo \"sanity check: $g refused a root-owned repository for runner; safe.directory is not set\" >&2; exit 1; }; done'"
+      "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(sudo mktemp -d /private/tmp/safe-dir.XXXXXX); trap \"sudo rm -rf $tmp\" EXIT; sudo chmod 755 $tmp; sudo /usr/bin/git init -q $tmp/r; for g in git /usr/bin/git; do $g -C $tmp/r rev-parse --git-dir >/dev/null || { echo \"sanity check: $g refused a root-owned repository for runner; safe.directory is not set\" >&2; exit 1; }; done'"
     ]
   }
 

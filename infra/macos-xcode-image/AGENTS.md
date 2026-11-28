@@ -268,7 +268,9 @@ Chaining was measured against rebuilding the bundle from the macOS base
 about 75 of 112 GB of the disk when chained, against about 95 of 113 GB
 rebuilt. Either way a host downloads tens of GB when an Xcode joins a
 bundle, so add Xcodes to a bundle rarely and start a new bundle for a new
-major. Bundles are not yet in `profiles.json`; no pool runs one.
+major. `bundle-27` is a runner profile (see "Active profiles" in
+`infra/runner-image/AGENTS.md`) with its own rack pools, which no Runner
+Profile routes to yet.
 
 ## Promoting a new Xcode to customer runners
 

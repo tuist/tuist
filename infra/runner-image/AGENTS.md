@@ -755,7 +755,19 @@ only then list the Xcode under the release's `xcodeVersions` in
 `runnersFleet.macosVersions` (`values-managed-common.yaml`), which
 renders its pools; the chart places them only on stacked rack
 placements, whose hosts run macOS 27, since a Tart guest cannot be newer
-than its host. Release candidates use
+than its host. A `bundle-<name>` entry, such as `bundle-27`, is an Xcode bundle: one image
+holding several Tahoe Xcodes, built on `macos-tahoe-xcode:bundle-<name>`
+("Building a bundle" in `infra/macos-xcode-image/AGENTS.md`). The release,
+the staging gate and the deploy treat it like any profile, keyed by its name.
+`runnersFleet.bundles` in `values-managed-common.yaml` lists its Xcodes and
+renders its rack pools (`…-macos-<site>-bundle-27[-<shape>]`) once the deploy
+resolved its image. Those pools carry `tuist.dev/xcode-bundle`, not
+`tuist.dev/xcode-version`, so tart-kubelet leaves them out of the golden
+budget and release staging (a host pulls a bundle only for a Pod of it), the
+server routes no profile to them, and a job on one keeps the image's default
+Xcode (the last one the bundle added) unless its dispatch names one. The rack
+image cache's `prewarm` accepts only catalog Xcodes, so a bundle is synced on
+demand. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the
 channel a later `Release Candidate 2` moves. The longer
 `release-candidate` would push the 12 vCPU shape pool's
