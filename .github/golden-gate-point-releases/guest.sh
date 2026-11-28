@@ -54,15 +54,19 @@ formats="${2:-sparse}"
 # checks it (what a later job would see), and keeps it on the share so the
 # host can check the file itself (host.sh host_check).
 cp /tmp/gg-src.sum "$img/src.sum"
-attach_kind() { # kind image mountpoint
-  local dev
+# attach_kind KIND IMAGE MOUNTPOINT mounts IMAGE; on failure it prints the
+# tools' own output on stdout, prefixed for the RESULT line.
+attach_kind() {
+  local out dev
   case "$1" in
-    nocache) hdiutil attach "$2" -nocache -owners off -nobrowse -mountpoint "$3" -quiet ;;
+    nocache) out=$(hdiutil attach "$2" -nocache -owners off -nobrowse -mountpoint "$3" 2>&1) || { echo "$out"; return 1; } ;;
     sync)
-      # The APFS volume is the slice with the APFS volume type GUID.
-      dev=$(hdiutil attach "$2" -nomount -owners off | awk '/41504653-0000-11AA-AA11-00306543ECAC/ { print $1 }' | tail -1)
-      [ -n "$dev" ] && sudo_ mount -t apfs -o sync,noowners,nobrowse "$dev" "$3" ;;
-    *) hdiutil attach "$2" -owners off -nobrowse -mountpoint "$3" -quiet ;;
+      out=$(hdiutil attach "$2" -nomount -owners off 2>&1) || { echo "$out"; return 1; }
+      # The APFS volume is the last device hdiutil lists.
+      dev=$(printf '%s\n' "$out" | awk '/^\/dev\/disk/ { d = $1 } END { print d }')
+      out="$out | mount $dev: $(sudo_ mount -t apfs -o sync,noowners,nobrowse "$dev" "$3" 2>&1)" \
+        && mount | grep -q " $3 " || { echo "$out"; hdiutil detach "${dev%s*}" -force -quiet 2>/dev/null; return 1; } ;;
+    *) out=$(hdiutil attach "$2" -owners off -nobrowse -mountpoint "$3" 2>&1) || { echo "$out"; return 1; } ;;
   esac
 }
 for n in 1 2 3; do
@@ -71,7 +75,7 @@ for n in 1 2 3; do
     f="$img/$kind-$n.sparseimage"
     hdiutil create -size 100g -fs APFS -volname T -type SPARSE -quiet "$f" || { echo "RESULT $ver $round | $kind #$n: create failed"; continue; }
     t0=$(now)
-    if attach_kind "$kind" "$f" "$m"; then
+    if err=$(attach_kind "$kind" "$f" "$m"); then
       echo "TIMING $ver $round | $kind #$n attach $(echo "$(now)-$t0" | bc)s"
       if [ "$kind" = fullsync ]; then FULLSYNC=1 run_into "$m" "$kind #$n on share"; else run_into "$m" "$kind #$n on share"; fi
       hdiutil detach "$m" -force -quiet
@@ -83,9 +87,37 @@ for n in 1 2 3; do
         echo "RESULT $ver $round | $kind #$n: reattach failed"
       fi
     else
-      echo "RESULT $ver $round | $kind #$n: attach failed"
-      mount | grep -i disk | tail -3
+      echo "RESULT $ver $round | $kind #$n: attach failed: $(printf '%s' "$err" | tr '\n' ' ' | cut -c1-400)"
     fi
+  done
+done
+# One plain 256 MB file on the share, written by 16 writers at once in 256 KB
+# chunks at their own offsets, the way an image's backing file is written.
+# No disk image involved. Three ways to start the file:
+#   one-new    empty; the writes extend it
+#   one-holes  truncated to full size first (all holes)
+#   one-dense  filled with zeros first
+# Counts the chunks that differ after sync and purge; the host checks the
+# same file again (host.sh host_check).
+chunks() { perl -MDigest::SHA=sha256_hex -e 'open(F, "<", $ARGV[0]) or exit 1; binmode F; my $i = 0; while (read(F, my $b, 262144)) { print "$i ", sha256_hex($b), "\n"; $i++ }' "$1"; }
+big=/tmp/gg-big; [ -f "$big" ] || { head -c 268435456 /dev/urandom > "$big"; chunks "$big" > /tmp/gg-big.ref; }
+cp /tmp/gg-big.ref "$img/one-ref.txt"
+for n in 1 2 3; do
+  for kind in one-new one-holes one-dense; do
+    f="$img/$kind-$n.bin"; rm -f "$f"
+    case "$kind" in
+      one-new) : > "$f" ;;
+      one-holes) : > "$f"; perl -e 'truncate($ARGV[0], 268435456) or die' "$f" ;;
+      one-dense) head -c 268435456 /dev/zero > "$f" ;;
+    esac
+    sync; t0=$(now)
+    seq 0 1023 | xargs -P 16 -I{} dd if="$big" of="$f" bs=262144 skip={} seek={} count=1 conv=notrunc 2>/dev/null
+    echo "TIMING $ver $round | $kind #$n parallel write $(echo "$(now)-$t0" | bc)s"
+    bad=$(chunks "$f" | diff /tmp/gg-big.ref - | grep -c '^>')
+    echo "RESULT $ver $round | $kind #$n plain file on share | parallel write: bad=$bad of 1024 chunks"
+    sync; sudo_ purge
+    bad=$(chunks "$f" | diff /tmp/gg-big.ref - | grep -c '^>')
+    echo "RESULT $ver $round | $kind #$n plain file on share | after purge: bad=$bad of 1024 chunks"
   done
 done
 run_into "$img/plain" "plain files on share"

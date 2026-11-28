@@ -100,6 +100,12 @@ host_check() {
     fi
     rm -f "$f"
   done
+  for f in "$dir"/one-*.bin; do
+    [ -e "$f" ] || continue
+    bad=$(perl -MDigest::SHA=sha256_hex -e 'open(F, "<", $ARGV[0]) or exit 1; binmode F; my $i = 0; while (read(F, my $b, 262144)) { print "$i ", sha256_hex($b), "\n"; $i++ }' "$f" | diff "$dir/one-ref.txt" - | grep -c '^>')
+    echo "RESULT [$vm host] $round | $(basename "$f" .bin) plain file on host: bad=$bad of 1024 chunks"
+    rm -f "$f"
+  done
   rm -rf "$dir"
 }
 
