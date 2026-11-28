@@ -2656,6 +2656,23 @@ runnersFleetLinux:
   # see infra/cluster-api-provider-tuist/docs/exclusive-runner-cpus.md).
   exclusiveCPUs:
     defaultEnabled: false
+  pools:
+    # The 4vcpu-16gb shape on exclusive CPUs, for a one-off Redis benchmark
+    # against the shared-core shape (`runs-on: tuist-bench-4x16-exclusive`)
+    # before deciding whether that shape goes exclusive. Customer jobs never
+    # reach it. Scales to zero; remove it once the decision is made.
+    - name: bench-4x16-exclusive
+      dispatchLabel: tuist-bench-4x16-exclusive
+      runtimeClass: kata-qemu
+      exclusiveCPUs: true
+      pod:
+        cpuMilli: 4000
+        memoryMB: 16384
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
+        scaleDownCooldownSeconds: 300
   # Shape-keyed pools backing Runner Profiles. Keep in sync with
   # `:runner_linux_shapes` in `server/config/config.exs`. Long-tail
   # shapes scale to zero (the `shapeAutoscaling` floor of 0); the
