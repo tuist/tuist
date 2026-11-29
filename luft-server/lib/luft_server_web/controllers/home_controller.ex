@@ -17,7 +17,8 @@ defmodule LuftServerWeb.HomeController do
             [
               "default-src 'none'",
               "style-src 'sha256-#{@style_hash}'",
-              "img-src data:",
+              "font-src 'self'",
+              "img-src 'self'",
               "frame-ancestors 'none'",
               "base-uri 'none'",
               "form-action 'none'"

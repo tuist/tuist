@@ -79,6 +79,7 @@ COPY condukt/lib /app/condukt/lib
 COPY condukt/priv /app/condukt/priv
 COPY luft-server/priv/repo priv/repo
 COPY luft-server/priv/threads priv/threads
+COPY luft-server/priv/static/brand priv/static/brand
 COPY luft-server/lib lib
 COPY --from=luft-web /out priv/static/app
 RUN mix compile --warnings-as-errors
