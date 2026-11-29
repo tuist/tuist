@@ -163,8 +163,12 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 		}
 	}()
 	defer func() { stopSampling(); <-sampled }()
-	_, _ = run(ctx, nil, "diskutil", "unmount", "force", device)
-	mark("forceunmount")
+	// diskutil's unmount waits about 10 s on Disk Arbitration with the disk
+	// idle; the BSD unmount does not go through it.
+	if _, err := run(ctx, nil, "umount", "/dev/"+device); err != nil {
+		fmt.Fprintf(os.Stderr, "TIMING bsd unmount failed: %v\n", err)
+	}
+	mark("bsdunmount")
 	growMacContainer(ctx, run, apfsContainer("/dev/"+device))
 	mark("grow")
 	want, err := filepath.EvalSymlinks(mountPoint)
