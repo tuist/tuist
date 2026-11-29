@@ -126,6 +126,12 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 		}
 	}
 	mark("disk")
+	// TEMPORARY (golden-gate-usb-profile): Disk Arbitration's automount holds
+	// a new USB volume for about 10 s, and the first diskutil call that
+	// changes it waits that long. A forced unmount does not wait for it; the
+	// container then grows unmounted.
+	_, _ = run(ctx, nil, "diskutil", "unmount", "force", device)
+	mark("forceunmount")
 	growMacContainer(ctx, run, apfsContainer("/dev/"+device))
 	mark("grow")
 	want, err := filepath.EvalSymlinks(mountPoint)
