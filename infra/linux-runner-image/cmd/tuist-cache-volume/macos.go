@@ -126,10 +126,43 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 		}
 	}
 	mark("disk")
-	// TEMPORARY (golden-gate-usb-profile): Disk Arbitration's automount holds
-	// a new USB volume for about 10 s, and the first diskutil call that
-	// changes it waits that long. A forced unmount does not wait for it; the
-	// container then grows unmounted.
+	// TEMPORARY (golden-gate-usb-profile): the first diskutil call that
+	// changes a new USB volume waits about 10 s. Sample what the guest is
+	// doing with the disk meanwhile.
+	sampleCtx, stopSampling := context.WithCancel(ctx)
+	sampled := make(chan struct{})
+	go func() {
+		defer close(sampled)
+		last := ""
+		for {
+			mounts, _ := exec.CommandContext(sampleCtx, "/sbin/mount").Output()
+			procs, _ := exec.CommandContext(sampleCtx, "/bin/ps", "-axo", "pid,etime,%cpu,command").Output()
+			var lines []string
+			for _, line := range strings.Split(string(mounts), "\n") {
+				if strings.Contains(line, "/dev/"+device+" ") {
+					lines = append(lines, "mount: "+line)
+				}
+			}
+			for _, line := range strings.Split(string(procs), "\n") {
+				for _, name := range []string{"fsck", "mds", "mdworker", "diskarbitration", "apfs", "diskutil", "revisiond", "fseventsd", "quicklook", "deleted"} {
+					if strings.Contains(strings.ToLower(line), name) && !strings.Contains(line, "/bin/ps") {
+						lines = append(lines, "proc: "+strings.TrimSpace(line))
+						break
+					}
+				}
+			}
+			if now := strings.Join(lines, "\n"); now != last {
+				fmt.Fprintf(os.Stderr, "SAMPLE +%.2fs\n%s\n", time.Since(start).Seconds(), now)
+				last = now
+			}
+			select {
+			case <-sampleCtx.Done():
+				return
+			case <-time.After(500 * time.Millisecond):
+			}
+		}
+	}()
+	defer func() { stopSampling(); <-sampled }()
 	_, _ = run(ctx, nil, "diskutil", "unmount", "force", device)
 	mark("forceunmount")
 	growMacContainer(ctx, run, apfsContainer("/dev/"+device))
