@@ -445,7 +445,21 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 func detachMac() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second) // 30 s of it may go to waiting for a hot-plugged volume's release
 	defer cancel()
-	return detachMacAt(macShare, macMountRoot, func(args ...string) error { return macCommandContext(ctx, args...) }, measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
+	return detachMacAt(macShare, macMountRoot, func(args ...string) error {
+		// hdiutil's detach of a hot-plugged volume waits on Disk Arbitration
+		// like diskutil does; the BSD unmount does not. The host unplugs the
+		// disk itself. Never forced: a busy volume goes through release.
+		if args[0] == "detach" && len(args) > 1 {
+			if _, err := os.Stat(filepath.Join(macShare, filepath.Base(args[1]), ".block")); err == nil {
+				// TEMPORARY (golden-gate-usb-profile): time the unmount.
+				start := time.Now()
+				_, err := macRun(ctx, nil, "sudo", "-n", "/sbin/umount", args[1])
+				fmt.Fprintf(os.Stderr, "TIMING block unmount=%.2fs err=%v\n", time.Since(start).Seconds(), err)
+				return err
+			}
+		}
+		return macCommandContext(ctx, args...)
+	}, measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
@@ -576,8 +590,12 @@ func detachMacAt(share, mountRoot string, command func(...string) error, measure
 		// The host keeps a hot-plugged volume's writes only once Tart has let go
 		// of its disk, which needs this VM running: wait for its word. Without it
 		// the job's writes are dropped, which never fails the job.
-		if _, statErr := os.Stat(filepath.Join(share, dir.Name(), ".block")); statErr == nil && !waitForRelease(filepath.Join(share, dir.Name(), ".released"), id, pause, 30) {
-			fmt.Fprintln(os.Stderr, "warning: the host did not release the cache volume in time, so this job's writes are not saved")
+		releaseStart := time.Now() // TEMPORARY (golden-gate-usb-profile)
+		if _, statErr := os.Stat(filepath.Join(share, dir.Name(), ".block")); statErr == nil {
+			if !waitForRelease(filepath.Join(share, dir.Name(), ".released"), id, pause, 30) {
+				fmt.Fprintln(os.Stderr, "warning: the host did not release the cache volume in time, so this job's writes are not saved")
+			}
+			fmt.Fprintf(os.Stderr, "TIMING block release wait=%.2fs\n", time.Since(releaseStart).Seconds())
 		}
 		_ = os.Remove(baselinePath(mountRoot, dir.Name()))
 	}
