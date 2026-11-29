@@ -51,6 +51,35 @@ defmodule Tuist.Runners.RunnerSessionsConcurrencyTest do
     assert Repo.reload!(session).ended_at == early
   end
 
+  for offset <- [0, 1] do
+    test "concurrent execution reports preserve the first binding with job offset #{offset}", %{
+      session: session,
+      now: now
+    } do
+      first_window = %{started_at: DateTime.add(now, -300), ended_at: DateTime.add(now, -100)}
+      later_window = %{started_at: DateTime.add(now, -500), ended_at: now}
+
+      DatabaseRace.run(fn -> lock_session(session) end, [
+        fn ->
+          RunnerSessions.record_execution(session.runner_name, session.workflow_job_id, session.account_id, first_window)
+        end,
+        fn ->
+          RunnerSessions.record_execution(
+            session.runner_name,
+            session.workflow_job_id + unquote(offset),
+            session.account_id,
+            later_window
+          )
+        end
+      ])
+
+      stored = Repo.reload!(session)
+      assert stored.executed_workflow_job_id == session.workflow_job_id
+      assert stored.job_started_at == first_window.started_at
+      assert stored.job_ended_at == first_window.ended_at
+    end
+  end
+
   defp lock_session(session) do
     Repo.one!(from(s in RunnerSession, where: s.id == ^session.id, lock: "FOR UPDATE"))
   end
