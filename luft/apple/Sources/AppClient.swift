@@ -336,6 +336,11 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     func start() async {
         guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else { return }
         #if targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested {
+                view = SettingsNavigationPreview.session
+                booted = true
+                return
+            }
             guard !WorkspacePreview.requested else { return }
         #endif
         guard !started else { return }
@@ -376,6 +381,9 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
             throw AppClientError(message: "Home preview has no production session")
         }
         #if targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested {
+                return try SettingsNavigationPreview.call(operation, args, view: &view)
+            }
             guard !WorkspacePreview.requested else {
                 throw AppClientError(message: "Production identity is unavailable in workspace preview")
             }

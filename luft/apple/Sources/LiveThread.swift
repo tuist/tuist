@@ -18,6 +18,12 @@ extension AppClient {
         changed: (@MainActor () async -> Void)? = nil,
         refresh: @escaping @MainActor () async -> Void
     ) async {
+        #if targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested {
+                await refresh()
+                return
+            }
+        #endif
         let socket = UUID().uuidString
         while !Task.isCancelled {
             do {
