@@ -762,8 +762,10 @@ the staging gate and the deploy treat it like any profile, keyed by its name.
 `runnersFleet.bundles` in `values-managed-common.yaml` lists its Xcodes and
 renders its rack pools (`…-macos-<site>-bundle-27[-<shape>]`) once the deploy
 resolved its image. Those pools carry `tuist.dev/xcode-bundle`, not
-`tuist.dev/xcode-version`, so tart-kubelet leaves them out of the golden
-budget and release staging (a host pulls a bundle only for a Pod of it). The
+`tuist.dev/xcode-version`, plus the usual `tuist.dev/runner-image-variant`.
+tart-kubelet ranks a bundle in the golden budget and stages its releases like
+a catalog Xcode's, keyed by the bundle's name, but sizes a whole-image pull to
+140 GiB instead of 80 GiB, so it only lands where it leaves the 15% floor. The
 server routes a Tahoe profile there only for accounts with
 `:runner_xcode_bundles`, and only when a racked bundle holds the profile's
 Xcode (`TUIST_RUNNER_MACOS_BUNDLES`, rendered once the bundle's digest

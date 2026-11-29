@@ -231,3 +231,38 @@ func TestStagePullsBesideJobsAfterTheWaitCap(t *testing.T) {
 		t.Fatalf("staged %v after the wait cap, want %v", goldens.pulled, want)
 	}
 }
+
+// bundlePool is a RunnerPool of an Xcode bundle, as the chart renders it.
+func bundlePool(name, image, bundle, variant string, replicas, floor int64) unstructured.Unstructured {
+	pool := runnerPool(name, image, rackFleet, replicas, floor)
+	pool.SetLabels(map[string]string{xcodeBundleLabel: bundle, runnerImageVariantLabel: variant})
+	return pool
+}
+
+// A bundle's image holds several Xcodes and is about 105 GB in the registry,
+// so staging sizes its pull to that: at 21% free one Xcode's image fits above
+// the 15% floor and the bundle does not.
+func TestStageSizesBundlePullsToTheBundle(t *testing.T) {
+	const bundleNext = "ghcr.io/tuist/tuist-runner@sha256:bundle27next"
+	stage := func(free float64) []string {
+		pools := &poolLister{
+			pools: []unstructured.Unstructured{
+				bundlePool("macos-ber1-bundle-27", "ghcr.io/tuist/tuist-runner@sha256:bundle27", "bundle-27", "standalone", 0, 0),
+				catalogPool("macos-ber1-26-6-6vcpu", img266, "26.6", "standalone", 0, 0),
+			},
+			upcoming: map[string]string{"bundle-27.standalone": bundleNext, "26.6.standalone": img266Next},
+		}
+		goldens := &recordingGoldens{held: heldGoldensOf(img266, "ghcr.io/tuist/tuist-runner@sha256:bundle27")}
+		p := stagingPrewarmer(pools, goldens)
+		p.Disk = func() (hostdisk.Stats, error) { return diskAt(free), nil }
+		p.stage(context.Background())
+		return goldens.pulled
+	}
+
+	if got, want := stage(21), []string{img266Next}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("at 21%% free staged %v, want only %v", got, want)
+	}
+	if got := stage(30); len(got) != 2 {
+		t.Fatalf("at 30%% free staged %v, want the bundle too", got)
+	}
+}

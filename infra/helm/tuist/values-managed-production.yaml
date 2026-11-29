@@ -1988,10 +1988,11 @@ rackFleet:
           maxReplicas: 52
       # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Only accounts on the
       # `runner_xcode_bundles` flag run on it (the `tuist` account first), so it
-      # learns its runners from those accounts' jobs. No warm floor yet: its
-      # image is outside the golden budget, so a warm runner would pull about
-      # 105 GB onto a rack host already near the 15% free floor before any job
-      # needs it. Raise it to 1, as 26.6 has, once the flag is on.
+      # learns its runners from those accounts' jobs. No warm floor yet: on
+      # 2026-11-29 a warm runner would have pulled about 105 GB onto a rack
+      # host near the 15% free floor before any job needed it. Its image ranks
+      # in the golden budget by demand, and staging places it only where it
+      # fits; raise the floor to 1 once hosts hold it.
       "bundle-27":
         autoscaling:
           enabled: true

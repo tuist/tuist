@@ -50,7 +50,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   labelled `tuist.dev/runner-golden-budgets=true`, keyed by fleet, valued in
   images, rendered from `rackFleet.runners.goldenBudget`) keeps the same images
   on every host. The catalog pools' images (pools with a
-  `tuist.dev/xcode-version` label, so not the smoke pool or a pinned image) are
+  `tuist.dev/xcode-version` or `tuist.dev/xcode-bundle` label, so not the smoke
+  pool or a pinned image; staging sizes a bundle's whole-image pull to 140 GiB) are
   ranked by warm floor, then by the pools' `status.lastDemandAt` (stamped by the
   runners-controller's autoscaler) to the day, then whether the host holds
   them. Staging pulls what the top `budget` lines run next that the host lacks;

@@ -273,11 +273,12 @@ images the sandbox templates are cloned from.
 {{- /*
 Xcode bundles (`tuist.macosBundles`) render next to the catalog images, one
 rack pool per shape named after the bundle (`…-macos-ber1-bundle-27`). Profiles
-do not route to them yet. They carry `tuist.dev/xcode-bundle` instead of
-`tuist.dev/xcode-version`, so tart-kubelet keeps them out of the golden budget
-and release staging (a host pulls a bundle only for a Pod of it), the
-deploy's staging gate skips them, and the guest keeps the image's default
-Xcode for a job without a profile. Replicas and autoscaling come from the
+route to them only for accounts with `runner_xcode_bundles`. They carry
+`tuist.dev/xcode-bundle` instead of `tuist.dev/xcode-version`, which tells the
+server and the runner name they hold several Xcodes; tart-kubelet ranks them in
+the golden budget and stages them like any catalog image, keyed by the bundle's
+name, and the guest keeps the image's default Xcode for a job without a
+profile. Replicas and autoscaling come from the
 rack's `xcodeOverrides.<bundle>`.
 */}}
 {{- $poolImages := include "tuist.macosCatalogImages" . | fromJsonArray }}
@@ -354,9 +355,9 @@ metadata:
     tuist.dev/xcode-bundle: {{ $xcodeVersion | quote }}
     {{- else }}
     tuist.dev/xcode-version: {{ $xcodeVersion | quote }}
+    {{- end }}
     {{- with $imageVariant }}
     tuist.dev/runner-image-variant: {{ . | quote }}
-    {{- end }}
     {{- end }}
     tuist.dev/shape: {{ printf "%dvcpu-%dgb" (div $defaultCPU 1000) (div $defaultMem 1024) | quote }}
     tuist.dev/shape-vcpus: {{ div $defaultCPU 1000 | quote }}
@@ -456,9 +457,9 @@ metadata:
     tuist.dev/xcode-bundle: {{ $xcodeVersion | quote }}
     {{- else }}
     tuist.dev/xcode-version: {{ $xcodeVersion | quote }}
+    {{- end }}
     {{- with $imageVariant }}
     tuist.dev/runner-image-variant: {{ . | quote }}
-    {{- end }}
     {{- end }}
     tuist.dev/shape: {{ $shapeKey | quote }}
     tuist.dev/shape-vcpus: {{ $vcpus | quote }}

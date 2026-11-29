@@ -73,10 +73,10 @@ func goldenBudget(ctx context.Context, k8s client.Reader, namespace, fleet strin
 }
 
 // catalog reports whether the pool follows the catalog's image for its
-// Xcode. Pools that pin an image, such as the smoke pool, are outside the
-// budget.
+// Xcode or Xcode bundle. Pools that pin an image, such as the smoke pool, are
+// outside the budget.
 func (p runnerPoolSpec) catalog() bool {
-	return p.Metadata.Labels[xcodeVersionLabel] != ""
+	return p.catalogLine() != ""
 }
 
 // imageLine is one image the catalog pools of a fleet run next (the image

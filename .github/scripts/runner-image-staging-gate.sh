@@ -91,7 +91,7 @@ announce() {
 transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked" '
   [.items[] | {
     namespace: .metadata.namespace,
-    xcode: .metadata.labels["tuist.dev/xcode-version"],
+    xcode: (.metadata.labels["tuist.dev/xcode-version"] // .metadata.labels["tuist.dev/xcode-bundle"]),
     variant: .metadata.labels["tuist.dev/runner-image-variant"],
     current: .spec.image
   }]
