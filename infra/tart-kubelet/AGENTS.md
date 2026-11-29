@@ -125,7 +125,9 @@ workflow code runs in the guest. Never expose host credentials or masters.
   on its current image until every Ready, schedulable Node holding the
   current image's golden label also
   holds the new one (`.github/scripts/runner-image-staging-gate.sh`, run by
-  `server-deployment.yml` before the chart upgrade), and `announce` waits for
+  `server-deployment.yml` before the chart upgrade); a Node whose golden budget
+  leaves the pool's line out never stages it and is not waited on (the gate
+  ranks lines as `rankImageLines` does), and `announce` waits for
   the same before it dispatches the release's deploy. An hour after an image
   was first announced (`tuist.dev/runner-image-announced-at-by-image`, per
   key, falling back to `tuist.dev/runner-image-announced-at`) the deploy moves
