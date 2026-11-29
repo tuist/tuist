@@ -16,7 +16,9 @@ struct LuftApp: App {
     var body: some Scene {
         WindowGroup(id: WorkspaceCommands.window) {
             #if targetEnvironment(simulator)
-                if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
+                if ModuleBuilderPreview.requested {
+                    ModuleBuilderPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
                     NavigationStack { HomeView(client: client, preview: homePreviewState) }
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftComposerPreview") {
                     ComposerPreview()

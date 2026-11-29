@@ -380,11 +380,17 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else {
             throw AppClientError(message: "Home preview has no production session")
         }
+        var operation = operation
+        var args = args
         #if targetEnvironment(simulator)
             if SettingsNavigationPreview.requested {
                 return try SettingsNavigationPreview.call(operation, args, view: &view)
             }
-            guard !WorkspacePreview.requested else {
+            if ModuleBuilderPreview.requested {
+                // Exercise the normal thread UI without ever consulting a saved identity.
+                args = ["action": "thread_call", "operation": operation, "args": args]
+                operation = "builder_preview"
+            } else if WorkspacePreview.requested {
                 throw AppClientError(message: "Production identity is unavailable in workspace preview")
             }
         #endif

@@ -690,3 +690,160 @@ fn pending_submission_cannot_be_replaced_and_failed_reads_preserve_retry() {
     assert!(retry.get("error").is_none());
     assert_eq!(host.calls[1], host.calls[3]);
 }
+
+#[test]
+fn scripted_builder_keeps_samples_out_of_live_tickets_without_host_access() {
+    struct NoHost;
+    impl Host for NoHost {
+        fn perform(&mut self, _: Value) -> Result<Value, String> {
+            panic!("scripted module builder must not access identity, storage or network")
+        }
+    }
+    let mut client = MobileClient::new();
+    let mut invoke = |args: Value| -> Value {
+        serde_json::from_str(&client.call(
+            &json!({"operation":"builder_preview", "args":args}).to_string(),
+            &mut NoHost,
+        ))
+        .unwrap()
+    };
+    assert!(invoke(json!({"action":"publish"}))["error"].is_string());
+    assert!(invoke(json!({"action":"create", "prompt":"  "}))["error"].is_string());
+    assert_eq!(
+        invoke(
+            json!({"action":"thread_call", "operation":"cached_thread", "args":{"id":"support-builder"}})
+        )["data"]["messages"],
+        json!([])
+    );
+    assert!(
+        invoke(
+            json!({"action":"thread_call", "operation":"thread", "args":{"id":"another-thread"}})
+        )["error"]
+            .is_string()
+    );
+    assert!(
+        invoke(json!({"action":"thread_call", "operation":"begin_sign_in"}))["error"].is_string()
+    );
+    assert!(invoke(json!({"action":"thread_call", "operation":"send_message", "args":{"id":"support-builder", "content":"Create Support", "attachments":[{"id":"local-file"}]}}))["error"].is_string());
+    let created = invoke(
+        json!({"action":"thread_call", "operation":"send_message", "args":{"id":"support-builder", "content":"Manage support tickets", "attachments":[]}}),
+    );
+    assert_eq!(created["data"]["id"], "support-builder");
+    assert_eq!(
+        created["data"]["messages"][0]["content"],
+        "Manage support tickets"
+    );
+    assert_eq!(created["data"]["messages"][1]["builder_preview"], true);
+    assert_eq!(
+        invoke(json!({"action":"snapshot"}))["view"]["drafted"],
+        true
+    );
+    assert!(invoke(json!({"action":"ticket_create", "title":"Not live"}))["error"].is_string());
+    assert!(invoke(json!({"action":"lounge_send", "content":"Not live"}))["error"].is_string());
+    assert!(invoke(json!({"action":"refine", "prompt":" "}))["error"].is_string());
+    let unsupported = invoke(json!({"action":"refine", "prompt":"Remove all priorities"}));
+    assert_eq!(unsupported["view"]["priority"], false);
+    assert_eq!(
+        unsupported["view"]["messages"][2]["content"],
+        "Remove all priorities"
+    );
+    assert!(
+        unsupported["view"]["messages"][3]["content"]
+            .as_str()
+            .unwrap()
+            .contains("unchanged")
+    );
+    let reply = invoke(
+        json!({"action":"thread_call", "operation":"send_message", "args":{"id":"support-builder", "content":"  Add Normal and Urgent priorities.  "}}),
+    );
+    assert_eq!(reply["data"]["id"], created["data"]["id"]);
+    assert_eq!(reply["data"]["messages"][0], created["data"]["messages"][0]);
+    assert_eq!(reply["data"]["messages"][1], created["data"]["messages"][1]);
+    let reloaded = invoke(
+        json!({"action":"thread_call", "operation":"thread", "args":{"id":"support-builder"}}),
+    );
+    assert_eq!(reloaded["data"], reply["data"]);
+    let refined = invoke(json!({"action":"snapshot"}));
+    assert_eq!(refined["view"]["priority"], true);
+    assert_eq!(
+        refined["view"]["messages"][4]["content"],
+        "Add Normal and Urgent priorities."
+    );
+    let repeated = invoke(json!({"action":"refine", "prompt":"Add ticket priorities"}));
+    assert_eq!(repeated["view"]["priority"], true);
+    assert!(
+        repeated["view"]["messages"][7]["content"]
+            .as_str()
+            .unwrap()
+            .contains("already")
+    );
+    invoke(json!({"action":"sample_priority", "urgent":true}));
+    assert_eq!(
+        invoke(json!({"action":"sample_resolve"}))["view"]["sample_closed"],
+        true
+    );
+    let published = invoke(json!({"action":"publish"}));
+    assert_eq!(published["view"]["live"], true);
+    assert_eq!(published["view"]["tickets"], json!([]));
+    assert!(invoke(json!({"action":"sample_reopen"}))["error"].is_string());
+    assert!(
+        invoke(json!({"action":"refine", "prompt":"Add ticket priorities"}))["error"].is_string()
+    );
+    assert!(invoke(json!({"action":"lounge_send", "content":" "}))["error"].is_string());
+    assert!(
+        invoke(json!({"action":"lounge_send", "content":"a".repeat(2001)}))["error"].is_string()
+    );
+    let posted =
+        invoke(json!({"action":"lounge_send", "content":"  I can cover support today.  "}));
+    assert_eq!(
+        posted["view"]["lounge_messages"][1],
+        json!({"role":"user","content":"I can cover support today."})
+    );
+    assert_eq!(posted["view"]["tickets"], json!([]));
+    assert!(
+        invoke(json!({"action":"ticket_create", "title":" ", "priority":"Urgent"}))["error"]
+            .is_string()
+    );
+    assert!(invoke(json!({"action":"ticket_create", "title":"Bad priority", "priority":"Invalid"}))["error"].is_string());
+    let saved =
+        invoke(json!({"action":"ticket_create", "title":"  Cache setup  ", "priority":"Urgent"}));
+    assert_eq!(
+        saved["view"]["tickets"],
+        json!([{"id":1,"title":"Cache setup","customer":"Northstar Labs","status":"Open","priority":"Urgent"}])
+    );
+    invoke(json!({"action":"ticket_create", "title":"Team invite", "priority":"Normal"}));
+    let resolved = invoke(json!({"action":"ticket_resolve", "id":2}));
+    assert_eq!(resolved["view"]["tickets"][0]["status"], "Open");
+    assert_eq!(resolved["view"]["tickets"][1]["status"], "Resolved");
+    assert_eq!(
+        invoke(json!({"action":"ticket_reopen", "id":2}))["view"]["tickets"][1]["status"],
+        "Open"
+    );
+    assert!(invoke(json!({"action":"ticket_resolve", "id":99}))["error"].is_string());
+    let before = invoke(json!({"action":"snapshot"}));
+    let continued = invoke(
+        json!({"action":"thread_call", "operation":"send_message", "args":{"id":"support-builder", "content":"Remove ticket priorities"}}),
+    );
+    assert_eq!(continued["data"]["id"], "support-builder");
+    assert!(
+        continued["data"]["messages"]
+            .as_array()
+            .unwrap()
+            .last()
+            .unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("unchanged")
+    );
+    let unchanged = invoke(json!({"action":"snapshot"}));
+    assert_eq!(unchanged["view"]["priority"], true);
+    assert_eq!(unchanged["view"]["tickets"], before["view"]["tickets"]);
+    let fresh: Value = serde_json::from_str(&MobileClient::new().call(
+        &json!({"operation":"builder_preview","args":{}}).to_string(),
+        &mut NoHost,
+    ))
+    .unwrap();
+    assert_eq!(fresh["view"]["drafted"], false);
+    assert_eq!(fresh["view"]["tickets"], json!([]));
+    assert_eq!(fresh["view"]["lounge_messages"], json!([]));
+}

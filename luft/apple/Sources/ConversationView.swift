@@ -35,6 +35,10 @@ struct AppMessage: Decodable, Identifiable {
     var decision: AppDecision?
     /// A server-persisted reference, not an executable card or a data snapshot.
     var record_reference: RecordReference?
+    #if os(iOS) && targetEnvironment(simulator)
+        /// A local rehearsal link, never emitted by production threads.
+        var builder_preview: Bool?
+    #endif
     /// The plan the agent shares with `update_progress`, counted by the Rust core;
     /// `content` is the plan as a checklist.
     var progress: AppProgress?
@@ -400,6 +404,9 @@ struct StartConversationView: View {
 struct ConversationView: View {
     let client: AppClient
     let id: String
+    #if os(iOS) && targetEnvironment(simulator)
+        var openBuilderPreview: (() -> Void)?
+    #endif
     @State private var thread: AppConversation?
     /// Pages loaded before the latest messages, oldest first.
     @State private var older: [AppMessage] = []
@@ -498,6 +505,13 @@ struct ConversationView: View {
                                         Task { await answer(message, option: option) }
                                     }
                                 ) { text in reply = text }.id(message.id)
+                                #if os(iOS) && targetEnvironment(simulator)
+                                    if message.builder_preview == true, let openBuilderPreview {
+                                        Button("Open space", systemImage: "square.grid.2x2", action: openBuilderPreview)
+                                            .buttonStyle(.bordered)
+                                            .accessibilityIdentifier("open-module")
+                                    }
+                                #endif
                             }
                         case let .tools(tools): ToolActivity(tools: tools).id(tools[0].id)
                         }

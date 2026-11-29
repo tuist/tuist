@@ -75,6 +75,7 @@ mod resources;
 /// Independent instances support regression tests; the ABI uses one serialized instance.
 #[derive(Default)]
 pub struct MobileClient {
+    builder_preview: crate::builder_preview::BuilderPreview,
     workspace: crate::workspace::Workspace,
     record_workspace: crate::workspace::Workspace,
     record_context: Option<RecordContext>,
@@ -107,6 +108,12 @@ impl MobileClient {
     }
 
     pub fn call(&mut self, input: &str, host: &mut dyn Host) -> String {
+        // The scripted builder rehearsal cannot load identities or call a host.
+        if let Ok(request) = serde_json::from_str::<Value>(input)
+            && request["operation"] == "builder_preview"
+        {
+            return self.builder_preview.call(&request["args"]).to_string();
+        }
         // Explicit local connections never load, migrate, or consult the identity vault.
         if let Ok(request) = serde_json::from_str::<Value>(input)
             && request["operation"]

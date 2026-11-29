@@ -31,6 +31,25 @@ real VM. Add `-LuftSandboxLight` or `-LuftSandboxFailure` to capture those state
 the preview also offers replay, failure and appearance controls. The overlay
 respects the simulator's Reduced Motion accessibility setting.
 
+For a signed-out space-builder walkthrough, launch the iOS simulator app with
+`-LuftModuleBuilderPreview`. Type “Create a Support space with a ticket inbox,
+customer links and a team lounge” in the normal thread composer. The reply links
+to its working preview; native Back returns to the same thread. Reply “Add Normal
+and Urgent priorities”, reopen the preview, try a sample ticket, and choose
+**Make live**. There is no separate builder chat or preset refinement action.
+The thread remains available after activation; subsequent changes explain that
+a new draft would be needed without changing the live space. Unsupported
+refinements leave the draft unchanged and explain the script’s limits; this is
+not arbitrary natural-language generation.
+Support then appears under Spaces in the demo workspace menu, with an empty
+inbox where you can create, resolve and reopen local tickets. A native local view
+picker switches between Inbox, Customers and Team lounge. The lounge accepts local
+demo messages and remains distinct from the workspace-wide General destination.
+Its initial teammate message is a fixture, not another connected user. This is an explicitly
+labeled simulation: no model, network, saved identity, production permissions or
+server release lifecycle is involved. Rust owns the in-memory demo state; restarting
+the process resets it. Publishing never copies sample tickets into the local inbox.
+
 Struo 1.0.0 reads `struo.toml`, writes `.struo/`, and uses `STRUO_*` settings and separate XDG state/cache directories. It does not migrate Once's local outputs or credentials. Rebuild and sign in again instead of copying `.once/out`; the hosted `tuist/luft` identity is unchanged. Historical checksum-pinned Once provider URLs in `modules/` remain adaptation provenance.
 
 Apple builds require Apple Silicon macOS/Xcode and `rustup target add aarch64-apple-ios-sim aarch64-apple-ios`. Android needs Java 17+, Kotlin, compile SDK 36 (target SDK remains 35), build-tools 35.0.0, `ANDROID_HOME`, `ANDROID_NDK_HOME`, `rustup target add aarch64-linux-android`, and a local debug keystore. Struo resolves the NDK linker from `ANDROID_NDK_HOME`; C build scripts, such as bundled SQLite's, also need the NDK's `toolchains/llvm/prebuilt/<host>/bin` on `PATH`. Python 3.11+ is required for preparation. Build products live under `.struo/out/<target>/`: `LuftIOS`, `LuftIOSDevice`, `LuftMacOS`, and `LuftAndroid`. The iOS device output is ad-hoc signed; `mise run bundle:ios-device` signs an installable copy for registered devices (see [Signed device previews](#signed-device-previews)). Simulator-only entitlements give its separate preview sandbox Keychain access.
