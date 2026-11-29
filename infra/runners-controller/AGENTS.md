@@ -1621,6 +1621,12 @@ for the same reason, and the check counts a runner Pod with a Pod-level CPU
 budget, so keep that budget only on exclusive-CPU Pods.
 Why and how to roll it out: `infra/cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`.
 
+- `guestVCPUs` (exclusive pools only) appends `maxcpus=` to the Pod's Kata
+  `kernel_params` so the guest runs one vCPU per pinned core; set
+  `pod.cpuMilli` to twice the vCPUs. `isStaleExclusiveCPUs` compares only the
+  `maxcpus=` value, so changing it rolls idle Pods. See
+  `../cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`.
+
 ## Linux cache volumes
 
 Local reflink image clones are implemented in

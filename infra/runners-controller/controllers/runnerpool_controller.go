@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -1172,9 +1174,32 @@ func isStaleRunner(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
 
 // isStaleExclusiveCPUs reports a Linux Pod built before its pool turned
 // exclusive CPUs on or off: only exclusive-CPU Pods carry a Pod-level
-// budget, so its presence records which way the Pod was built.
+// budget, so its presence records which way the Pod was built. It also
+// reports a Pod whose guest kernel command line predates a guestVCPUs change.
 func isStaleExclusiveCPUs(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	return pool.Spec.OS == "linux" && pool.Spec.ExclusiveCPUs != (pod.Spec.Resources != nil)
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	if pool.Spec.ExclusiveCPUs != (pod.Spec.Resources != nil) {
+		return true
+	}
+	// A guestVCPUs change only shows as maxcpus= in the guest kernel command
+	// line. Compare that alone, so Pods built before the annotation carried
+	// anything else do not roll.
+	return guestVCPUsOf(pod) != pool.Spec.GuestVCPUs
+}
+
+func guestVCPUsOf(pod *corev1.Pod) int32 {
+	for _, param := range strings.Fields(pod.Annotations[podtemplate.KataKernelParamsAnnotation]) {
+		if value, ok := strings.CutPrefix(param, "maxcpus="); ok {
+			n, err := strconv.ParseInt(value, 10, 32)
+			if err != nil {
+				return -1
+			}
+			return int32(n)
+		}
+	}
+	return 0
 }
 
 // isStaleImage returns true when the Pod's runner container image

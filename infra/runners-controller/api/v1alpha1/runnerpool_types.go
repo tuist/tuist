@@ -159,6 +159,16 @@ type RunnerPoolSpec struct {
 	// +optional
 	ExclusiveCPUs bool `json:"exclusiveCPUs,omitempty"`
 
+	// GuestVCPUs caps how many CPUs an exclusive-CPU runner's guest brings
+	// online (`maxcpus=` on the Kata guest kernel command line). The host
+	// counts SMT threads as CPUs, so an exclusive Pod of podCPUMilli 8000 is
+	// four whole cores of two threads each; with GuestVCPUs 4 the guest runs
+	// one vCPU per core and the sibling threads stay idle, which gives the
+	// job four cores of throughput instead of two. Requires ExclusiveCPUs and
+	// at most podCPUMilli/1000. Zero leaves every CPU online.
+	// +optional
+	GuestVCPUs int32 `json:"guestVCPUs,omitempty"`
+
 	// Provisioning bounds how many Linux Kata sandboxes may be starting at
 	// once across pools that share this pool's FleetSelector, and how long a
 	// bound Pod may take to start its dispatch poller. The bound is

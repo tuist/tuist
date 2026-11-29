@@ -265,3 +265,23 @@ turns it on for every Linux pool and shape with an even vCPU count (odd
 shapes such as 1 vCPU keep shared cores). A pool or shape can set
 `exclusiveCPUs` itself. Turn it on only once every box in the fleet carries
 the label, or the opted-in pools only fit on the boxes that do.
+
+### One physical core per vCPU
+
+The CPU manager counts SMT threads, so an exclusive Pod of 4 CPUs gets two
+cores with both threads each. Those threads share execution units: on a
+production 9950X a 4 CPU exclusive runner scored 11.8k in sysbench's
+all-threads run and built Redis in 36 s, against 26.6k and 22.8 s for a
+shared-core runner on a quiet box.
+
+A Linux pool's `guestVCPUs` gives each vCPU a core of its own. Set
+`pod.cpuMilli` to twice the vCPUs (8000 pins four cores) and `guestVCPUs` to
+the vCPUs. Kata still sizes the VM from the budget (1 + 8 vCPUs), and the
+runners-controller appends `maxcpus=<guestVCPUs>` to the guest kernel command
+line, so the guest brings only that many online and the rest stay halted.
+The host scheduler then spreads the busy vCPU threads one per core. On staging
+fw2x7 (9900X) the guest showed `present=0-8 online=0-3` and `nproc=4`, kept
+the others offline through a build, and scored 26.7k against 6.8k for one
+thread. The cost is twice the host threads per runner, which halves how many
+fit on a box, and a 16 vCPU runner needs 16 cores, more than a 9950X box has
+left after its reserved core.

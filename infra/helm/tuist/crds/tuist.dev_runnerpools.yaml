@@ -164,6 +164,17 @@ spec:
                     runner and its sidecars share, and lands only on
                     `tuist.dev/pod-level-resource-managers=true` hosts.
                     podCPUMilli must be a whole, even number of CPUs.
+                guestVCPUs:
+                  type: integer
+                  format: int32
+                  minimum: 0
+                  description: |
+                    Caps how many CPUs an exclusive-CPU runner's guest
+                    brings online (`maxcpus=` on the Kata guest kernel
+                    command line). podCPUMilli 8000 pins four two-thread
+                    cores; guestVCPUs 4 runs one vCPU per core and leaves
+                    the sibling threads idle. Requires exclusiveCPUs and at
+                    most podCPUMilli/1000. Zero leaves every CPU online.
                 provisioning:
                   type: object
                   description: |

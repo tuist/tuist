@@ -636,6 +636,12 @@ spec:
   {{- end }}
   exclusiveCPUs: true
   {{- end }}
+  {{- with $pool.guestVCPUs }}
+  {{- if or (not $exclusive) (gt (int .) (div (int $podCPU) 1000)) }}
+  {{- fail (printf "runnersFleetLinux.pools[%s].guestVCPUs requires exclusiveCPUs and at most pod.cpuMilli/1000 vCPUs, got %v" $name .) }}
+  {{- end }}
+  guestVCPUs: {{ int . }}
+  {{- end }}
   provisioning:
     maxConcurrentPerNode: {{ dig "maxConcurrentPerNode" 6 $provisioning }}
     startTimeoutSeconds: {{ dig "startTimeoutSeconds" 300 $provisioning }}
