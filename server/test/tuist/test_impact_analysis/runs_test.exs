@@ -581,9 +581,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
             scope.("MyApp.MathTest", "", "adds", 0),
             scope.("MyApp.MathTest", "", "subtracts", 0),
             scope.("MyApp.MathTest", "upcase/1", "upcases", 1),
-            scope.("MyApp.CoreTest", "", "boots", 2),
-            %{kind: "target", module: "MyApp.MathTest", suite: "", files: [0, 1]},
-            %{kind: "target", module: "MyApp.CoreTest", suite: "", files: [2]}
+            scope.("MyApp.CoreTest", "", "boots", 2)
           ],
           overlapped_tests: [%{module: "MyApp.MathTest", suite: "", name: "doubles"}]
         }

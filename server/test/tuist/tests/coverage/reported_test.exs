@@ -179,9 +179,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
   # A skipped test without evidence of its own: what the base's run collected
   # tells why.
-  defp missing_evidence_runs(project, account, status, target_scope?, opts \\ []) do
-    target = %{kind: "target", module: "AppTests", suite: "", name: "", files: [0, 1], lines: [[1, 2], [1, 3]]}
-
+  defp missing_evidence_runs(project, account, status, opts \\ []) do
     CoverageFixtures.run_with_coverage(
       project,
       account,
@@ -207,8 +205,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
                       }
                     ],
                     else: []
-                  ) ++
-                    if(target_scope?, do: [target], else: []),
+                  ),
                 overlapped_tests: Keyword.get(opts, :overlapped_tests, [])
               },
               if(status, do: %{status: status}, else: %{})
@@ -223,7 +220,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
   end
 
   test "tells why a skipped test without evidence of its own is a gap", %{project: project, account: account} do
-    assert %{kind: "partial", carried_tests_count: 0} = reported = missing_evidence_runs(project, account, nil, false)
+    assert %{kind: "partial", carried_tests_count: 0} = reported = missing_evidence_runs(project, account, nil)
     assert reasons(reported) == [:collection_off]
   end
 
@@ -231,12 +228,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     project: project,
     account: account
   } do
-    assert reasons(missing_evidence_runs(project, account, "collected", false, test_scope: false)) == [:not_linked]
+    assert reasons(missing_evidence_runs(project, account, "collected", test_scope: false)) == [:not_linked]
     assert [%{coverage_evidence_status: "collected"}] = Commits.runs(project.id, "base")
-  end
-
-  test "a target with only its process's evidence doesn't link the package", %{project: project, account: account} do
-    assert reasons(missing_evidence_runs(project, account, "collected", true, test_scope: false)) == [:not_linked]
   end
 
   test "a test whose target recorded only overlapping tests has no attribution because of the overlap", %{
@@ -245,13 +238,12 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
   } do
     overlapped = [%{module: "AppTests", suite: "TextTests", name: "testTrim()"}]
 
-    assert reasons(
-             missing_evidence_runs(project, account, "collected", true, test_scope: false, overlapped_tests: overlapped)
-           ) == [:overlapped]
+    assert reasons(missing_evidence_runs(project, account, "collected", test_scope: false, overlapped_tests: overlapped)) ==
+             [:overlapped]
   end
 
   test "a test of a target that recorded evidence has no attribution of its own", %{project: project, account: account} do
-    assert reasons(missing_evidence_runs(project, account, "collected", true)) == [:no_evidence]
+    assert reasons(missing_evidence_runs(project, account, "collected")) == [:no_evidence]
   end
 
   test "a test recorded only as overlapping another has no attribution because of the overlap", %{
@@ -260,14 +252,14 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
   } do
     overlapped = [%{module: "AppTests", suite: "TextTests", name: "testTrim()"}]
 
-    assert reasons(missing_evidence_runs(project, account, "collected", true, overlapped_tests: overlapped)) ==
+    assert reasons(missing_evidence_runs(project, account, "collected", overlapped_tests: overlapped)) ==
              [:overlapped]
   end
 
   test "evidence collected past the file retention has expired", %{project: project, account: account} do
     ran_at = NaiveDateTime.add(NaiveDateTime.utc_now(), -100 * 86_400, :second)
 
-    assert reasons(missing_evidence_runs(project, account, "collected", true, ran_at: ran_at)) == [:evidence_expired]
+    assert reasons(missing_evidence_runs(project, account, "collected", ran_at: ran_at)) == [:evidence_expired]
   end
 
   defp head_files(text_opts \\ []) do
@@ -654,10 +646,10 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
           lines: [[1, 2], [1, 1]] ++ extra_lines
         },
         %{
-          kind: "target",
+          kind: "test",
           module: "TextKitTests",
-          suite: "",
-          name: "",
+          suite: "TextTests",
+          name: "testTrim()",
           files: [1] ++ extra,
           lines: [[1, 3]] ++ extra_lines
         }
@@ -851,7 +843,9 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
         ],
         coverage_evidence: %{
           paths: ["Sources/Text.swift"],
-          scopes: [%{kind: "target", module: "TextKitTests", suite: "", name: "", files: [0], lines: [[1, 3]]}]
+          scopes: [
+            %{kind: "test", module: "TextKitTests", suite: "TextTests", name: "testTrim()", files: [0], lines: [[1, 3]]}
+          ]
         }
       })
 
@@ -1075,7 +1069,14 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
             coverage_evidence: %{
               paths: ["Sources/Text.swift", "Tests/AppTests.swift"],
               scopes: [
-                %{kind: "target", module: "TextKitTests", suite: "", name: "", files: [0, 1], lines: [[1, 3], [1, 1]]}
+                %{
+                  kind: "test",
+                  module: "TextKitTests",
+                  suite: "TextTests",
+                  name: "testTrim()",
+                  files: [0, 1],
+                  lines: [[1, 3], [1, 1]]
+                }
               ]
             }
           },
@@ -1095,12 +1096,17 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     assert %{skipped_tests_count: 1, carried_tests_count: 1, carried_from: ["s1"]} = Reported.compute(project, "head")
   end
 
-  test "a recorded target whose run reported none of its tests is a gap", %{project: project, account: account} do
+  test "a target whose run reported none of its tests records no source and is a gap", %{
+    project: project,
+    account: account
+  } do
     recorded_source(project, account, [], %{test_modules: []})
     skipped_head(project, account, [{"TextKitTests", :local, "text"}])
 
-    assert %{kind: "partial", skipped_tests_count: 0} = reported = Reported.compute(project, "head")
-    assert :target_without_history in reasons(reported)
+    assert %{kind: "partial", skipped_tests_count: 0, carried_tests_count: 0} =
+             reported = Reported.compute(project, "head")
+
+    assert reasons(reported) != []
   end
 
   test "carries a target from the run recorded under the hash it was skipped with, on another branch", %{
@@ -1158,19 +1164,22 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     assert %{kind: "reported", carried_tests_count: 2, carried_from: ["base"]} = Reported.compute(project, "head")
   end
 
-  test "carries a target a test was skipped in where its evidence comes from", %{project: project, account: account} do
+  test "carries only the tests with evidence of a target a test was skipped in", %{project: project, account: account} do
     target_only_runs(project, account, trim_status: "skipped", head: :skipped)
 
-    assert %{kind: "reported", carried_tests_count: 2, carried_from: ["base"]} = Reported.compute(project, "head")
+    # The skipped test executed nothing, so it has no evidence to carry.
+    assert %{kind: "partial", skipped_tests_count: 2, carried_tests_count: 1, carried_from: ["base"]} =
+             Reported.compute(project, "head")
   end
 
-  test "carries no target whose inputs hashed differently where its evidence comes from", %{
+  test "carries a target whose inputs hashed differently only from its tests' evidence", %{
     project: project,
     account: account
   } do
     target_only_runs(project, account, head_hash: "text-changed")
 
-    assert %{kind: "partial", skipped_tests_count: 1, carried_tests_count: 0} = Reported.compute(project, "head")
+    # Not by its hash: `testTrim()`'s evidence touched only unchanged files.
+    assert %{kind: "reported", skipped_tests_count: 1, carried_tests_count: 1} = Reported.compute(project, "head")
   end
 
   test "carries no target a test failed in where its evidence comes from", %{project: project, account: account} do
@@ -2161,9 +2170,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
             paths: [calc, greeter],
             status: "collected",
             scopes: [
-              %{kind: "target", module: ":core", suite: "", name: "", files: [0], lines: [[1, 1]]},
               %{kind: "test", module: ":core", suite: "dev.tuist.CalcTest", name: "adds()", files: [0], lines: [[1, 1]]},
-              %{kind: "target", module: ":app", suite: "", name: "", files: [0, 1], lines: [[2, 2], [1, 1]]},
               %{
                 kind: "test",
                 module: ":app",
@@ -2395,7 +2402,9 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
       test_modules: [%{name: "TextKitTests", status: "success", duration: 1, test_cases: cases}],
       coverage_evidence: %{
         paths: ["Sources/Text.swift"],
-        scopes: [%{kind: "target", module: "TextKitTests", suite: "", name: "", files: [0], lines: [[1, 3]]}]
+        scopes: [
+          %{kind: "test", module: "TextKitTests", suite: "TextTests", name: "testTrim()", files: [0], lines: [[1, 3]]}
+        ]
       }
     })
   end

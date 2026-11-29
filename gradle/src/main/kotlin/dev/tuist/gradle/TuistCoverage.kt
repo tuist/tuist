@@ -381,8 +381,9 @@ data class CoverageExecutedTest(val module: String, val suite: String?, val name
 
 /**
  * Turns the test tasks of one build into the run's coverage: the `run` scope from the JaCoCo
- * execution data of every test task that executed, `target`, `suite` and `test` evidence from
- * those tasks, and what the run left out.
+ * execution data of every test task that executed, `suite` and `test` evidence from those tasks,
+ * and what the run left out. What a test JVM ran outside every test class, or while tests
+ * overlapped, is in no scope.
  *
  * A restored task (up to date or from the build cache) ran no test in this run, so its project
  * is left out, as `-x` leaves it out, and the run is partial: its tests are carried from the
@@ -519,10 +520,6 @@ internal class GradleCoverage(
         var failed = false
 
         for ((module, moduleRecords) in withAgent.groupBy { it.module }) {
-            val target = ExecutionDataStore()
-            moduleRecords.forEach { readExecutionData(it.execFile!!.readBytes(), target) }
-            scopes += CoverageScopeKey("target", module, "", "") to analysis.executed(target)
-
             val segments = LinkedHashMap<CoverageScopeKey, ExecutionDataStore>()
             for (record in moduleRecords) {
                 val files = record.evidenceDirectory.listFiles { file -> file.name.endsWith(".evidence") }.orEmpty().sortedBy { it.name }
@@ -546,7 +543,6 @@ internal class GradleCoverage(
             segments.forEach { (key, store) -> scopes += key to analysis.executed(store) }
         }
 
-        val testScoped = scopes.any { it.first.kind != "target" }
         val paths = scopes.flatMap { it.second.keys }.distinct().sorted()
         val index = paths.withIndex().associate { it.value to it.index }
         return CoverageEvidencePayload(
@@ -568,7 +564,7 @@ internal class GradleCoverage(
             },
             status = when {
                 failed -> "failed"
-                testScoped -> "collected"
+                scopes.isNotEmpty() -> "collected"
                 else -> "not_linked"
             }
         )

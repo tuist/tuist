@@ -28,7 +28,10 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     run =
       CoverageFixtures.run_with_coverage(project, account, [CoverageFixtures.file("Sources/A.swift", [1, 0])], %{
         recompute: false,
-        coverage_evidence: %{paths: ["Sources/A.swift"], scopes: [%{kind: "target", module: "App", files: [0]}]}
+        coverage_evidence: %{
+          paths: ["Sources/A.swift"],
+          scopes: [%{kind: "test", module: "App", suite: "", name: "testA()", files: [0]}]
+        }
       })
 
     assert [%{covered_lines: 1, executable_lines: 2}] = totals(run.id)
@@ -50,7 +53,7 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
 
     Evidence.record(%{id: run.test_run_id, project_id: project.id, git_commit_sha: "c1"}, %{
       paths: ["Sources/A.swift"],
-      scopes: [%{kind: "target", module: "App", files: [0]}]
+      scopes: [%{kind: "test", module: "App", suite: "", name: "testA()", files: [0]}]
     })
 
     assert perform_job(TotalsWorker, job.args) == :ok

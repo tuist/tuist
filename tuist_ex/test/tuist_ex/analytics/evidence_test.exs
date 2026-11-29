@@ -181,10 +181,12 @@ defmodule TuistEx.Analytics.EvidenceTest do
     {evidence, scopes} = run_suite(dir, 4, true)
 
     # Line 4 is boot/0's body, 6 a/0's, 8 b/0's, 10 setup/0's, 12 teardown/0's.
-    # A test names its own file, without lines, which its module's target doesn't.
+    # A test names its own file, without lines. A module's `setup_all` and its
+    # `on_exit` are part of what each of its tests depends on; the boot is
+    # part of none.
     assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", [6, 6]}, {"serial_test.exs", []}]
     assert scopes[{"test", "SerialTest", "b"}] == [{"m.erl", [8, 8]}, {"serial_test.exs", []}]
-    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", [6, 6]}]
+    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", [6, 6, 10, 10, 12, 12]}]
 
     assert Enum.sort(evidence["overlapped_tests"]) == [
              %{"module" => "AsyncOneTest", "name" => "x", "suite" => ""},
@@ -192,13 +194,7 @@ defmodule TuistEx.Analytics.EvidenceTest do
            ]
 
     refute Map.has_key?(scopes, {"test", "AsyncOneTest", "x"})
-
-    # A module's `setup_all`, its tests and its `setup_all`'s `on_exit` are
-    # part of what every one of its tests depends on, as is the boot.
-    assert scopes[{"target", "SetupAllTest", ""}] == [{"m.erl", [4, 4, 6, 6, 10, 10, 12, 12]}]
-    assert scopes[{"target", "SerialTest", ""}] == [{"m.erl", [4, 4, 6, 6, 8, 8]}]
-    # Overlapped tests' modules still depend on the boot.
-    assert scopes[{"target", "AsyncOneTest", ""}] == [{"m.erl", [4, 4]}]
+    assert Enum.all?(Map.keys(scopes), &(elem(&1, 0) == "test"))
     assert evidence["status"] == "collected"
   end
 
@@ -224,16 +220,16 @@ defmodule TuistEx.Analytics.EvidenceTest do
     assert evidence["overlapped_tests"] == []
     assert scopes[{"test", "AsyncOneTest", "x"}] == [{"m.erl", [6, 6]}]
     assert scopes[{"test", "AsyncTwoTest", "y"}] == [{"m.erl", [8, 8]}]
-    assert scopes[{"target", "AsyncTwoTest", ""}] == [{"m.erl", [4, 4, 8, 8]}]
-    # A test doesn't pick up the previous module's teardown.
-    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", [6, 6]}]
+    # A test doesn't pick up another module's setup or teardown.
+    assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", [6, 6]}, {"serial_test.exs", []}]
+    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", [6, 6, 10, 10, 12, 12]}]
   end
 
   test "without lines, scopes name their files only", %{dir: dir} do
     {_evidence, scopes} = run_suite(dir, 1, false)
 
     assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", nil}, {"serial_test.exs", nil}]
-    assert scopes[{"target", "SetupAllTest", ""}] == [{"m.erl", nil}]
+    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", nil}]
   end
 
   test "executed/2 compares counters by position, as a line can hold several" do

@@ -1125,8 +1125,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
                   files: [1],
                   lines: [[1, 1]]
                 },
-                %{kind: "suite", module: "TextKitTests", suite: "TextTests", name: "", files: [1], lines: [[3, 3]]},
-                %{kind: "target", module: "TextKitTests", suite: "", name: "", files: [1], lines: [[5, 5]]}
+                %{kind: "suite", module: "TextKitTests", suite: "TextTests", name: "", files: [1], lines: [[3, 3]]}
               ]
             }
           }

@@ -21,8 +21,8 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
     whole diff, or when it changed a tracked file.
 
   Both are built inside ClickHouse from the run's coverage: the repository
-  files of its report (`coverage_run_files`), and its `test`, `suite` and
-  `target` evidence over them (`coverage_files`). A test without evidence of its own in
+  files of its report (`coverage_run_files`), and its `test` and `suite`
+  evidence over them (`coverage_files`). A test without evidence of its own in
   any of those files is `no_evidence`, which always selects it. A map is
   written under an id derived from what it's built from, so a fold that
   repeats writes nothing, and it's indexed in PostgreSQL only once its rows
@@ -317,9 +317,8 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
 
   @doc """
   The repository files a test depends on in a snapshot (`at/4`), in path
-  order, as `%{path:, executed:, target:}`: `executed` when the test or its
-  suite's setup executed it, `target` when its module's processes executed
-  it outside every test. Nil when the snapshot doesn't have the test.
+  order, as `%{path:}`: those the test or its suite's setup executed. Nil
+  when the snapshot doesn't have the test.
   """
   def test_files(project_id, %{checkpoint: checkpoint, overlay: overlay}, test_case_id) do
     rows =
@@ -333,47 +332,22 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
 
     overlay_row = overlay && Enum.find(rows, fn [id, _idx, _status] -> id == overlay.id end)
 
-    # Overridden: its own files are the overlay's; target-level ones may come from either.
-    case_result =
-      case {overlay_row, Enum.find(rows, fn [id, _idx, _status] -> id == checkpoint.id end)} do
-        {nil, nil} ->
-          nil
-
-        {[_id, idx, _status], _} ->
-          files(project_id, [overlay.id], idx, true) ++ files(project_id, [checkpoint.id], idx, false)
-
-        {nil, [_id, idx, _status]} ->
-          files(project_id, layer_ids(checkpoint, overlay), idx, true)
-      end
-
-    then(case_result, fn
-      nil ->
-        nil
-
-      files ->
-        files
-        |> Enum.group_by(& &1.path)
-        |> Enum.map(fn {path, rows} ->
-          %{path: path, executed: Enum.any?(rows, & &1.executed), target: Enum.any?(rows, & &1.target)}
-        end)
-        |> Enum.sort_by(& &1.path)
-    end)
+    # Overridden: its own files are the overlay's.
+    case {overlay_row, Enum.find(rows, fn [id, _idx, _status] -> id == checkpoint.id end)} do
+      {nil, nil} -> nil
+      {[_id, idx, _status], _} -> files(project_id, [overlay.id], idx)
+      {nil, [_id, idx, _status]} -> files(project_id, layer_ids(checkpoint, overlay), idx)
+    end
   end
 
-  defp files(project_id, ids, idx, executed?) do
-    executed = if executed?, do: "bitmapContains(tests, {idx:UInt32})", else: "false"
-
+  defp files(project_id, ids, idx) do
     """
-    SELECT path, max(#{executed}) AS executed, max(bitmapContains(target_tests, {idx:UInt32})) AS target
-    FROM test_impact_snapshot_files
-    WHERE project_id = {project_id:Int64} AND snapshot_id IN {ids:Array(UUID)}
-    GROUP BY path
-    HAVING executed OR target
+    SELECT DISTINCT path FROM test_impact_snapshot_files
+    WHERE project_id = {project_id:Int64} AND snapshot_id IN {ids:Array(UUID)} AND bitmapContains(tests, {idx:UInt32})
+    ORDER BY path
     """
     |> query!(%{project_id: project_id, ids: ids, idx: idx})
-    |> Enum.map(fn [path, executed, target] ->
-      %{path: path, executed: executed in [true, 1], target: target in [true, 1]}
-    end)
+    |> Enum.map(fn [path] -> %{path: path} end)
   end
 
   defp layer_ids(checkpoint, nil), do: [checkpoint.id]
@@ -691,8 +665,7 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
 
   # `carried_pairs` (`path`, `is_test`, `idx`, `kind`): the sources' index of
   # the copied tests, renumbered. An overlay's checkpoint gives the files of
-  # the tests the overlay doesn't override, and the suites' and modules' of
-  # all of them, as readers layer the two (`test_files/3`).
+  # the tests the overlay doesn't override, and the suites' of all of them, as readers layer the two (`test_files/3`).
   defp carried_pairs_sql(groups) do
     files =
       Enum.flat_map(groups, fn %{i: i} ->
@@ -701,8 +674,7 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
         for {snapshot, layer} <- [{"carried_snapshot_#{i}", 0}, {"carried_base_#{i}", 1}] do
           """
           SELECT toUInt8(#{i}) AS g, toUInt8(#{layer}) AS file_layer, path, is_test,
-            bitmapAnd(tests, #{idx}) AS tests, bitmapAnd(suite_tests, #{idx}) AS suite_tests,
-            bitmapAnd(target_tests, #{idx}) AS target_tests
+            bitmapAnd(tests, #{idx}) AS tests, bitmapAnd(suite_tests, #{idx}) AS suite_tests
           FROM test_impact_snapshot_files FINAL
           WHERE project_id = {project_id:Int64} AND snapshot_id = {#{snapshot}:UUID}
           """
@@ -717,8 +689,6 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
       FROM carried_files
       UNION ALL
       SELECT g, file_layer, path, is_test, toUInt8(2), arrayJoin(bitmapToArray(suite_tests)) FROM carried_files
-      UNION ALL
-      SELECT g, file_layer, path, is_test, toUInt8(3), arrayJoin(bitmapToArray(target_tests)) FROM carried_files
     ),
     carried_pairs AS (
       SELECT b.path AS path, b.is_test AS is_test, m.new_idx AS idx, b.kind AS kind
@@ -769,7 +739,7 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
   end
 
   # `labeled` (`scope`, `idx`, `line_set`): each copied test's set, and each
-  # copied suite's and target's, keyed by its lowest test here as
+  # copied suite's, keyed by its lowest test here as
   # `scope_keys_sql/0` numbers them. An overlay's own rows win over its
   # checkpoint's; a test it overrides takes only its own.
   defp carried_line_refs_sql(groups) do
@@ -805,12 +775,10 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
       SELECT g, module_name, suite_name, min(test_idx) AS test_idx FROM src_numbering WHERE suite_name != ''
       GROUP BY g, module_name, suite_name
     ),
-    src_module_keys AS (SELECT g, module_name, min(test_idx) AS test_idx FROM src_numbering GROUP BY g, module_name),
     new_suite_keys AS (
       SELECT module_name, suite_name, min(test_idx) AS test_idx FROM new_tests WHERE suite_name != ''
       GROUP BY module_name, suite_name
     ),
-    new_module_keys AS (SELECT module_name, min(test_idx) AS test_idx FROM new_tests GROUP BY module_name),
     labeled AS (
       SELECT 'test' AS scope, n.test_idx AS idx, l.set AS line_set
       FROM src_lines AS l
@@ -823,12 +791,6 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
       INNER JOIN src_suite_keys AS k ON k.g = l.g AND k.test_idx = l.test_idx
       INNER JOIN new_suite_keys AS nk ON nk.module_name = k.module_name AND nk.suite_name = k.suite_name
       WHERE l.scope = 'suite'
-      UNION ALL
-      SELECT 'target', nk.test_idx, l.set
-      FROM src_lines AS l
-      INNER JOIN src_module_keys AS k ON k.g = l.g AND k.test_idx = l.test_idx
-      INNER JOIN new_module_keys AS nk ON nk.module_name = k.module_name
-      WHERE l.scope = 'target'
     )
     SELECT {project_id:Int64}, {snapshot_id:UUID}, scope, idx, {epoch:Date}, line_set, {expires_at:DateTime}
     FROM labeled
@@ -1150,7 +1112,7 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
   # The run's evidence over the files of the reports its totals cover
   # (`Coverage.pinned_reports_sql/0`), as reported: a path several shards
   # report is read once per shard, which every reader of it tolerates
-  # (bitmaps, `DISTINCT`, target-only checks), so nothing holds the whole
+  # (bitmaps, `DISTINCT`), so nothing holds the whole
   # evidence to deduplicate it.
   defp evidence_sql do
     """
@@ -1163,24 +1125,22 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
     evidence AS (
       SELECT scope_kind, scope_id, path FROM coverage_files
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
-        AND scope_kind IN ('test', 'suite', 'target') AND path IN (SELECT path FROM report)
+        AND scope_kind IN ('test', 'suite') AND path IN (SELECT path FROM report)
     )
     """
   end
 
   # The inverted index of the snapshot's tests that ran (not `stale`): who
-  # executed each file, every test of the suites a test file belongs to, and
-  # every test of a module whose processes executed it outside any test or
-  # suite. `module_tests` lists the tests a suite or a module reaches: an
-  # overlay's include its checkpoint's, as a suite's test file and a module's
-  # target-level evidence belong to all of them.
+  # executed each file and every test of the suites a test file belongs to.
+  # `module_tests` lists the tests a suite reaches: an overlay's include its
+  # checkpoint's, as a suite's test file belongs to all of them.
   #
   # A checkpoint's copied targets (`groups`, `write_carried_checkpoint/3`)
   # add their sources' rows, renumbered, to the same rows: a file has one.
   defp files_sql(module_tests, groups \\ nil) do
     """
     INSERT INTO test_impact_snapshot_files
-      (project_id, snapshot_id, path, is_test, tests, suite_tests, target_tests, expires_at)
+      (project_id, snapshot_id, path, is_test, tests, suite_tests, expires_at)
     WITH #{evidence_sql()},
     #{named_tests_sql()},
     #{if groups, do: carried_pairs_sql(groups) <> ","}
@@ -1214,18 +1174,9 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
       INNER JOIN module_tests AS t ON f.scope_id = concat(t.m, '\\x1F', t.s, '\\x1F', t.n)
       WHERE f.scope_kind = 'test' AND f.parts[2] = ''
     ),
-    target_paths AS (
-      SELECT splitByChar('\\x1F', scope_id)[1] AS m, path FROM evidence
-      GROUP BY m, path
-      HAVING countIf(scope_kind != 'target') = 0
-    ),
-    target_pairs AS (
-      SELECT p.path AS path, t.test_idx AS idx FROM target_paths AS p INNER JOIN module_tests AS t ON t.m = p.m
-    ),
     all_pairs AS (
       SELECT path, idx, 1 AS kind FROM pairs
       UNION ALL SELECT path, idx, 2 AS kind FROM suite_pairs
-      UNION ALL SELECT path, idx, 3 AS kind FROM target_pairs
     ),
     indexed AS (
       SELECT a.path AS path, r.is_test AS is_test, a.idx AS idx, a.kind AS kind
@@ -1235,7 +1186,6 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
     SELECT {project_id:Int64}, {snapshot_id:UUID}, path, max(is_test),
       groupBitmapStateIf(idx, kind = 1),
       groupBitmapStateIf(idx, kind = 2),
-      groupBitmapStateIf(idx, kind = 3),
       {expires_at:DateTime}
     FROM indexed
     GROUP BY path
@@ -1413,7 +1363,7 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
     scope_lines AS (
       SELECT scope_kind, scope_id, path, arraySort(line_numbers) AS lines FROM coverage_files
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
-        AND scope_kind IN ('test', 'suite', 'target') AND path IN (SELECT path FROM report)
+        AND scope_kind IN ('test', 'suite') AND path IN (SELECT path FROM report)
         #{if scopes, do: "AND (scope_kind, scope_id) IN (SELECT kind, id FROM scope_ids)"}
     ),
     keyed_lines AS (
@@ -1424,10 +1374,6 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
       SELECT l.path, 'suite', k.test_idx, l.lines
       FROM scope_lines AS l INNER JOIN suite_keys AS k ON l.scope_id = concat(k.module_name, '\\x1F', k.suite_name)
       WHERE l.scope_kind = 'suite'
-      UNION ALL
-      SELECT l.path, 'target', k.test_idx, l.lines
-      FROM scope_lines AS l INNER JOIN module_keys AS k ON l.scope_id = k.module_name
-      WHERE l.scope_kind = 'target'
     ),
     keyed AS (
       SELECT path, scope, idx, #{ranges_sql("lines")} AS ranges FROM keyed_lines
@@ -1461,9 +1407,6 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
       UNION ALL
       SELECT 'suite', concat(module_name, '\\x1F', suite_name) FROM suite_keys
       WHERE ('suite', test_idx) IN (SELECT scope, test_idx FROM #{scopes})
-      UNION ALL
-      SELECT 'target', module_name FROM module_keys
-      WHERE ('target', test_idx) IN (SELECT scope, test_idx FROM #{scopes})
     ),
     """
   end

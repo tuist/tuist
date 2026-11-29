@@ -17,8 +17,7 @@ defmodule Tuist.Tests.Coverage.GapReasons do
   - `not_linked`: ancestor runs collected evidence, but none of the test's
     target's tests recorded evidence of its own there
     (`test_case_runs.coverage_evidence`): the target doesn't link
-    TestCoverageAttribution. Its `target` scope doesn't count, since the
-    client reads every target's from Xcode's raw profiles.
+    TestCoverageAttribution.
   - `test_failed`: the test failed in the run its evidence comes from.
   - `evidence_without_lines`: the evidence names files but not the lines.
   - `executed_file_changed`: a file the test executed changed since.

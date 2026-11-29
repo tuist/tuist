@@ -483,22 +483,8 @@ struct CargoCoverageTests {
 
         let evidence = try #require(collected.evidence)
         #expect(evidence["status"] as? String == "collected")
-        let paths = evidence["paths"] as! [String]
-        let scopes = evidence["scopes"] as! [[String: Any]]
-        #expect(Set(scopes.map { $0["kind"] as! String }) == ["target"])
-        func lines(of module: String, kind: String = "target", name: String = "", in file: String) -> Set<Int>? {
-            guard let scope = scopes.first(where: {
-                $0["module"] as? String == module && $0["kind"] as? String == kind && $0["name"] as? String == name
-            }), let index = paths.firstIndex(of: file),
-            let position = (scope["files"] as! [Int]).firstIndex(of: index)
-            else { return nil }
-            let ranges = (scope["lines"] as! [[Int]])[position]
-            return Set(stride(from: 0, to: ranges.count, by: 2).flatMap { ranges[$0] ... ranges[$0 + 1] })
-        }
-        // Only the integration tests grow a square.
-        #expect(lines(of: "cov-fixture::api", in: "src/shapes.rs")?.contains(9) == true)
-        #expect(lines(of: "cov-fixture", in: "src/shapes.rs")?.contains(9) == false)
-        #expect(lines(of: "cov-fixture::bin/tool", in: "src/shapes.rs") == nil)
+        // A binary's tests share its process, so no test has evidence of its own and no scope is sent.
+        #expect((evidence["scopes"] as! [[String: Any]]).isEmpty)
         let overlapped = (evidence["overlapped_tests"] as? [[String: Any]] ?? []).map { $0["name"] as! String }
         #expect(Set(overlapped) == ["grows", "applies", "adds"])
 
@@ -552,7 +538,6 @@ struct CargoCoverageTests {
         #expect(testLines("classifies_negative", suite: "tests", module: "cov-fixture", in: "src/lib.rs")?.contains(13) == true)
         #expect(testLines("classifies_negative", suite: "tests", module: "cov-fixture", in: "src/lib.rs")?.contains(15) == false)
         #expect(nextestEvidence["overlapped_tests"] == nil)
-        #expect(Set(nextestScopes.filter { $0["kind"] as? String == "target" }.map { $0["module"] as! String })
-            == ["cov-fixture", "cov-fixture::bin/tool", "cov-fixture::api"])
+        #expect(Set(nextestScopes.map { $0["kind"] as! String }) == ["test"])
     }
 }

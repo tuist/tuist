@@ -18,9 +18,9 @@ import TuistAlert
 /// The build is instrumented with `-C instrument-coverage`. Every test process is started through a target runner
 /// (`runnerScript`) that records its arguments and points `LLVM_PROFILE_FILE` at a profile of its own, so each
 /// profile is known to belong to one test binary and, under nextest, which runs each test in its own process, to one
-/// test. Plain `cargo test` runs a binary's tests together in one process, so its processes give `target` evidence
-/// only. Once the tests ran, `llvm-profdata` and `llvm-cov` (the `llvm-tools` rustup component) read the profiles
-/// against the test binaries: all of them for the run, a binary's for its `target` scope, a test's for its `test`.
+/// test. Plain `cargo test` runs a binary's tests together in one process, so its tests are overlapped and give no
+/// evidence. Once the tests ran, `llvm-profdata` and `llvm-cov` (the `llvm-tools` rustup component) read the profiles
+/// against the test binaries: all of them for the run, a test's for its `test` scope.
 struct CargoCoverage {
     static let uploadVariable = "TUIST_COVERAGE_UPLOAD"
     static let directoryVariable = "TUIST_CARGO_COVERAGE_DIR"
@@ -444,8 +444,9 @@ extension CargoCoverage {
             .filter { $0.hasSuffix(".profraw") }.sorted().map { directory.appendingPathComponent($0) }
     }
 
-    /// The `target` scope of each binary and, for processes that ran one test, the `test` scope of each test,
-    /// the lines of each read on their own. A test retried in several processes gets the union of its attempts.
+    /// For processes that ran one test, the `test` scope of each test, the lines of each read on their own. A
+    /// test retried in several processes gets the union of its attempts. A binary whose tests shared one process
+    /// gets no scope: nothing in it can be attributed to any one test, so its tests are overlapped.
     private func evidence(
         processes: [Process],
         tests: [(module: String, suite: String, name: String)],
@@ -458,11 +459,8 @@ extension CargoCoverage {
         }
         var units: [Unit: (binary: String, profiles: [URL])] = [:]
         for process in processes where !process.profiles.isEmpty {
-            for unit in [Unit(module: process.module, test: nil)] +
-                (process.test.map { [Unit(module: process.module, test: $0)] } ?? [])
-            {
-                units[unit, default: (process.binary, [])].profiles += process.profiles
-            }
+            guard let test = process.test else { continue }
+            units[Unit(module: process.module, test: test), default: (process.binary, [])].profiles += process.profiles
         }
         let ordered = units.keys.sorted { ($0.module, $0.test ?? "") < ($1.module, $1.test ?? "") }
         var reports: [Unit: [String: [Int: Int]]] = [:]
@@ -508,9 +506,10 @@ extension CargoCoverage {
                 lines.append(Self.ranges(executed))
             }
             guard !files.isEmpty else { continue }
-            let identity = unit.test.map(NextestReport.identity) ?? (suite: "", name: "")
+            guard let test = unit.test else { continue }
+            let identity = NextestReport.identity(test)
             scopes.append([
-                "kind": unit.test == nil ? "target" : "test", "module": unit.module, "suite": identity.suite,
+                "kind": "test", "module": unit.module, "suite": identity.suite,
                 "name": identity.name, "files": files, "lines": lines,
             ])
         }

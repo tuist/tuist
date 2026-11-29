@@ -16,10 +16,12 @@ defmodule Tuist.Tests.Coverage.Evidence do
     separator so that any of them may hold a slash;
   - `suite`: what ran around a suite's tests and belongs to none (class
     `setUp`, a one-time bootstrap), `scope_id` the module and the suite; every
-    test of the suite may depend on it;
-  - `target`: everything the target's processes executed, `scope_id` the
-    module: the floor for each of its tests, and all there is for the tests
-    nothing could be attributed to (Swift Testing running in parallel).
+    test of the suite may depend on it.
+
+  Older clients also send a `target` scope, everything a module's processes
+  executed; it's dropped. What ran outside every test and suite (an app's
+  launch, an application's boot) is in no scope, so a change to it selects
+  no test, as a change to any file no evidence holds.
 
   Evidence rows hold a path and, when the client could tell them, the lines
   the scope ran in it (`line_numbers`, with `covered_lines` their count; an
@@ -48,7 +50,7 @@ defmodule Tuist.Tests.Coverage.Evidence do
   # survive a Bazel label (`//app/core:tests`) or a test name that holds one.
   @separator "\x1F"
   @insert_chunk_size 5_000
-  @scopes ~w(test suite target)
+  @scopes ~w(test suite)
   # The lines a report's ranges may expand to, over all its scopes and files.
   # Ranges cost the client a few bytes whatever they span, so past this a
   # file's evidence keeps only that the scope ran it.
@@ -493,7 +495,6 @@ defmodule Tuist.Tests.Coverage.Evidence do
   defp scope_id("test", module_name, suite_name, name), do: test_scope_id(module_name, suite_name, name)
   defp scope_id("suite", _module_name, "", _name), do: nil
   defp scope_id("suite", module_name, suite_name, _name), do: suite_scope_id(module_name, suite_name)
-  defp scope_id("target", module_name, _suite_name, _name), do: module_name
 
   # Strongest first: a run collected evidence when any of its shards did.
   @statuses ~w(collected failed not_linked)

@@ -43,7 +43,9 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
     %{project: project, test_run: test}
   end
 
-  test "stores each scope's files, leaving out unknown kinds and files the report does not have", %{test_run: test_run} do
+  test "stores each scope's files, leaving out target scopes, unknown kinds and files the report does not have", %{
+    test_run: test_run
+  } do
     Evidence.record(test_run, @evidence)
 
     rows = test_run |> CoverageFixtures.evidence_rows() |> Enum.map(&{&1.scope_kind, &1.scope_id, &1.path})
@@ -54,10 +56,6 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
     assert Enum.sort(rows) ==
              Enum.sort([
                {"suite", suite, "Sources/Bootstrap.swift"},
-               {"target", "AppTests", "Sources/Bootstrap.swift"},
-               {"target", "AppTests", "Sources/Math.swift"},
-               {"target", "AppTests", "Sources/Text.swift"},
-               {"target", "AppTests", "Tests/MathTests.swift"},
                {"test", add, "Sources/Math.swift"},
                {"test", add, "Tests/MathTests.swift"},
                {"test", resolves, "Sources/Math.swift"},
@@ -78,7 +76,6 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
 
     assert test_run |> CoverageFixtures.evidence_rows() |> Enum.map(&{&1.scope_kind, &1.scope_id}) |> Enum.sort() == [
              {"suite", Evidence.suite_scope_id("//app/core:tests", "Math/Add")},
-             {"target", "//app/core:tests"},
              {"test", Evidence.test_scope_id("//app/core:tests", "Math/Add", "adds(1/2)")}
            ]
 
@@ -97,7 +94,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
           files: [0, 1],
           lines: [[3, 5, 9, 9], []]
         },
-        %{kind: "target", module: "AppTests", suite: "", name: "", files: [0], lines: [[9, 3, -1, 2, 7]]}
+        %{kind: "suite", module: "AppTests", suite: "MathTests", name: "", files: [0], lines: [[9, 3, -1, 2, 7]]}
       ]
     })
 
@@ -111,7 +108,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
       )
 
     assert rows == [
-             {"target", "Sources/Math.swift", [], 0},
+             {"suite", "Sources/Math.swift", [], 0},
              {"test", "Sources/Math.swift", [3, 4, 5, 9], 4},
              {"test", "Sources/Text.swift", [], 0}
            ]
@@ -272,8 +269,6 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
       rows = run |> CoverageFixtures.evidence_rows() |> Enum.map(&{&1.scope_kind, &1.path, &1.line_numbers})
 
       assert Enum.sort(rows) == [
-               {"target", "Sources/Boot.swift", [1]},
-               {"target", "Sources/Math.swift", [3, 4, 5, 6]},
                {"test", "Sources/Math.swift", [3, 4, 5]}
              ]
 
@@ -292,7 +287,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
         Enum.map_join(
           1..2_000,
           "\n",
-          &JSON.encode!(%{kind: "target", module: "AppTests", files: ["Sources/#{&1}.swift"]})
+          &JSON.encode!(%{kind: "test", module: "AppTests", name: "testAdd()", files: ["Sources/#{&1}.swift"]})
         )
 
       compressed = :zlib.zip(lines <> "\n")
@@ -432,7 +427,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
       |> Enum.sort_by(&elem(&1, 0), NaiveDateTime)
       |> Enum.map(&elem(&1, 1))
 
-    assert length(first) == 10
+    assert length(first) == 6
     assert [%{scope_kind: "test", path: "Sources/Math.swift"}] = second
   end
 
@@ -441,7 +436,7 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
 
     Evidence.record(test_run, %{
       paths: paths,
-      scopes: [%{kind: "target", module: "AppTests", files: Enum.to_list(0..11_999)}]
+      scopes: [%{kind: "suite", module: "AppTests", suite: "MathTests", files: Enum.to_list(0..11_999)}]
     })
 
     assert IngestRepo.query!(

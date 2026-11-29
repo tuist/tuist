@@ -572,7 +572,16 @@ defmodule TuistWeb.API.TestsControllerTest do
         status: "success",
         coverage_evidence: %{
           paths: ["Sources/A.swift"],
-          scopes: [%{kind: "target", module: "AppTests", files: [0], lines: [List.duplicate(1, 200_002)]}]
+          scopes: [
+            %{
+              kind: "test",
+              module: "AppTests",
+              suite: "MathTests",
+              name: "testAdd()",
+              files: [0],
+              lines: [List.duplicate(1, 200_002)]
+            }
+          ]
         }
       }
 

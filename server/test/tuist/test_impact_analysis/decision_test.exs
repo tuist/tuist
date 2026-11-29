@@ -134,7 +134,7 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
            }
   end
 
-  test "selects a changed test file's whole suite and a module's target-level evidence, and nothing for a file no evidence includes",
+  test "selects a changed test file's whole suite, and nothing for a file only an older client's target scope includes",
        %{project: project} do
     {_run, result} = decide(project, "c2", [changed(@test_file, "t2")])
     decisions = by_name(project, result)
@@ -143,8 +143,10 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     assert decisions["testSub()"] == {:selected, :test_file_changed}
     assert decisions["testUpper()"] == {:skipped, :unaffected}
 
+    # The baseline's run sent a `target` scope holding Boot.swift, as older
+    # clients do: it's dropped, so Boot.swift is in no evidence.
     {_run, result} = decide(project, "c3", [changed("Sources/Boot.swift", "b2", ["CoreTests"])])
-    assert by_name(project, result)["testCore()"] == {:selected, :impacted}
+    assert by_name(project, result)["testCore()"] == {:skipped, :unaffected}
     assert by_name(project, result)["testAdd()"] == {:skipped, :unaffected}
 
     # Only a tracked pattern makes a file no evidence includes run anything.
@@ -382,15 +384,12 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     names = Map.new(tests, &{named[&1.idx].name, &1.test_case_id})
 
     assert Snapshots.test_files(project.id, snapshot, names["testAdd()"]) == [
-             %{path: "Sources/Math.swift", executed: true, target: false},
-             %{path: @test_file, executed: true, target: false}
+             %{path: "Sources/Math.swift"},
+             %{path: @test_file}
            ]
 
-    assert Snapshots.test_files(project.id, snapshot, names["testCore()"]) == [
-             %{path: "Sources/Boot.swift", executed: false, target: true},
-             # testCore() executed it, so it isn't target-only.
-             %{path: "Sources/Core.swift", executed: true, target: false}
-           ]
+    # The older client's target scope over Boot.swift isn't read.
+    assert Snapshots.test_files(project.id, snapshot, names["testCore()"]) == [%{path: "Sources/Core.swift"}]
 
     assert Snapshots.test_files(project.id, snapshot, Ecto.UUID.generate()) == nil
   end

@@ -13,8 +13,7 @@ defmodule Tuist.TestImpactAnalysis.Candidate do
   2. `failed_last_run`: it failed or was flaky and none of the files it or its
      suite's setup executed changed, or it failed without evidence;
   3. `no_evidence`: it has no evidence of its own, or it's `stale`;
-  4. `impacted`: a file it or its suite's setup executed changed, or one its
-     module's processes executed outside every test;
+  4. `impacted`: a file it or its suite's setup executed changed;
   5. `unaffected`: skipped.
 
   A changed file no evidence includes selects nothing: unless a tracked
@@ -25,7 +24,7 @@ defmodule Tuist.TestImpactAnalysis.Candidate do
 
   @files_sql """
   WITH files AS (
-    SELECT snapshot_id, path, is_test, tests, target_tests, suite_tests
+    SELECT snapshot_id, path, is_test, tests, suite_tests
     FROM test_impact_snapshot_files
     WHERE project_id = {project_id:Int64} AND snapshot_id IN {ids:Array(UUID)} AND path IN {paths:Array(String)}
   )
@@ -40,9 +39,6 @@ defmodule Tuist.TestImpactAnalysis.Candidate do
                  , kinds AS (
                    SELECT snapshot_id, path, 'direct' AS kind, tests AS bitmap FROM files
                    WHERE bitmapCardinality(tests) > 0
-                   UNION ALL
-                   SELECT snapshot_id, path, 'target', target_tests FROM files
-                   WHERE bitmapCardinality(target_tests) > 0
                    UNION ALL
                    SELECT snapshot_id, path, 'suites', suite_tests FROM files
                    WHERE is_test AND bitmapCardinality(suite_tests) > 0
@@ -62,8 +58,6 @@ defmodule Tuist.TestImpactAnalysis.Candidate do
                SELECT toString(snapshot_id), kind, '', bitmapToArray(groupBitmapOrState(bitmap))
                FROM (
                  SELECT snapshot_id, 'direct' AS kind, tests AS bitmap FROM files
-                 UNION ALL
-                 SELECT snapshot_id, 'target', target_tests FROM files
                  UNION ALL
                  SELECT snapshot_id, 'suites', suite_tests FROM files WHERE is_test
                )
@@ -90,7 +84,7 @@ defmodule Tuist.TestImpactAnalysis.Candidate do
 
     # An overridden test's own files are the overlay's.
     merged =
-      Map.new([:direct, :target, :suites], fn key ->
+      Map.new([:direct, :suites], fn key ->
         {key, checkpoint_hits |> Map.fetch!(key) |> Map.drop(MapSet.to_list(overridden)) |> Map.merge(overlay_hits[key])}
       end)
 
@@ -121,13 +115,12 @@ defmodule Tuist.TestImpactAnalysis.Candidate do
 
   defp reason(test, hits) do
     direct = Map.get(hits.direct, test.idx)
-    target = Map.get(hits.target, test.idx)
 
     cond do
       Map.has_key?(hits.suites, test.idx) -> {:test_file_changed, hits.suites[test.idx]}
       test.status in ["failed", "flaky"] and is_nil(direct) -> {:failed_last_run, nil}
       test.status in ["no_evidence", "stale"] -> {:no_evidence, nil}
-      direct || target -> {:impacted, Enum.min(Enum.reject([direct, target], &is_nil/1))}
+      direct -> {:impacted, direct}
       true -> {:unaffected, nil}
     end
   end
@@ -180,6 +173,7 @@ defmodule Tuist.TestImpactAnalysis.Candidate do
           SELECT toString(snapshot_id), 'evidenced', groupUniqArray(path), []
           FROM test_impact_snapshot_files
           WHERE project_id = {project_id:Int64} AND snapshot_id IN {ids:Array(UUID)} AND path IN {paths:Array(String)}
+            AND (bitmapCardinality(tests) > 0 OR bitmapCardinality(suite_tests) > 0)
           GROUP BY snapshot_id
           """,
           params
@@ -202,7 +196,7 @@ defmodule Tuist.TestImpactAnalysis.Candidate do
     end)
   end
 
-  defp empty_hits, do: %{evidenced: MapSet.new(), direct: %{}, target: %{}, suites: %{}}
+  defp empty_hits, do: %{evidenced: MapSet.new(), direct: %{}, suites: %{}}
 
   defp ids(checkpoint, nil), do: [checkpoint.id]
   defp ids(checkpoint, overlay), do: [checkpoint.id, overlay.id]

@@ -169,9 +169,9 @@ class TuistCoverageFunctionalTest {
         assertTrue(line("Calc.java", "return a * b") in expand(scopeLines(evidence, "test", ":core", "dev.tuist.fixture.CalcTest", "multiplies()", calcPath)))
         assertTrue(line("Calc.java", "warmed = true") in expand(scopeLines(evidence, "suite", ":core", "dev.tuist.fixture.CalcTest", "", calcPath)))
         assertFalse(line("Calc.java", "warmed = true") in expand(scopeLines(evidence, "test", ":core", "dev.tuist.fixture.CalcTest", "adds()", calcPath)))
-        // The app's test runs core's code through it, and its target holds everything its JVM ran.
+        // The app's test runs core's code through it. No scope holds a whole test JVM.
         assertTrue(calcPath in scopePaths(evidence, "test", ":app", "dev.tuist.fixture.app.GreeterTest", "greets()"))
-        assertTrue(calcPath in scopePaths(evidence, "target", ":core", "", ""))
+        assertTrue(evidence.getAsJsonArray("scopes").none { it.asJsonObject.get("kind").asString == "target" })
         assertEquals(0, evidence.getAsJsonArray("overlapped_tests").size())
 
         // A clean checkout's listing follows the run.
@@ -579,9 +579,8 @@ class TuistCoverageFunctionalTest {
                 .filter { it.get("suite").asString == "dev.tuist.fixture.CalcTest" }
                 .map { it.get("name").asString }.toSet()
         )
-        assertFalse(evidence.getAsJsonArray("scopes").any { it.asJsonObject.get("kind").asString == "test" })
-        val target = scopePaths(evidence, "target", ":core", "", "")
-        assertTrue("core/src/main/java/dev/tuist/fixture/Calc.java" in target, target.toString())
+        // What ran while they overlapped belongs to no scope.
+        assertFalse(evidence.getAsJsonArray("scopes").any { it.asJsonObject.get("kind").asString in setOf("test", "target") })
         // What the overlapped tests ran is still measured.
         val calc = lineCounts(file(run.getAsJsonObject("coverage"), "core/src/main/java/dev/tuist/fixture/Calc.java"))
         assertEquals(1, calc[line("Calc.java", "return a * b")])
