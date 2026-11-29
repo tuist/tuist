@@ -407,19 +407,26 @@ func TestCacheStepsAsideWhenTheDiskIsShort(t *testing.T) {
 	if _, err := readAll(t, c, s, first, size); err != nil {
 		t.Fatal(err)
 	}
-	// Runners filled the disk to 81%: the cache gives back what it holds and
-	// sends the guest to the CAS rather than write more.
+	// Runners filled the disk to 81%: still above the floor, so the cache
+	// keeps serving.
 	available.Store(190)
 	second, _ := cas.put("other-blob")
-	if _, err := readAll(t, c, s, second, size); !errors.Is(err, ErrFull) {
+	if got, err := readAll(t, c, s, second, size); err != nil || got != "other-blob" {
+		t.Fatalf("download at 81%% used: %q %v", got, err)
+	}
+	// At 85% the cache gives back what it holds and sends the guest to the
+	// CAS rather than write more.
+	available.Store(150)
+	third, _ := cas.put("third-blob")
+	if _, err := readAll(t, c, s, third, size); !errors.Is(err, ErrFull) {
 		t.Fatalf("download under disk pressure: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(c.Dir(), s.Key(), first+"-10")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("cached blob kept under disk pressure: %v", err)
 	}
-	// 211 free leaves 201 after the write, above the 200 floor.
-	available.Store(211)
-	if got, err := readAll(t, c, s, second, size); err != nil || got != "other-blob" {
+	// 171 free leaves 161 after the write, above the 160 floor.
+	available.Store(171)
+	if got, err := readAll(t, c, s, third, size); err != nil || got != "third-blob" {
 		t.Fatalf("after the pressure: %q %v", got, err)
 	}
 }

@@ -55,8 +55,11 @@ var keepaliveParams = keepalive.ClientParameters{Time: 15 * time.Second, Timeout
 
 // minFreeFraction is the share of the data filesystem the cache leaves free.
 // It shares the filesystem with runner cache volumes, containerd and kubelet,
-// and kubelet evicts Pods below 15% free, so the cache steps aside first.
-const minFreeFraction = 0.20
+// and kubelet evicts Pods below 15% free, so the cache steps aside just
+// before that. Its own bytes already come out of the workers' disk budget, so
+// a higher floor only turns the cache off on busy runner hosts, which sends
+// every VM there to read its inputs from Kura.
+const minFreeFraction = 0.16
 
 var (
 	ErrInvalid = errors.New("invalid blob request")

@@ -396,7 +396,7 @@ downloads run, so a stalled stream or a silently dead connection fails its
 waiting reads within seconds instead of holding them for minutes. Blobs are kept
 per CAS scope (endpoint, account, instance), so a hit never serves another
 project's blob. The least recently used are evicted to stay within the
-budget and to leave 20% of the data filesystem free, which the cache shares
+budget and to leave 16% of the data filesystem free, which the cache shares
 with runner cache volumes, containerd and kubelet (kubelet evicts Pods below
 15%); when nothing is left to evict, the guest reads that blob from the CAS. `seal` ends serving for the exec; the executor sends it before the
 action's command starts, so the build cannot read the project's CAS through
