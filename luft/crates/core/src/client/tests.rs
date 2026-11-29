@@ -44,6 +44,99 @@ fn home_uses_selected_scope_and_never_the_offline_thread_store() {
     assert!(host.directory.is_none());
 }
 
+#[test]
+fn ship_reviews_are_online_only_and_approval_replays_the_exact_review() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let request = "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let original =
+        json!({"id":id,"status":"idle","can_ship":true,"archive_status":"active","messages":[]});
+    h.responses.push_back((200, original.clone()));
+    assert_eq!(
+        call(&mut c, &mut h, "thread", json!({"id":id}))["data"]["can_ship"],
+        true
+    );
+    let review = json!({"request_id":request,"head_sha":"a".repeat(40),"base_sha":"b".repeat(40),
+        "target_branch":"threads/review","mode":"branch","diff":"reviewed diff"});
+    h.responses.push_back((200, review.clone()));
+    assert_eq!(
+        call(
+            &mut c,
+            &mut h,
+            "ship_preview",
+            json!({"id":id,"generation":generation})
+        )["data"],
+        review
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "completed"
+    );
+    let mut approval = review.clone();
+    approval["id"] = json!(id);
+    approval["generation"] = generation.clone();
+    assert!(call(&mut c, &mut h, "ship_thread", approval.clone())["error"].is_string());
+    approval["consent"] = json!(true);
+    h.offline = true;
+    for (op, args) in [
+        ("ship_preview", json!({"id":id,"generation":generation})),
+        ("ship_thread", approval.clone()),
+        ("reconcile_ship", approval.clone()),
+    ] {
+        assert!(call(&mut c, &mut h, op, args)["error"].is_string());
+    }
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "completed"
+    );
+    h.offline = false;
+    assert_eq!(
+        call(&mut c, &mut h, "flush_outbox", json!({}))["data"]["sent"],
+        0
+    );
+    h.responses.push_back((0, Value::Null));
+    assert!(call(&mut c, &mut h, "ship_thread", approval.clone())["error"].is_string());
+    let lost_body = sent_body(&h);
+    let mut shipping = original.clone();
+    shipping["status"] = json!("shipping");
+    h.responses.push_back((200, shipping));
+    let shipped = call(&mut c, &mut h, "ship_thread", approval.clone());
+    assert_eq!(shipped["data"]["working"], true, "{shipped}");
+    assert_eq!(shipped["data"]["can_ship"], false);
+    assert_eq!(sent_body(&h), lost_body);
+    assert_eq!(
+        lost_body,
+        json!({"request_id":request,"head_sha":"a".repeat(40),"base_sha":"b".repeat(40),
+        "target_branch":"threads/review","mode":"branch"})
+    );
+    h.responses.push_back((200, original));
+    let reconciled = call(&mut c, &mut h, "reconcile_ship", approval.clone());
+    assert_eq!(reconciled["data"]["working"], false);
+    assert_eq!(sent_body(&h), json!({"request_id":request}));
+    assert!(
+        h.actions.last().unwrap()["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/ship-reconcile")
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["working"],
+        false
+    );
+    approval["generation"] = json!(u64::MAX);
+    let count = h.actions.len();
+    for op in ["ship_preview", "ship_thread", "reconcile_ship"] {
+        assert!(call(&mut c, &mut h, op, approval.clone())["error"].is_string());
+    }
+    assert_eq!(
+        h.actions.len(),
+        count,
+        "A stale screen cannot use another session"
+    );
+}
+
 #[derive(Default)]
 struct Fake {
     vault: Option<String>,

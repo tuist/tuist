@@ -541,3 +541,17 @@
 "Choose a saved prompt" = "Choose a saved prompt";
 "Adds the Ship prompt to your draft. Nothing is sent automatically." = "Adds the Ship prompt to your draft. Nothing is sent automatically.";
 "Adds an editable reply. Nothing is sent automatically." = "Adds an editable reply. Nothing is sent automatically.";
+"Close" = "Close";
+"Review changes" = "Review changes";
+"Push to" = "Push to";
+"Approve and push" = "Approve and push";
+"Retry approved push" = "Retry approved push";
+"Refresh review" = "Refresh review";
+"Retry review" = "Retry review";
+"Check push status" = "Check push status";
+"Push outcome unknown" = "Push outcome unknown";
+"Preparing review…" = "Preparing review…";
+"Check whether the reviewed changes reached the remote. This does not push again." = "Check whether the reviewed changes reached the remote. This does not push again.";
+"If the response was lost, retrying approval uses the same reviewed request. Check push status before starting another review." = "If the response was lost, retrying approval uses the same reviewed request. Check push status before starting another review.";
+"This pushes directly to the repository’s base branch." = "This pushes directly to the repository’s base branch.";
+"This pushes to the thread’s branch. The base branch is not changed." = "This pushes to the thread’s branch. The base branch is not changed.";

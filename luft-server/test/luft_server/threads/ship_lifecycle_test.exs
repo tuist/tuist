@@ -66,6 +66,9 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
     assert approval.diff == "reviewed diff"
     assert approval.approved_at == nil
     assert preview["jam_id"] == ctx.thread.id
+    assert {:ok, reviewable} = Threads.get(ctx.scope, ctx.thread.id)
+    assert Threads.serialize(reviewable).can_ship
+    assert Threads.serialize(reviewable).ship_request_id == nil
     assert %{"status" => "shipping"} = ctx |> approve(preview) |> json_response(200)
     assert %{"status" => "shipping"} = ctx |> approve(preview) |> json_response(200)
     run = Repo.get_by!(Run, approval_id: approval.id)
@@ -100,6 +103,8 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
     assert Repo.get!(Run, run.id).status == "outcome_unknown"
     assert Repo.get!(Approval, run.approval_id).status == :executing
     assert Repo.get!(Thread, ctx.thread.id).base_sha == @base
+    assert {:ok, uncertain} = Threads.get(ctx.scope, ctx.thread.id)
+    assert Threads.serialize(uncertain).ship_request_id == preview["request_id"]
 
     assert %{"code" => "shipping_uncertain"} =
              ctx.token
@@ -228,7 +233,9 @@ defmodule LuftServer.Threads.ShipLifecycleTest do
   test "participants may see history but cannot approve or obtain a Ship review", ctx do
     Repo.insert!(%Participant{thread_id: ctx.thread.id, user_id: 2, added_by_id: 1})
     member = %{ctx.scope | user_id: 2, organization_id: 10, can_create_threads: false}
-    assert {:ok, _} = Threads.get(member, ctx.thread.id)
+    assert {:ok, history} = Threads.get(member, ctx.thread.id)
+    refute Threads.serialize(history).can_ship
+    assert Threads.serialize(history).ship_request_id == nil
     assert {:error, :forbidden} = Threads.ship_preview(member, ctx.thread.id)
     assert {:error, :forbidden} = Threads.ship(member, ctx.session, ctx.thread.id, %{})
   end

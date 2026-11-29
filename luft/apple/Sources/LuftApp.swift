@@ -20,6 +20,8 @@ struct LuftApp: App {
                     NavigationStack { HomeView(client: client, preview: homePreviewState) }
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftComposerPreview") {
                     ComposerPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftShipPreview") {
+                    ShipScreenPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
                     WorkspaceRecoveryPreview()
                 } else if WorkspacePreview.requested {
@@ -38,6 +40,8 @@ struct LuftApp: App {
             #elseif os(macOS)
                 if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
                     NavigationStack { HomeView(client: client, preview: homePreviewState) }
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftShipPreview") {
+                    ShipScreenPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
                     WorkspaceRecoveryPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftCardPreview") ||

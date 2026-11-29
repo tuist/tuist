@@ -293,10 +293,18 @@ impl MobileClient {
             }
             op @ ("threads" | "start_thread" | "thread" | "send_message" | "answer_question"
             | "snooze_thread" | "archive_thread" | "reauthorize_thread"
-            | "retry_workspace") => {
+            | "retry_workspace" | "ship_thread" | "reconcile_ship") => {
                 let mut view = self.threads_operation(op, args, host)?;
                 crate::threads::present_stored(&mut view, now()?);
                 Ok(view)
+            }
+            "ship_preview" => {
+                if args["generation"].as_u64() != Some(self.vault.generation) {
+                    return Err("The Ship session changed. Open Ship again.");
+                }
+                let index = self.active()?;
+                let account = self.account(index).to_string();
+                self.thread_call(index, &account, "ship_preview", args, host)
             }
             // Answer from the store without the network, so screens render at once.
             op @ ("cached_threads" | "cached_thread") => {
@@ -732,6 +740,11 @@ impl MobileClient {
     /// Runs a thread operation against the server and records it in the
     /// local store, which answers instead when the server can't be reached.
     fn threads_operation(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
+        if matches!(op, "ship_thread" | "reconcile_ship")
+            && args["generation"].as_u64() != Some(self.vault.generation)
+        {
+            return Err("The Ship session changed. Open Ship again.");
+        }
         let index = self.active()?;
         let account = self.account(index).to_string();
         let mut args = args.clone();

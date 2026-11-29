@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tuist_oauth::{Pkce, endpoint};
 use url::Url;
 
-use crate::client::{NOT_FOUND, Result, segment, successful, text};
+use crate::client::{NOT_FOUND, Result, is_uuid, segment, successful, text};
 
 /// The server refuses a thread on a runner that hasn't polled in the last
 /// minute, rather than leaving every tool call to time out.
@@ -63,7 +63,22 @@ impl Threads {
             )
         };
         let request = |transport: &mut dyn Transport, method, url, body| {
-            successful(transport.send(method, url, body)?)
+            let response = transport.send(method, url, body)?;
+            match (response.0, response.1["code"].as_str()) {
+                (409, Some("shipping_review_stale")) => {
+                    Err("The workspace changed. Refresh the review before approving")
+                }
+                (409, Some("shipping_uncertain")) => {
+                    Err("Push outcome unknown. Check push status; do not start another push")
+                }
+                (409, Some("shipping_diff_empty_or_too_large")) => {
+                    Err("There are no changes to ship, or the diff is too large to review")
+                }
+                (409, Some("shipping_preview_unavailable")) => {
+                    Err("The workspace is not ready for a Ship review")
+                }
+                _ => successful(response),
+            }
         };
         match operation {
             "threads" => {
@@ -174,6 +189,41 @@ impl Threads {
                     Some(body),
                 )?;
                 self.pending = None;
+                present(&mut thread);
+                Ok(thread)
+            }
+            "ship_preview" => {
+                let id = thread_id(args)?;
+                request(
+                    transport,
+                    "POST",
+                    url(&format!("{id}/ship-preview")),
+                    Some(json!({})),
+                )
+            }
+            "ship_thread" | "reconcile_ship" => {
+                let id = thread_id(args)?;
+                let request_id = text(args, "request_id")?;
+                if !is_uuid(request_id) {
+                    return Err("Invalid Ship request");
+                }
+                let mut body = json!({"request_id": request_id});
+                let path = if operation == "ship_thread" {
+                    if args["consent"] != true {
+                        return Err("Explicit approval is required to push reviewed changes");
+                    }
+                    for key in ["head_sha", "base_sha", "target_branch", "mode"] {
+                        body[key] = json!(text(args, key)?);
+                    }
+                    if !matches!(text(args, "mode")?, "branch" | "direct") {
+                        return Err("Invalid Ship mode");
+                    }
+                    "ship"
+                } else {
+                    "ship-reconcile"
+                };
+                let mut thread =
+                    request(transport, "POST", url(&format!("{id}/{path}")), Some(body))?;
                 present(&mut thread);
                 Ok(thread)
             }
@@ -358,6 +408,12 @@ pub(crate) fn present(thread: &mut Value) {
     thread["state"] = json!(state);
     thread["section"] = json!(section);
     thread["working"] = json!(working && !archived);
+    thread["can_ship"] = json!(
+        thread["can_ship"] == true
+            && matches!(state, Some("completed" | "failed"))
+            && !archived
+            && thread["reauthorization_required"] != true
+    );
     thread["can_retry_workspace"] = json!(
         state == Some("workspace_unavailable")
             && thread["can_retry_workspace"] == true

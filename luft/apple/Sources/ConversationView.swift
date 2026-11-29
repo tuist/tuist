@@ -118,6 +118,8 @@ struct AppConversation: Decodable {
     let messages: [AppMessage]
     var reauthorization_required: Bool?
     var can_reauthorize: Bool?
+    var can_ship: Bool?
+    var ship_request_id: String?
     /// Set while the person snoozed it, decided by the Rust core.
     var snooze: AppSnooze?
     /// The current step of the answering run's plan, when it shared one.
@@ -413,6 +415,7 @@ struct ConversationView: View {
     @State private var snoozeChoices = SnoozeChoices()
     @State private var pickingSnoozeTime = false
     @State private var showingDetails = false
+    @State private var showingShip = false
     @State private var confirmingArchive = false
     @State private var updatingArchive = false
     /// The server answered for this thread at least once: a thread never opened here
@@ -619,6 +622,12 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
             .toolbar {
+                if thread?.can_ship == true || thread?.ship_request_id != nil {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Ship", systemImage: "arrow.up.circle") { showingShip = true }
+                            .accessibilityIdentifier("ship-thread")
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button("Session details", systemImage: "info.circle") { showingDetails = true }
@@ -727,6 +736,9 @@ struct ConversationView: View {
             }
             .sheet(isPresented: $showingDetails) {
                 if let thread { SessionDetails(thread: thread) }
+            }
+            .sheet(isPresented: $showingShip) {
+                ShipView(client: client, thread: id, requestID: thread?.ship_request_id) { show($0) }
             }
             .alert("Archive Thread?", isPresented: $confirmingArchive) {
                 Button("Cancel", role: .cancel) {}

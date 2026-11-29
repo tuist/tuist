@@ -923,6 +923,20 @@ defmodule LuftServer.Threads do
       reauthorization_required:
         delegation(Sessions.get_by_id(thread.owner_session_id), thread.owner_id) != :ok,
       can_reauthorize: Map.get(thread, :can_reauthorize, false),
+      can_ship: Map.get(thread, :can_reauthorize, false) and thread.repository not in [nil, ""],
+      ship_request_id:
+        if(thread.agent_status == "outcome_unknown" and Map.get(thread, :can_reauthorize, false),
+          do:
+            Repo.one(
+              from a in Approval,
+                join: r in Run,
+                on: r.approval_id == a.id,
+                where:
+                  r.thread_id == ^thread.id and r.kind == "ship" and r.status == "outcome_unknown",
+                select: a.request_id,
+                limit: 1
+            )
+        ),
       branch: thread.branch || "",
       profile: "linux",
       status: thread.agent_status,
