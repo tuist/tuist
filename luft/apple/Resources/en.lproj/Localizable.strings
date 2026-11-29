@@ -537,3 +537,7 @@
 "Let’s reconnect" = "Let’s reconnect";
 "Briefing unavailable" = "Briefing unavailable";
 "Welcome back" = "Welcome back";
+"Ship" = "Ship";
+"Choose a saved prompt" = "Choose a saved prompt";
+"Adds the Ship prompt to your draft. Nothing is sent automatically." = "Adds the Ship prompt to your draft. Nothing is sent automatically.";
+"Adds an editable reply. Nothing is sent automatically." = "Adds an editable reply. Nothing is sent automatically.";

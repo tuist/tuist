@@ -18,6 +18,8 @@ struct LuftApp: App {
             #if targetEnvironment(simulator)
                 if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
                     NavigationStack { HomeView(client: client, preview: homePreviewState) }
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftComposerPreview") {
+                    ComposerPreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
                     WorkspaceRecoveryPreview()
                 } else if WorkspacePreview.requested {

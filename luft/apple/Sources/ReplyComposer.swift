@@ -43,6 +43,13 @@ struct ReplyComposer: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            if let promptClient, !recording {
+                SavedPromptPickerButton(client: promptClient, text: $reply) {
+                    focus?.wrappedValue = true
+                }
+                .disabled(sending)
+                .padding(.bottom, 4)
+            }
             if let attachments, !attachments.wrappedValue.isEmpty {
                 ScrollView(.horizontal) {
                     HStack(spacing: 8) {
@@ -117,10 +124,6 @@ struct ReplyComposer: View {
 
     private var composerControls: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            if let promptClient, !recording {
-                SavedPromptPickerButton(client: promptClient, text: $reply)
-                    .disabled(sending)
-            }
             if let attachments, !recording {
                 Menu {
                     Section("Up to 4 files, 1 MiB each") {
@@ -130,12 +133,12 @@ struct ReplyComposer: View {
                 } label: {
                     Image(systemName: "plus").font(.system(size: 17, weight: .medium))
                         .foregroundStyle(Noora.labelPrimary)
-                        .frame(width: Self.target, height: Self.target)
-                        .contentShape(Circle())
                 }
-                .menuStyle(.button).buttonStyle(.plain)
-                // Matches the field's height; the tap target stays 44 points.
-                .background { Color.clear.frame(width: Self.field, height: Self.field).glass(in: Circle()) }
+                .menuStyle(.button)
+                .glassButtonStyle()
+                .controlSize(.large)
+                .buttonBorderShape(.circle)
+                .frame(width: Self.target, height: Self.target)
                 .padding(-2)
                 .accessibilityLabel("Add attachments")
                 .disabled(sending || importing || attachments.wrappedValue.count >= 4)
@@ -249,6 +252,45 @@ struct ReplyComposer: View {
                 attachments.wrappedValue.append(contentsOf: files)
             } catch { attachmentError = error.localizedDescription }
         }
+    }
+}
+
+struct SuggestedReplies: View {
+    let suggestions: [String]
+    let icons: [String: String]
+    let select: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(Array(suggestions.enumerated()), id: \.offset) { _, suggestion in
+                    Button { select(suggestion) } label: {
+                        HStack(spacing: 6) {
+                            if let icon = icons[suggestion],
+                               let symbol = ["investigate": "magnifyingglass", "test": "checkmark.circle", "explain": "text.bubble", "retry": "arrow.clockwise"][icon] {
+                                Image(systemName: symbol).accessibilityHidden(true)
+                            }
+                            Text(verbatim: suggestion).lineLimit(1)
+                        }
+                        .font(.subheadline)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .glassButtonStyle()
+                    .controlSize(.large)
+                    .buttonBorderShape(.capsule)
+                    .foregroundStyle(Noora.labelPrimary)
+                    .containerRelativeFrame(.horizontal)
+                    .compositingGroup()
+                    .clipShape(Capsule())
+                    .accessibilityHint("Adds an editable reply. Nothing is sent automatically.")
+                }
+            }
+            .scrollTargetLayout()
+            .padding(.vertical, 4)
+        }
+        .scrollTargetBehavior(.viewAligned)
+        .scrollIndicators(.hidden)
+        .padding(.trailing, 8)
     }
 }
 

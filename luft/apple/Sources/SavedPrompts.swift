@@ -291,34 +291,117 @@ struct SavedPromptEditor: View {
 struct SavedPromptPickerButton: View {
     let client: AppClient
     @Binding var text: String
+    var selected: () -> Void = {}
     @State private var showing = false
+    @State private var prompts: [SavedPrompt] = []
     @State private var error: String?
 
     var body: some View {
         if let handle = client.promptAccountHandle {
-            Button("Saved Prompts", systemImage: "text.badge.star") { showing = true }
-                .labelStyle(.iconOnly)
-                .frame(width: ReplyComposer.target, height: ReplyComposer.target)
-                .buttonStyle(.plain)
-                .help("Saved Prompts")
-                .accessibilityIdentifier("pick-saved-prompt")
+            SavedPromptActions(prompts: prompts, select: select, library: { showing = true })
+                .task(id: "\(client.view.generation):\(handle)") {
+                    prompts = []
+                    let generation = client.view.generation
+                    do {
+                        let data = try await client.call("prompts", ["account_handle": handle, "if_generation": generation])
+                        guard generation == client.view.generation else { return }
+                        prompts = try JSONDecoder().decode(
+                            [SavedPrompt].self,
+                            from: JSONSerialization.data(withJSONObject: data["prompts"] ?? [])
+                        )
+                    } catch {
+                        guard generation == client.view.generation else { return }
+                        self.error = error.localizedDescription
+                    }
+                }
                 .onChange(of: client.view.generation) { _, _ in showing = false }
                 .sheet(isPresented: $showing) {
                     let generation = client.view.generation
                     SavedPromptsView(client: client, accountHandle: handle) { prompt in
-                        Task {
-                            do {
-                                let original = text
-                                let data = try await client.call("prompt_draft", ["name": prompt.name, "content": original])
-                                guard generation == client.view.generation, original == text else { return }
-                                if let draft = data["content"] as? String { text = draft }
-                            } catch { self.error = error.localizedDescription }
-                        }
+                        guard generation == client.view.generation else { return }
+                        select(prompt.name)
                     }
                 }
                 .alert("Could not select prompt", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
                     Button("OK", role: .cancel) { error = nil }
                 } message: { Text(verbatim: error ?? "") }
         }
+    }
+
+    private func select(_ name: String) {
+        let generation = client.view.generation
+        let original = text
+        Task {
+            do {
+                let data = try await client.call("prompt_draft", ["name": name, "content": original])
+                guard generation == client.view.generation, original == text else { return }
+                if let draft = data["content"] as? String {
+                    text = draft
+                    selected()
+                }
+            } catch {
+                guard generation == client.view.generation else { return }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+}
+
+/// Prompt selection edits the draft; it never invokes the reviewed publication flow.
+struct SavedPromptActions: View {
+    let prompts: [SavedPrompt]
+    let select: (String) -> Void
+    let library: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { select("ship") } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "paperplane")
+                    if let ship = prompts.first(where: { $0.name == "ship" }) {
+                        Text(verbatim: ship.title).lineLimit(1)
+                    } else {
+                        Text("Ship")
+                    }
+                }
+                .frame(maxWidth: 200)
+                .padding(.leading, 16).padding(.trailing, 12)
+                .frame(minHeight: ReplyComposer.target)
+                .contentShape(Rectangle())
+            }
+            .disabled(!prompts.contains { $0.name == "ship" })
+            .accessibilityHint("Adds the Ship prompt to your draft. Nothing is sent automatically.")
+            .accessibilityIdentifier("draft-ship-prompt")
+
+            Rectangle().fill(Noora.border).frame(width: 1, height: 22)
+
+            Menu {
+                ForEach(prompts) { prompt in
+                    Button { select(prompt.name) } label: {
+                        Text(verbatim: prompt.title)
+                        Text(verbatim: "/\(prompt.name)")
+                    }
+                }
+                Divider()
+                Button("Saved Prompts", systemImage: "text.badge.star", action: library)
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: ReplyComposer.target, height: ReplyComposer.target)
+                    .contentShape(Rectangle())
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            #if os(macOS)
+            .menuIndicator(.hidden)
+            #endif
+            .accessibilityLabel("Choose a saved prompt")
+            .accessibilityIdentifier("pick-saved-prompt")
+        }
+        .font(.subheadline.weight(.medium))
+        .buttonStyle(.plain)
+        .foregroundStyle(Noora.labelPrimary)
+        .fixedSize(horizontal: true, vertical: false)
+        .interactiveGlass(in: Capsule())
     }
 }
