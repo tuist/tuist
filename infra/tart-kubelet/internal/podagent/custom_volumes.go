@@ -600,6 +600,8 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 			}
 			body["format"] = cachevolumes.FormatASIF
 		}
+		// TEMPORARY (golden-gate-usb-profile): where a block attach spends its time.
+		picked := time.Now()
 		status, err := c.request(acquireCtx, "authorize", body, &identity)
 		// 425 means GitHub has not yet reported which job this runner executes.
 		if status == http.StatusTooEarly {
@@ -639,7 +641,13 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 			c.endUse(ctx, identity.ID)
 			log.FromContext(ctx).Info("custom cache volume allocated in another format; job continues cold", "pod", pod.Name, "use", identity.ID, "format", identity.Format)
 		} else {
+			authorized := time.Now()
 			warm, err := c.Store.Acquire(acquireCtx, identity, pod.Name, string(pod.UID))
+			if input.Block {
+				log.FromContext(ctx).Info("block cache volume timing", "pod", pod.Name, "use", identity.ID, "warm", warm,
+					"mailbox_wait_s", picked.Sub(asked).Seconds(), "authorize_s", authorized.Sub(picked).Seconds(),
+					"acquire_s", time.Since(authorized).Seconds(), "error", fmt.Sprint(err))
+			}
 			if err == nil {
 				response = map[string]any{"id": identity.ID, "directory": identity.Scope, "warm": warm}
 				if identity.Format == cachevolumes.FormatASIF {

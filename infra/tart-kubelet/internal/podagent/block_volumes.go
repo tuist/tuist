@@ -12,6 +12,7 @@ import (
 
 	cachevolumes "github.com/tuist/tuist/infra/runner-cache"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // USBDisks hot-plugs custom cache volumes kept as ASIF images
@@ -70,7 +71,11 @@ func (d *USBDisks) Attach(ctx context.Context, slot cachevolumes.Slot, image str
 	if err := writeJSONAtomically(filepath.Join(dir, slot.ID+".attach"), map[string]any{"image": image}); err != nil {
 		return err
 	}
-	return waitForTartReply(ctx, dir, slot.ID, "attached")
+	// TEMPORARY (golden-gate-usb-profile): Tart's share of the attach.
+	asked := time.Now()
+	err := waitForTartReply(ctx, dir, slot.ID, "attached")
+	log.FromContext(ctx).Info("block cache volume tart attach", "use", slot.ID, "tart_attach_s", time.Since(asked).Seconds(), "error", fmt.Sprint(err))
+	return err
 }
 
 // Released reports whether Tart detached the slot's disk at the host's request.

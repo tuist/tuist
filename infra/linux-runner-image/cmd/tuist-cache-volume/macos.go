@@ -103,6 +103,16 @@ func imagesOnShareLoseWrites(ctx context.Context) bool {
 // mounts a new USB volume under /Volumes, possibly again after the volume is
 // unmounted, so the volume is mounted hidden at mountPoint until it stays there.
 func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run macRunner) error {
+	// TEMPORARY (golden-gate-usb-profile): where a block attach spends its time.
+	start, phase := time.Now(), time.Now()
+	var timings []string
+	mark := func(name string) {
+		timings = append(timings, fmt.Sprintf("%s=%.2fs", name, time.Since(phase).Seconds()))
+		phase = time.Now()
+	}
+	defer func() {
+		fmt.Fprintf(os.Stderr, "TIMING block mount %s total=%.2fs\n", strings.Join(timings, " "), time.Since(start).Seconds())
+	}()
 	var device string
 	for device == "" {
 		device, _ = macMountedVolume(ctx, run, volume)
@@ -115,15 +125,20 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+	mark("disk")
 	growMacContainer(ctx, run, apfsContainer("/dev/"+device))
+	mark("grow")
 	want, err := filepath.EvalSymlinks(mountPoint)
 	if err != nil {
 		return err
 	}
 	for attempt := 1; ; attempt++ {
 		_, _ = run(ctx, nil, "diskutil", "unmount", device)
+		mark(fmt.Sprintf("unmount%d", attempt))
 		_, err = run(ctx, nil, "diskutil", "mount", "nobrowse", "-mountPoint", mountPoint, device)
+		mark(fmt.Sprintf("mount%d", attempt))
 		_, at := macMountedVolume(ctx, run, device)
+		mark(fmt.Sprintf("check%d", attempt))
 		if err == nil && at == want {
 			return nil
 		}
@@ -317,7 +332,12 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 	if mountBlock != nil {
 		request["block"] = true
 	}
+	exchanged := time.Now()
 	response, err := exchangeMac(ctx, share, request)
+	if mountBlock != nil {
+		// TEMPORARY (golden-gate-usb-profile): the host's whole answer.
+		fmt.Fprintf(os.Stderr, "TIMING block exchange=%.2fs warm=%t\n", time.Since(exchanged).Seconds(), response.Warm)
+	}
 	if err != nil {
 		return "", "", false, err
 	}
