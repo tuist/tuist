@@ -210,7 +210,11 @@ Keep the host free-space guard in place on hosts already provisioned at 512 GiB.
 `runnerCacheVolumeGiB` is passed to tart-kubelet as `--runner-cache-budget-gib`:
 the space every cache on the volume may take together. Admission, eviction and `tart_kubelet_cache_volume_root_free_bytes` measure the volume's
 free space as the lesser of its quota headroom and the budget less what the
-volume uses (`df` reports an APFS volume's own usage). APFS fixes a quota when
+volume uses (`df` reports an APFS volume's own usage), capped by the host's
+free space above its 15% floor. The cache shares that floor with the golden
+GC and runner image staging, so a host whose goldens and guests leave it near
+15% free refuses background prefetch (`prefetch` and `checkout_restore` with
+result `capacity`) however much budget is left. APFS fixes a quota when
 the volume is created, so on a disk of 1 TiB or more bootstrap creates it at
 half the disk, or the budget when that is larger. A budget change up to that
 quota applies with the next host-config push and needs no new volume. Above it,
