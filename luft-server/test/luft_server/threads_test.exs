@@ -541,6 +541,34 @@ defmodule LuftServer.ThreadsTest do
              )
   end
 
+  test "Ship snapshots the organization's prompt and only its owner can invoke publication",
+       ctx do
+    {:ok, thread} = create(ctx, attrs(%{"repository" => "Org/Repo", "content" => "Hello @two"}))
+    complete_runs(thread)
+
+    assert {:ok, _} =
+             LuftServer.Prompts.put("1", 10, "ship", %{"body" => "Run the release checks."})
+
+    request = %{"request_id" => Ecto.UUID.generate()}
+
+    assert {:error, :forbidden} =
+             Threads.ship_prompt(scope(2, false), session(2), thread.id, request,
+               execution: Admission
+             )
+
+    assert {:ok, shipped} =
+             Threads.ship_prompt(ctx.scope, ctx.session, thread.id, request, execution: Admission)
+
+    assert List.last(shipped.messages).body == "Run the release checks."
+    assert Repo.get_by!(Run, message_id: List.last(shipped.messages).id).kind == "ship_prompt"
+
+    assert {:ok, _} =
+             LuftServer.Prompts.put("1", 10, "ship", %{"body" => "Changed instructions."})
+
+    assert {:ok, replay} = Threads.ship_prompt(ctx.scope, ctx.session, thread.id, request)
+    assert replay.messages == shipped.messages
+  end
+
   test "prompt expansion is organization scoped, bounded and leaves ordinary input literal",
        ctx do
     assert {:ok, _} =

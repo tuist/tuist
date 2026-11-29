@@ -293,7 +293,7 @@ impl MobileClient {
             }
             op @ ("threads" | "start_thread" | "thread" | "send_message" | "answer_question"
             | "snooze_thread" | "archive_thread" | "reauthorize_thread"
-            | "retry_workspace" | "ship_thread" | "reconcile_ship") => {
+            | "retry_workspace" | "ship_prompt" | "ship_thread" | "reconcile_ship") => {
                 let mut view = self.threads_operation(op, args, host)?;
                 crate::threads::present_stored(&mut view, now()?);
                 Ok(view)
@@ -740,7 +740,7 @@ impl MobileClient {
     /// Runs a thread operation against the server and records it in the
     /// local store, which answers instead when the server can't be reached.
     fn threads_operation(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
-        if matches!(op, "ship_thread" | "reconcile_ship")
+        if matches!(op, "ship_prompt" | "ship_thread" | "reconcile_ship")
             && args["generation"].as_u64() != Some(self.vault.generation)
         {
             return Err("The Ship session changed. Open Ship again.");
@@ -765,8 +765,10 @@ impl MobileClient {
         {
             return Err("The owner must authorize future messages with their current sign-in");
         }
-        if matches!(op, "start_thread" | "send_message" | "answer_question")
-            && args.get("request_id").is_none()
+        if matches!(
+            op,
+            "start_thread" | "send_message" | "answer_question" | "ship_prompt"
+        ) && args.get("request_id").is_none()
         {
             let server = server_url(&self.vault.profiles[index].server)?;
             args["request_id"] = json!(self.threads.request_key(&server, &account, op, &args)?);
@@ -804,7 +806,10 @@ impl MobileClient {
             (Ok(view), _) => {
                 // Polls must not forget a lost answer's retry key while the
                 // person is still looking at the pending question.
-                if matches!(op, "start_thread" | "send_message" | "answer_question") {
+                if matches!(
+                    op,
+                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
+                ) {
                     self.threads.settle();
                 }
                 Ok(view)
@@ -813,7 +818,10 @@ impl MobileClient {
             // disk, a database from a newer build) mustn't turn that into an error.
             (Err(error), Ok(mut data)) => {
                 log(host, &format!("store: {error}"));
-                if matches!(op, "start_thread" | "send_message" | "answer_question") {
+                if matches!(
+                    op,
+                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
+                ) {
                     self.threads.settle();
                 }
                 data["freshness"] = json!({"state": "live"});

@@ -118,8 +118,10 @@ struct AppConversation: Decodable {
     let messages: [AppMessage]
     var reauthorization_required: Bool?
     var can_reauthorize: Bool?
+    var can_archive: Bool?
     var can_ship: Bool?
     var ship_request_id: String?
+    var ship_status: String?
     /// Set while the person snoozed it, decided by the Rust core.
     var snooze: AppSnooze?
     /// The current step of the answering run's plan, when it shared one.
@@ -415,7 +417,6 @@ struct ConversationView: View {
     @State private var snoozeChoices = SnoozeChoices()
     @State private var pickingSnoozeTime = false
     @State private var showingDetails = false
-    @State private var showingShip = false
     @State private var confirmingArchive = false
     @State private var updatingArchive = false
     /// The server answered for this thread at least once: a thread never opened here
@@ -555,6 +556,11 @@ struct ConversationView: View {
         .overlay { if thread == nil, error == nil { ProgressView() } }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .trailing, spacing: 8) {
+                if let status = thread?.ship_status {
+                    ShipStatusView(status: status, busy: sending, canArchive: thread?.can_archive == true,
+                                   archive: { confirmingArchive = true },
+                                   reconcile: thread?.ship_request_id == nil ? nil : { Task { await ship(reconcile: true) } })
+                }
                 if thread?.state == "workspace_unavailable" || thread?.state == "resuming_workspace" {
                     WorkspaceRecoveryStrip(
                         retrying: retryingWorkspace || thread?.state == "resuming_workspace",
@@ -622,9 +628,11 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
             .toolbar {
-                if thread?.can_ship == true || thread?.ship_request_id != nil {
+                if thread?.can_ship == true {
                     ToolbarItem(placement: .primaryAction) {
-                        Button("Ship", systemImage: "arrow.up.circle") { showingShip = true }
+                        Button("Ship", systemImage: "arrow.up.circle") { Task { await ship() } }
+                            .disabled(sending)
+                            .help("Run the organization's Ship prompt")
                             .accessibilityIdentifier("ship-thread")
                     }
                 }
@@ -736,9 +744,6 @@ struct ConversationView: View {
             }
             .sheet(isPresented: $showingDetails) {
                 if let thread { SessionDetails(thread: thread) }
-            }
-            .sheet(isPresented: $showingShip) {
-                ShipView(client: client, thread: id, requestID: thread?.ship_request_id) { show($0) }
             }
             .alert("Archive Thread?", isPresented: $confirmingArchive) {
                 Button("Cancel", role: .cancel) {}
@@ -894,6 +899,20 @@ struct ConversationView: View {
         defer { sending = false }
         do {
             show(try await client.conversation("answer_question", args))
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func ship(reconcile: Bool = false) async {
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
+        var args: [String: Any] = ["id": id, "generation": client.view.generation]
+        if reconcile { args["request_id"] = thread?.ship_request_id }
+        do {
+            show(try await client.conversation(reconcile ? "reconcile_ship" : "ship_prompt", args))
             error = nil
         } catch {
             self.error = error.localizedDescription

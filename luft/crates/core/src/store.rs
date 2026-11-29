@@ -629,7 +629,7 @@ pub fn record(
         // A snooze or archive needs the server; the stored thread and inbox follow it.
         (
             "snooze_thread" | "archive_thread" | "reauthorize_thread" | "retry_workspace"
-            | "ship_thread" | "reconcile_ship",
+            | "ship_prompt" | "ship_thread" | "reconcile_ship",
             Ok(thread),
         ) => {
             store.save_conversation(&thread, now)?;

@@ -98,6 +98,19 @@ defmodule LuftServerWeb.ThreadsController do
     end
   end
 
+  def ship_prompt(conn, _params),
+    do:
+      respond(
+        conn,
+        Threads.ship_prompt(
+          conn.assigns.thread_scope,
+          conn.assigns.session,
+          conn.path_params["id"],
+          conn.body_params,
+          execution(conn)
+        )
+      )
+
   def ship_preview(conn, _params) do
     case Threads.ship_preview(conn.assigns.thread_scope, conn.path_params["id"]) do
       {:ok, preview} -> json(conn, Map.put(preview, :jam_id, preview.thread_id))

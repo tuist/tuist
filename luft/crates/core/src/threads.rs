@@ -192,6 +192,21 @@ impl Threads {
                 present(&mut thread);
                 Ok(thread)
             }
+            "ship_prompt" => {
+                let id = thread_id(args)?;
+                let request_id = text(args, "request_id")?;
+                if !is_uuid(request_id) {
+                    return Err("Invalid Ship request");
+                }
+                let mut thread = request(
+                    transport,
+                    "POST",
+                    url(&format!("{id}/ship-prompt")),
+                    Some(json!({"request_id": request_id})),
+                )?;
+                present(&mut thread);
+                Ok(thread)
+            }
             "ship_preview" => {
                 let id = thread_id(args)?;
                 request(
@@ -307,11 +322,15 @@ impl Threads {
         args: &Value,
     ) -> Result<String> {
         let thread = match operation {
-            "send_message" | "answer_question" => thread_id(args)?,
+            "send_message" | "answer_question" | "ship_prompt" => thread_id(args)?,
             // The same request on another runner is another thread.
             _ => runner_id(args)?.unwrap_or(""),
         };
-        let content = message_content(args)?;
+        let content = if operation == "ship_prompt" {
+            "/ship"
+        } else {
+            message_content(args)?
+        };
         if operation == "answer_question" {
             // The same label can answer different questions or options. Bind a
             // retry to the whole structured answer, not just its display text.
@@ -408,11 +427,13 @@ pub(crate) fn present(thread: &mut Value) {
     thread["state"] = json!(state);
     thread["section"] = json!(section);
     thread["working"] = json!(working && !archived);
+    thread["can_archive"] = json!(thread["can_archive"] == true && !archived);
     thread["can_ship"] = json!(
         thread["can_ship"] == true
             && matches!(state, Some("completed" | "failed"))
             && !archived
             && thread["reauthorization_required"] != true
+            && thread["ship_status"] != "shipped"
     );
     thread["can_retry_workspace"] = json!(
         state == Some("workspace_unavailable")

@@ -137,6 +137,54 @@ fn ship_reviews_are_online_only_and_approval_replays_the_exact_review() {
     );
 }
 
+#[test]
+fn ship_prompt_retries_without_duplicate_messages_and_keeps_confirmed_state() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    let args = json!({"id":SERVER_ID,"generation":generation});
+    let count = h.actions.len();
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "ship_prompt",
+            json!({"id":SERVER_ID,"generation":0})
+        )["error"]
+            .is_string()
+    );
+    assert_eq!(h.actions.len(), count);
+    h.offline = true;
+    assert!(call(&mut c, &mut h, "ship_prompt", args.clone())["error"].is_string());
+    h.offline = false;
+    assert_eq!(
+        call(&mut c, &mut h, "flush_outbox", json!({}))["data"]["sent"],
+        0
+    );
+    h.responses.push_back((0, Value::Null));
+    assert!(call(&mut c, &mut h, "ship_prompt", args.clone())["error"].is_string());
+    let lost = sent_body(&h);
+    h.responses.push_back((200, json!({"id":SERVER_ID,"status":"queued","ship_status":"shipping","can_ship":true,"messages":[]})));
+    let started = call(&mut c, &mut h, "ship_prompt", args);
+    assert_eq!(sent_body(&h), lost);
+    assert!(lost["request_id"].is_string());
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        format!("https://one.test/api/accounts/ana/threads/{SERVER_ID}/ship-prompt")
+    );
+    assert_eq!(started["data"]["working"], true);
+    assert_eq!(started["data"]["can_ship"], false);
+    h.responses.push_back((200, json!({"id":SERVER_ID,"status":"idle","ship_status":"shipped","can_ship":true,"can_archive":true,"messages":[]})));
+    let shipped = call(&mut c, &mut h, "thread", json!({"id":SERVER_ID}));
+    assert_eq!(shipped["data"]["can_ship"], false);
+    assert_eq!(shipped["data"]["can_archive"], true);
+    h.offline = true;
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":SERVER_ID}))["data"]["ship_status"],
+        "shipped"
+    );
+}
+
 #[derive(Default)]
 struct Fake {
     vault: Option<String>,
