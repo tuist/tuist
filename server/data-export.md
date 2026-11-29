@@ -1177,10 +1177,12 @@ self-hosted retention variables. Runner log archives retain their separate
 
 Tuist stores per-account cleanup progress for database-backed artifact families so
 daily retention jobs can resume after previously-purged metadata rows without
-issuing repeated object-storage deletes. This is not a per-artifact purge
-ledger; retention is still derived from the timestamps and the applicable
-hosted or self-hosted policy above. An export reflects the artifacts
-present at export time; binaries already purged under these windows are no
+issuing repeated object-storage deletes. Run-artifact cleanup advances its
+cursor only after every prefix in the batch was deleted successfully. A failed
+delete retains the cursor and retries the batch, including already-deleted
+prefixes. This is not a per-artifact purge ledger; retention is still derived
+from the timestamps and the applicable hosted or self-hosted policy above. An
+export reflects the artifacts present at export time; binaries already purged under these windows are no
 longer available, though their metadata and the account-level cleanup cursor
 are still exported.
 
