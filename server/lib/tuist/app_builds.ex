@@ -244,13 +244,18 @@ defmodule Tuist.AppBuilds do
   end
 
   def update_preview_with_app_build(preview_id, app_build) do
-    preview = Repo.get!(Preview, preview_id)
+    {:ok, preview} =
+      Repo.transaction(fn ->
+        preview = Repo.one!(from(p in Preview, where: p.id == ^preview_id, lock: "FOR UPDATE"))
+
+        preview
+        |> Preview.create_changeset(%{
+          supported_platforms: Enum.uniq(preview.supported_platforms ++ app_build.supported_platforms)
+        })
+        |> Repo.update!()
+      end)
 
     preview
-    |> Preview.create_changeset(%{
-      supported_platforms: Enum.uniq(preview.supported_platforms ++ app_build.supported_platforms)
-    })
-    |> Repo.update!()
   end
 
   def has_previews?(%Project{id: project_id}) do
