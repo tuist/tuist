@@ -59,13 +59,7 @@ defmodule LuftServer.Threads do
 
   def list(%Scope{} = scope, cursor \\ nil) do
     with :ok <- authorize_reader(scope), {:ok, boundary} <- decode_cursor(cursor) do
-      shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id
-      owned = scope.can_create_threads
-
-      query =
-        from t in Thread,
-          where: t.account_id == ^scope.account_id,
-          where: (^owned and t.owner_id == ^scope.user_id) or t.id in subquery(shared)
+      query = readable_query(scope)
 
       query =
         if boundary do
@@ -90,6 +84,19 @@ defmodule LuftServer.Threads do
 
       {:ok, %{threads: Enum.map(page, &people(&1, scope)), next_cursor: next}}
     end
+  end
+
+  @doc "Account-bound thread visibility for reads, including private derived views."
+  def readable_query(%Scope{} = scope) do
+    shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id
+    owned = scope.can_create_threads
+    organization = not is_nil(scope.organization_id)
+
+    from t in Thread,
+      where: t.account_id == ^scope.account_id,
+      where:
+        (^owned and t.owner_id == ^scope.user_id) or
+          (^organization and t.id in subquery(shared))
   end
 
   def get(%Scope{} = scope, id, opts \\ []) do

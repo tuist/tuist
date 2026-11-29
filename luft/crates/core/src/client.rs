@@ -259,6 +259,28 @@ impl MobileClient {
                 Ok(json!({"push_unregister_failed":push_unregister_failed}))
             }
             "organizations" => self.organizations(host),
+            op @ ("home" | "refresh_home") => {
+                if args.get("if_generation").and_then(Value::as_u64) != Some(self.vault.generation)
+                {
+                    return Err("The account changed. Reopen Home.");
+                }
+                let Ok(index) = self.active() else {
+                    return Ok(crate::home::sign_in_required());
+                };
+                let server = server_url(&self.vault.profiles[index].server)?;
+                let handle = self.account(index).to_owned();
+                crate::home::call(
+                    &server,
+                    &handle,
+                    op == "refresh_home",
+                    now()?,
+                    &mut Authorized {
+                        client: self,
+                        index,
+                        host,
+                    },
+                )
+            }
             "projects" => self.projects(host),
             op @ ("releases" | "release_open" | "release_approve" | "release_merge"
             | "release_activate" | "release_close") => self.release_operation(op, args, host),

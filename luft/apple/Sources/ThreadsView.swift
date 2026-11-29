@@ -220,6 +220,7 @@ struct ThreadsView: View {
         #if os(iOS)
             // The iPhone's sidebar: the other destinations above the threads, like Claude's.
             Section {
+                sidebarLink("Home", systemImage: "house", to: .list(.home))
                 sidebarLink("Lounges", systemImage: "number", to: .list(.lounges))
                 sidebarLink("DMs", systemImage: "bubble.left.and.text.bubble.right", to: .list(.dms))
                 sidebarLink("Ops", systemImage: "square.stack.3d.up", to: .list(.ops))

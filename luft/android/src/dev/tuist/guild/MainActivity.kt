@@ -145,6 +145,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(homeNetwork)
+        if (screen == "home") loadHome()
         if (releaseSurface != null) requestRelease("releases")
         checkForUpdate()
         // Send what was written offline, such as threads started on a plane.
@@ -158,6 +160,12 @@ class MainActivity : Activity() {
     // Lounges are only polled, and the person only shows online, while someone can see them.
     override fun onPause() {
         visible = false
+        home = null
+        homeTicket++
+        homeLoading = false
+        getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(homeNetwork)
+        homePoll?.let(handler::removeCallbacks)
+        if (screen == "home") render()
         if (releaseSurface != null) {
             clearReleases(keepOpen = true)
             render()
@@ -275,6 +283,8 @@ class MainActivity : Activity() {
     private fun navigate(operation: String, args: JSONObject = JSONObject()) {
         clearReleases()
         call(operation, args) {
+            home = null; homeTicket++; homeLoading = false
+            homePoll?.let(handler::removeCallbacks)
             previewsSelected = false
             render(); load()
         }
@@ -340,6 +350,7 @@ class MainActivity : Activity() {
         project = null; track = null; search = ""; page = 0
         projects = emptyList(); previews.clear(); tracks = null; detail = null
         threads = emptyList(); threadsSignInRequired = false; threadsAvailable = true; conversation = null; reply = ""
+        home = null; homeTicket++; homeLoading = false; homePoll?.let(handler::removeCallbacks)
         lounges = null; room = null; readSent = 0; older = emptyList(); olderBefore = null
         subscriptions = null; subscriptionsUnavailable = false
         mcpServers = null; organizationMcpServers = null
@@ -350,6 +361,7 @@ class MainActivity : Activity() {
         if (active() == null) return
         checkForUpdate()
         when (screen) {
+            "home" -> loadHome()
             "previews" -> loadProjects()
             "threads" -> threadId?.let { fetchThread(it) } ?: loadThreads()
             "lounges", "dms" -> roomId?.let { fetchLounge(it) } ?: loadLounges()
@@ -400,9 +412,10 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(content) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         if (releaseSurface != null) releaseText(getString(R.string.releases), heading = true)
-        else text(getString(tabLabel(screen) ?: R.string.previews), 28f)
+        else if (screen != "home") text(getString(tabLabel(screen) ?: R.string.previews), 28f)
         if (busy) text(getString(R.string.loading))
         if (releaseSurface != null) releasesScreen() else when (screen) {
+            "home" -> homeScreen()
             "profile" -> profileScreen()
             "ops" -> opsScreen()
             "threads" -> threadsScreen()
@@ -432,6 +445,7 @@ class MainActivity : Activity() {
     }
 
     private fun tabLabel(tab: String): Int? = when (tab) {
+        "home" -> R.string.home
         "threads" -> R.string.threads
         "lounges" -> R.string.lounges
         "dms" -> R.string.dms
@@ -442,19 +456,23 @@ class MainActivity : Activity() {
     }
 
     /** One row of tabs: the core's destinations, with the local preview browser before Profile. */
-    private fun tabBar(): View = LinearLayout(this).apply {
-        (AppCore.destinations.filter { it != "profile" } + "previews" + "profile").forEach { tab ->
-            val label = tabLabel(tab) ?: return@forEach
-            val first = childCount == 0
-            addView(styled(Button(context), primary = tab == screen).apply {
-                setText(label)
-                textSize = 13f
-                minWidth = 0; minimumWidth = 0
-                setPadding(dp(4), paddingTop, dp(4), paddingBottom)
-                setOnClickListener { selectTab(tab) }
-                if (tab == "profile") setOnLongClickListener { if (!busy && !browserPending) chooseProfile(); true }
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (!first) leftMargin = dp(4) })
-        }
+    private fun tabBar(): View = android.widget.HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(LinearLayout(context).apply {
+            (listOf("home") + AppCore.destinations.filter { it != "profile" && it != "home" } + "previews" + "profile").forEach { tab ->
+                val label = tabLabel(tab) ?: return@forEach
+                val first = childCount == 0
+                addView(styled(Button(context), primary = tab == screen).apply {
+                    setText(label)
+                    textSize = 13f
+                    minWidth = dp(80); minimumWidth = dp(80)
+                    setPadding(dp(8), paddingTop, dp(8), paddingBottom)
+                    setOnClickListener { selectTab(tab) }
+                    if (tab == "profile") setOnLongClickListener { if (!busy && !browserPending) chooseProfile(); true }
+                    if (tab == screen) post { requestRectangleOnScreen(android.graphics.Rect(0, 0, width, height)) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { if (!first) leftMargin = dp(4) })
+            }
+        })
     }
 
     private fun selectTab(tab: String) {
@@ -1467,6 +1485,184 @@ class MainActivity : Activity() {
                 showThreads(result.optJSONObject("data") ?: return@runOnUiThread)
             }
         }
+    }
+
+    private var home: JSONObject? = null
+    private var homePoll: Runnable? = null
+    private var homeFailed = false
+    private var homeLoading = false
+    private var homeTicket = 0
+    private val homeNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: android.net.Network) {
+            runOnUiThread {
+                home = null; homeFailed = true; homeLoading = false; homeTicket++
+                if (visible && screen == "home") render()
+            }
+        }
+        override fun onAvailable(network: android.net.Network) {
+            runOnUiThread { if (visible && screen == "home") loadHome() }
+        }
+    }
+
+    private fun loadHome(refresh: Boolean = false) {
+        if (active() == null || screen != "home" || !visible || homeLoading) return
+        val request = ++homeTicket
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        homeLoading = true
+        render()
+        AppCore.submit(if (refresh) "refresh_home" else "home", JSONObject().put("if_generation", generation), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || !visible || screen != "home" || request != homeTicket ||
+                    generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")) return@runOnUiThread
+                homeLoading = false
+                home = if (result.isNull("error")) result.optJSONObject("data") else null
+                homeFailed = home == null
+                render()
+                var remaining = home?.optInt("refresh_after_seconds", 60) ?: 60
+                homePoll?.let(handler::removeCallbacks)
+                val poll = object : Runnable {
+                    override fun run() {
+                        if (isDestroyed || !visible || screen != "home" || request != homeTicket || generation != view.optLong("generation", -1)) return
+                        val connectivity = getSystemService(android.net.ConnectivityManager::class.java)
+                        val connected = connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                        if (!connected || (home?.optLong("expires_at_seconds", Long.MAX_VALUE) ?: Long.MAX_VALUE) <= System.currentTimeMillis() / 1000) {
+                            home = null
+                            homeFailed = !connected
+                            render()
+                        }
+                        if (--remaining <= 0) loadHome() else handler.postDelayed(this, 1000)
+                    }
+                }
+                homePoll = poll
+                handler.postDelayed(poll, 1000)
+            }
+        }
+    }
+
+    private fun homeScreen() {
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(briefingText(getString(R.string.home_briefing), 32f, heading = true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = getString(R.string.refresh)
+                textSize = 14f
+                isAllCaps = false
+                minWidth = dp(48); minimumWidth = dp(48)
+                minHeight = dp(48); minimumHeight = dp(48)
+                setTextColor(noora("surface-label-secondary"))
+                val ripple = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                setBackgroundResource(ripple.resourceId)
+                setOnClickListener { if (!busy) loadHome(refresh = true) }
+            }, LinearLayout.LayoutParams(-2, -2))
+        })
+        val data = home
+        if (data == null) {
+            text(getString(if (homeLoading) R.string.home_loading else if (homeFailed) R.string.home_failure else R.string.home_preparing))
+            return
+        }
+        if (data.optString("reason") == "sign_in_required") {
+            text(getString(R.string.home_sign_in))
+            active()?.let { profile -> button(R.string.sign_in_again) { launchSignIn(profile.getString("server"), "tuist") } }
+            return
+        }
+        if (data.optString("status") == "unavailable") { text(getString(R.string.home_unavailable)); return }
+        if (data.optString("status") == "refreshing") content.addView(briefingText(getString(R.string.home_refreshing), 14f, quiet = true))
+        val snapshot = data.optJSONObject("snapshot")
+        if (snapshot == null || data.optLong("expires_at_seconds") <= System.currentTimeMillis() / 1000) {
+            text(getString(R.string.home_preparing)); return
+        }
+        val generated = runCatching {
+            java.time.OffsetDateTime.parse(snapshot.optString("generated_at"))
+                .atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM, java.time.format.FormatStyle.SHORT))
+        }.getOrDefault(snapshot.optString("generated_at"))
+        content.addView(briefingText(getString(R.string.home_generated, generated), 14f, quiet = true))
+        val briefing = snapshot.optJSONObject("briefing")
+        val lead = briefing?.optJSONObject("lead")
+        val asks = briefing?.optJSONArray("asks").objects()
+        val updates = briefing?.optJSONArray("updates").objects()
+        if (lead == null && asks.isEmpty() && updates.isEmpty()) text(getString(R.string.home_empty))
+        lead?.let { row ->
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(View(this@MainActivity).apply {
+                    setBackgroundColor(noora("button-primary-background"))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(3), -1).apply { marginEnd = dp(16) })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(briefingText(row.string("title"), 28f, heading = true))
+                    addView(briefingText(row.string("summary"), 18f))
+                    addView(briefingText(briefingReason(row), 14f, quiet = true))
+                    addView(styled(Button(this@MainActivity).apply {
+                        text = getString(R.string.home_open_thread)
+                        textSize = 16f
+                        minHeight = dp(48)
+                        setPadding(dp(20), dp(8), dp(20), dp(8))
+                        setOnClickListener { if (!busy) openThread(row.getString("thread_id")) }
+                    }, primary = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(8) })
+        }
+        if (asks.isNotEmpty()) {
+            content.addView(briefingText(getString(R.string.home_also_needs_you), 20f, heading = true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) })
+            asks.forEach { briefingRow(it, quiet = false) }
+        }
+        if (updates.isNotEmpty()) {
+            content.addView(briefingText(getString(R.string.home_worth_knowing), 20f, quiet = true, heading = true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32) })
+            updates.forEach { briefingRow(it, quiet = true) }
+        }
+    }
+
+    private fun briefingText(value: String, size: Float, quiet: Boolean = false, heading: Boolean = false) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(noora(if (quiet) "surface-label-secondary" else "surface-label-primary"))
+        setPadding(0, dp(4), 0, dp(4))
+        if (heading) {
+            typeface = Typeface.DEFAULT_BOLD
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        }
+    }
+
+    private fun briefingReason(row: JSONObject) = getString(when (row.optString("reason")) {
+        "mention" -> R.string.home_mention
+        "participation" -> R.string.home_participation
+        else -> R.string.home_carry_forward
+    })
+
+    /** Native, ripple-backed list targets; only the lead has a separate call to action. */
+    private fun briefingRow(row: JSONObject, quiet: Boolean) {
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumHeight = dp(48)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            val ripple = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+            setBackgroundResource(ripple.resourceId)
+            addView(briefingText(row.string("title"), if (quiet) 16f else 18f, quiet = quiet).apply {
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(briefingText(row.string("summary"), 16f, quiet = quiet))
+            addView(briefingText(briefingReason(row), 14f, quiet = true))
+            for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            contentDescription = listOf(row.string("title"), row.string("summary"), briefingReason(row),
+                getString(R.string.home_open_thread)).filter { it.isNotBlank() }.joinToString(". ")
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = Button::class.java.name
+                }
+            }
+            isFocusable = true
+            setOnClickListener { if (!busy) openThread(row.getString("thread_id")) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
     }
 
     /** The inbox, or one conversation. Conversations run on the server; there is nothing to pick. */

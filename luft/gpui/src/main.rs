@@ -53,6 +53,10 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--home-preview" => {
+                workspace::home::run_preview(args.next().unwrap_or_else(|| "ready".into()));
+                return Ok(());
+            }
             "--list-routes" => {
                 for route in tuist_app_core::navigation::ROUTES {
                     println!("{route}");

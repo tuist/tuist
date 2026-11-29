@@ -515,7 +515,7 @@ fn now() -> i64 {
 
 /// Unix seconds from a UTC RFC 3339 time such as `2026-11-18T18:00:00Z`, the
 /// form the server writes, with optional fractional seconds.
-fn parse_time(value: &str) -> Option<i64> {
+pub(crate) fn parse_time(value: &str) -> Option<i64> {
     let value = value.strip_suffix('Z')?;
     let (date, time) = value.split_once('T')?;
     let time = time.split('.').next()?;

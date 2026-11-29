@@ -8,6 +8,42 @@ use std::collections::VecDeque;
 mod releases;
 mod resources;
 
+#[test]
+fn home_uses_selected_scope_and_never_the_offline_thread_store() {
+    let (mut client, mut host) = (MobileClient::new(), Fake::default());
+    login(&mut client, &mut host, "https://one.test", 1, i64::MAX);
+    let generation =
+        call(&mut client, &mut host, "snapshot", json!({}))["view"]["generation"].clone();
+    let args = json!({"if_generation":generation,"account_handle":"another-account"});
+    let before = host.actions.len();
+    host.responses.push_back((
+        200,
+        json!({"status":"refreshing","snapshot":null,"refresh_after_seconds":3}),
+    ));
+    let result = call(&mut client, &mut host, "home", args.clone());
+    assert_eq!(result["data"]["status"], "refreshing");
+    assert_eq!(host.actions[before]["method"], "GET");
+    assert!(
+        host.actions[before]["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/api/accounts/ana/home")
+    );
+    assert!(host.directory.is_none());
+    host.responses.push_back((403, json!({})));
+    let result = call(&mut client, &mut host, "refresh_home", args.clone());
+    assert_eq!(result["data"]["reason"], "sign_in_required");
+    assert!(result["data"]["snapshot"].is_null());
+    assert_eq!(host.actions.last().unwrap()["method"], "POST");
+    host.offline = true;
+    assert!(call(&mut client, &mut host, "home", args.clone())["error"].is_string());
+    host.offline = false;
+    let before = host.actions.len();
+    assert!(call(&mut client, &mut host, "home", json!({"if_generation":0}))["error"].is_string());
+    assert_eq!(host.actions.len(), before);
+    assert!(host.directory.is_none());
+}
+
 #[derive(Default)]
 struct Fake {
     vault: Option<String>,
@@ -462,7 +498,7 @@ fn multiple_origins_dedup_and_selection_are_durable() {
         assert_eq!(restored["view"][field], result["view"][field]);
     }
     // Screen state is deliberately process-local, unlike saved accounts.
-    assert_eq!(restored["view"]["navigation"]["path"], "/threads");
+    assert_eq!(restored["view"]["navigation"]["path"], "/home");
 }
 #[test]
 fn accounts_flatten_memberships_across_profiles_through_the_active_one() {
@@ -1462,7 +1498,7 @@ fn pending_navigation_revalidates_server_and_is_consumed_after_sign_in() {
     );
     assert!(result["error"].is_string());
     assert!(result["view"]["active_profile_id"].is_string());
-    assert_eq!(result["view"]["navigation"]["path"], "/threads");
+    assert_eq!(result["view"]["navigation"]["path"], "/home");
     assert!(
         call(&mut c, &mut h, "snapshot", json!({}))
             .get("error")
@@ -1483,7 +1519,7 @@ fn pending_link_survives_reauthentication_of_the_same_profile() {
         json!({"url":"https://one.test/luft/profile"}),
     );
     assert!(queued.get("error").is_none());
-    assert_eq!(queued["view"]["navigation"]["path"], "/threads");
+    assert_eq!(queued["view"]["navigation"]["path"], "/home");
     assert_eq!(login(&mut c, &mut h, "https://one.test", 1, i64::MAX), id);
     let resumed = call(&mut c, &mut h, "snapshot", json!({}));
     assert_eq!(resumed["view"]["navigation"]["path"], "/profile");

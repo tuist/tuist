@@ -2,6 +2,47 @@
 
 This document outlines all data that Tuist can export for customers upon legal request (GDPR, CCPA). **Data is exported for the specific account associated with the requesting user or organization**.
 
+## Luft personal attention homes
+
+The separate Luft PostgreSQL database owns `home_states` and `home_snapshots`;
+these tables are not in Tuist's database. A state is keyed by upstream account
+and user IDs and stores generation counters, request/failure times and ordinary
+timestamps. Its single current snapshot stores generated titles, summaries,
+thread links, priority/selection reasons, recipe/generation versions, preparation
+and expiry times, and a provenance manifest of all supplied thread revisions and
+message UUIDs. It does not copy identities, provider credentials, attachments or
+tool results. Summaries may contain personal or organisational information from
+those threads. `home_snapshots.state_id` cascades on state deletion.
+
+For an account export, run these queries against the Luft database with `$1`
+bound to the requesting account ID. For a person's export within that account,
+also constrain `home_states.user_id` to their upstream user ID in both queries:
+
+```sql
+SELECT * FROM home_states WHERE account_id = $1;
+SELECT snapshot.* FROM home_snapshots snapshot
+JOIN home_states state ON state.id = snapshot.state_id
+WHERE state.account_id = $1;
+```
+
+Each successful publication atomically replaces the previous snapshot. Generated
+content expires after at most 30 minutes (or an earlier hard expiry) and is
+ineligible for display after expiry; hourly bounded pruning physically deletes
+expired snapshots and states unchanged for 30 days. If jobs are unavailable,
+physical deletion waits for recovery, but serving still enforces expiry and
+current source access. Native clients do not persist these snapshots offline.
+Oban home jobs additionally store account/user IDs, the originating session UUID,
+account handle and generation, not prompt or generated text; the existing Oban
+pruner retains finished job metadata for up to one day.
+
+Tuist user/account deletion does not cascade across databases. During coordinated
+Luft erasure, delete matching `home_states` (snapshots cascade) and cancel/delete
+matching `LuftServer.Home.Worker` jobs before retiring source records. Include
+pending/retained home job metadata from `oban_jobs.args` in legal exports under
+the same account/user filters. Apply migration
+`20261128000000_create_attention_homes` before new writers; export both tables
+before reversing it. No bucket or automatic legal-export endpoint is added.
+
 ## Luft local workspace prototype
 
 The opt-in local workspace runner in `luft-server/` stores fictional development

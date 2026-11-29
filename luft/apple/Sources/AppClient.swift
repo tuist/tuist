@@ -19,10 +19,10 @@ struct AppProfile: Decodable, Equatable, Identifiable {
 
 struct AppNavigation: Decodable, Equatable {
     enum Tab: String, Decodable, Hashable {
-        case threads, lounges, dms, profile, ops
+        case home, threads, lounges, dms, profile, ops
     }
 
-    var tab: Tab = .threads
+    var tab: Tab = .home
     var thread_id: String?
     /// The Lounges and DMs tabs' open conversations, kept while another tab is selected.
     var lounge_id: String?
@@ -31,7 +31,7 @@ struct AppNavigation: Decodable, Equatable {
     var compose: String?
     /// The open thread's snooze choices show over it (`/threads/{id}/snooze`), decided by the Rust core.
     var snooze = false
-    var path: String = "/threads"
+    var path: String = "/home"
     var revision: UInt64 = 0
 }
 
@@ -325,6 +325,7 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
 
     /// Launch arguments are consumed once, after the core boots.
     func start() async {
+        guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else { return }
         #if targetEnvironment(simulator)
             guard !WorkspacePreview.requested else { return }
         #endif
@@ -352,6 +353,9 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     }
 
     func call(_ operation: String, _ args: [String: Any] = [:]) async throws -> [String: Any] {
+        guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else {
+            throw AppClientError(message: "Home preview has no production session")
+        }
         #if targetEnvironment(simulator)
             guard !WorkspacePreview.requested else {
                 throw AppClientError(message: "Production identity is unavailable in workspace preview")

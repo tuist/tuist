@@ -202,4 +202,21 @@
     <string name="prompt_retry">"Retry"</string>
     <string name="prompt_empty">"No prompts in this organization yet."</string>
     <string name="prompt_library_footer">"Shared with this organization and stored in Luft. Only organization admins can change prompts. Choosing a prompt only changes your draft."</string>
+    <string name="home">Home</string>
+    <string name="home_briefing">Your briefing</string>
+    <string name="home_open_thread">Open thread</string>
+    <string name="home_also_needs_you">Also needs you</string>
+    <string name="home_loading">Loading your briefing…</string>
+    <string name="home_refreshing">Updating your briefing…</string>
+    <string name="home_generated">As of %1$s</string>
+    <string name="home_empty">No highlights in this snapshot. Your threads may still need attention.</string>
+    <string name="home_preparing">Your briefing is being prepared. Check back shortly.</string>
+    <string name="home_unavailable">Home is unavailable. You may need to connect your ChatGPT subscription in Profile.</string>
+    <string name="home_failure">Home needs a connection. Refresh to try again.</string>
+    <string name="home_sign_in">Sign in again to load Home.</string>
+    <string name="home_needs_you">Needs you</string>
+    <string name="home_worth_knowing">Worth knowing</string>
+    <string name="home_mention">You were mentioned</string>
+    <string name="home_participation">You participated</string>
+    <string name="home_carry_forward">Carried forward</string>
 </resources>
