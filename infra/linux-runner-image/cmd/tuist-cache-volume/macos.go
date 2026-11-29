@@ -182,7 +182,11 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 		return err
 	}
 	for attempt := 1; ; attempt++ {
-		_, _ = run(ctx, nil, "diskutil", "unmount", device)
+		// Growing remounts the volume under /Volumes; diskutil's unmount
+		// would wait about 10 s again.
+		if _, err := run(ctx, nil, "sudo", "-n", "/sbin/umount", "/dev/"+device); err != nil {
+			_, _ = run(ctx, nil, "sudo", "-n", "/sbin/umount", "-f", "/dev/"+device)
+		}
 		mark(fmt.Sprintf("unmount%d", attempt))
 		_, err = run(ctx, nil, "diskutil", "mount", "nobrowse", "-mountPoint", mountPoint, device)
 		mark(fmt.Sprintf("mount%d", attempt))
