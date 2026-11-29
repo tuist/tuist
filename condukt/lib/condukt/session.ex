@@ -43,6 +43,8 @@ defmodule Condukt.Session do
   }
 
   alias Condukt.MCP
+  alias Condukt.MCP.Client, as: MCPClient
+  alias Condukt.MCP.Registry, as: MCPRegistry
   alias Condukt.Notifier
   alias Condukt.Session.Compaction
   alias Condukt.Session.Durable
@@ -566,6 +568,23 @@ defmodule Condukt.Session do
   end
 
   @doc """
+  Replaces one MCP server's catalog without restarting the session or server.
+
+  Returns `{:ok, generation}` or `{:error, reason}`. Refresh requires an idle
+  session with no interrupted run, waiting compaction or pending inputs;
+  otherwise it returns `:busy`. Direct runs/streams/resumes are refused while
+  refreshing; submitted inputs and follow-ups keep their existing queue order.
+
+  `:timeout` can shorten the overall discovery deadline, which is capped at
+  the server's `init_timeout` and ten seconds, including all pages and commit.
+  Failure retains the previous tools and bindings. No calls are retried and
+  no subscriptions are opened. `abort/1` also cancels an outstanding refresh.
+  """
+  def refresh_mcp_tools(agent, server_name, opts \\ []) do
+    call_session(agent, {:refresh_mcp_tools, server_name, opts[:timeout]}, :infinity)
+  end
+
+  @doc """
   Delivers a signal to the running turn's parked tool calls.
 
   `agent` is a session pid, name, or the id of a session started with
@@ -827,8 +846,28 @@ defmodule Condukt.Session do
   end
 
   @impl true
+  def handle_call({:refresh_mcp_tools, server_name, timeout}, from, state) do
+    cond do
+      mcp_refresh_busy?(state) ->
+        {:reply, {:error, :busy}, state}
+
+      not is_nil(timeout) and (not is_integer(timeout) or timeout <= 0) ->
+        {:reply, {:error, :invalid_timeout}, state}
+
+      true ->
+        case Enum.filter(MCPRegistry.entries(state.mcp_registry), &(&1.server.name == server_name)) do
+          [entry] -> {:noreply, start_mcp_refresh(state, entry, from, timeout)}
+          [] -> {:reply, {:error, :unknown_mcp_server}, state}
+          _ -> {:reply, {:error, :ambiguous_mcp_server}, state}
+        end
+    end
+  end
+
   def handle_call({:run, prompt, opts}, from, state) do
     cond do
+      not is_nil(state.mcp_registry.refresh) ->
+        {:reply, {:error, :refresh_in_progress}, state}
+
       state.turn.streaming and state.turn.queued ->
         {:noreply, sync_queue(%{state | turn: Turn.enqueue(state.turn, {prompt, opts, {:run, from}})})}
 
@@ -842,6 +881,9 @@ defmodule Condukt.Session do
 
   def handle_call({:resume, opts}, from, state) do
     cond do
+      not is_nil(state.mcp_registry.refresh) ->
+        {:reply, {:error, :refresh_in_progress}, state}
+
       state.turn.streaming or not is_nil(state.compaction.waiter) ->
         {:reply, {:error, :already_streaming}, state}
 
@@ -940,7 +982,7 @@ defmodule Condukt.Session do
   end
 
   def handle_call(:busy?, _from, state) do
-    {:reply, state.turn.streaming or Turn.input_waiting?(state.turn), state}
+    {:reply, state.turn.streaming or not is_nil(state.mcp_registry.refresh) or Turn.input_waiting?(state.turn), state}
   end
 
   def handle_call({:turn_running?, turn_ref}, _from, state) do
@@ -1009,6 +1051,10 @@ defmodule Condukt.Session do
     {:reply, {:error, :interrupted}, state}
   end
 
+  def handle_call(:compact, _from, %{mcp_registry: %{refresh: refresh}} = state) when not is_nil(refresh) do
+    {:reply, {:error, :refresh_in_progress}, state}
+  end
+
   def handle_call(:compact, from, state) do
     cond do
       not Compaction.enabled?(state.compaction) ->
@@ -1054,6 +1100,11 @@ defmodule Condukt.Session do
   end
 
   @impl true
+  def handle_cast({:stream, _prompt, _opts, ref}, %{mcp_registry: %{refresh: refresh}} = state)
+      when not is_nil(refresh) do
+    {:noreply, end_stream(state, ref, {:error, :refresh_in_progress})}
+  end
+
   def handle_cast({:stream, prompt, opts, subscriber_ref}, state) when state.turn.streaming and state.turn.queued do
     {:noreply, sync_queue(%{state | turn: Turn.enqueue(state.turn, {prompt, opts, {:stream, subscriber_ref}})})}
   end
@@ -1067,6 +1118,11 @@ defmodule Condukt.Session do
 
   def handle_cast({:stream, prompt, opts, subscriber_ref}, state) do
     {:noreply, start_stream(state, prompt, opts, subscriber_ref)}
+  end
+
+  def handle_cast({:resume_stream, _opts, ref}, %{mcp_registry: %{refresh: refresh}} = state)
+      when not is_nil(refresh) do
+    {:noreply, end_stream(state, ref, {:error, :refresh_in_progress})}
   end
 
   def handle_cast({:resume_stream, _opts, subscriber_ref}, state)
@@ -1241,6 +1297,32 @@ defmodule Condukt.Session do
   end
 
   @impl true
+  def handle_info({:mcp_catalog, ref, result}, %{mcp_registry: %{refresh: %{ref: ref}}} = state) do
+    caller = elem(state.mcp_registry.refresh.from, 0)
+
+    result =
+      cond do
+        node(caller) == node() and not Process.alive?(caller) -> {:error, :caller_down}
+        System.monotonic_time(:millisecond) >= state.mcp_registry.refresh.deadline -> {:error, :refresh_timeout}
+        true -> result
+      end
+
+    {result, state} = publish_mcp_catalog(state, result)
+    {:noreply, state |> finish_mcp_refresh(result) |> maybe_start_queued_turn()}
+  end
+
+  def handle_info({:mcp_refresh_timeout, ref}, %{mcp_registry: %{refresh: %{ref: ref}}} = state) do
+    {:noreply, state |> finish_mcp_refresh({:error, :refresh_timeout}) |> maybe_start_queued_turn()}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{mcp_registry: %{refresh: %{caller_monitor: ref}}} = state) do
+    {:noreply, state |> finish_mcp_refresh({:error, :caller_down}) |> maybe_start_queued_turn()}
+  end
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{mcp_registry: %{refresh: %{client_monitor: ref}}} = state) do
+    {:noreply, state |> finish_mcp_refresh({:error, :client_stopped}) |> maybe_start_queued_turn()}
+  end
+
   def handle_info({ref, result}, %{compaction: %{task: %Task{ref: ref}}} = state) do
     compaction_finished(%{state | compaction: Compaction.complete(state.compaction, ref, result)})
   end
@@ -1295,6 +1377,7 @@ defmodule Condukt.Session do
   # A drained session leaves its parked calls, and the sandbox processes
   # they follow, for the node that takes the session over.
   def terminate(reason, state) do
+    if state.mcp_registry && state.mcp_registry.refresh, do: finish_mcp_refresh(state, {:error, :session_stopped})
     if reason != {:shutdown, :drain}, do: cancel_parked(state)
     settle_inputs(state, :aborted)
     if state.mcp_registry, do: MCP.stop_all(state.mcp_registry)
@@ -1308,6 +1391,80 @@ defmodule Condukt.Session do
   defp stop_subagent_supervisor(supervisor) do
     if Process.alive?(supervisor), do: Supervisor.stop(supervisor)
     :ok
+  end
+
+  defp mcp_refresh_busy?(state) do
+    state.turn.streaming or not is_nil(state.mcp_registry.refresh) or not is_nil(state.compaction.waiter) or
+      not is_nil(state.durable.interrupted) or Turn.input_waiting?(state.turn) or state.turn.reports != []
+  end
+
+  defp start_mcp_refresh(state, entry, from, timeout) do
+    timeout = min(timeout || 10_000, min(entry.server.init_timeout, 10_000))
+    ref = make_ref()
+
+    refresh = %{
+      ref: ref,
+      entry: entry,
+      from: from,
+      caller_monitor: Process.monitor(elem(from, 0)),
+      client_monitor: Process.monitor(entry.client),
+      timer: Process.send_after(self(), {:mcp_refresh_timeout, ref}, timeout),
+      deadline: System.monotonic_time(:millisecond) + timeout
+    }
+
+    # The existing client/transport processes own the asynchronous fetch. No
+    # network work or waiting for pages happens in the Session mailbox loop.
+    MCPClient.prepare_catalog(entry.client, ref, refresh.deadline, elem(from, 0))
+    %{state | mcp_registry: %{state.mcp_registry | refresh: refresh}}
+  end
+
+  defp publish_mcp_catalog(state, {:ok, generation, descriptors}) do
+    refresh = state.mcp_registry.refresh
+    entry = refresh.entry
+    registry = MCPRegistry.replace(state.mcp_registry, entry, generation, descriptors)
+    retained = state.tools -- entry.tools
+    replacement = Enum.find(registry.entries, &(&1.client == entry.client)).tools
+    names = Enum.map(replacement, &Tool.name/1)
+    retained_names = MapSet.new(retained, &Tool.name/1)
+
+    if length(Enum.uniq(names)) == length(names) and Enum.all?(names, &(not MapSet.member?(retained_names, &1))) do
+      case commit_mcp_catalog(entry.client, refresh.ref, refresh.deadline) do
+        {:ok, ^generation} = result ->
+          tools = (state.tools -- MCP.tools(state.mcp_registry)) ++ MCP.tools(registry)
+          view_change(state, {:tools, Enum.map(tools, &Tool.name/1)})
+          {result, %{state | mcp_registry: registry, tools: tools}}
+
+        {:error, _} = error ->
+          {error, state}
+      end
+    else
+      {{:error, :tool_name_collision}, state}
+    end
+  end
+
+  defp publish_mcp_catalog(state, {:error, _} = error), do: {error, state}
+
+  defp commit_mcp_catalog(client, ref, deadline) do
+    MCPClient.commit_catalog(client, ref, deadline)
+  catch
+    :exit, {:timeout, _} -> {:error, :refresh_timeout}
+    :exit, _ -> {:error, :client_stopped}
+  end
+
+  defp finish_mcp_refresh(state, result) do
+    refresh = state.mcp_registry.refresh
+    Process.cancel_timer(refresh.timer)
+    Process.demonitor(refresh.caller_monitor, [:flush])
+    Process.demonitor(refresh.client_monitor, [:flush])
+    MCPClient.discard_catalog(refresh.entry.client, refresh.ref)
+
+    # The Viewer remains asynchronous, but success must follow its tools
+    # change, just as abort replies follow their ordered View changes.
+    if match?({:ok, _}, result) and state.viewer,
+      do: GenServer.cast(state.viewer, {:reply, refresh.from, result}),
+      else: GenServer.reply(refresh.from, result)
+
+    %{state | mcp_registry: %{state.mcp_registry | refresh: nil}}
   end
 
   # ============================================================================
@@ -2993,6 +3150,7 @@ defmodule Condukt.Session do
   end
 
   defp abort_turn(state) do
+    state = if state.mcp_registry.refresh, do: finish_mcp_refresh(state, {:error, :aborted}), else: state
     state = release_compaction_waiter(state, {:error, :aborted})
     # The worker does not trap exits, so it is gone when this returns. Its tool
     # calls are linked to it and go down with it, and so does what they own,
@@ -3040,7 +3198,7 @@ defmodule Condukt.Session do
   defp maybe_start_queued_turn(state), do: state |> start_queued_turn() |> sync_queue()
 
   defp start_queued_turn(%{runtime: {Native, _}} = state)
-       when not state.turn.streaming and is_nil(state.compaction.waiter) do
+       when not state.turn.streaming and is_nil(state.compaction.waiter) and is_nil(state.mcp_registry.refresh) do
     case Turn.next_input(state.turn) do
       {nil, _turn} ->
         state

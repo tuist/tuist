@@ -74,6 +74,71 @@ Other calls remain usable after a request-local HTTP error or cancellation.
 MCP tools remain non-replay-safe in Durable sessions, irrespective of server
 idempotency hints.
 
+## Explicit catalog refresh
+
+A long-lived session keeps its startup catalog until its host explicitly
+refreshes a named server:
+
+```elixir
+{:ok, generation} = Condukt.refresh_mcp_tools(session, "linear", timeout: 2_000)
+```
+
+Refresh reuses the selected protocol and connection. It sends only
+`tools/list`, collecting all pages before publishing the new names,
+descriptions, schemas and derived HTTP header bindings together. The next
+turn uses that catalog. Removed tools disappear from model declarations and
+dispatch; local, subagent and other-server tools are retained. Conversation
+history is unchanged. A successful empty catalog removes that server's tools.
+A stateless server without the tools capability remains empty without a list
+request. Capabilities themselves are not renegotiated.
+
+Explicit refresh supports stdio and Streamable HTTP, including its legacy
+protocol mode. The older `:http_sse` transport returns
+`{:error, :refresh_unsupported_transport}` without making a request: its
+blocking POST path cannot enforce the refresh deadline and cancellation.
+Existing startup discovery and calls on that transport are unchanged.
+
+The session must be idle, with no interrupted durable run, waiting compaction
+or queued input. Otherwise refresh returns `{:error, :busy}`. While a refresh
+is reserved, direct run, stream, resume and compact requests return
+`:refresh_in_progress`; submitted input, steering, follow-ups and background
+reports wait in their existing queues. `abort/1` or `clear/1` cancels refresh
+and keeps the existing queue-withdrawal rules. Caller death before commit and
+session stop also discard the candidate. Once committed, the catalog is not
+rolled back if its caller disappears. The Session remains responsive during
+discovery and notification delivery.
+
+Only one refresh/candidate is held per session and client. One overall
+deadline covers every page and catalog commit: the smaller of `init_timeout`
+and 10 seconds. A positive `:timeout` can shorten it. The candidate is bounded
+to 100 pages, 10,000 descriptors and 16 MiB of JSON-encoded list results
+across pages; these are logical limits, not a BEAM heap/RSS guarantee.
+Repeated cursors, malformed pages, duplicate remote names and collisions
+after prefix normalization reject publication. Invalid HTTP annotations
+retain the startup policy of excluding the affected tool.
+
+Success is `{:ok, generation}`, where generation increases per connection.
+Its reply follows the watched View's ordered tools change, like abort/clear
+replies follow their View changes. Notifier delivery is outside the discovery
+deadline; notifiers must not block. Session admission is released after the
+catalog commit, and any queued turn's View events follow the tools change.
+Failure returns `{:error, reason}` and retains the last committed catalog and
+bindings. Common reasons include `:unknown_mcp_server`,
+`:ambiguous_mcp_server` (duplicate server names), `:invalid_timeout`,
+`:refresh_timeout`, `:tools_list_invalid`, `:tools_list_limit`,
+`:tool_name_collision` and `:client_stopped`; request failures retain their
+bounded transport/RPC error shape. A previously saved inline tool closure
+returns `:stale_tool_catalog` locally after publication, rather than sending
+old arguments under new header bindings. Direct `Client.call_tool/4` callers
+without a generation use the current client cache; their host-held tool
+lists are not updated automatically.
+
+Refresh never invokes a tool, retries a previous call, opens a subscription,
+restarts a server or resumes an interrupted turn. A header-mismatch error
+still represents one dispatch, not permission to try again after refreshing.
+Catalog generations are runtime connection data, not durable effect records;
+on session restart, startup discovery supplies the current catalog again.
+
 ## Declaring servers on an agent
 
 Add an optional `mcp_servers/0` function to a module that uses

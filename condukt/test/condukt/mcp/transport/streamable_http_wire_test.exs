@@ -2,6 +2,7 @@ defmodule Condukt.MCP.Transport.StreamableHttpWireTest do
   use ExUnit.Case, async: true
 
   alias Condukt.MCP.{Client, Server}
+  alias Condukt.Session
   alias Condukt.Test.LLMProvider
 
   @version "2026-07-28"
@@ -193,6 +194,84 @@ defmodule Condukt.MCP.Transport.StreamableHttpWireTest do
       end
 
       refute_receive {:effect_dispatched, ^stage, ^action, _}, 20
+    end
+  end
+
+  test "refresh cancellation closes the catalog socket before and after SSE headers" do
+    parent = self()
+
+    for stage <- [:before_headers, :after_headers],
+        action <- [:timeout, :abort, :clear, :caller_death, :session_stop] do
+      hold = start_supervised!({Agent, fn -> false end}, id: make_ref())
+
+      url =
+        endpoint(fn socket, envelope, _headers ->
+          if envelope["method"] == "tools/list" and Agent.get(hold, & &1) do
+            if stage == :after_headers do
+              :gen_tcp.send(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n: waiting\n\n"
+              )
+            end
+
+            send(parent, {:catalog_waiting, stage, action})
+            send(parent, {:catalog_closed, stage, action, :gen_tcp.recv(socket, 0, 2_000)})
+          else
+            handshake(socket, envelope, :stateless)
+          end
+        end)
+
+      {model, _} = LLMProvider.model([])
+
+      assert {:ok, session} =
+               Session.start(Condukt.AnonymousAgent,
+                 model: model,
+                 mcp_servers: [server(url, @version)],
+                 load_project_instructions: false
+               )
+
+      on_exit(fn -> Process.exit(session, :kill) end)
+      Agent.update(hold, fn _ -> true end)
+
+      caller =
+        Task.async(fn ->
+          Condukt.refresh_mcp_tools(session, "wire", timeout: if(action == :timeout, do: 200, else: 1_500))
+        end)
+
+      assert_receive {:catalog_waiting, ^stage, ^action}, 2_000
+
+      case action do
+        :timeout ->
+          assert {:error, :refresh_timeout} = Task.await(caller)
+
+        :abort ->
+          assert :ok = Condukt.abort(session)
+          assert {:error, :aborted} = Task.await(caller)
+
+        :clear ->
+          assert :ok = Condukt.clear(session)
+          assert {:error, :aborted} = Task.await(caller)
+
+        :caller_death ->
+          Task.shutdown(caller, :brutal_kill)
+
+        :session_stop ->
+          GenServer.stop(session)
+          assert {:error, reason} = Task.await(caller)
+          assert reason == :session_stopped or match?({:session_exit, _}, reason)
+      end
+
+      assert_receive {:catalog_closed, ^stage, ^action, {:error, :closed}}, 2_000
+
+      if action != :session_stop do
+        assert Session.busy?(session) == false
+        assert Condukt.view(session).agent.tools == ["wire_echo"]
+        Agent.update(hold, fn _ -> false end)
+        assert {:ok, 1} = Condukt.refresh_mcp_tools(session, "wire")
+        GenServer.stop(session)
+      end
+
+      refute_received {:catalog_waiting, ^stage, ^action}
     end
   end
 

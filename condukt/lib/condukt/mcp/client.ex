@@ -35,6 +35,8 @@ defmodule Condukt.MCP.Client do
     :init_timer,
     :init_rejection,
     :owner_monitor,
+    :catalog,
+    generation: 0,
     next_id: 1,
     protocol: @protocol_version,
     status: :starting,
@@ -93,10 +95,27 @@ defmodule Condukt.MCP.Client do
   end
 
   @doc """
-  Returns the cached `tools/list` descriptors discovered during
-  initialization.
+  Returns the current cached `tools/list` descriptors.
   """
   def tools(client), do: GenServer.call(client, :tools)
+
+  @doc false
+  def tool_catalog(client), do: GenServer.call(client, :tool_catalog)
+
+  @doc false
+  def prepare_catalog(client, ref, deadline, caller),
+    do: GenServer.cast(client, {:prepare_catalog, self(), ref, deadline, caller})
+
+  @doc false
+  def commit_catalog(client, ref, deadline) do
+    # A timed-out commit cannot publish later: the client checks this same
+    # absolute deadline before changing the live catalog.
+    timeout = max(deadline - System.monotonic_time(:millisecond), 0) + 100
+    GenServer.call(client, {:commit_catalog, ref}, timeout)
+  end
+
+  @doc false
+  def discard_catalog(client, ref), do: GenServer.cast(client, {:discard_catalog, self(), ref})
 
   @doc """
   Returns the initialization-shaped map (protocol version, capabilities,
@@ -120,7 +139,8 @@ defmodule Condukt.MCP.Client do
     call_timeout = timeout + 1_000
 
     with {:ok, policy} <- Images.normalize(opts[:image_policy]),
-         {:ok, result} <- GenServer.call(client, {:call_tool, name, args, timeout}, call_timeout) do
+         {:ok, result} <-
+           GenServer.call(client, {:call_tool, name, args, timeout, opts[:catalog_generation]}, call_timeout) do
       normalize_tool_result(result, policy)
     end
   end
@@ -178,11 +198,40 @@ defmodule Condukt.MCP.Client do
   @impl true
   def handle_call(:tools, _from, state), do: {:reply, state.tools, state}
 
+  def handle_call(:tool_catalog, _from, state), do: {:reply, {state.generation, state.tools}, state}
+
+  def handle_call({:commit_catalog, ref}, {owner, _}, %{catalog: %{ref: ref, owner: owner, ready: true}} = state) do
+    cond do
+      node(state.catalog.caller) == node() and not Process.alive?(state.catalog.caller) ->
+        {:reply, {:error, :caller_down}, discard_catalog(state)}
+
+      System.monotonic_time(:millisecond) >= state.catalog.deadline ->
+        {:reply, {:error, :refresh_timeout}, discard_catalog(state)}
+
+      map_size(state.pending) != 0 ->
+        {:reply, {:error, :busy}, discard_catalog(state)}
+
+      true ->
+        catalog = state.catalog
+        state = discard_catalog(state)
+
+        {:reply, {:ok, catalog.generation},
+         %{state | generation: catalog.generation, tools: Enum.reverse(catalog.tools), headers: catalog.headers}}
+    end
+  end
+
+  def handle_call({:commit_catalog, _ref}, _from, state), do: {:reply, {:error, :stale_tool_catalog}, state}
+
   def handle_call(:server_info, _from, state), do: {:reply, state.server_info, state}
 
   def handle_call(:request_timeout, _from, state), do: {:reply, state.server.request_timeout, state}
 
-  def handle_call({:call_tool, name, args, timeout}, from, %{status: :ready} = state) do
+  def handle_call({:call_tool, _name, _args, _timeout, generation}, _from, state)
+      when not is_nil(generation) and generation != state.generation do
+    {:reply, {:error, :stale_tool_catalog}, state}
+  end
+
+  def handle_call({:call_tool, name, args, timeout, _generation}, from, %{status: :ready} = state) do
     params = %{"name" => name, "arguments" => args || %{}}
 
     with {:ok, headers} <- tool_headers(state, name, args),
@@ -197,14 +246,73 @@ defmodule Condukt.MCP.Client do
     end
   end
 
-  def handle_call({:call_tool, _name, _args, _timeout}, _from, state) do
+  def handle_call({:call_tool, _name, _args, _timeout, _generation}, _from, state) do
     {:reply, {:error, {:not_ready, state.status}}, state}
   end
 
   @impl true
+  def handle_cast({:prepare_catalog, owner, ref, _deadline, _caller}, %{server: %{transport: {:http_sse, _}}} = state) do
+    send(owner, {:mcp_catalog, ref, {:error, :refresh_unsupported_transport}})
+    {:noreply, state}
+  end
+
+  def handle_cast({:prepare_catalog, owner, ref, deadline, caller}, %{status: :ready, catalog: nil} = state) do
+    timeout = max(deadline - System.monotonic_time(:millisecond), 0)
+    timer = Process.send_after(self(), {:catalog_timeout, ref}, timeout)
+
+    catalog = %{
+      ref: ref,
+      owner: owner,
+      caller: caller,
+      monitor: Process.monitor(owner),
+      timer: timer,
+      deadline: deadline,
+      generation: state.generation + 1,
+      ready: false,
+      protocol: state.protocol,
+      server: state.server,
+      tools: [],
+      headers: %{},
+      names: MapSet.new(),
+      cursors: MapSet.new(),
+      pages: 0,
+      count: 0,
+      bytes: 0
+    }
+
+    state = %{state | catalog: catalog}
+
+    cond do
+      timeout == 0 ->
+        {:noreply, catalog_failed(state, :refresh_timeout)}
+
+      state.protocol == @stateless_version and not Map.has_key?(state.server_info["capabilities"], "tools") ->
+        {:noreply, catalog_ready(state)}
+
+      true ->
+        {:noreply, catalog_page(state, %{})}
+    end
+  end
+
+  def handle_cast({:prepare_catalog, owner, ref, _timeout, _caller}, state) do
+    send(owner, {:mcp_catalog, ref, {:error, :busy}})
+    {:noreply, state}
+  end
+
+  def handle_cast({:discard_catalog, owner, ref}, %{catalog: %{owner: owner, ref: ref}} = state),
+    do: {:noreply, discard_catalog(state)}
+
+  def handle_cast({:discard_catalog, _owner, _ref}, state), do: {:noreply, state}
+
   def handle_cast(:stop, state), do: {:stop, :normal, state}
 
   @impl true
+  def handle_info({:catalog_timeout, ref}, %{catalog: %{ref: ref}} = state) do
+    {:noreply, catalog_failed(state, :refresh_timeout)}
+  end
+
+  def handle_info({:catalog_timeout, _ref}, state), do: {:noreply, state}
+
   def handle_info({:mcp_message, {:response, id, result}}, state) do
     case take_pending(state, id) do
       {nil, _state} ->
@@ -242,12 +350,18 @@ defmodule Condukt.MCP.Client do
         GenServer.reply(from, {:error, reason})
         {:noreply, state}
 
+      {:catalog_list, state} ->
+        {:noreply, catalog_failed(state, reason)}
+
       {_, state} ->
         init_failed(state, discovery_error(state, reason))
     end
   end
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, %{owner_monitor: ref} = state), do: {:stop, :normal, state}
+
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{catalog: %{monitor: ref}} = state),
+    do: {:noreply, discard_catalog(state)}
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
     state =
@@ -312,6 +426,7 @@ defmodule Condukt.MCP.Client do
   @impl true
   def terminate(_reason, state) do
     if state.init_timer, do: Process.cancel_timer(state.init_timer)
+    if state.catalog, do: catalog_failed(state, :client_stopped)
     fail_pending(state, :client_stopped)
 
     if is_pid(state.transport_pid) and Process.alive?(state.transport_pid),
@@ -435,6 +550,36 @@ defmodule Condukt.MCP.Client do
   defp handle_response(:tools_list, {:error, error}, state),
     do: init_failed(state, {:tools_list_failed, safe_error(error)})
 
+  defp handle_response(:catalog_list, {:ok, %{"tools" => tools} = result}, state) when is_list(tools) do
+    catalog = state.catalog
+    names = Enum.map(tools, &if(is_map(&1), do: &1["name"]))
+    bytes = byte_size(JSON.encode!(result))
+
+    with :ok <- complete_result(result),
+         true <- Enum.all?(tools, &valid_tool?/1),
+         true <- catalog.count + length(tools) <= 10_000 and catalog.bytes + bytes <= 16 * 1024 * 1024,
+         true <-
+           length(Enum.uniq(names)) == length(names) and Enum.all?(names, &(not MapSet.member?(catalog.names, &1))),
+         {:ok, candidate} <- add_tools(catalog, tools) do
+      candidate = %{
+        candidate
+        | names: MapSet.union(catalog.names, MapSet.new(names)),
+          count: catalog.count + length(tools),
+          bytes: catalog.bytes + bytes
+      }
+
+      state = %{state | catalog: candidate}
+      {:noreply, next_catalog_page(state, result["nextCursor"])}
+    else
+      _ -> {:noreply, catalog_failed(state, :tools_list_invalid)}
+    end
+  end
+
+  defp handle_response(:catalog_list, {:error, error}, state),
+    do: {:noreply, catalog_failed(state, {:tools_list_failed, safe_error(error)})}
+
+  defp handle_response(:catalog_list, _, state), do: {:noreply, catalog_failed(state, :tools_list_invalid)}
+
   defp handle_response({:call_tool, from, _}, result, state) do
     result = if state.protocol == @stateless_version, do: stateless_tool_result(result), else: result
     GenServer.reply(from, result)
@@ -482,6 +627,59 @@ defmodule Condukt.MCP.Client do
     {:noreply, %{state | status: :listing_tools, pages: state.pages + 1}}
   end
 
+  defp catalog_page(state, params) do
+    if System.monotonic_time(:millisecond) >= state.catalog.deadline do
+      catalog_failed(state, :refresh_timeout)
+    else
+      {state, _id} = send_request(state, "tools/list", params, :catalog_list)
+      %{state | catalog: %{state.catalog | pages: state.catalog.pages + 1}}
+    end
+  end
+
+  defp next_catalog_page(state, cursor) when cursor in [nil, ""], do: catalog_ready(state)
+
+  defp next_catalog_page(state, cursor) when is_binary(cursor) do
+    catalog = state.catalog
+
+    if catalog.pages >= 100 or MapSet.member?(catalog.cursors, cursor) do
+      catalog_failed(state, :tools_list_limit)
+    else
+      state = %{state | catalog: %{catalog | cursors: MapSet.put(catalog.cursors, cursor)}}
+      catalog_page(state, %{"cursor" => cursor})
+    end
+  end
+
+  defp next_catalog_page(state, _cursor), do: catalog_failed(state, :tools_list_invalid)
+
+  defp catalog_ready(state) do
+    catalog = state.catalog
+    send(catalog.owner, {:mcp_catalog, catalog.ref, {:ok, catalog.generation, Enum.reverse(catalog.tools)}})
+    %{state | catalog: %{catalog | ready: true}}
+  end
+
+  defp catalog_failed(state, reason) do
+    send(state.catalog.owner, {:mcp_catalog, state.catalog.ref, {:error, reason}})
+    discard_catalog(state)
+  end
+
+  defp discard_catalog(state) do
+    Process.cancel_timer(state.catalog.timer)
+    Process.demonitor(state.catalog.monitor, [:flush])
+
+    state =
+      Enum.reduce(state.pending, state, fn
+        {id, :catalog_list}, acc ->
+          cancel_request(acc, id)
+          {_, acc} = take_pending(acc, id)
+          acc
+
+        _, acc ->
+          acc
+      end)
+
+    %{state | catalog: nil}
+  end
+
   defp ready(state) do
     Process.cancel_timer(state.init_timer)
     send(state.init_caller, {:"$mcp_ready", self(), :ok})
@@ -515,7 +713,9 @@ defmodule Condukt.MCP.Client do
 
   defp valid_discovery?(_), do: false
 
-  defp valid_tool?(%{"name" => name, "inputSchema" => schema}), do: is_binary(name) and is_map(schema)
+  defp valid_tool?(%{"name" => name, "inputSchema" => schema} = tool),
+    do: is_binary(name) and is_map(schema) and (not Map.has_key?(tool, "description") or is_binary(tool["description"]))
+
   defp valid_tool?(_), do: false
   defp valid_error?(%{"code" => code, "message" => message}), do: is_integer(code) and is_binary(message)
   defp valid_error?(_), do: false
