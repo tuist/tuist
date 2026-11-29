@@ -2688,6 +2688,78 @@ struct GraphLinterTests {
     @Test(
         .inTemporaryDirectory,
         .withMockedXcodeController
+    ) func loginItem_canBeEmbeddedInAMacOSAppAndTested_includingDependencies() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let app = Target.test(name: "App", platform: .macOS, product: .app)
+        let sut = Target.test(name: "LoginItem", platform: .macOS, product: .loginItem)
+        let uiTests = Target.test(name: "LoginItemUITests", platform: .macOS, product: .uiTests)
+        let dynamicFramework = Target.test(name: "DynamicFramework", platform: .macOS, product: .framework)
+        let staticFramework = Target.test(name: "StaticFramework", platform: .macOS, product: .staticFramework)
+        let xpcService = Target.test(name: "XPCService", platform: .macOS, product: .xpc)
+        let project = Project.test(
+            path: path,
+            targets: [app, sut, uiTests, dynamicFramework, staticFramework, xpcService]
+        )
+        let graph = Graph.test(
+            projects: [path: project],
+            dependencies: [
+                .target(name: app.name, path: path): [
+                    .target(name: sut.name, path: path),
+                ],
+                .target(name: uiTests.name, path: path): [
+                    .target(name: sut.name, path: path),
+                ],
+                .target(name: sut.name, path: path): [
+                    .target(name: dynamicFramework.name, path: path),
+                    .target(name: staticFramework.name, path: path),
+                    .target(name: xpcService.name, path: path),
+                ],
+            ]
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        let results = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
+
+        // Then
+        #expect(results.isEmpty == true)
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedXcodeController
+    ) func loginItem_cannotBeEmbeddedInAFramework() async throws {
+        // Given
+        let path = try #require(FileSystem.temporaryTestDirectory)
+        let framework = Target.test(name: "Framework", platform: .macOS, product: .framework)
+        let sut = Target.test(name: "LoginItem", platform: .macOS, product: .loginItem)
+        let project = Project.test(path: path, targets: [framework, sut])
+        let graph = Graph.test(
+            projects: [path: project],
+            dependencies: [
+                .target(name: framework.name, path: path): [
+                    .target(name: sut.name, path: path),
+                ],
+            ]
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        let results = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
+
+        // Then
+        #expect(results == [
+            LintingIssue(
+                reason: "Target Framework has platforms 'macOS' and product 'dynamic framework' and depends on target LoginItem of type 'login item' and platforms 'macOS' which is an invalid or not yet supported combination.",
+                severity: .error
+            ),
+        ])
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedXcodeController
     ) func lint_scheme_runAction_withBothFilePathAndExecutable() async throws {
         // Given
         let path = try #require(FileSystem.temporaryTestDirectory)

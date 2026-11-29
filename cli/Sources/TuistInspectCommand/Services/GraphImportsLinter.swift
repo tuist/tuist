@@ -121,7 +121,8 @@
                         }
 
                         switch dependency.target.product {
-                        case .appExtension, .stickerPackExtension, .messagesExtension, .extensionKitExtension, .watch2App:
+                        case .appExtension, .stickerPackExtension, .messagesExtension, .extensionKitExtension, .watch2App,
+                             .loginItem:
                             return false
                         case .app, .watch2AppContainer, .staticLibrary, .dynamicLibrary, .framework, .staticFramework, .unitTests,
                              .uiTests, .bundle, .commandLineTool, .watch2Extension, .tvTopShelfExtension, .appClip, .xpc,
@@ -134,7 +135,8 @@
                             return false
                         case .app, .watch2AppContainer, .staticLibrary, .dynamicLibrary, .framework, .staticFramework, .unitTests,
                              .uiTests, .bundle, .commandLineTool, .tvTopShelfExtension, .appClip, .xpc, .systemExtension, .macro,
-                             .appExtension, .stickerPackExtension, .messagesExtension, .extensionKitExtension, .watch2App:
+                             .appExtension, .stickerPackExtension, .messagesExtension, .extensionKitExtension, .watch2App,
+                             .loginItem:
                             return true
                         }
                     case .unitTests, .uiTests:
@@ -144,12 +146,12 @@
                         case .watch2AppContainer, .staticLibrary, .dynamicLibrary, .framework, .staticFramework, .unitTests,
                              .uiTests, .bundle, .commandLineTool, .tvTopShelfExtension, .appClip, .xpc, .systemExtension, .macro,
                              .appExtension, .stickerPackExtension, .messagesExtension, .extensionKitExtension, .watch2App,
-                             .watch2Extension:
+                             .watch2Extension, .loginItem:
                             return true
                         }
                     case .staticLibrary, .dynamicLibrary, .framework, .staticFramework, .bundle,
                          .commandLineTool, .tvTopShelfExtension, .appClip, .xpc, .systemExtension, .macro, .appExtension,
-                         .stickerPackExtension, .messagesExtension, .extensionKitExtension, .watch2Extension:
+                         .stickerPackExtension, .messagesExtension, .extensionKitExtension, .watch2Extension, .loginItem:
                         return true
                     }
                 }

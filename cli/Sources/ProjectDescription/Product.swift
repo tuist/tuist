@@ -45,6 +45,12 @@ public enum Product: String, Codable, Equatable, Sendable {
     case systemExtension
     /// An ExtensionKit extension.
     case extensionKitExtension = "extension_kit_extension"
+    /// A login item: a helper application embedded in `Contents/Library/LoginItems` of the macOS application that depends
+    /// on it. (macOS platform only).
+    ///
+    /// It builds like an application, but the host application embeds the dynamic frameworks it links, the same way it
+    /// does for app extensions, and the login item finds them through its runpath search paths.
+    case loginItem = "login_item"
     /// A Swift Macro
     /// Although Apple doesn't officially support Swift Macro Xcode Project targets, we
     /// enable them by adding a command line tool target, a target dependency in
