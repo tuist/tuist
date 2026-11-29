@@ -36,6 +36,7 @@ defmodule Tuist.Runners.Dispatch do
 
   alias Tuist.Accounts
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.KeyValueStore
   alias Tuist.Kubernetes.Client
   alias Tuist.Runners.Allowance
@@ -716,7 +717,7 @@ defmodule Tuist.Runners.Dispatch do
       {:ok, %Profile{} = profile} ->
         {:ok,
          %{
-           pool_name: profile_pool_name(profile),
+           pool_name: profile_pool_name(account, profile),
            requested_dispatch_label: Profile.dispatch_label(profile),
            platform: profile.platform,
            vcpus: profile.vcpus,
@@ -730,9 +731,24 @@ defmodule Tuist.Runners.Dispatch do
 
   # A profile whose Xcode or shape no site racks keeps its catalog name, which
   # no RunnerPool serves, so its job waits until the rack runs that pool.
-  defp profile_pool_name(%{platform: :macos} = profile), do: Catalog.site_pool_name(profile) || Catalog.pool_name(profile)
+  defp profile_pool_name(account, %{platform: :macos} = profile) do
+    bundle_pool_name(account, profile) || Catalog.site_pool_name(profile) || Catalog.pool_name(profile)
+  end
 
-  defp profile_pool_name(profile), do: Catalog.pool_name(profile)
+  defp profile_pool_name(_account, profile), do: Catalog.pool_name(profile)
+
+  # A flagged account's Tahoe profile runs on the rack pool of the bundle that
+  # holds its Xcode, named like an Xcode's (`…-macos-ber1-bundle-27[-<shape>]`);
+  # the claim selects the profile's Xcode inside it. Without a racked bundle
+  # pool it keeps its Xcode's pool.
+  defp bundle_pool_name(account, profile) do
+    with bundle when is_binary(bundle) <- Catalog.macos_bundle(profile),
+         true <- FeatureFlags.runner_xcode_bundles_enabled?(account) do
+      Catalog.site_pool_name(%{profile | xcode_version: bundle})
+    else
+      _ -> nil
+    end
+  end
 
   defp resolve_legacy_pool(_account, requested_labels) do
     case match_pool(requested_labels) do
@@ -964,7 +980,8 @@ defmodule Tuist.Runners.Dispatch do
       platform: platform,
       vcpus: extract_pool_vcpus(spec, default_shape.vcpus),
       memory_gb: extract_pool_memory_gb(spec, default_shape.memory_gb),
-      xcode_version: extract_pool_xcode_version(metadata)
+      xcode_version: extract_pool_xcode_version(metadata),
+      xcode_bundle: get_in(metadata, ["labels", "tuist.dev/xcode-bundle"])
     }
   end
 

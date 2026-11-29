@@ -1608,6 +1608,7 @@ rackFleet:
       - "26.1.1-macos-27"
       - "26.0.1-macos-27"
       - "27.3-beta-macos-27"
+      - "bundle-27"
     resources:
       requests:
         cpu: 500m
@@ -1984,6 +1985,18 @@ rackFleet:
           enabled: true
           minWarmPoolFloor: 0
           maxLearnedWarmPoolFloor: 11
+          maxReplicas: 52
+      # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Only accounts on the
+      # `runner_xcode_bundles` flag run on it (the `tuist` account first), so it
+      # learns its runners from those accounts' jobs. No warm floor yet: its
+      # image is outside the golden budget, so a warm runner would pull about
+      # 105 GB onto a rack host already near the 15% free floor before any job
+      # needs it. Raise it to 1, as 26.6 has, once the flag is on.
+      "bundle-27":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 0
+          maxLearnedWarmPoolFloor: 8
           maxReplicas: 52
       "27.0-macos-27":
         shapes:

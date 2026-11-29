@@ -4,6 +4,7 @@ defmodule Tuist.Runners.DispatchTest do
   import Mimic
 
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.Kubernetes.Client
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
@@ -1056,6 +1057,37 @@ defmodule Tuist.Runners.DispatchTest do
     test "a profile no site racks keeps its catalog pool name", %{account: account, prefix: prefix} do
       assert {:ok, %{pool_name: pool_name}} = Dispatch.resolve_dispatch_target(account, ["tuist-old-xcode"])
       assert pool_name == "#{prefix}-26-5"
+    end
+
+    test "a flagged account's profile runs on the racked bundle holding its Xcode", %{account: account, prefix: prefix} do
+      stub(Environment, :runner_macos_bundles, fn -> [%{name: "bundle-26", xcode_versions: ["26.6", "26.4.1"]}] end)
+
+      stub(Environment, :runners_site_pools, fn ->
+        %{
+          "#{prefix}-ber1-26-6" => %{site: "ber1", platform: :macos},
+          "#{prefix}-ber1-bundle-26" => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      stub(FeatureFlags, :runner_xcode_bundles_enabled?, fn %{id: id} -> id == account.id end)
+
+      assert {:ok, %{pool_name: bundle_pool}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
+      assert bundle_pool == "#{prefix}-ber1-bundle-26"
+
+      # An Xcode no bundle holds keeps its own pool.
+      assert {:ok, %{pool_name: own_pool}} = Dispatch.resolve_dispatch_target(account, ["tuist-old-xcode"])
+      assert own_pool == "#{prefix}-26-5"
+    end
+
+    test "without the flag or a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do
+      stub(Environment, :runner_macos_bundles, fn -> [%{name: "bundle-26", xcode_versions: ["26.6"]}] end)
+      stub(FeatureFlags, :runner_xcode_bundles_enabled?, fn _ -> false end)
+      assert {:ok, %{pool_name: unflagged}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
+      assert unflagged == "#{prefix}-ber1-26-6"
+
+      stub(FeatureFlags, :runner_xcode_bundles_enabled?, fn _ -> true end)
+      assert {:ok, %{pool_name: unracked}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
+      assert unracked == "#{prefix}-ber1-26-6"
     end
   end
 

@@ -1424,7 +1424,9 @@ defmodule Tuist.Runners do
         with {:ok, %{dispatch_label: pool_dispatch_label, runner_labels: runner_labels} = pool} <-
                Dispatch.pool_summary_by_name(fleet_name),
              dispatch_label = pick_dispatch_label(candidate, pool_dispatch_label),
-             name_prefix = runner_name_prefix(sa_name, resources, pool, Map.get(context, :guest, %{})),
+             xcode_version = job_xcode_version(candidate, resources, pool),
+             name_prefix =
+               runner_name_prefix(sa_name, resources, named_pool(pool, xcode_version), Map.get(context, :guest, %{})),
              :ok <- stamp_owner_label(namespace, pod_name, account),
              {:ok, credential, runner_name} <-
                mint_credential(account, candidate, name_prefix, dispatch_label, runner_labels),
@@ -1498,7 +1500,7 @@ defmodule Tuist.Runners do
              fleet_on_cluster_network: Catalog.fleet_on_cluster_network?(fleet_name),
              fleet_platform: Catalog.fleet_platform(fleet_name),
              fleet_site: Map.get(context, :site),
-             xcode_version: job_xcode_version(candidate, resources, pool),
+             xcode_version: xcode_version,
              # Per-account cache-signing grant — trusted jobs only. nil for an
              # untrusted (fork) job or when minting is unconfigured; the runner
              # then falls back to the MAC default (machine-local), so an
@@ -1544,6 +1546,13 @@ defmodule Tuist.Runners do
   end
 
   defp job_xcode_version(_candidate, _resources, _pool), do: nil
+
+  # A bundle pool holds several Xcodes, so its runners are named after the
+  # Xcode the job selects, like a catalog pool's.
+  defp named_pool(%{xcode_bundle: bundle} = pool, xcode_version) when is_binary(bundle),
+    do: %{pool | xcode_version: xcode_version}
+
+  defp named_pool(pool, _xcode_version), do: pool
 
   defp runner_grant_site(fleet_name, context) do
     case Catalog.fleet_platform(fleet_name) do

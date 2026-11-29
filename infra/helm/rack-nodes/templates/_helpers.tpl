@@ -55,12 +55,16 @@ deploy, which resolves it) an Xcode without an override is skipped.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- /* Xcode bundles (`runnersFleet.bundles`) are runner image profiles of their own name. */ -}}
+{{- range $bundle := (.Values.runnersFleet.bundles | default list) -}}
+{{- $catalog = append $catalog ($bundle.name | toString) -}}
+{{- end -}}
 {{- $overrides := .Values.runnersFleet.xcodeOverrides | default dict -}}
 {{- $stacked := dig "stackedImages" false (.Values.rackFleet.runners | default dict) -}}
 {{- range $xcode := (.Values.rackFleet.imageCache.prewarm | default list) -}}
 {{- $xcode = $xcode | toString -}}
 {{- if not (has $xcode $catalog) -}}
-{{- fail (printf "rackFleet.imageCache.prewarm names Xcode %s, which is not in the macOS catalog (runnersFleet.xcodeVersions on runnersFleet.macosVersions)" $xcode) -}}
+{{- fail (printf "rackFleet.imageCache.prewarm names Xcode %s, which is not in the macOS catalog (runnersFleet.xcodeVersions on runnersFleet.macosVersions) or runnersFleet.bundles" $xcode) -}}
 {{- end -}}
 {{- $tag := dig $xcode "imageTag" "" $overrides -}}
 {{- if and (not $tag) $.Values.runnersFleet.runnerImageSemver -}}
