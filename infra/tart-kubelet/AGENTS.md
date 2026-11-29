@@ -50,7 +50,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   labelled `tuist.dev/runner-golden-budgets=true`, keyed by fleet, valued in
   images, rendered from `rackFleet.runners.goldenBudget`) keeps the same images
   on every host. The catalog pools' images (pools with a
-  `tuist.dev/xcode-version` label, so not the smoke pool or a pinned image) are
+  `tuist.dev/xcode-version` or `tuist.dev/xcode-bundle` label, so not the smoke
+  pool or a pinned image; staging sizes a bundle's whole-image pull to 140 GiB) are
   ranked by warm floor, then by the pools' `status.lastDemandAt` (stamped by the
   runners-controller's autoscaler) to the day, then whether the host holds
   them. Staging pulls what the top `budget` lines run next that the host lacks;
@@ -124,7 +125,9 @@ workflow code runs in the guest. Never expose host credentials or masters.
   on its current image until every Ready, schedulable Node holding the
   current image's golden label also
   holds the new one (`.github/scripts/runner-image-staging-gate.sh`, run by
-  `server-deployment.yml` before the chart upgrade), and `announce` waits for
+  `server-deployment.yml` before the chart upgrade); a Node whose golden budget
+  leaves the pool's line out never stages it and is not waited on (the gate
+  ranks lines as `rankImageLines` does), and `announce` waits for
   the same before it dispatches the release's deploy. An hour after an image
   was first announced (`tuist.dev/runner-image-announced-at-by-image`, per
   key, falling back to `tuist.dev/runner-image-announced-at`) the deploy moves

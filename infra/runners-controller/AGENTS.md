@@ -218,7 +218,18 @@ cancellable and leaves the reserve intact. See
     chosen; the growth then waits for them to finish. Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
-    would otherwise retire another runner for it. Daemon Pods are read
+    would otherwise retire another runner for it. While a growth waits, and
+    for 30 s after the last one went through, the fleet's sandbox reporter
+    taints the node `tuist.dev/sandbox-growth=true:PreferNoSchedule`, so
+    pools refill retired runners on other nodes while any has room. The
+    `tuist.dev/sandbox-growth-since` annotation records when the taint went
+    on; the PodResizePending condition cannot, since the kubelet resets its
+    transition time whenever the deferral's message changes. A runner bound
+    to the node after that took the memory the growth waits for, so it is
+    retired once unclaimed for 10 s (`arrivalGrace`) instead of after
+    `preemptionGrace`, and a remembered runner that already left stops
+    counting as freeing once a runner bound after its retirement took its
+    memory. Daemon Pods are read
     through the uncached `APIReader`, since the manager caches only the
     runners namespace. A failed read propagates to the existing autoscaler
     fallback and prevents sandbox preemption or new host reservation.
@@ -1609,6 +1620,12 @@ are gone first. The CAPI provider holds kubelet config re-pushes on such hosts
 for the same reason, and the check counts a runner Pod with a Pod-level CPU
 budget, so keep that budget only on exclusive-CPU Pods.
 Why and how to roll it out: `infra/cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`.
+
+- `guestVCPUs` (exclusive pools only) appends `maxcpus=` to the Pod's Kata
+  `kernel_params` so the guest runs one vCPU per pinned core; set
+  `pod.cpuMilli` to twice the vCPUs. `isStaleExclusiveCPUs` compares only the
+  `maxcpus=` value, so changing it rolls idle Pods. See
+  `../cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`.
 
 ## Linux cache volumes
 

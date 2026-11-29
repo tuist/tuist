@@ -156,11 +156,12 @@ defmodule Condukt.Sessions do
       deploy does. The turn is not aborted, parked tool calls are not
       cancelled, and the sandbox processes they follow, such as a parked
       `Condukt.Tools.Bash` command, keep running for the node that starts
-      the session again. The session there does not get the parked calls
-      back yet: that needs a durable turn journal (see the Waiting for
-      Events guide). Until then, those commands run until their own
-      timeout with nothing reading or stopping them, and their process
-      state stays in the sandbox. Defaults to `false`.
+      the session again. With a journal-capable store, the new owner calls
+      `Condukt.Session.resume/2` to restore waits, early signals and the
+      original deadlines (see the Waiting for Events guide). The active
+      journaled input settles when that resumed run ends. Without a journal,
+      the parked waits are lost while the commands keep running until their
+      own timeout, with their process state in the sandbox. Defaults to `false`.
   """
   def stop(id, opts \\ []) do
     case whereis(id) do

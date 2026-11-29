@@ -24,10 +24,23 @@ const upcomingImagesLabel = "tuist.dev/upcoming-runner-images"
 // xcodeVersionLabel and runnerImageVariantLabel are the RunnerPool labels the
 // chart renders on a pool that follows the catalog's image for its Xcode:
 // `standalone` or `stacked`. A pool that pins its own image has no variant.
+// A pool of an Xcode bundle (one image holding several Xcodes) carries
+// xcodeBundleLabel, the bundle's name, in place of xcodeVersionLabel; the
+// release keys its images by that name.
 const (
 	xcodeVersionLabel       = "tuist.dev/xcode-version"
+	xcodeBundleLabel        = "tuist.dev/xcode-bundle"
 	runnerImageVariantLabel = "tuist.dev/runner-image-variant"
 )
+
+// catalogLine is the catalog line the pool follows: its Xcode, or its
+// bundle's name, and "" for a pool that pins its own image.
+func (p runnerPoolSpec) catalogLine() string {
+	if xcode := p.Metadata.Labels[xcodeVersionLabel]; xcode != "" {
+		return xcode
+	}
+	return p.Metadata.Labels[xcodeBundleLabel]
+}
 
 // runnerPoolOwnerLabel is the account the Tuist server stamps on a runner Pod
 // when the Pod claims a job.
@@ -59,7 +72,7 @@ func listUpcomingImages(ctx context.Context, k8s client.Reader, namespace string
 // forPool returns the image pool moves to next, or "" when it stays on its
 // image, pins its own or would leave its repository.
 func (u upcomingImages) forPool(pool runnerPoolSpec) string {
-	xcode := pool.Metadata.Labels[xcodeVersionLabel]
+	xcode := pool.catalogLine()
 	variant := pool.Metadata.Labels[runnerImageVariantLabel]
 	if xcode == "" || variant == "" {
 		return ""
@@ -148,7 +161,7 @@ func (p *Prewarmer) stage(ctx context.Context) {
 		}
 		// A later image may be an overlay that fits where this one does not.
 		overlay := sharesHeldBase(pools, upcoming, held, image)
-		if !roomToPull(disk, overlay, defaultGoldenReclaimFreeFloor) {
+		if !roomToPull(disk, pullBytes(overlay, bundleImage(pools, upcoming, image)), defaultGoldenReclaimFreeFloor) {
 			logger.Info("not staging runner image on disk space", "freePercent", disk.FreePercent(), "overlay", overlay, "image", image)
 			continue
 		}
@@ -179,7 +192,36 @@ func (p *Prewarmer) stage(ctx context.Context) {
 const (
 	overlayPullBytes = 4 << 30
 	imagePullBytes   = 80 << 30
+	// An Xcode bundle's image holds three Xcodes on one base: about 105 GB
+	// in the registry against about 60 GB for one Xcode's.
+	bundlePullBytes = 140 << 30
 )
+
+// pullBytes bounds what a pull writes: an overlay, a bundle's whole image or
+// one Xcode's.
+func pullBytes(overlay, bundle bool) uint64 {
+	switch {
+	case overlay:
+		return overlayPullBytes
+	case bundle:
+		return bundlePullBytes
+	default:
+		return imagePullBytes
+	}
+}
+
+// bundleImage reports whether image is what a bundle's pool runs or moves to.
+func bundleImage(pools []runnerPoolSpec, upcoming upcomingImages, image string) bool {
+	for _, pool := range pools {
+		if pool.Metadata.Labels[xcodeBundleLabel] == "" {
+			continue
+		}
+		if pool.Spec.Image == image || upcoming.forPool(pool) == image {
+			return true
+		}
+	}
+	return false
+}
 
 // roomToPull reports whether a staging or follow pull fits on disk: it must
 // leave the host at or above floor, the golden reclaim floor, so the GC does
@@ -189,13 +231,9 @@ const (
 // release 0.69.0's 27.2 image in 3.5 hours. Should an overlay estimate be
 // wrong because the release rebuilt its base, the whole image still leaves
 // a rack host near 11% free at the 15% floor, above DiskPressure's 10%.
-func roomToPull(disk hostdisk.Stats, overlay bool, floor float64) bool {
+func roomToPull(disk hostdisk.Stats, bytes uint64, floor float64) bool {
 	if disk.TotalBytes == 0 {
 		return true
-	}
-	var bytes uint64 = imagePullBytes
-	if overlay {
-		bytes = overlayPullBytes
 	}
 	if bytes >= disk.FreeBytes {
 		return false

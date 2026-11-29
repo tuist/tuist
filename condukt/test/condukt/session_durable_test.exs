@@ -22,6 +22,14 @@ defmodule Condukt.SessionDurableTest do
     use Condukt
   end
 
+  defmodule Answer do
+    @behaviour Condukt.Signal
+
+    @impl true
+    def cast(value) when is_binary(value), do: {:ok, String.trim(value)}
+    def cast(_value), do: {:error, :expected_text}
+  end
+
   defmodule ReplaceImage do
     @behaviour Condukt.Hooks
 
@@ -47,6 +55,25 @@ defmodule Condukt.SessionDurableTest do
 
     @impl true
     def clear(_opts), do: :ok
+  end
+
+  defmodule PausingInbox do
+    @behaviour Condukt.Sessions.Inbox
+
+    @impl true
+    defdelegate put(input, opts), to: Inbox.Memory
+
+    @impl true
+    def take(id, opts) do
+      result = Inbox.Memory.take(id, opts)
+
+      if match?({:ok, [_ | _]}, result) do
+        send(Keyword.fetch!(opts, :test_pid), {:input_taken, self()})
+        receive do: (:continue -> result)
+      else
+        result
+      end
+    end
   end
 
   # A runtime that traps exits, so stopping its worker takes the
@@ -98,14 +125,469 @@ defmodule Condukt.SessionDurableTest do
 
     @impl true
     def append_journal(records, opts) do
-      if Enum.any?(records, fn {kind, _id, _payload} -> kind in Keyword.get(opts, :fail_on, []) end),
-        do: {:error, :disk_full},
-        else: Memory.append_journal(records, opts)
+      parking_failures = if opts[:parking_failures], do: Agent.get(opts[:parking_failures], & &1), else: []
+
+      if Enum.any?(records, fn
+           {:parking, _id, {kind, _, _}} -> kind in parking_failures
+           {:parking, _id, {kind, _}} -> kind in parking_failures
+           {:parking, _id, kind} -> kind in parking_failures
+           {:tool_intent, _id, %{phase: :wake}} -> :wake in parking_failures
+           {kind, _id, _payload} -> kind in Keyword.get(opts, :fail_on, [])
+         end),
+         do: {:error, :disk_full},
+         else: Memory.append_journal(records, opts)
     end
   end
 
   setup do
     %{key: {:durable_test, make_ref()}}
+  end
+
+  describe "durable parking" do
+    @tag :tmp_dir
+    test "restores a disk-backed wait only on explicit resume and retains closed keys after snapshot", %{
+      key: key,
+      tmp_dir: cwd
+    } do
+      owner = self()
+
+      tool =
+        parking_tool(
+          fn _, _ ->
+            send(owner, :called)
+            {:park, %{question: 7}, signals: [{Answer, "approval"}, {Answer, "sibling"}]}
+          end,
+          fn event, state, _ ->
+            send(owner, {:woke, event, state})
+            {:ok, "approved"}
+          end,
+          read_only: true
+        )
+
+      completed =
+        Condukt.tool(
+          name: "completed",
+          description: "Finishes first",
+          parameters: %{type: "object", properties: %{}},
+          read_only: true,
+          call: fn _, _ ->
+            send(owner, :completed)
+            {:ok, "retained result"}
+          end
+        )
+
+      tools = [tool, completed]
+      opts = [session_store: Disk, session_store_opts: [path: Path.join(cwd, "parking.store")]]
+      {model, _} = LLMProvider.model([tool_call_response([{"call_1", "wait"}, {"call_2", "completed"}])])
+      {:ok, pid} = start_session(key, model, tools, opts)
+      task = Task.async(fn -> Condukt.run(pid, "ask") end)
+      assert %{tool_calls: [_]} = await(fn -> Condukt.Session.waiting(pid) end)
+      assert_received :called
+      assert_received :completed
+      kill(pid)
+      assert {:error, {:session_exit, :killed}} = Task.await(task)
+
+      {model, _} = LLMProvider.model([LLMProvider.text_response("done")])
+      {:ok, pid} = start_session(key, model, tools, opts)
+      assert Condukt.Session.interrupted(pid)
+      assert Condukt.Session.waiting(pid) == nil
+      refute_receive :called, 20
+      task = Task.async(fn -> Condukt.Session.resume(pid) end)
+      assert %{tool_calls: [%{tool_call_id: "call_1"}]} = await(fn -> Condukt.Session.waiting(pid) end)
+      assert :ok = Condukt.signal(pid, Answer, "approval", " yes ")
+      assert {:ok, "done"} = Task.await(task)
+      assert_receive {:woke, {:signal, {Answer, "approval"}, "yes"}, %{question: 7}}
+      refute_received :called
+      refute_received :completed
+
+      assert Enum.map(Enum.filter(Condukt.history(pid), &(&1.role == :tool_result)), & &1.content) == [
+               "approved",
+               "retained result"
+             ]
+
+      settle(pid)
+      GenServer.stop(pid)
+
+      {model, _} =
+        LLMProvider.model([
+          fn ->
+            send(owner, {:model_waiting, self()})
+            receive do: (:finish -> LLMProvider.text_response("next"))
+          end
+        ])
+
+      {:ok, pid} = start_session(key, model, [tool], opts)
+      task = Task.async(fn -> Condukt.run(pid, "next turn") end)
+      assert_receive {:model_waiting, worker}, 1000
+      assert {:error, :closed} = Condukt.signal(pid, Answer, "approval", "again")
+      assert {:error, :closed} = Condukt.signal(pid, Answer, "sibling", "again")
+      send(worker, :finish)
+      assert {:ok, "next"} = Task.await(task)
+    end
+
+    test "an early normalized signal survives a crash before the replay-safe call parks", %{key: key} do
+      owner = self()
+
+      tool =
+        parking_tool(
+          fn _, _ ->
+            send(owner, {:calling, self()})
+            receive do: (:park -> {:park, :early, signals: [{Answer, "early"}]})
+          end,
+          fn event, :early, _ ->
+            send(owner, {:early_wake, event})
+            {:ok, "received"}
+          end,
+          replay_safe: true
+        )
+
+      {model, _} = LLMProvider.model([tool_call_response("call_1", "wait")])
+      policy = Images.policy(owner, prepare: {Images, :fail, [{:wait, owner}]})
+      {:ok, pid} = start_session(key, model, [tool], image_policy: policy)
+      task = Task.async(fn -> Condukt.run(pid, "wait", images: [Images.attachment()]) end)
+      assert_receive {:preparer_waiting, preparer}, 1000
+      assert :ok = Condukt.signal(pid, Answer, "early", " retained ")
+      send(preparer, :finish)
+      assert_receive {:calling, _}, 1000
+      kill(pid)
+      assert {:error, {:session_exit, :killed}} = Task.await(task)
+      {model, _} = LLMProvider.model([LLMProvider.text_response("done")])
+      {:ok, pid} = start_session(key, model, [tool])
+      task = Task.async(fn -> Condukt.Session.resume(pid) end)
+      assert_receive {:calling, worker}, 1000
+      assert {:error, :duplicate} = Condukt.signal(pid, Answer, "early", "different")
+      send(worker, :park)
+      assert {:ok, "done"} = Task.await(task)
+      assert_receive {:early_wake, {:signal, {Answer, "early"}, "retained"}}
+    end
+
+    for expired? <- [false, true] do
+      @tag expired: expired?
+      test "rearms the original absolute deadline, expired=#{expired?}", %{key: key, expired: expired?} do
+        owner = self()
+
+        deadline =
+          DateTime.utc_now()
+          |> DateTime.add(if(expired?, do: 100, else: 1500), :millisecond)
+          |> DateTime.truncate(:millisecond)
+
+        tool =
+          parking_tool(
+            fn _, _ ->
+              send(owner, :called)
+              {:park, :deadline, signals: [{Answer, "late"}], until: deadline}
+            end,
+            fn :timeout, :deadline, _ ->
+              send(owner, :timed_out)
+              {:ok, "expired"}
+            end
+          )
+
+        {model, _} = LLMProvider.model([tool_call_response("call_1", "wait")])
+        {:ok, pid} = start_session(key, model, [tool])
+        task = Task.async(fn -> Condukt.run(pid, "wait") end)
+        assert await(fn -> Condukt.Session.waiting(pid) end)
+        assert_received :called
+        kill(pid)
+        assert {:error, {:session_exit, :killed}} = Task.await(task)
+        if expired?, do: Process.sleep(120)
+        {model, _} = LLMProvider.model([LLMProvider.text_response("done")])
+        {:ok, pid} = start_session(key, model, [tool])
+        refute_receive :timed_out, 20
+        task = Task.async(fn -> Condukt.Session.resume(pid) end)
+
+        if !expired? do
+          assert %{wake_at: restored} = await(fn -> Condukt.Session.waiting(pid) end)
+          assert DateTime.compare(restored, deadline) == :eq
+          refute_receive :timed_out, 20
+        end
+
+        assert {:ok, "done"} = Task.await(task)
+        assert_receive :timed_out
+        refute_received :called
+        assert {:error, :closed} = Condukt.signal(pid, Answer, "late", "too late")
+      end
+    end
+
+    for safe? <- [false, true] do
+      @tag replay_safe: safe?
+      test "an interrupted wake obeys replay safety, safe=#{safe?}", %{key: key, replay_safe: safe?} do
+        owner = self()
+
+        tool =
+          parking_tool(
+            fn _, _ ->
+              send(owner, :called)
+              {:park, :effect, signals: [{Answer, "effect"}]}
+            end,
+            fn event, :effect, _ ->
+              send(owner, {:effect, event, self()})
+              receive do: (:finish -> {:ok, "effect finished"})
+            end,
+            replay_safe: safe?
+          )
+
+        {model, _} = LLMProvider.model([tool_call_response("call_1", "wait")])
+        {:ok, pid} = start_session(key, model, [tool])
+        task = Task.async(fn -> Condukt.run(pid, "wait") end)
+        assert await(fn -> Condukt.Session.waiting(pid) end)
+        assert_received :called
+        assert :ok = Condukt.signal(pid, Answer, "effect", "go")
+        assert_receive {:effect, event, _}, 1000
+        kill(pid)
+        assert {:error, {:session_exit, :killed}} = Task.await(task)
+        {model, _} = LLMProvider.model([LLMProvider.text_response("recovered")])
+        # A later declaration cannot retroactively make an effect safe.
+        {:ok, pid} = start_session(key, model, [%{tool | replay_safe: true}])
+        task = Task.async(fn -> Condukt.Session.resume(pid) end)
+
+        if safe? do
+          assert_receive {:effect, ^event, worker}, 1000
+          send(worker, :finish)
+        end
+
+        assert {:ok, "recovered"} = Task.await(task)
+        refute_received :called
+
+        if not safe? do
+          refute_received {:effect, _, _}
+          assert Enum.any?(Condukt.history(pid), &match?(%Message{role: :tool_result, content: {:error, _}}, &1))
+        end
+      end
+    end
+
+    test "a repark replaces its old wake intent and restored parking only affects its own round", %{key: key} do
+      owner = self()
+
+      tool =
+        parking_tool(
+          fn _, _ ->
+            send(owner, :initial_call)
+            {:park, :first, signals: [{Answer, "first"}]}
+          end,
+          fn
+            {:signal, _, value}, :first, _ -> {:park, {:second, value}, signals: [{Answer, "second"}]}
+            {:signal, _, value}, {:second, previous}, _ -> {:ok, previous <> value}
+          end
+        )
+
+      finished =
+        Condukt.tool(
+          name: "finished",
+          description: "Finishes",
+          parameters: %{type: "object", properties: %{}},
+          call: fn _, _ -> {:ok, "next round"} end
+        )
+
+      {model, _} = LLMProvider.model([tool_call_response("call_1", "wait")])
+      {:ok, pid} = start_session(key, model, [tool, finished])
+      task = Task.async(fn -> Condukt.run(pid, "wait") end)
+      assert await(fn -> Condukt.Session.waiting(pid) end)
+      assert_received :initial_call
+      assert :ok = Condukt.signal(pid, Answer, "first", "one")
+
+      assert await(fn ->
+               case Condukt.Session.waiting(pid) do
+                 %{tool_calls: [%{signals: [{Answer, "second"}]}]} -> true
+                 _ -> false
+               end
+             end)
+
+      kill(pid)
+      assert {:error, {:session_exit, :killed}} = Task.await(task)
+      {model, _} = LLMProvider.model([tool_call_response("call_1", "finished"), LLMProvider.text_response("done")])
+      {:ok, pid} = start_session(key, model, [tool, finished])
+      task = Task.async(fn -> Condukt.Session.resume(pid) end)
+      assert await(fn -> Condukt.Session.waiting(pid) end)
+      assert {:error, :duplicate} = Condukt.signal(pid, Answer, "first", "again")
+      assert :ok = Condukt.signal(pid, Answer, "second", "two")
+      assert {:ok, "done"} = Task.await(task)
+
+      assert Enum.map(Enum.filter(Condukt.history(pid), &(&1.role == :tool_result)), & &1.content) == [
+               "onetwo",
+               "next round"
+             ]
+
+      refute_received :initial_call
+    end
+
+    test "a failed woken result cannot attach its wait to a later unsafe call with the same id", %{key: key} do
+      owner = self()
+
+      wait =
+        parking_tool(
+          fn _, _ -> {:park, :old, signals: [{Answer, "old"}]} end,
+          fn _, :old, _ -> {:ok, "old result"} end
+        )
+
+      effect =
+        Condukt.tool(
+          name: "effect",
+          description: "Makes an effect",
+          parameters: %{type: "object", properties: %{}},
+          call: fn _, context ->
+            send(owner, :effect_made)
+            exit_worker(context, :boom)
+          end,
+          wake: fn _, _, _ ->
+            send(owner, :wrong_wake)
+            {:ok, "wrong"}
+          end
+        )
+
+      {model, _} = LLMProvider.model([tool_call_response("same", "wait"), tool_call_response("same", "effect")])
+
+      {:ok, pid} =
+        start_session(key, model, [wait, effect], session_store: {FailingStore, fail_on: [:tool_result]})
+
+      task = Task.async(fn -> Condukt.run(pid, "wait then effect") end)
+      assert await(fn -> Condukt.Session.waiting(pid) end)
+      assert :ok = Condukt.signal(pid, Answer, "old", "go")
+      assert {:error, {:turn_crashed, _}} = Task.await(task)
+      assert_receive :effect_made
+      kill(pid)
+
+      {model, _} = LLMProvider.model([LLMProvider.text_response("uncertain")])
+      {:ok, pid} = start_session(key, model, [wait, effect])
+      assert {:ok, "uncertain"} = Condukt.Session.resume(pid)
+      refute_received :wrong_wake
+      refute_received :effect_made
+      assert Enum.any?(Condukt.history(pid), &match?(%Message{role: :tool_result, content: {:error, _}}, &1))
+    end
+
+    test "a failed abort commit does not cancel or report an aborted wait", %{key: key} do
+      owner = self()
+      failures = start_supervised!({Agent, fn -> [:end_turn] end})
+
+      wait =
+        parking_tool(
+          fn _, _ -> {:park, nil, signals: [{Answer, "abort"}]} end,
+          fn _, nil, _ -> {:ok, "completed"} end,
+          cancel: fn _, _ -> send(owner, :cancelled) end
+        )
+
+      {model, _} = LLMProvider.model([tool_call_response("wait", "wait")])
+      {:ok, pid} = start_session(key, model, [wait], session_store: {FailingStore, parking_failures: failures})
+      task = Task.async(fn -> Condukt.run(pid, "wait", request_id: "abort") end)
+      assert await(fn -> Condukt.Session.waiting(pid) end)
+      assert catch_exit(Condukt.abort(pid))
+      assert {:error, {:session_exit, {:journal_failed, :disk_full}}} = Task.await(task)
+      refute_received :cancelled
+
+      {model, _} = LLMProvider.model([LLMProvider.text_response("resumed")])
+      {:ok, pid} = start_session(key, model, [wait])
+      task = Task.async(fn -> Condukt.Session.resume(pid) end)
+      assert await(fn -> Condukt.Session.waiting(pid) end)
+      assert :ok = Condukt.signal(pid, Answer, "abort", "go")
+      assert {:ok, "resumed"} = Task.await(task)
+    end
+
+    test "failed signal appends neither apply nor acknowledge delivery and allow retry", %{key: key} do
+      owner = self()
+      {:ok, failures} = Agent.start_link(fn -> [:signal] end)
+      on_exit(fn -> if Process.alive?(failures), do: Agent.stop(failures) end)
+
+      tool =
+        parking_tool(
+          fn _, _ -> {:park, nil, signals: [{Answer, "retry"}]} end,
+          fn event, nil, _ ->
+            send(owner, {:delivered, event})
+            {:ok, "ok"}
+          end
+        )
+
+      {model, _} = LLMProvider.model([tool_call_response("call_1", "wait"), LLMProvider.text_response("done")])
+      {:ok, pid} = start_session(key, model, [tool], session_store: {FailingStore, parking_failures: failures})
+      task = Task.async(fn -> Condukt.run(pid, "wait") end)
+      assert waiting = await(fn -> Condukt.Session.waiting(pid) end)
+      assert {:error, {:journal_failed, :disk_full}} = Condukt.signal(pid, Answer, "retry", "first")
+      assert Condukt.Session.waiting(pid) == waiting
+      refute_received {:delivered, _}
+      Agent.update(failures, fn _ -> [] end)
+      assert :ok = Condukt.signal(pid, Answer, "retry", "second")
+      assert {:ok, "done"} = Task.await(task)
+      assert_receive {:delivered, {:signal, {Answer, "retry"}, "second"}}
+    end
+
+    test "refuses a park whose append fails without starting a wait", %{key: key} do
+      owner = self()
+      failures = start_supervised!({Agent, fn -> [:park] end})
+
+      tool =
+        parking_tool(
+          fn _, _ -> {:park, :not_saved, timeout: 0} end,
+          fn _, _, _ ->
+            send(owner, :unexpected_wake)
+            {:ok, "wrong"}
+          end
+        )
+
+      {model, _} = LLMProvider.model([tool_call_response("call_1", "wait"), LLMProvider.text_response("refused")])
+      {:ok, pid} = start_session(key, model, [tool], session_store: {FailingStore, parking_failures: failures})
+      assert {:ok, "refused"} = Condukt.run(pid, "wait")
+
+      assert Enum.any?(
+               Condukt.history(pid),
+               &match?(%Message{content: {:error, {:invalid_park, {:journal_failed, :disk_full}}}}, &1)
+             )
+
+      assert Condukt.Session.waiting(pid) == nil
+      refute_received :unexpected_wake
+    end
+
+    test "a failed deadline append stops without waking and a restart can resume the overdue wait", %{key: key} do
+      owner = self()
+      failures = start_supervised!({Agent, fn -> [:timeout] end})
+
+      tool =
+        parking_tool(
+          fn _, _ -> {:park, :saved, timeout: 100} end,
+          fn :timeout, :saved, _ ->
+            send(owner, :deadline_wake)
+            {:ok, "expired"}
+          end
+        )
+
+      {model, _} = LLMProvider.model([tool_call_response("call_1", "wait")])
+      {:ok, pid} = start_session(key, model, [tool], session_store: {FailingStore, parking_failures: failures})
+      task = Task.async(fn -> Condukt.run(pid, "wait") end)
+      assert await(fn -> Condukt.Session.waiting(pid) end)
+      assert {:error, {:session_exit, {:journal_failed, :disk_full}}} = Task.await(task)
+      refute_received :deadline_wake
+      {model, _} = LLMProvider.model([LLMProvider.stream_response([{:text, "done"}])])
+      {:ok, pid} = start_session(key, model, [tool])
+      events = Condukt.Session.resume_stream(pid) |> Enum.to_list()
+      assert {:text, "done"} in events
+      assert :agent_end in events
+      assert_receive :deadline_wake
+    end
+
+    test "a failed wake intent never executes the callback", %{key: key} do
+      owner = self()
+      failures = start_supervised!({Agent, fn -> [:wake] end})
+
+      tool =
+        parking_tool(
+          fn _, _ -> {:park, nil, signals: [{Answer, "intent"}]} end,
+          fn _, _, _ ->
+            send(owner, :unexpected_effect)
+            {:ok, "wrong"}
+          end
+        )
+
+      {model, _} = LLMProvider.model([tool_call_response("call_1", "wait"), LLMProvider.text_response("not run")])
+      {:ok, pid} = start_session(key, model, [tool], session_store: {FailingStore, parking_failures: failures})
+      task = Task.async(fn -> Condukt.run(pid, "wait") end)
+      assert await(fn -> Condukt.Session.waiting(pid) end)
+      assert :ok = Condukt.signal(pid, Answer, "intent", "go")
+      assert {:ok, "not run"} = Task.await(task)
+      refute_received :unexpected_effect
+
+      assert Enum.any?(Condukt.history(pid), fn
+               %Message{role: :tool_result, content: {:error, text}} -> text =~ "could not record"
+               _ -> false
+             end)
+    end
   end
 
   describe "prepared images" do
@@ -1841,6 +2323,131 @@ defmodule Condukt.SessionDurableTest do
       assert await_reports(inbox, sender, 1) == ["[session #{id} answered] It crashed."]
     end
 
+    test "drain before the worker commits its start settles the taken input", %{
+      key: key,
+      id: id,
+      inbox: inbox,
+      sender: sender
+    } do
+      owner = self()
+
+      receiver_tool =
+        parking_tool(
+          fn _, _ -> {:park, nil, signals: [{Condukt.Sessions.Settled, "reply"}]} end,
+          fn {:signal, _, %{outcome: outcome}}, nil, _ ->
+            send(owner, {:settled, outcome})
+            {:ok, "received"}
+          end
+        )
+
+      {receiver_model, _} =
+        LLMProvider.model([tool_call_response("receiver", "wait"), LLMProvider.text_response("received")])
+
+      {:ok, receiver} =
+        start_supervised_session(sender, {key, :receiver}, receiver_model, inbox: inbox, tools: [receiver_tool])
+
+      receiver_task = Task.async(fn -> Condukt.run(receiver, "await child") end)
+      assert await(fn -> Condukt.Session.waiting(receiver) end)
+      pausing_inbox = {PausingInbox, Keyword.put(elem(inbox, 1), :test_pid, owner)}
+      {model, _} = LLMProvider.model([])
+      {:ok, pid} = start_supervised_session(id, key, model, inbox: pausing_inbox)
+
+      assert :ok =
+               Condukt.Sessions.submit(id, "wait",
+                 request_id: "before-start",
+                 from: sender,
+                 notify: "reply",
+                 inbox: pausing_inbox
+               )
+
+      assert_receive {:input_taken, ^pid}, 1000
+      stop = Task.async(fn -> Condukt.Sessions.stop(id, drain: true) end)
+
+      assert await(fn ->
+               {:messages, messages} = Process.info(pid, :messages)
+               Enum.any?(messages, &match?({:system, _, {:terminate, {:shutdown, :drain}}}, &1))
+             end)
+
+      send(pid, :continue)
+      assert :ok = Task.await(stop)
+      assert {:ok, []} = Memory.load_journal(key: key)
+      assert_receive {:settled, :aborted}, 2000
+      assert {:ok, "received"} = Task.await(receiver_task)
+    end
+
+    for drain? <- [false, true] do
+      @tag drain: drain?
+      test "parking shutdown leaves the submitted input for its resumed outcome, drain=#{drain?}", %{
+        key: key,
+        id: id,
+        inbox: inbox,
+        sender: sender,
+        drain: drain?
+      } do
+        owner = self()
+
+        receiver_tool =
+          parking_tool(
+            fn _, _ -> {:park, nil, signals: [{Condukt.Sessions.Settled, "reply"}]} end,
+            fn {:signal, _, %{outcome: outcome}}, nil, _ ->
+              send(owner, {:settled, outcome})
+              {:ok, "received"}
+            end
+          )
+
+        {receiver_model, _} =
+          LLMProvider.model([tool_call_response("receiver", "wait"), LLMProvider.text_response("received")])
+
+        {:ok, receiver} =
+          start_supervised_session(sender, {key, :receiver}, receiver_model, inbox: inbox, tools: [receiver_tool])
+
+        receiver_task = Task.async(fn -> Condukt.run(receiver, "await child") end)
+        assert await(fn -> Condukt.Session.waiting(receiver) end)
+        failures = start_supervised!({Agent, fn -> [:timeout] end})
+
+        wait =
+          parking_tool(
+            fn _, _ -> {:park, nil, timeout: 100} end,
+            fn :timeout, nil, _ -> {:ok, "finished"} end,
+            cancel: fn _, _ -> send(owner, :cancelled) end
+          )
+
+        {model, _} = LLMProvider.model([LLMProvider.stream_response([{:tool_call, "call_1", "wait", %{}}])])
+
+        {:ok, pid} =
+          start_supervised_session(id, key, model,
+            inbox: inbox,
+            tools: [wait],
+            session_store: {FailingStore, parking_failures: failures}
+          )
+
+        monitor = Process.monitor(pid)
+
+        assert :ok =
+                 Condukt.Sessions.submit(id, "wait",
+                   request_id: "parked-input",
+                   from: sender,
+                   notify: "reply",
+                   inbox: inbox
+                 )
+
+        if drain? do
+          assert await(fn -> Condukt.Session.waiting(pid) end)
+          assert :ok = Condukt.Sessions.stop(id, drain: true)
+          assert_receive {:DOWN, ^monitor, :process, ^pid, {:shutdown, :drain}}, 2000
+        else
+          assert_receive {:DOWN, ^monitor, :process, ^pid, {:journal_failed, :disk_full}}, 2000
+        end
+
+        {model, _} = LLMProvider.model([LLMProvider.text_response("resumed")])
+        {:ok, pid} = start_supervised_session(id, key, model, inbox: inbox, tools: [wait])
+        assert {:ok, "resumed"} = Condukt.Session.resume(pid)
+        assert {:ok, "received"} = Task.await(receiver_task)
+        assert_receive {:settled, {:ok, "resumed"}}
+        refute_received :cancelled
+      end
+    end
+
     test "that cannot resume its run is settled, and the next input starts", %{
       key: key,
       id: id,
@@ -1933,6 +2540,21 @@ defmodule Condukt.SessionDurableTest do
   defp exit_worker(context, reason) do
     Process.exit(:sys.get_state(context.agent).turn.worker, reason)
     receive do: (:never -> {:ok, "unreachable"})
+  end
+
+  defp parking_tool(call, wake, opts \\ []) do
+    Condukt.tool(
+      Keyword.merge(
+        [
+          name: "wait",
+          description: "Waits for an external event",
+          parameters: %{type: "object", properties: %{}},
+          call: call,
+          wake: wake
+        ],
+        opts
+      )
+    )
   end
 
   defp start_session(key, model, tools, opts \\ []) do

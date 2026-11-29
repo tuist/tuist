@@ -332,11 +332,11 @@ default is 5; pass `restart_limit: n` when starting the session, set
 * Only the native agent loop is journaled. Runtime-backed agents such as
   `Condukt.AgentRuntimes.Codex` own their loop, and keep the snapshot-only
   behaviour apart from request ids.
-* A parked tool call (see the [Parking guide](parking.md)) stores its intent
-  when it first runs and its result when it wakes and finishes. What it waits
-  for is not stored, so a run interrupted while a call is parked resumes with
-  that call interrupted, or run again from the start when its tool is
-  replay-safe. Signals sent to the process that died are lost.
+* Parked calls, early signals and closed keys use the same journal (see the
+  [Parking guide](parking.md#durability)). Explicit resume restores their
+  waits and absolute deadlines. A wake callback that started but never
+  recorded a new park or result follows the tool's replay-safety policy;
+  the journal cannot prove whether an external effect completed.
 * A tool's partial output is not stored, only its result. Streamed text is
   shown before the response it belongs to is complete and stored; a crash
   mid-stream makes the whole request again on resume.

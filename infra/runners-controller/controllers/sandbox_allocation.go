@@ -58,6 +58,8 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	if err != nil {
 		return err
 	}
+	// A failed taint write must not hold up the grants, which expire.
+	taintErr := r.markSandboxGrowthNodes(ctx, nodes.Items, daemons, r.now())
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		for _, daemon := range daemons {
@@ -68,12 +70,12 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 			allocation.ObservedAt = observed
 			allocation.SiblingMemoryBytes = siblingMemory(daemon, daemons)
 			if err := r.SignalsClient.PublishSandboxAllocation(ctx, allocation); err != nil {
-				return fmt.Errorf("publish sandbox allocation for %s: %w", node.Name, err)
+				return errors.Join(fmt.Errorf("publish sandbox allocation for %s: %w", node.Name, err), taintErr)
 			}
 			metrics.RecordSandboxAllocation(daemon.grantNode(), daemon.memory, allocation.MemoryBytes, allocation.FreeBytes, float64(observed.Unix()))
 		}
 	}
-	return nil
+	return taintErr
 }
 
 // reportsSandboxAllocations is whether this pool publishes its fleet's

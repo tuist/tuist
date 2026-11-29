@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -535,4 +536,144 @@ func TestSandboxMemoryKeepsAppliedResourcesDuringShrink(t *testing.T) {
 	if len(daemons) != 1 || daemons[0].memory != 40*gib {
 		t.Fatalf("daemons = %+v, want the still-applied 40 GiB", daemons)
 	}
+}
+
+// growingSince gives the node the growth taint the reporter adds at `at`.
+func growingSince(node *corev1.Node, at time.Time) *corev1.Node {
+	node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule})
+	node.Annotations = map[string]string{sandboxGrowthSinceAnnotation: at.UTC().Format(time.RFC3339)}
+	return node
+}
+
+// scheduledAt sets when the runner was bound to its node.
+func scheduledAt(pod *corev1.Pod, at time.Time) *corev1.Pod {
+	pod.Status.Conditions = append(pod.Status.Conditions, corev1.PodCondition{
+		Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(at),
+	})
+	return pod
+}
+
+func TestAutoscaler_RetiresARunnerThatLandedOnAWaitingGrowthWithoutTheGrace(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 4, 8192, 0, 10)
+	deferred := preemptionNow.Add(-time.Minute)
+	r, c := sandboxFixture(t,
+		pool,
+		growingSince(linuxNode("node-a", 64), deferred),
+		// Waits for 16 GiB: every eligible runner below would be taken.
+		sandboxDaemonPod("sandboxd-a", "node-a", 24, 8, true),
+		// On the node before the growth was deferred: keeps the grace.
+		scheduledAt(idleLinuxRunner("was-here", pool.Name, "node-a", 8, 90*time.Second), deferred.Add(-2*time.Minute)),
+		// A refill that took the memory the growth was waiting for.
+		scheduledAt(idleLinuxRunner("refill", pool.Name, "node-a", 8, 20*time.Second), deferred.Add(30*time.Second)),
+		// A refill that may still claim the job it was created for.
+		scheduledAt(idleLinuxRunner("refill-just-warm", pool.Name, "node-a", 8, 5*time.Second), deferred.Add(50*time.Second)),
+	)
+
+	reconcileOnce(t, r, pool.Name)
+
+	if marked := markedPods(t, c, pool.Name); fmt.Sprint(marked) != "[refill=sandboxes]" {
+		t.Fatalf("marked = %v, want only the refill that has stayed unclaimed past arrivalGrace", marked)
+	}
+}
+
+func TestAutoscaler_TaintsNodesWhileASandboxGrowthWaits(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 0, 8192, 0, 10)
+	tier := corev1.Taint{Key: "tuist.dev/runner-tier", Value: "bare-metal", Effect: corev1.TaintEffectNoSchedule}
+	nodeA := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	nodeA.Spec.Taints = []corev1.Taint{tier}
+	// node-b still carries a taint from before a controller restart.
+	nodeB := linuxNodeWithResources("node-b", "runners-linux", 32, 64*1024)
+	nodeB.Spec.Taints = []corev1.Taint{tier, {Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule}}
+	daemon := sandboxDaemonPod("sandboxd-a", "node-a", 16, 8, true)
+	r, c := sandboxFixture(t, pool, nodeA, nodeB, daemon, sandboxDaemonPod("sandboxd-b", "node-b", 8, 8, false))
+	now := preemptionNow
+	r.Now = func() time.Time { return now }
+
+	taints := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, name := range []string{"node-a", "node-b"} {
+			var node corev1.Node
+			if err := c.Get(context.Background(), client.ObjectKey{Name: name}, &node); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = fmt.Sprint(node.Spec.Taints)
+		}
+		return out
+	}
+	growth := fmt.Sprint([]corev1.Taint{tier, {Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule}})
+	plain := fmt.Sprint([]corev1.Taint{tier})
+
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != growth || got["node-b"] != plain {
+		t.Fatalf("taints = %v, want the growth taint only on node-a, beside its other taints", got)
+	}
+	var tainted corev1.Node
+	_ = c.Get(context.Background(), client.ObjectKey{Name: "node-a"}, &tainted)
+	if since, ok := sandboxGrowthSince(&tainted); !ok || !since.Equal(preemptionNow) {
+		t.Fatalf("growth since = %v, %v, want the time node-a was tainted", since, ok)
+	}
+
+	// The growth goes through; the next step usually follows within seconds.
+	var pod corev1.Pod
+	_ = c.Get(context.Background(), client.ObjectKeyFromObject(daemon), &pod)
+	pod.Status.Conditions = nil
+	pod.Status.ContainerStatuses[0].AllocatedResources[corev1.ResourceMemory] = *resource.NewQuantity(16*gib, resource.BinarySI)
+	if err := c.Status().Update(context.Background(), &pod); err != nil {
+		t.Fatal(err)
+	}
+	now = preemptionNow.Add(sandboxGrowthTaintLinger - time.Second)
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != growth {
+		t.Fatalf("node-a taints = %s during the linger, want the growth taint kept", got["node-a"])
+	}
+
+	now = preemptionNow.Add(sandboxGrowthTaintLinger)
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != plain {
+		t.Fatalf("node-a taints = %s after the linger, want the growth taint lifted", got["node-a"])
+	}
+	_ = c.Get(context.Background(), client.ObjectKey{Name: "node-a"}, &tainted)
+	if _, ok := tainted.Annotations[sandboxGrowthSinceAnnotation]; ok {
+		t.Fatal("growth since annotation kept after the taint was lifted")
+	}
+}
+
+func TestAutoscaler_ARefillTakesBackTheMemoryARetiredRunnerFreed(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 2, 8192, 0, 10)
+	r, c := sandboxFixture(t,
+		pool,
+		growingSince(linuxNode("node-a", 64), preemptionNow.Add(-time.Minute)),
+		sandboxDaemonPod("sandboxd-a", "node-a", 9, 8, true),
+		withUID(idleLinuxRunner("idle-old", pool.Name, "node-a", 8, time.Hour)),
+	)
+	now := preemptionNow
+	r.Now = func() time.Time { return now }
+
+	reconcileOnce(t, r, pool.Name)
+	gone := &corev1.Pod{}
+	_ = c.Get(context.Background(), client.ObjectKey{Namespace: "tuist-runners", Name: "idle-old"}, gone)
+	if err := c.Delete(context.Background(), gone); err != nil {
+		t.Fatal(err)
+	}
+
+	// The pool's replacement lands on the node and takes the memory back
+	// before the kubelet applies the growth, which still waits.
+	refill := withUID(scheduledAt(idleLinuxRunner("refill", pool.Name, "node-a", 8, -15*time.Second), preemptionNow.Add(5*time.Second)))
+	if err := c.Create(context.Background(), refill); err != nil {
+		t.Fatal(err)
+	}
+	now = preemptionNow.Add(30 * time.Second)
+	reconcileOnce(t, r, pool.Name)
+
+	if marked := markedPods(t, c, pool.Name); fmt.Sprint(marked) != "[refill=sandboxes]" {
+		t.Fatalf("marked = %v, want the refill retired: the retired runner's memory is no longer on its way back", marked)
+	}
+}
+
+// withUID gives the Pod a UID of its own, which the fake client leaves
+// empty and the retired-runner memory is keyed by.
+func withUID(pod *corev1.Pod) *corev1.Pod {
+	pod.UID = types.UID(pod.Name)
+	return pod
 }

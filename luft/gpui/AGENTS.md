@@ -120,10 +120,7 @@ Record native VoiceOver/Narrator/NVDA/Orca acceptance separately in the README.
 - Brand assets live in `gpui/resources/` relative to the Struo workspace. `img()` treats a path that parses as
   a URI (a bare `name.png` is a valid host) as a network URL, so keep embedded
   image paths inside a directory.
-- `resources/icon.png` is the app icon, the 256px flat export that
-  `../apple/generate-icons.sh` renders from `app/Resources/TuistApp/AppIcon.icon`
-  with Luft's dark background; rerun it when that icon changes. It
-  is the Dock icon on macOS, set at launch because the binary is unbundled.
+- `resources/icon.png` is the 256px Dock export of Luft's `../brand/wind-wave.png`. Regenerate it with `../apple/generate-icons.sh`; see `../README.md` for the image tooling. The binary sets it at launch because it is unbundled.
 - `resources/icons/` holds [Lucide](https://lucide.dev) icons under the ISC
   license in `resources/icons/LICENSE`; keep that notice when adding icons.
 - The binary is named `Luft` because unbundled macOS apps show the executable

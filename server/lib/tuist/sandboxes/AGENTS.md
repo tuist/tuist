@@ -590,7 +590,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   becomes `running` and `loading_since` in one transaction: `run/0` deletes
   the archive of any running row without it, and in production
   (2026-11-25) one between two separate updates deleted a lazy-disk
-  restore's only copy. `archived` rows are outside every
+  restore's only copy. A node report that makes a `creating` restore
+  `running` before its create answer arrives sets `loading_since` in the
+  same update, for the same reason (production, 2026-11-28, a create
+  answer lost to a web pod's shutdown). `archived` rows are outside every
   node reservation and the CPU and memory quota. Each store's archive budget counts Orb
   and disk snapshot archives across all accounts, including restored objects
   awaiting deletion, leaving room for shard artifacts; uploads can cross it.

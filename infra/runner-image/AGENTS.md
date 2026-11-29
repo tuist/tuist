@@ -164,9 +164,13 @@ before anything starts CoreSimulator, and lets simdiskimaged rediscover the
 runtimes, which registers them as `mountAsDMG` like Xcode 26 runtimes (about a
 minute). On macOS 27 guests (27.2-macos-27: 4 of 5) and with Xcode 27.3 beta
 (0 of 4) simdiskimaged does not register every runtime that way, so the step
-prints the registrations, restores the original `images.plist` and warns
-rather than failing: that profile ships unchanged and the release is not held.
-Otherwise the final reboot fails the build if a runtime is a cryptex again.
+keeps the runtimes that did become disk images, warns with the ones left as
+cryptexes and does not hold the release; it restores the original
+`images.plist` only when a runtime goes missing or none converted. An Xcode
+bundle hits this with watchOS 27.0, which 27.0 and 27.1 each registered: on
+2026-11-29 bundle-27 kept 9 of 10 runtimes as disk images. The final reboot
+fails the build if a disk image it kept is lost, or, after a full
+re-registration, if any runtime is a cryptex again.
 Verified on rack guests on 2026-11-25 (macOS 26.6.2, Xcode 27.2):
 after re-registering and rebooting with a new serial, the first `simctl` call
 took 2 s, no runtime moved, and four staggered parallel `xcodebuild test` runs
@@ -762,8 +766,10 @@ the staging gate and the deploy treat it like any profile, keyed by its name.
 `runnersFleet.bundles` in `values-managed-common.yaml` lists its Xcodes and
 renders its rack pools (`…-macos-<site>-bundle-27[-<shape>]`) once the deploy
 resolved its image. Those pools carry `tuist.dev/xcode-bundle`, not
-`tuist.dev/xcode-version`, so tart-kubelet leaves them out of the golden
-budget and release staging (a host pulls a bundle only for a Pod of it). The
+`tuist.dev/xcode-version`, plus the usual `tuist.dev/runner-image-variant`.
+tart-kubelet ranks a bundle in the golden budget and stages its releases like
+a catalog Xcode's, keyed by the bundle's name, but sizes a whole-image pull to
+140 GiB instead of 80 GiB, so it only lands where it leaves the 15% floor. The
 server routes a Tahoe profile there only for accounts with
 `:runner_xcode_bundles`, and only when a racked bundle holds the profile's
 Xcode (`TUIST_RUNNER_MACOS_BUNDLES`, rendered once the bundle's digest

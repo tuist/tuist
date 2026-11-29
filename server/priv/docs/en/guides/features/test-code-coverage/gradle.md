@@ -97,13 +97,15 @@ This works when each test JVM runs one test at a time, which is how Gradle runs 
 
 ### The build cache {#build-cache}
 
-A test task Gradle restores from the build cache, or that is up to date, runs no tests. Its coverage is still uploaded: JaCoCo's data is one of the task's outputs, recorded by the run that executed its tests on the same inputs.
+A test task Gradle restores from the build cache, or that is up to date, runs no tests, so its tests are left out of the run as if you had excluded the task with `-x`, and the run's coverage is partial. The JaCoCo data restored with the task isn't measured. Instead, the project's coverage is filled in from earlier runs as long as the code its tests ran is unchanged (see [Skipped tests](#skipped-tests)). A build whose test tasks were all restored still reports to Tuist, as a partial run that measured nothing.
 
 ### Skipped tests {#skipped-tests}
 
 When a run leaves tests out, Tuist fills in what they covered from an earlier run, as long as the code they ran is unchanged. When it can't, the commit's coverage is **Incomplete**. What a run leaves out:
 
 - **A project's test task excluded** with `-x :app:test`. Its tests are carried forward from the last run of them whose code is unchanged.
+- **A test task restored from the build cache, or up to date** (see [The build cache](#build-cache)). Its tests are carried forward like those of an excluded test task.
+- **Tests that <.localized_link href="/guides/features/selective-testing/gradle">coverage-based test selection</.localized_link> skips**, whether a project's whole test task or single tests. They're carried forward the same way.
 - **Some projects' tests** with `./gradlew :core:test`, or **some tests** with `--tests`. The run covers only what you asked for, so the commit is incomplete unless another run of the commit ran everything.
 - **A test task that stopped at its first failure** (`failFast`).
 

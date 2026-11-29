@@ -108,6 +108,33 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
                %{"baseline_sha" => "base", "diff_cached" => false}
     end
 
+    test "scopes a Gradle request's baseline to its block's scheme", %{conn: conn, user: user, project: project} do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      repository_id =
+        CoverageFixtures.seed_history(user.account, [
+          CoverageFixtures.commit("base", [], 0),
+          CoverageFixtures.commit("head", ["base"], 1)
+        ])
+
+      TestSelectionFixtures.snapshot_fixture(
+        project_id: project.id,
+        repository_id: repository_id,
+        commit_sha: "base",
+        scheme: "jadx",
+        platform: ""
+      )
+
+      path = ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/baseline"
+      params = &%{build_system: "gradle", commit_sha: "head", gradle: %{scheme: &1}}
+
+      assert conn |> post(path, params.("jadx")) |> json_response(:ok) ==
+               %{"baseline_sha" => "base", "diff_cached" => false}
+
+      assert conn |> post(path, params.("other")) |> json_response(:ok) ==
+               %{"baseline_sha" => nil, "reason" => "no_baseline", "diff_cached" => false}
+    end
+
     test "returns the reason there's no baseline", %{conn: conn, user: user, project: project} do
       stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
 

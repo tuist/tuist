@@ -1641,24 +1641,29 @@ defmodule Tuist.Accounts do
             r.resource_id == ^organization_id
       )
 
-    if Repo.exists?(query) do
-      :ok
-    else
-      {:ok, _} =
-        Multi.new()
-        |> Multi.insert(:role, %Role{
-          name: Atom.to_string(role),
-          resource_type: "Organization",
-          resource_id: organization_id
-        })
-        |> Multi.insert(:user_role, fn %{role: role} ->
-          %UserRole{user_id: user_id, role_id: role.id}
-        end)
-        |> Repo.transaction()
+    {:ok, added?} =
+      Repo.transaction(fn ->
+        # Use SCIM's membership lock for every enrollment path, including
+        # invitations and SSO, before checking whether the grant exists.
+        Repo.query!("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", [user_id, organization_id])
 
-      broadcast_organization_memberships_changed(user_id)
-      :ok
-    end
+        if Repo.exists?(query) do
+          false
+        else
+          role =
+            Repo.insert!(%Role{
+              name: Atom.to_string(role),
+              resource_type: "Organization",
+              resource_id: organization_id
+            })
+
+          Repo.insert!(%UserRole{user_id: user_id, role_id: role.id})
+          true
+        end
+      end)
+
+    if added?, do: broadcast_organization_memberships_changed(user_id)
+    :ok
   end
 
   @doc """

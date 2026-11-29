@@ -158,39 +158,43 @@ defmodule Tuist.Runners.RunnerSessions do
   failure (logged with a warning before returning).
   """
   def close_by_pod_name(pod_name, %DateTime{} = ended_at) when is_binary(pod_name) and pod_name != "" do
-    case latest_for_pod(pod_name) do
-      nil ->
-        {:ok, :no_open_session}
+    {:ok, result} =
+      Repo.transaction(fn ->
+        case latest_for_pod(pod_name) do
+          nil ->
+            {:ok, :no_open_session}
 
-      %RunnerSession{} = session ->
-        # Under-bill bias: if a previous close raced in with an
-        # earlier timestamp, keep it. A late re-delivery with a
-        # later `ended_at` should never extend the billed window.
-        effective_end =
-          case session.ended_at do
-            nil -> ended_at
-            %DateTime{} = existing -> earlier(existing, ended_at)
-          end
+          %RunnerSession{} = session ->
+            # Read the previous end under the row lock so simultaneous
+            # stopped reports cannot extend a window another just closed.
+            effective_end =
+              case session.ended_at do
+                nil -> ended_at
+                %DateTime{} = existing -> earlier(existing, ended_at)
+              end
 
-        session
-        |> Ecto.Changeset.cast(
-          %{ended_at: effective_end, updated_at: DateTime.truncate(DateTime.utc_now(), :second)},
-          [:ended_at, :updated_at]
-        )
-        |> Repo.update()
-        |> case do
-          {:ok, updated} ->
-            {:ok, updated}
-
-          {:error, changeset} ->
-            Logger.warning("runners: failed to close billing session",
-              pod_name: pod_name,
-              changeset_errors: inspect(changeset.errors)
+            session
+            |> Ecto.Changeset.cast(
+              %{ended_at: effective_end, updated_at: DateTime.truncate(DateTime.utc_now(), :second)},
+              [:ended_at, :updated_at]
             )
+            |> Repo.update()
+            |> case do
+              {:ok, updated} ->
+                {:ok, updated}
 
-            {:error, changeset}
+              {:error, changeset} ->
+                Logger.warning("runners: failed to close billing session",
+                  pod_name: pod_name,
+                  changeset_errors: inspect(changeset.errors)
+                )
+
+                {:error, changeset}
+            end
         end
-    end
+      end)
+
+    result
   end
 
   @doc """
@@ -519,10 +523,17 @@ defmodule Tuist.Runners.RunnerSessions do
   def record_execution(runner_name, executed_workflow_job_id, account_id, job_window)
       when is_binary(runner_name) and runner_name != "" and is_integer(executed_workflow_job_id) and
              is_integer(account_id) do
-    case session_for_runner(runner_name, account_id) do
-      nil -> :unknown_runner
-      %RunnerSession{} = session -> bind_execution(session, executed_workflow_job_id, job_window)
-    end
+    {:ok, result} =
+      Repo.transaction(fn ->
+        session = runner_name |> session_query_for_runner(account_id) |> lock("FOR UPDATE") |> Repo.one()
+
+        case session do
+          nil -> :unknown_runner
+          %RunnerSession{} = session -> bind_execution(session, executed_workflow_job_id, job_window)
+        end
+      end)
+
+    result
   end
 
   def record_execution(_runner_name, _executed_workflow_job_id, _account_id, _job_window), do: :unknown_runner
@@ -538,7 +549,7 @@ defmodule Tuist.Runners.RunnerSessions do
   """
   def workflow_job_id_for_runner(runner_name, account_id)
       when is_binary(runner_name) and runner_name != "" and is_integer(account_id) do
-    case session_for_runner(runner_name, account_id) do
+    case runner_name |> session_query_for_runner(account_id) |> Repo.one() do
       nil -> :error
       %RunnerSession{} = session -> {:ok, session.executed_workflow_job_id || session.workflow_job_id}
     end
@@ -548,13 +559,11 @@ defmodule Tuist.Runners.RunnerSessions do
 
   # Prefer the open session; fall back to the most recent closed one so a
   # `completed` backstop can still bind after a fast job's pod is gone.
-  # Same policy as `latest_for_pod/1`, expressed once — see
-  # `prefer_open_then_latest/1`.
-  defp session_for_runner(runner_name, account_id) do
+  # The pod lookup uses separate queries to retain its partial open-session index.
+  defp session_query_for_runner(runner_name, account_id) do
     RunnerSession
     |> where([s], s.runner_name == ^runner_name and s.account_id == ^account_id)
     |> prefer_open_then_latest()
-    |> Repo.one()
   end
 
   # Only a complete, forward-ordered window is billable. A partial pair
@@ -649,25 +658,18 @@ defmodule Tuist.Runners.RunnerSessions do
   end
 
   defp latest_for_pod(pod_name) do
-    # Prefer the open row if one exists; otherwise return whichever
-    # closed row is most recent — the close path may need to clamp
-    # its `ended_at` down on a duplicate delivery.
-    open =
+    # Keep the first close on the partial pod_name index for open sessions.
+    # Lock both reads: a competing close can end the row while the first
+    # query waits, so the fallback must read its committed end under lock.
+    query =
       RunnerSession
-      |> where([s], s.pod_name == ^pod_name and is_nil(s.ended_at))
+      |> where([s], s.pod_name == ^pod_name)
       |> order_by([s], desc: s.started_at)
       |> limit(1)
-      |> Repo.one()
+      |> lock("FOR UPDATE")
 
-    open || most_recent_closed(pod_name)
-  end
-
-  defp most_recent_closed(pod_name) do
-    RunnerSession
-    |> where([s], s.pod_name == ^pod_name and not is_nil(s.ended_at))
-    |> order_by([s], desc: s.started_at)
-    |> limit(1)
-    |> Repo.one()
+    Repo.one(where(query, [s], is_nil(s.ended_at))) ||
+      Repo.one(where(query, [s], not is_nil(s.ended_at)))
   end
 
   defp earlier(%DateTime{} = a, %DateTime{} = b) do

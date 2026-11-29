@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -313,40 +314,70 @@ func TestKataBlockRootfsRewritesAStaleDropInWithoutDraining(t *testing.T) {
 	}
 }
 
-// The probe tells an old drop-in apart from a box that still needs converting,
-// and the refresh script writes exactly the current drop-in.
+// The probe tells a box converted under an older revision (the drop-in
+// without the QEMU wrapper, and no wrapper) apart from one that still needs
+// converting; the refresh script writes the wrapper and exactly the current
+// drop-in, and the wrapper starts QEMU with the guest's write cache off.
 func TestKataBlockRootfsProbeFlagsAStaleDropIn(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "50-tuist-block-rootfs.toml")
-	stale := strings.Replace(kataBlockRootfsDropIn, "block_device_cache_direct = false", "block_device_cache_direct = true", 1)
-	if stale == kataBlockRootfsDropIn {
-		t.Fatal("the drop-in no longer sets block_device_cache_direct = false")
+	dropIn := filepath.Join(dir, "50-tuist-block-rootfs.toml")
+	wrapper := filepath.Join(dir, "qemu-wrapper")
+	qemu := filepath.Join(dir, "qemu")
+	// The wrapper's path contains QEMU's, so it is rewritten first.
+	local := func(s string) string {
+		s = strings.ReplaceAll(s, kataQemuWrapperPath, wrapper)
+		s = strings.ReplaceAll(s, kataQemuPath, qemu)
+		return strings.ReplaceAll(s, kataBlockRootfsDropInPath, dropIn)
 	}
-	if err := os.WriteFile(path, []byte(stale), 0o644); err != nil {
+	revision2 := regexp.MustCompile(`(?m)^(path|valid_hypervisor_paths) = .*\n`).ReplaceAllString(kataBlockRootfsDropIn, "")
+	if revision2 == kataBlockRootfsDropIn {
+		t.Fatal("the drop-in no longer names the QEMU wrapper")
+	}
+	if err := os.WriteFile(dropIn, []byte(local(revision2)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Only the drop-in check, as the probe runs it once the box is converted.
+	// Only the wrapper and drop-in checks, as the probe runs them once the box
+	// is converted.
 	probe := renderKataBlockRootfsProbeScript(linuxCloudInitOptions{})
-	start := strings.Index(probe, "diff -q - ")
+	start := strings.Index(probe, "[ -x ")
 	end := strings.Index(probe, "TUIST_KATA_BLOCK_ROOTFS_DROPIN\nTUIST_KATA_BLOCK_ROOTFS_PROBE")
 	if start < 0 || end < 0 {
-		t.Fatalf("probe has no drop-in check:\n%s", probe)
+		t.Fatalf("probe has no wrapper or drop-in check:\n%s", probe)
 	}
-	check := strings.ReplaceAll(probe[start:end+len("TUIST_KATA_BLOCK_ROOTFS_DROPIN")], kataBlockRootfsDropInPath, path)
-	err := exec.Command("bash", "-c", check).Run()
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != kataBlockRootfsDropInExit {
-		t.Fatalf("stale drop-in: err=%v, want exit %d", err, kataBlockRootfsDropInExit)
+	check := local(probe[start : end+len("TUIST_KATA_BLOCK_ROOTFS_DROPIN")])
+	wantStale := func(what string) {
+		t.Helper()
+		err := exec.Command("bash", "-c", check).Run()
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != kataBlockRootfsDropInExit {
+			t.Fatalf("%s: err=%v, want exit %d", what, err, kataBlockRootfsDropInExit)
+		}
 	}
+	wantStale("revision 2 box")
+	// A current drop-in without its wrapper would fail every new sandbox.
+	if err := os.WriteFile(dropIn, []byte(local(kataBlockRootfsDropIn)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantStale("drop-in without the wrapper")
 
-	refresh := strings.ReplaceAll(renderKataBlockRootfsDropInScript(linuxCloudInitOptions{}), kataBlockRootfsDropInPath, path)
-	if out, err := exec.Command("bash", "-c", refresh).CombinedOutput(); err != nil {
+	if out, err := exec.Command("bash", "-c", local(renderKataBlockRootfsDropInScript(linuxCloudInitOptions{}))).CombinedOutput(); err != nil {
 		t.Fatalf("refresh: %v\n%s", err, out)
 	}
-	if got, _ := os.ReadFile(path); string(got) != kataBlockRootfsDropIn {
+	if got, _ := os.ReadFile(dropIn); string(got) != local(kataBlockRootfsDropIn) {
 		t.Fatalf("refresh wrote:\n%s", got)
 	}
 	if err := exec.Command("bash", "-c", check).Run(); err != nil {
-		t.Fatalf("current drop-in: %v", err)
+		t.Fatalf("current drop-in and wrapper: %v", err)
+	}
+
+	if err := os.WriteFile(qemu, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(wrapper, "-name", "sandbox-a b").Output()
+	if err != nil {
+		t.Fatalf("run the wrapper: %v", err)
+	}
+	if got, want := string(out), "-global\nvirtio-blk-device.write-cache=off\n-name\nsandbox-a b\n"; got != want {
+		t.Fatalf("the wrapper ran QEMU with:\n%s\nwant:\n%s", got, want)
 	}
 }

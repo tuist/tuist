@@ -1242,6 +1242,29 @@ defmodule Tuist.SandboxesTest do
       assert events(retry) == []
     end
 
+    test "keeps the archive of a restore its own node reports running before the create answer" do
+      # Production, 2026-11-28: the replica waiting on the create shut down,
+      # the node's report made the row running, and the archive was deleted
+      # while the resumed sandbox still read its disks from it.
+      restore =
+        sandbox_fixture(
+          state: :creating,
+          node_name: "node-a",
+          archived_at: DateTime.utc_now(),
+          archive_key: "sandbox-archives/x.sbxa",
+          archive_memory: %{"lazy_disks" => true}
+        )
+
+      Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => [%{"id" => restore.id, "state" => "running"}]})
+
+      assert %Sandbox{
+               state: :running,
+               node_name: "node-a",
+               archive_key: "sandbox-archives/x.sbxa",
+               archive_memory: %{"lazy_disks" => true, "loading_since" => _}
+             } = Repo.reload!(restore)
+    end
+
     test "errors a creating sandbox the node never got once it has been stuck, and leaves a fresh one alone" do
       stuck = [state: :creating, node_name: "node-a"] |> sandbox_fixture() |> backdate(600)
       fresh = sandbox_fixture(state: :creating, node_name: "node-a")

@@ -34,9 +34,10 @@ import (
 const (
 	// kataBlockRootfsAnnotation records the conversion revision a Node carries.
 	kataBlockRootfsAnnotation = "tuist.dev/kata-block-rootfs"
-	// kataBlockRootfsRevision is bumped deliberately, only when a box that has
-	// the pool must be drained again to pick up a change.
-	kataBlockRootfsRevision = "2"
+	// kataBlockRootfsRevision is bumped deliberately, when stamped boxes must be
+	// probed again to pick up a change. A changed drop-in or QEMU wrapper is
+	// rewritten in place; only a box without the pool is drained.
+	kataBlockRootfsRevision = "3"
 	// kataBlockRootfsConvertingAnnotation holds a rollout slot while a box
 	// drains and converts. Its value says whether the Node was already cordoned
 	// by someone else, in which case it stays cordoned afterwards.
@@ -94,26 +95,30 @@ pending() { echo "tuist: $1" >&2; exit %[2]d; }
 dmsetup status %[3]s 2>/dev/null | grep -q thin-pool || pending "the devmapper pool is not active"
 sed -n "/^%[4]s$/,/^%[5]s$/p" /etc/containerd/config.toml | grep -qx 'snapshotter = "devmapper"' || pending "the kata-qemu handler does not use devmapper"
 %[8]s || pending "containerd has not loaded the devmapper snapshotter"
+[ -x %[10]s ] && diff -q - %[10]s > /dev/null 2>&1 <<'TUIST_KATA_QEMU_WRAPPER' || { echo "tuist: the Kata QEMU wrapper is missing or differs" >&2; exit %[9]d; }
+%[11]sTUIST_KATA_QEMU_WRAPPER
 diff -q - %[6]s > /dev/null 2>&1 <<'TUIST_KATA_BLOCK_ROOTFS_DROPIN' || { echo "tuist: the Kata block rootfs drop-in is missing or differs" >&2; exit %[9]d; }
 %[7]sTUIST_KATA_BLOCK_ROOTFS_DROPIN
 TUIST_KATA_BLOCK_ROOTFS_PROBE
 `, sudo, kataBlockRootfsPendingExit, kataDevmapperPool, kataQemuHandlerTable, kataQemuOptionsTable,
-		kataBlockRootfsDropInPath, kataBlockRootfsDropIn, kataDevmapperLoaded, kataBlockRootfsDropInExit)
+		kataBlockRootfsDropInPath, kataBlockRootfsDropIn, kataDevmapperLoaded, kataBlockRootfsDropInExit,
+		kataQemuWrapperPath, kataQemuWrapper)
 }
 
-// renderKataBlockRootfsDropInScript replaces the drop-in on a converted box.
-// Sandboxes already running keep the settings they started with.
+// renderKataBlockRootfsDropInScript replaces the QEMU wrapper and then the
+// drop-in that names it on a converted box. Sandboxes already running keep the
+// settings they started with.
 func renderKataBlockRootfsDropInScript(opts linuxCloudInitOptions) string {
 	sudo, _ := escalation(opts.BootstrapUser)
 	return fmt.Sprintf(`#!/usr/bin/env bash
 set -euo pipefail
 %[1]sbash -s <<'TUIST_KATA_BLOCK_ROOTFS_REFRESH'
 set -euo pipefail
-cat > %[2]s.new <<'TUIST_KATA_BLOCK_ROOTFS_DROPIN'
+%[4]scat > %[2]s.new <<'TUIST_KATA_BLOCK_ROOTFS_DROPIN'
 %[3]sTUIST_KATA_BLOCK_ROOTFS_DROPIN
 mv %[2]s.new %[2]s
 TUIST_KATA_BLOCK_ROOTFS_REFRESH
-`, sudo, kataBlockRootfsDropInPath, kataBlockRootfsDropIn)
+`, sudo, kataBlockRootfsDropInPath, kataBlockRootfsDropIn, kataQemuWrapperInstall)
 }
 
 // renderKataBlockRootfsConvertScript converts a drained box. Everything before

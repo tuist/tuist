@@ -91,14 +91,16 @@ class GradleCoverageTest {
     }
 
     @Test
-    fun `a task restored with --tests filters ran tests nobody can name`() {
+    fun `a restored task ran no test, so its project is skipped`() {
         val result = coverage(
             listOf(record(":core:test", ":core", filters = listOf("*CalcTest")), record(":app:test", ":app")),
             mapOf(":core:test" to CoverageTaskOutcome.RESTORED, ":app:test" to CoverageTaskOutcome.EXECUTED)
         )
 
         assertTrue(result.coverage.partial)
-        assertEquals(listOf(":app"), result.onlyTestIdentifiers)
+        assertEquals(listOf(":core"), result.skipTestIdentifiers)
+        // Its --tests filters narrowed nothing this run executed.
+        assertNull(result.onlyTestIdentifiers)
     }
 
     @Test

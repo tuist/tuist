@@ -191,6 +191,19 @@ func TestIsStaleExclusiveCPUs(t *testing.T) {
 	if !isStaleExclusiveCPUs(shared, pool) || isStaleExclusiveCPUs(exclusive, pool) {
 		t.Fatal("with exclusive CPUs on, only the container-level Pod should be stale")
 	}
+
+	exclusive.Annotations = map[string]string{podtemplate.KataKernelParamsAnnotation: "psi=1"}
+	if isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built with the pool's kernel params should not be stale")
+	}
+	pool.Spec.GuestVCPUs = 2
+	if !isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built before guestVCPUs was set should be stale")
+	}
+	exclusive.Annotations[podtemplate.KataKernelParamsAnnotation] = podtemplate.KataKernelParams(pool)
+	if isStaleExclusiveCPUs(exclusive, pool) {
+		t.Fatal("a Pod built with guestVCPUs should not be stale")
+	}
 }
 
 func TestPodPhaseReplicaCounts(t *testing.T) {

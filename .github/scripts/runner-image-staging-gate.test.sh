@@ -32,6 +32,7 @@ cat > "$scratch/kubectl" <<BASH
 case " \$* " in
   *" get runnerpools.tuist.dev "*) cat "$scratch/pools.json" ;;
   *" get nodes "*) cat "$scratch/nodes.json" ;;
+  *" get configmaps "*"runner-golden-budgets"*) cat "$scratch/budgets.json" ;;
   *" get configmaps "*) cat "$scratch/announcements.json" ;;
   *" patch configmap tuist-upcoming-runner-images "*)
     ns="\$(sed -n 's/.*--namespace \\([^ ]*\\).*/\\1/p' <<< "\$*")"
@@ -112,6 +113,7 @@ expect_no_writes() {
   fi
 }
 
+echo '{"items": []}' > "$scratch/budgets.json"
 announce wait "$announced_at"
 
 hosts "b03:True:false:$repo@$old,$repo@$new" "b04:True:false:$repo@$old" "b05:True:false:$repo@$old_stacked"
@@ -165,6 +167,72 @@ echo '{"items": []}' > "$scratch/announcements.json"
 expect "$old" "$old_stacked" "no announcement of the new images"
 expect_write create - "26.6.standalone" "$repo@$new" "$((announced_epoch + 600))"
 expect_write patch tuist-runners "26.6.stacked" "$repo@$new_stacked" "$((announced_epoch + 600))"
+
+# A host whose golden budget leaves a pool's line out never stages its next
+# image (2026-11-29: larch-runner-a03 held 26.0.1 on its 0.70 image all night
+# past the release's timeout), so it does not count as serving the pool. The
+# budget ranks lines by warm floor first, and bundle pools are lines too.
+fleet=tuist-tuist-rack-fleet
+bundle_old="sha256:$(printf 'e%.0s' {1..64})"
+bundle_new="sha256:$(printf 'f%.0s' {1..64})"
+other="sha256:$(printf '1%.0s' {1..64})"
+cat > "$scratch/pools.json" <<JSON
+{"items": [
+  {"metadata": {"namespace": "tuist-runners", "labels": {"tuist.dev/xcode-version": "26.6", "tuist.dev/runner-image-variant": "stacked"}},
+   "spec": {"os": "darwin", "fleetSelector": "$fleet", "image": "$repo@$old_stacked", "replicas": 1, "autoscaling": {"enabled": true, "minWarmPoolFloor": 0}}},
+  {"metadata": {"namespace": "tuist-runners", "labels": {"tuist.dev/xcode-bundle": "bundle-27", "tuist.dev/runner-image-variant": "stacked"}},
+   "spec": {"os": "darwin", "fleetSelector": "$fleet", "image": "$repo@$bundle_old", "replicas": 1, "autoscaling": {"enabled": true, "minWarmPoolFloor": 0}}},
+  {"metadata": {"namespace": "tuist-runners", "labels": {"tuist.dev/xcode-version": "27.2", "tuist.dev/runner-image-variant": "stacked"}},
+   "spec": {"os": "darwin", "fleetSelector": "$fleet", "image": "$repo@$other", "replicas": 2, "autoscaling": {"enabled": true, "minWarmPoolFloor": 1}}}
+]}
+JSON
+jq -cn --arg s "$repo@$new_stacked" --arg b "$repo@$bundle_new" --arg at "$announced_at" '{items: [{
+  metadata: {namespace: "tuist-runners", name: "tuist-upcoming-runner-images",
+    annotations: {"tuist.dev/runner-image-staging": "wait", "tuist.dev/runner-image-announced-at": $at}},
+  data: {"26.6.stacked": $s, "bundle-27.stacked": $b}}]}' > "$scratch/announcements.json"
+# $1 budget; each further argument is "<name>:<image>,<image>…" on the fleet.
+budget_hosts() {
+  local items=() name images labels image
+  jq -cn --arg fleet "$fleet" --arg budget "$1" \
+    '{items: [{metadata: {namespace: "tuist-runners"}, data: {($fleet): $budget}}]}' > "$scratch/budgets.json"
+  shift
+  for host in "$@"; do
+    IFS=: read -r name images <<< "$host"
+    labels="$(jq -cn --arg fleet "$fleet" '{"tuist.dev/fleet": $fleet}')"
+    for image in ${images//,/ }; do
+      labels="$(jq -c --arg key "$(golden "$image")" '. + {($key): "true"}' <<< "$labels")"
+    done
+    items+=("$(jq -cn --arg name "$name" --argjson labels "$labels" \
+      '{metadata: {name: $name, labels: $labels}, spec: {}, status: {conditions: [{type: "Ready", status: "True"}]}}')")
+  done
+  jq -cn '{items: $ARGS.positional | map(fromjson)}' --args "${items[@]}" > "$scratch/nodes.json"
+}
+# $1 expected 26.6 stacked digest, $2 expected bundle digest, $3 description.
+expect_budget() {
+  local actual want
+  actual="$(PATH="$scratch:$PATH" NOW=$((announced_epoch + 600)) bash "$SCRIPT" \
+    '{}' "{\"26.6\": \"$new_stacked\", \"bundle-27\": \"$bundle_new\"}" 2>/dev/null)"
+  want="$(jq -cn --arg s "$1" --arg b "$2" '{digests: {}, stacked: {"26.6": $s, "bundle-27": $b}}')"
+  if [ "$actual" != "$want" ]; then
+    echo "Expected $want for $3, got $actual." >&2
+    exit 1
+  fi
+}
+
+# Budget 1 keeps only 27.2, the line with a warm floor: neither host stages
+# 26.6 or the bundle, so neither holds those pools back.
+budget_hosts 1 "a03:$repo@$old_stacked,$repo@$bundle_old,$repo@$other" "a02:$repo@$old_stacked,$repo@$bundle_old,$repo@$other"
+expect_budget "$new_stacked" "$bundle_new" "hosts whose budget leaves both lines out"
+
+# Budget 3 keeps every line, so the hosts are waited on as before.
+budget_hosts 3 "a03:$repo@$old_stacked,$repo@$bundle_old,$repo@$other" "a02:$repo@$old_stacked,$repo@$bundle_old,$repo@$other"
+expect_budget "$old_stacked" "$bundle_old" "hosts whose budget keeps both lines"
+
+# Budget 2 keeps 27.2, then the line the host holds the next golden of: a02
+# holds the new bundle, so it keeps the bundle and leaves 26.6 out; a03 holds
+# neither and keeps 26.6 (same day, same replicas, ordered by image).
+budget_hosts 2 "a03:$repo@$old_stacked,$repo@$bundle_old,$repo@$other" "a02:$repo@$old_stacked,$repo@$bundle_old,$repo@$bundle_new,$repo@$other"
+expect_budget "$old_stacked" "$bundle_new" "a budget that keeps a different line on each host"
 
 # A cluster the gate cannot read fails it, so the deploy moves the pools.
 printf '#!/usr/bin/env bash\nexit 1\n' > "$scratch/kubectl"

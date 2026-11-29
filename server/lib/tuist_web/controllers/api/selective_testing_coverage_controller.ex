@@ -54,7 +54,7 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
     minLength: 1,
     maxLength: 1_024,
     description:
-      "The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline."
+      "The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline."
   }
 
   @mix_schema %Schema{
@@ -67,6 +67,18 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
           "The execution variant `mix tuist.test --scheme` names, such as a database version. Only a baseline of the same scheme is picked; absent, any."
       },
       app: %Schema{type: :string, description: "The OTP application whose suite runs, for display."}
+    }
+  }
+
+  @gradle_schema %Schema{
+    type: :object,
+    description: "Gradle only: the scope the invocation tests.",
+    properties: %{
+      scheme: %Schema{
+        type: :string,
+        description:
+          "The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any."
+      }
     }
   }
 
@@ -110,7 +122,8 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
            },
            scope: @scope_schema,
            xcode: @xcode_schema,
-           mix: @mix_schema
+           mix: @mix_schema,
+           gradle: @gradle_schema
          },
          required: [:build_system, :commit_sha]
        }},
@@ -276,7 +289,8 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
                "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
            },
            xcode: @xcode_schema,
-           mix: @mix_schema
+           mix: @mix_schema,
+           gradle: @gradle_schema
          },
          required: [:build_system, :head_sha, :modules]
        }},

@@ -327,7 +327,7 @@ class GitHistoryService(
         }
     }
 
-    private fun settings(): GitHistorySettings {
+    internal fun settings(): GitHistorySettings {
         val defaults = GitHistorySettings()
         return try {
             val response = request("settings", null) { connection ->
@@ -461,4 +461,28 @@ class GitHistoryPublisher(
         if (!published) published = upload(collected)
         return collected
     }
+
+    /** Whether it collected the history of [commitSha], or collected none (history is off). */
+    @Synchronized
+    fun collectedFor(commitSha: String?): Boolean =
+        hasCollected && collected?.history?.headSha.let { it == null || it == commitSha }
+}
+
+/**
+ * Hands the publisher coverage-based test selection used, before its baseline request, to the
+ * run's report in the same daemon, so the report sends nothing again, as the CLI's per-process
+ * history cache does. The record of the selection names the publisher by [offer]'s id, which is
+ * new on every invocation, so a later build never reads an earlier build's history; one slot is
+ * kept, replaced by the next selection.
+ */
+internal object GitHistoryHandoff {
+    private var entry: Pair<String, GitHistoryPublisher>? = null
+
+    @Synchronized
+    fun offer(publisher: GitHistoryPublisher): String =
+        java.util.UUID.randomUUID().toString().also { entry = it to publisher }
+
+    @Synchronized
+    fun take(id: String): GitHistoryPublisher? =
+        entry?.takeIf { it.first == id }?.second?.also { entry = null }
 }

@@ -1988,14 +1988,14 @@ rackFleet:
           maxReplicas: 52
       # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Only accounts on the
       # `runner_xcode_bundles` flag run on it (the `tuist` account first), so it
-      # learns its runners from those accounts' jobs. No warm floor yet: its
-      # image is outside the golden budget, so a warm runner would pull about
-      # 105 GB onto a rack host already near the 15% free floor before any job
-      # needs it. Raise it to 1, as 26.6 has, once the flag is on.
+      # learns the rest from those accounts' jobs. Its image ranks in the
+      # golden budget by demand and staging places it only where it fits, so
+      # it keeps one runner, as 26.6 does: on 2026-11-29 11 rack hosts held it
+      # within an hour of that deploy.
       "bundle-27":
         autoscaling:
           enabled: true
-          minWarmPoolFloor: 0
+          minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 8
           maxReplicas: 52
       "27.0-macos-27":
@@ -2673,16 +2673,20 @@ runnersFleetLinux:
   exclusiveCPUs:
     defaultEnabled: false
   pools:
-    # The 4vcpu-16gb shape on exclusive CPUs, for a one-off Redis benchmark
-    # against the shared-core shape (`runs-on: tuist-bench-4x16-exclusive`)
-    # before deciding whether that shape goes exclusive. Customer jobs never
-    # reach it. Scales to zero; remove it once the decision is made.
+    # A 4 vCPU, 16 GB runner on four dedicated physical cores, for a Redis
+    # benchmark against the shared-core shape (`runs-on:
+    # tuist-bench-4x16-exclusive`). The host counts SMT threads as CPUs, so
+    # 8000m pins four whole cores and guestVCPUs 4 runs one vCPU per core
+    # (4000m alone pinned two cores and built Redis in 36 s against 23 s
+    # shared). Customer jobs never reach it. Scales to zero; remove it once
+    # the decision is made.
     - name: bench-4x16-exclusive
       dispatchLabel: tuist-bench-4x16-exclusive
       runtimeClass: kata-qemu
       exclusiveCPUs: true
+      guestVCPUs: 4
       pod:
-        cpuMilli: 4000
+        cpuMilli: 8000
         memoryMB: 16384
       autoscaling:
         enabled: true

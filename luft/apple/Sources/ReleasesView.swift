@@ -116,7 +116,6 @@ struct ReleasesView: View {
                 surface.clear()
                 surface = ReleaseSurface(client: client, generation: client.view.generation)
             }
-            .preference(key: RecordPresentedKey.self, value: true)
     }
 }
 

@@ -2,6 +2,7 @@ use core::ffi::{c_char, c_void};
 
 pub mod ai_subscriptions;
 mod bridge;
+mod builder_preview;
 mod client;
 pub mod compose;
 pub mod home;

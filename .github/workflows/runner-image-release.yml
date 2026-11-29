@@ -480,6 +480,9 @@ jobs:
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
+      # The wait below stops before the job's timeout, which counts from here.
+      - name: Record the job's start
+        run: echo "ANNOUNCE_STARTED_AT=$(date -u +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/mise
         with:
@@ -602,11 +605,16 @@ jobs:
         # The gate a deploy runs: it returns the release's digests once every
         # host serving a pool holds the pool's new image (three quarters of
         # them after the hour), or the release skips staging. The step gives
-        # up after the hour regardless; the deploy's gate keeps holding.
+        # up after the hour regardless; the deploy's gate keeps holding. It
+        # also gives up 10 minutes before the job's 360-minute timeout: on
+        # 2026-11-28 the builds took 5 h 24 min of it, and the job was
+        # cancelled 36 minutes into this wait instead of warning.
         run: |
           set -euo pipefail
           want="$(jq -cn --argjson digests "$DIGESTS" --argjson stacked "$STACKED_DIGESTS" '{digests: $digests, stacked: $stacked}')"
           deadline=$(( $(date -u +%s) + 3660 ))
+          job_deadline=$(( ANNOUNCE_STARTED_AT + 350 * 60 ))
+          if [ "$job_deadline" -lt "$deadline" ]; then deadline="$job_deadline"; fi
           while :; do
             if ! gated="$(.github/scripts/runner-image-staging-gate.sh "$DIGESTS" "$STACKED_DIGESTS")"; then
               echo "::warning::Could not check which runner images the hosts have staged; deploying."
@@ -617,7 +625,7 @@ jobs:
               exit 0
             fi
             if [ "$(date -u +%s)" -ge "$deadline" ]; then
-              echo "::warning::Hosts are still staging runner images after an hour; deploying, which holds pools fewer than three quarters of their hosts have staged."
+              echo "::warning::Hosts are still staging runner images after an hour, or the job is near its timeout; deploying, which holds pools fewer than three quarters of their hosts have staged."
               exit 0
             fi
             sleep 60

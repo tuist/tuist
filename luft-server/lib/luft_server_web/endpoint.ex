@@ -27,6 +27,12 @@ defmodule LuftServerWeb.Endpoint do
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
   plug LuftServerWeb.Plugs.SecurityHeaders
 
+  plug Plug.Static,
+    at: "/brand",
+    from: {:luft_server, "priv/static/brand"},
+    only: ~w(wind-wave.png wind-wave.webp favicon.png Caveat.ttf),
+    cache_control_for_etags: "public, max-age=300"
+
   # The GPUI web edge (`../luft/gpui-web`), which the Dockerfile builds into
   # priv/static/app. Only these files are served; `WebController.app` serves
   # its page, and the rest of the origin stays headless.
