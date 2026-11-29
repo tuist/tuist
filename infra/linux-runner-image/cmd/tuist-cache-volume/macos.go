@@ -167,8 +167,14 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 	// idle; the BSD unmount does not go through it.
 	if _, err := run(ctx, nil, "sudo", "-n", "/sbin/umount", "/dev/"+device); err != nil {
 		fmt.Fprintf(os.Stderr, "TIMING bsd unmount failed: %v\n", err)
+		mark("bsdunmount")
+		if _, err := run(ctx, nil, "sudo", "-n", "/sbin/umount", "-f", "/dev/"+device); err != nil {
+			fmt.Fprintf(os.Stderr, "TIMING bsd forced unmount failed: %v\n", err)
+		}
+		mark("bsdforce")
+	} else {
+		mark("bsdunmount")
 	}
-	mark("bsdunmount")
 	growMacContainer(ctx, run, apfsContainer("/dev/"+device))
 	mark("grow")
 	want, err := filepath.EvalSymlinks(mountPoint)
@@ -183,6 +189,11 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 		_, at := macMountedVolume(ctx, run, device)
 		mark(fmt.Sprintf("check%d", attempt))
 		if err == nil && at == want {
+			// Keep Spotlight and fseventsd off the volume, so the next job's
+			// automount holds nothing open on it.
+			_ = os.WriteFile(filepath.Join(mountPoint, ".metadata_never_index"), nil, 0644)
+			_ = os.MkdirAll(filepath.Join(mountPoint, ".fseventsd"), 0755)
+			_ = os.WriteFile(filepath.Join(mountPoint, ".fseventsd", "no_log"), nil, 0644)
 			return nil
 		}
 		if attempt == 5 {
