@@ -207,6 +207,11 @@ type KuraInstanceReconciler struct {
 	// than on every reconcile. In-memory only: a restart reports it once more.
 	heldRebuildsMu sync.Mutex
 	heldRebuilds   map[types.NamespacedName]map[string]string
+
+	// landingLeases holds the one replica move in flight per pool; see
+	// landing_lease.go.
+	landingLeasesMu sync.Mutex
+	landingLeases   map[string]landingLease
 }
 
 type RuntimeStatusClient interface {
@@ -3892,7 +3897,7 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 			if !allowed {
 				continue
 			}
-			return true, r.rebuildDataVolume(ctx, instance, volume, false)
+			return true, r.rebuildLandingVolume(ctx, instance, volume, false)
 		}
 	}
 	// Never take a serving replica down while another is already down. Waiting
@@ -3912,7 +3917,7 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 				log.FromContext(ctx).Info("waiting for a rebuilt Kura replica to catch up before rebuilding its sibling", "reason", reason)
 				return true, nil
 			}
-			return true, r.rebuildDataVolume(ctx, instance, volume, true)
+			return true, r.rebuildLandingVolume(ctx, instance, volume, true)
 		}
 	}
 	return true, nil
@@ -3980,6 +3985,9 @@ type dataVolumeReplacement struct {
 	// held keeps the resize in flight, and so the rollout on OnDelete,
 	// without rebuilding this volume yet.
 	held bool
+	// moves marks a rebuild whose replacement must land on another host, so
+	// it takes its pool's landing lease (landing_lease.go).
+	moves bool
 }
 
 // A shrunk claim's volume is rebuilt only when the surplus is worth emptying a
@@ -4184,6 +4192,7 @@ func (r *KuraInstanceReconciler) colocatedVolumes(ctx context.Context, instance 
 					ordinal: member.ordinal, claim: member.claim,
 					reason: fmt.Sprintf("shares %s=%s with a sibling while spread is required", key, value),
 					held:   held,
+					moves:  true,
 				})
 			}
 		}
@@ -4246,6 +4255,7 @@ func (r *KuraInstanceReconciler) unselectedVolumes(ctx context.Context, instance
 		unselected = append(unselected, dataVolumeReplacement{
 			ordinal: ordinal, claim: claim,
 			reason: fmt.Sprintf("bound to node %s, which the node selector no longer matches", node.Name),
+			moves:  true,
 		})
 	}
 	if len(unselected) == 0 {
