@@ -14,6 +14,7 @@ pub const GITHUB_DARK: &str = "logos/github-dark.png";
 pub const SERVER_ICON: &str = "logos/server.svg";
 /// Lucide (ISC) outline icons at Zed's 16px size, tinted in place.
 pub const THREADS_ICON: &str = "icons/threads.svg";
+pub const HOME_ICON: &str = "icons/house.svg";
 pub const LOUNGES_ICON: &str = "icons/lounges.svg";
 pub const DMS_ICON: &str = "icons/dms.svg";
 pub const PROFILE_ICON: &str = "icons/profile.svg";
@@ -48,6 +49,7 @@ const EMBEDDED: &[(&str, &[u8])] = &[
         include_bytes!("../resources/logos/github-dark.png"),
     ),
     (SERVER_ICON, include_bytes!("../resources/logos/server.svg")),
+    (HOME_ICON, include_bytes!("../resources/icons/house.svg")),
     (
         THREADS_ICON,
         include_bytes!("../resources/icons/threads.svg"),

@@ -389,6 +389,13 @@ environment.
             - name: TUIST_RUNNER_MACOS_XCODE_VERSIONS
               value: {{ $serverXcodeVersions | toJson | quote }}
             {{- end }}
+            {{- with include "tuist.macosBundles" . | fromJsonArray }}
+            # The Xcode bundles whose rack pools render, with the Xcodes each
+            # holds. An account on the `runner_xcode_bundles` flag has its
+            # Tahoe profiles routed to the bundle holding their Xcode.
+            - name: TUIST_RUNNER_MACOS_BUNDLES
+              value: {{ . | toJson | quote }}
+            {{- end }}
             {{- with .Values.runnersFleet.macosVersions }}
             # The macOS releases a macOS profile can pick, each with the
             # Xcodes built for it: the same list `tuist.macosCatalogImages`

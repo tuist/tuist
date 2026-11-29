@@ -200,6 +200,13 @@ type KuraInstanceReconciler struct {
 	// tolerates by treating counter decreases as no growth.
 	podSamplesMu sync.Mutex
 	podSamples   map[types.NamespacedName]map[string]*podRuntimeSample
+
+	// heldRebuilds is the reason each held data volume rebuild was last
+	// reported with, keyed by instance and claim, so a hold that lasts as long
+	// as a region has one host is logged when it starts or changes rather
+	// than on every reconcile. In-memory only: a restart reports it once more.
+	heldRebuildsMu sync.Mutex
+	heldRebuilds   map[types.NamespacedName]map[string]string
 }
 
 type RuntimeStatusClient interface {
@@ -507,6 +514,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			return ctrl.Result{}, err
 		}
 		r.forgetPodSamples(instance)
+		r.reportHeldRebuilds(ctx, instance, nil)
 		controllerutil.RemoveFinalizer(instance, KuraInstanceFinalizer)
 		return ctrl.Result{}, r.Update(ctx, instance)
 	}
@@ -3765,6 +3773,7 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 	if err != nil {
 		return false, err
 	}
+	r.reportHeldRebuilds(ctx, instance, replacements)
 	if deleting {
 		return true, nil
 	}
@@ -3873,7 +3882,6 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 	// rebuild would discard the copy that could have recovered first.
 	for _, volume := range replacements {
 		if volume.held {
-			log.FromContext(ctx).Info("holding a Kura data volume rebuild until a node can take it", "pvc", volume.claim.Name, "reason", volume.reason)
 			continue
 		}
 		if !serving[volume.ordinal] && othersSettled(volume.ordinal, true) {
@@ -3908,6 +3916,35 @@ func (r *KuraInstanceReconciler) reconcileDataStorageResize(ctx context.Context,
 		}
 	}
 	return true, nil
+}
+
+// reportHeldRebuilds logs each held rebuild among replacements when its hold
+// starts or its reason changes, and forgets holds that have ended so a later
+// one is reported again.
+func (r *KuraInstanceReconciler) reportHeldRebuilds(ctx context.Context, instance *kurav1alpha1.KuraInstance, replacements []dataVolumeReplacement) {
+	held := map[string]string{}
+	for _, volume := range replacements {
+		if volume.held {
+			held[volume.claim.Name] = volume.reason
+		}
+	}
+	key := types.NamespacedName{Namespace: instance.Namespace, Name: instance.Name}
+	r.heldRebuildsMu.Lock()
+	defer r.heldRebuildsMu.Unlock()
+	previous := r.heldRebuilds[key]
+	for claim, reason := range held {
+		if previous[claim] != reason {
+			log.FromContext(ctx).Info("holding a Kura data volume rebuild until a node can take it", "pvc", claim, "reason", reason)
+		}
+	}
+	if len(held) == 0 {
+		delete(r.heldRebuilds, key)
+		return
+	}
+	if r.heldRebuilds == nil {
+		r.heldRebuilds = map[types.NamespacedName]map[string]string{}
+	}
+	r.heldRebuilds[key] = held
 }
 
 // siblingsCatchingUp reports whether any replica other than ordinal has yet to
@@ -4125,6 +4162,9 @@ func (r *KuraInstanceReconciler) colocatedVolumes(ctx context.Context, instance 
 			occupied[node.Name] = true
 		}
 	}
+	if err := r.occupyNodesWithoutDisk(ctx, instance, nodes.Items, occupied); err != nil {
+		return nil, err
+	}
 	held := !hasLandingNode(nodes.Items, occupied, nodeSelector(instance))
 	var colocated []dataVolumeReplacement
 	for _, value := range values {
@@ -4227,11 +4267,67 @@ func (r *KuraInstanceReconciler) unselectedVolumes(ctx context.Context, instance
 			occupied[node.Name] = true
 		}
 	}
+	if err := r.occupyNodesWithoutDisk(ctx, instance, nodes.Items, occupied); err != nil {
+		return nil, err
+	}
 	held := !hasLandingNode(nodes.Items, occupied, nodeSelector(instance))
 	for i := range unselected {
 		unselected[i].held = held
 	}
 	return unselected, nil
+}
+
+// occupyNodesWithoutDisk marks every node whose unreserved tuist.dev/kura-disk
+// cannot hold one of the instance's replicas, so a rebuild never empties a warm
+// volume for a replacement the scheduler cannot place. Only Kura pods request
+// that resource, so the instance's namespace holds every reservation the
+// scheduler counts. Instances on ephemeral-storage keep the check they had:
+// system pods outside the watched namespace share that resource.
+func (r *KuraInstanceReconciler) occupyNodesWithoutDisk(ctx context.Context, instance *kurav1alpha1.KuraInstance, nodes []corev1.Node, occupied map[string]bool) error {
+	if diskResource(instance) != kuraDiskResource {
+		return nil
+	}
+	need := diskReservation(instance)
+	sts := &appsv1.StatefulSet{}
+	switch err := r.Get(ctx, types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}, sts); {
+	case err == nil:
+		if current := kuraDiskRequest(sts.Spec.Template.Spec, kuraDiskResource); current.Cmp(need) > 0 {
+			need = current
+		}
+	case !apierrors.IsNotFound(err):
+		return err
+	}
+	pods := &corev1.PodList{}
+	if err := r.List(ctx, pods, client.InNamespace(instance.Namespace)); err != nil {
+		return err
+	}
+	reserved := map[string]*resource.Quantity{}
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if pod.Spec.NodeName == "" || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		for _, container := range pod.Spec.Containers {
+			request, ok := container.Resources.Requests[kuraDiskResource]
+			if !ok {
+				continue
+			}
+			if reserved[pod.Spec.NodeName] == nil {
+				reserved[pod.Spec.NodeName] = &resource.Quantity{}
+			}
+			reserved[pod.Spec.NodeName].Add(request)
+		}
+	}
+	for i := range nodes {
+		free := nodes[i].Status.Allocatable[kuraDiskResource]
+		if used := reserved[nodes[i].Name]; used != nil {
+			free.Sub(*used)
+		}
+		if free.Cmp(need) < 0 {
+			occupied[nodes[i].Name] = true
+		}
+	}
+	return nil
 }
 
 func (r *KuraInstanceReconciler) rebuildDataVolume(ctx context.Context, instance *kurav1alpha1.KuraInstance, volume dataVolumeReplacement, serving bool) error {

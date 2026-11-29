@@ -123,6 +123,7 @@ struct CommandPalette: View {
 
     private func icon(_ item: PaletteItem) -> String {
         switch (item.kind, item.id) {
+        case ("destination", "home"): "house"
         case ("destination", "threads"): "bubble.left.and.bubble.right"
         case ("destination", "lounges"), ("lounge", _): "number"
         case ("destination", "dms"): "bubble.left.and.text.bubble.right"
@@ -154,6 +155,7 @@ struct CommandPalette: View {
     private func search() async {
         let query = query
         let labels = [
+            "home": String(localized: "Home"),
             "threads": String(localized: "Threads"),
             "lounges": String(localized: "Lounges"),
             "dms": String(localized: "DMs"),

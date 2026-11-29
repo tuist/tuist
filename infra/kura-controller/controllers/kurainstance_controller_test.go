@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -33,6 +34,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kurav1alpha1 "github.com/tuist/tuist/infra/kura-controller/api/v1alpha1"
 )
@@ -2657,6 +2659,97 @@ func TestReconcileDataStorageResize(t *testing.T) {
 			if !exists(t, c, claim(ordinal, "40Gi")) || !exists(t, c, pod(ordinal, true)) {
 				t.Fatalf("ordinal %d must keep its volume and keep serving", ordinal)
 			}
+		}
+	})
+
+	// A hold can last as long as a region has one host, and the instance is
+	// reconciled every few seconds, so the hold is reported when it starts,
+	// not on every pass.
+	t.Run("reports a held rebuild once while it stays held", func(t *testing.T) {
+		c := spreadFixtureOn(spread(), [2]string{"box-a", "box-a"}, []client.Object{box("box-a", true), box("box-b", false)})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+		var messages []string
+		ctx := log.IntoContext(context.Background(), funcr.New(func(prefix, args string) { messages = append(messages, args) }, funcr.Options{}))
+
+		holds := func() int {
+			count := 0
+			for _, message := range messages {
+				if strings.Contains(message, "holding a Kura data volume rebuild") {
+					count++
+				}
+			}
+			return count
+		}
+		for range 3 {
+			if _, err := r.reconcileDataStorageResize(ctx, spread()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := holds(); got != 1 {
+			t.Fatalf("expected the hold to be reported once over three passes, got %d", got)
+		}
+
+		// Once the hold ends, a later hold is news again.
+		r.Client = spreadFixture(spread(), [2]string{"box-a", "box-b"})
+		if _, err := r.reconcileDataStorageResize(ctx, spread()); err != nil {
+			t.Fatal(err)
+		}
+		r.Client = c
+		if _, err := r.reconcileDataStorageResize(ctx, spread()); err != nil {
+			t.Fatal(err)
+		}
+		if got := holds(); got != 2 {
+			t.Fatalf("expected a hold that ended and came back to be reported again, got %d reports", got)
+		}
+	})
+
+	// A Ready host is not a landing spot if its disk is already reserved: the
+	// standby's replacement would sit Pending for want of tuist.dev/kura-disk
+	// while its warm volume is already gone. Only kura pods request that
+	// resource, so the instance's namespace holds every reservation.
+	t.Run("holds the standby while no other host has disk for it", func(t *testing.T) {
+		lvm := func() *kurav1alpha1.KuraInstance {
+			instance := spread()
+			instance.Spec.DiskResource = string(kuraDiskResource)
+			return instance
+		}
+		withDisk := func(name, allocatable string) *corev1.Node {
+			node := box(name, true)
+			node.Status.Allocatable = corev1.ResourceList{kuraDiskResource: resource.MustParse(allocatable)}
+			return node
+		}
+		tenant := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "kura-other-0", Namespace: namespace},
+			Spec: corev1.PodSpec{NodeName: "box-b", Containers: []corev1.Container{{
+				Name:      kuraContainerName,
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{kuraDiskResource: resource.MustParse("80Gi")}},
+			}}},
+		}
+		for _, tc := range []struct {
+			name       string
+			boxB       string
+			expectHeld bool
+		}{
+			{name: "full", boxB: "100Gi", expectHeld: true},
+			{name: "room", boxB: "200Gi", expectHeld: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				c := spreadFixtureOn(lvm(), [2]string{"box-a", "box-a"}, []client.Object{withDisk("box-a", "500Gi"), withDisk("box-b", tc.boxB), tenant})
+				r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+				volumes, err := r.colocatedVolumes(context.Background(), lvm())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(volumes) != 1 || volumes[0].held != tc.expectHeld {
+					t.Fatalf("expected one colocated standby with held=%v, got %+v", tc.expectHeld, volumes)
+				}
+				if _, err := r.reconcileDataStorageResize(context.Background(), lvm()); err != nil {
+					t.Fatal(err)
+				}
+				if tc.expectHeld && (!exists(t, c, claim(0, "40Gi")) || !exists(t, c, pod(0, true))) {
+					t.Fatal("the standby must keep its volume while no host has disk for its replacement")
+				}
+			})
 		}
 	})
 

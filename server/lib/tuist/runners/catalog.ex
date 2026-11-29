@@ -437,6 +437,21 @@ defmodule Tuist.Runners.Catalog do
   end
 
   @doc """
+  The Xcode bundle (`Tuist.Environment.runner_macos_bundles/0`) holding a
+  Tahoe macOS profile's Xcode, as its name (`bundle-27`), or `nil`. Bundles are
+  Tahoe images, so a profile on another macOS release has none.
+  """
+  def macos_bundle(%{platform: :macos, xcode_version: xcode_version} = profile) when is_binary(xcode_version) do
+    if Map.get(profile, :os_version) in [nil, @macos_unsuffixed_os_version] do
+      Enum.find_value(Tuist.Environment.runner_macos_bundles(), fn bundle ->
+        if xcode_version in bundle.xcode_versions, do: bundle.name
+      end)
+    end
+  end
+
+  def macos_bundle(_profile), do: nil
+
+  @doc """
   Name of the rack `RunnerPool` that runs a macOS profile: the pool
   `pool_name/1` names, racked on the rack, which `templates/runner-pool.yaml`
   renders as `<macos-prefix>-<site>-<xcode-version-dashes>[-<shape>]` (e.g.

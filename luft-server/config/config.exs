@@ -36,13 +36,14 @@ config :phoenix, :json_library, Jason
 
 config :luft_server, Oban,
   repo: LuftServer.Repo,
-  queues: [threads: 10, push: 10],
+  queues: [threads: 10, push: 10, homes: 2],
   plugins: [
     {Oban.Plugins.Pruner, max_age: 86_400},
     {Oban.Plugins.Cron,
      crontab: [
        {"* * * * *", LuftServer.Threads.RecoveryWorker},
-       {"0 * * * *", LuftServer.Notifications.PruneWorker}
+       {"0 * * * *", LuftServer.Notifications.PruneWorker},
+       {"0 * * * *", LuftServer.Home.PruneWorker}
      ]}
   ]
 

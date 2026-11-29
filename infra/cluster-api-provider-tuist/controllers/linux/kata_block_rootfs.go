@@ -47,11 +47,21 @@ const (
 // 0.9 GB/s to 2.6 to 4.9 GB/s. A host crash can lose writes the guest thought
 // were durable, which only matters to a container that outlives the box, and
 // none does: the rootfs is gone with the job.
+//
+// direct is off again: with it every write the guest writes back, including
+// the job's work directory and /tmp (emptyDirs in this rootfs), went through
+// the thin pool's direct-I/O loop files to md4 before completing. Two to four
+// runners saving a 1 GB GitHub Actions cache at once saturated the RAID and
+// took 7 to 14 s instead of about 2 s. Without it (QEMU cache=unsafe with
+// noflush) the host page cache absorbs those writes; on the staging box a
+// 4k write+fsync ran at 39k iops instead of 11k to 14k, and 1M O_DIRECT
+// writes at 2.5 GiB/s instead of 0.95. Completed writes still survive a guest
+// or QEMU crash; only a host crash loses them, as noflush already allowed.
 const kataBlockRootfsDropIn = `[hypervisor.qemu]
 disable_block_device_use = false
 block_device_driver = "virtio-blk"
 block_device_cache_set = true
-block_device_cache_direct = true
+block_device_cache_direct = false
 block_device_cache_noflush = true
 `
 

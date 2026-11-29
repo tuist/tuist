@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tuist_oauth::{Pkce, endpoint};
 use url::Url;
 
-use crate::client::{NOT_FOUND, Result, segment, successful, text};
+use crate::client::{NOT_FOUND, Result, is_uuid, segment, successful, text};
 
 /// The server refuses a thread on a runner that hasn't polled in the last
 /// minute, rather than leaving every tool call to time out.
@@ -63,7 +63,22 @@ impl Threads {
             )
         };
         let request = |transport: &mut dyn Transport, method, url, body| {
-            successful(transport.send(method, url, body)?)
+            let response = transport.send(method, url, body)?;
+            match (response.0, response.1["code"].as_str()) {
+                (409, Some("shipping_review_stale")) => {
+                    Err("The workspace changed. Refresh the review before approving")
+                }
+                (409, Some("shipping_uncertain")) => {
+                    Err("Push outcome unknown. Check push status; do not start another push")
+                }
+                (409, Some("shipping_diff_empty_or_too_large")) => {
+                    Err("There are no changes to ship, or the diff is too large to review")
+                }
+                (409, Some("shipping_preview_unavailable")) => {
+                    Err("The workspace is not ready for a Ship review")
+                }
+                _ => successful(response),
+            }
         };
         match operation {
             "threads" => {
@@ -177,6 +192,56 @@ impl Threads {
                 present(&mut thread);
                 Ok(thread)
             }
+            "ship_prompt" => {
+                let id = thread_id(args)?;
+                let request_id = text(args, "request_id")?;
+                if !is_uuid(request_id) {
+                    return Err("Invalid Ship request");
+                }
+                let mut thread = request(
+                    transport,
+                    "POST",
+                    url(&format!("{id}/ship-prompt")),
+                    Some(json!({"request_id": request_id})),
+                )?;
+                present(&mut thread);
+                Ok(thread)
+            }
+            "ship_preview" => {
+                let id = thread_id(args)?;
+                request(
+                    transport,
+                    "POST",
+                    url(&format!("{id}/ship-preview")),
+                    Some(json!({})),
+                )
+            }
+            "ship_thread" | "reconcile_ship" => {
+                let id = thread_id(args)?;
+                let request_id = text(args, "request_id")?;
+                if !is_uuid(request_id) {
+                    return Err("Invalid Ship request");
+                }
+                let mut body = json!({"request_id": request_id});
+                let path = if operation == "ship_thread" {
+                    if args["consent"] != true {
+                        return Err("Explicit approval is required to push reviewed changes");
+                    }
+                    for key in ["head_sha", "base_sha", "target_branch", "mode"] {
+                        body[key] = json!(text(args, key)?);
+                    }
+                    if !matches!(text(args, "mode")?, "branch" | "direct") {
+                        return Err("Invalid Ship mode");
+                    }
+                    "ship"
+                } else {
+                    "ship-reconcile"
+                };
+                let mut thread =
+                    request(transport, "POST", url(&format!("{id}/{path}")), Some(body))?;
+                present(&mut thread);
+                Ok(thread)
+            }
             "retry_workspace" => {
                 let id = thread_id(args)?;
                 let run = text(args, "run_id")?;
@@ -257,11 +322,15 @@ impl Threads {
         args: &Value,
     ) -> Result<String> {
         let thread = match operation {
-            "send_message" | "answer_question" => thread_id(args)?,
+            "send_message" | "answer_question" | "ship_prompt" => thread_id(args)?,
             // The same request on another runner is another thread.
             _ => runner_id(args)?.unwrap_or(""),
         };
-        let content = message_content(args)?;
+        let content = if operation == "ship_prompt" {
+            "/ship"
+        } else {
+            message_content(args)?
+        };
         if operation == "answer_question" {
             // The same label can answer different questions or options. Bind a
             // retry to the whole structured answer, not just its display text.
@@ -358,6 +427,14 @@ pub(crate) fn present(thread: &mut Value) {
     thread["state"] = json!(state);
     thread["section"] = json!(section);
     thread["working"] = json!(working && !archived);
+    thread["can_archive"] = json!(thread["can_archive"] == true && !archived);
+    thread["can_ship"] = json!(
+        thread["can_ship"] == true
+            && matches!(state, Some("completed" | "failed"))
+            && !archived
+            && thread["reauthorization_required"] != true
+            && thread["ship_status"] != "shipped"
+    );
     thread["can_retry_workspace"] = json!(
         state == Some("workspace_unavailable")
             && thread["can_retry_workspace"] == true
@@ -515,7 +592,7 @@ fn now() -> i64 {
 
 /// Unix seconds from a UTC RFC 3339 time such as `2026-11-18T18:00:00Z`, the
 /// form the server writes, with optional fractional seconds.
-fn parse_time(value: &str) -> Option<i64> {
+pub(crate) fn parse_time(value: &str) -> Option<i64> {
     let value = value.strip_suffix('Z')?;
     let (date, time) = value.split_once('T')?;
     let time = time.split('.').next()?;

@@ -1442,13 +1442,13 @@ ovhFleets:
     # adopting it. Growing the fleet is `baremetal:prep-ovh` on each new box,
     # then this number.
     #
-    # Eleven boxes carry the Linux runner fleet: 128 GB each is 32 slots at the
-    # chart's 1 vCPU / 4 GB slot size, so 352 in total. Slots and threads are 1:1
+    # Fifteen boxes carry the Linux runner fleet: 128 GB each is 32 slots at the
+    # chart's 1 vCPU / 4 GB slot size, so 480 in total. Slots and threads are 1:1
     # on this shape, so there is no oversubscription headroom to absorb a burst;
     # capacity grows by box count rather than by packing slots tighter. A box
     # seats at most one 16 vCPU Pod, so the box count is also the ceiling on
     # concurrent 16 vCPU jobs.
-    replicas: 11
+    replicas: 15
     # A fresh join installs this kubelet minor; from v1.36 the Kata host also
     # runs the pod-level resource managers. Keep it at or below the control
     # plane's version. OnDelete: the box only moves when its Machine is deleted
@@ -1608,6 +1608,7 @@ rackFleet:
       - "26.1.1-macos-27"
       - "26.0.1-macos-27"
       - "27.3-beta-macos-27"
+      - "bundle-27"
     resources:
       requests:
         cpu: 500m
@@ -1870,9 +1871,9 @@ rackFleet:
     maxPods: 5
     # Shared built-in/custom cache budget on the 1858 GiB disk, enforced by
     # tart-kubelet (`--runner-cache-budget-gib`). Planning allowance: 512 GiB
-    # cache + up to 540 GiB goldens (`goldenBudget` below) + 372 GiB guest
+    # cache + up to 470 GiB goldens (`goldenBudget` below) + 372 GiB guest
     # disks (two of the runner image's 200 GB, `disk_size_gb` in
-    # infra/runner-image/runner.pkr.hcl) + 100 GiB host data = 1524 GiB,
+    # infra/runner-image/runner.pkr.hcl) + 100 GiB host data = 1454 GiB,
     # which stays above the 15% (279 GiB) free floor cache admission and the
     # golden GC keep. A bigger guest disk has to come out of the cache or
     # golden budget.
@@ -1926,13 +1927,16 @@ rackFleet:
     enabled: true
     # Every BER1 host runs macOS 27 and Tart 2.41.1.
     stackedImages: true
-    # The 540 GiB of goldens in the disk plan above. Each Xcode's image has its
+    # The goldens in the disk plan above. Each Xcode's image has its
     # own base, about 73 GB on a host (measured 2026-10-28 across b03 to b15:
     # disk outside the cache = 78 GB + 73 GB per golden), and a release of the
-    # same Xcode adds only its overlay, about 2 GB. Seven images fit; the
-    # images beyond them are the ones with the least recent demand, and their
-    # first Pod on a host pulls.
-    goldenBudget: 7
+    # same Xcode adds only its overlay, about 2 GB. The images beyond the
+    # budget are the ones with the least recent demand, and their first Pod on
+    # a host pulls. Seven fit the plan on paper, but on 2026-11-28 hosts holding
+    # seven plus saved sandboxes sat at the 15% free floor, where cache
+    # admission refused every background prefetch (`capacity`) and staging
+    # refused releases; six give back about 73 GB per host.
+    goldenBudget: 6
     autoscaling:
       enabled: true
       minWarmPoolFloor: 0
@@ -1981,6 +1985,18 @@ rackFleet:
           enabled: true
           minWarmPoolFloor: 0
           maxLearnedWarmPoolFloor: 11
+          maxReplicas: 52
+      # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Only accounts on the
+      # `runner_xcode_bundles` flag run on it (the `tuist` account first), so it
+      # learns its runners from those accounts' jobs. No warm floor yet: its
+      # image is outside the golden budget, so a warm runner would pull about
+      # 105 GB onto a rack host already near the 15% free floor before any job
+      # needs it. Raise it to 1, as 26.6 has, once the flag is on.
+      "bundle-27":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 0
+          maxLearnedWarmPoolFloor: 8
           maxReplicas: 52
       "27.0-macos-27":
         shapes:
@@ -2656,6 +2672,23 @@ runnersFleetLinux:
   # see infra/cluster-api-provider-tuist/docs/exclusive-runner-cpus.md).
   exclusiveCPUs:
     defaultEnabled: false
+  pools:
+    # The 4vcpu-16gb shape on exclusive CPUs, for a one-off Redis benchmark
+    # against the shared-core shape (`runs-on: tuist-bench-4x16-exclusive`)
+    # before deciding whether that shape goes exclusive. Customer jobs never
+    # reach it. Scales to zero; remove it once the decision is made.
+    - name: bench-4x16-exclusive
+      dispatchLabel: tuist-bench-4x16-exclusive
+      runtimeClass: kata-qemu
+      exclusiveCPUs: true
+      pod:
+        cpuMilli: 4000
+        memoryMB: 16384
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
+        scaleDownCooldownSeconds: 300
   # Shape-keyed pools backing Runner Profiles. Keep in sync with
   # `:runner_linux_shapes` in `server/config/config.exs`. Long-tail
   # shapes scale to zero (the `shapeAutoscaling` floor of 0); the

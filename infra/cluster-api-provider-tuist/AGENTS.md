@@ -2621,14 +2621,20 @@ preallocated loop files under `/data/kata-devmapper`, sized to leave room for th
 containerd by `tuist-kata-devmapper.service`, fills in containerd's devmapper
 section, sets `snapshotter = "devmapper"` on the kata-qemu handler only, and
 installs the Kata drop-in `50-tuist-block-rootfs.toml`. The loops use direct
-I/O, and the drop-in has QEMU open the thin devices with O_DIRECT and drop the
-guest's flushes: passed through, each flush was an fsync of `/data`'s md RAID1,
-and apt installs ran about 12 s slower than over virtio-fs. runc Pods keep
+I/O, and the drop-in has QEMU drop the guest's flushes (passed through, each
+was an fsync of `/data`'s md RAID1 and apt installs ran about 12 s slower than
+over virtio-fs) and open the thin devices through the host page cache
+(`block_device_cache_direct = false`): with O_DIRECT the job's work directory
+and `/tmp`, which live in this rootfs, wrote back straight to md4, and
+concurrent GitHub Actions cache saves saturated it. runc Pods keep
 overlayfs. A fresh join sets it up; on the Ready path
 `kata_block_rootfs_inplace.go` converts a box that joined without it, with no
 reinstall. It probes the box first (pool active, handler snapshotter, drop-in,
 `ctr plugins ls` shows devmapper `ok`) and stamps a passing box
-`tuist.dev/kata-block-rootfs=1` without draining it. Otherwise it takes a
+`tuist.dev/kata-block-rootfs=<revision>` without draining it. A converted box
+whose drop-in is out of date gets the new one written in place, also without a
+drain (the shim reads it for each new sandbox); bump the revision to make
+stamped boxes probe again. Otherwise it takes a
 rollout slot (`tuist.dev/kata-block-rootfs-converting` on the Node; at most
 `KataBlockRootfsMaxConverting`, default 1, across the cluster), cordons, waits for
 runner jobs like a release does, runs the setup and restarts containerd, then

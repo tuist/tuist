@@ -106,6 +106,8 @@ defmodule Condukt.MCP.Transport.HttpSSE do
     {:stop, :normal, state}
   end
 
+  def handle_info({:EXIT, pid, _}, %{owner: pid} = state), do: {:stop, :normal, state}
+
   def handle_info(_msg, state), do: {:noreply, state}
 
   @impl GenServer

@@ -9,7 +9,7 @@ defmodule LuftServer.Prompts do
 
   @defaults [
     {"ship", "Ship",
-     "Prepare these changes for Ship. Inspect the diff, run the relevant checks and summarize what will be published and any remaining risks. Use Luft's reviewed Ship flow for publication; this prompt does not approve a commit, push, merge, pull request or deployment."},
+     "Ship this thread's changes to its configured destination. Inspect the changes for mistakes and secrets, run the full relevant test suite, and fix regressions. Ask before resolving substantive conflicts. Once the checks pass, use publish_changes to prepare publication, then report the checks and destination. Publication completes after this run; do not claim it has already pushed. Do not deploy or open a pull request unless separately requested."},
     {"review", "Review",
      "Review this thread's changes for correctness, security and regressions. Read the relevant code and tests. Report actionable findings with file locations and explain their impact. Do not change code unless I ask."},
     {"update-base", "Rebase",
@@ -28,6 +28,13 @@ defmodule LuftServer.Prompts do
   def get(organization_id, name) when is_integer(organization_id) do
     ensure_defaults(organization_id)
     Repo.get_by(Prompt, organization_id: organization_id, name: name)
+  end
+
+  def ship(organization_id) when is_integer(organization_id), do: get(organization_id, "ship")
+
+  def ship(nil) do
+    {_, title, body} = Enum.find(@defaults, &(elem(&1, 0) == "ship"))
+    %Prompt{name: "ship", title: title, body: body}
   end
 
   def standard?(name), do: Enum.any?(@defaults, &(elem(&1, 0) == name))

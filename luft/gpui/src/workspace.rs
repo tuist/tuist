@@ -11,6 +11,7 @@ use crate::keyboard::KeyboardControl;
 use crate::theme::{Theme, ThemeState};
 use tuist_app_core::theme as theme_catalog;
 
+pub(crate) mod home;
 mod live;
 mod lounges;
 mod mcp_servers;
@@ -28,11 +29,19 @@ use threads::ThreadsPanel;
 
 actions!(
     tuist_workspace,
-    [ShowThreads, ShowLounges, ShowDms, ShowOps, ShowProfile]
+    [
+        ShowHome,
+        ShowThreads,
+        ShowLounges,
+        ShowDms,
+        ShowOps,
+        ShowProfile
+    ]
 );
 
 /// The dock's destinations, top to bottom: Profile stays last, under Ops.
-const DOCK: [Destination; 5] = [
+const DOCK: [Destination; 6] = [
+    Destination::Home,
     Destination::Threads,
     Destination::Lounges,
     Destination::Dms,
@@ -40,20 +49,21 @@ const DOCK: [Destination; 5] = [
     Destination::Profile,
 ];
 
-/// Modifier+1 to 5 select the dock's destinations in order, as in chat apps.
+/// Modifier+1 to 6 select the dock's destinations in order, as in chat apps.
 /// Application shortcuts use Cmd on the macOS development host.
 pub fn init(cx: &mut App) {
     let keys = if cfg!(target_os = "macos") {
-        ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5"]
+        ["cmd-1", "cmd-2", "cmd-3", "cmd-4", "cmd-5", "cmd-6"]
     } else {
-        ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5"]
+        ["ctrl-1", "ctrl-2", "ctrl-3", "ctrl-4", "ctrl-5", "ctrl-6"]
     };
     cx.bind_keys([
-        KeyBinding::new(keys[0], ShowThreads, None),
-        KeyBinding::new(keys[1], ShowLounges, None),
-        KeyBinding::new(keys[2], ShowDms, None),
-        KeyBinding::new(keys[3], ShowOps, None),
-        KeyBinding::new(keys[4], ShowProfile, None),
+        KeyBinding::new(keys[0], ShowHome, None),
+        KeyBinding::new(keys[1], ShowThreads, None),
+        KeyBinding::new(keys[2], ShowLounges, None),
+        KeyBinding::new(keys[3], ShowDms, None),
+        KeyBinding::new(keys[4], ShowOps, None),
+        KeyBinding::new(keys[5], ShowProfile, None),
         KeyBinding::new(
             "escape",
             prompts::DismissPrompts,
@@ -79,6 +89,7 @@ pub enum WorkspaceEvent {
 
 fn title(destination: Destination) -> &'static str {
     match destination {
+        Destination::Home => "Home",
         Destination::Threads => "Threads",
         Destination::Lounges => "Lounges",
         Destination::Dms => "DMs",
@@ -89,6 +100,7 @@ fn title(destination: Destination) -> &'static str {
 
 fn icon(destination: Destination) -> &'static str {
     match destination {
+        Destination::Home => assets::HOME_ICON,
         Destination::Threads => assets::THREADS_ICON,
         Destination::Lounges => assets::LOUNGES_ICON,
         Destination::Dms => assets::DMS_ICON,
@@ -130,6 +142,7 @@ pub struct Workspace {
     server: SharedString,
     scroll: ScrollHandle,
     threads: Entity<ThreadsPanel>,
+    home: Entity<home::HomePanel>,
     lounges: Entity<LoungesPanel>,
     dms: Entity<LoungesPanel>,
     subscriptions: Entity<SubscriptionsPanel>,
@@ -156,6 +169,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let handle = account.handle.clone();
+        let home = cx.new(|cx| {
+            home::HomePanel::new(
+                session.clone(),
+                handle.clone(),
+                navigation.clone(),
+                window,
+                cx,
+            )
+        });
         let scope = cx.new(|cx| Scope::new(session.clone(), handle.clone(), window, cx));
         let [lounges, dms] = [Destination::Lounges, Destination::Dms].map(|tab| {
             cx.new(|cx| {
@@ -198,6 +220,7 @@ impl Workspace {
             server,
             scroll,
             threads,
+            home,
             lounges,
             dms,
             subscriptions,
@@ -223,6 +246,12 @@ impl Workspace {
     fn sync_subscriptions(&mut self, cx: &mut Context<Self>) {
         let navigation = self.navigation.read(cx);
         let visible = navigation.tab == Destination::Profile && navigation.preview.is_none();
+        let home_visible = navigation.tab == Destination::Home && navigation.preview.is_none();
+        let handle = self.threads.read(cx).account_handle();
+        self.home
+            .update(cx, |panel, cx| panel.set_account(handle, cx));
+        self.home
+            .update(cx, |panel, cx| panel.set_visible(home_visible, cx));
         self.subscriptions
             .update(cx, |panel, cx| panel.set_visible(visible, cx));
     }
@@ -639,6 +668,11 @@ impl Workspace {
                     .child(SharedString::from(heading)),
             )
             .child(match (preview, selected) {
+                (None, Destination::Home) => div()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.home.clone())
+                    .into_any_element(),
                 // Conversations scroll their own body so its composer stays docked at the bottom.
                 (None, Destination::Threads) => div()
                     .flex_1()

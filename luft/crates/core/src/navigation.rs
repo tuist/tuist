@@ -7,6 +7,7 @@ const WRONG_SERVER: &str = "This link belongs to a different Luft server";
 
 /// The complete addressable screen catalog. Adding a screen starts here.
 pub const ROUTES: &[&str] = &[
+    "/home",
     "/threads",
     "/threads/new",
     "/threads/new/dictation",
@@ -35,6 +36,7 @@ pub enum Destination {
         dictate: bool,
     },
     Profile,
+    Home,
     /// Collections and Releases.
     Ops,
 }
@@ -44,6 +46,7 @@ impl Destination {
 
     pub fn path(&self) -> String {
         match self {
+            Self::Home => "/home".into(),
             Self::List(tab) => format!("/{tab}"),
             Self::Conversation(tab, id) => format!("/{tab}/{id}"),
             Self::Snooze(id) => format!("/threads/{id}/snooze"),
@@ -56,6 +59,7 @@ impl Destination {
 
     fn parse(path: &str) -> Result<Self, &'static str> {
         match path {
+            "/home" => return Ok(Self::Home),
             "/profile" => return Ok(Self::Profile),
             "/ops" => return Ok(Self::Ops),
             "/threads/new" => return Ok(Self::NewThread { dictate: false }),
@@ -219,13 +223,13 @@ pub struct Navigation {
 impl Default for Navigation {
     fn default() -> Self {
         Self {
-            tab: "threads",
+            tab: "home",
             thread_id: None,
             lounge_id: None,
             dm_id: None,
             compose: None,
             snooze: false,
-            path: "/threads".into(),
+            path: "/home".into(),
             revision: 0,
             pending: None,
         }
@@ -254,6 +258,7 @@ impl Navigation {
         self.compose = None;
         self.snooze = false;
         match destination {
+            Destination::Home => self.tab = "home",
             Destination::Profile => self.tab = "profile",
             Destination::Ops => self.tab = "ops",
             Destination::List(tab) => {
@@ -280,6 +285,9 @@ impl Navigation {
 
     /// Returns from the selected tab's conversation to its list.
     pub fn back(&mut self) {
+        if self.tab == "home" {
+            return;
+        }
         let tab = if matches!(self.tab, "profile" | "ops") {
             "threads"
         } else {
@@ -290,6 +298,7 @@ impl Navigation {
 
     pub fn select(&mut self, tab: &str) -> Result<(), &'static str> {
         self.tab = match tab {
+            "home" => "home",
             "profile" => "profile",
             "ops" => "ops",
             _ => STACKS.into_iter().find(|t| *t == tab).ok_or(INVALID)?,
@@ -323,6 +332,7 @@ impl Navigation {
     fn changed(&mut self) {
         let tab = self.tab;
         self.path = match tab {
+            "home" => "/home".into(),
             "profile" => "/profile".into(),
             "ops" => "/ops".into(),
             _ if self.compose.is_some() => Destination::NewThread {

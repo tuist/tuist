@@ -1836,8 +1836,16 @@ does not exist.
 {{- $fleet := include "tuist.rackFleetName" . -}}
 {{- $prefix := include "tuist.componentName" (dict "root" . "component" "runner-pool-macos") -}}
 {{- $rackShapes := $runners.shapes | default dict -}}
+{{- $poolKeys := list -}}
 {{- range $xcode := (include "tuist.macosCatalogImages" . | fromJsonArray) -}}
-{{- $xcodeTag := include "tuist.macosPoolTag" ($xcode.xcodeVersion | toString) -}}
+{{- $poolKeys = append $poolKeys ($xcode.xcodeVersion | toString) -}}
+{{- end -}}
+{{- /* Xcode bundles' pools (`tuist.macosBundles`) are racked the same way, so profiles a flag routes to them reach them. */ -}}
+{{- range $bundle := (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- $poolKeys = append $poolKeys $bundle.name -}}
+{{- end -}}
+{{- range $key := $poolKeys -}}
+{{- $xcodeTag := include "tuist.macosPoolTag" $key -}}
 {{- $pools = append $pools (dict "name" (printf "%s-%s-%s" $prefix $site $xcodeTag) "site" $site "fleet" $fleet) -}}
 {{- range $shape := ($.Values.runnersFleet.shapes | default list) -}}
 {{- if not $shape.default -}}

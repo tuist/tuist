@@ -18,7 +18,7 @@ struct AppWorkspace: View {
     /// The selected tab, shown as soon as the person picks it. The core's
     /// `navigation.tab` stays the source of truth; waiting for its answer
     /// would make the tab view render the old tab for a frame.
-    @State private var tab = AppNavigation.Tab.threads
+    @State private var tab = AppNavigation.Tab.home
     @ObservedObject private var shortcuts = ShortcutInbox.shared
     /// Whether Start conversation shows. `ThreadsView` decides from the core's `navigation.compose`;
     /// the sheet lives here so rebuilding the signed-in views for a new generation keeps it and its draft.
@@ -66,12 +66,14 @@ struct AppWorkspace: View {
                     // follow Mail and Messages: sidebar, list, then the selected conversation, so the
                     // list stays in view with its selection while a conversation is open.
                     Group {
-                        if tab == .profile || tab == .ops {
+                        if tab == .profile || tab == .ops || tab == .home {
                             NavigationSplitView {
                                 sidebar
                             } detail: {
                                 NavigationStack {
-                                    if tab == .ops {
+                                    if tab == .home {
+                                        HomeView(client: client)
+                                    } else if tab == .ops {
                                         OpsView(client: client)
                                     } else {
                                         ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
@@ -158,6 +160,11 @@ struct AppWorkspace: View {
             guard client.view.active != nil else { return }
             await PushNotifications.shared.refresh()
             await PushNotifications.shared.sync()
+        }
+        // Prepare and refresh the briefing independently of which screen is open.
+        .task(id: "\(client.view.generation)/\(scenePhase == .active)/\(client.homeOnline)/\(client.homeRefresh)") {
+            guard scenePhase == .active, client.view.active != nil, client.homeOnline else { return }
+            await client.followHome()
         }
         // Keeps the person online in their organization while the app is in front.
         .task(id: PresenceKey(generation: client.view.generation, active: scenePhase == .active)) {
@@ -249,6 +256,7 @@ struct AppWorkspace: View {
     #if os(macOS)
         private var sidebar: some View {
             List(selection: $tab) {
+                Label("Home", systemImage: "house").tag(AppNavigation.Tab.home)
                 Label("Threads", systemImage: "bubble.left.and.bubble.right").tag(AppNavigation.Tab.threads)
                 Label("Lounges", systemImage: "number").tag(AppNavigation.Tab.lounges)
                 Label("DMs", systemImage: "bubble.left.and.text.bubble.right").tag(AppNavigation.Tab.dms)
@@ -279,7 +287,7 @@ struct AppWorkspace: View {
                     client: client, tab: tab.rawValue,
                     inbox: inboxes.lounges(client.view.generation), selection: selection
                 )
-            case .profile, .ops: EmptyView()
+            case .home, .profile, .ops: EmptyView()
             }
         }
 
@@ -308,7 +316,7 @@ struct AppWorkspace: View {
                     // Destinations stay mounted once visited, like tabs, so going back to one keeps its
                     // list and scroll instead of loading it again.
                     ZStack {
-                        ForEach([AppNavigation.Tab.threads, .lounges, .dms, .ops, .profile], id: \.self) { tab in
+                        ForEach([AppNavigation.Tab.home, .threads, .lounges, .dms, .ops, .profile], id: \.self) { tab in
                             if visitedTabs.contains(tab) {
                                 let current = tab == client.view.navigation.tab
                                 destinationStack(tab)
@@ -375,7 +383,7 @@ struct AppWorkspace: View {
                 NavigationStack { threadsRoot.toolbar { sidebarButton } }
             case .lounges, .dms:
                 loungesStack(tab)
-            case .profile, .ops:
+            case .home, .profile, .ops:
                 NavigationStack { destination(.list(tab)).toolbar { sidebarButton } }
             }
         }
@@ -404,7 +412,7 @@ struct AppWorkspace: View {
             return switch navigation.tab {
             case .lounges: navigation.lounge_id == nil
             case .dms: navigation.dm_id == nil
-            case .threads, .profile, .ops: true
+            case .home, .threads, .profile, .ops: true
             }
         }
 
@@ -451,6 +459,7 @@ struct AppWorkspace: View {
                 .toolbar { ToolbarItem(placement: .topBarTrailing) { profilesMenu } }
             #endif
         case .list(.ops): OpsView(client: client)
+        case .list(.home): HomeView(client: client)
         case let .list(tab): LoungesView(client: client, tab: tab.rawValue, inbox: inboxes.lounges(client.view.generation))
         }
     }
@@ -483,7 +492,7 @@ struct AppWorkspace: View {
         case .threads: navigation.thread_id
         case .lounges: navigation.lounge_id
         case .dms: navigation.dm_id
-        case .profile, .ops: nil
+        case .home, .profile, .ops: nil
         }
     }
 

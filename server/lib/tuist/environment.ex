@@ -2794,6 +2794,22 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  The macOS Xcode bundles whose rack pools render, as `[%{name:, xcode_versions:}]`,
+  from `TUIST_RUNNER_MACOS_BUNDLES` (JSON, `tuist.macosBundles` in the chart).
+  Empty when unset or unparseable.
+  """
+  def runner_macos_bundles do
+    with json when json != "" <- System.get_env("TUIST_RUNNER_MACOS_BUNDLES", ""),
+         {:ok, list} when is_list(list) <- JSON.decode(json) do
+      for %{"name" => name, "xcodeVersions" => xcodes} <- list, is_binary(name), is_list(xcodes) do
+        %{name: name, xcode_versions: xcodes}
+      end
+    else
+      _ -> []
+    end
+  end
+
+  @doc """
   The Xcodes macOS sandboxes serve, the default first, from
   `TUIST_MACOS_SANDBOX_XCODE_VERSIONS` (comma-separated), which the chart
   renders from `sandboxes.macos.xcodeVersion` and `xcodeVersions`. Empty

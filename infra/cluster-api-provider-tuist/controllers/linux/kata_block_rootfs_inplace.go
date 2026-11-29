@@ -36,7 +36,7 @@ const (
 	kataBlockRootfsAnnotation = "tuist.dev/kata-block-rootfs"
 	// kataBlockRootfsRevision is bumped deliberately, only when a box that has
 	// the pool must be drained again to pick up a change.
-	kataBlockRootfsRevision = "1"
+	kataBlockRootfsRevision = "2"
 	// kataBlockRootfsConvertingAnnotation holds a rollout slot while a box
 	// drains and converts. Its value says whether the Node was already cordoned
 	// by someone else, in which case it stays cordoned afterwards.
@@ -53,6 +53,10 @@ const (
 	// kataBlockRootfsPendingExit is the probe's exit status for a box that is
 	// not converted yet, as opposed to one the probe could not check.
 	kataBlockRootfsPendingExit = 10
+	// kataBlockRootfsDropInExit is the probe's exit status for a converted box
+	// whose Kata drop-in is out of date. The shim reads it for every new
+	// sandbox, so it is rewritten in place without a drain.
+	kataBlockRootfsDropInExit = 11
 )
 
 // DefaultKataBlockRootfsMaxConverting is the rollout's concurrency when the
@@ -89,12 +93,27 @@ set -euo pipefail
 pending() { echo "tuist: $1" >&2; exit %[2]d; }
 dmsetup status %[3]s 2>/dev/null | grep -q thin-pool || pending "the devmapper pool is not active"
 sed -n "/^%[4]s$/,/^%[5]s$/p" /etc/containerd/config.toml | grep -qx 'snapshotter = "devmapper"' || pending "the kata-qemu handler does not use devmapper"
-diff -q - %[6]s > /dev/null 2>&1 <<'TUIST_KATA_BLOCK_ROOTFS_DROPIN' || pending "the Kata block rootfs drop-in is missing or differs"
-%[7]sTUIST_KATA_BLOCK_ROOTFS_DROPIN
 %[8]s || pending "containerd has not loaded the devmapper snapshotter"
+diff -q - %[6]s > /dev/null 2>&1 <<'TUIST_KATA_BLOCK_ROOTFS_DROPIN' || { echo "tuist: the Kata block rootfs drop-in is missing or differs" >&2; exit %[9]d; }
+%[7]sTUIST_KATA_BLOCK_ROOTFS_DROPIN
 TUIST_KATA_BLOCK_ROOTFS_PROBE
 `, sudo, kataBlockRootfsPendingExit, kataDevmapperPool, kataQemuHandlerTable, kataQemuOptionsTable,
-		kataBlockRootfsDropInPath, kataBlockRootfsDropIn, kataDevmapperLoaded)
+		kataBlockRootfsDropInPath, kataBlockRootfsDropIn, kataDevmapperLoaded, kataBlockRootfsDropInExit)
+}
+
+// renderKataBlockRootfsDropInScript replaces the drop-in on a converted box.
+// Sandboxes already running keep the settings they started with.
+func renderKataBlockRootfsDropInScript(opts linuxCloudInitOptions) string {
+	sudo, _ := escalation(opts.BootstrapUser)
+	return fmt.Sprintf(`#!/usr/bin/env bash
+set -euo pipefail
+%[1]sbash -s <<'TUIST_KATA_BLOCK_ROOTFS_REFRESH'
+set -euo pipefail
+cat > %[2]s.new <<'TUIST_KATA_BLOCK_ROOTFS_DROPIN'
+%[3]sTUIST_KATA_BLOCK_ROOTFS_DROPIN
+mv %[2]s.new %[2]s
+TUIST_KATA_BLOCK_ROOTFS_REFRESH
+`, sudo, kataBlockRootfsDropInPath, kataBlockRootfsDropIn)
 }
 
 // renderKataBlockRootfsConvertScript converts a drained box. Everything before
@@ -169,6 +188,17 @@ func reconcileKataBlockRootfs(ctx context.Context, k kataBlockRootfsConversion, 
 		}
 		// *ssh.ExitError carries the exit status.
 		var exitErr interface{ ExitStatus() int }
+		if errors.As(probeErr, &exitErr) && exitErr.ExitStatus() == kataBlockRootfsDropInExit {
+			if err := k.Run(ctx, renderKataBlockRootfsDropInScript(opts)); err != nil {
+				conditions.MarkFalse(k.Object, KataBlockRootfsReadyCondition, kataBlockRootfsFailedReason,
+					clusterv1.ConditionSeverityWarning, "could not update the Kata block rootfs drop-in: %v", err)
+				return 0, fmt.Errorf("update the kata block rootfs drop-in: %w", err)
+			}
+			k.event(k.Object, corev1.EventTypeNormal, "KataBlockRootfsDropInUpdated",
+				"Node %s has the current Kata block rootfs drop-in; new sandboxes use it", node.Name)
+			conditions.MarkTrue(k.Object, KataBlockRootfsReadyCondition)
+			return 0, stampKataBlockRootfs(ctx, k.Client, node)
+		}
 		if !errors.As(probeErr, &exitErr) || exitErr.ExitStatus() != kataBlockRootfsPendingExit {
 			conditions.MarkFalse(k.Object, KataBlockRootfsReadyCondition, kataBlockRootfsFailedReason,
 				clusterv1.ConditionSeverityWarning, "could not check the devmapper rootfs on the box: %v", probeErr)

@@ -612,6 +612,13 @@ defmodule Condukt do
   defdelegate abort(agent), to: Condukt.Session
 
   @doc """
+  Refreshes one MCP server's tools in an idle session.
+
+  See `Condukt.Session.refresh_mcp_tools/3` for deadlines and admission rules.
+  """
+  defdelegate refresh_mcp_tools(agent, server_name, opts \\ []), to: Condukt.Session
+
+  @doc """
   Runs the configured compactor against the conversation history.
 
   See `Condukt.Compactor` for details and built-in strategies.

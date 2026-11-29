@@ -2,6 +2,7 @@ package linux
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -97,7 +98,10 @@ type blockRootfsBox struct {
 	scripts []string
 	// converted is what the probe reports; the convert script sets it.
 	converted bool
-	failWith  error
+	// staleDropIn makes a converted box's probe report an old drop-in until
+	// the drop-in script runs.
+	staleDropIn bool
+	failWith    error
 }
 
 func newBlockRootfsBox(t *testing.T, objects ...client.Object) *blockRootfsBox {
@@ -126,10 +130,18 @@ func (b *blockRootfsBox) reconcile(limit int) error {
 		Run: func(_ context.Context, script string) error {
 			if strings.Contains(script, "TUIST_KATA_BLOCK_ROOTFS_PROBE") {
 				b.scripts = append(b.scripts, "probe")
+				if b.converted && b.staleDropIn {
+					return fmt.Errorf("run script: %w", exitStatusError(kataBlockRootfsDropInExit))
+				}
 				if b.converted {
 					return nil
 				}
 				return fmt.Errorf("run script: %w", exitStatusError(kataBlockRootfsPendingExit))
+			}
+			if strings.Contains(script, "TUIST_KATA_BLOCK_ROOTFS_REFRESH") {
+				b.scripts = append(b.scripts, "dropin")
+				b.staleDropIn = false
+				return nil
 			}
 			b.scripts = append(b.scripts, "convert")
 			if b.failWith != nil {
@@ -275,5 +287,66 @@ func TestWantsKataBlockRootfsFollowsTheTemplate(t *testing.T) {
 	machine.Spec.KataRuntime = false
 	if got, _ := r.wantsKataBlockRootfs(context.Background(), machine); got {
 		t.Fatal("a box without kata must never be converted")
+	}
+}
+
+// A box converted under an older revision with an out-of-date drop-in gets the
+// new drop-in written while it keeps serving: no cordon, no containerd restart.
+func TestKataBlockRootfsRewritesAStaleDropInWithoutDraining(t *testing.T) {
+	b := newBlockRootfsBox(t, runnerPod("runner-1", "box-a", corev1.PodRunning))
+	node := b.getNode()
+	node.Annotations = map[string]string{kataBlockRootfsAnnotation: "1"}
+	if err := b.client.Update(context.Background(), node); err != nil {
+		t.Fatal(err)
+	}
+	b.converted, b.staleDropIn = true, true
+
+	if err := b.reconcile(1); err != nil {
+		t.Fatal(err)
+	}
+	node = b.getNode()
+	if node.Spec.Unschedulable || node.Annotations[kataBlockRootfsConvertingAnnotation] != "" {
+		t.Fatalf("the box was taken out of service: unschedulable=%v annotations=%v", node.Spec.Unschedulable, node.Annotations)
+	}
+	if got := strings.Join(b.scripts, ","); got != "probe,dropin" || node.Annotations[kataBlockRootfsAnnotation] != kataBlockRootfsRevision || b.reason() != "True" {
+		t.Fatalf("scripts=%s stamp=%q condition=%s", got, node.Annotations[kataBlockRootfsAnnotation], b.reason())
+	}
+}
+
+// The probe tells an old drop-in apart from a box that still needs converting,
+// and the refresh script writes exactly the current drop-in.
+func TestKataBlockRootfsProbeFlagsAStaleDropIn(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "50-tuist-block-rootfs.toml")
+	stale := strings.Replace(kataBlockRootfsDropIn, "block_device_cache_direct = false", "block_device_cache_direct = true", 1)
+	if stale == kataBlockRootfsDropIn {
+		t.Fatal("the drop-in no longer sets block_device_cache_direct = false")
+	}
+	if err := os.WriteFile(path, []byte(stale), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Only the drop-in check, as the probe runs it once the box is converted.
+	probe := renderKataBlockRootfsProbeScript(linuxCloudInitOptions{})
+	start := strings.Index(probe, "diff -q - ")
+	end := strings.Index(probe, "TUIST_KATA_BLOCK_ROOTFS_DROPIN\nTUIST_KATA_BLOCK_ROOTFS_PROBE")
+	if start < 0 || end < 0 {
+		t.Fatalf("probe has no drop-in check:\n%s", probe)
+	}
+	check := strings.ReplaceAll(probe[start:end+len("TUIST_KATA_BLOCK_ROOTFS_DROPIN")], kataBlockRootfsDropInPath, path)
+	err := exec.Command("bash", "-c", check).Run()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != kataBlockRootfsDropInExit {
+		t.Fatalf("stale drop-in: err=%v, want exit %d", err, kataBlockRootfsDropInExit)
+	}
+
+	refresh := strings.ReplaceAll(renderKataBlockRootfsDropInScript(linuxCloudInitOptions{}), kataBlockRootfsDropInPath, path)
+	if out, err := exec.Command("bash", "-c", refresh).CombinedOutput(); err != nil {
+		t.Fatalf("refresh: %v\n%s", err, out)
+	}
+	if got, _ := os.ReadFile(path); string(got) != kataBlockRootfsDropIn {
+		t.Fatalf("refresh wrote:\n%s", got)
+	}
+	if err := exec.Command("bash", "-c", check).Run(); err != nil {
+		t.Fatalf("current drop-in: %v", err)
 	}
 }

@@ -200,6 +200,10 @@ impl ThreadsPanel {
         }));
     }
 
+    pub(super) fn account_handle(&self) -> Option<String> {
+        self.handle.clone()
+    }
+
     fn choose_account(&mut self, handle: Option<String>, cx: &mut Context<Self>) {
         self.account_active.store(false, Ordering::SeqCst);
         self.account_active = Arc::new(AtomicBool::new(true));

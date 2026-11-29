@@ -12,7 +12,7 @@ use crate::accounts::{AccountAction, AccountsPanel};
 use crate::keyboard::KeyboardControl;
 use crate::login::{LogIn, LoginEvent};
 use crate::workspace::{
-    ShowDms, ShowLounges, ShowOps, ShowProfile, ShowThreads, Workspace, WorkspaceEvent,
+    ShowDms, ShowHome, ShowLounges, ShowOps, ShowProfile, ShowThreads, Workspace, WorkspaceEvent,
 };
 
 mod titlebar;
@@ -414,6 +414,9 @@ impl Render for Root {
             }))
             .on_action(cx.listener(|this, _: &ShowThreads, window, cx| {
                 this.show(Tab::Threads, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowHome, window, cx| {
+                this.show(Tab::Home, window, cx);
             }))
             .on_action(cx.listener(|this, _: &ShowLounges, window, cx| {
                 this.show(Tab::Lounges, window, cx);

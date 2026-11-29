@@ -59,13 +59,7 @@ defmodule LuftServer.Threads do
 
   def list(%Scope{} = scope, cursor \\ nil) do
     with :ok <- authorize_reader(scope), {:ok, boundary} <- decode_cursor(cursor) do
-      shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id
-      owned = scope.can_create_threads
-
-      query =
-        from t in Thread,
-          where: t.account_id == ^scope.account_id,
-          where: (^owned and t.owner_id == ^scope.user_id) or t.id in subquery(shared)
+      query = readable_query(scope)
 
       query =
         if boundary do
@@ -90,6 +84,19 @@ defmodule LuftServer.Threads do
 
       {:ok, %{threads: Enum.map(page, &people(&1, scope)), next_cursor: next}}
     end
+  end
+
+  @doc "Account-bound thread visibility for reads, including private derived views."
+  def readable_query(%Scope{} = scope) do
+    shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id
+    owned = scope.can_create_threads
+    organization = not is_nil(scope.organization_id)
+
+    from t in Thread,
+      where: t.account_id == ^scope.account_id,
+      where:
+        (^owned and t.owner_id == ^scope.user_id) or
+          (^organization and t.id in subquery(shared))
   end
 
   def get(%Scope{} = scope, id, opts \\ []) do
@@ -228,7 +235,14 @@ defmodule LuftServer.Threads do
         if thread.status != :active, do: Repo.rollback(:archived)
         if scope.user_id != thread.owner_id, do: Repo.rollback(:forbidden)
 
-        run = Repo.get_by(Run, id: run_id, thread_id: thread.id, kind: "inference")
+        run =
+          Repo.one(
+            from r in Run,
+              where:
+                r.id == ^run_id and r.thread_id == ^thread.id and
+                  r.kind in ["inference", "ship_prompt"]
+          )
+
         if is_nil(run), do: Repo.rollback(:stale_run)
 
         latest_message =
@@ -337,6 +351,69 @@ defmodule LuftServer.Threads do
     end
   end
 
+  def ship_prompt(scope, session, id, attrs, opts \\ []) do
+    with {:ok, thread} <- owned(scope, id),
+         true <- thread.repository not in [nil, ""] do
+      message(
+        scope,
+        session,
+        id,
+        Map.put(attrs, "content", "/ship"),
+        Keyword.put(opts, :ship_prompt, true)
+      )
+    else
+      false -> {:error, :invalid_arguments}
+      error -> error
+    end
+  end
+
+  @doc "Prepares publication only for an owner's explicitly invoked Ship prompt."
+  def publish_changes(run, opts \\ []) do
+    with {:ok, {thread, fresh}} <-
+           with_attempt(run, fn thread, fresh ->
+             message = Repo.get!(Message, fresh.message_id)
+
+             if fresh.kind != "ship_prompt" or message.author_id != thread.owner_id,
+               do: Repo.rollback(:forbidden)
+
+             {thread, fresh}
+           end) do
+      if fresh.approval_id do
+        {:ok, %{status: "prepared"}}
+      else
+        prepare_publication(fresh, thread, opts)
+      end
+    end
+  end
+
+  defp prepare_publication(run, thread, opts) do
+    with {:ok, preview} <- shipping(opts).preview(%{user_id: thread.owner_id}, thread) do
+      with_attempt(run, fn thread, fresh ->
+        binding = [:account_id, :repository, :sandbox_id, :base_sha]
+
+        if Map.take(preview, binding) != Map.take(thread, binding) or
+             preview.target_branch != ship_target(thread) or preview.mode != thread.ship_mode,
+           do: Repo.rollback(:shipping_review_stale)
+
+        unless fresh.approval_id do
+          approval =
+            preview
+            |> Map.delete(:actor)
+            |> Map.merge(%{
+              status: :approved,
+              approved_by_id: thread.owner_id,
+              approved_at: now()
+            })
+            |> then(&Repo.insert!(struct!(Approval, &1), log: false))
+
+          Repo.update!(Changeset.change(fresh, approval_id: approval.id), log: false)
+        end
+
+        %{status: "prepared"}
+      end)
+    end
+  end
+
   def ship_preview(scope, id, opts \\ []) do
     with {:ok, thread} <- owned(scope, id),
          {:ok, preview} <- shipping(opts).preview(scope, thread) do
@@ -437,7 +514,7 @@ defmodule LuftServer.Threads do
          {:ok, request_id} <- uuid(attrs["request_id"]),
          %Approval{} = approval <-
            Repo.get_by(Approval, thread_id: thread.id, request_id: request_id),
-         %Run{status: status} = run <- Repo.get_by(Run, approval_id: approval.id),
+         %Run{status: status} = run <- Repo.get_by(Run, approval_id: approval.id, kind: "ship"),
          true <- status in ["outcome_unknown", "succeeded"],
          :ok <- runtime_access(thread, run),
          {:ok, result} <- shipping(opts).reconcile(thread, approval) do
@@ -916,6 +993,22 @@ defmodule LuftServer.Threads do
       reauthorization_required:
         delegation(Sessions.get_by_id(thread.owner_session_id), thread.owner_id) != :ok,
       can_reauthorize: Map.get(thread, :can_reauthorize, false),
+      can_archive: Map.get(thread, :can_reauthorize, false),
+      can_ship: Map.get(thread, :can_reauthorize, false) and thread.repository not in [nil, ""],
+      ship_status: ship_status(thread),
+      ship_request_id:
+        if(thread.agent_status == "outcome_unknown" and Map.get(thread, :can_reauthorize, false),
+          do:
+            Repo.one(
+              from a in Approval,
+                join: r in Run,
+                on: r.approval_id == a.id,
+                where:
+                  r.thread_id == ^thread.id and r.kind == "ship" and r.status == "outcome_unknown",
+                select: a.request_id,
+                limit: 1
+            )
+        ),
       branch: thread.branch || "",
       profile: "linux",
       status: thread.agent_status,
@@ -1034,7 +1127,14 @@ defmodule LuftServer.Threads do
            ),
            do: Repo.rollback(:busy)
 
-        {body, prompt} = expand_prompt!(scope, body)
+        {body, prompt} =
+          if Keyword.get(opts, :ship_prompt, false) do
+            saved = LuftServer.Prompts.ship(scope.organization_id)
+            {saved.body, %{"name" => "ship", "input" => "/ship"}}
+          else
+            expand_prompt!(scope, body)
+          end
+
         message = append!(thread, human(scope, session, body, files, request_id, prompt))
         loop_in!(thread, scope, body)
         enqueue!(thread, message.id)
@@ -1617,7 +1717,24 @@ defmodule LuftServer.Threads do
         })
       end
 
-      update!(Repo.reload!(thread), %{agent_status: status, snoozed_until_needed: false})
+      if fresh.kind == "ship_prompt" and not is_nil(fresh.approval_id) and status == "idle" do
+        publication =
+          Repo.insert!(
+            %Run{
+              thread_id: thread.id,
+              message_id: fresh.message_id,
+              approval_id: fresh.approval_id,
+              kind: "ship",
+              heartbeat_at: now()
+            },
+            log: false
+          )
+
+        insert_ship_job!(publication)
+        update!(Repo.reload!(thread), %{agent_status: "shipping", snoozed_until_needed: false})
+      else
+        update!(Repo.reload!(thread), %{agent_status: status, snoozed_until_needed: false})
+      end
     end)
   end
 
@@ -1995,7 +2112,16 @@ defmodule LuftServer.Threads do
   end
 
   defp enqueue!(thread, message_id) do
-    Repo.insert!(%Run{thread_id: thread.id, message_id: message_id, heartbeat_at: now()},
+    message = Repo.get!(Message, message_id)
+
+    kind =
+      if not is_nil(message.prompt) and message.prompt["name"] == "ship" and
+           message.author_id == thread.owner_id,
+         do: "ship_prompt",
+         else: "inference"
+
+    Repo.insert!(
+      %Run{thread_id: thread.id, message_id: message_id, kind: kind, heartbeat_at: now()},
       log: false
     )
 
@@ -2014,6 +2140,36 @@ defmodule LuftServer.Threads do
   end
 
   defp wake(result), do: result
+
+  # Derive the flag from durable runs, not an agent's claim in its reply. A new
+  # human message clears it; an interrupted or preparation-only run is not shipped.
+  defp ship_status(thread) do
+    latest =
+      Repo.one(
+        from m in Message,
+          join: r in Run,
+          on: r.message_id == m.id,
+          where: m.thread_id == ^thread.id and m.kind == "human",
+          order_by: [desc: m.position, desc: fragment("? = 'ship'", r.kind)],
+          select: {r.kind, r.status},
+          limit: 1
+      )
+
+    case latest do
+      {"ship", "succeeded"} ->
+        "shipped"
+
+      {kind, status} when kind in ["ship", "ship_prompt"] ->
+        case status do
+          status when status in ["queued", "running", "waiting"] -> "shipping"
+          "outcome_unknown" -> "outcome_unknown"
+          _ -> "incomplete"
+        end
+
+      _ ->
+        nil
+    end
+  end
 
   # Nested lifecycle writes collect notifications with their owning context
   # transaction. Only successful outer commits publish; rolled-back writes

@@ -253,6 +253,12 @@ variable "memory_gb" {
 # (macOS 27 hosts only). The build runs `tart` through `stacked-tart/`, which
 # turns the plugin's `tart clone` into `tart clone --stacked`. A stacked VM has
 # no `disk.img` for the plugin to edit, so the recovery partition is kept.
+variable "disk_size_gb" {
+  type        = number
+  default     = 200
+  description = "The job VM's disk in GB. Xcode bundles (bundle-* profiles) hold several Xcodes and take a bigger disk so a job keeps the 100 GiB the disk budget check requires; see runner-image-release.yml."
+}
+
 variable "stacked" {
   type    = bool
   default = false
@@ -279,8 +285,10 @@ source "tart-cli" "runner" {
   # The job VM's disk, grown from the base's 140 GB. A clone stores only
   # what its job writes, so the size costs host disk only when a job fills
   # it; the rack's disk plan (`rackFleet.machine` in
-  # values-managed-production.yaml) counts two guests at this size.
-  disk_size_gb = 200
+  # values-managed-production.yaml) counts two guests at this size. A
+  # bundle's three Xcodes use about 107 GB, so at 200 GB a job had 81 GiB
+  # (release 46162561067) and its profiles build at 240.
+  disk_size_gb = var.disk_size_gb
 }
 
 build {

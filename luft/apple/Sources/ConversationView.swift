@@ -118,6 +118,10 @@ struct AppConversation: Decodable {
     let messages: [AppMessage]
     var reauthorization_required: Bool?
     var can_reauthorize: Bool?
+    var can_archive: Bool?
+    var can_ship: Bool?
+    var ship_request_id: String?
+    var ship_status: String?
     /// Set while the person snoozed it, decided by the Rust core.
     var snooze: AppSnooze?
     /// The current step of the answering run's plan, when it shared one.
@@ -552,6 +556,11 @@ struct ConversationView: View {
         .overlay { if thread == nil, error == nil { ProgressView() } }
         .safeAreaInset(edge: .bottom) {
             VStack(alignment: .trailing, spacing: 8) {
+                if let status = thread?.ship_status {
+                    ShipStatusView(status: status, busy: sending, canArchive: thread?.can_archive == true,
+                                   archive: { confirmingArchive = true },
+                                   reconcile: thread?.ship_request_id == nil ? nil : { Task { await ship(reconcile: true) } })
+                }
                 if thread?.state == "workspace_unavailable" || thread?.state == "resuming_workspace" {
                     WorkspaceRecoveryStrip(
                         retrying: retryingWorkspace || thread?.state == "resuming_workspace",
@@ -578,46 +587,30 @@ struct ConversationView: View {
                     }
                 #endif
                 HStack(spacing: 8) {
+                    if !sending, !voice.busy, !messages.contains(where: { $0.decision?.status == "pending" }) {
+                        SavedPromptPickerButton(client: client, text: $reply) { replyFocused = true }
+                    }
                     if reply.isEmpty, !sending, !voice.busy, let suggestions = thread?.suggestions, !suggestions.isEmpty {
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(Array(suggestions.enumerated()), id: \.offset) { _, suggestion in
-                                    Button {
-                                        reply = suggestion
-                                        replyFocused = true
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            if let icon = thread?.suggestion_icons?[suggestion],
-                                               let symbol = ["investigate": "magnifyingglass", "test": "checkmark.circle", "explain": "text.bubble", "retry": "arrow.clockwise"][icon] {
-                                                Image(systemName: symbol).accessibilityHidden(true)
-                                            }
-                                            Text(verbatim: suggestion).lineLimit(1)
-                                        }
-                                        .font(.subheadline)
-                                        .padding(.horizontal, 14)
-                                        .frame(minHeight: 44)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(Noora.labelPrimary)
-                                    .interactiveGlass(in: Capsule())
-                                }
-                            }
-                            .padding(4)
+                        SuggestedReplies(suggestions: suggestions, icons: thread?.suggestion_icons ?? [:]) { suggestion in
+                            reply = suggestion
+                            replyFocused = true
                         }
-                        .scrollIndicators(.hidden)
+                    } else {
+                        Spacer(minLength: 0)
                     }
                     #if os(iOS)
                         // Floats over the messages, right above Send, so it is in reach of the thumb.
-                        Spacer(minLength: 0)
                         promptsButton
                             .labelStyle(.iconOnly)
                             .font(.system(size: 17, weight: .medium))
+                            .glassButtonStyle()
+                            .controlSize(.large)
+                            .buttonBorderShape(.circle)
                             .frame(width: 44, height: 44)
-                            .interactiveGlass(in: Circle())
                             .padding(.trailing, 4)
                     #endif
                 }
-                ReplyComposer(reply: $reply, disabled: thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments, promptClient: messages.contains(where: { $0.decision?.status == "pending" }) ? nil : client) {
+                ReplyComposer(reply: $reply, disabled: thread?.working != false || thread?.reauthorization_required == true || retryingWorkspace, sending: sending, voice: voice, mentions: mentions, focus: $replyFocused, attachments: $attachments) {
                     Task { await send() }
                 }
             }
@@ -635,6 +628,14 @@ struct ConversationView: View {
             .navigationBarTitleDisplayMode(.inline)
         #endif
             .toolbar {
+                if thread?.can_ship == true {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("Ship", systemImage: "arrow.up.circle") { Task { await ship() } }
+                            .disabled(sending)
+                            .help("Run the organization's Ship prompt")
+                            .accessibilityIdentifier("ship-thread")
+                    }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button("Session details", systemImage: "info.circle") { showingDetails = true }
@@ -898,6 +899,20 @@ struct ConversationView: View {
         defer { sending = false }
         do {
             show(try await client.conversation("answer_question", args))
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func ship(reconcile: Bool = false) async {
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
+        var args: [String: Any] = ["id": id, "generation": client.view.generation]
+        if reconcile { args["request_id"] = thread?.ship_request_id }
+        do {
+            show(try await client.conversation(reconcile ? "reconcile_ship" : "ship_prompt", args))
             error = nil
         } catch {
             self.error = error.localizedDescription

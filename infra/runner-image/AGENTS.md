@@ -763,11 +763,13 @@ the staging gate and the deploy treat it like any profile, keyed by its name.
 renders its rack pools (`…-macos-<site>-bundle-27[-<shape>]`) once the deploy
 resolved its image. Those pools carry `tuist.dev/xcode-bundle`, not
 `tuist.dev/xcode-version`, so tart-kubelet leaves them out of the golden
-budget and release staging (a host pulls a bundle only for a Pod of it), the
-server routes no profile to them, and a job on one keeps the image's default
-Xcode (the last one the bundle added) unless its dispatch names one. The rack
-image cache's `prewarm` accepts only catalog Xcodes, so a bundle is synced on
-demand. Release candidates use
+budget and release staging (a host pulls a bundle only for a Pod of it). The
+server routes a Tahoe profile there only for accounts with
+`:runner_xcode_bundles`, and only when a racked bundle holds the profile's
+Xcode (`TUIST_RUNNER_MACOS_BUNDLES`, rendered once the bundle's digest
+resolved); the claim then selects that Xcode. Other jobs on a bundle keep its
+default Xcode (the last one it added). The rack image cache's `prewarm`
+accepts bundle names (`bundle-27`) as well as catalog Xcodes. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the
 channel a later `Release Candidate 2` moves. The longer
 `release-candidate` would push the 12 vCPU shape pool's
