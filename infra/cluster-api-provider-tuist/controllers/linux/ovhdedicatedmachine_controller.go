@@ -602,7 +602,14 @@ func (r *OVHDedicatedMachineReconciler) reinstallAlreadyInFlight(ctx context.Con
 // reinstallToPool wipes the adopted box back to a clean Ubuntu install with the
 // fleet key authorized, so the next claim self-joins it without operator prep.
 // Fire-and-forget: it kicks the install off and returns.
+//
+// The box first leaves the pool under the name OVHPoolPrep gives a box it is
+// installing (see withdrawFromPool), and pool prep names it back once the
+// install is done.
 func (r *OVHDedicatedMachineReconciler) reinstallToPool(ctx context.Context, machine *infrav1.OVHDedicatedMachine) error {
+	if err := r.withdrawFromPool(ctx, machine); err != nil {
+		return err
+	}
 	fleet := firstNonEmpty(machine.Spec.FleetName, machine.Namespace+"-"+machine.Name)
 	publicKey, keyErr := FleetPublicKey(ctx, r.CredentialsManager, fleet)
 	if keyErr != nil {
@@ -617,6 +624,58 @@ func (r *OVHDedicatedMachineReconciler) reinstallToPool(ctx context.Context, mac
 		Hostname:     machine.Name,
 		SSHKey:       publicKey,
 	})
+}
+
+// withdrawFromPool renames a released box from its fleet's pool name to
+// prepping-<id>-<prefix> before the release reinstall starts. The finalizer
+// drops as soon as the reinstall is requested, and OVH may take minutes to
+// start the wipe, so a box still under its pool name is adopted straight
+// away: the next Machine bootstraps the old OS, the wipe then erases the
+// joined kubelet, and that Machine never re-dials a box it has already
+// bootstrapped, so it stays Pending with no Node (production, 2026-11-28).
+// Under the prepping name no fleet adopts it, and OVHPoolPrep's advance
+// renames it back once the install after <id> is done, or to prep-failed-
+// when it fails.
+//
+// OVH drops a rename while any task is pending on the server, so a box that
+// already has one (the in-flight case reinstallAlreadyInFlight accepts) keeps
+// its name. A retry finds the box already renamed and leaves it.
+func (r *OVHDedicatedMachineReconciler) withdrawFromPool(ctx context.Context, machine *infrav1.OVHDedicatedMachine) error {
+	prefix := machine.Spec.AdoptDisplayNamePrefix
+	if prefix == "" {
+		return nil
+	}
+	service := machine.Status.ServiceName
+	displayName, err := r.OVHClient.ServerDisplayName(ctx, service)
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(displayName, prefix) {
+		return nil
+	}
+	tasks, err := r.OVHClient.Tasks(ctx, service)
+	if err != nil {
+		return err
+	}
+	if pendingOVHTask(tasks) {
+		return nil
+	}
+	var baseline int64
+	if latest, ok := ovh.LatestInstallTask(tasks); ok {
+		baseline = latest.ID
+	}
+	want := ovhPreppingName(baseline, prefix)
+	if err := r.OVHClient.SetServerDisplayName(ctx, service, want); err != nil {
+		return err
+	}
+	got, err := r.OVHClient.ServerDisplayName(ctx, service)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return fmt.Errorf("OVH did not apply the rename of %s to %s (still %q); not reinstalling a box the fleet can still adopt", service, want, got)
+	}
+	return nil
 }
 
 // FleetPublicKey is the authorized-keys line of the fleet's SSH key, which an
