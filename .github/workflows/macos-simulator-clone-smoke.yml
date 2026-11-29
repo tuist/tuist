@@ -45,6 +45,8 @@ jobs:
           sudo plutil -p "$plist" | awk '
             function flush() {
               if (id ~ /SimRuntime\.iOS-/ && cryptex) bad = bad " " id
+              else if (cryptex) print "::warning::" id " is registered as a cryptex"
+              else if (id ~ /SimRuntime\.watchOS-/) print id " is a disk image"
               id = ""; cryptex = 0
             }
             /^    [^ ].* => \{$/ { flush(); entries++ }
