@@ -161,6 +161,11 @@ struct AppWorkspace: View {
             await PushNotifications.shared.refresh()
             await PushNotifications.shared.sync()
         }
+        // Prepare and refresh the briefing independently of which screen is open.
+        .task(id: "\(client.view.generation)/\(scenePhase == .active)/\(client.homeOnline)/\(client.homeRefresh)") {
+            guard scenePhase == .active, client.view.active != nil, client.homeOnline else { return }
+            await client.followHome()
+        }
         // Keeps the person online in their organization while the app is in front.
         .task(id: PresenceKey(generation: client.view.generation, active: scenePhase == .active)) {
             guard scenePhase == .active, client.view.active != nil else {

@@ -1,85 +1,83 @@
 import SwiftUI
-import Network
 
 /// Ephemeral network-only data; never part of a saved inbox or scene restoration.
 struct HomeView: View {
     let client: AppClient
     var preview: String? = nil
     @Environment(\.scenePhase) private var scenePhase
-    @State private var data: [String: Any]?
+    @State private var previewData: [String: Any]?
     @State private var generation: UInt64?
-    @State private var refresh = 0
-    @State private var consumedRefresh = 0
-    @State private var failed = false
-    @State private var online = false
-    @State private var monitor = NWPathMonitor()
+
+    private var data: [String: Any]? { preview == nil ? client.home : previewData }
+    private var failed: Bool { preview == nil ? client.homeFailed : preview == "failed" }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    masthead(timeline.date)
-                    if let data, online, scenePhase == .active, generation == client.view.generation {
-                        if data["reason"] as? String == "sign_in_required" {
-                            ContentUnavailableView("Welcome back", systemImage: "person.crop.circle", description: Text("Sign in again to load Home."))
-                            Button("Sign In Again") {
-                                guard preview == nil else { return }
-                                guard let profile = client.view.active else { return }
-                                Task { await client.signIn(server: profile.server, provider: "tuist") }
-                            }.buttonStyle(.borderedProminent)
-                        } else if data["status"] as? String == "unavailable" {
-                            ContentUnavailableView("Briefing unavailable", systemImage: "doc.text", description: Text("Home is unavailable. You may need to connect your ChatGPT subscription in Profile."))
-                        } else {
-                            if data["status"] as? String == "refreshing" {
-                                HStack(spacing: 10) {
-                                    ProgressView().controlSize(.small)
-                                    Text("Updating your briefing…").font(.subheadline).foregroundStyle(.secondary)
+            VStack(spacing: 28) {
+                masthead(timeline.date)
+                    .frame(maxWidth: 680, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 24)
+                GeometryReader { viewport in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 28) {
+                            if let data, scenePhase == .active,
+                               (preview == nil ? client.homeGeneration : generation) == client.view.generation {
+                                if data["reason"] as? String == "sign_in_required" {
+                                    ContentUnavailableView("Welcome back", systemImage: "person.crop.circle", description: Text("Sign in again to load Home."))
+                                    Button("Sign In Again") {
+                                        guard preview == nil else { return }
+                                        guard let profile = client.view.active else { return }
+                                        Task { await client.signIn(server: profile.server, provider: "tuist") }
+                                    }.buttonStyle(.borderedProminent)
+                                } else if data["status"] as? String == "unavailable" {
+                                    ContentUnavailableView("Briefing unavailable", systemImage: "doc.text", description: Text("Home is unavailable. You may need to connect your ChatGPT subscription in Profile."))
+                                } else {
+                                    if let expiry = data["expires_at_seconds"] as? Double, expiry > timeline.date.timeIntervalSince1970,
+                                       let snapshot = data["snapshot"] as? [String: Any],
+                                       let briefing = snapshot["briefing"] as? [String: Any] {
+                                        let lead = briefing["lead"] as? [String: Any]
+                                        let asks = briefing["asks"] as? [[String: Any]] ?? []
+                                        let updates = briefing["updates"] as? [[String: Any]] ?? []
+                                        if let lead { leadStory(lead) }
+                                        if !asks.isEmpty { stories(asks, title: "Also needs you", quiet: false) }
+                                        if !updates.isEmpty { stories(updates, title: "Worth knowing", quiet: true) }
+                                        if lead == nil, asks.isEmpty, updates.isEmpty {
+                                            ContentUnavailableView {
+                                                Label {
+                                                    Text("No highlights for now")
+                                                        .fixedSize(horizontal: false, vertical: true)
+                                                        .multilineTextAlignment(.center)
+                                                } icon: {
+                                                    Image(systemName: "leaf")
+                                                }
+                                            } description: {
+                                                Text("No highlights in this snapshot. Your threads may still need attention.")
+                                            }
+                                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        }
+                                    } else if failed {
+                                        reconnect
+                                    } else {
+                                        placeholder
+                                    }
                                 }
-                            }
-                            if let expiry = data["expires_at_seconds"] as? Double, expiry > timeline.date.timeIntervalSince1970,
-                               let snapshot = data["snapshot"] as? [String: Any],
-                               let briefing = snapshot["briefing"] as? [String: Any] {
-                                let lead = briefing["lead"] as? [String: Any]
-                                let asks = briefing["asks"] as? [[String: Any]] ?? []
-                                let updates = briefing["updates"] as? [[String: Any]] ?? []
-                                if let lead { leadStory(lead) }
-                                if !asks.isEmpty { stories(asks, title: "Also needs you", quiet: false) }
-                                if !updates.isEmpty { stories(updates, title: "Worth knowing", quiet: true) }
-                                if lead == nil, asks.isEmpty, updates.isEmpty {
-                                    ContentUnavailableView("No highlights for now", systemImage: "leaf", description: Text("No highlights in this snapshot. Your threads may still need attention."))
-                                }
-                                if let rawDate = snapshot["generated_at"] as? String, let date = generatedDate(rawDate) {
-                                    Text("Generated \(date.formatted(date: .abbreviated, time: .shortened))")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                        .padding(.top, 8)
-                                }
-                            } else if data["expired"] as? Bool == true {
-                                ContentUnavailableView("Time for a fresh look", systemImage: "arrow.clockwise", description: Text("Your Home snapshot expired. Refresh to generate a new one."))
+                            } else if failed {
+                                reconnect
                             } else {
-                                ContentUnavailableView("Gathering the threads", systemImage: "doc.text", description: Text("Your Home is being prepared. Check back shortly."))
+                                placeholder
+                            }
+                            if preview != nil {
+                                Text("Simulated Home — no connection or account").font(.caption2).foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
                             }
                         }
-                    } else if failed || !online {
-                        ContentUnavailableView("Let’s reconnect", systemImage: "wifi.slash", description: Text("Home needs a connection. Refresh to try again."))
-                    } else {
-                        ProgressView("Gathering the threads…").frame(maxWidth: .infinity, minHeight: 180)
+                        .frame(maxWidth: 680, minHeight: max(0, viewport.size.height - 40), alignment: .topLeading)
+                        .padding(.horizontal, 24)
+                        .padding(.bottom, 40)
+                        .frame(maxWidth: .infinity, alignment: .top)
                     }
-                    if preview != nil {
-                        Text("Simulated Home — no connection or account").font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(maxWidth: 680, alignment: .leading)
-                .padding(.horizontal, 24)
-                .padding(.top, 24)
-                .padding(.bottom, 40)
-                .frame(maxWidth: .infinity, alignment: .top)
-            }
-            .onChange(of: timeline.date) { _, date in
-                if let expiry = data?["expires_at_seconds"] as? Double, expiry <= date.timeIntervalSince1970 {
-                    data?["snapshot"] = NSNull()
-                    data?["status"] = "refreshing"
-                    data?["expires_at_seconds"] = nil
-                    data?["expired"] = true
                 }
             }
         }
@@ -89,47 +87,31 @@ struct HomeView: View {
         #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Button("Refresh", systemImage: "arrow.clockwise") { if preview != nil { showPreview() } else { refresh += 1 } }
-                    .labelStyle(.iconOnly)
-            }
-        }
-        .onAppear {
-            if preview != nil { showPreview(); return }
-            monitor = NWPathMonitor()
-            monitor.pathUpdateHandler = { path in
-                Task { @MainActor in
-                    online = path.status == .satisfied
-                    if !online { data = nil }
+                Button("Refresh", systemImage: "arrow.clockwise") {
+                    if preview != nil { showPreview() } else { client.homeRefresh += 1 }
                 }
-            }
-            monitor.start(queue: DispatchQueue(label: "luft.home.connectivity"))
-        }
-        .onDisappear { monitor.cancel(); data = nil }
-        .task(id: "\(client.view.generation)/\(scenePhase == .active)/\(client.view.navigation.tab == .home)/\(refresh)/\(online)") {
-            guard preview == nil else { return }
-            guard online, scenePhase == .active, client.view.navigation.tab == .home else { data = nil; return }
-            let expected = client.view.generation
-            if generation != expected { data = nil }
-            var manual = refresh != consumedRefresh
-            consumedRefresh = refresh
-            while !Task.isCancelled {
-                do {
-                    let answer = try await client.call(manual ? "refresh_home" : "home", ["if_generation": expected])
-                    guard !Task.isCancelled, expected == client.view.generation else { return }
-                    manual = false
-                    generation = expected
-                    data = answer
-                    failed = false
-                    let seconds = answer["refresh_after_seconds"] as? Double ?? 60
-                    try await Task.sleep(for: .seconds(seconds))
-                } catch {
-                    guard !Task.isCancelled, expected == client.view.generation else { return }
-                    data = nil
-                    failed = true
-                    try? await Task.sleep(for: .seconds(60))
-                }
+                .labelStyle(.iconOnly)
+                .disabled(data?["status"] as? String == "refreshing")
             }
         }
+        .onAppear { if preview != nil { showPreview() } }
+    }
+
+    private var reconnect: some View {
+        ContentUnavailableView("Let’s reconnect", systemImage: "wifi.slash", description: Text("Home needs a connection. Refresh to try again."))
+    }
+
+    /// Only the first fetch or an expired briefing needs a placeholder. Refreshes never replace content.
+    private var placeholder: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            RoundedRectangle(cornerRadius: 4).frame(width: 100, height: 12)
+            RoundedRectangle(cornerRadius: 4).frame(height: 24)
+            RoundedRectangle(cornerRadius: 4).frame(height: 16)
+            RoundedRectangle(cornerRadius: 4).frame(height: 16).padding(.trailing, 60)
+        }
+        .foregroundStyle(.quaternary)
+        .padding(.vertical, 8)
+        .accessibilityHidden(true)
     }
 
     private func masthead(_ date: Date) -> some View {
@@ -209,10 +191,8 @@ struct HomeView: View {
 
     /// Launch-only, signed-out preview. It renders this view's actual native rows.
     private func showPreview() {
-        online = true
         generation = client.view.generation
-        failed = preview == "failed"
-        guard preview != "loading", preview != "failed" else { data = nil; return }
+        guard preview != "loading", preview != "failed" else { previewData = nil; return }
         let expiry = Date().addingTimeInterval(preview == "expired" ? -1 : 1800)
         let formatter = ISO8601DateFormatter()
         let examples: [[String: Any]] = [
@@ -220,23 +200,15 @@ struct HomeView: View {
             ["title": "Runner investigation", "summary": "This item is carried forward from the previous snapshot. Open the thread for its latest state.", "reason": "carry_forward", "priority": "needs_you", "path": "/threads/00000000-0000-0000-0000-000000000003"],
             ["title": "Cache rollout update", "summary": "The team has narrowed down the remaining validation work in the conversation you joined.", "reason": "participation", "priority": "worth_knowing", "path": "/threads/00000000-0000-0000-0000-000000000002"]
         ]
-        let rows = preview == "empty" ? [] : preview == "updates" ? examples.filter { $0["priority"] as? String == "worth_knowing" } : examples
-        data = ["status": preview == "refreshing" ? "refreshing" : preview == "unavailable" || preview == "sign_in" ? "unavailable" : "ready",
+        let rows = preview == "empty" || preview == "refreshing_empty" ? [] : preview == "updates" ? examples.filter { $0["priority"] as? String == "worth_knowing" } : examples
+        previewData = ["status": preview == "refreshing" || preview == "refreshing_empty" || preview == "generating" ? "refreshing" : preview == "unavailable" || preview == "sign_in" ? "unavailable" : "ready",
                 "expires_at_seconds": expiry.timeIntervalSince1970,
                 "snapshot": ["generated_at": formatter.string(from: Date()), "items": rows,
                              "briefing": ["lead": rows.first(where: { $0["priority"] as? String == "needs_you" }) as Any,
                                           "asks": Array(rows.filter { $0["priority"] as? String == "needs_you" }.dropFirst()),
                                           "updates": rows.filter { $0["priority"] as? String == "worth_knowing" }]]]
-        if preview == "sign_in" { data?["reason"] = "sign_in_required" }
-        if preview == "expired" { data?["expired"] = true }
-    }
-
-    private func generatedDate(_ value: String) -> Date? {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = formatter.date(from: value) { return date }
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.date(from: value)
+        if preview == "sign_in" { previewData?["reason"] = "sign_in_required" }
+        if preview == "generating" { previewData?["snapshot"] = nil; previewData?["expires_at_seconds"] = nil }
     }
 
     private func reason(_ value: String?) -> LocalizedStringKey {

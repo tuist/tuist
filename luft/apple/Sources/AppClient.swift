@@ -1,6 +1,7 @@
 import AuthenticationServices
 import Foundation
 import LuftCore
+import Network
 import OSLog
 import Security
 import SwiftUI
@@ -316,6 +317,14 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     private(set) var booted = false
     var error: String?
     private(set) var signingIn = false
+    /// In-memory presentation of the core's validated briefing, shared across destinations.
+    private(set) var home: [String: Any]?
+    private(set) var homeGeneration: UInt64?
+    private(set) var homeFailed = false
+    private(set) var homeOnline = false
+    var homeRefresh = 0
+    @ObservationIgnored private var consumedHomeRefresh = 0
+    @ObservationIgnored private let homeMonitor = NWPathMonitor()
     @ObservationIgnored private let host = NativeHost()
     @ObservationIgnored private let queue = DispatchQueue(label: "dev.tuist.code.core", qos: .userInitiated)
     @ObservationIgnored private var browser: ASWebAuthenticationSession?
@@ -334,6 +343,16 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         // Loads profiles and migrates local stores before any screen reads them.
         await perform("boot")
         booted = true
+        homeMonitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor [weak self] in
+                self?.homeOnline = path.status == .satisfied
+                if path.status != .satisfied {
+                    self?.home = nil
+                    self?.homeFailed = true
+                }
+            }
+        }
+        homeMonitor.start(queue: DispatchQueue(label: "luft.home.connectivity"))
         // A notification tap that launched the app opens once the core is up.
         await PushNotifications.shared.attach(self)
         ThreadLiveActivity.shared.attach(self)
@@ -388,7 +407,14 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
             // anyway would redraw every screen that reads it, which makes scrolling stutter.
             if next != view, next.generation > view.generation ||
                 (next.generation == view.generation && next.navigation.revision >= view.navigation.revision)
-            { view = next }
+            {
+                if next.generation != view.generation {
+                    home = nil
+                    homeGeneration = nil
+                    homeFailed = false
+                }
+                view = next
+            }
         }
         if let error = response["error"] as? String { throw AppClientError(message: error) }
         return response["data"] as? [String: Any] ?? [:]
@@ -397,6 +423,31 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     func perform(_ operation: String, _ args: [String: Any] = [:]) async {
         do { _ = try await call(operation, args) }
         catch { self.error = error.localizedDescription }
+    }
+
+    /// The workspace follows Home even while another destination is visible.
+    /// The core owns validation, expiry and the server's refresh cadence.
+    func followHome() async {
+        let expected = view.generation
+        var manual = homeRefresh != consumedHomeRefresh
+        consumedHomeRefresh = homeRefresh
+        while !Task.isCancelled {
+            do {
+                let answer = try await call(manual ? "refresh_home" : "home", ["if_generation": expected])
+                guard !Task.isCancelled, expected == view.generation, homeOnline else { return }
+                manual = false
+                homeGeneration = expected
+                home = answer
+                homeFailed = false
+                try await Task.sleep(for: .seconds(answer["refresh_after_seconds"] as? Double ?? 60))
+            } catch {
+                guard !Task.isCancelled, expected == view.generation else { return }
+                // A transient failure must not replace a still-valid briefing with a syncing screen.
+                // HomeView continues to enforce the core-supplied expiry at display time.
+                homeFailed = true
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
     }
 
     func signIn(server: String, provider: String) async {

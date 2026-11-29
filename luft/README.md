@@ -66,10 +66,13 @@ on the same path. The shared Rust core validates the envelope, thread routes and
 timestamps, caps snapshot lifetime at 30 minutes, and maps authorization failures
 to sign-in-required and 404/503 to unavailable. The views follow the response's
 refresh interval (at most 60 seconds), keeping a nonexpired snapshot during generation.
-Home never enters the SQLite thread store, vault or scene restoration. Views clear
-it on failed refresh, account changes and backgrounding, and hide expired snapshots.
-Apple and Android also discard it when their native network monitor reports offline;
-GPUI discards it when a network request fails.
+Home never enters the SQLite thread store, vault or scene restoration. Apple's
+signed-in workspace fetches it while the app is active, regardless of the visible
+destination. Its in-memory briefing survives navigation, suspension and transient
+request failures, so returning to Home does not restart loading; expired content
+is never displayed. Account/session changes, rejected authorization and offline
+transitions clear it. Android clears on failed refresh, backgrounding and offline
+transitions; GPUI clears when a network request fails.
 
 The personal briefing gives the first `needs_you` item a lead treatment and an
 explicit **Open thread** action. Remaining asks sit under **Also needs you**;
@@ -77,10 +80,17 @@ informational updates sit under **Worth knowing**. The Rust core supplies this
 hierarchy in `snapshot.briefing`, preserving the server's order within each group.
 An updates-only snapshot has no lead ask. Apple uses default system text styles,
 Dynamic Type, semantic appearance-aware colors and native toolbar controls.
+Apple refreshes silently, with no syncing screen, progress indicator or "check
+back shortly" message. Only the initial fetch or an expired snapshot without a
+replacement shows a static skeleton; it never claims there are no highlights
+before a snapshot exists. A completed empty briefing fills the content area beneath
+the masthead. Generation timestamps remain internal; Home does not display a
+generation-date footer.
 
 For a signed-out native Apple preview, launch the simulator or macOS app with
 `-LuftHomePreview -LuftHomeState ready`. Other states are `refreshing`, `empty`,
-`updates`, `loading`, `unavailable`, `sign_in`, `failed` and `expired`. This uses the real
+`refreshing_empty`, `generating`, `updates`, `loading`, `unavailable`, `sign_in`,
+`failed` and `expired`. This uses the real
 Home view and native rows, with clearly labeled simulated content; the core session
 is not booted, API operations are blocked, and row/sign-in actions cannot access
 credentials or the network. Refresh resets the simulated state. For example:

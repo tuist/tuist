@@ -509,14 +509,9 @@
 "Title" = "Title";
 "Retry" = "Retry";
 "Home" = "Home";
-"Loading Home…" = "Loading Home…";
-"Updating your Home…" = "Updating your Home…";
-"Generated %@" = "Generated %@";
 "Sign in again to load Home." = "Sign in again to load Home.";
 "Home is unavailable. You may need to connect your ChatGPT subscription in Profile." = "Home is unavailable. You may need to connect your ChatGPT subscription in Profile.";
 "No highlights in this snapshot. Your threads may still need attention." = "No highlights in this snapshot. Your threads may still need attention.";
-"Your Home is being prepared. Check back shortly." = "Your Home is being prepared. Check back shortly.";
-"Your Home snapshot expired. Refresh to generate a new one." = "Your Home snapshot expired. Refresh to generate a new one.";
 "Home needs a connection. Refresh to try again." = "Home needs a connection. Refresh to try again.";
 "Needs you" = "Needs you";
 "Worth knowing" = "Worth knowing";
@@ -529,11 +524,7 @@
 "Start here" = "Start here";
 "Open thread" = "Open thread";
 "Also needs you" = "Also needs you";
-"Updating your briefing…" = "Updating your briefing…";
-"Gathering the threads…" = "Gathering the threads…";
-"Gathering the threads" = "Gathering the threads";
 "No highlights for now" = "No highlights for now";
-"Time for a fresh look" = "Time for a fresh look";
 "Let’s reconnect" = "Let’s reconnect";
 "Briefing unavailable" = "Briefing unavailable";
 "Welcome back" = "Welcome back";
