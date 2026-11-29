@@ -9,7 +9,7 @@ import XcodeGraph
 
 struct SwiftPackageHeadersExporterTests {
     enum ModuleKind: CaseIterable {
-        case custom, umbrellaHeader, directory, multipleModules, aliasedModule
+        case custom, umbrellaHeader, directory, multipleModules, aliasedModule, symlinkedHeaders
     }
 
     enum ArtifactKind: CaseIterable {
@@ -32,11 +32,38 @@ struct SwiftPackageHeadersExporterTests {
         try await fileSystem.writeText("#pragma once\n#include \"../Private.hpp\"\n#include \"nested/API.h\"\n", at: publicHeader)
         try await fileSystem.writeText("#pragma once\nint nested_value(void);\n", at: nestedHeader)
         try await fileSystem.writeText("#pragma once\nint private_value(void);\n", at: privateHeader)
+        var projectHeaders = [privateHeader]
+        if kind == .symlinkedHeaders {
+            let original = root.appending(components: "Views", "Value.h")
+            try await fileSystem.makeDirectory(at: original.parentDirectory)
+            // Like TOCropViewController, the umbrella contains both the original and its public symlink.
+            // No include guard hides a loss of file identity during export.
+            try await fileSystem.writeText("enum CroppingStyle { rectangular, circular };\n", at: original)
+            try await fileSystem.createSymbolicLink(
+                from: include.appending(component: "Value.h"), to: try RelativePath(validating: "../Views/Value.h")
+            )
+            try FileManager.default.createSymbolicLink(
+                at: include.appending(component: "Absolute.h").url, withDestinationURL: original.url
+            )
+            try await fileSystem.createSymbolicLink(
+                from: include.appending(component: "Chained.h"), to: try RelativePath(validating: "Absolute.h")
+            )
+            let undiscovered = root.appending(component: "Undiscovered.h")
+            try await fileSystem.writeText("enum Standalone { standalone };\n", at: undiscovered)
+            try await fileSystem.createSymbolicLink(
+                from: include.appending(component: "Standalone.h"), to: try RelativePath(validating: "../Undiscovered.h")
+            )
+            projectHeaders += [original] + ["Value.h", "Absolute.h", "Chained.h", "Standalone.h"].map {
+                include.appending(component: $0)
+            }
+        }
         let moduleMap = include.appending(component: "module.modulemap")
         let map: String
         switch kind {
         case .directory:
             map = "module CLib { umbrella \"\(include.pathString)\" export * }"
+        case .symlinkedHeaders:
+            map = "module CLib { umbrella \"..\" export * }"
         case .umbrellaHeader:
             map = "framework module CLib { umbrella header \"\(publicHeader.pathString)\" export * module * { export * } }"
         case .custom:
@@ -48,7 +75,7 @@ struct SwiftPackageHeadersExporterTests {
         }
         try await fileSystem.writeText(map, at: moduleMap)
         let headers = Headers(
-            public: [publicHeader, nestedHeader], private: [], project: [privateHeader],
+            public: [publicHeader, nestedHeader], private: [], project: projectHeaders,
             sourceLayout: .init(
                 root: root, publicHeaders: include, moduleMap: moduleMap,
                 moduleName: "CLib", usesDirectoryModuleMap: directoryModule
@@ -128,6 +155,13 @@ struct SwiftPackageHeadersExporterTests {
             #endif
             @import \(kind == .aliasedModule ? "ActualCLib" : "CLib");
             \(kind == .multipleModules ? "@import CLib_Private;" : "")
+            #if \(kind == .symlinkedHeaders ? 1 : 0)
+            #include <Value.h>
+            #include <Absolute.h>
+            #include <Chained.h>
+            #include <Standalone.h>
+            enum Standalone standalone_value;
+            #endif
             #include <API.h>
             int use(void) { return private_value() + nested_value(); }
             """,
