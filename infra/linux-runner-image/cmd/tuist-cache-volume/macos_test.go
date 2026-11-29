@@ -158,7 +158,7 @@ func TestMacBlockVolumeGrowsTheContainerAndMountsItWhereTheJobWantsIt(t *testing
 	}
 	want := []string{
 		"diskutil info -plist TuistCache-0123456789ab",
-		"umount /dev/disk7s1",
+		"sudo -n /sbin/umount /dev/disk7s1",
 		"diskutil apfs resizeContainer disk7 limits -plist",
 		"diskutil apfs resizeContainer disk7 0",
 		"diskutil unmount disk7s1",

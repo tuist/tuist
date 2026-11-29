@@ -165,7 +165,7 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 	defer func() { stopSampling(); <-sampled }()
 	// diskutil's unmount waits about 10 s on Disk Arbitration with the disk
 	// idle; the BSD unmount does not go through it.
-	if _, err := run(ctx, nil, "umount", "/dev/"+device); err != nil {
+	if _, err := run(ctx, nil, "sudo", "-n", "/sbin/umount", "/dev/"+device); err != nil {
 		fmt.Fprintf(os.Stderr, "TIMING bsd unmount failed: %v\n", err)
 	}
 	mark("bsdunmount")
