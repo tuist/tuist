@@ -9,7 +9,7 @@ import XcodeGraph
 
 struct SwiftPackageHeadersExporterTests {
     enum ModuleKind: CaseIterable {
-        case custom, umbrellaHeader, directory, multipleModules, aliasedModule, symlinkedHeaders
+        case custom, umbrellaHeader, directory, multipleModules, aliasedModule, symlinkedHeaders, symlinkedHeadersWithoutOriginal
     }
 
     enum ArtifactKind: CaseIterable {
@@ -20,6 +20,7 @@ struct SwiftPackageHeadersExporterTests {
     func exportedHeadersCompileWithoutOriginalCheckout(kind: ModuleKind, artifactKind: ArtifactKind) async throws {
         let framework = artifactKind != .library
         let directoryModule = kind == .directory
+        let symlinkedHeaders = kind == .symlinkedHeaders || kind == .symlinkedHeadersWithoutOriginal
         let temporary = try #require(FileSystem.temporaryTestDirectory)
         let fileSystem = FileSystem()
         let root = temporary.appending(component: "source")
@@ -33,12 +34,20 @@ struct SwiftPackageHeadersExporterTests {
         try await fileSystem.writeText("#pragma once\nint nested_value(void);\n", at: nestedHeader)
         try await fileSystem.writeText("#pragma once\nint private_value(void);\n", at: privateHeader)
         var projectHeaders = [privateHeader]
-        if kind == .symlinkedHeaders {
+        if symlinkedHeaders {
             let original = root.appending(components: "Views", "Value.h")
             try await fileSystem.makeDirectory(at: original.parentDirectory)
             // Like TOCropViewController, the umbrella contains both the original and its public symlink.
             // No include guard hides a loss of file identity during export.
-            try await fileSystem.writeText("enum CroppingStyle { rectangular, circular };\n", at: original)
+            try await fileSystem.writeText(
+                "#include \"Sibling.h\"\n#include \"../Private.hpp\"\nenum CroppingStyle { rectangular, circular };\n",
+                at: original
+            )
+            let sibling = original.parentDirectory.appending(component: "Sibling.h")
+            try await fileSystem.writeText("#pragma once\nenum Sibling { sibling_value = 7 };\n", at: sibling)
+            try await fileSystem.createSymbolicLink(
+                from: include.appending(component: "Sibling.h"), to: try RelativePath(validating: "../Views/Sibling.h")
+            )
             try await fileSystem.createSymbolicLink(
                 from: include.appending(component: "Value.h"), to: try RelativePath(validating: "../Views/Value.h")
             )
@@ -53,7 +62,8 @@ struct SwiftPackageHeadersExporterTests {
             try await fileSystem.createSymbolicLink(
                 from: include.appending(component: "Standalone.h"), to: try RelativePath(validating: "../Undiscovered.h")
             )
-            projectHeaders += [original] + ["Value.h", "Absolute.h", "Chained.h", "Standalone.h"].map {
+            if kind == .symlinkedHeaders { projectHeaders.append(original) }
+            projectHeaders += [sibling] + ["Value.h", "Absolute.h", "Chained.h", "Standalone.h", "Sibling.h"].map {
                 include.appending(component: $0)
             }
         }
@@ -62,7 +72,7 @@ struct SwiftPackageHeadersExporterTests {
         switch kind {
         case .directory:
             map = "module CLib { umbrella \"\(include.pathString)\" export * }"
-        case .symlinkedHeaders:
+        case .symlinkedHeaders, .symlinkedHeadersWithoutOriginal:
             map = "module CLib { umbrella \"..\" export * }"
         case .umbrellaHeader:
             map = "framework module CLib { umbrella header \"\(publicHeader.pathString)\" export * module * { export * } }"
@@ -155,12 +165,14 @@ struct SwiftPackageHeadersExporterTests {
             #endif
             @import \(kind == .aliasedModule ? "ActualCLib" : "CLib");
             \(kind == .multipleModules ? "@import CLib_Private;" : "")
-            #if \(kind == .symlinkedHeaders ? 1 : 0)
+            #if \(symlinkedHeaders ? 1 : 0)
             #include <Value.h>
             #include <Absolute.h>
             #include <Chained.h>
             #include <Standalone.h>
             enum Standalone standalone_value;
+            enum CroppingStyle cropping_style;
+            _Static_assert(sibling_value == 7, "Shared header lost its relative include");
             #endif
             #include <API.h>
             int use(void) { return private_value() + nested_value(); }
