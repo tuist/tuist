@@ -1694,6 +1694,21 @@ Model-selected follow-up icon meanings are stored in `thread_messages.suggestion
 - **Repository publication ledger:** Tuist's `vcs_publications` retains account-owned publication request UUIDs and fingerprints, nullable approving user ID, repository, opaque operation UUID, target branch, reviewed base/head SHAs, mode, status and timestamps. This ledger prevents repeating an uncertain GitHub write; it stores no conversation content or foreign keys into Luft. Account deletion cascades; user deletion clears attribution. No time-based retention is introduced. Export with `SELECT id, account_id, user_id, request_id, repository, operation_id, target_branch, base_sha, head_sha, mode, status, inserted_at, updated_at FROM vcs_publications WHERE account_id = <account_id>`; personal exports additionally filter `user_id`. Fingerprints are internal replay evidence, not credentials; include them only when requested for audit.
 - **Cross-service lifecycle and cutover:** Tuist user/account deletion does not cascade through these scalar references into the Luft database. Account/user deletion propagation, retention cleanup and export coordination must cover both databases before retiring the old authority. Existing-data transfer must preserve UUIDs, request identities, message/read positions, consent records and encrypted journals, with old workers fenced before enabling new execution. No automatic source deletion or production transfer is performed by these additive Luft migrations. Until cutover is complete, a legal export must check both databases and the retained Tuist journal prefix; do not assume the new local tables contain historical conversations.
 
+Condukt's durable parking adds `{:parking, run_id, record}` entries to these
+existing encrypted agent journals: tool-call id/name, caller-supplied parked
+state, typed signal module/key and cast value (including early arrivals),
+absolute Unix-millisecond deadline, timeout/completion and turn-end records.
+Wake intents also record replay safety before a callback executes. Finished
+session snapshots retain closed signal keys under the encoded `condukt.runs`
+metadata entry so later turns reject reused keys. These are conversation and
+execution data, potentially including approval answers or external-job details;
+they follow the owning thread's retention, purge and authorization. No new
+table, bucket or object prefix is introduced. The existing decrypted
+`ObjectStore.load_journal/1` export returns parking and wake-intent records;
+`ObjectStore.load/1` returns snapshots whose closed keys can be read through
+`Condukt.SessionStore.Snapshot.closed_keys/1`. Include both in an execution-state
+export. Hosts must not put credentials in parked state or signal values.
+
 ## Luft reviewed-behavior rehearsal storage
 
 This opt-in local foundation uses a separate loopback PostgreSQL database named
