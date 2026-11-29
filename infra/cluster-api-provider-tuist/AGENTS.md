@@ -2626,7 +2626,12 @@ was an fsync of `/data`'s md RAID1 and apt installs ran about 12 s slower than
 over virtio-fs) and open the thin devices through the host page cache
 (`block_device_cache_direct = false`): with O_DIRECT the job's work directory
 and `/tmp`, which live in this rootfs, wrote back straight to md4, and
-concurrent GitHub Actions cache saves saturated it. runc Pods keep
+concurrent GitHub Actions cache saves saturated it. The drop-in names
+`/opt/kata/bin/qemu-system-x86_64-tuist` as the hypervisor, a wrapper that
+starts QEMU with `-global virtio-blk-device.write-cache=off`, so the guest stops
+sending flushes `noflush` discards anyway (fsync 44k to 75k per second). Write
+the wrapper before the drop-in, and never keep it without `noflush`: without it
+write-through flushes the host after every write. runc Pods keep
 overlayfs. A fresh join sets it up; on the Ready path
 `kata_block_rootfs_inplace.go` converts a box that joined without it, with no
 reinstall. It probes the box first (pool active, handler snapshotter, drop-in,

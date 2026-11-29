@@ -29,7 +29,30 @@ const (
 	kataDevmapperScript       = "/usr/local/sbin/tuist-kata-devmapper"
 	kataDevmapperUnitPath     = "/etc/systemd/system/tuist-kata-devmapper.service"
 	kataBlockRootfsDropInPath = "/opt/kata/share/defaults/kata-containers/config.d/50-tuist-block-rootfs.toml"
+	kataQemuPath              = "/opt/kata/bin/qemu-system-x86_64"
+	kataQemuWrapperPath       = "/opt/kata/bin/qemu-system-x86_64-tuist"
 )
+
+// With noflush QEMU discards every flush the guest sends, yet the guest still
+// waits for each one: virtio-blk advertises a volatile write cache, so ext4
+// follows every fsync's data and journal writes with a flush, about 2.15 writes
+// and 1.15 flushes per fsync at roughly 9 µs a round trip. Telling the guest
+// the disk has no write cache (write-cache=off) drops the flushes and ext4's
+// separate pre-commit write: on staging fw2x7 4k write+fsync on the work
+// directory went from 44k-46k to 73k-76k per second (1.18 writes and no
+// flushes per fsync), with the rootfs the same, and buffered sequential writes
+// did not slow down. It costs nothing in durability only because of noflush:
+// QEMU emulates write-through by flushing the host after every write, which
+// noflush turns into a no-op. Never ship it without noflush.
+//
+// Kata 4.4's blockdev-add sets only cache.direct and cache.no-flush and its
+// device_add no write-cache, so the property is set for every virtio-blk device
+// QEMU creates, hot-plugged rootfs disks included, by a wrapper the drop-in
+// names as the hypervisor. It must exist before the drop-in points at it.
+const kataQemuWrapper = `#!/bin/sh
+# Written by cluster-api-provider-tuist; see 50-tuist-block-rootfs.toml.
+exec ` + kataQemuPath + ` -global virtio-blk-device.write-cache=off "$@"
+`
 
 // Kata 3.30's stock qemu configuration sets disable_block_device_use = true,
 // which makes the shim share even a block-backed rootfs over virtiofs, and
@@ -63,6 +86,8 @@ block_device_driver = "virtio-blk"
 block_device_cache_set = true
 block_device_cache_direct = false
 block_device_cache_noflush = true
+path = "` + kataQemuWrapperPath + `"
+valid_hypervisor_paths = ["` + kataQemuPath + `", "` + kataQemuWrapperPath + `"]
 `
 
 // The pool takes a quarter of /data's free space at first boot, at most 400
@@ -183,14 +208,25 @@ sed -i "$(cat <<'TUIST_KATA_DEVMAPPER_SED'
 TUIST_KATA_DEVMAPPER_SED
 )" /etc/containerd/config.toml
 grep -q "^[[:space:]]*pool_name = '%[6]s'" /etc/containerd/config.toml || { echo "tuist: could not configure containerd's devmapper snapshotter" >&2; exit 1; }
-install -d %[8]s
+%[11]sinstall -d %[8]s
 cat > %[9]s <<'TUIST_KATA_BLOCK_ROOTFS_DROPIN'
 %[10]sTUIST_KATA_BLOCK_ROOTFS_DROPIN
 TUIST_KATA_BLOCK_ROOTFS
 `, sudo, kataDevmapperScript, kataDevmapperSetupScript, kataDevmapperUnitPath, kataDevmapperUnit,
 		kataDevmapperPool, kataDevmapperContainerdConfig,
-		"/opt/kata/share/defaults/kata-containers/config.d", kataBlockRootfsDropInPath, kataBlockRootfsDropIn)
+		"/opt/kata/share/defaults/kata-containers/config.d", kataBlockRootfsDropInPath, kataBlockRootfsDropIn,
+		kataQemuWrapperInstall)
 }
+
+// kataQemuWrapperInstall writes the wrapper the drop-in names, replacing it in
+// one rename so a sandbox starting meanwhile never runs a half-written file.
+// Every script that writes the drop-in runs it first.
+var kataQemuWrapperInstall = fmt.Sprintf(`install -d "$(dirname %[1]s)"
+cat > %[1]s.new <<'TUIST_KATA_QEMU_WRAPPER'
+%[2]sTUIST_KATA_QEMU_WRAPPER
+chmod 0755 %[1]s.new
+mv %[1]s.new %[1]s
+`, kataQemuWrapperPath, kataQemuWrapper)
 
 // kataHandlerSnapshotter is the line kataSetup adds to the kata-qemu handler
 // block so CRI creates that handler's containers on devmapper.
