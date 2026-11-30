@@ -9,6 +9,7 @@ struct CargoNextestService {
         var arguments = context.arguments
         var shardID: String?
         var shardIndex: Int?
+        var selection = CargoTestImpact.Decision.none
         if let value = context.environment["TUIST_SHARD_INDEX"] {
             guard let index = Int(value),
                   index >= 0 else { throw CargoReportError(message: "TUIST_SHARD_INDEX must be a non-negative integer.") }
@@ -22,6 +23,10 @@ struct CargoNextestService {
                 environment: context.environment
             )
             shardID = shard.id
+            if let runID = shard.testImpactRunID {
+                selection = shard.skippedTests.isEmpty ? .fallback(runID: runID)
+                    : .selected(runID: runID, skippedTests: shard.skippedTests)
+            }
             arguments = CargoInvocation.restrictingToModules(shard.modules, arguments: arguments)
             var options = ["--archive-file", shard.archive.path, "--workspace-remap", context.directory.pathString]
             // Coverage reads the test binaries after the run, so they are extracted where they outlive it.
@@ -35,13 +40,19 @@ struct CargoNextestService {
             arguments = CargoInvocation.inserting(options, into: arguments)
         }
         let inventory = await enumerate(arguments: arguments, context: context)
+        if shardIndex == nil, let inventory, CargoTestImpact.applies(context) {
+            selection = await CargoTestImpact(context: context).decide(modules: inventory.modules)
+        }
+        let modules = Set(inventory?.modules ?? [])
+        arguments = CargoTestImpact.excluding(selection.skippedTests, modules: modules, arguments: arguments)
         return try await configureReport(
             arguments: arguments,
             inventory: inventory,
             context: context,
             root: root,
             shardID: shardID,
-            shardIndex: shardIndex
+            shardIndex: shardIndex,
+            selection: selection
         )
     }
 
@@ -64,7 +75,8 @@ struct CargoNextestService {
         context: CargoExecutionContext,
         root: URL,
         shardID: String?,
-        shardIndex: Int?
+        shardIndex: Int?,
+        selection: CargoTestImpact.Decision
     ) async throws -> CargoNextestRun {
         let workspace = await context.reporting.process.workspace(
             executable: context.executable,
@@ -95,6 +107,7 @@ struct CargoNextestService {
             inventory: inventory,
             shardID: shardID,
             shardIndex: shardIndex,
+            selection: selection,
             previousReport: CargoNextestRun.fingerprint(junitURL)
         )
     }

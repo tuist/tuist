@@ -74,7 +74,13 @@ public struct ConfigLoader: ConfigLoading {
             project: .defaultGeneratedProject(),
             fullHandle: tomlConfig.project,
             inspectOptions: .init(redundantDependencies: .init(ignoreTagsMatching: [])),
-            testInsights: .init(coverage: .init(upload: tomlConfig.testInsights?.coverage?.upload ?? false)),
+            testInsights: .init(
+                coverage: .init(upload: tomlConfig.testInsights?.coverage?.upload ?? false),
+                // Tracked files stay relative to the workspace root, which the Cargo client resolves them from.
+                selectiveTesting: tomlConfig.selectiveTesting.map {
+                    .init(strategy: $0.strategy == "coverage" ? .coverage : nil, trackedFiles: $0.trackedFiles ?? [])
+                }
+            ),
             url: tomlConfig.url ?? Constants.URLs.production,
             network: .init(
                 proxy: tomlConfig.network?.proxy ?? true,

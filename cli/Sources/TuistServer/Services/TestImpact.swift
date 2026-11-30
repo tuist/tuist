@@ -106,6 +106,8 @@ public struct TestImpactRunRequest: Equatable, Sendable {
     public let scheme: String?
     public let testPlan: String?
     public let destination: String?
+    /// The generic scope a build system without a block of its own sends: the `scheme` its test reports carry.
+    public let scope: String?
     /// The project's tracked-file patterns, repository-relative, a `!` in front of an exclusion: a
     /// change to a file one matches runs every test in scope.
     public let trackedFiles: [String]
@@ -124,6 +126,7 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         scheme: String?,
         testPlan: String?,
         destination: String?,
+        scope: String? = nil,
         trackedFiles: [String] = []
     ) {
         self.buildSystem = buildSystem
@@ -139,6 +142,7 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         self.scheme = scheme
         self.testPlan = testPlan
         self.destination = destination
+        self.scope = scope
         self.trackedFiles = trackedFiles
     }
 }

@@ -176,7 +176,7 @@ struct CargoCoverage {
         return environment
     }
 
-    private static func target(_ arguments: [String]) -> String? {
+    static func target(_ arguments: [String]) -> String? {
         let options = Array(arguments.prefix { $0 != "--" })
         let targets = options.enumerated().compactMap { index, option -> String? in
             if option == "--target", index + 1 < options.count { return options[index + 1] }
@@ -311,6 +311,8 @@ extension CargoCoverage {
         let name: String
         let directory: String
         let testSources: Set<String>
+        /// The names of its `bin` targets, which its tests can run as child processes (`CARGO_BIN_EXE_<name>`).
+        var executables: [String] = []
     }
 
     /// What the collector hands the report: the `coverage` block's fields and, when processes were recorded,
@@ -392,9 +394,11 @@ extension CargoCoverage {
 
     /// Reads the run's coverage. `binaries` are the test binaries the run reported, by path, to their module;
     /// `tests` the tests it reported, as `(module, suite, name)`, which plain `cargo test` reports as overlapping
-    /// each other in their binary's process.
+    /// each other in their binary's process. `executables` are the packages' executables the tests can run, which
+    /// nextest lists; without them they are looked for beside the test binaries.
     func collect(
         binaries: [String: String],
+        executables listed: [String]? = nil,
         tests: [(module: String, suite: String, name: String)],
         packages: [Package],
         workspaceRoot: String,
@@ -408,10 +412,13 @@ extension CargoCoverage {
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 
         // Without recorded processes, the run's profiles are all there is; the binaries are the ones it reported.
-        let objects = attributes ? Array(Set(processes.map(\.binary))).sorted()
+        let testBinaries = attributes ? Array(Set(processes.map(\.binary))).sorted()
             : binaries.keys.filter { FileManager.default.fileExists(atPath: $0) }.sorted()
         let runProfiles = attributes ? processes.flatMap(\.profiles) : Self
             .profiles(in: directory.appendingPathComponent("other"))
+        let executables = (listed ?? Self.executables(beside: testBinaries, packages: packages))
+            .filter(Self.isExecutableFile)
+        let objects = testBinaries + (processes.contains { Self.spawned($0.profiles) } ? executables : [])
         guard !objects.isEmpty, !runProfiles.isEmpty else {
             if !binaries.isEmpty {
                 AlertController.current.warning(.alert(
@@ -435,7 +442,9 @@ extension CargoCoverage {
         }
 
         guard attributes else { return Result(files: files, partial: partial, evidence: nil) }
-        let evidence = await evidence(processes: processes, tests: tests, resolver: resolver, work: work)
+        let evidence = await evidence(
+            processes: processes, tests: tests, executables: executables, resolver: resolver, work: work
+        )
         return Result(files: files, partial: partial, evidence: evidence)
     }
 
@@ -444,12 +453,49 @@ extension CargoCoverage {
             .filter { $0.hasSuffix(".profraw") }.sorted().map { directory.appendingPathComponent($0) }
     }
 
+    /// The packages' executables Cargo built for the test binaries: `<profile>/<name>`, the profile directory being
+    /// the nearest ancestor of a test binary that holds one (`<profile>/deps/<test>` before Cargo 1.100,
+    /// `<profile>/build/<package>/<hash>/out/<test>` since). Only files count: since Cargo 1.100 the walk passes
+    /// `<profile>/build`, where `<package>` is a directory, usually named like the package's binary.
+    static func executables(beside binaries: [String], packages: [Package]) -> [String] {
+        let names = Set(packages.flatMap(\.executables))
+        guard !names.isEmpty else { return [] }
+        var found = Set<String>()
+        for binary in binaries {
+            var directory = URL(fileURLWithPath: binary).deletingLastPathComponent()
+            for _ in 0 ..< 5 {
+                let here = names.map { directory.appendingPathComponent($0).path }.filter(isExecutableFile)
+                if !here.isEmpty {
+                    found.formUnion(here)
+                    break
+                }
+                directory = directory.deletingLastPathComponent()
+            }
+        }
+        return found.sorted()
+    }
+
+    /// An executable regular file: `llvm-cov` fails on a directory, which `access(X_OK)` also accepts.
+    static func isExecutableFile(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+            && FileManager.default.isExecutableFile(atPath: path)
+    }
+
+    /// Whether another instrumented binary wrote some of a process's profiles: a child it ran, such as an integration
+    /// test running the package's executable, inherits the runner's `…-%p-%m.profraw`, and `%m` names each binary.
+    /// Only that binary's coverage map reads its counters, so the export needs it as an object too.
+    static func spawned(_ profiles: [URL]) -> Bool {
+        Set(profiles.map { $0.deletingPathExtension().lastPathComponent.split(separator: "-").last ?? "" }).count > 1
+    }
+
     /// For processes that ran one test, the `test` scope of each test, the lines of each read on their own. A
     /// test retried in several processes gets the union of its attempts. A binary whose tests shared one process
     /// gets no scope: nothing in it can be attributed to any one test, so its tests are overlapped.
     private func evidence(
         processes: [Process],
         tests: [(module: String, suite: String, name: String)],
+        executables: [String],
         resolver: Resolver,
         work: URL
     ) async -> [String: Any] {
@@ -472,8 +518,9 @@ extension CargoCoverage {
                 let unit = item.element
                 let name = "unit-\(item.offset)"
                 group.addTask {
+                    let objects = [entry.binary] + (Self.spawned(entry.profiles) ? executables : [])
                     let report = await self.export(
-                        profiles: entry.profiles, objects: [entry.binary], functions: false, name: name, work: work
+                        profiles: entry.profiles, objects: objects, functions: false, name: name, work: work
                     )
                     return (unit, report.map { $0.mapValues(\.lines) })
                 }
