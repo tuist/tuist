@@ -926,6 +926,26 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert limit == 8 * @gib
     end
 
+    test "moves on to the next node when the first one's growth fails", %{template: template} do
+      # The roomier ceiling puts `failing` first.
+      failing = connect_elastic(template, %{elastic: %{memory_floor_bytes: 8 * @gib, memory_ceiling_bytes: 20 * @gib}})
+      free = connect_elastic(template)
+      resident(template, failing)
+      resident(template, free)
+      stub(KubernetesClient, :get_pod, fn "tuist-sandboxes", _pod -> {:ok, %{"status" => %{}}} end)
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", pod, bytes ->
+        if pod == "sandboxd-" <> failing do
+          {:error, :conflict}
+        else
+          :ok = Nodes.update(free, %{capacity: %{memory_bytes: bytes, cpus: 16}})
+          {:ok, %{}}
+        end
+      end)
+
+      assert {:ok, ^free} = Capacity.place(new_sandbox(template))
+    end
+
     test "a later placement waits on the deferred growth an earlier one left instead of asking every node again", %{
       template: template
     } do

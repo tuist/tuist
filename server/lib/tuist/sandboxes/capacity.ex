@@ -1369,6 +1369,12 @@ defmodule Tuist.Sandboxes.Capacity do
           result -> result
         end
 
+      # A growth that failed outright (a concurrent placement rewrote the
+      # size asked for, or took the grant's last bytes; the resize call
+      # failed) says nothing about the next node.
+      {:error, _reason} when rest != [] ->
+        try_growing(rest, charge, deadline, until, keep?)
+
       result ->
         result
     end
