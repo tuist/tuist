@@ -416,6 +416,12 @@ a blob whose content no longer matches its name, and the oldest ones past
 the budget. Until a blob is restored, a read for it downloads it as on a
 miss. The pass logs `restored blob cache` with its counts and duration. A
 restored blob keeps its scope key, so it is served only within its scope.
+The request counts that choose a scope's inputs image are not kept, so
+restored blobs count as requested twice, newest first up to the image's
+4 GiB, and no image is built until the pass ends. The first image after a
+restart then holds what the last builds read, instead of only what was
+requested twice since, which left a build's first minutes reading its
+inputs over vsock.
 
 ## Guest to host: checkout
 

@@ -224,6 +224,12 @@ func (c *Cache) restore(found []leftBlob) {
 	start := time.Now()
 	var restored, dropped int
 	var bytes int64
+	// The request counts that put a blob in its scope's inputs image are
+	// not kept, so restored blobs count as hot, newest first up to the
+	// image's bound: the first builds after a restart read the inputs the
+	// last ones did, and would otherwise read them over vsock until each
+	// was requested again and the image rebuilt, minutes into the build.
+	hotBytes := map[string]int64{}
 	for _, b := range found {
 		ok := fileHashes(b.path, b.hash)
 		c.mu.Lock()
@@ -236,6 +242,10 @@ func (c *Cache) restore(found []leftBlob) {
 		default:
 			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{})}
 			close(e.ready)
+			if ns, _, _ := strings.Cut(b.key, "/"); hotBytes[ns]+b.size <= maxImageBlobBytes {
+				hotBytes[ns] += b.size
+				e.hits = hotRequests
+			}
 			e.elem = c.lru.PushFront(e)
 			c.entries[b.key] = e
 			c.used += b.size

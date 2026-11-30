@@ -138,3 +138,32 @@ func TestBlobFillDropsTheInputsImageWhenNoBlobIsLeftToEvict(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestInputsImageAfterARestartHoldsTheRestoredBlobs(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	a := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	first, firstSize := cas.put("crate read once before the restart")
+	second, secondSize := cas.put("toolchain read once before the restart")
+	for _, h := range []struct {
+		hash string
+		size int64
+	}{{first, firstSize}, {second, secondSize}} {
+		if _, err := readAll(t, c, a, h.hash, h.size); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	r := restart(t, c, 1<<20)
+	rec := &treeRecorder{trees: map[string]map[string]string{}, modes: map[string]fs.FileMode{}}
+	r.Mkfs = rec.mkfs
+	// No blob was requested since the restart, yet the first image already
+	// holds what the previous daemon served.
+	image := waitImage(t, r, a, 64<<20)
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	got := rec.trees[image]
+	if len(got) != 2 || got[filepath.Join(InputsDir, first+"-"+itoa(firstSize))] != "crate read once before the restart" ||
+		got[filepath.Join(InputsDir, second+"-"+itoa(secondSize))] != "toolchain read once before the restart" {
+		t.Fatalf("first image after a restart holds %v, want both restored blobs", got)
+	}
+}
