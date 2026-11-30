@@ -38,6 +38,10 @@ on:
         description: Boot the published Linux runner image as sandbox template ci through the shared template builder
         type: boolean
         default: false
+      imagebuild:
+        description: Build the default and ci templates with sbx-imagebuild, compare them with the Dockerfile's, and boot them
+        type: boolean
+        default: false
       hung_resume:
         description: Resume a real guest whose memory image was taken while its agent hung
         type: boolean
@@ -222,6 +226,89 @@ jobs:
         with:
           name: ci-template-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/ci-template-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  imagebuild:
+    name: sbx-imagebuild ${{ matrix.template }} template, compared and booted
+    if: github.event_name == 'workflow_dispatch' && inputs.imagebuild && !inputs.live_amp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [default, ci]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require hardware virtualization and free disk
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          # The ci template's image unpacks to about 7 GB and is built twice.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          df -h /
+      - name: Resolve the guest image
+        id: guest
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          set -euo pipefail
+          if [[ $TEMPLATE == ci ]]; then
+            echo "image=$(tr -d '[:space:]' < infra/sandbox-image/ci-guest-image)" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=guest" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@v3
+      - name: Build both ways and compare inventories
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          GUEST_IMAGE: ${{ steps.guest.outputs.image }}
+          EVIDENCE_DIR: ${{ runner.temp }}/imagebuild-evidence
+        run: |
+          set -euo pipefail
+          installer=sandbox-orbs-template:validation
+          [[ $TEMPLATE == ci ]] && installer=sandbox-ci-template:validation
+          bash infra/sandbox-image/scripts/imagebuild-parity.sh "$TEMPLATE" "$GUEST_IMAGE" "$RUNNER_TEMP/parity" "$installer"
+          docker buildx prune -af >/dev/null || true
+          df -h /
+      - name: Build sandboxd
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/sandboxd/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: sandbox-orbs-daemon:validation
+          cache-from: type=gha,scope=sandboxd-image
+      # The same KVM checks the Dockerfile's templates pass, on the rootfs
+      # sbx-imagebuild made.
+      - name: Boot the sbx-imagebuild template
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          EVIDENCE_DIR: ${{ runner.temp }}/imagebuild-evidence/boot
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y xfsprogs
+          if [[ $TEMPLATE == ci ]]; then
+            bash infra/sandboxd/validation/validate-ci-template.sh
+          else
+            bash infra/amp-orbs/validate-firecracker.sh
+          fi
+      - name: Upload sbx-imagebuild evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: imagebuild-${{ matrix.template }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/imagebuild-evidence/
+            ${{ runner.temp }}/sandbox-orbs-evidence/
+            ${{ runner.temp }}/ci-template-evidence/
           if-no-files-found: ignore
           retention-days: 7
 

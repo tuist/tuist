@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# Builds one template both ways, with the Dockerfile's `rootfs` stage (which
+# runs guest-contract.sh inside the image) and with sbx-imagebuild (which runs
+# nothing from it), and fails unless the two rootfs file inventories match.
+# Then packs the sbx-imagebuild rootfs into an installer image, so the KVM
+# validations boot exactly what the builder made.
+#
+#   imagebuild-parity.sh TEMPLATE GUEST_IMAGE WORK_DIR INSTALLER_TAG
+#
+# GUEST_IMAGE is `guest` (the Dockerfile's own stage, the default template) or
+# an image reference pinned by digest. Needs docker with a buildx builder that
+# exports OCI layouts (docker-container driver), sudo and loop devices: run it
+# on a disposable GitHub-hosted runner (sandbox-orbs-validation.yml).
+set -euo pipefail
+template=$1 guest=$2 work=$3 installer=$4
+context=$(cd "$(dirname "$0")/.." && pwd)
+kernel=$(sed -n 's/^ARG KERNEL_URL=.*vmlinux-//p' "$context/Dockerfile")
+# BUILD_NETWORK=host for a Docker without a bridge network (an Amp orb).
+network=${BUILD_NETWORK:-default}
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+evidence=${EVIDENCE_DIR:-$work/evidence}
+mkdir -p "$evidence"
+mounts=()
+cleanup() {
+  for m in "${mounts[@]}"; do sudo umount "$m" || true; done
+}
+trap cleanup EXIT
+
+echo "::group::Dockerfile rootfs stage"
+docker buildx build --network "$network" --platform linux/amd64 --target rootfs \
+  --build-arg GUEST_IMAGE="$guest" --build-arg TEMPLATE_NAME="$template" \
+  --output "type=local,dest=$work/dockerfile" "$context"
+echo "::endgroup::"
+
+echo "::group::OCI layout of $guest"
+if [[ $guest == guest ]]; then
+  docker buildx build --network "$network" --platform linux/amd64 --target guest \
+    --output "type=oci,dest=$work/layout,tar=false" "$context"
+else
+  printf 'FROM %s\n' "$guest" | docker buildx build --network "$network" --platform linux/amd64 \
+    --output "type=oci,dest=$work/layout,tar=false" -
+fi
+docker buildx build --network "$network" --platform linux/amd64 --target imagebuild --load -t sbx-imagebuild:parity "$context"
+docker buildx prune -af >/dev/null || true
+echo "::endgroup::"
+
+echo "::group::sbx-imagebuild"
+start=$(date +%s)
+docker run --rm --network none -v "$work:/w" sbx-imagebuild:parity \
+  -layout /w/layout -out /w/imagebuild -template "$template" -kernel "$kernel"
+echo "sbx-imagebuild took $(( $(date +%s) - start ))s" | tee "$evidence/imagebuild-time.txt"
+sudo rm -rf "$work/layout"
+echo "::endgroup::"
+
+inventory() {
+  local image=$1 mnt=$2
+  mkdir -p "$mnt"
+  sudo mount -o loop,ro "$image" "$mnt"
+  mounts+=("$mnt")
+  sudo python3 -I "$context/scripts/rootfs-inventory.py" "$mnt"
+}
+inventory "$work/dockerfile/out/rootfs.ext4" "$work/mnt-dockerfile" > "$evidence/inventory-dockerfile.txt"
+inventory "$work/imagebuild/rootfs.ext4" "$work/mnt-imagebuild" > "$evidence/inventory-imagebuild.txt"
+cleanup
+mounts=()
+wc -l "$evidence"/inventory-*.txt
+cp "$work/dockerfile/out/metadata.json" "$evidence/metadata-dockerfile.json"
+cp "$work/imagebuild/metadata.json" "$evidence/metadata-imagebuild.json"
+
+# useradd's backups (passwd- and the like) record whichever edit came last,
+# so they differ by construction; the builder makes one edit per file.
+backups='^/etc/(passwd|group|shadow|gshadow|subuid|subgid)-\t'
+diff <(grep -Pv "$backups" "$evidence/inventory-dockerfile.txt") \
+  <(grep -Pv "$backups" "$evidence/inventory-imagebuild.txt") > "$evidence/inventory.diff" || {
+  echo "inventories differ ($(grep -c '^[<>]' "$evidence/inventory.diff") lines):" >&2
+  head -100 "$evidence/inventory.diff" >&2
+  exit 1
+}
+for key in name kernel runner_uid runner_gid; do
+  a=$(jq -c ".$key" "$work/dockerfile/out/metadata.json")
+  b=$(jq -c ".$key" "$work/imagebuild/metadata.json")
+  [[ $a == "$b" ]] || { echo "metadata $key: $a vs $b" >&2; exit 1; }
+done
+echo "inventories match: $(wc -l < "$evidence/inventory-imagebuild.txt") paths"
+
+# The installer the KVM validations run: the Dockerfile's final stage, with
+# the builder's rootfs and metadata and the kernel the rootfs stage fetched.
+pack=$work/installer
+mkdir -p "$pack/template"
+sudo mv "$work/imagebuild/rootfs.ext4" "$work/imagebuild/metadata.json" "$pack/template/"
+sudo mv "$work/dockerfile/out/vmlinux" "$work/dockerfile/out/vmlinux.config" "$pack/template/"
+sudo rm -rf "$work/dockerfile"
+cp "$context/install-template.sh" "$pack/"
+cat > "$pack/Dockerfile" <<'DOCKERFILE'
+FROM alpine:3.21
+RUN apk add --no-cache coreutils e2fsprogs e2fsprogs-extra
+COPY template /template
+COPY install-template.sh /install-template.sh
+ENTRYPOINT ["/install-template.sh"]
+DOCKERFILE
+docker buildx build --network "$network" --platform linux/amd64 --load -t "$installer" "$pack"
+sudo rm -rf "$pack"
+echo "installer $installer holds the sbx-imagebuild rootfs"
