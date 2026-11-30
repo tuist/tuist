@@ -46,6 +46,7 @@ func main() {
 	var deploymentEnvironment string
 	var privateReplication bool
 	var egressTreeNodePools string
+	var schedulerName string
 	var servingAuthority bool
 	var connectivityDiagnosticsInstances string
 	var connectivityDiagnosticsExpiresAt string
@@ -63,6 +64,7 @@ func main() {
 	flag.BoolVar(&servingAuthority, "serving-authority", false, "Enable opt-in positively fenced serving grants; never enables timeout promotion")
 	flag.BoolVar(&privateReplication, "private-replication", false, "Derive OVH peer topology from converged private host routes")
 	flag.StringVar(&egressTreeNodePools, "egress-tree-node-pools", "", "Comma-separated node pools the egress-tree agent shapes; their Kura pods drop the Cilium egress-bandwidth annotation")
+	flag.StringVar(&schedulerName, "scheduler-name", "", "Scheduler that new and re-imaged Kura pods ask for; empty keeps the default scheduler")
 	flag.StringVar(&connectivityDiagnosticsInstances, "connectivity-diagnostics-instances", "", "Comma-separated exact KuraInstance names enabling built-in connectivity telemetry in watch-namespace")
 	flag.StringVar(&connectivityDiagnosticsExpiresAt, "connectivity-diagnostics-expires-at", "", "Absolute RFC3339 expiry, at most 24 hours ahead; missing or invalid disables diagnostics")
 	flag.BoolVar(&connectivityDiagnosticsPrepare, "connectivity-diagnostics-prepare", false, "Prepare restart-free diagnostics on new StatefulSets and normal runtime image changes; requires the compatible controller rollback floor")
@@ -141,6 +143,7 @@ func main() {
 		Environment:                      deploymentEnvironment,
 		PrivateReplication:               privateReplication,
 		EgressTreeNodePools:              splitNames(egressTreeNodePools),
+		SchedulerName:                    schedulerName,
 		MetricsClient:                    metricsClient,
 		NodeLocalRuntimeStatusClient:     nodeLocalStatusClient,
 		PublicConnectionRetirer:          nodeLocalStatusClient,

@@ -173,6 +173,9 @@ type KuraInstanceReconciler struct {
 	// Pods scheduled there drop the Cilium egress-bandwidth annotation; see
 	// configurePodEgressBandwidth.
 	EgressTreeNodePools []string
+	// SchedulerName is the scheduler Kura pods ask for; empty is the default
+	// scheduler. See templateSchedulerName for when a template adopts it.
+	SchedulerName       string
 	RuntimeStatusClient RuntimeStatusClient
 	// NodeLocalRuntimeStatusClient samples the pods of instances with
 	// spec.nodeLocalNetwork, whose pod IPs the controller cannot reach.
@@ -3570,6 +3573,7 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		existingVolumeClaimTemplates := sts.Spec.VolumeClaimTemplates
 		tolerations := nodeLocalTolerations(instance, sts)
 		fastProbes := templateUsesFastProbes(sts, instance)
+		schedulerName := templateSchedulerName(sts, instance, r.SchedulerName)
 		if err := controllerutil.SetControllerReference(instance, sts, r.Scheme); err != nil {
 			return err
 		}
@@ -3593,6 +3597,7 @@ func (r *KuraInstanceReconciler) applyStatefulSet(ctx context.Context, instance 
 		previousTemplate := sts.Spec.Template.DeepCopy()
 		sts.Spec.Template = podTemplate(instance, r.OTLPTracesEndpoint, r.Environment, sharedSecretsResourceVersion, binPackCeiling, gatewayGRPC, fastProbes)
 		setKuraDiskReservation(&sts.Spec.Template.Spec, instance, disk)
+		sts.Spec.Template.Spec.SchedulerName = schedulerName
 		sts.Spec.Template.Spec.Tolerations = tolerations
 		configurePodEgressBandwidth(instance, &sts.Spec.Template, previousTemplate, r.EgressTreeNodePools)
 		r.configureConnectivityDiagnostics(instance, &sts.Spec.Template, previousTemplate)
@@ -5814,6 +5819,26 @@ func templateUsesFastProbes(sts *appsv1.StatefulSet, instance *kurav1alpha1.Kura
 		}
 	}
 	return false
+}
+
+// templateSchedulerName returns the scheduler the template about to be written
+// names. The configured one is adopted only where the pods are created anyway,
+// as with templateUsesFastProbes: a new StatefulSet or an image change. Moving
+// a running replica is not free, since its thin volume is node-local and the
+// move refills it from a peer, so switching schedulers never rolls an instance
+// on its own. Every other template keeps the scheduler it already names, which
+// is also why turning the flag off does not move pods back: keep the scheduler
+// deployed until they have rolled onto the default on an image change.
+func templateSchedulerName(sts *appsv1.StatefulSet, instance *kurav1alpha1.KuraInstance, configured string) string {
+	if sts.ResourceVersion == "" {
+		return configured
+	}
+	for _, container := range sts.Spec.Template.Spec.Containers {
+		if container.Name == kuraContainerName && container.Image != instance.Spec.Image {
+			return configured
+		}
+	}
+	return sts.Spec.Template.Spec.SchedulerName
 }
 
 func livenessProbe() *corev1.Probe {

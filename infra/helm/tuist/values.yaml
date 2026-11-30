@@ -364,6 +364,37 @@ kuraController:
 # datapath (policy, identity, masquerade) fully applied to shaped traffic.
 # Inert unless the kura-controller also renders the tuist.dev/egress-class
 # pod annotation (it does so for every instance with a floor or ceiling).
+# A second kube-scheduler for Kura pods that packs tuist.dev/kura-disk best-fit
+# (MostAllocated) instead of the default scheduler's CPU/memory spread. Small
+# claims then fill nodes that are already nearly full and large free holes stay
+# whole for 256Gi+ replicas. Its scoring is the only difference from the default
+# profile; the same plugins filter. kura-controller names it on new
+# StatefulSets and image changes only (templateSchedulerName), so enabling it
+# rolls nothing.
+#
+# Two switches because rollback is two-phase: set assignPods false first, keep
+# the scheduler running until every Kura template has rolled back onto the
+# default scheduler on an image change, and only then set enabled false. A pod
+# naming a scheduler that is not running stays Pending.
+kuraScheduler:
+  enabled: false
+  assignPods: false
+  name: kura-scheduler
+  replicaCount: 2
+  image:
+    repository: registry.k8s.io/kube-scheduler
+    # Keep on the cluster's Kubernetes minor (ClusterClass topology version).
+    tag: v1.36.6
+    pullPolicy: IfNotPresent
+  nodeSelector: {}
+  tolerations: []
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
 egressTreeAgent:
   # When enabled, the chart also renders a CiliumClusterwideNetworkPolicy that
   # drops the metrics port from `world` on the selected nodes. That policy is a
