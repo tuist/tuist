@@ -2521,6 +2521,11 @@ macosFleet:
   # each environment has moved; see
   # infra/cluster-api-provider-tuist/docs/linux-node-certificates.md.
   linuxNodeCertificates: false
+  # How many Kata runner boxes the provider's in-place host rollouts may
+  # cordon and drain at once, across the cluster: a kubelet config re-push
+  # (it waits out the box's exclusive-CPU runners, whose cores a kubelet
+  # restart leaks) and the devmapper rootfs conversion share these slots.
+  linuxRolloutMaxDraining: 1
 
   # tart-kubelet — kubelet-shaped agent the CAPI provider installs on
   # each Mac mini. Each Mac mini joins the cluster as a real Node and

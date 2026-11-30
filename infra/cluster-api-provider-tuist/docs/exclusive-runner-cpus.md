@@ -115,11 +115,18 @@ Cordon it first and wait until its runner Pods are gone: the runners-controller
 retires idle ones, and claimed jobs finish. That covers a manual
 `systemctl restart kubelet`, a reboot, and any change to the kubelet config.
 The drift loop (`kubelet_config_drift.go`) re-pushes a changed config and
-restarts the kubelet on every Ready node, so it holds the re-push while a
-runner Pod with a Pod-level CPU budget is on the node and logs `holding kubelet
-config re-push`. Such a node keeps its old config, and its
-`tuist.dev/kubelet-config-hash` annotation, until it is cordoned and empty; the
-re-push then lands within 10 minutes, and you uncordon it.
+restarts the kubelet, so on Kata runner hosts it drains each box first, a few at
+a time, without anyone cordoning it. A drifted box takes a rollout slot
+(`tuist.dev/kubelet-config-draining` on the Node), shared with the devmapper
+conversion: at most `--linux-rollout-max-draining` (`macosFleet.linuxRolloutMaxDraining`;
+2 in production) boxes hold one across the cluster. It is cordoned, the
+runners-controller retires its idle runners and its jobs finish, and while any
+runner Pod with a Pod-level CPU budget is left it logs `holding kubelet config
+re-push` and looks again every minute. Once none is, it pushes, stamps
+`tuist.dev/kubelet-config-hash`, gives the slot back and uncordons, unless the box
+was cordoned before the rollout took it. A failed push leaves the box cordoned
+and in its slot, so a bad config stops the rollout at the boxes already holding
+one. Check them with `kubectl get nodes -L tuist.dev/kubelet-config-draining`.
 
 Unattended upgrades were an unplanned source of kubelet restarts. Ubuntu's
 needrestart restarted the kubelet and containerd on a production runner host after a
