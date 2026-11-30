@@ -453,6 +453,13 @@ type Config struct {
 	// Actions cache entries. Set with CustomCacheURL, tart-kubelet serves the
 	// Actions cache to the host's guests and the VM guard lets them reach it.
 	ActionsCacheStoreURL string
+
+	// HostSSHCAPublicKey is the public half of Tuist's host SSH CA
+	// (`ssh-ed25519 …`), whose private half only tuist-ops holds. Set, it
+	// lets the hidden tuist-diag user accept certificates for this host's
+	// principal (installHostSSH); empty or invalid removes that login. Not a
+	// credential, so it is fleet config and hashed.
+	HostSSHCAPublicKey string
 }
 
 // Run executes the bootstrap. Idempotent: re-running on a partially-
@@ -592,6 +599,11 @@ func Run(ctx context.Context, cfg Config) (string, error) {
 	// or failed install must never cost the host anything else.
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
+	}
+	// After everything that makes this a working Node, for the reason the log
+	// shipper is late: diagnostic access must never be what stops it.
+	if err := installHostSSH(ctx, client, cfg); err != nil {
+		return hk.Observed(), fmt.Errorf("install host ssh: %w", err)
 	}
 	return hk.Observed(), nil
 }
@@ -743,6 +755,9 @@ func UpdateTartKubelet(ctx context.Context, cfg Config) (fingerprint string, err
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
 	}
+	if err := installHostSSH(ctx, client, cfg); err != nil {
+		return hk.Observed(), fmt.Errorf("install host ssh: %w", err)
+	}
 	return hk.Observed(), nil
 }
 
@@ -893,6 +908,7 @@ func hostConfigMaterial(cfg Config) string {
 		{"tart-prune", renderTartPruneScript(hostTartLayout)},
 		{"ssh-reachability", renderSSHReachabilityScript()},
 		{"ssh-ingress-guard", sshGuard},
+		{"host-ssh", renderHostSSHScript(cfg)},
 	} {
 		b.WriteString(part.name)
 		b.WriteByte('\x00')

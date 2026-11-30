@@ -58,6 +58,25 @@ the pre-versioned `/usr/local/lib/tart.app`.
   in [`tart-kubelet/AGENTS.md`](../tart-kubelet/AGENTS.md). Read it before
   adding a release.
 
+## Host SSH for orbs
+
+`installHostSSH` (`host_ssh.go`) runs last on both paths. With
+`HostSSHCAPublicKey` set it creates the hidden, non-admin `tuist-diag` user, a
+NOPASSWD sudo allowlist of read-only inspection, the CA and a principals file
+holding only `diag@<NodeName>`, and an `sshd_config.d` drop-in. Unset, it
+removes all but the account.
+
+- sshd is spawned per connection, so the drop-in must pass `sshd -t` and
+  `sshd -T` must show both directives. Any failure removes the drop-in, CA and
+  principals file and fails the step: no certificate login, never a
+  half-configured sshd. Never add a `Match` block to the drop-in.
+- Sudo entries are full paths. Only commands that can neither run another
+  command nor write (du, ls, lsof) take arbitrary arguments; tmutil, diskutil
+  and tart are pinned to exact arguments. Never add a content reader (`cat`,
+  editors, shells) as root: the host holds kubelet and Tailscale credentials.
+- The CA key is fleet config and hashed; the principal comes from `NodeName`
+  and the tart user from `SSHUser`, both per-host.
+
 ## OS installer session
 
 In-place `softwareupdate --install` runs through `launchctl asuser` in the

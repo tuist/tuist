@@ -875,6 +875,11 @@ spec:
             # wedge the operator out of both dial paths at once.
             - --ssh-ingress-allow-cidrs={{ join "," . }}
             {{- end }}
+            {{- with .Values.macosFleet.hostSSH.caPublicKey }}
+            # Host SSH CA (public): hosts accept its certificates for the
+            # hidden tuist-diag user. Unset removes that login.
+            - {{ printf "--host-ssh-ca-public-key=%s" . | quote }}
+            {{- end }}
             {{- if .Values.xcresultProcessor.enabled }}
             # Auto-roll the xcresult-processor Deployment whenever the
             # set of Ready Mac minis changes, so Pods spread across new

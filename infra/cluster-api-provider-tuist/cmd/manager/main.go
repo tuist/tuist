@@ -105,6 +105,7 @@ func main() {
 		vmCachePNName                string
 		vmCachePNCIDR                string
 		sshIngressAllowRaw           string
+		hostSSHCAPublicKey           string
 		tartKubeletHostCPU           int
 		tartKubeletHostMemory        int
 		tartKubeletMaxPods           int
@@ -292,6 +293,12 @@ func main() {
 			"loop still converges over the tailnet fallback. The guard is skipped "+
 			"entirely when Tailscale isn't wired. Flows from the chart's "+
 			"macosFleet.sshIngressAllowCIDRs.")
+	flag.StringVar(&hostSSHCAPublicKey, "host-ssh-ca-public-key",
+		envOrDefault("CAPI_HOST_SSH_CA_PUBLIC_KEY", ""),
+		"Public half of the host SSH CA (`ssh-ed25519 …`). Set, every macOS host gets "+
+			"the hidden tuist-diag user, which accepts only that CA's certificates for "+
+			"`diag@<Machine name>`, signed by tuist-ops after an Atlas approval. Empty "+
+			"removes that login. Flows from the chart's macosFleet.hostSSH.caPublicKey.")
 	flag.IntVar(&runnerCacheVolumeGiB, "runner-cache-volume-gib", 0,
 		"When > 0, bootstrap provisions a quota-bounded APFS volume of this many GiB on each Mac mini "+
 			"to hold the runner cache volumes and turns them on in tart-kubelet. "+
@@ -669,6 +676,7 @@ func main() {
 		VMClusterDNSIP:            vmClusterDNSIP,
 		VMCachePNCIDR:             vmCachePNCIDR,
 		SSHIngressAllowCIDRs:      parseCommaList(sshIngressAllowRaw),
+		HostSSHCAPublicKey:        hostSSHCAPublicKey,
 		HostCPU:                   tartKubeletHostCPU,
 		HostMemoryMB:              tartKubeletHostMemory,
 		MaxPods:                   tartKubeletMaxPods,
@@ -677,6 +685,10 @@ func main() {
 		CustomCacheNamespace:      customCacheNamespace,
 		CustomCacheServiceAccount: customCacheSA,
 		VNCRelayPort:              vncRelayPort,
+	}
+	if err := bootstrap.ValidateHostSSHCAPublicKey(hostSSHCAPublicKey); err != nil {
+		// Not fatal: the hosts get no certificate login, which is the safe side.
+		setupLog.Error(err, "host SSH certificate login stays off")
 	}
 	hostConfigHash := bootstrap.HostConfigHash(fleetConfig)
 	setupLog.Info("computed host config hash", "hash", hostConfigHash)
