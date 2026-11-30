@@ -2527,10 +2527,12 @@ sandboxes:
   # Memory bursting: guests return the memory they free (and, once idle,
   # their page cache) to the host, and pauses punch zeros out of images.
   balloonFreePageReporting: true
-  # Off: resumes of Diff images whose pre-pause guest sync failed hung past
-  # BOOT_TIMEOUT (2 of 2 on 2026-11-27) and cold booted, losing unsynced
-  # data. Pauses take full snapshots until that is understood.
-  diffSnapshots: false
+  # Resumes after a failed pre-pause guest sync hang on Full images as well
+  # (3 of 4 from 2026-11-28 to 2026-11-30, against 2 of 2 on Diff), so the
+  # snapshot type is not the cause; sandboxd logs "guest stall diagnostics"
+  # for those guests. Full snapshots would make every pause of a 16 GiB
+  # bursting guest write all of it.
+  diffSnapshots: true
   # What the daemons were started with, so raising maxCpu (read by the
   # server) restarts none of them.
   daemonMaxCpu: "250m"
