@@ -2121,6 +2121,7 @@ jobs:
               { [ "$runner_nodes_owned" != true ] ||
                 helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
                   "${runner_nodes_args[@]}" \
+                  --force-conflicts \
                   --dry-run=server >>"$preflight_log" 2>&1; }; then
               rm -f "$preflight_log"
               echo "Preflight passed; the API server accepts the rendered releases."
@@ -2354,9 +2355,14 @@ jobs:
           # controller rolls them out on the boxes that can take them, the
           # "sandboxd in-place upgrade" step rolls sandboxd's OnDelete Pods,
           # and "Runner node DaemonSets rollout" reports the rest.
+          #
+          # It applies server-side, so like rack-nodes it takes every field it
+          # renders, including ones the tuist release's client-side upgrades
+          # or runner-kvm-prepare.sh's `kubectl apply` set on these objects.
           if [ "$runner_nodes_owned" = true ]; then
             helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
               "${runner_nodes_args[@]}" \
+              --force-conflicts \
               --wait=hookOnly
           fi
           clear_runner_nodes_keep
