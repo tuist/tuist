@@ -8,6 +8,8 @@ defmodule LuftServer.AISubscriptions.Inference do
   alias LuftServer.AISubscriptions
   alias LuftServer.Config
 
+  require Logger
+
   # Matches `LuftServer.Threads.Provider`: four 1 MiB images expand to ~5.34 MiB
   # of base64, leaving ~2.66 MiB for prompts, history and tool definitions.
   @max_request_bytes 8_388_608
@@ -110,11 +112,16 @@ defmodule LuftServer.AISubscriptions.Inference do
          true <- bounded_list?(params["tools"] || [], 64, &valid_tool?/1) do
       :ok
     else
-      _ -> {:error, 400, :invalid_request}
+      _ ->
+        Logger.warning("Inference request rejected (source: local_validation)")
+        {:error, 400, :invalid_request}
     end
   end
 
-  def validate_request(_params), do: {:error, 400, :invalid_request}
+  def validate_request(_params) do
+    Logger.warning("Inference request rejected (source: local_validation)")
+    {:error, 400, :invalid_request}
+  end
 
   @doc "Loads personal credentials and rechecks authority after refresh and before dispatch."
   def personal_completion(user_sub, params, authorized?) do
@@ -170,10 +177,16 @@ defmodule LuftServer.AISubscriptions.Inference do
   defp valid_content?(_, content) when is_binary(content), do: true
   defp valid_content?("assistant", nil), do: true
 
+  defp valid_content?(role, content) when role in ["system", "developer"],
+    do: bounded_list?(content, 32, &valid_text_part?/1)
+
   defp valid_content?(role, content) when role in ["user", "assistant"],
     do: bounded_list?(content, 32, &valid_part?/1)
 
   defp valid_content?(_, _), do: false
+
+  defp valid_text_part?(%{"type" => "text", "text" => text}), do: is_binary(text)
+  defp valid_text_part?(_), do: false
 
   defp valid_part?(%{"type" => "text", "text" => text}), do: is_binary(text)
   defp valid_part?(%{"type" => "image_url", "image_url" => %{"url" => url}}), do: is_binary(url)
@@ -419,10 +432,31 @@ defmodule LuftServer.AISubscriptions.Inference do
 
   defp upstream_error(%{"code" => "model_not_found"}), do: {:error, 400, :model_not_found}
   defp upstream_error(%{"code" => "context_length_exceeded"}), do: {:error, 400, :context_length}
-  defp upstream_error(%{"code" => "invalid_prompt"}), do: {:error, 400, :invalid_request}
-  defp upstream_error(%{"type" => "invalid_request_error"}), do: {:error, 400, :invalid_request}
+  defp upstream_error(%{"code" => "invalid_prompt"} = error), do: invalid_upstream_request(error)
+
+  defp upstream_error(%{"type" => "invalid_request_error"} = error),
+    do: invalid_upstream_request(error)
+
   defp upstream_error(%{"type" => "usage_limit_reached"}), do: {:error, 429, :rate_limited}
   defp upstream_error(_error), do: {:error, 502, :upstream_error}
+
+  defp invalid_upstream_request(error) do
+    parameter =
+      case error["param"] do
+        "tools" <> _ -> :tools
+        "input" <> _ -> :input
+        "instructions" -> :instructions
+        "model" -> :model
+        "reasoning" <> _ -> :reasoning
+        _ -> :unknown
+      end
+
+    Logger.warning(
+      "Inference request rejected (source: upstream_stream, parameter: #{parameter})"
+    )
+
+    {:error, 400, :invalid_request}
+  end
 
   defp response_items(response, output) do
     text =
@@ -482,6 +516,10 @@ defmodule LuftServer.AISubscriptions.Inference do
   defp system_text(params) do
     params["messages"]
     |> Enum.filter(&(&1["role"] in ["system", "developer"]))
-    |> Enum.map_join("\n", & &1["content"])
+    |> Enum.flat_map(fn
+      %{"content" => content} when is_binary(content) -> [content]
+      %{"content" => parts} -> Enum.map(parts, & &1["text"])
+    end)
+    |> Enum.join("\n")
   end
 end
