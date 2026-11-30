@@ -5978,9 +5978,18 @@ func ptr[T any](v T) *T {
 // locked or decided by the apiserver's optimistic concurrency.
 const maxConcurrentReconciles = 8
 
+// kuraInstanceControllerOptions uses a FIFO queue instead of controller-runtime's
+// default priority queue. Every instance requeues itself at the priority it was
+// reconciled at, and the startup list enqueues at a lower priority than events,
+// so once requeueing instances keep every worker busy, an instance listed at
+// startup that no event bumps is never reconciled.
+func kuraInstanceControllerOptions() controller.Options {
+	return controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles, UsePriorityQueue: ptr(false)}
+}
+
 func (r *KuraInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
+		WithOptions(kuraInstanceControllerOptions()).
 		For(&kurav1alpha1.KuraInstance{}, builder.WithPredicates(kuraInstanceDesiredStateChangedPredicate())).
 		Watches(
 			&corev1.Secret{},
