@@ -451,6 +451,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   account's projects is connected to; `mac_source/3`): the Mac boots from the
   repository's darwin snapshot of its Xcode template and workspace size, else
   bare with a build requested (`request_mac_build/1`, the default macOS shape).
+  The template is resolved through `Xcode.bundle_template_for/2` first, so the
+  lookup, the build and its builder all use the bundle's template that the
+  Mac boots.
   A Mac that boots from a snapshot older than six hours requests a build too:
   `tuist generate` takes more targets from the binary cache as it fills in
   after a push, which changes their dependents' build settings, and a

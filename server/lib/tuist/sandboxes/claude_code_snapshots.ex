@@ -64,6 +64,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.Xcode
   alias Tuist.VCS
 
   require Logger
@@ -283,6 +284,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   """
   def mac_source(%Account{} = account, repository, attrs) when is_binary(repository) do
     attrs = Sandboxes.platform_defaults(attrs)
+    # The template the Mac boots, after `Sandboxes.create_sandbox/3` moves an
+    # Xcode to the bundle holding it: its snapshot, and the build of one, are
+    # keyed by that template, which is also the one the builder boots.
+    attrs = Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
 
     cond do
       not Regex.match?(@repository, repository) ->

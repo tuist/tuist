@@ -59,7 +59,9 @@ defmodule Tuist.Sandboxes.Query do
 
     with :ok <- limit_creates(account),
          {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
-         attrs = if(source, do: Map.put(attrs, :repository, source.repository), else: attrs),
+         # The source's template is the one its snapshot was saved on (a
+         # bundle's, for an Xcode a bundle holds), which a restore keeps.
+         attrs = if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template])), else: attrs),
          {:ok, created} <-
            Sandboxes.create_sandbox(account, attrs,
              from_disk_snapshot: source && source.snapshot,

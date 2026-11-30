@@ -331,6 +331,48 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert {:error, :invalid_parameters} = ClaudeCodeSnapshots.mac_source(account, "acme", %{platform: "darwin"})
   end
 
+  test "a Mac whose Xcode a bundle holds builds and finds its snapshot on the bundle's template", %{
+    account: account,
+    agent_environment: agent_environment
+  } do
+    {:ok, _environment} =
+      Sandboxes.update_agent_environment(agent_environment, %{macos_setup_script: "mise install && tuist generate\n"})
+
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6", "27.2"] end)
+    stub(Tuist.Environment, :macos_sandbox_bundles, fn -> [%{name: "bundle-27", xcode_versions: ["27.2"]}] end)
+    stub(Tuist.FeatureFlags, :runner_xcode_bundles_enabled?, fn _account -> true end)
+
+    stub(Nodes, :connected_nodes, fn ->
+      [
+        %{
+          name: "node-a",
+          platform: "darwin",
+          disk: %{},
+          templates: [%{name: "macos-bundle-27-xcode-27-2", ready: true, tag: "sha-b27", rootfs_bytes: 1}]
+        }
+      ]
+    end)
+
+    # The create moves to the bundle, so the build is of the bundle's template,
+    # the one its builder boots and its snapshot is saved on.
+    attrs = %{platform: "darwin", xcode_version: "27.2"}
+
+    assert {:ok, %{snapshot: nil, template: "macos-bundle-27-xcode-27-2"} = source} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", attrs)
+
+    :ok = ClaudeCodeSnapshots.request_mac_build(source)
+
+    assert %DiskSnapshot{template: "macos-bundle-27-xcode-27-2"} =
+             build = Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin))
+
+    build |> Ecto.Changeset.change(state: :ready, node_name: "node-a", template_tag: "sha-b27") |> Repo.update!()
+
+    # The next Mac of that Xcode boots from it.
+    assert {:ok, %{snapshot: %DiskSnapshot{id: id}}} = ClaudeCodeSnapshots.mac_source(account, "acme/app", attrs)
+    assert id == build.id
+  end
+
   test "a builder another admission of the account kept out is created on a later check", %{
     build: build,
     test_pid: test_pid
