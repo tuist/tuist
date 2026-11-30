@@ -2578,6 +2578,11 @@ kataContainers:
   # exclusivePodFixedMemoryPercent of the budget to this (see values.yaml).
   podFixed:
     memory: "3584Mi"
+  # A 16 vCPU runner on 15 dedicated cores pins 30 of a RISE-L's 31
+  # allocatable CPUs, so the shared Pods beside it get 1.0: DaemonSets
+  # 0.39, the agent sandboxd 0.5 and a remote execution worker without warm
+  # slots 0.2, which leaves room for 10m here and not 250m.
+  exclusivePodFixedCPU: "10m"
 
 runnersController:
   # Off the processor pool, which has no memory to spare beside the processor.
@@ -2785,6 +2790,10 @@ runnersFleetLinux:
     - vcpus: 16
       memoryGb: 32
       exclusiveCPUs: true
+      # 15 dedicated cores, one per vCPU: a RISE-L keeps its 16th for the
+      # system. Needs cpu0-only reservedSystemCPUs (31 allocatable) on every
+      # runner host.
+      guestVCPUs: 15
       autoscaling:
         maxLearnedWarmPoolFloor: 2
     # Ceiling shape, production-only. On exclusive CPUs since 2026-11-19, under
@@ -2842,6 +2851,7 @@ runnersFleetLinux:
     - vcpus: 16
       memoryGb: 64
       exclusiveCPUs: true
+      guestVCPUs: 15
       autoscaling:
         minWarmPoolFloor: 1
         maxLearnedWarmPoolFloor: 5
