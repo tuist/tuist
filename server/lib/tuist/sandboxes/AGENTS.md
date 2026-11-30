@@ -340,7 +340,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   fails, an archived snapshot is created `from_archive` on any node with room
   (boot source `disk_snapshot_archive`), else the template boots. A copy the
   node loses keeps an archived row with `node_name` nil; a delete removes the
-  object too. Each snapshot with a node reserves its
+  row at once and the object two hours later (`DeleteArchiveCopyWorker`), so
+  a restore or `copy_disks` that signed its URL before a newer save
+  superseded the snapshot still finishes (2026-11-30: deleting it at once
+  404'd a restore that then booted the template). Each snapshot with a node reserves its
   rootfs and workspace ceiling in `Capacity.reserved_disk_bytes/1`, and the
   save itself is admitted under the node's lock
   (`Capacity.reserve_disk_snapshot/3`). A newer save replaces older copies
@@ -366,7 +369,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `MacosCapacity.reserve_snapshot_copy/3`. Snapshot commands, which have no
   sandbox row, carry the host's current `node_uid` (`Nodes.command_args/2`).
   `Tuist.Sandboxes.Workers.DiskSnapshotRetentionWorker` (hourly) deletes
-  snapshots unused for 72 hours and saves stuck for 15 minutes.
+  snapshots unused for 72 hours and saves stuck for 15 minutes. One archived
+  in account storage (`archive_store` nil, Tigris by default) only loses its
+  node copy then and keeps its row and archive for 14 days unused, so a
+  project spawning after a longer break restores it instead of booting the
+  template; in-rack stores, which share a budget, keep the 72 hours.
   An archived snapshot of a popular lineage (two Orbs spawned in its
   `lineage_id`, recorded on each Orb as `sandboxes.amp_snapshot_lineage_id`,
   in 24 hours) also gets extra node copies

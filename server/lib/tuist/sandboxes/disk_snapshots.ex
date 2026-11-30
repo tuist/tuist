@@ -54,6 +54,11 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
   # Amp reuses a project snapshot for up to 72 hours.
   @unused_retention_hours 72
+  # A snapshot archived in account storage (Tigris unless the account has its
+  # own) outlives its node copy, so an Orb spawned after a longer break, such
+  # as a weekend, restores it instead of booting the template. In-rack stores
+  # have a shared budget and keep the 72 hours.
+  @account_archive_retention_days 14
   @stuck_saving_minutes 15
   # A build's command runs for at most an hour
   # (`Tuist.Sandboxes.ClaudeCodeSnapshots`); its job then saves or fails it.
@@ -472,7 +477,15 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     |> Repo.all()
     |> Enum.each(&delete_node_copy(snapshot.id, &1))
 
-    case Archives.delete_disk_snapshot_archive(snapshot) do
+    # A restore or copy may still be downloading a completed archive through
+    # a URL it signed before a newer save superseded the snapshot, so its
+    # object goes later. An upload in flight left nothing readable behind.
+    result =
+      if snapshot.archived_at,
+        do: Archives.delete_disk_snapshot_archive_later(snapshot),
+        else: Archives.delete_disk_snapshot_archive(snapshot)
+
+    case result do
       :ok ->
         Repo.delete_all(from(s in DiskSnapshot, where: s.id == ^snapshot.id))
         :ok
@@ -483,8 +496,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
           reason: inspect(reason)
         )
 
-        # Only a completed archive is worth another try; an upload in flight
-        # left nothing readable behind.
+        # Only a completed archive is worth another try.
         if snapshot.archived_at,
           do:
             Repo.update_all(from(s in DiskSnapshot, where: s.id == ^snapshot.id),
@@ -511,19 +523,25 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   end
 
   @doc """
-  Deletes snapshots unused for longer than Amp reuses one, saves that never
-  finished, builds that outlived their command's deadline (with their
+  Deletes snapshots unused for longer than Amp reuses one (keeping those
+  archived in account storage, without their node copy, for 14 days), saves
+  that never finished, builds that outlived their command's deadline (with their
   builder sandbox), and failed builds old enough to try again.
   """
   def delete_expired do
     unused_before = DateTime.add(now(), -@unused_retention_hours, :hour)
+    archive_before = DateTime.add(now(), -@account_archive_retention_days, :day)
     stuck_before = DateTime.add(now(), -@stuck_saving_minutes, :minute)
     build_before = DateTime.add(now(), -@stuck_build_minutes, :minute)
     failed_before = DateTime.add(now(), -@failed_build_retry_minutes, :minute)
 
+    drop_unused_node_copies(unused_before)
+
     from(s in DiskSnapshot,
       where:
-        (s.state == :ready and s.last_used_at < ^unused_before) or
+        (s.state == :ready and s.last_used_at < ^unused_before and
+           (is_nil(s.archived_at) or not is_nil(s.archive_store))) or
+          (s.state == :ready and s.last_used_at < ^archive_before) or
           (s.state == :saving and s.updated_at < ^stuck_before) or
           (s.state == :building and s.inserted_at < ^build_before) or
           (s.state == :failed and s.updated_at < ^failed_before)
@@ -542,6 +560,32 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     end)
 
     delete_expired_copies()
+  end
+
+  # Unused snapshots archived in account storage keep only their archive.
+  defp drop_unused_node_copies(unused_before) do
+    from(s in DiskSnapshot,
+      where:
+        s.state == :ready and s.last_used_at < ^unused_before and not is_nil(s.node_name) and
+          not is_nil(s.archived_at) and is_nil(s.archive_store),
+      select: {s.id, s.node_name}
+    )
+    |> Repo.all()
+    |> Enum.each(fn {id, node_name} ->
+      {count, _} =
+        Repo.update_all(from(s in DiskSnapshot, where: s.id == ^id and s.node_name == ^node_name),
+          set: [node_name: nil, updated_at: now()]
+        )
+
+      if count == 1 do
+        Logger.info("sandboxes: dropping an unused disk snapshot's node copy, keeping its archive",
+          disk_snapshot_id: id,
+          node: node_name
+        )
+
+        delete_node_copy(id, node_name)
+      end
+    end)
   end
 
   defp delete_expired_copies do

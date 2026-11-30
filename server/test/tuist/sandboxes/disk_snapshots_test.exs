@@ -16,6 +16,7 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Workers.ArchiveSandboxesWorker
+  alias Tuist.Sandboxes.Workers.DeleteArchiveCopyWorker
   alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
 
@@ -203,30 +204,64 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
     assert Repo.reload(saving)
   end
 
+  test "delete_expired/0 keeps an unused snapshot archived in account storage for 14 days, without its node copy" do
+    archived = [archive_key: "k", archive_bytes: 1, archive_sha256: "cafe", archived_at: DateTime.utc_now()]
+    kept = backdate(disk_snapshot_fixture([node_name: "node-a"] ++ archived), :last_used_at, 73 * 3600)
+    old = backdate(disk_snapshot_fixture([node_name: nil] ++ archived), :last_used_at, 15 * 24 * 3600)
+
+    in_rack =
+      backdate(
+        disk_snapshot_fixture([node_name: "node-b", archive_store: "gra-v1"] ++ archived),
+        :last_used_at,
+        73 * 3600
+      )
+
+    expect(Nodes, :call, 2, fn node, "delete_disks", %{snapshot_id: id}, _opts ->
+      assert {node, id} in [{"node-a", kept.id}, {"node-b", in_rack.id}]
+      {:ok, %{}}
+    end)
+
+    DiskSnapshots.delete_expired()
+
+    assert %DiskSnapshot{node_name: nil, archive_key: "k"} = Repo.reload!(kept)
+    refute Repo.reload(old)
+    refute Repo.reload(in_rack)
+
+    assert Enum.sort(Enum.map(all_enqueued(worker: DeleteArchiveCopyWorker), & &1.args["id"])) ==
+             Enum.sort([old.id, in_rack.id])
+  end
+
   describe "delete/1" do
-    test "removes the node copy, the archive object and the row" do
+    test "removes the node copy and the row at once and the archive object only after its signed URLs expire" do
       snapshot = disk_snapshot_fixture(node_name: "node-a", archive_key: "k", archived_at: DateTime.utc_now())
 
       expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == snapshot.id -> {:ok, %{}} end)
 
-      expect(Storage, :delete_object, fn "k", _account -> :ok end)
-
+      # A restore that signed its URL before a newer save superseded the
+      # snapshot is still downloading it.
+      stub(Storage, :delete_object, fn _key, _account -> flunk("deleted the archive with its row") end)
       assert :ok = DiskSnapshots.delete(snapshot)
       refute Repo.reload(snapshot)
+
+      assert [%Oban.Job{args: %{"key" => "k", "store" => nil}, scheduled_at: at} = cleanup] =
+               all_enqueued(worker: DeleteArchiveCopyWorker)
+
+      assert DateTime.diff(at, DateTime.utc_now()) > 3600
+
+      expect(Storage, :delete_object, fn "k", _account -> {:error, :unavailable} end)
+      assert {:snooze, _} = perform_job(DeleteArchiveCopyWorker, cleanup.args)
+      expect(Storage, :delete_object, fn "k", _account -> :ok end)
+      assert :ok = perform_job(DeleteArchiveCopyWorker, cleanup.args)
     end
 
-    test "aborts an upload in flight and keeps an archived row storage refused to delete" do
+    test "aborts an upload in flight at once" do
       uploading = disk_snapshot_fixture(node_name: nil, archive_key: "up", archive_upload_id: "upload-1")
       expect(Storage, :multipart_abort, fn "up", "upload-1", _account -> :ok end)
       expect(Storage, :delete_object, fn "up", _account -> :ok end)
       reject(&Nodes.call/4)
       assert :ok = DiskSnapshots.delete(uploading)
       refute Repo.reload(uploading)
-
-      archived = disk_snapshot_fixture(node_name: nil, archive_key: "k", archived_at: DateTime.utc_now())
-      expect(Storage, :delete_object, fn "k", _account -> {:error, :unavailable} end)
-      assert {:error, :unavailable} = DiskSnapshots.delete(archived)
-      assert %DiskSnapshot{node_name: nil, archive_key: "k"} = Repo.reload!(archived)
+      assert [] = all_enqueued(worker: DeleteArchiveCopyWorker)
     end
   end
 
@@ -599,7 +634,6 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
     test "deleting a snapshot, as a refresh under a new id does, removes its copies from their nodes" do
       snapshot = popular_snapshot()
       disk_snapshot_copy_fixture(snapshot, node_name: "node-b")
-      expect(Storage, :delete_object, fn "snapshot-key", _account -> :ok end)
 
       expect(Nodes, :call, 2, fn node, "delete_disks", %{snapshot_id: id}, _opts when id == snapshot.id ->
         assert node in ["node-a", "node-b"]

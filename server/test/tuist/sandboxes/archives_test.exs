@@ -2182,14 +2182,19 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       destination = Enum.find(all_enqueued(worker: DeleteArchiveCopyWorker), &is_nil(&1.args["store"]))
       assert :ok = perform_job(DeleteArchiveCopyWorker, destination.args)
 
+      stub(Nodes, :call, fn _node, "delete_disks", _args, _opts -> {:ok, %{}} end)
+      assert :ok = DiskSnapshots.delete(original)
+      refute Repo.get(DiskSnapshot, original.id)
+
+      active = Enum.find(all_enqueued(worker: DeleteArchiveCopyWorker), &(&1.args["key"] == fresh.archive_key))
+      assert active.args["store"] == nil
+
       expect(Storage, :delete_object, fn key, %Account{} ->
         assert key == fresh.archive_key
         :ok
       end)
 
-      stub(Nodes, :call, fn _node, "delete_disks", _args, _opts -> {:ok, %{}} end)
-      assert :ok = DiskSnapshots.delete(original)
-      refute Repo.get(DiskSnapshot, original.id)
+      assert :ok = perform_job(DeleteArchiveCopyWorker, active.args)
 
       source = Enum.find(all_enqueued(worker: DeleteArchiveCopyWorker), &(&1.args["store"] == "gra-v1"))
 

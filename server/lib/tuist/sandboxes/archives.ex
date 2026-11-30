@@ -1111,6 +1111,24 @@ defmodule Tuist.Sandboxes.Archives do
   def delete_disk_snapshot_archive(%DiskSnapshot{} = snapshot), do: delete_object(snapshot)
 
   @doc """
+  Deletes a completed disk snapshot archive once the URLs restores and
+  copies already signed for it have expired. The job deletes the object
+  only after the caller deletes the row.
+  """
+  def delete_disk_snapshot_archive_later(%DiskSnapshot{archive_key: nil}), do: :ok
+
+  def delete_disk_snapshot_archive_later(%DiskSnapshot{} = snapshot) do
+    case Repo.get(Account, snapshot.account_id) do
+      %Account{} = account ->
+        queue_copy_cleanup(snapshot, snapshot.archive_key, snapshot.archive_store, account)
+        :ok
+
+      nil ->
+        delete_object(snapshot)
+    end
+  end
+
+  @doc """
   What a node needs to restore the archive of an archived sandbox or of an
   archived disk snapshot: a presigned GET URL and the size and checksum it
   was uploaded with.
@@ -1749,9 +1767,10 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   @doc """
-  Deletes an unreferenced migration copy after its grace period. Both failed
-  destination copies and retired rack copies have durable cleanup jobs; the
-  active archive is never deleted by these jobs.
+  Deletes an unreferenced migration copy, or a deleted disk snapshot's
+  archive, after its grace period. Both failed destination copies and
+  retired rack copies have durable cleanup jobs; the active archive is never
+  deleted by these jobs.
   """
   def delete_archive_copy(%{"kind" => kind, "id" => id, "key" => key, "store" => store} = args) do
     schema = if kind == "sandbox", do: Sandbox, else: DiskSnapshot
