@@ -82,20 +82,20 @@ variable "output_image" {
   default     = "macos-tahoe-xcode"
 }
 
-variable "xcode_xip_path" {
+variable "xcode_xip_dir" {
   type        = string
-  description = "Host path to the Xcode_<version>.xip downloaded by `xcodes download` on the build host."
+  description = "Host directory holding one <slug>.xip per entry of xcode_versions, pulled from the mirror by the workflow."
 }
 
-variable "xcode_version" {
+variable "xcode_versions" {
   type        = string
-  description = "Xcode version slug installed from the .xip (e.g. \"26.4.1\", \"26.5\", \"27.0-beta-6\"). Drives the bundle path /Applications/Xcode_<version>.app and the major-minor alias (only when the slug isn't already in major-minor form)."
+  description = "Space-separated Xcode version slugs to install, in order (e.g. \"26.4.1\", or \"26.1.1 26.3 26.5 26.6\" for a bundle). Each drives the bundle path /Applications/Xcode_<version>.app and the major-minor alias (only when the slug isn't already in major-minor form). The last one is the xcode-select default."
 }
 
 variable "bundle" {
   type        = bool
   default     = false
-  description = "Add this Xcode to an image that already holds Xcode (a bundle, see macos-xcode-image.yml). Skips the developer tools and certificates the base image already installed."
+  description = "Add these Xcodes to an image that already holds Xcode (a bundle, see macos-xcode-image.yml). Skips the developer tools and certificates the base image already installed."
 }
 
 variable "cpu_count" {
@@ -118,16 +118,6 @@ variable "memory_gb" {
 variable "disk_size_gb" {
   type    = number
   default = 140
-}
-
-locals {
-  # Major-minor form of xcode_version, e.g. "26.4.1" → "26.4".
-  # Used for the alias `/Applications/Xcode_<major-minor>.app`
-  # when xcode_version has three components. When xcode_version
-  # is already in major-minor form ("26.5"), the alias path
-  # equals the real path so the symlink step is skipped at build
-  # time.
-  xcode_major_minor = regex("^[0-9]+\\.[0-9]+", var.xcode_version)
 }
 
 source "tart-cli" "macos_xcode" {
@@ -157,12 +147,17 @@ build {
     ]
   }
 
-  # Stage the .xip inside the VM. SSH transfer of a ~10 GB blob
-  # over Tart's loopback runs in a few minutes on the bare-metal
-  # builder.
+  # Stage the .xips inside the VM, one <slug>.xip per Xcode. SSH
+  # transfer of a ~10 GB blob over Tart's loopback runs in a few
+  # minutes on the bare-metal builder. Each is removed once its Xcode
+  # is installed (`--empty-trash` below).
+  provisioner "shell" {
+    inline = ["mkdir -p /Users/admin/Downloads/xips"]
+  }
+
   provisioner "file" {
-    source      = var.xcode_xip_path
-    destination = "/Users/admin/Downloads/Xcode.xip"
+    source      = "${var.xcode_xip_dir}/"
+    destination = "/Users/admin/Downloads/xips"
   }
 
   # Install Xcode from the staged .xip. `--experimental-unxip`
@@ -197,16 +192,22 @@ build {
   # the same SSH session ride that cache. Packer shell provisioners
   # are non-interactive — without this, the first `sudo xcodes
   # install` would hang on a password prompt.
+  #
+  # The Xcodes install one after the other: each `--select`s itself,
+  # so the last one in xcode_versions is the image's default.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
       "source ~/.zprofile",
-      "echo 'admin' | sudo -S xcodes install ${var.xcode_version} --experimental-unxip --path /Users/admin/Downloads/Xcode.xip --select --empty-trash",
+      "echo 'admin' | sudo -S true",
+      "for XCODE_VERSION in ${var.xcode_versions}; do",
+      "echo \"Installing Xcode $XCODE_VERSION\"",
+      "sudo xcodes install \"$XCODE_VERSION\" --experimental-unxip --path \"/Users/admin/Downloads/xips/$XCODE_VERSION.xip\" --select --empty-trash",
       "INSTALLED_PATH=$(xcodes select -p)",
       "CONTENTS_DIR=$(dirname \"$INSTALLED_PATH\")",
       "APP_DIR=$(dirname \"$CONTENTS_DIR\")",
-      "sudo mv \"$APP_DIR\" /Applications/Xcode_${var.xcode_version}.app",
-      "sudo xcode-select -s /Applications/Xcode_${var.xcode_version}.app",
+      "sudo mv \"$APP_DIR\" \"/Applications/Xcode_$XCODE_VERSION.app\"",
+      "sudo xcode-select -s \"/Applications/Xcode_$XCODE_VERSION.app\"",
       "sudo xcodebuild -license accept",
       "sudo xcodebuild -runFirstLaunch",
       "for attempt in 1 2 3 4 5; do sudo xcodebuild -downloadAllPlatforms && break; [ $attempt -lt 5 ] || exit 1; echo \"downloadAllPlatforms failed (attempt $attempt), retrying\" >&2; sleep 60; done",
@@ -218,7 +219,8 @@ build {
       "rm -f \"$INDEX\"",
       "[ -n \"$METAL_BUILD\" ] || { echo \"Apple's downloadable index maps no Metal Toolchain to Xcode build $XCODE_BUILD\" >&2; exit 1; }",
       "xcodebuild -downloadComponent MetalToolchain -buildVersion \"$METAL_BUILD\"",
-      "/usr/bin/xcrun xcresulttool version || (echo 'xcresulttool not reachable after install' >&2 && exit 1)"
+      "/usr/bin/xcrun xcresulttool version || (echo 'xcresulttool not reachable after install' >&2 && exit 1)",
+      "done"
     ]
   }
 
@@ -233,8 +235,11 @@ build {
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
-      "if [ \"${var.xcode_version}\" != \"${local.xcode_major_minor}\" ]; then echo 'admin' | sudo -S ln -sfn /Applications/Xcode_${var.xcode_version}.app /Applications/Xcode_${local.xcode_major_minor}.app; fi",
-      "ls -lhd /Applications/Xcode_${var.xcode_version}*.app /Applications/Xcode_${local.xcode_major_minor}*.app 2>/dev/null || true"
+      "for XCODE_VERSION in ${var.xcode_versions}; do",
+      "MAJOR_MINOR=$(echo \"$XCODE_VERSION\" | grep -oE '^[0-9]+\\.[0-9]+')",
+      "if [ \"$XCODE_VERSION\" != \"$MAJOR_MINOR\" ]; then echo 'admin' | sudo -S ln -sfn \"/Applications/Xcode_$XCODE_VERSION.app\" \"/Applications/Xcode_$MAJOR_MINOR.app\"; fi",
+      "ls -lhd \"/Applications/Xcode_$XCODE_VERSION\"*.app \"/Applications/Xcode_$MAJOR_MINOR\"*.app 2>/dev/null || true",
+      "done"
     ]
   }
 

@@ -263,6 +263,21 @@ Xcode it added and moves `:bundle-27` onto it. Run them one after the
 other: the second clones what the first published. The last Xcode added
 is the image's `xcode-select` default.
 
+A bundle that will not grow later is built in one run instead:
+`xcode_version` takes a space-separated list, installed in order in one
+VM and pushed once. The push dominates a chain step (22 to 42 minutes
+against about 20 to add an Xcode), so this skips most of the time:
+
+```
+gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-26 \
+  -f base_image=ghcr.io/tuist/macos-tahoe-xcode:26-0-1 \
+  -f xcode_version="26.1.1 26.3 26.5 26.6"
+```
+
+That publishes `:bundle-26-26-6` and `:bundle-26`. Tahoe bundle runs build
+on a 240 GB disk instead of 140 GB: each Xcode with its runtimes takes
+about 23 GiB.
+
 Chaining was measured against rebuilding the bundle from the macOS base
 (experiment branch `exp/xcode-bundle-tahoe-27`): adding 27.2 changed
 about 75 of 112 GB of the disk when chained, against about 95 of 113 GB
