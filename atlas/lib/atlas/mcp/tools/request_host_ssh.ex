@@ -1,6 +1,6 @@
 defmodule Atlas.MCP.Tools.RequestHostSSH do
   @moduledoc """
-  Gives an Amp orb thread SSH to one of Tuist's macOS hosts, once the person
+  Gives an Amp orb thread SSH to one of Tuist's macOS or OVH Linux hosts, once the person
   the agent works for approves that exact call in Atlas.
 
   The agent generates a throwaway Ed25519 key in its orb and passes the public
@@ -24,15 +24,16 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
         "env" => %{
           "type" => "string",
           "enum" => ["staging", "canary", "production"],
-          "description" => "Cluster whose macOS host to reach. Every env needs approval."
+          "description" => "Cluster whose host to reach. Every env needs approval."
         },
         "machine" => %{
           "type" => "string",
           "pattern" => "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$",
           "description" =>
             "The host's Machine name, which is also its Node name, as `kubectl get " <>
-              "scalewayapplesiliconmachines,rackapplesiliconmachines -A` lists it " <>
-              "(for example `tuist-tuist-rack-fleet-ber1-runner-b03`)."
+              "scalewayapplesiliconmachines,rackapplesiliconmachines,ovhdedicatedmachines -A` lists it " <>
+              "(for example `tuist-tuist-rack-fleet-ber1-runner-b03` or " <>
+              "`tuist-tuist-ovh-fleet-runners-linux-qr9fz-56pmr`)."
         },
         "thread_id" => %{
           "type" => "string",
@@ -86,14 +87,17 @@ defmodule Atlas.MCP.Tools.RequestHostSSH do
   @server "tuist-ops"
   @approval_tool "request-host-ssh"
   # The hidden, non-admin user the certificate logs in as
-  # (infra/macos-host-bootstrap, installHostSSH).
+  # (infra/macos-host-bootstrap installHostSSH on macOS, and
+  # cluster-api-provider-tuist controllers/linux/host_ssh.go on OVH Linux).
   @host_user "tuist-diag"
 
   @impl EMCP.Tool
   def description do
-    "[tuist-ops] Get an SSH certificate for one Tuist macOS host (Scaleway or rack Mac) for a bounded time, " <>
-      "for the hidden `tuist-diag` user, whose sudo is limited to read-only disk and process inspection " <>
-      "(du, ls, lsof, tmutil listlocalsnapshots /, diskutil apfs list, tart list). Each certificate needs the " <>
+    "[tuist-ops] Get an SSH certificate for one Tuist host, a macOS host (Scaleway or rack Mac) or an OVH Linux " <>
+      "node, for a bounded time, for the hidden `tuist-diag` user, whose sudo is limited to read-only disk and " <>
+      "process inspection (macOS: du, ls, lsof, tmutil listlocalsnapshots /, diskutil apfs list, tart list; " <>
+      "Linux: ls, df, lsof, du with short options and absolute paths, ctr -n k8s.io images/containers/tasks ls). " <>
+      "Each certificate needs the " <>
       "approval of the person you work for: the first call files a request and returns a link, the person approves " <>
       "it in Atlas, and the same call with identical arguments then returns the certificate once. Connect through " <>
       "`infra/k8s/orb-host-ssh`, which makes the key and the tunnel. Never approve it yourself. Do only what the " <>
