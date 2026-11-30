@@ -334,6 +334,12 @@ other_guidance=""
   the human approves in Atlas, then the identical call grants this thread the access.
   Never approve it yourself, and never run `infra/k8s/orb-kube-credential`
   directly (its output is a bearer token). Follow infra/AGENTS.md "Cluster access for agents".
+- SSH to a macOS host (Scaleway mini or rack Mac) needs a person's approval in every env:
+  `infra/k8s/orb-host-ssh key` prints this thread's throwaway public key, the Atlas MCP tool
+  `request_host_ssh` (`env`, `machine`, `thread_id`, `intent`, `duration_minutes`,
+  `public_key`) returns the approval link and then the certificate, and
+  `infra/k8s/orb-host-ssh ssh <env> <machine> '<command>'` connects as `tuist-diag`.
+  See infra/AGENTS.md "SSH to a macOS host from an orb".
 - OVH reads (datacenter, range, state, install tasks, displayName, orders) go through
   the Atlas MCP tools `ovh-servers__*`, `ovh-services__*` and `ovh-orders__*`, which run
   as your own OVH login. To prep a box, use `ovh-servers__reinstall-dedicated-server`

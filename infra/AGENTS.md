@@ -294,6 +294,26 @@ There is one server write: Atlas's own `ovh_set_server_display_name` (`serviceNa
 
 Support tickets go through Atlas's own tools, which call OVH's `/support/tickets` API with the caller's `ovh-orders` session, so no extra OVH connection is needed. `ovh_list_support_tickets` (newest first; filter by `status`, `serviceName` or `minCreationDate`) and `ovh_get_support_ticket` (by `ticketId`, or the `ticketNumber` OVH's console and emails show, with its messages oldest first) run without approval. `ovh_create_support_ticket` (`subject`, `body`, optionally `type`, `category`, `subcategory`, `product` and `serviceName`), `ovh_reply_support_ticket` (`ticketId`, `body`) and `ovh_close_support_ticket` (`ticketId`) each need the same approval of the exact call at Atlas → My approvals: give the person the link, wait, and never approve it yourself. List tickets before opening one, so a stuck order gets one ticket. An order is not an OVH service: name the order ID in the subject and body, with `product` `dedicated` for a server order. The session's OAuth scope (`all`) covers `/support`; an HTTP 401/403 means the person's OVH user lacks the `account:apiovh:support/tickets/*` IAM actions, which an OVH account admin grants, so until then the ticket stays with the person in the OVH console.
 
+#### SSH to a macOS host from an orb
+
+Orbs stay off the tailnet: a tailnet key in every orb would reach every host its tag allows for as long as it is connected, with no per-thread approval. Instead, an orb reaches one macOS host (Scaleway mini or rack Mac, any env) for at most an hour after the person it works for approves that exact request, in every env including staging:
+
+```sh
+infra/k8s/orb-host-ssh key            # this thread's throwaway ssh-ed25519 public key
+# Atlas MCP request_host_ssh {env, machine, thread_id: $AMP_CURRENT_THREAD_ID, intent, duration_minutes, public_key}
+#   → returns /approvals/<id>; the person approves; the identical call returns `certificate`
+infra/k8s/orb-host-ssh cert <machine> <<<"$certificate"
+infra/k8s/orb-host-ssh ssh <env> <machine> 'sudo -n /usr/bin/du -xsh /Users/tuist/.tart/vms'
+```
+
+`machine` is the Machine name (= Node name, = the host's tailnet egress Service), e.g. `tuist-tuist-rack-fleet-ber1-runner-b03`, not the RackHost name. Give the person the link and wait; never approve it yourself. The pieces:
+
+- **tuist-ops** (`POST /api/v1/atlas/ssh-certificates`, `TuistOps.HostSSH`) records a `host_ssh_grants` row and signs the key with the host SSH CA: principal `diag@<machine>`, a KeyID naming approver, thread and approval, `source-address 100.64.0.0/10`, `permit-pty` only (no forwarding). The CA private key lives only in tuist-ops (`TUIST_OPS_BOT/host_ssh_ca_key`, `hostSSH.enabled` in its chart); the fleet SSH key is never involved.
+- **Hosts** (`macos-host-bootstrap` `installHostSSH`, bootstrap and drift push) get a hidden non-admin `tuist-diag` user and an `sshd_config.d` drop-in trusting the CA (`macosFleet.hostSSH.caPublicKey` in the tuist chart) for that one principal. Its NOPASSWD sudo covers only `/usr/bin/du`, `/bin/ls`, `/usr/sbin/lsof`, `/usr/bin/tmutil listlocalsnapshots /`, `/usr/sbin/diskutil apfs list` and `sudo -u <admin> /usr/local/bin/tart list`, where the admin is the host's SSH user (`m1` on Scaleway, `tuist` on rack Macs). There is no root `cat`; reading file contents or changing anything stays a human step as the admin user. In paths, spell out the admin's home (`/Users/m1/...`, `/Users/tuist/...`), since `~` is tuist-diag's own.
+- **Transport**: the kube-impersonator's orb listener on `kube-orb-<env>.tuist.dev` serves `/orb-ssh/<machine>`. It verifies the thread's Amp token, asks tuist-ops (`GET /api/v1/ssh-grants/<machine>`) for a grant the thread's creator approved, tunnels only to a Service labelled `tuist.dev/macmini-egress` in `tailscale-operator`, splices to its :22 over the ProxyGroup's tailnet identity, and closes at the grant's expiry.
+
+The token names the thread's creator, so as with elevations, request host SSH only in a thread you alone prompt. Never run `orb-host-ssh proxy` by hand; ssh runs it as its ProxyCommand.
+
 Vultr reads go through Atlas the same way, as `vultr-compute` (Vultr's hosted MCP server, Cloud Compute and Bare Metal) with each person's own Vultr login. That server has no write tools, so Atlas proxies it read-only. There is no Vultr write from an orb: tagging a box `tuist-kura-vultr-production` (see [`cluster-api-provider-tuist/docs/vultr-baremetal-support.md`](cluster-api-provider-tuist/docs/vultr-baremetal-support.md)) makes the fleet adopt it and convert its disks, and stays a human step in the Vultr console, as does ordering. The CAPI controller's `VULTR_API` key never goes into Amp secrets or an orb.
 
 ### Writes: staging is open, canary and production are not
@@ -327,6 +347,8 @@ Staging writes produce **no** elevation record — there is no elevation behind 
 - **Approval record**: for Slack elevations, the thread in `#tailscale-jit-approvals` (request → approval → outcome); for Atlas-approved orb elevations, Atlas's `mcp_tool_approvals` row and its `mcp_tool_approval.*` and `mcp.tool_called` audit events, whose ID tuist-ops stores as `tailscale_jit_requests.atlas_approval_id`.
 - **tuist-ops Postgres** (`tailscale_jit_requests` + `tailscale_jit_elevations`).
 - **Pomerium access log** in each workload cluster's Pulse (`opentelemetry_logs`, `namespace` `pomerium` in `resource_attributes`) — one line per kubectl call with `user_email`, `method`, `path`, `response_code`, joined-on-elevation via the active row at request time. Production's Pulse keeps it without expiry and Grafana reads it through the `pulse-sql` data source ([`log-review.md`](log-review.md) has the query). Staging's and canary's Pulse keep seven days, which is accepted: the log review reads production only.
+
+Host SSH from an orb leaves four records: Atlas's `mcp_tool_approvals` row (`tuist-ops`/`request-host-ssh`, with the key it covers), tuist-ops's `host_ssh_grants` row (approver, thread, machine, key fingerprint, serial, expiry), the sidecar's `orb-ssh:` open/close/denied lines next to Pomerium's, and the host's own sshd line in its unified log naming the certificate's KeyID and serial (`log show --predicate 'process BEGINSWITH "sshd"'`). The log shipper tails only `tart-kubelet.log`, so that last one stays on the host.
 
 The previous "Tailscale ACL audit log" trail no longer applies — the ACL is now a static, code-reviewed document; the bot does not mutate it at runtime.
 
