@@ -1,17 +1,17 @@
 {{/*
 The chart name and the tuist release a resource belongs to. Names and
-selector labels derive from both, so infra/helm/xcresult-processor, which
-renders this chart's xcresult processor templates in a Helm release of its
-own, gives them the names and labels of the tuist release it names in
-`tuistRelease`.
+selector labels derive from both, so infra/helm/xcresult-processor and
+infra/helm/runner-nodes, which render some of this chart's templates in Helm
+releases of their own, give them the names and labels of the tuist release
+they name in `tuistRelease`.
 */}}
 {{- define "tuist.name" -}}
 {{- default "tuist" .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
 {{- define "tuist.releaseName" -}}
-{{- if eq .Chart.Name "xcresult-processor" -}}
-{{- required "tuistRelease is required: the name of the tuist release whose xcresult processor this release installs" .Values.tuistRelease -}}
+{{- if has .Chart.Name (list "xcresult-processor" "runner-nodes") -}}
+{{- required (printf "tuistRelease is required: the name of the tuist release whose objects the %s release installs" .Chart.Name) .Values.tuistRelease -}}
 {{- else -}}
 {{- .Release.Name -}}
 {{- end -}}
@@ -48,6 +48,20 @@ them and the processor chart renders nothing.
 */}}
 {{- define "tuist.rendersXcresultProcessor" -}}
 {{- if and .Values.xcresultProcessor.enabled (eq (.Values.xcresultProcessor.ownRelease | default false) (eq .Chart.Name "xcresult-processor")) -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+Whether this render owns the DaemonSets that run on the Linux runner boxes:
+sandboxd, its template installer, the cache-volumes agent and the KVM
+plugins. With `runnerNodes.ownRelease`, infra/helm/runner-nodes renders them
+and the tuist release leaves them out. That chart symlinks the templates
+that hold them, so every other object in those templates renders only
+outside it (`ne .Chart.Name "runner-nodes"`).
+*/}}
+{{- define "tuist.rendersRunnerNodeDaemonSets" -}}
+{{- if eq ((.Values.runnerNodes).ownRelease | default false) (eq .Chart.Name "runner-nodes") -}}
 true
 {{- end -}}
 {{- end -}}

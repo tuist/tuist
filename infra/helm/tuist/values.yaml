@@ -1567,6 +1567,16 @@ registry:
       timeoutSeconds: 3
       failureThreshold: 60
 
+# The DaemonSets that run on the Linux runner boxes: sandboxd and its template
+# installer, the cache-volumes agent and the KVM plugins. With `ownRelease`
+# this release leaves them out and infra/helm/runner-nodes installs them, under
+# the same names and labels, in a release nothing waits on. Helm's wait holds a
+# DaemonSet until every Pod it wants is Ready, so in a waited release one runner
+# box that is dark or under disk pressure holds the upgrade for its whole
+# timeout and rolls it back. Managed envs set it; see that chart.
+runnerNodes:
+  ownRelease: false
+
 xcresultProcessor:
   # Dedicated macOS workers that consume `:process_xcresult`. The parse
   # path leans on `xcresulttool` from Xcode (no Linux equivalent), so

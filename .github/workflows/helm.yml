@@ -119,6 +119,7 @@ jobs:
             "infra/helm/platform|"
             "infra/helm/rack-nodes|"
             "infra/helm/xcresult-processor|"
+            "infra/helm/runner-nodes|"
             "infra/helm/rack-cache-gateways|"
             "infra/helm/remote-execution|values-ci.yaml"
             "infra/helm/symptoms|values-production.yaml values-ci.yaml"
@@ -356,6 +357,35 @@ jobs:
               exit 1
             fi
             kubeconform -strict -summary xcresult-processor.yaml
+          done
+      # The runner-nodes chart renders the tuist chart's DaemonSets on the Linux
+      # runner boxes, which the tuist release must then leave out: one owner
+      # each, and none in the release a deploy waits on.
+      - name: kubeconform the runner-nodes chart
+        run: |
+          set -euo pipefail
+          want="tuist-tuist-kvm-device-plugin tuist-tuist-kvm-nri-plugin tuist-tuist-runner-cache-volumes tuist-tuist-sandboxd tuist-tuist-sandboxd-template"
+          for env in staging canary production; do
+            values=(-f infra/helm/tuist/values-managed-common.yaml -f "infra/helm/tuist/values-managed-$env.yaml" -f infra/helm/tuist/values-ci.yaml)
+            helm template tuist-runner-nodes infra/helm/runner-nodes --namespace tuist \
+              --set tuistRelease=tuist "${values[@]}" > runner-nodes.yaml
+            got="$(yq ea '[select(.kind == "DaemonSet") | .metadata.name] | sort | join(" ")' runner-nodes.yaml)"
+            if [ "$got" != "$want" ]; then
+              echo "::error::The $env render of infra/helm/runner-nodes has DaemonSets [$got], expected [$want]."
+              exit 1
+            fi
+            if [ "$(yq ea '[select(.kind != null and .kind != "DaemonSet")] | length' runner-nodes.yaml)" != 0 ]; then
+              echo "::error::The $env render of infra/helm/runner-nodes has objects other than DaemonSets; they belong to the tuist release."
+              exit 1
+            fi
+            for name in $want; do
+              if helm template tuist infra/helm/tuist --namespace tuist "${values[@]}" |
+                yq -e "select(.kind == \"DaemonSet\" and .metadata.name == \"$name\")" >/dev/null 2>&1; then
+                echo "::error::The $env tuist render still has DaemonSet $name, which infra/helm/runner-nodes owns."
+                exit 1
+              fi
+            done
+            kubeconform -strict -summary runner-nodes.yaml
           done
       # The rack charts render with another chart's values, which the loop
       # above cannot express. Deploys pass the CSI image; CI pins a placeholder.

@@ -35,6 +35,12 @@ bash "$root/.github/scripts/runner-kvm-prepare.sh" "$work/nri-render.json" tuist
 jq -e '(.items | length == 1) and .items[0].kind == "DaemonSet" and .items[0].metadata.annotations["meta.helm.sh/release-name"] == "tuist" and .items[0].metadata.annotations["meta.helm.sh/release-namespace"] == "tuist-staging" and .items[0].metadata.labels["app.kubernetes.io/managed-by"] == "Helm"' "$work/applied-nri.json" >/dev/null
 jq -e '.items | length == 4' "$work/applied-plugin.json" >/dev/null
 awk '/rollout status daemonset\/kvm --/ {plugin=NR} /apply -f .*nri.json/ {apply=NR} /rollout status daemonset\/kvm-nri --/ {nri=NR} END {exit !(plugin > 0 && apply > plugin && nri > apply)}' "$work/calls"
+# With the runner-nodes release, its DaemonSets carry that release; the
+# device plugin's RBAC stays the tuist release's.
+: > "$work/calls"
+bash "$root/.github/scripts/runner-kvm-prepare.sh" "$work/nri-render.json" tuist tuist-staging tuist-runner-nodes
+jq -e '(.items | length == 4) and all(.items[]; .metadata.annotations["meta.helm.sh/release-name"] == (if .kind == "DaemonSet" then "tuist-runner-nodes" else "tuist" end))' "$work/applied-plugin.json" >/dev/null
+jq -e '.items[0].metadata.annotations["meta.helm.sh/release-name"] == "tuist-runner-nodes"' "$work/applied-nri.json" >/dev/null
 for mutation in \
  '.items[0].metadata.annotations["tuist.dev/kata-kvm-config"] = "revision:previous-boot"' \
  '.items[0].status.allocatable["devices.tuist.dev/kvm"] = "16"' \

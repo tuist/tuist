@@ -689,6 +689,12 @@ runnersFleet:
     - osVersion: "macos-27"
       productVersion: "27.2"
 
+# Installed by server-deployment.yml as the `<release>-runner-nodes` release
+# from infra/helm/runner-nodes, which the deploy does not wait on; see that
+# chart.
+runnerNodes:
+  ownRelease: true
+
 # KVM is a standard managed Linux runner capability. Disable defaultEnabled
 # to roll pools back to the stock kernel while leaving host preparation intact.
 runnersFleetLinux:

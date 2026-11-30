@@ -26,6 +26,7 @@ are kept away from the chart's other workloads. The namespace is helm-owned
 with `keep` because paused sandboxes live on the node's disk and a chart
 uninstall must not yank the namespace from under them.
 */}}
+{{- if ne .Chart.Name "runner-nodes" }}
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -139,6 +140,7 @@ preemptionPolicy: Never
 globalDefault: false
 description: "sandboxd: scheduled ahead of runner Pods, never preempts them."
 ---
+{{- end }}
 {{- /*
 The daemon's deploy-varying configuration. Without the vmm container it is
 the daemon's environment, as before; with it, a ConfigMap file both
@@ -195,7 +197,7 @@ with new configuration (a Pod's environment cannot change).
 {{- range $key, $value := $config }}
 {{- $configData = printf "%s%s=%s\n" $configData $key $value }}
 {{- end }}
-{{- if $vmm }}
+{{- if and $vmm (ne .Chart.Name "runner-nodes") }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -209,6 +211,7 @@ data:
     {{- $configData | nindent 4 }}
 ---
 {{- end }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -221,7 +224,7 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: sandboxd
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/instance: {{ include "tuist.releaseName" . }}
   updateStrategy:
     {{- if $inPlace }}
     # The deploy rolls the Pods itself (.github/scripts/sandboxd-upgrade.sh):
@@ -241,7 +244,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: sandboxd
-        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/instance: {{ include "tuist.releaseName" . }}
         app.kubernetes.io/component: sandboxd
         tuist.dev/sandboxd: "true"
       annotations:
@@ -597,7 +600,7 @@ spec:
   selector:
     matchLabels:
       app.kubernetes.io/name: sandbox-template
-      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/instance: {{ include "tuist.releaseName" . }}
   updateStrategy:
     type: RollingUpdate
     rollingUpdate:
@@ -606,7 +609,7 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: sandbox-template
-        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/instance: {{ include "tuist.releaseName" . }}
         app.kubernetes.io/component: sandbox-template
     spec:
       automountServiceAccountToken: false
@@ -689,6 +692,8 @@ spec:
           hostPath:
             path: /data/sandboxes
             type: DirectoryOrCreate
+{{- end }}
+{{- if ne .Chart.Name "runner-nodes" }}
 {{- if .Values.sandboxes.admin.enabled }}
 ---
 # Stable in-cluster address for the admin API during bring-up. With more
@@ -838,5 +843,6 @@ spec:
         - protocol: TCP
           port: 9000
     {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}

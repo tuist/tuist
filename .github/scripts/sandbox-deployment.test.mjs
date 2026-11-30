@@ -312,7 +312,10 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     const chart = join(root, 'infra/helm/tuist');
     const args = ['template', 'custom', chart, '--namespace', `tuist-${overlay}`,
       '-f', `${chart}/values-managed-common.yaml`, '-f', `${chart}/values-managed-${overlay}.yaml`,
-      '-f', `${chart}/values-ci.yaml`];
+      '-f', `${chart}/values-ci.yaml`,
+      // As the workflow's probe render: the DaemonSets ship in the
+      // runner-nodes release, rendered from the same templates.
+      '--set', 'runnerNodes.ownRelease=false'];
     if (environment === 'disabled') args.push('--set', 'sandboxes.enabled=false', '--set', 'ampOrbProvider.enabled=false');
     const initial = spawnSync('helm', args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
     assert.equal(initial.status, 0, initial.stderr);

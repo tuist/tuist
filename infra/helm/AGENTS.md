@@ -163,6 +163,12 @@ Helm-installed resource; publishing it is a separate rollout step.
   `mise -C infra run helm:rack-independence` after adding a DaemonSet or
   tolerations; the Helm workflow runs it too. See "Deploys and the rack's
   health" in `../rack-nodes/AGENTS.md`.
+- Neither are the DaemonSets on the Linux runner boxes (sandboxd and its
+  template installer, the cache-volumes agent, the KVM plugins): managed values
+  set `runnerNodes.ownRelease`, and `runner-nodes/` renders them (symlinked
+  templates, guarded by `tuist.rendersRunnerNodeDaemonSets`) as the unwaited
+  `tuist-runner-nodes` release. Keep their other objects in the tuist release,
+  and a new DaemonSet on runner boxes behind the same guard.
 - The xcresult processor is not in the waited tuist release either. Managed
   values set `xcresultProcessor.ownRelease`, and `xcresult-processor/` renders
   the tuist chart's processor templates (symlinked, with `tuistRelease` naming
