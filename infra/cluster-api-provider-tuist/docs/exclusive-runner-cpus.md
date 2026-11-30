@@ -11,12 +11,18 @@ and the Firecracker guests it runs included, shares the cores left over.
 - `cpuManagerPolicy: static` with `full-pcpus-only: "true"`. A request that is
   not a multiple of the SMT level (2 on these boxes) is rejected at admission
   with `SMTAlignmentError`.
-- `reservedSystemCPUs` is cpu0 and its hyperthread sibling, read from
+- `reservedSystemCPUs` is cpu0 alone. It replaces the 500m + 500m CPU
+  reservation, so allocatable CPU stays 31 on a 32-thread box. The kubelet
+  counts every core with a reserved thread as reserved
+  (`reservedPhysicalCPUs` in the static policy), so cpu0's sibling never goes
+  to an exclusive Pod and stays in the shared pool. Exclusive Pods can take
+  the other 15 whole cores (30 CPUs), which a 16 vCPU runner on 15 dedicated
+  cores needs; reserving the whole core left allocatable at 30, too little
+  for 15 cores beside the shared Pods. The runners-controller reads live
+  allocatable for its shape caps, so nothing there changes.
+- `system.slice` is pinned to cpu0's whole core, read from
   `/sys/devices/system/cpu/cpu0/topology/thread_siblings_list` on the host
-  (`0,16` on a Ryzen 9950X). It replaces the 500m + 500m CPU reservation, so
-  allocatable CPU goes from 31 to 30 on a 32-thread box. The runners-controller
-  reads live allocatable for its shape caps, so nothing there changes.
-- `system.slice` is pinned to the reserved core (`systemctl set-property
+  (`0,16` on a Ryzen 9950X) (`systemctl set-property
   system.slice AllowedCPUs=...`), so kubelet, containerd and sshd stay off the
   cores Pods get. The reserved core stays in the shared pool.
 - This depends on Kata's `sandbox_cgroup_only = true`
@@ -47,7 +53,7 @@ need `/elevate` (see `infra/AGENTS.md`, "Cluster access for agents").
    minutes the controller re-pushes, finds no checkpoint, writes the static
    config, pins `system.slice` and restarts kubelet.
 4. Check `sudo cat /var/lib/kubelet/cpu_manager_state` shows
-   `"policyName":"static"` and the node reports 30 allocatable CPUs, then
+   `"policyName":"static"` and the node reports 31 allocatable CPUs, then
    uncordon it.
 
 Reprovisioning a box does the same, since a fresh join has no checkpoint.
@@ -221,7 +227,7 @@ API server). A fresh OVH join installs the kubelet minor of its CAPI Machine's
    `sandboxes: could not move a sandbox off a node CI reclaims` with the
    `sandbox_id` and reason.
 
-3. Check the Node reports the new kubelet version, 30 allocatable CPUs on a
+3. Check the Node reports the new kubelet version, 31 allocatable CPUs on a
    32-thread box, and the `tuist.dev/pod-level-resource-managers` label.
 
 ## Validation on a v1.36 runner node

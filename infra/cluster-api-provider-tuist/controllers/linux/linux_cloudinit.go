@@ -252,7 +252,17 @@ featureGates:
   MemoryQoS: true
 `
 	if podLevelResourceManagers {
-		block += "  PodLevelResourceManagers: true\n"
+		// InPlacePodLevelResourcesVerticalScaling (beta, on by default in
+		// v1.36) has the kubelet report a Pod-level budget in status.resources
+		// and status.allocatedResources from the Pod's cgroup, which already
+		// holds the RuntimeClass overhead. The scheduler takes the larger of
+		// spec and status and then adds the overhead again (component-helpers
+		// resource.PodRequests), so every running Kata runner with a Pod-level
+		// budget held its overhead twice: a 2 vCPU / 8 GiB runner counted
+		// 16 GiB, not 12. Nothing resizes Pod-level budgets here (sandboxd
+		// resizes containers), so the kubelet leaves those fields unset and
+		// the scheduler counts spec plus overhead once.
+		block += "  PodLevelResourceManagers: true\n  InPlacePodLevelResourcesVerticalScaling: false\n"
 	}
 	block += "memoryThrottlingFactor: 1.0\n"
 	if kubeletMinorAtLeast(k8sMinor, 36) {
@@ -292,13 +302,6 @@ func podLevelResourceManagers(k8sMinor string, kata bool) bool {
 	return kata && kubeletMinorAtLeast(k8sMinor, 36)
 }
 
-// reservedSystemCPUsPlaceholder stands in for the reserved CPU list in the
-// rendered config. Which logical CPUs share a physical core depends on the box
-// (cpu0's sibling is cpu16 on a 16-core Ryzen, cpu1 elsewhere), so
-// kubeletCPUManagerSetup substitutes it from the host's topology. Keeping the
-// placeholder in the rendered text keeps desiredKubeletConfigHash host-agnostic.
-const reservedSystemCPUsPlaceholder = "__TUIST_RESERVED_SYSTEM_CPUS__"
-
 // kubeletReservationBlock holds daemon CPU and memory back from allocatable.
 //
 // On Kata runner hosts (exclusiveCPUs) the kubelet runs the static CPU manager,
@@ -306,11 +309,15 @@ const reservedSystemCPUsPlaceholder = "__TUIST_RESERVED_SYSTEM_CPUS__"
 // keeps every other container on the shared pool. full-pcpus-only makes those
 // cores whole physical cores, so a runner never shares a hyperthread sibling,
 // and rejects a request that is not a multiple of the SMT level. The daemon CPU
-// reservation becomes one whole core (cpu0 and its sibling) instead of
-// 500m + 500m spread across the box: the static policy reserves CPUs by id, and
-// kubeletCPUManagerSetup pins system.slice to that core so kubelet, containerd
-// and sshd stay off the cores Pods get. Allocatable CPU drops by one on a box
-// with two threads per core.
+// reservation is cpu0 alone instead of 500m + 500m spread across the box, and
+// kubeletCPUManagerSetup pins system.slice to cpu0's whole core so kubelet,
+// containerd and sshd stay off the cores Pods get. The kubelet keeps cpu0's
+// sibling out of exclusive assignment too (it counts every core with a
+// reserved thread as reserved), so the sibling stays in the shared pool:
+// allocatable is 31 of 32 and exclusive Pods can take the other 15 whole
+// cores, which is what a 16 vCPU runner with 15 dedicated cores needs.
+// Reserving the whole core made allocatable 30, one CPU short of 15 cores
+// beside the shared Pods.
 //
 // podLevelResourceManagers adds the Topology Manager with pod scope, which is
 // what makes the CPU manager allocate a Pod's `.spec.resources` as one set
@@ -333,7 +340,7 @@ kubeReserved:
   memory: 1Gi
 kubeReserved:
   memory: 1Gi
-reservedSystemCPUs: "` + reservedSystemCPUsPlaceholder + `"
+reservedSystemCPUs: "0"
 cpuManagerPolicy: static
 cpuManagerPolicyOptions:
   full-pcpus-only: "true"
@@ -351,8 +358,9 @@ topologyManagerScope: pod
 const kubeletCPUStatePath = "/var/lib/kubelet/cpu_manager_state"
 
 // kubeletCPUManagerSetup finishes the static CPU manager config written to
-// /var/lib/kubelet/config.yaml just before it: it resolves the reserved core
-// from the host's topology and pins system.slice to it. It runs after the
+// /var/lib/kubelet/config.yaml just before it: it pins system.slice to cpu0's
+// whole core, read from the host's topology (cpu0's sibling is cpu16 on a
+// 16-core Ryzen, cpu1 elsewhere). It runs after the
 // self-join's config write and after the drift loop's re-push.
 //
 // The checkpoint guard is what makes the re-push safe on nodes that joined
@@ -375,14 +383,13 @@ if [ -e "$state" ] && ! grep -q '"policyName":"static"' "$state"; then
 %[3]sTUIST_KUBELET_SHARED_CPUS
   exit 0
 fi
-reserved="$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)"
-case "$reserved" in
-  ''|*[!0-9,-]*) echo "tuist: unexpected cpu0 siblings '$reserved'" >&2; exit 1 ;;
+core="$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)"
+case "$core" in
+  ''|*[!0-9,-]*) echo "tuist: unexpected cpu0 siblings '$core'" >&2; exit 1 ;;
 esac
-sed -i "s/%[4]s/$reserved/" "$config"
-systemctl set-property system.slice AllowedCPUs="$reserved"
+systemctl set-property system.slice AllowedCPUs="$core"
 TUIST_KUBELET_CPUS
-`, sudo, kubeletCPUStatePath, ensureTrailingNewline(sharedConfig), reservedSystemCPUsPlaceholder)
+`, sudo, kubeletCPUStatePath, ensureTrailingNewline(sharedConfig))
 }
 
 // kubeletCPUSetupFor renders kubeletCPUManagerSetup for hosts that run the
