@@ -154,6 +154,7 @@
     "generate_enterprise_contract": "Provider/network/agent or integration-specific operation is not enabled in the transactional executor; requires an explicit bounded adapter and conformance fixtures.",
     "finance_get_transaction": "Provider/network/agent or integration-specific operation is not enabled in the transactional executor; requires an explicit bounded adapter and conformance fixtures.",
     "request_cluster_elevation": "Grants an Amp thread write access to a production cluster as the caller; each call needs that person's approval of the exact arguments, so it is not a workflow capability.",
+    "request_host_ssh": "Issues an SSH certificate to a macOS host for an Amp thread as the caller; each call needs that person's approval of the exact arguments and public key, so it is not a workflow capability.",
     "update_automation_behavior": "Control-plane lifecycle operation; recursive workflow authoring/control is not a business behavior.",
     "poll_chatgpt_provider_login": "Personal provider credentials and device-login lifecycle are not workflow capabilities.",
     "get_nudge_analytics_status": "Provider/network/agent or integration-specific operation is not enabled in the transactional executor; requires an explicit bounded adapter and conformance fixtures.",
