@@ -990,10 +990,27 @@ socket, the poller and the caller share a replica:
   neither resumes nor counts as activity) and records a `setup` event dated
   when setup finished; a log older than the row came with a disk snapshot
   and is ignored. The Setup and Time to start widgets chart those
-  durations; vCPU-hours and memory GiB-hours (`Analytics.compute/2`) are
-  on the Usage page, priced by `Sandboxes.Pricing` per vCPU-hour and per
-  GiB-hour of reserved memory, disk included. There is no Stripe meter yet: early access covers the whole
-  charge and Billed stays $0 until one exists.
+  durations. The Usage page prices each platform like its runners
+  (`Sandboxes.Pricing`, over `Analytics.billable_usage/3`, which splits
+  sessions by the `platform` each event records; rows from before it are
+  told apart by shape): a Mac per running minute at the macOS runner rate,
+  whatever its shape (a host runs two VMs, so a smaller Mac takes the same
+  share), a Linux sandbox per vCPU-hour and per GiB-hour of memory, disk
+  included. Sandboxes have no Stripe meter of their own: their usage rides
+  the runner meters as compute units (`Pricing.metered_units/3`, added in
+  `RemoteExecution.Usage.metered_units_by_platform/3`), a Mac's milliseconds
+  as macOS units and a Linux sandbox's value as Linux baseline milliseconds
+  (a vCPU-ms is a third of one, a GiB-ms a twenty-fourth). So they share the
+  runners' free minutes as one pool, their trials and prepaid credit, and
+  `Allowance.exhausted?/1` counts them: `create_sandbox/3` refuses an
+  account without a paid plan that spent the pool (`allowance_exhausted`,
+  403). Runners and remote execution spend the pool first
+  (`Allowance.sandbox_charges/3`). Usage before
+  `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),
+  and all of it while that is unset, is early access: never reported,
+  spends no free minutes, and refuses no create. Setting it is what turns
+  billing on; the nightly meter sync reports the previous UTC day, so set
+  it no earlier than the deploy.
 - `TuistWeb.API.AgentSessionsController`: account-admin API under
   `/api/accounts/:account_handle/sandboxes/agent-sessions` (create,
   list, show with live status and usage, `messages`,

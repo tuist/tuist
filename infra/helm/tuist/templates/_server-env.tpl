@@ -278,6 +278,11 @@ environment.
             # on the sandboxd node connection's TokenReview.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            {{- with .Values.sandboxes.billingStartsAt }}
+            # When sandbox usage starts being billed (Tuist.Sandboxes.Pricing).
+            - name: TUIST_SANDBOXES_BILLING_STARTS_AT
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.sandboxes.archiveAfterHours }}
             # Hours an Amp Orb stays paused on its node before its disks move
             # to object storage (Tuist.Sandboxes.Archives).

@@ -34,6 +34,7 @@ defmodule Tuist.RemoteExecution.Usage do
   alias Tuist.Runners.Billing, as: RunnerBilling
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Prepaid
+  alias Tuist.Sandboxes.Pricing, as: SandboxPricing
   alias Tuist.Sandboxes.Sandbox
 
   @doc """
@@ -202,27 +203,20 @@ defmodule Tuist.RemoteExecution.Usage do
   @doc """
   What each runner meter carries for `account_id` over the window: runner
   compute units by platform (`Tuist.Runners.Billing.compute_units_by_platform/3`),
-  with remote execution added to Linux. Use it wherever a figure has to agree
-  with what Stripe charges, such as reporting, the free allowance and prepaid
-  credit; runner-only views keep reading `Tuist.Runners.Billing`.
+  with remote execution added to Linux and billable sandbox usage
+  (`Tuist.Sandboxes.Pricing.metered_units/3`) to its platform. Use it
+  wherever a figure has to agree with what Stripe charges, such as
+  reporting, the free allowance and prepaid credit; runner-only views keep
+  reading `Tuist.Runners.Billing`.
   """
   def metered_units_by_platform(account_id, %DateTime{} = from, %DateTime{} = to) do
-    by_platform = RunnerBilling.compute_units_by_platform(account_id, from, to)
+    runners = account_id |> RunnerBilling.compute_units_by_platform(from, to) |> Map.new(&{&1.platform, &1.total_units})
 
-    case compute_units(account_id, from, to) do
-      0 ->
-        by_platform
-
-      units ->
-        if Enum.any?(by_platform, &(&1.platform == :linux)) do
-          Enum.map(by_platform, fn
-            %{platform: :linux} = usage -> %{usage | total_units: usage.total_units + units}
-            usage -> usage
-          end)
-        else
-          Enum.sort_by([%{platform: :linux, total_units: units} | by_platform], & &1.platform)
-        end
-    end
+    [%{linux: compute_units(account_id, from, to)}, SandboxPricing.metered_units(account_id, from, to)]
+    |> Enum.reduce(runners, &Map.merge(&2, &1, fn _platform, a, b -> a + b end))
+    |> Enum.reject(fn {platform, units} -> units == 0 and not Map.has_key?(runners, platform) end)
+    |> Enum.sort()
+    |> Enum.map(fn {platform, units} -> %{platform: platform, total_units: units} end)
   end
 
   @doc "The VM memory sizes, in GB, that ran an action of `account_id` since `since`."

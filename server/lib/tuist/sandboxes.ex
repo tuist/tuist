@@ -17,6 +17,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Accounts.User
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Repo
+  alias Tuist.Runners.Allowance
   alias Tuist.Runners.Sites
   alias Tuist.Runners.VolumeAffinities
   alias Tuist.Sandboxes.AgentEnvironment
@@ -34,6 +35,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.ProviderEnvironment
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.UsageEvent
@@ -668,6 +670,13 @@ defmodule Tuist.Sandboxes do
   `{:platform_not_enabled, platform}` before admission, without a row. Every create
   comes through here (API, CLI, MCP, Amp Orbs, Claude sessions and Mac
   snapshot builds), so this one check keeps macOS closed while Linux opens.
+
+  Once sandboxes are billed (`Tuist.Sandboxes.Pricing.billing_started?/0`),
+  an account without a paid plan or runner trial that has spent the free
+  runner minutes, which sandboxes share, answers `:allowance_exhausted` the
+  same way, as runner dispatch refuses it a job
+  (`Tuist.Runners.Allowance.exhausted?/1`): it has no subscription for the
+  excess to be billed on. Sandboxes already running keep running.
   """
   def create_sandbox(%Account{id: account_id} = account, attrs \\ %{}, opts \\ []) when is_map(attrs) do
     attrs = Map.drop(attrs, [:purpose, "purpose"])
@@ -689,6 +698,7 @@ defmodule Tuist.Sandboxes do
          true <-
            Tuist.FeatureFlags.sandbox_platform_enabled?(account, requested.platform) ||
              {:error, {:platform_not_enabled, requested.platform}},
+         true <- not allowance_exhausted?(account) || {:error, :allowance_exhausted},
          {:ok, sandbox} <- Concurrency.admit(account_id, requested, fn -> Repo.insert(changeset) end) do
       created_at = NaiveDateTime.utc_now()
 
@@ -706,6 +716,8 @@ defmodule Tuist.Sandboxes do
       result
     end
   end
+
+  defp allowance_exhausted?(account), do: Pricing.billing_started?() and Allowance.exhausted?(account)
 
   @doc """
   The connected nodes that would attach `cache` to a template create: they

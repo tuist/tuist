@@ -3069,6 +3069,10 @@ sandboxes:
   # tag on; sandboxes keep the rootfs they were created with. Each GiB is
   # reserved against diskGiB by every sandbox on the node.
   rootfsGiB: 20
+  # The instant sandbox usage starts being billed on the runner meters, in
+  # ISO 8601 (such as "2026-12-07T00:00:00Z"). Empty covers all of it as
+  # early access. Tuist.Sandboxes.Pricing.
+  billingStartsAt: ""
   # Hours an Amp Orb stays paused on its node before the server archives its
   # kernel, rootfs and workspace (not its memory image) to the account's
   # object storage and deletes the node copy, releasing its disk reservation.
