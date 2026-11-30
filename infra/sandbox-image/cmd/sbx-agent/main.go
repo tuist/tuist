@@ -58,6 +58,10 @@ func main() {
 	} else if !os.IsNotExist(err) {
 		logger.Error("cannot inspect executor mode")
 		os.Exit(1)
+	} else {
+		// Remote execution guests meter and cap each action in its own cgroup
+		// (reapi.CgroupMeter); every other guest caps what its execs start.
+		capWorkload(logger, h.Execs)
 	}
 	go guest.NewReclaimer(logger).Run(ctx)
 	logger.Info("sbx-agent listening", slog.String("addr", *listen), slog.String("version", version))
@@ -65,6 +69,25 @@ func main() {
 		logger.Error("serve failed", slog.Any("error", err))
 		os.Exit(1)
 	}
+}
+
+// capWorkload starts every exec in the guest's workload cgroup, capped below
+// guest memory, so a workload that fills it is OOM-killed there while
+// sbx-agent, the pre-pause sync and the kernel keep a reserve. Without cgroup
+// v2 or its memory controller execs run uncapped, as before.
+func capWorkload(logger *slog.Logger, execs *exec.Registry) {
+	dir, limit, err := guest.SetupWorkloadCgroup("/sys/fs/cgroup")
+	if err != nil {
+		logger.Warn("execs run without a memory cap", slog.Any("error", err))
+		return
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		logger.Warn("execs run without a memory cap", slog.Any("error", err))
+		return
+	}
+	execs.Cgroup = f
+	logger.Info("execs start in the workload cgroup", slog.String("cgroup", dir), slog.Uint64("memory_max", limit))
 }
 
 func listenOn(addr string) (net.Listener, error) {

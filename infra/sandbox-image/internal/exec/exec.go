@@ -66,6 +66,9 @@ type Output interface {
 type Registry struct {
 	DefaultCwd string
 	DefaultEnv map[string]string
+	// Cgroup, when set, is the cgroup v2 directory every command starts in
+	// (guest.SetupWorkloadCgroup); nil leaves commands in the agent's.
+	Cgroup *os.File
 
 	mu    sync.Mutex
 	procs map[string]*os.Process
@@ -119,6 +122,7 @@ func (r *Registry) Run(ctx context.Context, spec Spec, started func(id string), 
 		// A process group of its own so timeouts and kills reach the whole tree.
 		SysProcAttr: &syscall.SysProcAttr{Setpgid: true},
 	}
+	r.intoCgroup(cmd)
 	err = cmd.Start()
 	stdoutW.Close()
 	stderrW.Close()

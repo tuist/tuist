@@ -93,6 +93,18 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   `HOME=/root`, `LANG=C.UTF-8` merged under the request's env. A `started`
   frame carries the exec id that `kill` targets; a timed out command is
   killed and reported as exit 124.
+- Every exec starts in the cgroup v2 child `workload` (`internal/guest/workload.go`),
+  whose `memory.max` leaves the kernel, `sbx-init` and `sbx-agent` a sixteenth
+  of the guest between 256 MiB and 1 GiB; they stay in the root cgroup. The
+  guest has no swap, and one whose processes filled its memory thrashed rather
+  than reaching the OOM killer: the pre-pause `sync` timed out, the memory image
+  resumed into the same state, the agent missed `BOOT_TIMEOUT` and sandboxd cold
+  booted it, losing unsynced writes (production, 2026-11-25 to 30, Full and Diff
+  images alike). Under the cap the workload is OOM-killed inside `workload`.
+  Remote execution guests keep their per-action cgroup instead. A sandbox gets
+  the cap once it runs this `sbx-agent`: on a cold boot onto a new rootfs, since
+  a memory restore keeps the agent it paused with. `validate-guest-oom.sh` in
+  sandboxd proves it on KVM (`sandbox-orbs-validation.yml`, `guest_oom` input).
 - `sbx-worker` reads `ANTHROPIC_SESSION_ID`, `ANTHROPIC_WORK_ID`,
   `ANTHROPIC_ENVIRONMENT_ID`, `ANTHROPIC_ENVIRONMENT_KEY`,
   `ANTHROPIC_WORK_SECRET` and optionally `ANTHROPIC_BASE_URL` (honoured by the
