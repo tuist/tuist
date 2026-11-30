@@ -47,6 +47,7 @@ defmodule Tuist.Snapshots do
   alias Tuist.Snapshots.Thumbnail
   alias Tuist.Snapshots.Workers.CheckRunWorker
   alias Tuist.Snapshots.Workers.ProcessBuildWorker
+  alias Tuist.Snapshots.Workers.StoreThumbnailsWorker
   alias Tuist.Storage
 
   require Logger
@@ -221,15 +222,25 @@ defmodule Tuist.Snapshots do
     "#{String.downcase(project.account.name)}/#{String.downcase(project.name)}/snapshots/thumbnails/#{content_hash}.webp"
   end
 
-  # The library shows the default branch's images, so its builds store a
-  # thumbnail of each image whose content their baseline didn't already
-  # have; thumbnails are content-addressed like blobs, so each is rendered
-  # once. A failure only costs the grid a full-size image.
-  defp store_thumbnails(project, compared) do
-    compared
-    |> Enum.reject(fn {image, attrs} -> image.content_hash == attrs[:baseline_content_hash] end)
-    |> Enum.map(fn {image, _attrs} -> image.content_hash end)
-    |> Enum.uniq()
+  @doc """
+  The library shows the default branch's images, so once one of its builds
+  is processed, `StoreThumbnailsWorker` stores a thumbnail of each image whose
+  content the baseline didn't already have; thumbnails are content-addressed
+  like blobs, so each is rendered once. Rendering runs after the verdict
+  because the CLI waits for the verdict and not for thumbnails: a missing
+  thumbnail only costs the grid a full-size image.
+  """
+  def store_thumbnails(%Build{} = build) do
+    project = Repo.preload(build, project: :account).project
+
+    from(i in Image,
+      where:
+        i.build_id == ^build.id and not is_nil(i.content_hash) and
+          (is_nil(i.baseline_content_hash) or i.content_hash != i.baseline_content_hash),
+      distinct: true,
+      select: i.content_hash
+    )
+    |> Repo.all()
     |> Task.async_stream(&store_thumbnail(project, &1), max_concurrency: 8, timeout: 120_000, on_timeout: :kill_task)
     |> Stream.run()
   end
@@ -609,8 +620,6 @@ defmodule Tuist.Snapshots do
 
     {compared, removed} = detect_renames(compared, missing)
 
-    if build.git_branch == project.default_branch, do: store_thumbnails(project, compared)
-
     now = DateTime.truncate(DateTime.utc_now(), :second)
 
     fn ->
@@ -685,6 +694,10 @@ defmodule Tuist.Snapshots do
 
       build = inherit_approval(build, project)
       enqueue_check_run(build)
+
+      if build.git_branch == project.default_branch,
+        do: %{build_id: build.id} |> StoreThumbnailsWorker.new() |> Oban.insert!()
+
       build
     end
     |> Repo.transaction()

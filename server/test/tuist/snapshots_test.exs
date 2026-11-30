@@ -6,6 +6,7 @@ defmodule Tuist.SnapshotsTest do
   alias Tuist.Snapshots
   alias Tuist.Snapshots.Build
   alias Tuist.Snapshots.Diff
+  alias Tuist.Snapshots.Workers.StoreThumbnailsWorker
   alias Tuist.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -545,7 +546,8 @@ defmodule Tuist.SnapshotsTest do
       assert Snapshots.library_groups(project) == [%{group: "Screens", count: 1}]
     end
 
-    test "default-branch builds store thumbnails, which pull request images fall back from", %{project: project} do
+    test "default-branch builds store thumbnails after their verdict, which pull request images fall back from",
+         %{project: project} do
       main = processed_build(project, %{git_branch: "main", git_commit_sha: @a}, [{"a.png", png(5, 1200, 800)}])
 
       pr =
@@ -555,6 +557,14 @@ defmodule Tuist.SnapshotsTest do
 
       [main_image] = Snapshots.list_images(main)
       [pr_image] = Snapshots.list_images(pr)
+
+      # The verdict doesn't wait for thumbnails: until the job renders them,
+      # the library shows the full-size image.
+      assert main.state == "processed"
+      assert Snapshots.image_binary(project, main_image, :thumbnail) == Snapshots.image_binary(project, main_image, :head)
+      assert [%{args: %{"build_id" => build_id}}] = all_enqueued(worker: StoreThumbnailsWorker)
+      assert build_id == main.id
+      assert :ok = perform_job(StoreThumbnailsWorker, %{build_id: main.id})
 
       # Scaled by 0.4 to fit 600×320.
       assert {:ok, thumbnail} = Snapshots.image_binary(project, main_image, :thumbnail)
