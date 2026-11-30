@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -68,6 +69,76 @@ func (r *readinessLog) report(log *slog.Logger, id string, elapsed time.Duration
 	log.Log(context.Background(), level, "guest agent readiness", "sandbox", id, "outcome", outcome,
 		"elapsed", round(elapsed), "attempts", r.attempts, "counts", strings.Join(counts, " "),
 		"slow_pings", strings.Join(r.slow, " "), "slow_pings_dropped", r.dropped)
+}
+
+// maxStackFrames bounds the kernel frames logged per thread: the innermost
+// ones say where a blocked thread waits.
+const maxStackFrames = 8
+
+// logStall logs where a VM's guest may be stuck when it stopped answering
+// (a pre-pause sync or a restore's readiness timed out): every thread of
+// its VMM process with its state, wait channel and innermost kernel frames,
+// and the memory and I/O state of its cgroups. With the Sync I/O engine
+// one VMM thread does every disk write and serves vsock too, so a VMM
+// thread asleep in the kernel (state D, say in balance_dirty_pages) stalls
+// the agent, which only the host side can show.
+func (m *Manager) logStall(event, id string, pid int) {
+	attrs := []any{"sandbox", id, "event", event, "vmm_threads", vmmThreads(pid)}
+	attrs = append(attrs, m.cgroups.StallReport(id)...)
+	m.log.Warn("guest stall diagnostics", attrs...)
+}
+
+// vmmThreads describes each thread of process pid as
+// "name:state:wchan[frame<frame...]", the frames innermost first.
+func vmmThreads(pid int) string {
+	if pid <= 0 {
+		return ""
+	}
+	base := fmt.Sprintf("/proc/%d/task", pid)
+	tids, err := os.ReadDir(base)
+	if err != nil {
+		return "unreadable: " + err.Error()
+	}
+	threads := make([]string, 0, len(tids))
+	for _, tid := range tids {
+		dir := filepath.Join(base, tid.Name())
+		read := func(file string) string {
+			data, _ := os.ReadFile(filepath.Join(dir, file))
+			return strings.TrimSpace(string(data))
+		}
+		state := "?"
+		if stat := read("stat"); stat != "" {
+			if i := strings.LastIndexByte(stat, ')'); i >= 0 {
+				if fields := strings.Fields(stat[i+1:]); len(fields) > 0 {
+					state = fields[0]
+				}
+			}
+		}
+		thread := fmt.Sprintf("%s:%s:%s", read("comm"), state, read("wchan"))
+		if frames := stackFrames(read("stack")); len(frames) > 0 {
+			thread += "[" + strings.Join(frames, "<") + "]"
+		}
+		threads = append(threads, thread)
+	}
+	return strings.Join(threads, " ")
+}
+
+// stackFrames reads the function names of /proc/<pid>/task/<tid>/stack
+// ("[<0>] balance_dirty_pages+0x2f0/0xd40"), innermost first.
+func stackFrames(stack string) []string {
+	var frames []string
+	for _, line := range strings.Split(stack, "\n") {
+		if len(frames) == maxStackFrames {
+			break
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		name, _, _ := strings.Cut(fields[len(fields)-1], "+")
+		frames = append(frames, name)
+	}
+	return frames
 }
 
 func pingClass(err error) string {
