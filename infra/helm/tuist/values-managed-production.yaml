@@ -2697,6 +2697,35 @@ runnersFleetLinux:
         minWarmPoolFloor: 0
         maxReplicas: 1
         scaleDownCooldownSeconds: 300
+    # The 16vcpu-64gb shape as customers get it (exclusive: eight two-thread
+    # cores) and the same shape on shared cores, for a Redis benchmark
+    # (`runs-on: tuist-bench-16x64-exclusive` / `tuist-bench-16x64-shared`).
+    # Customer jobs never reach them. Scale to zero; remove them once the
+    # decision is made.
+    - name: bench-16x64-exclusive
+      dispatchLabel: tuist-bench-16x64-exclusive
+      runtimeClass: kata-qemu
+      exclusiveCPUs: true
+      pod:
+        cpuMilli: 16000
+        memoryMB: 65536
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
+        scaleDownCooldownSeconds: 300
+    - name: bench-16x64-shared
+      dispatchLabel: tuist-bench-16x64-shared
+      runtimeClass: kata-qemu
+      exclusiveCPUs: false
+      pod:
+        cpuMilli: 16000
+        memoryMB: 65536
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
+        scaleDownCooldownSeconds: 300
   # Shape-keyed pools backing Runner Profiles. Keep in sync with
   # `:runner_linux_shapes` in `server/config/config.exs`. Long-tail
   # shapes scale to zero (the `shapeAutoscaling` floor of 0); the
