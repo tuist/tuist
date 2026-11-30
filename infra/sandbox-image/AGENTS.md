@@ -147,6 +147,43 @@ any size change, a new one reaches nodes with the next template tag. `validate-c
 sandboxd boots the same pin on KVM (`sandbox-orbs-validation.yml`,
 `ci_template` input).
 
+## Image builder
+
+`cmd/sbx-imagebuild` (`internal/imagebuild`) makes the same `rootfs.ext4` and
+`metadata.json` as the `agents` and `rootfs` stages without running anything
+from the image, so it can be pointed at an image we did not build. It reads an
+OCI image layout holding one linux/amd64 image (gzip or uncompressed layers,
+every blob checked against its digest), flattens the layers in memory with
+overlay semantics (whiteouts, opaque directories, hard links, entries under
+symlinked directories such as `/sbin`), and resolves every path inside the
+tree, so no symlink in the image can reach the host: nothing is extracted. It
+then applies the guest contract as file edits (`contract.go`): the tools
+`guest-contract.sh` requires must exist and be executable, and `user`,
+`builder`, their homes from `/etc/skel`, subordinate ranges, the sudoers
+drop-in and the image's `ENV` (from its config, quoted as dash's `export -p`
+writes it) are written the way useradd and the script would. The guest
+binaries replace whatever the image has at their paths, root-owned. Device
+nodes are dropped; a `..` entry, a hard link to nothing, an image over
+`-max-content-gib` or `-max-entries`, or a missing contract piece fails with
+its name. The tree is written as one tar and formatted with `mkfs.ext4 -d`,
+sized as the `rootfs` stage sizes it, which needs e2fsprogs 1.47.1+ with
+libarchive: the Dockerfile's `imagebuild` stage (Debian trixie) carries it,
+the binaries and `template-prepare.sh`.
+`metadata.json` adds `image_digest`.
+
+`scripts/imagebuild-parity.sh` builds a template both ways and fails unless
+their inventories (`scripts/rootfs-inventory.py`: mode, owner, size, content
+hash, hard links, symlink targets and xattrs) match, apart from useradd's
+`passwd-`-style backups and `/etc/profile.d/00-image-env.sh`. That file is
+compared line by line: the Dockerfile's `export -p` also catches build ARGs a
+stage inherits from its parent stage and BuildKit's `OTEL_*` and
+`TRACEPARENT` for the build, which the builder rightly leaves out, so those
+are the only extra lines allowed. Then it packs the builder's rootfs into an
+installer image. `sandbox-orbs-validation.yml`'s `imagebuild` input runs it for the
+`default` and `ci` templates on a GitHub-hosted KVM runner and boots the result
+with `validate-firecracker.sh` and `validate-ci-template.sh`. Releases still
+use the Dockerfile stages.
+
 ## Template init container
 
 The final stage is Alpine with GNU coreutils and e2fsprogs and carries

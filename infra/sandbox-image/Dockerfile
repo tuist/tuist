@@ -329,6 +329,19 @@ RUN mkdir -p /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootfs/tmp /rootf
         "${TEMPLATE_NAME}" "${kernel}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${runner_uid}" "${runner_gid}" > /out/metadata.json \
     && cat /out/metadata.json && ls -la /out && du -h /out/*
 
+# sbx-imagebuild (cmd/sbx-imagebuild, "Image builder" in AGENTS.md): turns an
+# OCI image layout into rootfs.ext4 without running anything from the image.
+# It carries the guest binaries it adds and an mkfs.ext4 that reads tarballs
+# (e2fsprogs 1.47.1+ with libarchive, which Ubuntu 24.04's 1.47.0 lacks).
+# Build with --target imagebuild; scripts/imagebuild-parity.sh compares its
+# output with the rootfs stage's.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS imagebuild
+RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs libarchive13t64 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /out/sbx-imagebuild /opt/sbx/
+COPY --chmod=0755 scripts/template-prepare.sh /opt/sbx/template-prepare.sh
+ENTRYPOINT ["/opt/sbx/sbx-imagebuild", "-guest-bin", "/opt/sbx", "-template-prepare", "/opt/sbx/template-prepare.sh"]
+
 # Build with --target execution-gateway for the stateless public REAPI service.
 FROM alpine:3.21 AS execution-gateway
 RUN apk add --no-cache ca-certificates
