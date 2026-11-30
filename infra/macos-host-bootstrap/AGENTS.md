@@ -68,8 +68,13 @@ removes all but the account.
 
 - sshd is spawned per connection, so the drop-in must pass `sshd -t` and
   `sshd -T` must show both directives. Any failure removes the drop-in, CA and
-  principals file and fails the step: no certificate login, never a
-  half-configured sshd. Never add a `Match` block to the drop-in.
+  principals file: no certificate login, never a half-configured sshd. The
+  error names the effective values and the `Include`/`Match` lines that
+  decided them. The step is best-effort: both paths log the error (`host ssh
+  not installed` in the operator's log) and carry on, because diagnostic
+  access must never fail a bootstrap or a tart-kubelet roll. A failed host
+  retries on the next HostConfigHash change. Never add a `Match` block to the
+  drop-in.
 - Sudo entries are full paths. Only commands that can neither run another
   command nor write (du, ls, lsof) take arbitrary arguments; tmutil, diskutil
   and tart are pinned to exact arguments. Never add a content reader (`cat`,

@@ -202,8 +202,8 @@ func TestHostSSH_SudoAllowlistIsReadOnlyInspection(t *testing.T) {
 }
 
 // Whatever goes wrong, the host is left with no certificate login rather
-// than a half-configured sshd, and the push fails so the hash is not
-// stamped converged.
+// than a half-configured sshd, and the script exits non-zero so Run and
+// UpdateTartKubelet log why.
 func TestHostSSH_FailsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name string

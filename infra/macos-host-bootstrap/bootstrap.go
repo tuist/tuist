@@ -65,6 +65,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -600,10 +601,11 @@ func Run(ctx context.Context, cfg Config) (string, error) {
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
 	}
-	// After everything that makes this a working Node, for the reason the log
-	// shipper is late: diagnostic access must never be what stops it.
+	// After everything that makes this a working Node, and best-effort: it is
+	// diagnostic access, so it must never be what stops a bootstrap or roll.
+	// A failure has already left the host without certificate login.
 	if err := installHostSSH(ctx, client, cfg); err != nil {
-		return hk.Observed(), fmt.Errorf("install host ssh: %w", err)
+		logr.FromContextOrDiscard(ctx).Error(err, "host ssh not installed; certificate login is off on this host")
 	}
 	return hk.Observed(), nil
 }
@@ -755,8 +757,9 @@ func UpdateTartKubelet(ctx context.Context, cfg Config) (fingerprint string, err
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
 	}
+	// Best-effort, as in Run.
 	if err := installHostSSH(ctx, client, cfg); err != nil {
-		return hk.Observed(), fmt.Errorf("install host ssh: %w", err)
+		logr.FromContextOrDiscard(ctx).Error(err, "host ssh not installed; certificate login is off on this host")
 	}
 	return hk.Observed(), nil
 }

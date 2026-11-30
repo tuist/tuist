@@ -193,7 +193,11 @@ EFFECTIVE="$(sudo /usr/sbin/sshd -T -C "user=$DIAG_USER,host=$MACHINE,addr=100.6
   fail "sshd -T failed"
 if ! printf '%%s\n' "$EFFECTIVE" | grep -qxF "trustedusercakeys $CA_FILE" ||
   ! printf '%%s\n' "$EFFECTIVE" | grep -qxF "authorizedprincipalsfile $PRINCIPALS_DIR/%%u"; then
-  fail "sshd does not apply $DROPIN (is sshd_config.d included, and nothing earlier setting these?)"
+  # What decides it, for the operator's event: the effective values and the
+  # config lines that include files, open Match blocks or set either option.
+  EFFECTIVE_SET="$(printf '%%s\n' "$EFFECTIVE" | grep -E '^(trustedusercakeys|authorizedprincipalsfile) ' | tr '\n' ';' || true)"
+  CONFIG_LINES="$(sudo grep -nIiE '^[[:space:]]*(include|match|trustedusercakeys|authorizedprincipalsfile)[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null | tr '\n' ';' || true)"
+  fail "sshd does not apply $DROPIN (effective: ${EFFECTIVE_SET:-none}; config: ${CONFIG_LINES:-none})"
 fi
 `,
 		shellQuote(caKey), shellQuote(cfg.NodeName), shellQuote(cfg.SSHUser),
