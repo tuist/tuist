@@ -355,6 +355,31 @@ func TestWarmVMServesOnlyItsOwnTemplate(t *testing.T) {
 	}
 }
 
+// Hellos and reports read the warm shapes. A create holds the launch gate
+// while it waits for CI and boots, so a report that waited for it went
+// silent past the server's idle timeout and the create failed as a node
+// disconnect. With the gate held, reports answer the shapes last read.
+func TestWarmShapesDoNotWaitForTheLaunchGate(t *testing.T) {
+	s, m, _, _ := warmHarness(t)
+	waitWarmPhase(t, s, warmPod(t, s, warmTestImage, "8Gi"), corev1.PodRunning)
+	if shapes := m.warmShapes("macos"); len(shapes) != 1 || shapes[0] != "8x8192" {
+		t.Fatalf("warm shapes: %v", shapes)
+	}
+
+	m.Gate.Lock()
+	defer m.Gate.Unlock()
+	answered := make(chan []string, 1)
+	go func() { answered <- m.warmShapes("macos") }()
+	select {
+	case shapes := <-answered:
+		if len(shapes) != 1 || shapes[0] != "8x8192" {
+			t.Fatalf("warm shapes while the gate is held: %v, want the last read [8x8192]", shapes)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("warm shapes waited for the launch gate")
+	}
+}
+
 // `macos` and the default Xcode's own name boot the same image, so a create
 // that pins the default by version claims the default's warm VM.
 func TestWarmVMServesEveryNameOfItsImage(t *testing.T) {
