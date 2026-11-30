@@ -276,8 +276,9 @@ images the sandbox templates are cloned from.
 {{- end }}
 {{- /*
 Xcode bundles (`tuist.macosBundles`) render next to the catalog images, one
-rack pool per shape named after the bundle (`…-macos-ber1-bundle-27`). Profiles
-route to them only for accounts with `runner_xcode_bundles`. They carry
+rack pool per shape named after the bundle (`…-macos-ber1-bundle-27`). Every
+Tahoe profile whose Xcode a bundle holds routes to them, and that Xcode renders
+no catalog pool of its own (`tuist.macosCatalogImages`). They carry
 `tuist.dev/xcode-bundle` instead of `tuist.dev/xcode-version`, which tells the
 server and the runner name they hold several Xcodes; tart-kubelet ranks them in
 the golden budget and stages them like any catalog image, keyed by the bundle's

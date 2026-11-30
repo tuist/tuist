@@ -2931,8 +2931,8 @@ sandboxes:
     xcodeVersions: []
     # Xcode bundles (`runnersFleet.bundles`) sandboxes serve on a stacked
     # rack. Each of a bundle's Xcodes is a template cloned from the bundle's
-    # image, which an account on the `runner_xcode_bundles` flag boots for that
-    # Xcode instead of its own image. The bundle counts against
+    # image, which a create for that Xcode boots. An Xcode a bundle holds has
+    # no image of its own, so it cannot be listed above. The bundle counts against
     # `rackFleet.runners.goldenBudget` with the Xcodes above.
     bundles: []
     # Empty follows the same released, digest-pinned image as the CI pool.
