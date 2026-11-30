@@ -307,6 +307,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ReplyToSupportThread
   alias Atlas.MCP.Tools.ReportHoliday
   alias Atlas.MCP.Tools.RequestClusterElevation
+  alias Atlas.MCP.Tools.RequestHostSSH
   alias Atlas.MCP.Tools.RequestSpecReview
   alias Atlas.MCP.Tools.RequestTaxCertificateLetter
   alias Atlas.MCP.Tools.ResolveErrorIssue
@@ -685,6 +686,7 @@ defmodule Atlas.MCP.Server do
     ListOVHInvoices,
     SaveOVHInvoice,
     RequestClusterElevation,
+    RequestHostSSH,
     ListCodingRepositories,
     UpdateCodingRepositorySettings,
     ListLLMProviderConnections,
@@ -1235,6 +1237,7 @@ defmodule Atlas.MCP.Server do
             ], do: "observability"
 
   defp tool_group(RequestClusterElevation), do: "observability"
+  defp tool_group(RequestHostSSH), do: "observability"
   defp tool_group(_tool_module), do: "default"
 
   defp error_context_tool_allowed?(conn, GetErrorEventContexts),

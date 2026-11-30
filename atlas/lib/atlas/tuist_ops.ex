@@ -1,6 +1,7 @@
 defmodule Atlas.TuistOps do
   @moduledoc """
-  Client for tuist-ops (`ops.tuist.dev`), which owns cluster elevations.
+  Client for tuist-ops (`ops.tuist.dev`), which owns cluster elevations and
+  host SSH certificates.
 
   Atlas authenticates with a projected ServiceAccount token for the
   `ops.tuist.dev` audience, read fresh from disk on each call because the
@@ -25,13 +26,27 @@ defmodule Atlas.TuistOps do
   `ttl_seconds` and `approval_id`.
   """
   def grant_thread_elevation(email, attrs) when is_binary(email) and is_map(attrs) do
+    post("/api/v1/atlas/elevations", "elevation", email, attrs)
+  end
+
+  @doc """
+  Asks tuist-ops to sign an orb's throwaway SSH key for one macOS host after
+  `email` approved the call in Atlas. `attrs` carries `env`, `machine`,
+  `thread_id`, `intent`, `ttl_seconds`, `public_key` and `approval_id`. The
+  body holds the certificate, its principal and `expires_at`.
+  """
+  def issue_host_ssh_certificate(email, attrs) when is_binary(email) and is_map(attrs) do
+    post("/api/v1/atlas/ssh-certificates", "SSH certificate", email, attrs)
+  end
+
+  defp post(path, what, email, attrs) do
     config = __MODULE__.config()
 
     with {:ok, token} <- read_token(config[:token_path]) do
       request =
         Req.request(
           method: :post,
-          url: String.trim_trailing(config[:base_url] || "", "/") <> "/api/v1/atlas/elevations",
+          url: String.trim_trailing(config[:base_url] || "", "/") <> path,
           auth: {:bearer, token},
           json: Map.put(attrs, "email", email),
           retry: false
@@ -42,15 +57,15 @@ defmodule Atlas.TuistOps do
           {:ok, body}
 
         {:ok, %Req.Response{status: status, body: %{"error" => error}}} ->
-          Logger.warning("tuist-ops elevation grant failed: status=#{status}")
-          {:error, "tuist-ops refused the elevation (HTTP #{status}): #{error}"}
+          Logger.warning("tuist-ops #{what} failed: status=#{status}")
+          {:error, "tuist-ops refused the #{what} (HTTP #{status}): #{error}"}
 
         {:ok, %Req.Response{status: status}} ->
-          Logger.warning("tuist-ops elevation grant failed: status=#{status}")
+          Logger.warning("tuist-ops #{what} failed: status=#{status}")
           {:error, "tuist-ops returned HTTP #{status}."}
 
         {:error, _reason} ->
-          Logger.warning("tuist-ops elevation grant transport error")
+          Logger.warning("tuist-ops #{what} transport error")
           {:error, "Could not reach tuist-ops."}
       end
     end
