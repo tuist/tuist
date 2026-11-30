@@ -64,6 +64,8 @@ inventory() {
   sudo mount -o loop,ro "$image" "$mnt"
   mounts+=("$mnt")
   sudo python3 -I "$context/scripts/rootfs-inventory.py" "$mnt"
+  # Kept to explain an ENV difference; the inventory only hashes it.
+  cat "$mnt/etc/profile.d/00-image-env.sh" > "$evidence/image-env-${mnt##*-}.sh"
 }
 inventory "$work/dockerfile/template/rootfs.ext4" "$work/mnt-dockerfile" > "$evidence/inventory-dockerfile.txt"
 inventory "$work/imagebuild/rootfs.ext4" "$work/mnt-imagebuild" > "$evidence/inventory-imagebuild.txt"
@@ -80,6 +82,7 @@ diff <(grep -Pv "$backups" "$evidence/inventory-dockerfile.txt") \
   <(grep -Pv "$backups" "$evidence/inventory-imagebuild.txt") > "$evidence/inventory.diff" || {
   echo "inventories differ ($(grep -c '^[<>]' "$evidence/inventory.diff") lines):" >&2
   head -100 "$evidence/inventory.diff" >&2
+  diff "$evidence/image-env-dockerfile.sh" "$evidence/image-env-imagebuild.sh" >&2 || true
   exit 1
 }
 for key in name kernel runner_uid runner_gid; do
