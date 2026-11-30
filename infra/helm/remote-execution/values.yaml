@@ -74,8 +74,12 @@ workers:
   # Each worker holds an elastic memory carve-out: it starts at floorSlots VMs,
   # which runner Pods can never take, and the server grows it in place up to
   # ceilingSlots ahead of queued CI, then shrinks it back once the VMs are
-  # gone. Each slot is 4160 MiB; the daemon keeps 512 MiB. Needs a runners
-  # controller that recognises `tuist.dev/remote-execution-daemon` Pods.
+  # gone. Each slot is 4160 MiB and 2 CPUs; the daemon keeps 512 MiB and its
+  # 250m. floorSlots 0 leaves the floor to the runners controller's
+  # fleet-wide remoteExecutionFloorSlots (infra/helm/tuist), which it packs
+  # onto as few workers as it fits, so only those hosts hold its memory and
+  # CPU. Needs a runners controller that recognises
+  # `tuist.dev/remote-execution-daemon` Pods.
   # Workers connect as `<node>.remote-execution` and serve every account.
   sharedHosts:
     enabled: false

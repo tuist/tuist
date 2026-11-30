@@ -149,6 +149,7 @@ func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev
 	allocation.MemoryBytes = max(capacity-used+daemon.memory+reclaimable, 0)
 	if slots, ok := fleet.executionWarm[daemon.grantNode()]; ok && daemon.execution && slots > 0 {
 		allocation.WarmBytes = int64(slots)*fleet.slotBytes + executionDaemonReserveBytes
+		allocation.WarmCPUMilli = int64(slots) * executionSlotCPUMilli
 	}
 	allocation.CPUFreeMilli = max(node.Status.Allocatable.Cpu().MilliValue()-cpuUsed, 0)
 	allocation.CPUReclaimableMilli = cpuReclaimable
