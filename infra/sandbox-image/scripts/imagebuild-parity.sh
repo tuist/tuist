@@ -27,16 +27,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "::group::Dockerfile rootfs stage"
-docker buildx build --network "$network" --platform linux/amd64 --target rootfs \
+# The installer stage, not the rootfs stage: exporting the rootfs stage copies
+# its whole build filesystem file by file (it ran past 80 minutes on a hosted
+# runner), while the installer holds Alpine and /template.
+echo "::group::Dockerfile template build"
+docker buildx build --network "$network" --platform linux/amd64 \
   --build-arg GUEST_IMAGE="$guest" --build-arg TEMPLATE_NAME="$template" \
   --output "type=local,dest=$work/dockerfile" "$context"
 echo "::endgroup::"
 
 echo "::group::OCI layout of $guest"
 if [[ $guest == guest ]]; then
+  # Uncompressed: gzipping the stage's layers costs minutes and the builder
+  # reads plain tar layers.
   docker buildx build --network "$network" --platform linux/amd64 --target guest \
-    --output "type=oci,dest=$work/layout,tar=false" "$context"
+    --output "type=oci,dest=$work/layout,tar=false,compression=uncompressed" "$context"
 else
   printf 'FROM %s\n' "$guest" | docker buildx build --network "$network" --platform linux/amd64 \
     --output "type=oci,dest=$work/layout,tar=false" -
@@ -60,12 +65,12 @@ inventory() {
   mounts+=("$mnt")
   sudo python3 -I "$context/scripts/rootfs-inventory.py" "$mnt"
 }
-inventory "$work/dockerfile/out/rootfs.ext4" "$work/mnt-dockerfile" > "$evidence/inventory-dockerfile.txt"
+inventory "$work/dockerfile/template/rootfs.ext4" "$work/mnt-dockerfile" > "$evidence/inventory-dockerfile.txt"
 inventory "$work/imagebuild/rootfs.ext4" "$work/mnt-imagebuild" > "$evidence/inventory-imagebuild.txt"
 cleanup
 mounts=()
 wc -l "$evidence"/inventory-*.txt
-cp "$work/dockerfile/out/metadata.json" "$evidence/metadata-dockerfile.json"
+cp "$work/dockerfile/template/metadata.json" "$evidence/metadata-dockerfile.json"
 cp "$work/imagebuild/metadata.json" "$evidence/metadata-imagebuild.json"
 
 # useradd's backups (passwd- and the like) record whichever edit came last,
@@ -78,7 +83,7 @@ diff <(grep -Pv "$backups" "$evidence/inventory-dockerfile.txt") \
   exit 1
 }
 for key in name kernel runner_uid runner_gid; do
-  a=$(jq -c ".$key" "$work/dockerfile/out/metadata.json")
+  a=$(jq -c ".$key" "$work/dockerfile/template/metadata.json")
   b=$(jq -c ".$key" "$work/imagebuild/metadata.json")
   [[ $a == "$b" ]] || { echo "metadata $key: $a vs $b" >&2; exit 1; }
 done
@@ -89,7 +94,7 @@ echo "inventories match: $(wc -l < "$evidence/inventory-imagebuild.txt") paths"
 pack=$work/installer
 mkdir -p "$pack/template"
 sudo mv "$work/imagebuild/rootfs.ext4" "$work/imagebuild/metadata.json" "$pack/template/"
-sudo mv "$work/dockerfile/out/vmlinux" "$work/dockerfile/out/vmlinux.config" "$pack/template/"
+sudo mv "$work/dockerfile/template/vmlinux" "$work/dockerfile/template/vmlinux.config" "$pack/template/"
 sudo rm -rf "$work/dockerfile"
 cp "$context/install-template.sh" "$pack/"
 cat > "$pack/Dockerfile" <<'DOCKERFILE'

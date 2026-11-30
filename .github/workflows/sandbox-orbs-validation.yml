@@ -233,7 +233,7 @@ jobs:
     name: sbx-imagebuild ${{ matrix.template }} template, compared and booted
     if: github.event_name == 'workflow_dispatch' && inputs.imagebuild && !inputs.live_amp
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
