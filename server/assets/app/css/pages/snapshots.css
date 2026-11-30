@@ -494,7 +494,7 @@
        not the space the image leaves in the tile. */
     & > img {
       box-shadow: var(--noora-border-small-default);
-      border-radius: var(--snapshot-screen-radius, 0);
+      border-radius: var(--snapshot-screen-radius, var(--noora-radius-0));
       background: repeating-conic-gradient(#f2f2f2 0% 25%, #ffffff 0% 50%) 0 0 / 16px 16px;
       max-width: 100%;
       max-height: 100%;
