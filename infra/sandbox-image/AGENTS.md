@@ -174,8 +174,12 @@ the binaries and `template-prepare.sh`.
 `scripts/imagebuild-parity.sh` builds a template both ways and fails unless
 their inventories (`scripts/rootfs-inventory.py`: mode, owner, size, content
 hash, hard links, symlink targets and xattrs) match, apart from useradd's
-`passwd-`-style backups; then it packs the builder's rootfs into an installer
-image. `sandbox-orbs-validation.yml`'s `imagebuild` input runs it for the
+`passwd-`-style backups and `/etc/profile.d/00-image-env.sh`. That file is
+compared line by line: the Dockerfile's `export -p` also catches build ARGs a
+stage inherits from its parent stage and BuildKit's `OTEL_*` and
+`TRACEPARENT` for the build, which the builder rightly leaves out, so those
+are the only extra lines allowed. Then it packs the builder's rootfs into an
+installer image. `sandbox-orbs-validation.yml`'s `imagebuild` input runs it for the
 `default` and `ci` templates on a GitHub-hosted KVM runner and boots the result
 with `validate-firecracker.sh` and `validate-ci-template.sh`. Releases still
 use the Dockerfile stages.

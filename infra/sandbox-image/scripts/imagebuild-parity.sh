@@ -76,15 +76,36 @@ cp "$work/dockerfile/template/metadata.json" "$evidence/metadata-dockerfile.json
 cp "$work/imagebuild/metadata.json" "$evidence/metadata-imagebuild.json"
 
 # useradd's backups (passwd- and the like) record whichever edit came last,
-# so they differ by construction; the builder makes one edit per file.
-backups='^/etc/(passwd|group|shadow|gshadow|subuid|subgid)-\t'
-diff <(grep -Pv "$backups" "$evidence/inventory-dockerfile.txt") \
-  <(grep -Pv "$backups" "$evidence/inventory-imagebuild.txt") > "$evidence/inventory.diff" || {
+# so they differ by construction; the builder makes one edit per file. The
+# image environment script is compared on its own below.
+skip='^/etc/((passwd|group|shadow|gshadow|subuid|subgid)-|profile\.d/00-image-env\.sh)\t'
+diff <(grep -Pv "$skip" "$evidence/inventory-dockerfile.txt") \
+  <(grep -Pv "$skip" "$evidence/inventory-imagebuild.txt") > "$evidence/inventory.diff" || {
   echo "inventories differ ($(grep -c '^[<>]' "$evidence/inventory.diff") lines):" >&2
   head -100 "$evidence/inventory.diff" >&2
-  diff "$evidence/image-env-dockerfile.sh" "$evidence/image-env-imagebuild.sh" >&2 || true
   exit 1
 }
+
+# The Dockerfile's guest-contract.sh writes `export -p` from inside a build,
+# which also holds what is not image configuration: build ARGs a stage
+# inherits from the stage it starts from, and BuildKit's tracing variables
+# for that build (OTEL_*, TRACEPARENT). sbx-imagebuild writes the image
+# config's ENV only. Every line it writes must match, and every extra line of
+# the Dockerfile's must be one of those.
+build_vars=$(sed -nE 's/^ARG ([A-Za-z_][A-Za-z0-9_]*).*/\1/p' "$context/Dockerfile" | sort -u | paste -sd'|')
+env_dockerfile=$evidence/image-env-dockerfile.sh env_imagebuild=$evidence/image-env-imagebuild.sh
+if missing=$(grep -vxFf "$env_dockerfile" "$env_imagebuild"); then
+  echo "sbx-imagebuild exports what the Dockerfile build does not:" >&2
+  echo "$missing" >&2
+  exit 1
+fi
+if unexpected=$(grep -vxFf "$env_imagebuild" "$env_dockerfile" | grep -vE "^export (${build_vars}|OTEL_[A-Z_]+|TRACEPARENT)="); then
+  echo "the Dockerfile build exports image variables sbx-imagebuild lacks:" >&2
+  echo "$unexpected" >&2
+  exit 1
+fi
+echo "image env: $(wc -l < "$env_imagebuild") variables match; left out of the Dockerfile's: $(grep -vxFf "$env_imagebuild" "$env_dockerfile" | sed -E 's/^export ([^=]+)=.*/\1/' | paste -sd' ')"
+
 for key in name kernel runner_uid runner_gid; do
   a=$(jq -c ".$key" "$work/dockerfile/template/metadata.json")
   b=$(jq -c ".$key" "$work/imagebuild/metadata.json")
