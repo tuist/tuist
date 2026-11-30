@@ -115,16 +115,32 @@ func mountMacBlockVolume(ctx context.Context, volume, mountPoint string, run mac
 		case <-time.After(250 * time.Millisecond):
 		}
 	}
+	// diskutil's unmount of a new USB volume waits about 10 s on Disk
+	// Arbitration while Spotlight and fseventsd hold it; the BSD unmount does
+	// not go through Disk Arbitration. Nothing of the job is on the volume yet,
+	// so forcing it is safe.
+	unmount := func() {
+		if _, err := run(ctx, nil, "sudo", "-n", "/sbin/umount", "/dev/"+device); err != nil {
+			_, _ = run(ctx, nil, "sudo", "-n", "/sbin/umount", "-f", "/dev/"+device)
+		}
+	}
+	unmount()
 	growMacContainer(ctx, run, apfsContainer("/dev/"+device))
 	want, err := filepath.EvalSymlinks(mountPoint)
 	if err != nil {
 		return err
 	}
 	for attempt := 1; ; attempt++ {
-		_, _ = run(ctx, nil, "diskutil", "unmount", device)
+		// Growing remounts the volume under /Volumes.
+		unmount()
 		_, err = run(ctx, nil, "diskutil", "mount", "nobrowse", "-mountPoint", mountPoint, device)
 		_, at := macMountedVolume(ctx, run, device)
 		if err == nil && at == want {
+			// Keep Spotlight and fseventsd off the volume, so the next job's
+			// automount holds nothing open on it.
+			_ = os.WriteFile(filepath.Join(mountPoint, ".metadata_never_index"), nil, 0644)
+			_ = os.MkdirAll(filepath.Join(mountPoint, ".fseventsd"), 0755)
+			_ = os.WriteFile(filepath.Join(mountPoint, ".fseventsd", "no_log"), nil, 0644)
 			return nil
 		}
 		if attempt == 5 {
@@ -367,7 +383,18 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 func detachMac() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second) // 30 s of it may go to waiting for a hot-plugged volume's release
 	defer cancel()
-	return detachMacAt(macShare, macMountRoot, func(args ...string) error { return macCommandContext(ctx, args...) }, measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
+	return detachMacAt(macShare, macMountRoot, func(args ...string) error {
+		// hdiutil's detach of a hot-plugged volume waits on Disk Arbitration
+		// like diskutil does; the BSD unmount does not, and the host unplugs
+		// the disk itself. Never forced: a busy volume goes through release.
+		if args[0] == "detach" && len(args) > 1 {
+			if _, err := os.Stat(filepath.Join(macShare, filepath.Base(args[1]), ".block")); err == nil {
+				_, err := macRun(ctx, nil, "sudo", "-n", "/sbin/umount", args[1])
+				return err
+			}
+		}
+		return macCommandContext(ctx, args...)
+	}, measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
