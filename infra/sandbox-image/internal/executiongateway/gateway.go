@@ -401,6 +401,11 @@ func (g *Gateway) stream(s grpc.ServerStreamingServer[lro.Operation], account, p
 				if record != nil && !response.CachedResult && response.Result != nil {
 					g.metrics.observePhases(response.Result.ExecutionMetadata, op.QueueWaitsMS)
 				}
+				// The operation itself succeeded, so the Execute call counts
+				// as OK; only the response says the executor gave up on it.
+				if response.Status.GetCode() == int32(codes.DeadlineExceeded) && response.Result == nil {
+					g.metrics.deadlines.Inc()
+				}
 				// Diagnostics only: neither the client nor the action cache keeps them.
 				stripCASReads(response.GetResult().GetExecutionMetadata())
 				// The usage sizes the action's next run; it goes to the server

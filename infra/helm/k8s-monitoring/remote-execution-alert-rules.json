@@ -1028,5 +1028,264 @@
     "ruleGroup": "Remote execution",
     "title": "Remote execution leases timing out",
     "uid": "remote-execution-lease-timeouts-can"
+  },
+  {
+    "annotations": {
+      "description": "In the last 30 minutes, {{ $values.A.Value | humanize }} remote action(s) came back DEADLINE_EXCEEDED with no result: the guest executor's 12-minute session deadline expired while the action was still reading its inputs or writing its outputs. A command that runs too long is killed at its own timeout and still returns a result (exit 124), so this is remote execution stuck on its own I/O, never a slow build step. Bazel does not retry it, and the build fails after about 12 minutes.\\n\\nFind the action: remote_execution_actions rows with status_code = 4 and exit_code = 0 in ClickHouse (no worker_start_at when it never started). Then read that time's gateway logs and the sandboxd logs on the worker it ran on: a CAS connection that died silently (the guest dials with keepalive and should fail within about 25 s), a stalled Kura read, or a VM that stopped answering.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#remote-execution-actions-stuck-until-their-deadline",
+      "summary": "{{ $values.A.Value | humanize }} remote action(s) in {{ $labels.cluster }} hit the executor's session deadline without a result"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "cg3i1jh2k1v5sb"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster) (increase(reapi_gateway_action_deadlines_total[30m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Remote execution",
+    "title": "Remote execution actions stuck until their deadline",
+    "uid": "remote-execution-action-deadlines"
+  },
+  {
+    "annotations": {
+      "description": "In the last 30 minutes, {{ $values.A.Value | humanize }} remote action(s) came back DEADLINE_EXCEEDED with no result: the guest executor's 12-minute session deadline expired while the action was still reading its inputs or writing its outputs. A command that runs too long is killed at its own timeout and still returns a result (exit 124), so this is remote execution stuck on its own I/O, never a slow build step. Bazel does not retry it, and the build fails after about 12 minutes.\\n\\nFind the action: remote_execution_actions rows with status_code = 4 and exit_code = 0 in ClickHouse (no worker_start_at when it never started). Then read that time's gateway logs and the sandboxd logs on the worker it ran on: a CAS connection that died silently (the guest dials with keepalive and should fail within about 25 s), a stalled Kura read, or a VM that stopped answering.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#remote-execution-actions-stuck-until-their-deadline",
+      "summary": "{{ $values.A.Value | humanize }} remote action(s) in {{ $labels.cluster }} hit the executor's session deadline without a result"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-staging",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-staging"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster) (increase(reapi_gateway_action_deadlines_total[30m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "env": "staging",
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Remote execution",
+    "title": "Remote execution actions stuck until their deadline",
+    "uid": "remote-execution-action-deadlines-stg"
+  },
+  {
+    "annotations": {
+      "description": "In the last 30 minutes, {{ $values.A.Value | humanize }} remote action(s) came back DEADLINE_EXCEEDED with no result: the guest executor's 12-minute session deadline expired while the action was still reading its inputs or writing its outputs. A command that runs too long is killed at its own timeout and still returns a result (exit 124), so this is remote execution stuck on its own I/O, never a slow build step. Bazel does not retry it, and the build fails after about 12 minutes.\\n\\nFind the action: remote_execution_actions rows with status_code = 4 and exit_code = 0 in ClickHouse (no worker_start_at when it never started). Then read that time's gateway logs and the sandboxd logs on the worker it ran on: a CAS connection that died silently (the guest dials with keepalive and should fail within about 25 s), a stalled Kura read, or a VM that stopped answering.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#remote-execution-actions-stuck-until-their-deadline",
+      "summary": "{{ $values.A.Value | humanize }} remote action(s) in {{ $labels.cluster }} hit the executor's session deadline without a result"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "refId": "A",
+        "queryType": "",
+        "relativeTimeRange": {
+          "from": 1800,
+          "to": 0
+        },
+        "datasourceUid": "pulse-metrics-canary",
+        "model": {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "pulse-metrics-canary"
+          },
+          "editorMode": "code",
+          "expr": "sum by (cluster) (increase(reapi_gateway_action_deadlines_total[30m]))",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        }
+      },
+      {
+        "refId": "C",
+        "queryType": "expression",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        },
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  0
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "type": "last"
+              }
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "orgID": 1,
+    "ruleGroup": "Remote execution",
+    "title": "Remote execution actions stuck until their deadline",
+    "uid": "remote-execution-action-deadlines-can"
   }
 ]

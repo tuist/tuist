@@ -9589,8 +9589,8 @@ sum_over_time(clamp_min(
 
 ### Remote execution rules
 
-Four rules in folder `Alerts`, group `Remote execution`, each running as one
-copy per Pulse metrics source (12 in all), recorded in
+Five rules in folder `Alerts`, group `Remote execution`, each running as one
+copy per Pulse metrics source (15 in all), recorded in
 [`remote-execution-alert-rules.json`](remote-execution-alert-rules.json).
 Create them through `POST /api/v1/provisioning/alert-rules` with
 `X-Disable-Provenance: true` when remote execution is first enabled for an
@@ -9638,6 +9638,34 @@ the rule.
 When it fires, split by `path` and `code`. Server-path `Unavailable` follows
 scheduler restarts and VM preparation failures. Lease-path errors point at the
 worker nodes' direct exec endpoint (`DIRECT_EXEC_ADDR`).
+
+#### Remote execution actions stuck until their deadline
+
+```promql
+sum by (cluster) (increase(reapi_gateway_action_deadlines_total[30m]))
+# C: A > 0, no pending period
+```
+
+The copies are `remote-execution-action-deadlines` on production Pulse plus
+`-stg` and `-can`. The guest executor gives an action a 12-minute session.
+When the session runs out while the action is still reading inputs or writing
+outputs, the executor answers `DEADLINE_EXCEEDED` with no result. The
+operation itself completes, so the rule above counts the Execute call as `OK`.
+A command that runs too long is different: it is killed at its own timeout
+(at most 10 minutes) and returns a result with exit 124. That makes this
+counter a count of remote execution stuck on its own I/O, never of slow build
+steps, and any increase is worth a look. Bazel does not retry the action, so
+the build fails about 12 minutes in, which is why the rule has no pending
+period.
+
+Find the action in ClickHouse: `remote_execution_actions` rows with
+`status_code = 4` and `exit_code = 0`. An empty `worker_start_at` means the VM
+never reported a start. Then read the gateway and `sandboxd` logs from that
+time before the pods roll, since `tuist-sandboxes` logs are not kept anywhere
+else. Known causes: a CAS connection that died silently (the guest pings its
+connection and should fail such reads within about 25 s as `Unavailable`,
+which Bazel retries), a Kura read that stalls without failing, or a VM that
+stopped answering.
 
 #### Remote execution scheduler refusing actions
 

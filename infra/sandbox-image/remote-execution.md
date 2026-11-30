@@ -549,8 +549,10 @@ reads three sources, none labelled by account or project:
 
 - Gateways export `reapi_gateway_*` on port 9090: Execute calls by path (`lease`
   or `server`) and final status, Execute latency, how inputs were prefetched,
-  action-cache publication outcomes, action-record delivery and admitted
-  streams.
+  action-cache publication outcomes, action-record delivery, admitted
+  streams, and `reapi_gateway_action_deadlines_total`: actions that came back
+  `DEADLINE_EXCEEDED` with no result because the executor's session ran out
+  (the Execute call itself counts as `OK`).
   `reapi_gateway_action_phase_seconds{phase}` splits each executed action into
   `queued` (admission to worker start, including VM creation), `input_fetch`,
   `execution` and `output_upload` from the executor's metadata; gateways also
@@ -570,8 +572,9 @@ reads three sources, none labelled by account or project:
   bypass the scheduler, so they appear only in the gateway metrics.
 - Worker daemons export the existing `sandboxd_*` metrics on port 9090.
 
-Four warning rules cover failing Execute calls, refused submissions, failing VM
-preparation and timed-out leases. They are recorded in
+Five warning rules cover failing Execute calls, actions stuck until the
+executor's deadline, refused submissions, failing VM preparation and
+timed-out leases. They are recorded in
 [`remote-execution-alert-rules.json`](../helm/k8s-monitoring/remote-execution-alert-rules.json)
 and documented in [alerts.md](../helm/k8s-monitoring/alerts.md#remote-execution-rules).
 Create them in Grafana before enabling the first account. Merging the file

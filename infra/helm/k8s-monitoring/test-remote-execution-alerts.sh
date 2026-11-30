@@ -6,7 +6,7 @@ temporary="$(mktemp -d)"
 trap 'rm -rf "${temporary}"' EXIT
 source="${directory}/remote-execution-alert-rules.json"
 
-jq -e 'length == 12 and all(.[];
+jq -e 'length == 15 and all(.[];
   .condition == "C" and .labels.severity == "warning" and
   .noDataState == "OK" and .execErrState == "KeepLast" and .notification_settings == null and
   (.data[] | select(.refId == "C") | .model | .expression == "A" and .type == "threshold"))' "${source}" >/dev/null
@@ -29,6 +29,7 @@ jq -n --arg rules "${temporary}/rules.json" '
   def queue: ["remote-execution-queue-full", "tuist_remote_execution_submissions_total", "outcome"];
   def prepare: ["remote-execution-vm-preparation-failing", "tuist_remote_execution_prepare_duration_milliseconds_count", "outcome"];
   def lease: ["remote-execution-lease-timeouts", "tuist_remote_execution_leases_total", "outcome"];
+  def deadline: ["remote-execution-action-deadlines", "reapi_gateway_action_deadlines_total", ""];
   [
     ["server_errors", gateway, [["Internal", 1], ["OK", 9]], true],
     ["at_five_percent", gateway, [["Unavailable", 1], ["OK", 19]], false],
@@ -42,14 +43,19 @@ jq -n --arg rules "${temporary}/rules.json" '
     ["few_failures", prepare, [["failed", 0.2]], false],
     ["lease_timeouts", lease, [["timeout", 2], ["claimed", 1]], true],
     ["mostly_claimed", lease, [["timeout", 1], ["claimed", 2]], false],
-    ["few_timeouts", lease, [["timeout", 0.5]], false]
+    ["few_timeouts", lease, [["timeout", 0.5]], false],
+    # A rate, or the series itself: a stuck action on each gateway 40 minutes
+    # in, and counters that only hold old ones.
+    ["one_deadline", deadline, [["", "0x40 1x80"]], true],
+    ["old_deadline", deadline, [["", "1x120"]], false],
+    ["no_deadlines", deadline, [["", 0]], false]
   ] | map(
     . as [$name, [$uid, $metric, $label], $rates, $firing] |
     {
       name: $name, interval: "1m",
       input_series: [$rates[] as [$value, $rate] | ("a", "b") as $pod | {
-        series: "\($metric){cluster=\"tuist-production\",pod=\"\($pod)\",\($label)=\"\($value)\"}",
-        values: "0+\($rate / 2)x120"
+        series: "\($metric){cluster=\"tuist-production\",pod=\"\($pod)\"\(if $label == "" then "" else ",\($label)=\"\($value)\"" end)}",
+        values: (if ($rate | type) == "string" then $rate else "0+\($rate / 2)x120" end)
       }],
       alert_rule_test: [
         {eval_time: "5m", alertname: $uid, exp_alerts: []},
