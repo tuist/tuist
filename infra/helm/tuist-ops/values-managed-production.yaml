@@ -39,12 +39,10 @@ paging:
     apiUrl: https://oncall-prod-eu-west-0.grafana.net/oncall
     teamId: T1M1R7UYFX91B
   customers:
-    # Internal dry run before Carousell goes live. Remove after the test.
-    - name: Tuist (paging test)
-      slackChannelId: C070C51R7PX
-      contacts:
-        - slackUserId: U061C4K9JH0
-          name: Tuist test contact
     - name: Carousell
       slackChannelId: C0BT0B97686
-      contacts: []
+      contacts:
+        - slackUserId: U01M00QQEM6
+          name: Carousell contact 1
+        - slackUserId: UCUFDSV28
+          name: Carousell contact 2
