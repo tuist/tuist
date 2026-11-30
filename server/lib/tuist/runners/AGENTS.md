@@ -55,11 +55,12 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   it through the claim site's gateway entrance (`Kura.runner_cache_endpoint_url/3`).
 - There is no fallback off the rack: a macOS job waits for the rack while every
   site is down.
-- Xcode bundles: a Tahoe profile whose Xcode a racked bundle holds
-  (`Environment.runner_macos_bundles/0`, `Catalog.macos_bundle/1`) queues on
-  that bundle's pool; the chart renders no Tahoe pool of its own for that
+- Xcode bundles: a profile whose Xcode a racked bundle of its macOS release
+  holds (`Environment.runner_macos_bundles/0`, `Catalog.macos_bundle/1`)
+  queues on that bundle's pool; the chart renders no pool of its own for that
   Xcode. Without a racked bundle pool it keeps its Xcode's pool. The profile's
-  Xcode still names the runner and is selected at claim.
+  Xcode still names the runner and is selected at claim. Golden Gate's bundle
+  is keyed `bundle-27-macos-27`, with pools `…-b27-macos-27`.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.

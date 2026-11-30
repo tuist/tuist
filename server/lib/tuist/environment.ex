@@ -2808,7 +2808,7 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  The macOS Xcode bundles whose rack pools render, as `[%{name:, xcode_versions:}]`,
+  The macOS Xcode bundles whose rack pools render, as `[%{name:, os_version:, xcode_versions:}]`,
   from `TUIST_RUNNER_MACOS_BUNDLES` (JSON, `tuist.macosBundles` in the chart).
   Empty when unset or unparseable.
   """
@@ -2825,8 +2825,8 @@ defmodule Tuist.Environment do
   defp macos_bundles_env(name) do
     with json when json != "" <- System.get_env(name, ""),
          {:ok, list} when is_list(list) <- JSON.decode(json) do
-      for %{"name" => name, "xcodeVersions" => xcodes} <- list, is_binary(name), is_list(xcodes) do
-        %{name: name, xcode_versions: xcodes}
+      for %{"name" => name, "xcodeVersions" => xcodes} = bundle <- list, is_binary(name), is_list(xcodes) do
+        %{name: name, os_version: Map.get(bundle, "osVersion", "macos-26"), xcode_versions: xcodes}
       end
     else
       _ -> []

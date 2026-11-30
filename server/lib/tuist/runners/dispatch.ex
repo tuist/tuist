@@ -728,24 +728,16 @@ defmodule Tuist.Runners.Dispatch do
     end
   end
 
-  # A profile whose Xcode or shape no site racks keeps its catalog name, which
-  # no RunnerPool serves, so its job waits until the rack runs that pool.
+  # A profile runs on the rack pool of the bundle that holds its Xcode
+  # (`Catalog.bundle_site_pool_name/1`); the claim selects the profile's Xcode
+  # inside it. A profile whose Xcode or shape no site racks keeps its catalog
+  # name, which no RunnerPool serves, so its job waits until the rack runs
+  # that pool.
   defp profile_pool_name(%{platform: :macos} = profile) do
-    bundle_pool_name(profile) || Catalog.site_pool_name(profile) || Catalog.pool_name(profile)
+    Catalog.bundle_site_pool_name(profile) || Catalog.site_pool_name(profile) || Catalog.pool_name(profile)
   end
 
   defp profile_pool_name(profile), do: Catalog.pool_name(profile)
-
-  # A Tahoe profile runs on the rack pool of the bundle that holds its Xcode,
-  # named like an Xcode's (`…-macos-ber1-bundle-27[-<shape>]`); the claim
-  # selects the profile's Xcode inside it. The chart renders no Tahoe pool of
-  # its own for a bundled Xcode. Without a racked bundle pool it keeps its
-  # Xcode's pool.
-  defp bundle_pool_name(profile) do
-    with bundle when is_binary(bundle) <- Catalog.macos_bundle(profile) do
-      Catalog.site_pool_name(%{profile | xcode_version: bundle})
-    end
-  end
 
   defp resolve_legacy_pool(_account, requested_labels) do
     case match_pool(requested_labels) do
