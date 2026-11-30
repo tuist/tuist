@@ -322,13 +322,32 @@ struct ThreadsView: View {
 
     #endif
 
-    private var archivePicker: some View {
-        Picker("Threads", selection: $showingArchived) {
-            Text("Active").tag(false)
-            Text("Archived").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+    @ViewBuilder private var archivePicker: some View {
+        #if os(iOS)
+            Menu {
+                Picker("Threads", selection: $showingArchived) {
+                    Text("Active").tag(false)
+                    Text("Archived").tag(true)
+                }
+            } label: {
+                HStack {
+                    Text("Threads").font(.headline)
+                    Spacer()
+                    Text(showingArchived ? "Archived" : "Active")
+                    Image(systemName: "line.3.horizontal.decrease")
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("thread-filter")
+        #else
+            Picker("Threads", selection: $showingArchived) {
+                Text("Active").tag(false)
+                Text("Archived").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        #endif
     }
 
     private var visible: [AppThread] {

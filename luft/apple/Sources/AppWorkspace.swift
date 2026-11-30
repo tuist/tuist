@@ -248,9 +248,6 @@ struct AppWorkspace: View {
             }
         )) {
             LoungesView(client: client, tab: tab.rawValue, inbox: inboxes.lounges(client.view.generation))
-            #if os(iOS)
-                .toolbar { profileButton }
-            #endif
                 .navigationDestination(for: WorkspaceRoute.self) { destination($0) }
         }
     }
@@ -331,7 +328,6 @@ struct AppWorkspace: View {
                 if let organization = organizationSettings {
                     NavigationStack {
                         OrganizationSettingsView(client: client, handle: organization.id)
-                            .toolbar { profileButton }
                     }
                 } else {
                     destinationStack(tab)
@@ -347,11 +343,11 @@ struct AppWorkspace: View {
         @ViewBuilder private func destinationStack(_ tab: AppNavigation.Tab) -> some View {
             switch tab {
             case .threads:
-                NavigationStack { threadsRoot.toolbar { profileButton } }
+                NavigationStack { threadsRoot }
             case .lounges, .dms:
                 loungesStack(tab)
             case .home, .profile, .ops:
-                NavigationStack { destination(.list(tab)).toolbar { profileButton } }
+                NavigationStack { destination(.list(tab)) }
             }
         }
 
@@ -448,13 +444,14 @@ struct AppWorkspace: View {
     private var profilesMenu: some View {
         Menu {
             if let organization = selectedOrganization {
-                Button("Organization Settings", systemImage: "building.2") {
+                Button("Settings", systemImage: "building.2") {
                     #if os(iOS)
                         open(.organization(organization.name))
                     #else
                         organizationSettings = OrganizationHandle(id: organization.name)
                     #endif
                 }
+                .accessibilityLabel("Organization Settings")
                 .accessibilityIdentifier("organization-settings")
                 Divider()
             }
@@ -544,10 +541,31 @@ private struct OrganizationSettingsView: View {
                 LabeledContent("Organization", value: "@\(handle)")
             }
             .listRowBackground(Noora.backgroundTertiary)
-            SavedPromptsSection(client: client, accountHandle: handle, sheet: $sheet)
-                .listRowBackground(Noora.backgroundTertiary)
-            MCPServersSection(client: client, accountHandle: handle, sheet: $sheet)
-                .listRowBackground(Noora.backgroundTertiary)
+            Section {
+                Button {
+                    sheet = SettingsSheet { SavedPromptsView(client: client, accountHandle: handle) }
+                } label: {
+                    Label("Saved Prompts", systemImage: "text.badge.star")
+                        .foregroundStyle(Noora.labelPrimary)
+                }
+                .accessibilityIdentifier("manage-saved-prompts")
+                NavigationLink {
+                    Form {
+                        MCPServersSection(client: client, accountHandle: handle, sheet: $sheet)
+                            .listRowBackground(Noora.backgroundTertiary)
+                    }
+                    #if os(macOS)
+                    .formStyle(.grouped)
+                    #endif
+                    .scrollContentBackground(.hidden)
+                    .background(Noora.backgroundPrimary)
+                    .navigationTitle("MCP Servers")
+                } label: {
+                    Label("MCP Servers", systemImage: "server.rack")
+                }
+                .accessibilityIdentifier("organization-mcp-servers")
+            }
+            .listRowBackground(Noora.backgroundTertiary)
         }
         #if os(macOS)
         .formStyle(.grouped)

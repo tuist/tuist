@@ -17,25 +17,6 @@ extension AppClient {
     }
 }
 
-struct SavedPromptsSection: View {
-    let client: AppClient
-    let accountHandle: String
-    @Binding var sheet: SettingsSheet?
-
-    var body: some View {
-        Section {
-            Button("Saved Prompts", systemImage: "text.badge.star") {
-                sheet = SettingsSheet {
-                    SavedPromptsView(client: client, accountHandle: accountHandle)
-                }
-            }
-            .accessibilityIdentifier("manage-saved-prompts")
-        } footer: {
-            Text("Prompts are shared with this organization and stored in Luft. Only admins can change them.")
-        }
-    }
-}
-
 /// The same library is readable in settings and selectable in thread composers.
 struct SavedPromptsView: View {
     let client: AppClient

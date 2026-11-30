@@ -50,6 +50,12 @@
                     )
                     return [:]
                 }
+                if path == "/threads/preview-thread" {
+                    view.navigation = AppNavigation(
+                        tab: .threads, thread_id: "preview-thread", path: path, revision: view.navigation.revision + 1
+                    )
+                    return [:]
+                }
                 guard let tab = AppNavigation.Tab(rawValue: String(path.dropFirst())) else { throw unavailable }
                 view.navigation = AppNavigation(tab: tab, path: path, revision: view.navigation.revision + 1)
                 return [:]
@@ -66,7 +72,18 @@
                 return [:]
             case "organizations": return ["organizations": []]
             case "cached_threads", "threads":
-                return ["available": true, "threads": [], "next_cursor": NSNull()]
+                return ["available": true, "threads": [
+                    ["id": "preview-thread", "title": "Review navigation", "section": "recent", "state": "completed"],
+                    ["id": "archived-thread", "title": "Previous discussion", "section": "archived"],
+                ], "next_cursor": NSNull()]
+            case "cached_thread", "thread":
+                return [
+                    "id": "preview-thread", "title": "Review navigation", "working": false, "state": "completed",
+                    "messages": [[
+                        "id": "preview-message", "role": "assistant",
+                        "content": "Simulated thread — no account or connection. Personal settings belong in the sidebar.",
+                    ]],
+                ]
             case "snooze_options": return ["options": []]
             case "ai_subscriptions":
                 return ["subscriptions": [["provider": "chatgpt", "connected": false, "login_available": false]]]
