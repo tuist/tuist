@@ -383,23 +383,28 @@ func acquireMacAt(ctx context.Context, key string, size int64, share, mountRoot 
 func detachMac() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second) // 30 s of it may go to waiting for a hot-plugged volume's release
 	defer cancel()
-	return detachMacAt(macShare, macMountRoot, func(args ...string) error {
-		// hdiutil's detach of a hot-plugged volume waits on Disk Arbitration
-		// like diskutil does; the BSD unmount does not, and the host unplugs
-		// the disk itself. Never forced: a busy volume goes through release.
-		if args[0] == "detach" && len(args) > 1 {
-			if _, err := os.Stat(filepath.Join(macShare, filepath.Base(args[1]), ".block")); err == nil {
-				_, err := macRun(ctx, nil, "sudo", "-n", "/sbin/umount", args[1])
-				return err
-			}
-		}
-		return macCommandContext(ctx, args...)
-	}, measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
+	return detachMacAt(macShare, macMountRoot, macDetachCommand(ctx, macShare, macRun, func(args ...string) error { return macCommandContext(ctx, args...) }), measureMac, func(base string, kill bool) { releaseMac(ctx, base, kill) }, func() {
 		select {
 		case <-ctx.Done():
 		case <-time.After(time.Second):
 		}
 	})
+}
+
+// macDetachCommand runs hdiutil, except that it unmounts a volume the host
+// hot-plugged (marked .block in share) with the BSD umount: hdiutil's detach
+// waits about 10 s on Disk Arbitration, and the host unplugs the disk itself.
+// Never forced: a busy volume goes through release.
+func macDetachCommand(ctx context.Context, share string, run macRunner, hdiutil func(...string) error) func(...string) error {
+	return func(args ...string) error {
+		if args[0] == "detach" && len(args) > 1 {
+			if _, err := os.Stat(filepath.Join(share, filepath.Base(args[1]), ".block")); err == nil {
+				_, err := run(ctx, nil, "sudo", "-n", "/sbin/umount", args[1])
+				return err
+			}
+		}
+		return hdiutil(args...)
+	}
 }
 func measureMac(path string) (int64, int64, error) {
 	var stat unix.Statfs_t
