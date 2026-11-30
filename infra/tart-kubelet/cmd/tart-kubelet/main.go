@@ -443,10 +443,20 @@ func main() {
 			// --usb-disk-requests; upstream Tart would refuse every runner VM.
 			// A host on upstream Tart keeps share-backed volumes, which macOS 27
 			// guests decline, so their jobs run cold.
-			if version, err := tartClient.Version(context.Background()); err == nil && strings.Contains(version, "-tuist.") {
-				customVolumes.Disks = &podagent.USBDisks{Root: filepath.Join(runnerCacheRoot, "block"), Shares: customVolumes.Root}
-			} else {
+			// The patched Tart hot-plugs only on a macOS 27 host and otherwise
+			// stops the VM, whatever its guest, so older hosts keep them off.
+			versionCtx, cancelVersion := context.WithTimeout(context.Background(), 30*time.Second)
+			version, err := tartClient.Version(versionCtx)
+			hostOS, hostErr := exec.CommandContext(versionCtx, "sw_vers", "-productVersion").Output()
+			cancelVersion()
+			hostMajor, _ := strconv.Atoi(strings.SplitN(strings.TrimSpace(string(hostOS)), ".", 2)[0])
+			switch {
+			case err != nil || !strings.Contains(version, "-tuist."):
 				setupLog.Info("block cache volumes need a Tart built from infra/tart-build; leaving them off", "tart", version, "error", err)
+			case hostErr != nil || hostMajor < 27:
+				setupLog.Info("block cache volumes need a macOS 27 host; leaving them off", "host", strings.TrimSpace(string(hostOS)), "error", hostErr)
+			default:
+				customVolumes.Disks = &podagent.USBDisks{Root: filepath.Join(runnerCacheRoot, "block"), Shares: customVolumes.Root}
 			}
 		}
 		if err := mgr.Add(customVolumes); err != nil {
