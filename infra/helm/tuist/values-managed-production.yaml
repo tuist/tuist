@@ -1598,23 +1598,14 @@ rackFleet:
     sizeGi: 4096
     prewarm:
       - "26.6"
-      - "27.2-macos-27"
       - "26.5"
       - "26.3"
       - "26.0.1"
       - "26.1.1"
       - "26.4.1"
       - "27.3-beta"
-      - "27.0-macos-27"
-      - "27.1-macos-27"
-      - "26.6-macos-27"
-      - "26.5-macos-27"
-      - "26.4.1-macos-27"
-      - "26.3-macos-27"
-      - "26.1.1-macos-27"
-      - "26.0.1-macos-27"
-      - "27.3-beta-macos-27"
       - "bundle-27"
+      - "bundle-27-macos-27"
     resources:
       requests:
         cpu: 500m
@@ -1955,32 +1946,6 @@ rackFleet:
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 8
           maxReplicas: 52
-      # Golden Gate (`-macos-27`) pools take their Tahoe twin's settings, so
-      # an account that moves its profile to Golden Gate gets the same warm
-      # runners it had: 27.2 keeps one runner and learns up to sixteen
-      # (Qonto's fan-outs, p90 8, p99 11, up to 14); 26.6 keeps one; 27.1
-      # learns up to eleven; 27.0's 16 vCPU pool learns up to three; the rest
-      # take the rack default above. Learned floors follow each pool's own
-      # jobs, and every floor yields to queued jobs, so a pool nobody picks
-      # costs at most the runner it keeps.
-      "27.2-macos-27":
-        autoscaling:
-          enabled: true
-          minWarmPoolFloor: 1
-          maxLearnedWarmPoolFloor: 16
-          maxReplicas: 52
-      "26.6-macos-27":
-        autoscaling:
-          enabled: true
-          minWarmPoolFloor: 1
-          maxLearnedWarmPoolFloor: 8
-          maxReplicas: 52
-      "27.1-macos-27":
-        autoscaling:
-          enabled: true
-          minWarmPoolFloor: 0
-          maxLearnedWarmPoolFloor: 11
-          maxReplicas: 52
       # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Every account's Tahoe
       # 27.0-27.2 profiles run on it since 2026-11-30, and those Xcodes have
       # no Tahoe image of their own. Its image ranks in the golden budget by demand
@@ -1996,7 +1961,16 @@ rackFleet:
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 16
           maxReplicas: 52
-      "27.0-macos-27":
+      # The Golden Gate Xcode 27 bundle, every macOS 27 profile's pool. It
+      # takes Tahoe bundle-27's settings, not a lower floor, so an account
+      # that moves to Golden Gate keeps the warm runners it had (Qonto's
+      # fan-outs reached 14 at once).
+      "bundle-27-macos-27":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 1
+          maxLearnedWarmPoolFloor: 16
+          maxReplicas: 52
         shapes:
           16vcpu-48gb:
             autoscaling:
