@@ -161,25 +161,46 @@ replace() {
   wait_idle "$pod"
   echo "Replacing $pod on $node (its sandboxes pause and resume)"
   k delete pod "$pod" --wait=true --timeout=180s
-  # The DaemonSet pins its replacement to the node by affinity; the Pod has
-  # no nodeName until the scheduler finds room for it.
-  new=""
-  for _ in $(seq 1 60); do
-    new=$(k get pods -l "$selector" -o json | jq -r --arg n "$node" --arg p "$pod" '
-      [.items[] | select(.metadata.name != $p)
-        | select(.spec.nodeName == $n or any(
-            .spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[]?.matchFields[]?;
-            .key == "metadata.name" and any(.values[]; . == $n)))
-        | .metadata.name][0] // ""')
-    [ -n "$new" ] && break
+  # Wait in steps of at most a minute and look up the node's replacement
+  # again before each: the kubelet can reject or evict one (under
+  # DiskPressure, for instance), and the DaemonSet then creates another.
+  local deadline=$((SECONDS + ready_wait_seconds)) new seen="" left
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    new=$(replacement_on "$node" "$pod")
+    if [ -z "$new" ]; then
+      sleep "$sleep_step"
+      continue
+    fi
+    if [ -n "$seen" ] && [ "$new" != "$seen" ]; then
+      echo "::warning::$seen on $node is gone or failed; waiting for $new instead"
+    fi
+    seen=$new
+    left=$((deadline - SECONDS))
+    [ "$left" -le 60 ] || left=60
+    [ "$left" -ge 1 ] || left=1
+    k wait --for=condition=Ready "pod/$new" --timeout="${left}s" && return 0
     sleep "$sleep_step"
   done
-  [ -n "$new" ] || { echo "::error::No replacement sandboxd Pod on $node"; return 1; }
-  if ! k wait --for=condition=Ready "pod/$new" --timeout="${ready_wait_seconds}s"; then
-    echo "::error::$new on $node was not ready within ${ready_wait_seconds}s: $(k get pod "$new" \
+  if [ -z "$seen" ]; then
+    echo "::error::No replacement sandboxd Pod on $node within ${ready_wait_seconds}s"
+  else
+    echo "::error::$seen on $node was not ready within ${ready_wait_seconds}s: $(k get pod "$seen" \
       -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' 2>/dev/null || true)"
-    return 1
   fi
+  return 1
+}
+
+# The DaemonSet's Pod for a node other than <old pod>, or nothing. The
+# DaemonSet pins it to the node by affinity, so it has no nodeName until the
+# scheduler finds room for it. A Pod the kubelet rejected or evicted (Failed)
+# or one being deleted does not count: the DaemonSet replaces it.
+replacement_on() {
+  k get pods -l "$selector" -o json | jq -r --arg n "$1" --arg p "$2" '
+    [.items[] | select(.metadata.name != $p and .status.phase != "Failed" and .metadata.deletionTimestamp == null)
+      | select(.spec.nodeName == $n or any(
+          .spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[]?.matchFields[]?;
+          .key == "metadata.name" and any(.values[]; . == $n)))
+      | .metadata.name][0] // ""'
 }
 
 # upgrade_in_place <pod> <node> <container id> <image to patch in | "" to SIGTERM>

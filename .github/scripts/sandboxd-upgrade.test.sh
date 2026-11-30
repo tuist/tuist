@@ -56,6 +56,7 @@ scenario() {
   jq -n --arg c "$config" '{data: {"config.env": $c}}' > "$state/cm.json"
   [ -n "${NODE_TAINTS:-}" ] && jq -n --argjson t "$NODE_TAINTS" '{metadata: {name: "node-1", labels: {}}, spec: {taints: $t}}' > "$state/node.json"
   [ "$3" = yes ] && touch "$state/arms"
+  [ -n "${EVICT:-}" ] && touch "$state/evict"
   echo "${4:-$config_sum}" > "$state/loaded"
   cat > "$state/bin/kubectl" <<EOF
 #!/usr/bin/env bash
@@ -74,7 +75,12 @@ case "$1 $2" in
   "get pods")
     # After a delete, the DaemonSet's replacement: pinned to the node by
     # affinity and still unscheduled, so without a nodeName.
-    if [ -e "$state/order" ]; then
+    # With EVICT, the kubelet evicts that first replacement (it stays
+    # listed as Failed) and the DaemonSet creates sandboxd-z.
+    if [ -e "$state/evicted" ]; then
+      jq -n '{items: [{metadata: {name: "sandboxd-y"}, spec: {nodeName: "node-1"}, status: {phase: "Failed", reason: "Evicted"}},
+        {metadata: {name: "sandboxd-z"}, spec: {nodeName: "node-1"}}]}'
+    elif [ -e "$state/order" ]; then
       jq -n '{items: [{metadata: {name: "sandboxd-y"}, spec: {affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: "metadata.name", operator: "In", values: ["node-1"]}]}]}}}}}]}'
     else
       cat "$state/pods.json"
@@ -97,6 +103,11 @@ case "$1 $2" in
     fi ;;
   "patch pod") echo "${!#}" > "$state/patch"; touch "$state/patched" ;;
   "delete pod") echo "$*" >> "$state/order" ;;
+  "wait --for=condition=Ready")
+    if [ -e "$state/evict" ] && [ "$3" = pod/sandboxd-y ]; then
+      touch "$state/evicted"
+      exit 1
+    fi ;;
   "exec sandboxd-x")
     if [[ "$*" == *kill* ]]; then
       touch "$state/patched" "$state/killed"
@@ -153,7 +164,11 @@ scenario sha-old sha-oldvmm yes
 check "a vmm image change replaces the Pod" \
   '[ ! -e "$state/patched" ] && grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^annotate" "$state/calls"'
 check "a replacement still waiting to be scheduled on the node is found and awaited" \
-  'grep -q "^wait --for=condition=Ready pod/sandboxd-y --timeout=600s" "$state/calls"'
+  'grep -q "^wait --for=condition=Ready pod/sandboxd-y --timeout=60s" "$state/calls"'
+
+EVICT=1 scenario sha-old sha-oldvmm yes
+check "a replacement the kubelet evicts is followed by the DaemonSet's next one" \
+  'grep -q "^wait --for=condition=Ready pod/sandboxd-z" "$state/calls" && grep -q "sandboxd-y on node-1 is gone or failed; waiting for sandboxd-z" "$state/out"'
 
 scenario sha-new sha-vmm yes
 check "a current Pod is left alone" \
