@@ -62,3 +62,37 @@ subjects:
     name: {{ include "pomerium.serviceAccountName" . }}
     namespace: {{ .Release.Namespace }}
 {{- end }}
+{{- if and .Values.orbAccess.enabled .Values.orbAccess.ssh.enabled }}
+---
+# The orb listener's `/orb-ssh/<machine>` route reads the target's
+# tailnet egress Service and tunnels only to one labelled as a macOS
+# host's (`tuist.dev/macmini-egress`). Read-only, Services only, in the
+# egress namespace only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "pomerium.fullname" . }}-orb-ssh
+  namespace: {{ .Values.orbAccess.ssh.egressNamespace }}
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "pomerium.fullname" . }}-orb-ssh
+  namespace: {{ .Values.orbAccess.ssh.egressNamespace }}
+  labels:
+    {{- include "pomerium.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "pomerium.fullname" . }}-orb-ssh
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pomerium.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

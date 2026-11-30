@@ -133,6 +133,10 @@ spec:
               value: {{ required "orbAccess.workspaceID is required" .Values.orbAccess.workspaceID | quote }}
             - name: ORB_PROJECT_ID
               value: {{ required "orbAccess.projectID is required" .Values.orbAccess.projectID | quote }}
+            {{- if .Values.orbAccess.ssh.enabled }}
+            - name: ORB_SSH_EGRESS_NAMESPACE
+              value: {{ required "orbAccess.ssh.egressNamespace is required" .Values.orbAccess.ssh.egressNamespace | quote }}
+            {{- end }}
             {{- end }}
           ports:
             - name: imp-health
