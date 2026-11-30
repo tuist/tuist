@@ -3728,6 +3728,14 @@ kataContainers:
   # left under 1 GiB for page cache and the host OOM-killed QEMU
   # (2026-11-19 probe). Shared-CPU pools keep `kata-qemu`.
   exclusivePodFixedMemoryPercent: 4
+  # podFixed CPU of those kata-qemu-<size> RuntimeClasses; empty takes
+  # podFixed.cpu. An exclusive Pod's QEMU, virtiofsd and shim run in its own
+  # cgroup (sandbox_cgroup_only) on its exclusive cores, which the CPU
+  # manager sizes from the budget alone, so this CPU is never theirs: it only
+  # takes scheduler room from the shared Pods beside the runner. A 16 vCPU
+  # runner on 15 dedicated cores pins 30 of a RISE-L's 31 allocatable CPUs,
+  # and 250m here left the host's DaemonSets and daemons too little.
+  exclusivePodFixedCPU: ""
 
 runnersController:
   replicaCount: 1
