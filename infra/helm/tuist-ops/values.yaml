@@ -66,6 +66,16 @@ paging:
     teamId: ""
   customers: []
 
+# Approved SSH from Amp orbs to macOS hosts (`TuistOps.HostSSH`, Atlas'
+# `request_host_ssh`). tuist-ops signs each orb's throwaway key with the
+# host SSH CA. Enabling it requires the `host_ssh_ca_key` field in the
+# TUIST_OPS_BOT item: an unencrypted OpenSSH Ed25519 private key
+# (`ssh-keygen -t ed25519 -N '' -C tuist-host-ssh-ca`). Its public half
+# goes in the tuist chart's `macosFleet.hostSSH.caPublicKey`. Off, every
+# certificate request fails.
+hostSSH:
+  enabled: false
+
 # Internal name used by the tailscale operator to expose this
 # Service as a tailnet device. Pomerium pods in workload clusters
 # dial this hostname through their cluster's tailscale-egress

@@ -32,6 +32,15 @@ defmodule TuistOps.Environment do
   def project_access_signing_key, do: System.get_env("PROJECT_ACCESS_SIGNING_KEY")
 
   @doc """
+  Unencrypted OpenSSH Ed25519 private key of the host SSH CA, which
+  signs the certificates orbs use to reach macOS hosts
+  (`TuistOps.HostSSH`). nil when unset: every certificate request then
+  fails. The hosts trust its public half (`hostSSH.caPublicKey` in the
+  tuist chart).
+  """
+  def host_ssh_ca_key, do: System.get_env("HOST_SSH_CA_KEY")
+
+  @doc """
   The `aud` claim stamped on grant tokens. The customer server pins
   this to reject a token minted for a different environment. Defaults
   to `"tuist-server"`; set `OPERATOR_GRANT_AUDIENCE` per env.

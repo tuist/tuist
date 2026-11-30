@@ -22,6 +22,17 @@ secrets, and CNPG database, independent of the customer server.
   role, refuses staging, posts nothing to Slack, and grants each Atlas
   approval ID once. It is the only way to elevate an orb thread; Slack
   `/elevate` rejects `--thread`.
+- `POST /api/v1/atlas/ssh-certificates` (`TuistOps.HostSSH`) signs an orb's
+  throwaway Ed25519 key for one macOS host after a person approved Atlas'
+  `request_host_ssh`, in every env including staging. Same Atlas trust and
+  tailnet-role check as elevations; each approval issues once. The
+  certificate's principal is `diag@<machine>`, its KeyID names approver,
+  thread and approval, and it carries `source-address 100.64.0.0/10` and
+  only `permit-pty`; keep all of those. The CA private key
+  (`HOST_SSH_CA_KEY`) never leaves tuist-ops. `GET /api/v1/ssh-grants/:machine`
+  is the kube-impersonator's tailnet-only check before it opens a tunnel; like
+  `/api/v1/policy` it reads the orb identity headers only on `kube-orb-<env>`
+  hosts.
 - Canary/production cluster access defaults to `view`; staging's write tier is
   standing access and `/elevate staging` is rejected. Read `infra/AGENTS.md` for the human-only
   `/elevate` request/approval flow; agents must never request or approve elevation.

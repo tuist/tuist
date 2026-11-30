@@ -23,6 +23,7 @@ defmodule TuistOpsWeb.Router do
 
   pipeline :atlas_api do
     plug :accepts, ["json"]
+    plug TuistOpsWeb.Plugs.AtlasIdentityPlug
   end
 
   pipeline :health do
@@ -82,15 +83,20 @@ defmodule TuistOpsWeb.Router do
     # header and x-pomerium-claim-email, so the path is ignored.
     match :*, "/policy", PolicyController, :evaluate
     match :*, "/policy/*_path", PolicyController, :evaluate
+
+    # The sidecar's `/orb-ssh/<machine>` tunnel asks whether the orb's
+    # thread holds an unexpired host SSH grant (`TuistOps.HostSSH`).
+    get "/ssh-grants/:machine", SSHGrantController, :show
   end
 
-  # Atlas calls this after a person approved the exact call there.
-  # Publicly routed through Pomerium; the controller requires Atlas'
+  # Atlas calls these after a person approved the exact call there.
+  # Publicly routed through Pomerium; the pipeline requires Atlas'
   # ServiceAccount token for the `ops.tuist.dev` audience.
   scope "/api/v1/atlas", TuistOpsWeb do
     pipe_through :atlas_api
 
     post "/elevations", AtlasElevationController, :create
+    post "/ssh-certificates", AtlasSSHCertificateController, :create
   end
 
   scope "/api/v1", TuistOpsWeb do
