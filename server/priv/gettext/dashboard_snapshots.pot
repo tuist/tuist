@@ -13,7 +13,7 @@ msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:447
 #: lib/tuist_web/live/snapshot_build_live.ex:528
-#: lib/tuist_web/live/snapshot_history_live.ex:204
+#: lib/tuist_web/live/snapshot_history_live.ex:205
 #, elixir-autogen, elixir-format
 msgid "%{percentage}% of pixels changed"
 msgstr ""
@@ -23,7 +23,7 @@ msgstr ""
 msgid "%{percentage}% of pixels differ, within the %{threshold}% threshold"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:838
+#: lib/tuist_web/live/snapshot_build_live.ex:871
 #, elixir-autogen, elixir-format
 msgid "Added"
 msgstr ""
@@ -54,8 +54,8 @@ msgstr ""
 msgid "Approve changes"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:758
-#: lib/tuist_web/live/snapshot_build_live.ex:873
+#: lib/tuist_web/live/snapshot_build_live.ex:775
+#: lib/tuist_web/live/snapshot_build_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "Approved"
 msgstr ""
@@ -63,11 +63,11 @@ msgstr ""
 #: lib/tuist_web/live/snapshot_build_live.ex:249
 #: lib/tuist_web/live/snapshot_build_live.ex:617
 #: lib/tuist_web/live/snapshot_build_live.ex:641
-#: lib/tuist_web/live/snapshot_build_live.ex:663
-#: lib/tuist_web/live/snapshot_build_live.ex:664
-#: lib/tuist_web/live/snapshot_build_live.ex:678
-#: lib/tuist_web/live/snapshot_build_live.ex:679
-#: lib/tuist_web/live/snapshot_build_live.ex:872
+#: lib/tuist_web/live/snapshot_build_live.ex:667
+#: lib/tuist_web/live/snapshot_build_live.ex:670
+#: lib/tuist_web/live/snapshot_build_live.ex:690
+#: lib/tuist_web/live/snapshot_build_live.ex:693
+#: lib/tuist_web/live/snapshot_build_live.ex:905
 #, elixir-autogen, elixir-format
 msgid "Baseline"
 msgstr ""
@@ -93,7 +93,7 @@ msgstr ""
 msgid "Catch visual regressions on every pull request"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:837
+#: lib/tuist_web/live/snapshot_build_live.ex:870
 #, elixir-autogen, elixir-format
 msgid "Changed"
 msgstr ""
@@ -114,7 +114,7 @@ msgstr ""
 msgid "Complete"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_history_live.ex:154
+#: lib/tuist_web/live/snapshot_history_live.ex:155
 #, elixir-autogen, elixir-format
 msgid "Current"
 msgstr ""
@@ -125,24 +125,24 @@ msgid "Custom"
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:652
-#: lib/tuist_web/live/snapshot_build_live.ex:653
-#: lib/tuist_web/live/snapshot_build_live.ex:851
-#: lib/tuist_web/live/snapshot_history_live.ex:213
+#: lib/tuist_web/live/snapshot_build_live.ex:655
+#: lib/tuist_web/live/snapshot_build_live.ex:884
+#: lib/tuist_web/live/snapshot_history_live.ex:214
 #, elixir-autogen, elixir-format
 msgid "Diff"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:870
+#: lib/tuist_web/live/snapshot_build_live.ex:903
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_history_live.ex:92
+#: lib/tuist_web/live/snapshot_history_live.ex:93
 #, elixir-autogen, elixir-format
 msgid "File"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_history_live.ex:96
+#: lib/tuist_web/live/snapshot_history_live.ex:97
 #, elixir-autogen, elixir-format
 msgid "Group"
 msgstr ""
@@ -182,15 +182,15 @@ msgstr ""
 msgid "Last uploaded"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:875
+#: lib/tuist_web/live/snapshot_build_live.ex:908
 #, elixir-autogen, elixir-format
 msgid "Needs review"
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:623
 #: lib/tuist_web/live/snapshot_build_live.ex:642
-#: lib/tuist_web/live/snapshot_build_live.ex:667
-#: lib/tuist_web/live/snapshot_build_live.ex:668
+#: lib/tuist_web/live/snapshot_build_live.ex:675
+#: lib/tuist_web/live/snapshot_build_live.ex:678
 #, elixir-autogen, elixir-format
 msgid "New"
 msgstr ""
@@ -200,7 +200,7 @@ msgstr ""
 msgid "New image opacity"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:871
+#: lib/tuist_web/live/snapshot_build_live.ex:904
 #, elixir-autogen, elixir-format
 msgid "No changes"
 msgstr ""
@@ -216,7 +216,7 @@ msgid "No snapshots match this search."
 msgstr ""
 
 #: lib/tuist_web/live/snapshot_build_live.ex:241
-#: lib/tuist_web/live/snapshot_build_live.ex:724
+#: lib/tuist_web/live/snapshot_build_live.ex:741
 #: lib/tuist_web/live/snapshot_commit_live.ex:169
 #, elixir-autogen, elixir-format
 msgid "None"
@@ -237,18 +237,18 @@ msgstr ""
 msgid "Nothing, no earlier snapshots"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:853
-#: lib/tuist_web/live/snapshot_history_live.ex:215
+#: lib/tuist_web/live/snapshot_build_live.ex:886
+#: lib/tuist_web/live/snapshot_history_live.ex:216
 #, elixir-autogen, elixir-format
 msgid "Onion"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:869
+#: lib/tuist_web/live/snapshot_build_live.ex:902
 #, elixir-autogen, elixir-format
 msgid "Processing"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:721
+#: lib/tuist_web/live/snapshot_build_live.ex:738
 #, elixir-autogen, elixir-format
 msgid "Pull request"
 msgstr ""
@@ -259,18 +259,18 @@ msgstr ""
 msgid "Reject changes"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:757
-#: lib/tuist_web/live/snapshot_build_live.ex:874
+#: lib/tuist_web/live/snapshot_build_live.ex:774
+#: lib/tuist_web/live/snapshot_build_live.ex:907
 #, elixir-autogen, elixir-format
 msgid "Rejected"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:839
+#: lib/tuist_web/live/snapshot_build_live.ex:872
 #, elixir-autogen, elixir-format
 msgid "Removed"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:840
+#: lib/tuist_web/live/snapshot_build_live.ex:873
 #, elixir-autogen, elixir-format
 msgid "Renamed"
 msgstr ""
@@ -285,7 +285,7 @@ msgstr ""
 msgid "Same changes as %{commit}"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_history_live.ex:88
+#: lib/tuist_web/live/snapshot_history_live.ex:89
 #, elixir-autogen, elixir-format
 msgid "Set"
 msgstr ""
@@ -296,13 +296,13 @@ msgstr ""
 msgid "Set:"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:850
-#: lib/tuist_web/live/snapshot_history_live.ex:212
+#: lib/tuist_web/live/snapshot_build_live.ex:883
+#: lib/tuist_web/live/snapshot_history_live.ex:213
 #, elixir-autogen, elixir-format
 msgid "Side by side"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:841
+#: lib/tuist_web/live/snapshot_build_live.ex:874
 #, elixir-autogen, elixir-format
 msgid "Skipped"
 msgstr ""
@@ -338,12 +338,12 @@ msgstr ""
 msgid "Still being compared with the baseline."
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_history_live.ex:107
+#: lib/tuist_web/live/snapshot_history_live.ex:108
 #, elixir-autogen, elixir-format
 msgid "Tags"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:842
+#: lib/tuist_web/live/snapshot_build_live.ex:875
 #, elixir-autogen, elixir-format
 msgid "Unchanged"
 msgstr ""
@@ -353,8 +353,8 @@ msgstr ""
 msgid "Unknown"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:852
-#: lib/tuist_web/live/snapshot_history_live.ex:214
+#: lib/tuist_web/live/snapshot_build_live.ex:885
+#: lib/tuist_web/live/snapshot_history_live.ex:215
 #, elixir-autogen, elixir-format
 msgid "Wipe"
 msgstr ""
@@ -426,12 +426,12 @@ msgstr ""
 msgid "Group:"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_history_live.ex:124
+#: lib/tuist_web/live/snapshot_history_live.ex:125
 #, elixir-autogen, elixir-format
 msgid "Timeline"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_history_live.ex:188
+#: lib/tuist_web/live/snapshot_history_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Show older versions"
 msgstr ""
@@ -487,12 +487,12 @@ msgstr ""
 msgid "Previous image"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:766
+#: lib/tuist_web/live/snapshot_build_live.ex:783
 #, elixir-autogen, elixir-format
 msgid "Not reviewed"
 msgstr ""
 
-#: lib/tuist_web/live/snapshot_build_live.ex:765
+#: lib/tuist_web/live/snapshot_build_live.ex:782
 #, elixir-autogen, elixir-format
 msgid "Review"
 msgstr ""
