@@ -7,6 +7,12 @@ set -euo pipefail
 # lists them in ready_shapes). Fails on a template build failure, so a broken
 # image fails the deploy instead of the account's actions.
 #
+# A worker without floor slots (workers.sharedHosts.floorSlots: 0, production)
+# starts its VMs' container at 1 GiB, too small for any shape, so its daemon
+# builds none at startup and logs each one as left for its first create. That
+# worker passes once it has deferred both and built none; canary keeps a
+# floor slot, so its workers still build the template before production.
+#
 # Usage: remote-execution-worker-templates.sh <namespace> <pod> <template tag>
 namespace=$1
 pod=$2
@@ -26,6 +32,13 @@ for _ in $(seq 1 120); do
       else empty end' <<< "$log" | awk '{n += $1} END {print n + 0}')
   if [ "$ready" -ge 2 ]; then
     echo "$pod has its templates ready"
+    exit 0
+  fi
+  deferred=$(jq -Rr --arg tag "$tag" '
+    fromjson? | select(.tag == $tag and (.msg | startswith("leaving a template shape for its first create")))
+    | .shape' <<< "$log" | sort -u | wc -l)
+  if [ "$ready" -eq 0 ] && [ "$deferred" -ge 2 ]; then
+    echo "::notice::$pod has no room to prebuild template $tag (no floor slots); its shapes build on their first create"
     exit 0
   fi
   sleep 5

@@ -89,6 +89,12 @@ defmodule Tuist.Sandboxes.Capacity do
   @vm_overhead_bytes 64 * @mib
   # Room the filesystem must keep beyond the next memory image.
   @disk_headroom_bytes 1024 * @mib
+  # Share of the data filesystem kept free for the kubelet. The runner hosts
+  # evict at imagefs.available<15% (infra/k8s/clusters/bare-metal.yaml), and
+  # /data also holds the runner-cache image and the Kata devmapper pool, so a
+  # placement that only fits beside the next memory image still drove hosts
+  # into eviction (2026-11-30).
+  @kubelet_free_percent 15
   # Per sandbox beyond its three images: the vmstate file, the capped
   # console log and metadata.
   @sandbox_disk_overhead_bytes 64 * @mib
@@ -158,12 +164,14 @@ defmodule Tuist.Sandboxes.Capacity do
     # `cpu_free_milli` (their nodes' daemons keep their CPU request), and
     # controllers before reclaimable CPU send no `cpu_reclaimable_milli`.
     warm = Map.get(params, "warm_bytes", 0)
+    warm_cpu = Map.get(params, "warm_cpu_milli", 0)
     cpu_free = params["cpu_free_milli"]
     cpu_reclaimable = Map.get(params, "cpu_reclaimable_milli", 0)
     # Controllers before the per-node budget send no `sibling_memory_bytes`.
     sibling = params["sibling_memory_bytes"]
 
     with true <- count?(warm),
+         true <- count?(warm_cpu),
          true <- is_nil(sibling) or count?(sibling),
          true <- valid_name?(name),
          true <- valid_name?(pod),
@@ -177,6 +185,7 @@ defmodule Tuist.Sandboxes.Capacity do
         allocation_cpu_reclaimable_milli: cpu_reclaimable,
         allocation_reclaim: reclaim,
         allocation_warm_bytes: warm,
+        allocation_warm_cpu_milli: warm_cpu,
         allocation_sibling_memory_bytes: sibling
       })
     else
@@ -335,6 +344,23 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   defp warm_bytes(_row, _node), do: 0
+
+  # The CPU request a remote execution worker is kept at for its warm slots
+  # (`allocation_warm_cpu_milli`), under the same conditions as its memory.
+  defp warm_cpu_milli(
+         %SandboxNode{
+           pod_name: pod,
+           allocation_reclaim: false,
+           allocation_observed_at: %DateTime{} = at,
+           allocation_warm_cpu_milli: warm
+         },
+         %{elastic: %{pod_name: pod}}
+       )
+       when is_integer(warm) do
+    if fresh_allocation?(at), do: warm, else: 0
+  end
+
+  defp warm_cpu_milli(_row, _node), do: 0
 
   # A grant authorizes new work, never a speculative memory reservation.
   # Non-elastic nodes remain usable for standalone development daemons.
@@ -717,8 +743,11 @@ defmodule Tuist.Sandboxes.Capacity do
 
       fits_filesystem =
         case node do
-          %{disk: %{available_bytes: available}} when is_integer(available) -> available >= ceiling + @disk_headroom_bytes
-          _node -> true
+          %{disk: %{available_bytes: available}} when is_integer(available) ->
+            available >= ceiling + @disk_headroom_bytes + kubelet_free_bytes(node)
+
+          _node ->
+            true
         end
 
       if fits_budget and fits_filesystem do
@@ -741,11 +770,18 @@ defmodule Tuist.Sandboxes.Capacity do
   Whether the filesystem has room for the sandbox's next pause, which
   writes a full memory image beside the previous one.
   """
-  def disk_space?(%{disk: %{available_bytes: available}}, sandbox) when is_integer(available) do
-    available >= pause_bytes(sandbox) + @disk_headroom_bytes
+  def disk_space?(%{disk: %{available_bytes: available}} = node, sandbox) when is_integer(available) do
+    available >= pause_bytes(sandbox) + @disk_headroom_bytes + kubelet_free_bytes(node)
   end
 
   def disk_space?(_node, _sandbox), do: true
+
+  # A daemon that reports no filesystem size (an older one) keeps only the
+  # headroom above.
+  defp kubelet_free_bytes(%{disk: %{total_bytes: total}}) when is_integer(total),
+    do: div(total * @kubelet_free_percent, 100)
+
+  defp kubelet_free_bytes(_node), do: 0
 
   def ready_nodes(template) when is_binary(template) do
     Enum.filter(
@@ -1852,8 +1888,12 @@ defmodule Tuist.Sandboxes.Capacity do
   # The server's own ceiling (`Environment.sandbox_cpu_ceiling_milli/0`,
   # from the chart) wins over the one the daemon reports, so raising it rolls
   # only the server: a daemon restart pauses every sandbox on its node.
-  defp cpu_ceiling_milli(%{elastic: elastic}) do
-    Environment.sandbox_cpu_ceiling_milli() || Map.get(elastic, :cpu_ceiling_milli)
+  # A remote execution worker keeps its own: its ceiling is its slots', not
+  # an agent sandbox daemon's.
+  defp cpu_ceiling_milli(%{elastic: elastic} = node) do
+    if execution_daemon?(node),
+      do: Map.get(elastic, :cpu_ceiling_milli),
+      else: Environment.sandbox_cpu_ceiling_milli() || Map.get(elastic, :cpu_ceiling_milli)
   end
 
   @doc "Moves every connected node's daemon CPU request to its sandboxes' guarantee (`sync_cpu/1`)."
@@ -1923,7 +1963,14 @@ defmodule Tuist.Sandboxes.Capacity do
            &cpu_target(desired, &1, room)
          ) do
       {:ok, milli, applied?} ->
-        if applied?, do: KeyValueStore.put(cache_key, milli, ttl: @cpu_request_cache_ttl)
+        # A request the kubelet has not applied yet drops the cached one:
+        # a later sync back to that value would otherwise read as unchanged
+        # and leave the pending request in place until the cache expired,
+        # as when a reserved host takes a worker's warm slots away.
+        if applied?,
+          do: KeyValueStore.put(cache_key, milli, ttl: @cpu_request_cache_ttl),
+          else: KeyValueStore.invalidate(cache_key)
+
         {:ok, milli}
 
       {:error, reason} ->
@@ -1931,11 +1978,25 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
-  # A recently paused sandbox keeps its guarantee, like its memory
+  # A remote execution worker's request is its warm slots' CPU
+  # (`warm_cpu_milli/2`), never below its floor: the fleet-wide floor's CPU
+  # is held only on the workers the compute allocator packed it onto, and a
+  # stale or revoked grant leaves only the chart's floor. Its VMs burst into
+  # idle cores like agent sandboxes do.
+  #
+  # Elsewhere a recently paused sandbox keeps its guarantee, like its memory
   # (`recently_paused/1`), unless CI is reclaiming the node.
   defp desired_cpu_milli(%{name: node_name, elastic: %{cpu_floor_milli: floor}} = node) do
-    held = if ci_reclaim?(node_name), do: [], else: recently_paused(node_name)
-    min(floor + guaranteed_cpu_milli(node_name, held), cpu_ceiling_milli(node))
+    if execution_daemon?(node) do
+      SandboxNode
+      |> Repo.get(node_name)
+      |> warm_cpu_milli(node)
+      |> max(floor)
+      |> min(cpu_ceiling_milli(node))
+    else
+      held = if ci_reclaim?(node_name), do: [], else: recently_paused(node_name)
+      min(floor + guaranteed_cpu_milli(node_name, held), cpu_ceiling_milli(node))
+    end
   end
 
   defp guaranteed_cpu_milli(node_name, held) do
@@ -2075,11 +2136,12 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   # Millicores no Pod requests and no execution VM on the daemon uses. The
-  # grant counts what Pods request, and the worker's request does not grow
-  # with its guests, so their vCPUs come off it. An idle warm runner's CPU
-  # is not counted: its cores stay exclusive until it is retired. A shared
-  # host without a fresh grant counts as having none; a dedicated host has
-  # its own cores.
+  # grant counts what Pods request, the worker's included, and that request
+  # does not grow with its guests, so their vCPUs come off it; the CPU it
+  # holds for its warm slots is its VMs' and counts as room. An idle warm
+  # runner's CPU is not counted: its cores stay exclusive until it is
+  # retired. A shared host without a fresh grant counts as having none; a
+  # dedicated host has its own cores.
   defp execution_cpu_room(%{name: node_name} = node) do
     available =
       if elastic?(node) do
@@ -2087,10 +2149,11 @@ defmodule Tuist.Sandboxes.Capacity do
           %SandboxNode{
             allocation_reclaim: false,
             allocation_observed_at: %DateTime{} = at,
-            allocation_cpu_free_milli: free
+            allocation_cpu_free_milli: free,
+            allocation_warm_cpu_milli: warm
           }
           when is_integer(free) ->
-            if fresh_allocation?(at), do: free, else: 0
+            if fresh_allocation?(at), do: free + (warm || 0), else: 0
 
           _no_fresh_grant ->
             0

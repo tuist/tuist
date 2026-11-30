@@ -512,7 +512,8 @@ deploy then rolls workers in every environment, production included, with
   VMs stay in `vmm` and the new daemon re-attaches them, so warm VMs survive
   and the account's pool does not refill. An action executing at that moment
   fails (`exec` ends with the daemon's connection), and Bazel retries it. The
-  node blob cache starts empty, since daemon startup clears it. Where one
+  node blob cache stays on the node's disk, and the new daemon restores it.
+  Where one
   worker is the environment's only execution daemon (staging, canary), no
   daemon is connected for the second or two of the restart. Queued actions
   wait through it: the scheduler keeps its settings while no daemon reports

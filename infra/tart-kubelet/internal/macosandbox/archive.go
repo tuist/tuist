@@ -186,6 +186,13 @@ func (t *TartRuntime) cloneArchived(ctx context.Context, c *tart.Client, vm, tem
 	if src.URL == "" || src.Bytes <= 0 || src.SHA256 == "" {
 		return header, "", false, errors.New("from_archive needs a URL, a size and a checksum")
 	}
+	t.images.RLock()
+	cloned := false
+	defer func() {
+		if !cloned {
+			t.images.RUnlock()
+		}
+	}()
 	current, ok := t.Templates.Image(template)
 	if !ok {
 		return header, "", false, fmt.Errorf("%w: the host has no template %s", ErrArchiveMismatch, template)
@@ -197,14 +204,17 @@ func (t *TartRuntime) cloneArchived(ctx context.Context, c *tart.Client, vm, tem
 	// The overlay holds only the blocks the session wrote, so it needs the
 	// exact image it was cloned from. A release since then moved the
 	// template on; the old image comes from the CI store or the registry,
-	// where its base chunks are usually shared with the current one, and
-	// stays in the sandbox store for the next restore.
+	// where it usually shares the current one's base, so only its overlay
+	// is pulled. collectImages removes it again once nothing uses it.
 	if image != current {
-		if err := ensureImage(ctx, t.Client, t.CIStore, image); err != nil {
+		if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
 			return header, "", false, fmt.Errorf("preparing archived image %s: %w", image, err)
 		}
 	}
-	if err := c.Clone(ctx, image, vm); err != nil {
+	err = c.Clone(ctx, image, vm)
+	cloned = true
+	t.images.RUnlock()
+	if err != nil {
 		return header, "", false, err
 	}
 	dir := filepath.Join(c.HomeDir, "vms", vm)

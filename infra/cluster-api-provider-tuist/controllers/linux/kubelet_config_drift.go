@@ -40,6 +40,16 @@ const KubeletConfigDriftResyncInterval = 10 * time.Minute
 // patches Nodes (providerID, pn-ipv4 label, egress capacity).
 const kubeletConfigHashAnnotation = "tuist.dev/kubelet-config-hash"
 
+// kubeletConfigDrainingAnnotation holds a rollout slot (rolloutSlotsTaken)
+// while a Kata box is cordoned for a kubelet config re-push. Its value says
+// whether the Node was already cordoned by someone else
+// (kataBlockRootfsWasCordoned), in which case it stays cordoned afterwards.
+const kubeletConfigDrainingAnnotation = "tuist.dev/kubelet-config-draining"
+
+// kubeletRolloutRecheck is how soon a box waiting on its rollout slot or on
+// its exclusive-CPU runners is looked at again, instead of the resync.
+const kubeletRolloutRecheck = time.Minute
+
 // kubeletIdentityAnnotation is "certificate" on a Node whose kubelet the drift
 // loop moved onto (or found on) a system:node:<name> certificate, so the other
 // repairs render its unit with --bootstrap-kubeconfig.
@@ -320,7 +330,9 @@ func stampKubeletConfigHash(ctx context.Context, c client.Client, node *corev1.N
 // kubelet, then stamps the Node.
 //
 // Returns requeue=true when it did work or deferred (so the caller re-observes),
-// false when there was nothing to do. Errors are transient: the caller requeues
+// false when there was nothing to do. recheck, when set, is how soon a Kata box
+// waiting in the rolling drain should be looked at again; the repairs after
+// this one still run meanwhile. Errors are transient: the caller requeues
 // with backoff and the next reconcile retries; a persistently unreachable node
 // just keeps retrying, exactly like the bootstrap path.
 func reconcileLinuxKubeletConfigDrift(
@@ -332,8 +344,9 @@ func reconcileLinuxKubeletConfigDrift(
 	kc *kubeconfig.Builder,
 	machineName, fleet, bootstrapUser string,
 	kataRuntime bool,
+	maxDraining int,
 	node *corev1.Node,
-) (requeue bool, err error) {
+) (requeue bool, recheck time.Duration, err error) {
 	logger := log.FromContext(ctx)
 
 	// Mint (idempotently read) the node identity up front: its CA is what the
@@ -352,35 +365,67 @@ func reconcileLinuxKubeletConfigDrift(
 		}
 	}
 	if err != nil {
-		return false, fmt.Errorf("node identity for drift check: %w", err)
+		return false, 0, fmt.Errorf("node identity for drift check: %w", err)
 	}
 	// Rendered for the kubelet the node actually runs, never the one a newer
 	// join would install: a v1.34 kubelet panics on the v1.36 feature gate.
 	k8sMinor := kubeletMinor(node.Status.NodeInfo.KubeletVersion, "")
 	desired := desiredKubeletConfigHash(ca, k8sMinor, kataRuntime, identityMode.Certificates)
+	slot := node.Annotations[kubeletConfigDrainingAnnotation]
 	if node.Annotations[kubeletConfigHashAnnotation] == desired {
-		return false, nil
+		// A push that stamped the Node but did not release its slot.
+		if slot != "" {
+			return false, 0, releaseKubeletConfigSlot(ctx, c, node, slot)
+		}
+		return false, 0, nil
 	}
 
 	migrating := identityMode.Certificates && !nodeHoldsCertificate(node)
 	if migrating && certificateMigrationBackingOff(node, time.Now()) {
 		logger.Info("holding the kubelet's move onto a certificate after a failed attempt; check its CSR approval",
 			"node", node.Name, "failedAt", node.Annotations[kubeletIdentityFailedAnnotation])
-		return false, nil
+		return false, 0, nil
 	}
 
 	// The re-push restarts the kubelet, and a v1.36 kubelet that restarts under
 	// Pods with exclusive cores re-admits them onto new cores and never frees
 	// the old ones; its next start then fails (kubernetes/kubernetes#140989).
-	// Hold the re-push until the node holds no such Pod, which in practice means
-	// until someone cordons it and its runner Pods are gone. Returning no requeue
-	// keeps the repairs after this one running; the resync retries.
+	// So a Kata box drains first, a few at a time: it takes a rollout slot
+	// (shared with the devmapper conversion, at most maxDraining across the
+	// cluster) and is cordoned, the runners-controller retires its idle
+	// runners and its jobs finish, and only then is it pushed. Cordoning even
+	// an empty box closes the window in which a runner could land between the
+	// check and the restart. Returning no requeue keeps the repairs after this
+	// one running; recheck brings the box back within a minute.
+	if kataRuntime {
+		if slot == "" {
+			taken, err := rolloutSlotsTaken(ctx, apiReader)
+			if err != nil {
+				return false, 0, err
+			}
+			limit := maxDraining
+			if limit <= 0 {
+				limit = DefaultKataBlockRootfsMaxConverting
+			}
+			if taken >= limit {
+				logger.Info("holding kubelet config re-push: waiting for a rollout slot", "node", node.Name, "taken", taken, "limit", limit)
+				return false, kubeletRolloutRecheck, nil
+			}
+			if slot, err = takeKubeletConfigSlot(ctx, c, node); err != nil {
+				return false, 0, err
+			}
+			logger.Info("cordoned for a kubelet config re-push", "node", node.Name, "slot", slot)
+		}
+	}
 	if held, err := exclusiveCPURunnerPods(ctx, c, node.Name); err != nil {
-		return false, err
+		return false, 0, err
 	} else if len(held) > 0 {
-		logger.Info("holding kubelet config re-push: the restart would leak the cores of Pods with exclusive CPUs; cordon the node and let them finish",
+		logger.Info("holding kubelet config re-push: the restart would leak the cores of Pods with exclusive CPUs; waiting for them to finish",
 			"node", node.Name, "pods", held)
-		return false, nil
+		if slot != "" {
+			return false, kubeletRolloutRecheck, nil
+		}
+		return false, 0, nil
 	}
 
 	// The re-push rewrites config.yaml wholesale, so it must carry the current
@@ -390,21 +435,21 @@ func reconcileLinuxKubeletConfigDrift(
 	clusterDNS := discoverClusterDNS(ctx, apiReader)
 	if clusterDNS == "" {
 		logger.Info("deferring kubelet config re-push until clusterDNS resolves", "node", node.Name)
-		return true, nil
+		return true, 0, nil
 	}
 	host := nodeInternalIP(node)
 	if host == "" {
 		logger.Info("deferring kubelet config re-push until the node reports an InternalIP", "node", node.Name)
-		return true, nil
+		return true, 0, nil
 	}
 
 	privateKey, err := cm.EnsureFleetSSHKey(ctx, fleet)
 	if err != nil {
-		return false, fmt.Errorf("fleet ssh key for re-push: %w", err)
+		return false, 0, fmt.Errorf("fleet ssh key for re-push: %w", err)
 	}
 	known := ""
 	if creds, fpErr := cm.GetMachineBootstrap(ctx, machineName); fpErr != nil {
-		return false, fmt.Errorf("read host fingerprint for re-push: %w", fpErr)
+		return false, 0, fmt.Errorf("read host fingerprint for re-push: %w", fpErr)
 	} else if creds != nil {
 		known = creds.HostFingerprint
 	}
@@ -421,7 +466,7 @@ func reconcileLinuxKubeletConfigDrift(
 	releaseIdentity := func(logr.Logger) {}
 	if identityMode.Certificates {
 		if releaseIdentity, err = identityMode.prepare(ctx, cm, kc, machineName, &opts); err != nil {
-			return false, err
+			return false, 0, err
 		}
 	}
 	defer releaseIdentity(logger)
@@ -449,18 +494,58 @@ func reconcileLinuxKubeletConfigDrift(
 				logger.Error(perr, "record the failed certificate move", "node", node.Name)
 			}
 		}
-		return false, fmt.Errorf("re-push kubelet config over ssh to %s: %w", host, sshErr)
+		return false, 0, fmt.Errorf("re-push kubelet config over ssh to %s: %w", host, sshErr)
 	}
 	// The kubelet holds its certificate (the script waited for it), so the
 	// ServiceAccount bound to system:node goes before the node reads as done.
 	if identityMode.Certificates {
 		if err := cm.DeleteNodeIdentity(ctx, machineName); err != nil {
-			return false, fmt.Errorf("revoke %s's ServiceAccount identity: %w", machineName, err)
+			return false, 0, fmt.Errorf("revoke %s's ServiceAccount identity: %w", machineName, err)
 		}
 	}
 	if stampErr := stampKubeletConfigHash(ctx, c, node, desired, identityMode.Certificates); stampErr != nil {
-		return false, fmt.Errorf("stamp kubelet config hash: %w", stampErr)
+		return false, 0, fmt.Errorf("stamp kubelet config hash: %w", stampErr)
+	}
+	if slot != "" {
+		if err := releaseKubeletConfigSlot(ctx, c, node, slot); err != nil {
+			return false, 0, err
+		}
 	}
 	logger.Info("re-pushed kubelet config and restarted kubelet", "node", node.Name, "host", host)
-	return true, nil
+	return true, 0, nil
+}
+
+// takeKubeletConfigSlot cordons the Node and marks the slot it holds, in one
+// patch, recording whether someone else had cordoned it already.
+func takeKubeletConfigSlot(ctx context.Context, c client.Client, node *corev1.Node) (string, error) {
+	slot := kataBlockRootfsCordonedByUs
+	if node.Spec.Unschedulable {
+		slot = kataBlockRootfsWasCordoned
+	}
+	before := node.DeepCopy()
+	if node.Annotations == nil {
+		node.Annotations = map[string]string{}
+	}
+	node.Annotations[kubeletConfigDrainingAnnotation] = slot
+	node.Spec.Unschedulable = true
+	if err := c.Patch(ctx, node, client.MergeFrom(before)); err != nil {
+		return "", fmt.Errorf("take a kubelet config rollout slot on Node %s: %w", node.Name, err)
+	}
+	return slot, nil
+}
+
+// releaseKubeletConfigSlot frees the slot and uncordons the Node if the
+// rollout cordoned it. A push that fails keeps both: the box stays out of
+// service and holds its slot, so a bad config stops the rollout instead of
+// spreading over the fleet.
+func releaseKubeletConfigSlot(ctx context.Context, c client.Client, node *corev1.Node, slot string) error {
+	before := node.DeepCopy()
+	delete(node.Annotations, kubeletConfigDrainingAnnotation)
+	if slot == kataBlockRootfsCordonedByUs {
+		node.Spec.Unschedulable = false
+	}
+	if err := c.Patch(ctx, node, client.MergeFrom(before)); err != nil {
+		return fmt.Errorf("release the kubelet config rollout slot on Node %s: %w", node.Name, err)
+	}
+	return nil
 }

@@ -1620,7 +1620,8 @@ The Xcodes macOS sandboxes serve, as a JSON array of version strings with
 `sandboxes.macos.xcodeVersion` (the default) first, then each
 `sandboxes.macos.xcodeVersions` entry. Each one is a sandbox template,
 `macos-xcode-<xcode-dashes>`, that boots the Xcode's catalog runner image, and
-`macos` boots the default. A version beyond the default needs the rack's
+`macos` boots the default; an Xcode a rendered bundle holds has no catalog image
+and is served through `tuist.macosSandboxBundles` instead. A version beyond the default needs the rack's
 golden budget, which keeps the served images on every rack host
 (`tuist.dev/macos-sandbox-template` on their catalog pools), and has to be in
 `runnersFleet.xcodeVersions`. The server validates `xcode_version` against
@@ -1633,12 +1634,19 @@ this list (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`).
 {{- range (.Values.runnersFleet.xcodeVersions | default list) -}}
 {{- $catalog = append $catalog (.xcodeVersion | toString) -}}
 {{- end -}}
+{{- $bundled := list -}}
+{{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- $bundled = concat $bundled .xcodeVersions -}}
+{{- end -}}
 {{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
 {{- range ($macos.xcodeVersions | default list) -}}
 {{- $version := . | toString -}}
 {{- if not (has $version $versions) -}}
 {{- if not (has $version $catalog) -}}
 {{- fail (printf "sandboxes.macos.xcodeVersions: %s is not in runnersFleet.xcodeVersions" $version) -}}
+{{- end -}}
+{{- if has $version $bundled -}}
+{{- fail (printf "sandboxes.macos.xcodeVersions: %s is in an Xcode bundle and has no image of its own; serve it through sandboxes.macos.bundles" $version) -}}
 {{- end -}}
 {{- if $macos.image -}}
 {{- fail "sandboxes.macos.xcodeVersions needs the catalog images: leave sandboxes.macos.image empty" -}}
@@ -1657,8 +1665,8 @@ The Xcode bundles macOS sandboxes serve (`sandboxes.macos.bundles`), as a JSON
 array of `{name, xcodeVersions}` from `tuist.macosBundles`, so a bundle whose
 pools do not render yet is left out. Each Xcode of a bundle is a sandbox
 template on the rack, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the
-bundle's stacked image; the server picks one for an account on the
-`runner_xcode_bundles` flag (`Tuist.Sandboxes.Xcode`), and the claim selects
+bundle's stacked image; the server picks one for every create of a bundled
+Xcode (`Tuist.Sandboxes.Xcode`), and the claim selects
 the Xcode in the guest. The bundle's image ranks with the sandbox Xcodes' in
 the golden budget, which has to hold them all.
 */}}
@@ -1732,7 +1740,8 @@ The RuntimeClass an exclusive-CPU Kata pool runs under, as JSON
 guest's kernel memory and virtiofsd's page cache grow with the budget, so
 podFixed is `kataContainers.podFixed.memory` (in Mi or Gi) plus
 `kataContainers.exclusivePodFixedMemoryPercent` of the budget, rounded up to
-256 MiB. Called with `dict "root" $ "podMemMiB" <budget>`.
+256 MiB, and its podFixed CPU `kataContainers.exclusivePodFixedCPU` (default
+`podFixed.cpu`). JSON `{name, memoryMiB, cpu}`. Called with `dict "root" $ "podMemMiB" <budget>`.
 */}}
 {{- define "tuist.kataExclusiveRuntimeClass" -}}
 {{- $base := toString .root.Values.kataContainers.podFixed.memory -}}
@@ -1745,7 +1754,8 @@ podFixed is `kataContainers.podFixed.memory` (in Mi or Gi) plus
 {{- $podMemMiB := int .podMemMiB -}}
 {{- $extraMiB := mul (div (add (div (mul $podMemMiB (int (.root.Values.kataContainers.exclusivePodFixedMemoryPercent | default 0))) 100) 255) 256) 256 -}}
 {{- $name := ternary (printf "kata-qemu-%dg" (div $podMemMiB 1024)) (printf "kata-qemu-%dmi" $podMemMiB) (eq (mod $podMemMiB 1024) 0) -}}
-{{- dict "name" $name "memoryMiB" (add $baseMiB $extraMiB) | toJson -}}
+{{- $cpu := .root.Values.kataContainers.exclusivePodFixedCPU | default .root.Values.kataContainers.podFixed.cpu -}}
+{{- dict "name" $name "memoryMiB" (add $baseMiB $extraMiB) "cpu" $cpu | toJson -}}
 {{- end -}}
 
 {{/*
@@ -1812,10 +1822,16 @@ Xcode alone on `macos-26` (Tahoe), which every image ran before profiles could
 pick a macOS, and `<xcode>-<osVersion>` on any other release (`27.2-macos-27`,
 `.github/scripts/runner-image-base.sh`). `default` marks the default Xcode on
 the Tahoe image, whose pool keeps the `tuist.dev/xcode-default` label. Without
-`macosVersions` the catalog is Tahoe alone.
+`macosVersions` the catalog is Tahoe alone. A Tahoe Xcode that a rendered
+bundle holds (`tuist.macosBundles`) has no image of its own: its profiles run on
+the bundle's pools, so it is left out here and renders no pool.
 */}}
 {{- define "tuist.macosCatalogImages" -}}
 {{- $releases := .Values.runnersFleet.macosVersions | default (list (dict "osVersion" "macos-26" "default" true)) -}}
+{{- $bundled := list -}}
+{{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- $bundled = concat $bundled .xcodeVersions -}}
+{{- end -}}
 {{- $images := list -}}
 {{- range $release := $releases -}}
 {{- $osVersion := required "runnersFleet.macosVersions[].osVersion required" $release.osVersion | toString -}}
@@ -1826,7 +1842,9 @@ the Tahoe image, whose pool keeps the `tuist.dev/xcode-default` label. Without
 {{- $xcodeVersion := required "runnersFleet.xcodeVersions[].xcodeVersion required" $xcode.xcodeVersion | toString -}}
 {{- if or (not (hasKey $release "xcodeVersions")) (has $xcodeVersion (default list $release.xcodeVersions)) -}}
 {{- if eq $osVersion "macos-26" -}}
+{{- if not (has $xcodeVersion $bundled) -}}
 {{- $images = append $images (dict "xcodeVersion" $xcodeVersion "default" (dig "default" false $xcode)) -}}
+{{- end -}}
 {{- else -}}
 {{- $images = append $images (dict "xcodeVersion" (printf "%s-%s" $xcodeVersion $osVersion) "default" false) -}}
 {{- end -}}

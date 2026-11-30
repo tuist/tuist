@@ -235,6 +235,11 @@ defmodule Tuist.Sandboxes.Query do
      "#{name} sandboxes are not enabled for this account yet. Retrying does not help; request access at contact@tuist.dev."}
   end
 
+  defp describe(:allowance_exhausted),
+    do:
+      {:forbidden, "allowance_exhausted",
+       "The account has used this month's free runner minutes, which sandboxes share, and has no paid plan to bill more on. Retrying does not help until next month; an account admin can upgrade the plan to keep creating sandboxes."}
+
   defp describe({:rate_limited, seconds}),
     do:
       {:too_many_requests, "rate_limited",
@@ -360,7 +365,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)

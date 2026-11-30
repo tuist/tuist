@@ -115,3 +115,62 @@ func TestFollowTemplateSwitchesOnceTheNewTagsShapesAreBuilt(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// roomCgroups stands in for hostinfo.VMCgroups with a room the test sets.
+type roomCgroups struct {
+	dir  string
+	room atomic.Uint64
+}
+
+func (c *roomCgroups) MemoryRoom() (uint64, bool) { return c.room.Load(), true }
+
+func (c *roomCgroups) OpenCapped(string, uint64) (*os.File, error) { return os.Open(c.dir) }
+
+func (c *roomCgroups) Remove(string) error { return nil }
+
+// A shape the VMs' container has no room for at startup is built once the
+// container grows, not left to the first create.
+func TestPrebuildTemplateBuildsDeferredShapesWhenMemoryGrows(t *testing.T) {
+	dataDir := t.TempDir()
+	templatesDir := filepath.Join(dataDir, "templates")
+	seedTag(t, templatesDir, "t1")
+	store := &template.Store{Dir: templatesDir}
+	cgroups := &roomCgroups{dir: t.TempDir()}
+	cgroups.room.Store(1 << 30)
+	builder := &template.Builder{
+		Store: store, Launcher: &fakevm.Launcher{}, Network: &fakevm.Network{}, Slots: network.NewSlots(8),
+		Agent:    func(path string) vsock.Agent { return vsock.NewUDSClient(path, firecracker.AgentPort) },
+		JailBase: filepath.Join(dataDir, "jail"), JailerEnabled: true, UIDBase: 10000, DNS: []string{"10.128.0.10"},
+		FirecrackerVersion: "v1.16.1", WorkspaceGB: 10, BootTimeout: 5 * time.Second, CloneFile: fakevm.CopyFile,
+		Cgroups: cgroups,
+	}
+	shape := template.Shape{VCPUs: 2, MemoryMB: 4096}
+	current := func() (template.Template, error) { return store.Get("default", "t1") }
+	ready := func() bool {
+		tmpl, err := current()
+		return err == nil && tmpl.ShapeReady(shape)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	grew := make(chan struct{}, 1)
+	go prebuildTemplate(ctx, slog.New(slog.NewTextHandler(io.Discard, nil)), builder, []template.Shape{shape}, grew, current)
+
+	// At 1 GiB the startup pass leaves the shape, and more room alone does
+	// not start a build until the growth is signalled.
+	time.Sleep(200 * time.Millisecond)
+	cgroups.room.Store(32 << 30)
+	time.Sleep(200 * time.Millisecond)
+	if ready() {
+		t.Fatal("built a shape the container had no room for")
+	}
+
+	grew <- struct{}{}
+	deadline := time.Now().Add(10 * time.Second)
+	for !ready() {
+		if time.Now().After(deadline) {
+			t.Fatal("the deferred shape was not built after the container grew")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

@@ -2644,7 +2644,8 @@ whose drop-in is out of date gets the new one written in place, also without a
 drain (the shim reads it for each new sandbox); bump the revision to make
 stamped boxes probe again. Otherwise it takes a
 rollout slot (`tuist.dev/kata-block-rootfs-converting` on the Node; at most
-`KataBlockRootfsMaxConverting`, default 1, across the cluster), cordons, waits for
+`--linux-rollout-max-draining`, shared with the kubelet config re-push's
+`tuist.dev/kubelet-config-draining`, across the cluster), cordons, waits for
 runner jobs like a release does, runs the setup and restarts containerd, then
 stamps and uncordons. The Machine's template (`cluster.x-k8s.io/cloned-from-name`)
 decides, since the fleets are OnDelete and the Machine spec is a copy. A failed
@@ -2892,9 +2893,10 @@ any change here re-pushes through `kubelet_config_drift.go` to every already-Rea
 node and restarts its kubelet — no machine roll, and running pods survive (the
 re-push never touches containerd, apt, or the `/data` mounts), but it lands on
 all three Linux fleets at once. Prefer a low-traffic window. A node running
-exclusive-CPU Pods is the exception: the restart would leak their cores, so the
-re-push waits there until the node is cordoned and empty (see "Exclusive CPUs
-on Kata runner hosts").
+exclusive-CPU Pods is the exception: the restart would leak their cores, so Kata
+runner boxes drain first, a few at a time in rollout slots shared with the
+devmapper conversion, and are pushed once empty (see "Exclusive CPUs on Kata
+runner hosts" and docs/exclusive-runner-cpus.md).
 
 **Rollback is not symmetric.** Turning `MemoryQoS` back off does not reliably
 clear the `memory.min` / `memory.low` values already written to existing cgroups

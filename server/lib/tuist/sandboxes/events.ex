@@ -40,6 +40,7 @@ defmodule Tuist.Sandboxes.Events do
       error_message: (failed? && Map.get(extra, :error_message, sandbox.error_message)) || "",
       node_name: (failed? && sandbox.node_name) || "",
       template: (failed? && sandbox.template) || "",
+      platform: to_string(sandbox.platform),
       inserted_at: Map.get_lazy(extra, :inserted_at, &NaiveDateTime.utc_now/0)
     })
 

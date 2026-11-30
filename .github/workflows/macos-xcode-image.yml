@@ -39,6 +39,14 @@ name: macOS + Xcode Image
 #     → :bundle-27-27-1 and :bundle-27
 #   bundle_tag=bundle-27, base_image=…:bundle-27, xcode_version=27.2
 #     → :bundle-27-27-2 and :bundle-27
+# A bundle run can also add several Xcodes at once: xcode_version is then
+# a space-separated list, installed in order in one VM and pushed once,
+# so a bundle that will not grow later skips the intermediate pushes
+# (each took 22 to 42 minutes, longer than adding its Xcode). The tags
+# name the last Xcode, which is also the image's xcode-select default:
+#   bundle_tag=bundle-26, base_image=…:26-0-1,
+#   xcode_version="26.1.1 26.3 26.5 26.6"
+#     → :bundle-26-26-6 and :bundle-26
 #
 # Publishing here does not put a tag in front of customers: the
 # active set is `profiles.json` crossed with
@@ -69,7 +77,7 @@ on:
         required: false
         default: ""
       bundle_tag:
-        description: "Publish a multi-Xcode bundle under this tag (e.g. bundle-27) instead of the Xcode's own tag. Set base_image to the bundle so far; this run adds xcode_version to it. Empty builds a single-Xcode image."
+        description: "Publish a multi-Xcode bundle under this tag (e.g. bundle-27) instead of the Xcode's own tag. Set base_image to the bundle so far; this run adds xcode_version to it, which may then be a space-separated list added in order. Empty builds a single-Xcode image."
         required: false
         default: ""
 
@@ -95,7 +103,9 @@ jobs:
     # push the build step alone past 50 min (26.6 took ~54 min) and
     # leave little room for the image upload that follows.
     # Three hours covers both phases and the upload's retry budget.
-    timeout-minutes: 180
+    # A bundle run can add several Xcodes (about 20 minutes each) and
+    # push an image up to about 160 GB, so it gets five.
+    timeout-minutes: ${{ inputs.bundle_tag && 300 || 180 }}
     outputs:
       repository: ${{ steps.guest.outputs.repository }}
       tag: ${{ steps.build.outputs.tag }}
@@ -108,10 +118,15 @@ jobs:
         env:
           MACOS_VERSION: ${{ inputs.macos_version || '26' }}
           BASE_IMAGE: ${{ inputs.base_image }}
+          BUNDLE_TAG: ${{ inputs.bundle_tag }}
         run: |
           set -euo pipefail
           case "$MACOS_VERSION" in
-            26) name=macos-tahoe-xcode; base=ghcr.io/cirruslabs/macos-tahoe-base:latest; disk_size_gb=140 ;;
+            # A Tahoe bundle gets 240 GB: each Xcode with its simulator
+            # runtimes takes about 23 GiB, so a five-Xcode bundle uses
+            # about 160 GiB and outgrows 140 GB (about 130 GiB) partway
+            # through. The runner image layer grows it further.
+            26) name=macos-tahoe-xcode; base=ghcr.io/cirruslabs/macos-tahoe-base:latest; disk_size_gb=$([ -n "$BUNDLE_TAG" ] && echo 240 || echo 140) ;;
             # The Golden Gate base ships an ASIF disk whose recovery
             # partition sits after the APFS container. Packer's tart
             # plugin cannot read ASIF partition tables, so it cannot
@@ -179,34 +194,42 @@ jobs:
           # Packer's anonymous-pull dance later toggles back to
           # anonymous for the public Cirrus base.
           printf '%s' "$GH_TOKEN" | oras login ghcr.io --username tuist-bot --password-stdin
-          if ! oras pull "ghcr.io/tuist/xcode-xips:${XCODE_VERSION}" --output "$XCODE_XIP_DIR"; then
-            {
-              echo "Error: Xcode ${XCODE_VERSION} is not in the mirror at"
-              echo "ghcr.io/tuist/xcode-xips:${XCODE_VERSION}."
-              echo ""
-              echo "Populate the mirror from a maintainer Mac, passing the"
-              echo "version string as \`xcodes list\` prints it. The task"
-              echo "slugs it back to ${XCODE_VERSION} and prints what it used:"
-              echo ""
-              echo "  mise run xcode-mirror:upload <apple-version-string>"
-              echo ""
-              echo "Then re-trigger this workflow with xcode_version=${XCODE_VERSION}."
-            } >&2
-            exit 1
-          fi
-          # Match on the extension, not the version: xcodes names a
-          # download after its own semver rendering of the version
-          # plus Apple's build number, not after the string it was
-          # given, so a 27.0-beta-6 pull arrives as
-          # `Xcode-27.0.0-Beta.6+27A5252f.xip`. The directory is
-          # emptied above, so one .xip is in it.
-          XCODE_XIP=$(ls "$XCODE_XIP_DIR"/*.xip 2>/dev/null | head -n1 || true)
-          if [ -z "$XCODE_XIP" ] || [ ! -f "$XCODE_XIP" ]; then
-            echo "Error: mirror pull produced no .xip in $XCODE_XIP_DIR" >&2
-            exit 1
-          fi
-          echo "Have $(basename "$XCODE_XIP") ($(du -h "$XCODE_XIP" | awk '{print $1}'))"
-          echo "path=${XCODE_XIP}" >> "$GITHUB_OUTPUT"
+          # One .xip per Xcode (several for a bundle run), each saved as
+          # <slug>.xip, which is how the Packer template finds it.
+          for version in $XCODE_VERSION; do
+            pull_dir="$XCODE_XIP_DIR/pull-${version}"
+            mkdir -p "$pull_dir"
+            if ! oras pull "ghcr.io/tuist/xcode-xips:${version}" --output "$pull_dir"; then
+              {
+                echo "Error: Xcode ${version} is not in the mirror at"
+                echo "ghcr.io/tuist/xcode-xips:${version}."
+                echo ""
+                echo "Populate the mirror from a maintainer Mac, passing the"
+                echo "version string as \`xcodes list\` prints it. The task"
+                echo "slugs it back to ${version} and prints what it used:"
+                echo ""
+                echo "  mise run xcode-mirror:upload <apple-version-string>"
+                echo ""
+                echo "Then re-trigger this workflow with xcode_version=${XCODE_VERSION}."
+              } >&2
+              exit 1
+            fi
+            # Match on the extension, not the version: xcodes names a
+            # download after its own semver rendering of the version
+            # plus Apple's build number, not after the string it was
+            # given, so a 27.0-beta-6 pull arrives as
+            # `Xcode-27.0.0-Beta.6+27A5252f.xip`. The directory is
+            # new, so one .xip is in it.
+            xip=$(ls "$pull_dir"/*.xip 2>/dev/null | head -n1 || true)
+            if [ -z "$xip" ] || [ ! -f "$xip" ]; then
+              echo "Error: mirror pull produced no .xip in $pull_dir" >&2
+              exit 1
+            fi
+            echo "Have $(basename "$xip") for ${version} ($(du -h "$xip" | awk '{print $1}'))"
+            mv "$xip" "$XCODE_XIP_DIR/${version}.xip"
+            rm -rf "$pull_dir"
+          done
+          echo "dir=${XCODE_XIP_DIR}" >> "$GITHUB_OUTPUT"
 
       - name: Initialize Packer
         working-directory: infra/macos-xcode-image
@@ -252,6 +275,8 @@ jobs:
               ghcr.io/tuist/*) ;;
               *) echo "::error::bundle_tag needs base_image set to the bundle so far (ghcr.io/tuist/...)"; exit 1 ;;
             esac
+          elif [ "$(echo $XCODE_VERSION | wc -w)" -ne 1 ]; then
+            echo "::error::Only a bundle run (bundle_tag set) takes several Xcode versions, not '${XCODE_VERSION}'"; exit 1
           fi
           docker_config="$HOME/.docker/config.json"
           docker_config_backup=""
@@ -271,8 +296,8 @@ jobs:
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${{ steps.guest.outputs.base }}" \
             -var "output_image=${{ steps.guest.outputs.name }}" \
-            -var "xcode_xip_path=${{ steps.xcode_xip.outputs.path }}" \
-            -var "xcode_version=${XCODE_VERSION}" \
+            -var "xcode_xip_dir=${{ steps.xcode_xip.outputs.dir }}" \
+            -var "xcode_versions=${XCODE_VERSION}" \
             -var "disk_size_gb=${{ steps.guest.outputs.disk_size_gb }}" \
             -var "bundle=$([ -n "$BUNDLE_TAG" ] && echo true || echo false)" \
             macos-xcode.pkr.hcl
@@ -285,7 +310,8 @@ jobs:
           # the chart's `runnersFleet.runnerImage` digest pin reference
           # this tag, so a 26.4.0 → 26.4.1 Apple bump is a *new* tag
           # (`:26-4-1`), not a same-tag replacement.
-          TAG=$(echo "${XCODE_VERSION}" | tr '.' '-')
+          LAST_XCODE=$(echo $XCODE_VERSION | awk '{print $NF}')
+          TAG=$(echo "${LAST_XCODE}" | tr '.' '-')
           if [ -n "$BUNDLE_TAG" ]; then
             # The moving bundle tag is what profiles.json names; the
             # immutable one records which Xcode was added last.
@@ -327,7 +353,8 @@ jobs:
           echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login --username tuist-bot --password-stdin ghcr.io
 
       - name: Push image to GHCR
-        timeout-minutes: 90
+        # The 101 GB bundle-27 took 41 minutes; a bigger bundle takes longer.
+        timeout-minutes: ${{ inputs.bundle_tag && 150 || 90 }}
         env:
           TART_REGISTRY_HOSTNAME: ghcr.io
           TART_REGISTRY_USERNAME: tuist-bot

@@ -2539,6 +2539,20 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  The instant sandbox usage starts being billed (`Tuist.Sandboxes.Pricing`),
+  from `TUIST_SANDBOXES_BILLING_STARTS_AT` (ISO 8601, such as
+  `2026-12-07T00:00:00Z`). Usage before it, and all usage while it is
+  unset, is covered as early access: it is not reported to Stripe and does
+  not spend the free runner minutes.
+  """
+  def sandboxes_billing_starts_at do
+    case DateTime.from_iso8601(System.get_env("TUIST_SANDBOXES_BILLING_STARTS_AT", "")) do
+      {:ok, starts_at, _offset} -> starts_at
+      _ -> nil
+    end
+  end
+
+  @doc """
   Hours an Amp Orb stays paused on its node before its disks are archived
   to object storage and the node copy is deleted
   (`Tuist.Sandboxes.Archives`). Unset or `0` keeps paused Orbs on their

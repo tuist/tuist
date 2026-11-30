@@ -341,7 +341,6 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
     stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6", "27.2"] end)
     stub(Tuist.Environment, :macos_sandbox_bundles, fn -> [%{name: "bundle-27", xcode_versions: ["27.2"]}] end)
-    stub(Tuist.FeatureFlags, :runner_xcode_bundles_enabled?, fn _account -> true end)
 
     stub(Nodes, :connected_nodes, fn ->
       [

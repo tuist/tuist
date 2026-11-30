@@ -2521,6 +2521,11 @@ macosFleet:
   # each environment has moved; see
   # infra/cluster-api-provider-tuist/docs/linux-node-certificates.md.
   linuxNodeCertificates: false
+  # How many Kata runner boxes the provider's in-place host rollouts may
+  # cordon and drain at once, across the cluster: a kubelet config re-push
+  # (it waits out the box's exclusive-CPU runners, whose cores a kubelet
+  # restart leaks) and the devmapper rootfs conversion share these slots.
+  linuxRolloutMaxDraining: 1
 
   # tart-kubelet — kubelet-shaped agent the CAPI provider installs on
   # each Mac mini. Each Mac mini joins the cluster as a real Node and
@@ -2931,8 +2936,8 @@ sandboxes:
     xcodeVersions: []
     # Xcode bundles (`runnersFleet.bundles`) sandboxes serve on a stacked
     # rack. Each of a bundle's Xcodes is a template cloned from the bundle's
-    # image, which an account on the `runner_xcode_bundles` flag boots for that
-    # Xcode instead of its own image. The bundle counts against
+    # image, which a create for that Xcode boots. An Xcode a bundle holds has
+    # no image of its own, so it cannot be listed above. The bundle counts against
     # `rackFleet.runners.goldenBudget` with the Xcodes above.
     bundles: []
     # Empty follows the same released, digest-pinned image as the CI pool.
@@ -3064,6 +3069,10 @@ sandboxes:
   # tag on; sandboxes keep the rootfs they were created with. Each GiB is
   # reserved against diskGiB by every sandbox on the node.
   rootfsGiB: 20
+  # The instant sandbox usage starts being billed on the runner meters, in
+  # ISO 8601 (such as "2026-12-07T00:00:00Z"). Empty covers all of it as
+  # early access. Tuist.Sandboxes.Pricing.
+  billingStartsAt: ""
   # Hours an Amp Orb stays paused on its node before the server archives its
   # kernel, rootfs and workspace (not its memory image) to the account's
   # object storage and deletes the node copy, releasing its disk reservation.
@@ -3728,6 +3737,14 @@ kataContainers:
   # left under 1 GiB for page cache and the host OOM-killed QEMU
   # (2026-11-19 probe). Shared-CPU pools keep `kata-qemu`.
   exclusivePodFixedMemoryPercent: 4
+  # podFixed CPU of those kata-qemu-<size> RuntimeClasses; empty takes
+  # podFixed.cpu. An exclusive Pod's QEMU, virtiofsd and shim run in its own
+  # cgroup (sandbox_cgroup_only) on its exclusive cores, which the CPU
+  # manager sizes from the budget alone, so this CPU is never theirs: it only
+  # takes scheduler room from the shared Pods beside the runner. A 16 vCPU
+  # runner on 15 dedicated cores pins 30 of a RISE-L's 31 allocatable CPUs,
+  # and 250m here left the host's DaemonSets and daemons too little.
+  exclusivePodFixedCPU: ""
 
 runnersController:
   replicaCount: 1

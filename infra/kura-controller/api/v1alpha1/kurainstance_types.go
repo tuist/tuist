@@ -380,7 +380,8 @@ type KuraInstanceStatus struct {
 	LastReconciledAt *metav1.Time            `json:"lastReconciledAt,omitempty"`
 
 	// ImageHold names the operator procedure a requested image waits on
-	// (FencedImagePin, FencedReplacement, RecoveryRolloutHold), empty when
+	// (FencedImagePin, FencedReplacement, RecoveryRolloutHold,
+	// SpreadUnplaceable), empty when
 	// the controller converges it alone. The rollout gate does not wait for
 	// held instances.
 	ImageHold string `json:"imageHold,omitempty"`

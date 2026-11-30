@@ -482,6 +482,7 @@ func terminationGracePeriodSeconds() int64 {
 
 func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx).WithValues("kurainstance", req.NamespacedName)
+	ctx, timings := withReconcileTimings(ctx)
 
 	instance := &kurav1alpha1.KuraInstance{}
 	if err := r.Get(ctx, req.NamespacedName, instance); err != nil {
@@ -583,6 +584,8 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	stableProbe := r.startStableProbe(ctx, instance, primaryPod, pods, samples)
+	defer stableProbe.stop()
 	// The public peer plane follows the gateway, and the gateway is derived
 	// from the primary, so both reconcile only once the roles are settled.
 	if err := r.reconcileInstancePublicPeerService(ctx, instance, gatewayPod); err != nil {
@@ -621,7 +624,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.retireLegacyGRPCCertificate(ctx, instance); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcileStableEndpoint(ctx, instance, primaryPod, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, primaryPod, pods, samples, stableProbe); err != nil {
 		// A DNS control-plane outage must not block repairs to the cache workload.
 		// The failed observation clears readiness; the periodic pass retries it.
 		logger.Error(err, "reconcile stable DNS advertisement")
@@ -771,6 +774,16 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	instance.Status.ReadyReplicas = rollout.readyReplicas
 	instance.Status.Message = rollout.message
 	instance.Status.ImageHold = rollout.imageHold
+	if rollout.phase == "Pending" && rollout.imageHold == "" && instance.Spec.ReplicaSpreadTopologyKey != "" {
+		nodes := &corev1.NodeList{}
+		if err := r.List(ctx, nodes); err != nil {
+			return ctrl.Result{}, err
+		}
+		if spreadUnplaceable(instance, nodes.Items) {
+			instance.Status.ImageHold = imageHoldSpreadUnplaceable
+			instance.Status.Message = fmt.Sprintf("%s; %d replicas need distinct %s values but the selected nodes offer fewer, so a replica stays Pending until a host joins or the spread is dropped", rollout.message, replicas(instance), instance.Spec.ReplicaSpreadTopologyKey)
+		}
+	}
 	if image, held := heldRuntimeImage(instance); held {
 		instance.Status.Phase = "Pending"
 		instance.Status.ImageHold = imageHoldFencedPin
@@ -786,7 +799,10 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	instance.Status.RolloutHealth = r.aggregateRolloutHealth(served, pods)
 	instance.Status.PeerRoles = peerRoles(served, pods, primaryPod, gatewayPod)
 
-	if err := r.Status().Update(ctx, instance); err != nil {
+	written := time.Now()
+	err = r.Status().Update(ctx, instance)
+	timeCall(ctx, statusWriteTiming, written)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -795,7 +811,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		logger.Error(err, "update optional connectivity diagnostics")
 	}
 
-	logger.Info("reconciled Kura instance", "phase", rollout.phase, "readyReplicas", rollout.readyReplicas)
+	logger.Info("reconciled Kura instance", append([]any{"phase", rollout.phase, "readyReplicas", rollout.readyReplicas}, timings.logValues()...)...)
 	// A held rollout advances on runtime catch-up and endpoint changes, which
 	// raise no pod event, so it is polled rather than left to the resync.
 	if handoffRollout {
@@ -2593,10 +2609,26 @@ func (r *KuraInstanceReconciler) sampleRuntimeStatuses(
 ) map[string]runtimeStatus {
 	statusClient := r.runtimeStatusClient(instance)
 
+	// Each poll is a round trip to the pod's region, so they run together.
+	type poll struct {
+		status runtimeStatus
+		err    error
+	}
+	polls := make([]poll, len(pods))
+	var polling sync.WaitGroup
+	for i := range pods {
+		polling.Go(func() {
+			polls[i].status, polls[i].err = statusClient.Status(ctx, pods[i])
+		})
+	}
+	waited := time.Now()
+	polling.Wait()
+	timeCall(ctx, statusPollWaitTiming, waited)
+
 	fresh := map[string]runtimeStatus{}
 	uids := map[string]types.UID{}
 	for i := range pods {
-		status, err := statusClient.Status(ctx, pods[i])
+		status, err := polls[i].status, polls[i].err
 		if err != nil {
 			log.FromContext(ctx).V(1).Info("failed to read Kura pod rollout status", "pod", pods[i].Name, "error", err)
 		}
@@ -2920,14 +2952,14 @@ func defaultRuntimeStatusClient() RuntimeStatusClient {
 func (r *KuraInstanceReconciler) runtimeStatusClient(instance *kurav1alpha1.KuraInstance) RuntimeStatusClient {
 	if instance.Spec.NodeLocalNetwork != nil {
 		if r.NodeLocalRuntimeStatusClient != nil {
-			return r.NodeLocalRuntimeStatusClient
+			return timedRuntimeStatusClient{r.NodeLocalRuntimeStatusClient}
 		}
 		return unavailableRuntimeStatusClient{reason: "no API server port-forward client is configured for node-local instances"}
 	}
 	if r.RuntimeStatusClient != nil {
-		return r.RuntimeStatusClient
+		return timedRuntimeStatusClient{r.RuntimeStatusClient}
 	}
-	return defaultRuntimeStatusClient()
+	return timedRuntimeStatusClient{defaultRuntimeStatusClient()}
 }
 
 func (c *httpRuntimeStatusClient) Status(ctx context.Context, pod corev1.Pod) (runtimeStatus, error) {
@@ -5968,9 +6000,18 @@ func ptr[T any](v T) *T {
 // locked or decided by the apiserver's optimistic concurrency.
 const maxConcurrentReconciles = 8
 
+// kuraInstanceControllerOptions uses a FIFO queue instead of controller-runtime's
+// default priority queue. Every instance requeues itself at the priority it was
+// reconciled at, and the startup list enqueues at a lower priority than events,
+// so once requeueing instances keep every worker busy, an instance listed at
+// startup that no event bumps is never reconciled.
+func kuraInstanceControllerOptions() controller.Options {
+	return controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles, UsePriorityQueue: ptr(false)}
+}
+
 func (r *KuraInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		WithOptions(controller.Options{MaxConcurrentReconciles: maxConcurrentReconciles}).
+		WithOptions(kuraInstanceControllerOptions()).
 		For(&kurav1alpha1.KuraInstance{}, builder.WithPredicates(kuraInstanceDesiredStateChangedPredicate())).
 		Watches(
 			&corev1.Secret{},

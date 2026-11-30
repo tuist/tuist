@@ -320,16 +320,17 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert Xcode.version("macos") == nil
   end
 
-  test "a flagged account boots its Xcode from the bundle holding it, once a host has the bundle's template ready",
+  test "an Xcode a served bundle holds boots from the bundle, once a host has the bundle's template ready",
        %{node: node} do
-    stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6", "27.1"] end)
+    # 27.1 has no template of its own: only the bundle serves it.
+    stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6"] end)
     stub(Tuist.Environment, :macos_sandbox_bundles, fn -> [%{name: "bundle-27", xcode_versions: ["27.0", "27.1"]}] end)
-    flagged = account_fixture()
-    stub(Tuist.FeatureFlags, :runner_xcode_bundles_enabled?, fn account -> account.id == flagged.id end)
+    account = account_fixture()
+    assert Xcode.versions() == ["26.6", "27.0", "27.1"]
+    assert Xcode.version("macos-xcode-27-1") == "27.1"
     name = node.name
-    own = %{name: "macos-xcode-27-1", ready: true, tag: "image@sha256:def"}
     bundle = %{name: "macos-bundle-27-xcode-27-1", ready: true, tag: "image@sha256:b27"}
-    node = %{node | templates: [hd(node.templates), own, bundle]}
+    node = %{node | templates: [hd(node.templates), bundle]}
     stub(Nodes, :connected_nodes, fn -> [node] end)
     stub(Nodes, :lookup, fn ^name -> {:ok, self(), node} end)
     test_pid = self()
@@ -339,32 +340,25 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
       {:ok, %{}}
     end)
 
-    assert {:ok, first} = Sandboxes.create_sandbox(flagged, %{xcode_version: "27.1"})
+    assert {:ok, first} = Sandboxes.create_sandbox(account, %{xcode_version: "27.1"})
     assert_receive {:create, %{template: "macos-bundle-27-xcode-27-1", xcode_version: "27.1"}}
     assert first.template == "macos-bundle-27-xcode-27-1"
     Repo.delete!(first)
 
+    # An Amp Orb type names the Xcode's own template, which maps to the bundle too.
+    assert {:ok, orb} = Sandboxes.create_sandbox(account, %{platform: :darwin, template: "macos-xcode-27-1"})
+    assert_receive {:create, %{template: "macos-bundle-27-xcode-27-1", xcode_version: "27.1"}}
+    Repo.delete!(orb)
+
     # The API and MCP create passes the key with no snapshot when the repository has none.
-    assert {:ok, unsnapshotted} = Sandboxes.create_sandbox(flagged, %{xcode_version: "27.1"}, from_disk_snapshot: nil)
+    assert {:ok, unsnapshotted} = Sandboxes.create_sandbox(account, %{xcode_version: "27.1"}, from_disk_snapshot: nil)
     assert_receive {:create, %{template: "macos-bundle-27-xcode-27-1"}}
     Repo.delete!(unsnapshotted)
 
-    # Another account keeps the Xcode's own image.
-    assert {:ok, other} = Sandboxes.create_sandbox(account_fixture(), %{xcode_version: "27.1"})
-    assert_receive {:create, %{template: "macos-xcode-27-1", xcode_version: "27.1"}}
-    Repo.delete!(other)
-
     # The default keeps its warm VMs.
-    assert {:ok, default} = Sandboxes.create_sandbox(flagged, %{platform: :darwin})
+    assert {:ok, default} = Sandboxes.create_sandbox(account, %{platform: :darwin})
     assert_receive {:create, %{template: "macos", xcode_version: "26.6"}}
     Repo.delete!(default)
-
-    # No host has the bundle's template ready: the Xcode's own image boots.
-    node = %{node | templates: [hd(node.templates), own, %{bundle | ready: false}]}
-    stub(Nodes, :connected_nodes, fn -> [node] end)
-    stub(Nodes, :lookup, fn ^name -> {:ok, self(), node} end)
-    assert {:ok, _} = Sandboxes.create_sandbox(flagged, %{xcode_version: "27.1"})
-    assert_receive {:create, %{template: "macos-xcode-27-1", xcode_version: "27.1"}}
   end
 
   test "a failed create is deleted from its host at once and holds nothing there", %{node: node} do
@@ -569,6 +563,37 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert Sandboxes.workspace(created) == "/Users/runner/work"
     expect(Nodes, :call, fn _name, "pause", %{node_uid: "node-uid"}, _opts -> {:ok, %{"resident" => true}} end)
     assert {:ok, %{state: :paused, resident: true}} = Sandboxes.pause(created)
+  end
+
+  # A server rollout closes the host's socket while it boots the VM. The host
+  # keeps creating, so the same create goes to it again once it reconnects,
+  # rather than failing (and the reservation it holds refusing other hosts).
+  test "a create whose host connection dropped is sent again to that host once it reconnects", %{node: node} do
+    name = node.name
+
+    expect(Nodes, :call, fn ^name, "create", %{node_uid: "node-uid"} = args, _opts ->
+      send(self(), {:first_create, args})
+      {:error, :node_disconnected}
+    end)
+
+    expect(Nodes, :await_lookup, fn ^name, _wait_ms -> {:ok, self(), %{name: name}} end)
+
+    expect(Nodes, :call, fn ^name, "create", args, _opts ->
+      assert_received {:first_create, ^args}
+      {:ok, %{"template_tag" => "image@sha256:abc"}}
+    end)
+
+    assert {:ok, %{state: :running, node_name: ^name, template_tag: "image@sha256:abc"}} =
+             Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+  end
+
+  test "a create whose host does not come back fails without waiting longer", %{node: node} do
+    name = node.name
+    expect(Nodes, :call, fn ^name, "create", _args, _opts -> {:error, :node_disconnected} end)
+    expect(Nodes, :await_lookup, fn ^name, _wait_ms -> {:error, :not_connected} end)
+    stub(Nodes, :call, fn ^name, "delete", _args, _opts -> {:error, :not_connected} end)
+
+    assert {:error, :node_disconnected} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
   end
 
   test "platform-only create uses the native template and shape", %{node: node} do

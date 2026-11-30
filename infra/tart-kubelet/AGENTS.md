@@ -521,7 +521,12 @@ What tart-kubelet relies on, checked from 2.32.1 to 2.41.1:
   `cache/content/sha256/<hex>`, and `prune --gc` deletes content under an
   exclusive `flock` on `cache/content/.gc.lock`. `tart get` opens only local
   VMs; a cached image is found in `tart list`. A Tart release that changes
-  any of this makes seeding fall back to a pull.
+  any of this makes seeding fall back to a pull. The store's image collector
+  (`collectImages` in `macosandbox/disk.go`) relies on `tart delete <image>`
+  running the same collection as `prune --gc`, which spares content a local
+  VM's manifest names and removes every digest record without an
+  `.explicitly-pulled` file that no tag links to; it writes that file into
+  each record it keeps before deleting anything.
 - `tart run` stays a foreground process for the life of the VM, so the
   `Setsid` launch and the `pgrep` liveness check are unchanged.
 - JSON: `list` and `get` print humanized sizes in text output only (2.36). JSON

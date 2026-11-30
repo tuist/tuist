@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -142,21 +143,126 @@ type Cache struct {
 	images  map[string]*imageState // by scope key; see Image
 	// Mkfs formats an inputs image around a tree; tests replace it.
 	Mkfs func(ctx context.Context, image, root string) error
+	// restored closes once restore indexed what a previous daemon left.
+	restored chan struct{}
 }
 
-// New empties dir and returns a cache bounded to budget bytes. Nothing in it
-// survives a restart: the index of what each scope may read is in memory.
+// New returns a cache bounded to budget bytes in dir, and restores the blobs a
+// previous daemon left there (see restore): workers restart at every deploy,
+// and an empty cache sends every node's inputs back to the CAS at once.
+// Downloads in flight and inputs images are removed; images are rebuilt from
+// the blobs.
 func New(dir string, budget int64, log *slog.Logger, metrics *Metrics) (*Cache, error) {
-	if err := os.RemoveAll(dir); err != nil {
-		return nil, err
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}}, nil
+	found, err := leftBlobs(dir)
+	if err != nil {
+		return nil, err
+	}
+	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{})}
+	go c.restore(found)
+	return c, nil
+}
+
+type leftBlob struct {
+	key, path, hash string
+	size            int64
+	modified        time.Time
+}
+
+// leftBlobs lists the blobs a previous daemon kept, newest first, and removes
+// everything else: downloads it did not finish (a blob takes its name only
+// once its digest matched), inputs images and their staging trees, and files
+// whose size differs from their name.
+func leftBlobs(dir string) ([]leftBlob, error) {
+	top, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var found []leftBlob
+	for _, ns := range top {
+		nsPath := filepath.Join(dir, ns.Name())
+		if !ns.IsDir() || !validScopeKey(ns.Name()) {
+			os.RemoveAll(nsPath)
+			continue
+		}
+		files, err := os.ReadDir(nsPath)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			path := filepath.Join(nsPath, file.Name())
+			hash, sizeText, _ := strings.Cut(file.Name(), "-")
+			size, sizeErr := strconv.ParseInt(sizeText, 10, 64)
+			info, infoErr := file.Info()
+			if !validHash(hash) || sizeErr != nil || infoErr != nil || !info.Mode().IsRegular() || info.Size() != size || size <= 0 {
+				os.RemoveAll(path)
+				continue
+			}
+			found = append(found, leftBlob{key: ns.Name() + "/" + file.Name(), path: path, hash: hash, size: size, modified: info.ModTime()})
+		}
+	}
+	slices.SortFunc(found, func(a, b leftBlob) int { return b.modified.Compare(a.modified) })
+	return found, nil
+}
+
+// restore indexes the blobs a previous daemon kept, newest first, each only
+// once its content hashes to its name again: the daemon never synced a
+// download to disk, so a crash can leave a blob with its size and the wrong
+// bytes. A request meanwhile downloads as on a miss. Blobs past the budget
+// are removed, oldest first, and the restored order is least recently
+// written first.
+func (c *Cache) restore(found []leftBlob) {
+	defer close(c.restored)
+	if len(found) == 0 {
+		return
+	}
+	start := time.Now()
+	var restored, dropped int
+	var bytes int64
+	for _, b := range found {
+		ok := fileHashes(b.path, b.hash)
+		c.mu.Lock()
+		switch {
+		case c.entries[b.key] != nil:
+			// Downloaded again meanwhile, to the same path.
+		case !ok || c.used+b.size > c.budget:
+			os.Remove(b.path)
+			dropped++
+		default:
+			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{})}
+			close(e.ready)
+			e.elem = c.lru.PushFront(e)
+			c.entries[b.key] = e
+			c.used += b.size
+			restored++
+			bytes += b.size
+		}
+		c.gauge()
+		c.mu.Unlock()
+	}
+	c.log.Info("restored blob cache", "blobs", restored, "bytes", bytes, "dropped", dropped, "duration", time.Since(start))
+}
+
+func fileHashes(path, hash string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == hash
+}
+
+func validScopeKey(name string) bool {
+	return len(name) == 32 && validHash(name+strings.Repeat("0", 32))
 }
 
 // Dir is where the cache keeps its files, for disk accounting.

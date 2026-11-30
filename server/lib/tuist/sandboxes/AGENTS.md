@@ -262,17 +262,17 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   that platform's default template and shape
   (`Sandboxes.platform_defaults/1`).
 - `Tuist.Sandboxes.Xcode`: the Xcodes macOS sandboxes serve
-  (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`, the default first) and the template
-  each boots (`macos-xcode-<xcode-dashes>`; `macos` is the default). Create,
-  agent environments, agent sessions and `create_sandbox` take an exact
+  (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`, the default first, then the Xcodes
+  of `TUIST_MACOS_SANDBOX_BUNDLES`) and the template each boots
+  (`macos-xcode-<xcode-dashes>`; `macos` is the default). Create, agent
+  environments, agent sessions and `create_sandbox` take an exact
   `xcode_version`, validated like a runner profile's; the template is what a
   sandbox keeps, so `Sandbox.xcode_version` is virtual. Amp orb types
-  `macos-xcode-*` map to the same templates. For an account on `runner_xcode_bundles`,
-  `create_sandbox` boots an Xcode that a served bundle holds
-  (`TUIST_MACOS_SANDBOX_BUNDLES`) from the bundle's template,
-  `macos-<bundle>-xcode-<xcode-dashes>`, once a connected host reports it
-  ready (`Xcode.bundle_template_for/2`); restores from a disk snapshot and
-  the default `macos` keep their template. See
+  `macos-xcode-*` map to the same templates. An Xcode a served bundle holds
+  has no image of its own: `create_sandbox` boots it from the bundle's
+  template, `macos-<bundle>-xcode-<xcode-dashes>`, once a connected host
+  reports it ready (`Xcode.bundle_template_for/2`); restores from a disk
+  snapshot and the default `macos` keep their template. See
   `infra/tart-kubelet/macos-sandboxes.md#xcode-templates`.
 - `Tuist.Sandboxes.Router`: finds or creates the session's sandbox,
   resumes it and records the residency in one step
@@ -830,6 +830,14 @@ socket, the poller and the caller share a replica:
   `failed` for a row that had started running and drops its
   `loading_since`. An error report from a node the row is not on is a
   stale copy: only that node's jail is deleted, never the row changed.
+- A macOS create whose host connection dropped (`:node_disconnected`,
+  `:not_connected`, as every server rollout causes) is not failed: the host
+  keeps creating and holds the sandbox's execution reservation, so
+  `macos_create_call/4` waits up to 20 s for the host to reconnect and
+  sends the same create again, up to three times. The host runs creates one
+  at a time and answers one it already ran with the same arguments as done.
+  On 2026-11-30, 3 of the 9 macOS create failures since 11-26 were rollout
+  disconnects.
 - A failed macOS create holds nothing. It never ran (`last_active_at` is
   nil), so `boot/5` deletes it from its host at once and the row keeps
   `error` and its `error_message` with no node, `node_uid` or `resident`:
@@ -982,10 +990,27 @@ socket, the poller and the caller share a replica:
   neither resumes nor counts as activity) and records a `setup` event dated
   when setup finished; a log older than the row came with a disk snapshot
   and is ignored. The Setup and Time to start widgets chart those
-  durations; vCPU-hours and memory GiB-hours (`Analytics.compute/2`) are
-  on the Usage page, priced by `Sandboxes.Pricing` per vCPU-hour and per
-  GiB-hour of reserved memory, disk included. There is no Stripe meter yet: early access covers the whole
-  charge and Billed stays $0 until one exists.
+  durations. The Usage page prices each platform like its runners
+  (`Sandboxes.Pricing`, over `Analytics.billable_usage/3`, which splits
+  sessions by the `platform` each event records; rows from before it are
+  told apart by shape): a Mac per running minute at the macOS runner rate,
+  whatever its shape (a host runs two VMs, so a smaller Mac takes the same
+  share), a Linux sandbox per vCPU-hour and per GiB-hour of memory, disk
+  included. Sandboxes have no Stripe meter of their own: their usage rides
+  the runner meters as compute units (`Pricing.metered_units/3`, added in
+  `RemoteExecution.Usage.metered_units_by_platform/3`), a Mac's milliseconds
+  as macOS units and a Linux sandbox's value as Linux baseline milliseconds
+  (a vCPU-ms is a third of one, a GiB-ms a twenty-fourth). So they share the
+  runners' free minutes as one pool, their trials and prepaid credit, and
+  `Allowance.exhausted?/1` counts them: `create_sandbox/3` refuses an
+  account without a paid plan that spent the pool (`allowance_exhausted`,
+  403). Runners and remote execution spend the pool first
+  (`Allowance.sandbox_charges/3`). Usage before
+  `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),
+  and all of it while that is unset, is early access: never reported,
+  spends no free minutes, and refuses no create. Setting it is what turns
+  billing on; the nightly meter sync reports the previous UTC day, so set
+  it no earlier than the deploy.
 - `TuistWeb.API.AgentSessionsController`: account-admin API under
   `/api/accounts/:account_handle/sandboxes/agent-sessions` (create,
   list, show with live status and usage, `messages`,

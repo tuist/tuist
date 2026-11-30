@@ -171,6 +171,10 @@ type Manager struct {
 	// Ready and booting warm VMs by Pod UID, and whether one is booting.
 	warm        map[types.UID]*warmVM
 	warmBooting bool
+	// The warm shapes reports last read per template, answered while the
+	// gate is held (warmShapes).
+	warmShapesMu   sync.Mutex
+	lastWarmShapes map[string][]string
 
 	cpuMu sync.Mutex
 	cpu   map[string]cpuReading

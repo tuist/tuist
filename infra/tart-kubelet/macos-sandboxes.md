@@ -107,15 +107,20 @@ the default moves. Callers pick one with an exact `xcode_version`
   (`runnersFleet.bundles`) the rack serves: each of a bundle's Xcodes is a
   template, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the bundle's
   stacked image, whose pools rank with the sandbox Xcodes' in the golden
-  budget. The server boots one instead of the Xcode's own template for an
-  account on `runner_xcode_bundles`, once a connected host reports it ready,
-  and the claim selects the Xcode as above. Every rack host already holds
+  budget. The server boots one for every create of a bundled Xcode, once a
+  connected host reports it ready, and the claim selects the Xcode as above;
+  a bundled Xcode has no template of its own. Every rack host already holds
   bundle-27 for CI, so its templates cost no disk.
 - **Lifetime.** A sandbox keeps its template, and a resume reads only the VM's
   own disks. Dropping an Xcode from the list stops new creates on it; its
-  sandboxes keep running and resuming. Templates no longer configured are not
-  collected yet: reclaim them only after no journal or checkpoint references
-  them.
+  sandboxes keep running and resuming. Every 30 minutes the host deletes the
+  cached images in its sandbox store that no configured or prepared template,
+  sandbox record, warm VM or disk snapshot names (`collectImages`); `tart
+  delete` collects their disk files that no remaining VM or image uses. A
+  restore of an archive made on a deleted image prepares that image again
+  (see below). Until 2026-11-30 nothing was collected: rack hosts held 80
+  images there, every template image since 2026-11-06, and about 590 GB of
+  their disk files no longer shared blocks with the CI store.
 
 ## Capacity and CI sharing
 
@@ -242,7 +247,12 @@ the CI copy's blocks, so the template costs no disk while CI holds the image,
 and they keep those blocks after CI collects its copy. Only otherwise does
 preparation pull, and a cold template pull requires 100 GiB beyond the CI
 preparation floor of 30% free disk, which a rack host filled to its planned
-cache and golden budgets never has. These are conservative admission checks on a shared filesystem,
+cache and golden budgets never has. A pull of another release of a template
+whose image the store holds stacked (a restore of an archive made before a
+release, or a template's next release) writes only an overlay over the base
+they share, so it needs the 15% floor CI staging keeps for an overlay plus
+8 GiB (`pullFloor`). In the 48 hours to 2026-11-30, 4 of 12 archive restores
+needed such an earlier image. These are conservative admission checks on a shared filesystem,
 not a dedicated host filesystem quota. Guest workspaces have an APFS quota;
 root disks retain the image's fixed logical ceiling. Automatic Tart pruning is
 turned off in the isolated store so it cannot decide environment retention.

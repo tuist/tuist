@@ -404,9 +404,12 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		// without a store has nothing to prepare. Names of a default the
 		// host could not prepare serve the previous one meanwhile, and move
 		// to the new image once prepareTemplates has it.
-		prepared := map[string]string{}
+		prepared, previous := map[string]string{}, map[string]string{}
 		var pending []TemplateConfig
 		for _, t := range configured {
+			if image, ok := m.Templates.Image(t.Template); ok {
+				previous[t.Template] = image
+			}
 			switch {
 			case tartRuntime == nil:
 				prepared[t.Template] = t.Image
@@ -477,7 +480,14 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		m.Gate.Unlock()
 		go client.Run(clientCtx)
 		if len(pending) > 0 {
-			go s.prepareTemplates(clientCtx, control, tartRuntime, m.Templates, pending)
+			go s.prepareTemplates(clientCtx, control, tartRuntime, m.Templates, pending, previous)
+		}
+		if tartRuntime != nil {
+			images := make([]string, 0, len(configured))
+			for _, t := range configured {
+				images = append(images, t.Image)
+			}
+			go m.collectImages(clientCtx, tartRuntime, images)
 		}
 	}
 	for i := range pods.Items {

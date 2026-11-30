@@ -13,7 +13,10 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -5889,5 +5892,122 @@ func TestRolloutStatusOnDelete(t *testing.T) {
 				t.Fatal("rollout observation changed StatefulSet")
 			}
 		})
+	}
+}
+
+type slowRuntimeStatusClient struct{ delay time.Duration }
+
+func (c slowRuntimeStatusClient) Status(ctx context.Context, pod corev1.Pod) (runtimeStatus, error) {
+	time.Sleep(c.delay)
+	return runtimeStatus{}, fmt.Errorf("unreachable")
+}
+
+// A reconcile waits on pods, the API server, Route53 and the stable host in
+// sequence, and the workers are bounded, so a slow step delays every instance.
+// The completion line says where the pass spent its time.
+func TestKuraInstanceReconcileReportsWhereThePassSpentItsTime(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := kurav1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	instance := &kurav1alpha1.KuraInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1", Namespace: "kura"},
+		Spec: kurav1alpha1.KuraInstanceSpec{
+			AccountHandle:    "tuist",
+			TenantID:         "tuist",
+			Region:           "eu",
+			Image:            "ghcr.io/tuist/kura:0.5.2",
+			PublicHost:       "tuist-eu-1.kura.tuist.dev",
+			IngressClassName: "kura-eu-west",
+			StorageClassName: "hcloud-volumes",
+		},
+	}
+	sharedSecret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: sharedSecretsName, Namespace: instance.Namespace}}
+	pods := []client.Object{}
+	for ordinal := 0; ordinal < 2; ordinal++ {
+		pods = append(pods, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-%d", instance.Name, ordinal), Namespace: instance.Namespace, Labels: selectorLabels(instance)},
+			Status:     corev1.PodStatus{PodIP: fmt.Sprintf("10.0.0.%d", ordinal+1)},
+		})
+	}
+	const delay = 40 * time.Millisecond
+	reconciler := &KuraInstanceReconciler{
+		Client:              fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(pods, instance, sharedSecret)...).WithStatusSubresource(instance).Build(),
+		Scheme:              scheme,
+		RuntimeStatusClient: slowRuntimeStatusClient{delay: delay},
+	}
+	var completions []string
+	ctx := log.IntoContext(context.Background(), funcr.New(func(prefix, args string) {
+		if strings.Contains(args, "reconciled Kura instance") {
+			completions = append(completions, args)
+		}
+	}, funcr.Options{}))
+
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(instance)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(completions) != 1 {
+		t.Fatalf("expected one completion line, got %d", len(completions))
+	}
+	fields := map[string]float64{}
+	for _, key := range []string{"totalMs", "statusPollMs", "statusPolls", "statusPollWaitMs"} {
+		match := regexp.MustCompile(`"` + key + `"=([0-9.]+)`).FindStringSubmatch(completions[0])
+		if match == nil {
+			t.Fatalf("completion line has no %s: %s", key, completions[0])
+		}
+		fields[key], _ = strconv.ParseFloat(match[1], 64)
+	}
+	polls := fields["statusPolls"]
+	if polls < 2 {
+		t.Fatalf("expected both pods' status polls to be counted, got %v", polls)
+	}
+	if fields["statusPollMs"] < polls*float64(delay.Milliseconds()) {
+		t.Fatalf("expected %v polls of %v to account for at least %vms, got %vms", polls, delay, polls*float64(delay.Milliseconds()), fields["statusPollMs"])
+	}
+	// The pods are polled together, so the pass waits for the slowest poll,
+	// not their sum.
+	if fields["statusPollWaitMs"] < float64(delay.Milliseconds()) || fields["totalMs"] < fields["statusPollWaitMs"] {
+		t.Fatalf("expected the pass to wait at least %v for the polls and no longer than its total %vms, waited %vms", delay, fields["totalMs"], fields["statusPollWaitMs"])
+	}
+}
+
+// rendezvousRuntimeStatusClient answers only once every expected pod's poll is
+// in flight, so polls made one after another time out.
+type rendezvousRuntimeStatusClient struct {
+	arrived *sync.WaitGroup
+}
+
+func (c rendezvousRuntimeStatusClient) Status(ctx context.Context, pod corev1.Pod) (runtimeStatus, error) {
+	c.arrived.Done()
+	all := make(chan struct{})
+	go func() { c.arrived.Wait(); close(all) }()
+	select {
+	case <-all:
+		return runtimeStatus{Ready: true, State: "serving"}, nil
+	case <-time.After(time.Second):
+		return runtimeStatus{}, fmt.Errorf("polled alone")
+	}
+}
+
+// Each status poll is a round trip to the pod's region, so an instance's pods
+// are polled together rather than one after another.
+func TestRuntimeStatusPollsOfAnInstanceRunTogether(t *testing.T) {
+	instance := &kurav1alpha1.KuraInstance{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1", Namespace: "kura"}}
+	pods := []corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1-0", Namespace: "kura"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1-1", Namespace: "kura"}},
+	}
+	arrived := &sync.WaitGroup{}
+	arrived.Add(len(pods))
+	r := &KuraInstanceReconciler{RuntimeStatusClient: rendezvousRuntimeStatusClient{arrived: arrived}}
+
+	samples := r.sampleRuntimeStatuses(context.Background(), instance, pods)
+	for _, pod := range pods {
+		if _, ok := samples[pod.Name]; !ok {
+			t.Fatalf("pod %s was not sampled while the other pod's poll was in flight", pod.Name)
+		}
 	}
 }

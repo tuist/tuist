@@ -112,8 +112,10 @@ type OVHDedicatedMachineReconciler struct {
 	RunnerEgressRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
 
 	// KataBlockRootfsMaxConverting is how many boxes may be out of service at
-	// once while they move onto the devmapper rootfs in place
-	// (kata_block_rootfs_inplace.go). Zero means DefaultKataBlockRootfsMaxConverting.
+	// once for the in-place host rollouts together: the devmapper conversion
+	// (kata_block_rootfs_inplace.go) and the kubelet config re-push
+	// (kubelet_config_drift.go), counted by rolloutSlotsTaken. Zero means
+	// DefaultKataBlockRootfsMaxConverting.
 	KataBlockRootfsMaxConverting int
 	// KataBlockRootfsRunScript is the test seam for the in-place conversion.
 	KataBlockRootfsRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
@@ -388,7 +390,8 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 		}
 		if machine.Status.FailureReason == nil {
 			fleet := firstNonEmpty(machine.Spec.FleetName, machine.Namespace+"-"+machine.Name)
-			if requeue, driftErr := reconcileLinuxKubeletConfigDrift(ctx, r.Client, r.APIReader, r.CredentialsManager, r.KubeletIdentity, r.Kubeconfig, machine.Name, fleet, ovhBootstrapUser, machine.Spec.KataRuntime, node); driftErr != nil {
+			requeue, drainRecheck, driftErr := reconcileLinuxKubeletConfigDrift(ctx, r.Client, r.APIReader, r.CredentialsManager, r.KubeletIdentity, r.Kubeconfig, machine.Name, fleet, ovhBootstrapUser, machine.Spec.KataRuntime, r.KataBlockRootfsMaxConverting, node)
+			if driftErr != nil {
 				logger.Error(driftErr, "kubelet config re-push failed; will retry")
 				return ctrl.Result{RequeueAfter: 60 * time.Second}, nil
 			} else if requeue {
@@ -421,6 +424,11 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
 			}
 			r.reconcileHostSSH(ctx, machine, node)
+			// A box draining for a kubelet config re-push, or waiting for a
+			// slot to, comes back well before the resync.
+			if drainRecheck > 0 && networkErr == nil && egressErr == nil {
+				return ctrl.Result{RequeueAfter: drainRecheck}, nil
+			}
 		}
 		if networkErr != nil || egressErr != nil {
 			return ctrl.Result{RequeueAfter: 20 * time.Second}, nil

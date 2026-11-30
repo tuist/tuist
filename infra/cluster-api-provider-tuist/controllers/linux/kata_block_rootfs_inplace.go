@@ -28,9 +28,10 @@ import (
 // idle ones once the Node is cordoned, and busy ones finish their job.
 //
 // At most KataBlockRootfsMaxConverting boxes are out of service for it at once,
-// counted across every Node by the annotation that marks a box this conversion
-// cordoned. The reconciler runs one machine at a time, so the count it reads is
-// the one it acts on.
+// counted across every Node by the annotations that mark a box this conversion
+// or the kubelet config rollout (kubelet_config_drift.go) cordoned: the two
+// share the slots, so together they never take more boxes out. The reconciler
+// runs one machine at a time, so the count it reads is the one it acts on.
 const (
 	// kataBlockRootfsAnnotation records the conversion revision a Node carries.
 	kataBlockRootfsAnnotation = "tuist.dev/kata-block-rootfs"
@@ -210,7 +211,7 @@ func reconcileKataBlockRootfs(ctx context.Context, k kataBlockRootfsConversion, 
 			return 0, fmt.Errorf("probe the kata block rootfs: %w", probeErr)
 		}
 
-		taken, err := kataBlockRootfsSlotsTaken(ctx, k.Reader)
+		taken, err := rolloutSlotsTaken(ctx, k.Reader)
 		if err != nil {
 			return 0, err
 		}
@@ -268,15 +269,19 @@ func reconcileKataBlockRootfs(ctx context.Context, k kataBlockRootfsConversion, 
 	return 0, nil
 }
 
-func kataBlockRootfsSlotsTaken(ctx context.Context, reader client.Reader) (int, error) {
+// rolloutSlotsTaken counts the slots the in-place host rollouts hold: the
+// devmapper conversion's and the kubelet config's, one per annotation.
+func rolloutSlotsTaken(ctx context.Context, reader client.Reader) (int, error) {
 	nodes := &corev1.NodeList{}
 	if err := reader.List(ctx, nodes); err != nil {
 		return 0, fmt.Errorf("list Nodes for the devmapper rollout: %w", err)
 	}
 	taken := 0
 	for i := range nodes.Items {
-		if nodes.Items[i].Annotations[kataBlockRootfsConvertingAnnotation] != "" {
-			taken++
+		for _, key := range []string{kataBlockRootfsConvertingAnnotation, kubeletConfigDrainingAnnotation} {
+			if nodes.Items[i].Annotations[key] != "" {
+				taken++
+			}
 		}
 	}
 	return taken, nil

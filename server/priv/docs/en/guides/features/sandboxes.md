@@ -164,19 +164,14 @@ Choose one with `xcode_version` (`--xcode` in the CLI), using the exact version,
 - **Tuist doesn't read your repository's `.xcode-version`.** You, or the agent that asks for the Mac, choose the version. The MCP tool and the Tuist Mac plugin tell agents to match the version the project pins.
 - **A sandbox keeps its Xcode for life.** To build with another Xcode, create a new sandbox. `xcodebuild -version` shows which Xcode a Mac runs.
 
-## Pricing and limits {#pricing}
+## Pricing {#pricing}
 
-Sandboxes cost the same as <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>. A **macOS sandbox** costs $0.05 for each minute it runs ($3 an hour), the price of an 8 vCPU macOS runner, whatever its memory: each Mac hosts only two macOS virtual machines, so a smaller one takes the same room. **Linux sandboxes** are priced on the Linux runners' rate card, so the same work costs the same in a sandbox as on a runner of its shape:
+You pay for sandboxes while they run. Paused and archived sandboxes are free, and so is their disk.
 
-| Linux | Price |
-| --- | --- |
-| CPU | $0.048 per vCPU-hour |
-| Memory | $0.006 per GiB-hour |
+- **macOS**: $0.05 per minute, like a macOS runner minute, whatever the sandbox's shape. A Mac hosts two sandboxes at most, so the smaller shapes cost the same.
+- **Linux**: priced on the Linux runner rate card, $0.048 per vCPU-hour plus $0.006 per GiB-hour of memory. A Linux sandbox is billed for the CPU it uses, but never for less than its [guarantee](#guaranteed-cpu), and for its shape's memory, or more if its VM holds more. A 2 vCPU / 8 GiB hour costs the same as an hour on the 2 vCPU / 8 GB Linux runner, $0.144.
 
-- **A running Linux sandbox** is billed for its memory, and every 30 seconds for the CPU it used, never less than its [guarantee](#guaranteed-cpu). An 8 GiB sandbox with 2 guaranteed vCPUs costs at least $0.144 an hour.
-- **A running macOS sandbox** is billed $0.05 a minute.
-- **Paused and archived sandboxes** aren't billed.
-- **Free allowance:** the runners' free monthly allowance covers sandboxes too, shared between both: 100 macOS minutes and 2,500 Linux minutes, where a Linux minute is a minute of a 2 vCPU, 8 GB machine ($0.0024). `tuist sandbox analytics` and the dashboard's **Sandboxes** page show your usage.
+Sandboxes share your account's free monthly <.localized_link href="/guides/features/runners">runner</.localized_link> minutes, 100 macOS minutes and 2,500 Linux minutes, with runners. A Mac minute spends one free macOS minute. Linux usage spends the free Linux minutes by its value, at $0.0024 a minute. Sandbox usage appears on your invoice as runner compute, and the Usage page in your account shows it month by month. An account on the free plan can't create sandboxes once the free minutes are spent, until the next month; sandboxes already running keep running.
 
 New accounts can run **[TBD: limits for new accounts]** at once. Each account can create up to 10 sandboxes a minute. [Reach out](mailto:contact@tuist.dev) when you need higher limits.
 

@@ -21,6 +21,7 @@ defmodule Tuist.Billing do
   alias Tuist.Runners.CacheVolumeBilling
   alias Tuist.Runners.Concurrency, as: RunnerConcurrency
   alias Tuist.Runners.Trials
+  alias Tuist.Sandboxes.Pricing, as: SandboxPricing
 
   # Unfortunately, this data can't be obtained and cached
   # from the Stripe's API, so we have to make sure it's in sync
@@ -122,8 +123,8 @@ defmodule Tuist.Billing do
   job without recalculating usage when that job retries.
 
   Reports the cache egress, cache request, and passing test case meters
-  that exist in Stripe, plus the language model, runner compute, and
-  cache volume storage meters.
+  that exist in Stripe, plus the language model, runner compute (with
+  remote execution and sandboxes), and cache volume storage meters.
   """
   def customer_meter_values(
         %Account{customer_id: customer_id, id: account_id} = account,
@@ -153,8 +154,9 @@ defmodule Tuist.Billing do
     # so neither Meter exists yet, and reporting to an unprovisioned meter
     # just errors the job and adds Sentry noise. Each platform turns on
     # independently, the moment its key lands in config.
-    # Remote execution rides on the Linux meter, so its time is part of
-    # that platform's value rather than a meter of its own.
+    # Remote execution rides on the Linux meter and sandboxes on their
+    # platform's, so their time is part of that platform's value rather
+    # than a meter of its own.
     runner_values =
       account_id
       |> RemoteExecutionUsage.metered_units_by_platform(period_start, period_end)
@@ -1260,7 +1262,8 @@ defmodule Tuist.Billing do
         since = Enum.min([DateTime.from_unix!(period_start), lookback], DateTime)
 
         RunnerBilling.compute_milliseconds(account_id, since, now) > 0 or
-          RemoteExecutionUsage.compute_units(account_id, since, now) > 0
+          RemoteExecutionUsage.compute_units(account_id, since, now) > 0 or
+          SandboxPricing.metered_units(account_id, since, now) != %{}
 
       _ ->
         true

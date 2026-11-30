@@ -267,9 +267,8 @@ environment.
             - name: TUIST_MACOS_SANDBOX_XCODE_VERSIONS
               value: {{ include "tuist.macosSandboxXcodeVersions" . | fromJsonArray | join "," | quote }}
             {{- with include "tuist.macosSandboxBundles" . | fromJsonArray }}
-            # The Xcode bundles macOS sandboxes serve. A create for an account
-            # on `runner_xcode_bundles` boots the bundle holding its Xcode
-            # (Tuist.Sandboxes.Xcode).
+            # The Xcode bundles macOS sandboxes serve. A create for one of
+            # their Xcodes boots the bundle holding it (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_BUNDLES
               value: {{ . | toJson | quote }}
             {{- end }}
@@ -279,6 +278,11 @@ environment.
             # on the sandboxd node connection's TokenReview.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            {{- with .Values.sandboxes.billingStartsAt }}
+            # When sandbox usage starts being billed (Tuist.Sandboxes.Pricing).
+            - name: TUIST_SANDBOXES_BILLING_STARTS_AT
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.sandboxes.archiveAfterHours }}
             # Hours an Amp Orb stays paused on its node before its disks move
             # to object storage (Tuist.Sandboxes.Archives).
@@ -398,8 +402,8 @@ environment.
             {{- end }}
             {{- with include "tuist.macosBundles" . | fromJsonArray }}
             # The Xcode bundles whose rack pools render, with the Xcodes each
-            # holds. An account on the `runner_xcode_bundles` flag has its
-            # Tahoe profiles routed to the bundle holding their Xcode.
+            # holds. Tahoe profiles are routed to the bundle holding their
+            # Xcode.
             - name: TUIST_RUNNER_MACOS_BUNDLES
               value: {{ . | toJson | quote }}
             {{- end }}
