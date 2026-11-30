@@ -530,22 +530,21 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   """
   def delete_expired do
     unused_before = DateTime.add(now(), -@unused_retention_hours, :hour)
-    archive_before = DateTime.add(now(), -@account_archive_retention_days, :day)
     stuck_before = DateTime.add(now(), -@stuck_saving_minutes, :minute)
     build_before = DateTime.add(now(), -@stuck_build_minutes, :minute)
     failed_before = DateTime.add(now(), -@failed_build_retry_minutes, :minute)
 
     drop_unused_node_copies(unused_before)
 
-    from(s in DiskSnapshot,
-      where:
-        (s.state == :ready and s.last_used_at < ^unused_before and
-           (is_nil(s.archived_at) or not is_nil(s.archive_store))) or
-          (s.state == :ready and s.last_used_at < ^archive_before) or
-          (s.state == :saving and s.updated_at < ^stuck_before) or
+    unfinished =
+      dynamic(
+        [s],
+        (s.state == :saving and s.updated_at < ^stuck_before) or
           (s.state == :building and s.inserted_at < ^build_before) or
           (s.state == :failed and s.updated_at < ^failed_before)
-    )
+      )
+
+    from(s in DiskSnapshot, where: ^dynamic([s], ^unused_ready(unused_before) or ^unfinished))
     |> Repo.all()
     |> Enum.each(fn snapshot ->
       Logger.info("sandboxes: deleting an expired disk snapshot",
@@ -560,6 +559,19 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     end)
 
     delete_expired_copies()
+  end
+
+  # Ready snapshots past their retention: 72 hours unused, or 14 days for one
+  # archived in account storage.
+  defp unused_ready(unused_before) do
+    archive_before = DateTime.add(now(), -@account_archive_retention_days, :day)
+
+    dynamic(
+      [s],
+      s.state == :ready and
+        (s.last_used_at < ^archive_before or
+           (s.last_used_at < ^unused_before and (is_nil(s.archived_at) or not is_nil(s.archive_store))))
+    )
   end
 
   # Unused snapshots archived in account storage keep only their archive.
