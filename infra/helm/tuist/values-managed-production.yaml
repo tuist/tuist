@@ -1991,12 +1991,15 @@ rackFleet:
       # learns the rest from those accounts' jobs. Its image ranks in the
       # golden budget by demand and staging places it only where it fits, so
       # it keeps one runner, as 26.6 does: on 2026-11-29 11 rack hosts held it
-      # within an hour of that deploy.
+      # within an hour of that deploy. It learns up to eleven, as 27.1 does:
+      # Riverside's 27.1 fan-outs (p90 13, up to 37 in the 14 days to
+      # 2026-11-30) moved onto it, and eight would hold fewer warm runners
+      # than the 27.1 pool held for them.
       "bundle-27":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 1
-          maxLearnedWarmPoolFloor: 8
+          maxLearnedWarmPoolFloor: 11
           maxReplicas: 52
       "27.0-macos-27":
         shapes:
