@@ -2505,11 +2505,14 @@ sandboxes:
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
       tag: sha-11e697e85802
-  # 310 GiB after checkout workspaces: eight 4x8192 Orbs on a 20 GiB rootfs
-  # (about 38 GiB each) per node, the seven maxMemoryGiB holds running plus
-  # one paused. The nodes have about 830 GiB.
-  # Plus 30 GiB for copies of CI cache volumes below.
-  diskGiB: 360
+  # 190 GiB after checkout workspaces and CI cache copies: five 4x8192 Orbs on
+  # a 20 GiB rootfs (about 38 GiB each) per node, 75 across the fleet against
+  # 45-50 at weekday peaks. /data is 828 GiB, but the 350 GB runner-cache
+  # image and the Kata devmapper pool (about 205 GiB) never shrink, and the
+  # kubelet evicts below 15% free, which left room for about five Orbs'
+  # ceilings, not eight (evictions on 2026-11-30). The server also keeps that
+  # 15% free at placement (Tuist.Sandboxes.Capacity).
+  diskGiB: 240
   checkoutWorkspacesGiB: 20
   # Session cache drives, granted only to accounts with the
   # `sandbox_runner_cache` flag. No template placeholder yet, so only
