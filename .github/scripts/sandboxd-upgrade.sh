@@ -52,6 +52,8 @@ k() { "$kubectl" -n "$namespace" "$@"; }
 ds=$(k get daemonset "$daemonset" -o json)
 selector=$(jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' <<< "$ds")
 want_image=$(jq -r --arg c "$container" '.spec.template.spec.containers[] | select(.name == $c) | .image' <<< "$ds")
+tolerations=$(jq -c '.spec.template.spec.tolerations // []' <<< "$ds")
+node_selector=$(jq -c '.spec.template.spec.nodeSelector // {}' <<< "$ds")
 uid=$(jq -r '.metadata.uid' <<< "$ds")
 # The newest ControllerRevision is the DaemonSet's current template.
 revisions=$(k get controllerrevisions -o json)
@@ -126,8 +128,35 @@ wait_ready() {
   return 1
 }
 
+# Why the DaemonSet no longer schedules onto a node, or nothing: a NoSchedule
+# or NoExecute taint its Pods do not tolerate (such as a hold someone put on a
+# node with disk trouble) or a label its nodeSelector wants that the node lost.
+# The DaemonSet leaves its Pod there but never replaces it. The taints the
+# DaemonSet controller tolerates on its own (a cordon, node pressure) do not
+# count. A node it cannot read counts as scheduled.
+unscheduled_reason() {
+  { k get node "$1" -o json 2>/dev/null || true; } | jq -r --argjson tols "$tolerations" --argjson sel "$node_selector" '
+    . as $n
+    | ([.spec.taints[]? | select(.effect == "NoSchedule" or .effect == "NoExecute")
+        | select(.key | IN("node.kubernetes.io/unschedulable", "node.kubernetes.io/disk-pressure",
+            "node.kubernetes.io/memory-pressure", "node.kubernetes.io/pid-pressure",
+            "node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable") | not)
+        | . as $t
+        | select(any($tols[]; (.effect // "") as $e | ($e == "" or $e == $t.effect)
+            and (if .operator == "Exists" then (.key // "") == "" or .key == $t.key
+                 else .key == $t.key and (.value // "") == ($t.value // "") end)) | not)
+        | "taint \(.key)=\(.value // ""):\(.effect)"]
+      + [$sel | to_entries[] | select($n.metadata.labels[.key] != .value) | "no label \(.key)=\(.value)"])
+    | join(", ")'
+}
+
 replace() {
-  local pod=$1 node=$2
+  local pod=$1 node=$2 reason
+  reason=$(unscheduled_reason "$node")
+  if [ -n "$reason" ]; then
+    echo "::warning::Leaving $pod on $node: the DaemonSet no longer schedules there ($reason), so it would not replace it"
+    return 0
+  fi
   wait_lazy "$pod"
   wait_idle "$pod"
   echo "Replacing $pod on $node (its sandboxes pause and resume)"
