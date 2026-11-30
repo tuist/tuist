@@ -212,6 +212,7 @@ public struct Target: Equatable, Hashable, Comparable, Codable, Sendable {
             .systemExtension,
             .extensionKitExtension,
             .macro,
+            .loginItem,
         ].contains(product)
     }
 
@@ -269,7 +270,8 @@ public struct Target: Equatable, Hashable, Comparable, Codable, Sendable {
              .extensionKitExtension,
              .commandLineTool,
              .macro,
-             .xpc:
+             .xpc,
+             .loginItem:
             return true
 
         case .dynamicLibrary,
