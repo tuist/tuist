@@ -180,7 +180,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   carve-out a step. When the grant or ceiling refuses, it pauses idle
   sandboxes, those most above their request first; never one with a
   residency or running commands. A burst with no room left waits in its
-  guest, whose balloon sandboxd deflates only into the carve-out's headroom. The API's analytics report guaranteed
+  guest, whose balloon sandboxd deflates only into the carve-out's headroom. Disk reserves a bursting sandbox's memory image at the same
+  max(request, `metered_memory_bytes`), capped at the guest's size
+  (`Capacity.disk_ceiling_bytes/2`): the image is sparse, and reserving the
+  16 GiB guest left a 100 GiB budget room for two 4 GiB sandboxes. The API's analytics report guaranteed
   vCPUs rounded up, since released CLIs decode them as integers.
 - `Tuist.Sandboxes.Nodes`: cluster-wide view of the connected nodes
   (`connected_nodes/0`) read from

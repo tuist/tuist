@@ -540,16 +540,32 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   @doc """
-  The most disk a sandbox can ever take on its node: its rootfs clone,
-  workspace image and memory image, plus a little for snapshot state and
-  logs. The rootfs size comes from the node's report of the template.
-  """
-  def disk_ceiling_bytes(%{workspace_gb: workspace_gb, memory_mb: memory_mb} = sandbox, node) do
-    memory_mb = if is_integer(memory_mb), do: Sandbox.boot_memory_mb(sandbox), else: 0
+  The disk a sandbox reserves on its node: its rootfs clone, workspace
+  image and memory image, plus a little for snapshot state and logs. The
+  rootfs size comes from the node's report of the template.
 
-    (workspace_gb || 0) * @gib + memory_mb * @mib + rootfs_bytes(node, Map.get(sandbox, :template)) +
+  A bursting guest boots at its limit, but its memory image is sparse:
+  zero pages are punched out after a pause, and the balloon keeps the guest
+  at its request unless its processes burst. So it is reserved at its
+  request, or at what its VM held at the last report when that is more,
+  never above the guest's size, as its memory is charged. Reserving the
+  whole limit left a 100 GiB budget room for two 4 GiB sandboxes.
+  """
+  def disk_ceiling_bytes(%{workspace_gb: workspace_gb} = sandbox, node) do
+    (workspace_gb || 0) * @gib + memory_image_bytes(sandbox) + rootfs_bytes(node, Map.get(sandbox, :template)) +
       @sandbox_disk_overhead_bytes
   end
+
+  defp memory_image_bytes(%{memory_mb: memory_mb} = sandbox) when is_integer(memory_mb) do
+    boot = Sandbox.boot_memory_mb(sandbox) * @mib
+
+    case Map.get(sandbox, :metered_memory_bytes) do
+      used when boot > memory_mb * @mib and is_integer(used) -> used |> max(memory_mb * @mib) |> min(boot)
+      _not_bursting_or_unmeasured -> memory_mb * @mib
+    end
+  end
+
+  defp memory_image_bytes(_sandbox), do: 0
 
   defp rootfs_bytes(node, template) do
     sizes =
@@ -601,6 +617,7 @@ defmodule Tuist.Sandboxes.Capacity do
           workspace_gb: s.workspace_gb,
           memory_mb: s.memory_mb,
           memory_limit_mb: s.memory_limit_mb,
+          metered_memory_bytes: s.metered_memory_bytes,
           template: s.template
         }
       )
