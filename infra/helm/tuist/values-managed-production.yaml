@@ -2703,8 +2703,8 @@ runnersFleetLinux:
         minWarmPoolFloor: 0
         maxReplicas: 1
         scaleDownCooldownSeconds: 300
-    # The 16vcpu-64gb shape as customers get it (exclusive: eight two-thread
-    # cores) and the same shape on shared cores, for a Redis benchmark
+    # The 16vcpu-64gb shape on thirteen dedicated cores (one per vCPU)
+    # and the same shape on shared cores, for a Redis benchmark
     # (`runs-on: tuist-bench-16x64-exclusive` / `tuist-bench-16x64-shared`).
     # The shared pool leaves exclusiveCPUs unset so it follows the fleet default
     # (off); an explicit false would break the exclusive-default render check.
@@ -2714,8 +2714,11 @@ runnersFleetLinux:
       dispatchLabel: tuist-bench-16x64-exclusive
       runtimeClass: kata-qemu
       exclusiveCPUs: true
+      # 13 dedicated cores: the pod pins 26 CPUs (13 whole cores) and the
+      # guest boots with 13 vCPUs, one per core.
+      guestVCPUs: 13
       pod:
-        cpuMilli: 16000
+        cpuMilli: 26000
         memoryMB: 65536
       autoscaling:
         enabled: true
