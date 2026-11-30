@@ -38,6 +38,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.CheckLetterDelivery
   alias Atlas.MCP.Tools.CheckOutAirGappedLicense
   alias Atlas.MCP.Tools.ClaimNudge
+  alias Atlas.MCP.Tools.CloseOVHSupportTicket
   alias Atlas.MCP.Tools.CompleteOutreachNextStep
   alias Atlas.MCP.Tools.CompleteTask
   alias Atlas.MCP.Tools.ConfirmTaxCertificateDelivery
@@ -67,6 +68,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.CreateMoodboardResource
   alias Atlas.MCP.Tools.CreateMyGmailDraft
   alias Atlas.MCP.Tools.CreateNote
+  alias Atlas.MCP.Tools.CreateOVHSupportTicket
   alias Atlas.MCP.Tools.CreatePOC
   alias Atlas.MCP.Tools.CreatePostmortem
   alias Atlas.MCP.Tools.CreatePostmortemActionItem
@@ -174,6 +176,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetOutreachContact
   alias Atlas.MCP.Tools.GetOutreachNextStep
   alias Atlas.MCP.Tools.GetOutreachResults
+  alias Atlas.MCP.Tools.GetOVHSupportTicket
   alias Atlas.MCP.Tools.GetPOC
   alias Atlas.MCP.Tools.GetPostmortem
   alias Atlas.MCP.Tools.GetPostmortemActionItem
@@ -248,6 +251,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ListOutreachCandidates
   alias Atlas.MCP.Tools.ListOutreachContacts
   alias Atlas.MCP.Tools.ListOVHInvoices
+  alias Atlas.MCP.Tools.ListOVHSupportTickets
   alias Atlas.MCP.Tools.ListPeople
   alias Atlas.MCP.Tools.ListPOCs
   alias Atlas.MCP.Tools.ListPostmortemActionItems
@@ -299,6 +303,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.RemoveAssetFromInsurance
   alias Atlas.MCP.Tools.RemovePOCScopeFeature
   alias Atlas.MCP.Tools.RemovePublicHoliday
+  alias Atlas.MCP.Tools.ReplyOVHSupportTicket
   alias Atlas.MCP.Tools.ReplyToSupportThread
   alias Atlas.MCP.Tools.ReportHoliday
   alias Atlas.MCP.Tools.RequestClusterElevation
@@ -672,6 +677,11 @@ defmodule Atlas.MCP.Server do
     DownloadMySlackFile,
     PostMySlackMessage,
     SetOVHServerDisplayName,
+    ListOVHSupportTickets,
+    GetOVHSupportTicket,
+    CreateOVHSupportTicket,
+    ReplyOVHSupportTicket,
+    CloseOVHSupportTicket,
     ListOVHInvoices,
     SaveOVHInvoice,
     RequestClusterElevation,
@@ -1156,6 +1166,11 @@ defmodule Atlas.MCP.Server do
               SaveMyGmailAttachment,
               ListOVHInvoices,
               SaveOVHInvoice,
+              ListOVHSupportTickets,
+              GetOVHSupportTicket,
+              CreateOVHSupportTicket,
+              ReplyOVHSupportTicket,
+              CloseOVHSupportTicket,
               GetMyGmailDraft,
               CreateMyGmailDraft,
               UpdateMyGmailDraft,
@@ -1204,8 +1219,17 @@ defmodule Atlas.MCP.Server do
     do: "observability"
 
   defp tool_group(GetErrorEventContexts), do: "observability"
-  # Same group as the proxied OVH tools it sits beside.
-  defp tool_group(SetOVHServerDisplayName), do: "observability"
+  # Same group as the proxied OVH tools they sit beside.
+  defp tool_group(module)
+       when module in [
+              SetOVHServerDisplayName,
+              ListOVHSupportTickets,
+              GetOVHSupportTicket,
+              CreateOVHSupportTicket,
+              ReplyOVHSupportTicket,
+              CloseOVHSupportTicket
+            ], do: "observability"
+
   defp tool_group(RequestClusterElevation), do: "observability"
   defp tool_group(_tool_module), do: "default"
 

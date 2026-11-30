@@ -174,6 +174,8 @@ defmodule Atlas.Orbit.ToolPolicy do
     "save_my_gmail_attachment",
     "ovh_list_invoices",
     "ovh_save_invoice",
+    "ovh_list_support_tickets",
+    "ovh_get_support_ticket",
     "get_my_gmail_draft",
     "create_my_gmail_draft",
     "update_my_gmail_draft",
@@ -183,6 +185,9 @@ defmodule Atlas.Orbit.ToolPolicy do
     # External side effects.
     "send_my_gmail_draft",
     "post_my_slack_message",
+    "ovh_create_support_ticket",
+    "ovh_reply_support_ticket",
+    "ovh_close_support_ticket",
     "finance_create_transfer_request",
     "send_account_email",
     "send_email_broadcast",

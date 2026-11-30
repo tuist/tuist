@@ -341,7 +341,10 @@ other_guidance=""
   needs the person to approve it at the link it returns. Then rename it into the fleet
   with `ovh_set_server_display_name`, which needs approval the same way. Never approve
   either yourself, never ask for or use the fleet's `OVH_API`
-  token, and never use 1Password from an orb.
+  token, and never use 1Password from an orb. OVH support tickets go through Atlas's
+  `ovh_list_support_tickets` and `ovh_get_support_ticket`; opening, replying to and
+  closing one (`ovh_create_support_ticket`, `ovh_reply_support_ticket`,
+  `ovh_close_support_ticket`) need the person's approval the same way.
 - Vultr reads (bare metal state, region, plan, tags) go through the Atlas MCP tools
   `vultr-compute__*`, which run as your own Vultr login and cannot write. Tagging a box
   into a fleet stays a human step in the Vultr console; never ask for or use the
