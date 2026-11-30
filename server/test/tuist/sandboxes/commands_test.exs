@@ -141,6 +141,7 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
 
     test "waits out a pause the start raced with, then resumes the sandbox and starts the command" do
+      node_visible()
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
 
       # The idle pause reached the node first; by the time the start retries,
@@ -159,6 +160,7 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
 
     test "resumes a sandbox whose idle pause landed on its row before the start held it" do
+      node_visible()
       paused = sandbox_fixture(state: :paused, node_name: "node-a")
 
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
@@ -171,6 +173,7 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
 
     test "adopts a pause the node made whose caller died, then resumes the sandbox and starts the command" do
+      node_visible()
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       paused = {:error, "sandbox is not running: #{sandbox.id} is paused"}
 
@@ -590,4 +593,8 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert %Sandbox{residency_work_id: nil} = Repo.reload!(sandbox)
     end
   end
+
+  # Resume admission budgets only a node it can see, so these tests, which
+  # mock the node's commands, make it visible with nothing to budget against.
+  defp node_visible, do: stub(Nodes, :await_lookup, fn _node -> {:ok, self(), %{}} end)
 end

@@ -482,10 +482,12 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(sandbox)
     end
 
-    test "marks the sandbox resuming without budgeting when its node is not connected", %{template: template} do
+    test "refuses a resume whose node is not connected and leaves it paused", %{template: template} do
       sandbox = sandbox_fixture(template: template, state: :paused, node_name: node_name(), memory_mb: 4096)
 
-      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(sandbox)
+      assert {:error, :not_connected} = Capacity.admit(sandbox)
+      assert Repo.reload!(sandbox).state == :paused
+      assert Capacity.reserved_bytes(sandbox.node_name) == 0
     end
   end
 

@@ -452,6 +452,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resume/1 restores a paused sandbox" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a", paused_at: DateTime.utc_now())
       sandbox_id = sandbox.id
 
@@ -464,6 +465,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resume/1 keeps the sandbox paused when its node is away" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:error, :not_connected} end)
 
@@ -472,6 +474,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resume/1 marks the sandbox as errored when the node fails the restore" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:error, "snapshot load failed"} end)
 
@@ -480,6 +483,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resume/1 holds the memory reservation through the restore and drops it on a transient failure" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
 
       expect(Nodes, :call, fn "node-a", "resume", %{sandbox_id: sandbox_id}, _opts ->
@@ -501,6 +505,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "ensure_running/1 resumes only when paused" do
+      node_visible()
       running = sandbox_fixture(state: :running)
       assert {:ok, ^running} = Sandboxes.ensure_running(running)
 
@@ -642,6 +647,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resumes a paused sandbox before running the command" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
 
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
@@ -652,6 +658,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "waits out a pause the command raced with, then resumes the sandbox and runs it" do
+      node_visible()
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
 
       # The idle pause reached the node first; by the time the exec retries,
@@ -1477,6 +1484,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "a resume through the API schedules the idle pause" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a", residency_epoch: 3)
       sandbox_id = sandbox.id
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
@@ -1502,6 +1510,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "a residency starting after the resume turns the scheduled idle pause into a no-op" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a", residency_epoch: 3)
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
 
@@ -1887,4 +1896,8 @@ defmodule Tuist.SandboxesTest do
       assert DateTime.after?(active_at, quiet_since)
     end
   end
+
+  # Resume admission budgets only a node it can see, so these tests, which
+  # mock the node's commands, make it visible with nothing to budget against.
+  defp node_visible, do: stub(Nodes, :await_lookup, fn _node -> {:ok, self(), %{}} end)
 end

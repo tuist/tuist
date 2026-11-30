@@ -118,6 +118,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       for {reason, status, hint} <- [
             {:no_capacity, 503, ["admission"]},
             {{:host_busy, :ci}, 503, ["admission"]},
+            {:not_connected, 503, ["admission"]},
             {:sandbox_concurrency_limit, 429, ["admission"]},
             {:sandbox_account_busy, 409, ["admission"]},
             {:locked, 409, ["admission"]},
@@ -532,6 +533,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     test "creates, inspects, runs commands in, pauses, resumes and deletes a sandbox", %{conn: conn, account: account} do
       stub(Capacity, :place, fn %{template: "default"} -> {:ok, "node-a"} end)
+      # Resume admission budgets only a node it can see; this one reports nothing to budget.
+      stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
 
       expect(Nodes, :call, fn "node-a", "create", %{vcpus: 16, memory_mb: 16_384, memory_request_mb: 8192}, _opts ->
         {:ok, %{"template_tag" => "sha-1"}}

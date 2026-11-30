@@ -1192,8 +1192,10 @@ defmodule Tuist.Sandboxes.Capacity do
 
   @doc """
   Reserves memory on the sandbox's own node for a resume and marks the
-  row `resuming`. A node that is not connected is not budgeted here; the
-  resume command reports it. Pauses idle sandboxes on the node when the
+  row `resuming`. A node that is not connected answers `:not_connected`
+  and leaves the row paused: a daemon that connects later is a new Pod,
+  whose carve-out starts at its floor, so the resume must be budgeted
+  against it. Pauses idle sandboxes on the node when the
   paused one does not fit as is, and grows an elastic node's carve-out
   when that is not enough.
   """
@@ -1229,8 +1231,12 @@ defmodule Tuist.Sandboxes.Capacity do
           _no_room -> {:error, :no_capacity}
         end
 
-      {:error, :not_connected} ->
-        Repo.transaction(fn -> mark_resuming(sandbox) end)
+      # Not visible after the presence wait. Admitting unbudgeted let a
+      # 16 GiB guest restore into a replacement daemon's 1 GiB carve-out,
+      # which OOM-killed it (production, 2026-11-30). The caller keeps the
+      # sandbox paused and the next resume is budgeted once it connects.
+      {:error, :not_connected} = error ->
+        error
     end
   end
 

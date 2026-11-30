@@ -88,7 +88,7 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
     {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 2, sandbox_memory_gb_limit: 4})
     running = sandbox_fixture(account: account)
     paused = sandbox_fixture(account: account, state: :paused)
-    stub(Nodes, :await_lookup, fn _ -> {:error, :not_connected} end)
+    stub(Nodes, :await_lookup, fn _ -> {:ok, self(), %{}} end)
     assert {:error, :sandbox_concurrency_limit} = Capacity.admit(paused)
     assert Repo.reload!(paused).state == :paused
     Repo.update!(Sandbox.update_changeset(running, %{state: :paused}))
