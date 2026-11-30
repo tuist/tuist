@@ -673,6 +673,12 @@ defmodule Tuist.Sandboxes do
       |> platform_defaults()
       |> Map.put(:account_id, account_id)
 
+    # A restore keeps the template its disk snapshot was taken on.
+    attrs =
+      if Keyword.has_key?(opts, :from_disk_snapshot),
+        do: attrs,
+        else: Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
+
     changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id)}, attrs)
 
     with {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),

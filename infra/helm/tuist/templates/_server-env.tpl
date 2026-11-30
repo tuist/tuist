@@ -266,6 +266,13 @@ environment.
             # `xcode_version` is validated against (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_XCODE_VERSIONS
               value: {{ include "tuist.macosSandboxXcodeVersions" . | fromJsonArray | join "," | quote }}
+            {{- with include "tuist.macosSandboxBundles" . | fromJsonArray }}
+            # The Xcode bundles macOS sandboxes serve. A create for an account
+            # on `runner_xcode_bundles` boots the bundle holding its Xcode
+            # (Tuist.Sandboxes.Xcode).
+            - name: TUIST_MACOS_SANDBOX_BUNDLES
+              value: {{ . | toJson | quote }}
+            {{- end }}
             {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires

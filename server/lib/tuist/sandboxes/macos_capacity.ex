@@ -230,6 +230,11 @@ defmodule Tuist.Sandboxes.MacosCapacity do
     end
   end
 
+  @doc "Whether a connected macOS host has `template` ready, whatever its grant or room."
+  def template_ready?(template) do
+    Enum.any?(Nodes.connected_nodes(), &(&1[:platform] == "darwin" and template_status(&1, template) == :ok))
+  end
+
   defp ready?(node, template) do
     node[:platform] == "darwin" and allowed?(node) and template_status(node, template) == :ok
   end

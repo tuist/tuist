@@ -2562,6 +2562,10 @@ sandboxes:
     # above, so five of its seven images are these and every rack host has
     # them.
     xcodeVersions: ["26.1.1", "27.0", "27.1", "27.2"]
+    # bundle-27 (27.0, 27.1, 27.2), for accounts on `runner_xcode_bundles`.
+    # Every rack host already holds it for its CI pools, so it fills the sixth
+    # golden slot without adding disk.
+    bundles: ["bundle-27"]
     # A booted 8 vCPU / 8 GiB sandbox VM on the BER1 rack, where macOS
     # sandboxes run. A create of that shape claims it and only adds its
     # workspace volume, instead of the clone and boot that took 17 to 19 s on
