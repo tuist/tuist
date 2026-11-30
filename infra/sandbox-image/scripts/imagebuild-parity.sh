@@ -2,8 +2,8 @@
 # Builds one template both ways, with the Dockerfile's `rootfs` stage (which
 # runs guest-contract.sh inside the image) and with sbx-imagebuild (which runs
 # nothing from it), and fails unless the two rootfs file inventories match.
-# Then packs the sbx-imagebuild rootfs into an installer image, so the KVM
-# validations boot exactly what the builder made.
+# Then packs the sbx-imagebuild rootfs into an installer image the way
+# sandbox-image.yml does, so the KVM validations boot what a release publishes.
 #
 #   imagebuild-parity.sh TEMPLATE GUEST_IMAGE WORK_DIR INSTALLER_TAG
 #
@@ -14,7 +14,6 @@
 set -euo pipefail
 template=$1 guest=$2 work=$3 installer=$4
 context=$(cd "$(dirname "$0")/.." && pwd)
-kernel=$(sed -n 's/^ARG KERNEL_URL=.*vmlinux-//p' "$context/Dockerfile")
 # BUILD_NETWORK=host for a Docker without a bridge network (an Amp orb).
 network=${BUILD_NETWORK:-default}
 mkdir -p "$work"
@@ -36,27 +35,9 @@ docker buildx build --network "$network" --platform linux/amd64 \
   --output "type=local,dest=$work/dockerfile" "$context"
 echo "::endgroup::"
 
-echo "::group::OCI layout of $guest"
-if [[ $guest == guest ]]; then
-  # Uncompressed: gzipping the stage's layers costs minutes and the builder
-  # reads plain tar layers.
-  docker buildx build --network "$network" --platform linux/amd64 --target guest \
-    --output "type=oci,dest=$work/layout,tar=false,compression=uncompressed" "$context"
-else
-  printf 'FROM %s\n' "$guest" | docker buildx build --network "$network" --platform linux/amd64 \
-    --output "type=oci,dest=$work/layout,tar=false" -
-fi
-docker buildx build --network "$network" --platform linux/amd64 --target imagebuild --load -t sbx-imagebuild:parity "$context"
-docker buildx prune -af >/dev/null || true
-echo "::endgroup::"
-
-echo "::group::sbx-imagebuild"
 start=$(date +%s)
-docker run --rm --network none -v "$work:/w" sbx-imagebuild:parity \
-  -layout /w/layout -out /w/imagebuild -template "$template" -kernel "$kernel"
-echo "sbx-imagebuild took $(( $(date +%s) - start ))s" | tee "$evidence/imagebuild-time.txt"
-sudo rm -rf "$work/layout"
-echo "::endgroup::"
+bash "$context/scripts/imagebuild.sh" "$template" "$guest" "$work/imagebuild-work" "$work/imagebuild"
+echo "sbx-imagebuild took $(( $(date +%s) - start ))s, image export included" | tee "$evidence/imagebuild-time.txt"
 
 inventory() {
   local image=$1 mnt=$2
@@ -113,21 +94,11 @@ for key in name kernel runner_uid runner_gid; do
 done
 echo "inventories match: $(wc -l < "$evidence/inventory-imagebuild.txt") paths"
 
-# The installer the KVM validations run: the Dockerfile's final stage, with
-# the builder's rootfs and metadata and the kernel the rootfs stage fetched.
-pack=$work/installer
-mkdir -p "$pack/template"
-sudo mv "$work/imagebuild/rootfs.ext4" "$work/imagebuild/metadata.json" "$pack/template/"
-sudo mv "$work/dockerfile/template/vmlinux" "$work/dockerfile/template/vmlinux.config" "$pack/template/"
+# The installer the KVM validations run, built as sandbox-image.yml publishes
+# it: the Dockerfile's final stage over the builder's output.
 sudo rm -rf "$work/dockerfile"
-cp "$context/install-template.sh" "$pack/"
-cat > "$pack/Dockerfile" <<'DOCKERFILE'
-FROM alpine:3.21
-RUN apk add --no-cache coreutils e2fsprogs e2fsprogs-extra
-COPY template /template
-COPY install-template.sh /install-template.sh
-ENTRYPOINT ["/install-template.sh"]
-DOCKERFILE
-docker buildx build --network "$network" --platform linux/amd64 --load -t "$installer" "$pack"
-sudo rm -rf "$pack"
+docker buildx build --network "$network" --platform linux/amd64 \
+  --build-context imagebuild-template="$work/imagebuild" --build-arg TEMPLATE_SOURCE=imagebuild-template \
+  --load -t "$installer" "$context"
+sudo rm -rf "$work/imagebuild"
 echo "installer $installer holds the sbx-imagebuild rootfs"

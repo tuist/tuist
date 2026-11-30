@@ -134,7 +134,7 @@ image's `runner`), adds `builder` on 2000 and `user`'s passwordless sudo, and
 writes the image's `ENV` to `/etc/profile.d/00-image-env.sh`, since a rootfs
 has no image config. Install the result with the same `TEMPLATE_NAME`.
 
-The `ci` template is built this way from the Linux runner image pinned by
+The `ci` template is built from the Linux runner image pinned by
 digest in `ci-guest-image`. `sandbox-image.yml` publishes it with every
 template tag as `<tag>-ci`; the file is part of the template's source, so
 bumping it publishes a new tag, and a published tag never changes (a node
@@ -181,8 +181,15 @@ stage inherits from its parent stage and BuildKit's `OTEL_*` and
 are the only extra lines allowed. Then it packs the builder's rootfs into an
 installer image. `sandbox-orbs-validation.yml`'s `imagebuild` input runs it for the
 `default` and `ci` templates on a GitHub-hosted KVM runner and boots the result
-with `validate-firecracker.sh` and `validate-ci-template.sh`. Releases still
-use the Dockerfile stages.
+with `validate-firecracker.sh` and `validate-ci-template.sh`.
+
+Releases use the builder. `sandbox-image.yml` runs `scripts/imagebuild.sh`
+(OCI layout of the guest, then sbx-imagebuild) for both templates and builds
+the final stage with `TEMPLATE_SOURCE=imagebuild-template` and that output as
+the `imagebuild-template` build context; the final stage takes the kernel from
+the `kernel` stage either way. The `agents` and `rootfs` stages stay as the
+reference the parity check compares against and the default for a plain
+`docker build`.
 
 ## Template init container
 
