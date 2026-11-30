@@ -147,6 +147,10 @@ type Manager struct {
 	// snapMu serializes changes to the disk snapshot directory with the
 	// clones read from it.
 	snapMu sync.Mutex
+	// downloads holds the archive downloads in flight that concurrent
+	// restores of the same archive share (fetchArchive); under downloadsMu.
+	downloadsMu sync.Mutex
+	downloads   map[string]*sharedDownload
 }
 
 type workerRun struct {

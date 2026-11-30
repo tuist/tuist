@@ -37,6 +37,8 @@ type objectStore struct {
 	// slowRanges, when set, delays every ranged download that does not
 	// reach the object's end: the memory and disk chunks, not the tail.
 	slowRanges time.Duration
+	// getGate, when set, holds every download until it is closed.
+	getGate chan struct{}
 }
 
 func newObjectStore(t *testing.T) (*objectStore, *httptest.Server) {
@@ -60,8 +62,15 @@ func newObjectStore(t *testing.T) (*objectStore, *httptest.Server) {
 		case http.MethodGet:
 			store.mu.Lock()
 			store.gets = append(store.gets, r.Header.Get("Range"))
-			slow := store.slowRanges
+			slow, getGate := store.slowRanges, store.getGate
 			store.mu.Unlock()
+			if getGate != nil {
+				select {
+				case <-getGate:
+				case <-r.Context().Done():
+					return
+				}
+			}
 			end := fmt.Sprintf("-%d", len(store.object())-1)
 			if rng := r.Header.Get("Range"); slow > 0 && rng != "" && !strings.HasSuffix(rng, end) {
 				select {
@@ -282,6 +291,9 @@ func TestArchiveDisksRestoresOnAnotherNode(t *testing.T) {
 	}
 
 	other := newHarness(t)
+	// The shared download clones the 1 GiB workspace into each jail, and
+	// fakevm.CopyFile reads whole files.
+	other.m.cloneFile = sparseCopy
 	if err := os.RemoveAll(other.tmplDir); err != nil {
 		t.Fatal(err)
 	}
@@ -369,6 +381,75 @@ func TestArchiveDisksRestoresOnAnotherNode(t *testing.T) {
 	}
 	if string(got) != "project set up" {
 		t.Fatalf("a sandbox cloned from the copy must hold the snapshot's disks, got %q", got)
+	}
+
+	// A burst of creates from the archive on one node downloads it once
+	// and clones each sandbox's disks from that download.
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	store.mu.Lock()
+	store.gets = nil
+	store.getGate = gate
+	store.mu.Unlock()
+	const burst = 3
+	errs := make(chan error, burst)
+	for i := range burst {
+		go func() {
+			_, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: fmt.Sprintf("burst-%d", i), Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: source})
+			errs <- err
+		}()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		other.m.downloadsMu.Lock()
+		waiting := 0
+		for _, d := range other.m.downloads {
+			waiting += d.users
+		}
+		other.m.downloadsMu.Unlock()
+		if waiting == burst {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d creates wait on a shared download", waiting, burst)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	release()
+	for range burst {
+		if err := <-errs; err != nil {
+			t.Fatalf("create in a burst from the archive: %v", err)
+		}
+	}
+	store.mu.Lock()
+	gets := len(store.gets)
+	store.mu.Unlock()
+	if gets != 1 {
+		t.Fatalf("a burst of %d creates must download the archive once, got %d downloads", burst, gets)
+	}
+	for i := range burst {
+		file, err := os.Open(filepath.Join(vm.RootDir(other.jailBase, fmt.Sprintf("burst-%d", i)), "workspace.ext4"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = file.ReadAt(got, 300<<20)
+		file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "project set up" {
+			t.Fatalf("sandbox burst-%d must hold the snapshot's disks, got %q", i, got)
+		}
+	}
+	entries, err := os.ReadDir(other.m.cfg.SnapshotDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), diskSnapshotTmpPrefix) {
+			t.Fatalf("the shared download must leave nothing behind, found %s", entry.Name())
+		}
 	}
 }
 

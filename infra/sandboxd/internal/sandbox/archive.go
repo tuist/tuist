@@ -381,7 +381,7 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 	if err := vm.Prepare(sb.root, uid, uid); err != nil {
 		return res, err
 	}
-	header, err := m.downloadArchive(ctx, src, sb.root, template, args.WorkspaceGB, args.MemoryMB, log)
+	header, err := m.fetchArchive(ctx, src, sb.root, template, args.WorkspaceGB, args.MemoryMB, log)
 	if err != nil {
 		return res, err
 	}
@@ -539,6 +539,134 @@ func (m *Manager) downloadArchive(ctx context.Context, src *protocol.ArchiveSour
 	}
 	log.Info("archive downloaded", "bytes", size, "source_sandbox", header.SourceSandbox, "download", time.Since(start))
 	return header, nil
+}
+
+// sharedDownload is one download of a whole archive that the concurrent
+// restores of it on this node wait on and clone from.
+type sharedDownload struct {
+	done   chan struct{}
+	dir    string
+	header archive.Header
+	err    error
+	// leaderGone is set when the download failed because the restore that
+	// ran it went away, which says nothing about the archive.
+	leaderGone bool
+	// users counts the restores that still clone from dir; the last one
+	// removes it.
+	users int
+}
+
+// fetchArchive fills dir like downloadArchive. A burst of spawns of one
+// project creates several sandboxes from the same disk snapshot archive on
+// a node at once, and each downloading it on its own split the node's
+// bandwidth between them: four 4.2 GB downloads took three minutes each
+// instead of 40 s, and some outlasted the server's restore deadline
+// (2026-11-28). So an archive without memory is downloaded once per node
+// into the disk snapshot directory, and each restore asking for it
+// meanwhile reflinks its files from there. An archive with memory, which
+// restores only its tail and then serves its memory by range, downloads
+// on its own.
+func (m *Manager) fetchArchive(ctx context.Context, src *protocol.ArchiveSource, dir, template string, workspaceGB, memoryMB int, log *slog.Logger) (archive.Header, error) {
+	if src.TailOffset > 0 || src.LazyDisks || m.cfg.SnapshotDir == "" {
+		return m.downloadArchive(ctx, src, dir, template, workspaceGB, memoryMB, log)
+	}
+	// The template and workspace size bound what the download accepts, so
+	// only restores asking for the same ones share it.
+	key := fmt.Sprintf("%s/%d/%s/%d", src.SHA256, src.Bytes, template, workspaceGB)
+	for {
+		m.downloadsMu.Lock()
+		d, running := m.downloads[key]
+		if !running {
+			d = &sharedDownload{done: make(chan struct{})}
+			if m.downloads == nil {
+				m.downloads = map[string]*sharedDownload{}
+			}
+			m.downloads[key] = d
+		}
+		d.users++
+		m.downloadsMu.Unlock()
+
+		start := time.Now()
+		if running {
+			select {
+			case <-d.done:
+			case <-ctx.Done():
+				m.releaseDownload(d)
+				return archive.Header{}, fmt.Errorf("restoring archive: %w", ctx.Err())
+			}
+		} else {
+			m.runSharedDownload(ctx, key, d, src, template, workspaceGB, log)
+		}
+		if d.err != nil {
+			m.releaseDownload(d)
+			// Another restore's deadline or delete ended the download it
+			// ran; this one downloads again while it has time.
+			if running && d.leaderGone && ctx.Err() == nil {
+				continue
+			}
+			return d.header, d.err
+		}
+		err := m.cloneArchivedFiles(d.dir, dir)
+		m.releaseDownload(d)
+		if err != nil {
+			return d.header, fmt.Errorf("restoring archive: %w", err)
+		}
+		if running {
+			log.Info("archive download shared", "bytes", src.Bytes, "source_sandbox", d.header.SourceSandbox, "wait", time.Since(start))
+		}
+		return d.header, nil
+	}
+}
+
+// runSharedDownload downloads the archive into a directory of its own and
+// publishes the outcome to the restores waiting on d. Arrivals after it
+// ends start a new download.
+func (m *Manager) runSharedDownload(ctx context.Context, key string, d *sharedDownload, src *protocol.ArchiveSource, template string, workspaceGB int, log *slog.Logger) {
+	defer func() {
+		m.downloadsMu.Lock()
+		delete(m.downloads, key)
+		m.downloadsMu.Unlock()
+		close(d.done)
+	}()
+	if err := os.MkdirAll(m.cfg.SnapshotDir, 0o700); err != nil {
+		d.err = err
+		return
+	}
+	// Recover removes one a crash left with the other .tmp-* entries.
+	dir, err := os.MkdirTemp(m.cfg.SnapshotDir, diskSnapshotTmpPrefix+"archive-")
+	if err != nil {
+		d.err = err
+		return
+	}
+	d.dir = dir
+	d.header, d.err = m.downloadArchive(ctx, src, dir, template, workspaceGB, 0, log)
+	d.leaderGone = d.err != nil && ctx.Err() != nil
+}
+
+// releaseDownload drops a restore's hold on d's files, removing them after
+// the last one.
+func (m *Manager) releaseDownload(d *sharedDownload) {
+	m.downloadsMu.Lock()
+	d.users--
+	last := d.users == 0
+	m.downloadsMu.Unlock()
+	if last && d.dir != "" {
+		_ = os.RemoveAll(d.dir)
+	}
+}
+
+// cloneArchivedFiles fills dst with clones of the archived files in src,
+// leaving none of them in dst on error.
+func (m *Manager) cloneArchivedFiles(src, dst string) error {
+	for _, name := range archivedFiles {
+		if err := m.cloneFile(filepath.Join(src, name), filepath.Join(dst, name)); err != nil {
+			for _, name := range archivedFiles {
+				_ = os.Remove(filepath.Join(dst, name))
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // warmCreate resumes an archived sandbox from its VM state, its memory
