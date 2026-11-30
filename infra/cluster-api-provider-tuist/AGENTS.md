@@ -2629,7 +2629,10 @@ and `/tmp`, which live in this rootfs, wrote back straight to md4, and
 concurrent GitHub Actions cache saves saturated it. The drop-in names
 `/opt/kata/bin/qemu-system-x86_64-tuist` as the hypervisor, a wrapper that
 starts QEMU with `-global virtio-blk-device.write-cache=off`, so the guest stops
-sending flushes `noflush` discards anyway (fsync 44k to 75k per second). Write
+sending flushes `noflush` discards anyway (fsync 44k to 75k per second), and
+with every virtio-blk device on one polling iothread, which cuts a request's
+round trip from about 8.8 to 5.8 µs (fsync 74k to about 110k). Kata's own
+`enable_iothreads` is slower; keep it off. Write
 the wrapper before the drop-in, and never keep it without `noflush`: without it
 write-through flushes the host after every write. runc Pods keep
 overlayfs. A fresh join sets it up; on the Ready path

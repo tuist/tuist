@@ -317,7 +317,8 @@ func TestKataBlockRootfsRewritesAStaleDropInWithoutDraining(t *testing.T) {
 // The probe tells a box converted under an older revision (the drop-in
 // without the QEMU wrapper, and no wrapper) apart from one that still needs
 // converting; the refresh script writes the wrapper and exactly the current
-// drop-in, and the wrapper starts QEMU with the guest's write cache off.
+// drop-in, and the wrapper starts QEMU with the guest's write cache off and
+// virtio-blk on an iothread.
 func TestKataBlockRootfsProbeFlagsAStaleDropIn(t *testing.T) {
 	dir := t.TempDir()
 	dropIn := filepath.Join(dir, "50-tuist-block-rootfs.toml")
@@ -359,6 +360,15 @@ func TestKataBlockRootfsProbeFlagsAStaleDropIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantStale("drop-in without the wrapper")
+	// A revision 3 box has the wrapper without the iothread.
+	revision3 := strings.Replace(kataQemuWrapper, " -object iothread,id=tuist-blk -global virtio-blk-device.iothread=tuist-blk", "", 1)
+	if revision3 == kataQemuWrapper {
+		t.Fatal("the wrapper no longer gives virtio-blk an iothread")
+	}
+	if err := os.WriteFile(wrapper, []byte(local(revision3)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantStale("revision 3 wrapper")
 
 	if out, err := exec.Command("bash", "-c", local(renderKataBlockRootfsDropInScript(linuxCloudInitOptions{}))).CombinedOutput(); err != nil {
 		t.Fatalf("refresh: %v\n%s", err, out)
@@ -377,7 +387,7 @@ func TestKataBlockRootfsProbeFlagsAStaleDropIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("run the wrapper: %v", err)
 	}
-	if got, want := string(out), "-global\nvirtio-blk-device.write-cache=off\n-name\nsandbox-a b\n"; got != want {
+	if got, want := string(out), "-object\niothread,id=tuist-blk\n-global\nvirtio-blk-device.iothread=tuist-blk\n-global\nvirtio-blk-device.write-cache=off\n-name\nsandbox-a b\n"; got != want {
 		t.Fatalf("the wrapper ran QEMU with:\n%s\nwant:\n%s", got, want)
 	}
 }

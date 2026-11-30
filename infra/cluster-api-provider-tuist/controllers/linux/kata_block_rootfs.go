@@ -49,9 +49,20 @@ const (
 // device_add no write-cache, so the property is set for every virtio-blk device
 // QEMU creates, hot-plugged rootfs disks included, by a wrapper the drop-in
 // names as the hypervisor. It must exist before the drop-in points at it.
+//
+// The wrapper also gives every virtio-blk device one iothread. Without one,
+// QEMU's main loop sleeps until the guest's notification wakes it, and a 4k
+// write costs about 8.8 µs a round trip; an iothread polls the virtqueue for up
+// to 32 µs after each request (QEMU's default poll-max-ns), which brought that
+// to 5.8 µs and fsync on a hot-plugged disk from 73k-74k to 100k-116k per
+// second on staging fw2x7, for about 8% more QEMU CPU while the disk is busy;
+// polling stops when it is idle. With polling off an iothread gained a third of
+// that. Kata's enable_iothreads does not do this: it was slower when measured,
+// because it does not move virtio-blk to an iothread. The -global reaches the
+// disks Kata hot-plugs with device_add, as the property above does.
 const kataQemuWrapper = `#!/bin/sh
 # Written by cluster-api-provider-tuist; see 50-tuist-block-rootfs.toml.
-exec ` + kataQemuPath + ` -global virtio-blk-device.write-cache=off "$@"
+exec ` + kataQemuPath + ` -object iothread,id=tuist-blk -global virtio-blk-device.iothread=tuist-blk -global virtio-blk-device.write-cache=off "$@"
 `
 
 // Kata 3.30's stock qemu configuration sets disable_block_device_use = true,
