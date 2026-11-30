@@ -31,7 +31,10 @@ Owns `KuraInstance` / `KuraGateway` product workload lifecycle, not CAPI node li
   and reports Pending without stopping unrelated workload reconciliation.
   Publish `status.imageHold` while a requested image waits on an operator:
   `FencedImagePin`, `FencedReplacement` (templated, old-revision pods remain
-  under OnDelete) or `RecoveryRolloutHold`. A fully updated set that is not
+  under OnDelete), `RecoveryRolloutHold` or `SpreadUnplaceable` (a required
+  `replicaSpreadTopologyKey` with fewer Ready, schedulable, selected node values
+  than replicas, so a replica stays Pending until a host joins or the spread is
+  dropped; set only while no other hold applies). A fully updated set that is not
   Ready is a failing image, not a hold, and unannotated operator OnDelete is
   never reported as one; the control plane's rollout gate relies on both. Same-process resumption needs the exact
   holder's fresh Fencing

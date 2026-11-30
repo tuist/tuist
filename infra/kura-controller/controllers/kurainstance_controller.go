@@ -771,6 +771,16 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	instance.Status.ReadyReplicas = rollout.readyReplicas
 	instance.Status.Message = rollout.message
 	instance.Status.ImageHold = rollout.imageHold
+	if rollout.phase == "Pending" && rollout.imageHold == "" && instance.Spec.ReplicaSpreadTopologyKey != "" {
+		nodes := &corev1.NodeList{}
+		if err := r.List(ctx, nodes); err != nil {
+			return ctrl.Result{}, err
+		}
+		if spreadUnplaceable(instance, nodes.Items) {
+			instance.Status.ImageHold = imageHoldSpreadUnplaceable
+			instance.Status.Message = fmt.Sprintf("%s; %d replicas need distinct %s values but the selected nodes offer fewer, so a replica stays Pending until a host joins or the spread is dropped", rollout.message, replicas(instance), instance.Spec.ReplicaSpreadTopologyKey)
+		}
+	}
 	if image, held := heldRuntimeImage(instance); held {
 		instance.Status.Phase = "Pending"
 		instance.Status.ImageHold = imageHoldFencedPin
