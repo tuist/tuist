@@ -188,6 +188,26 @@ defmodule Atlas.MCP.ServerTest do
            }
   end
 
+  test "answers a refused hoisted call with an error result that keeps the whole message" do
+    message = "Approval needed: https://atlas.example/approvals/" <> String.duplicate("x", 300)
+
+    expect(Proxy, :call_hoisted_tool, fn nil, "stripe__stripe_api_write", %{} -> {:error, message} end)
+
+    response =
+      Server.handle_message(nil, %{
+        "jsonrpc" => "2.0",
+        "id" => 1,
+        "method" => "tools/call",
+        "params" => %{"name" => "stripe__stripe_api_write", "arguments" => %{}}
+      })
+
+    assert response == %{
+             "jsonrpc" => "2.0",
+             "id" => 1,
+             "result" => %{"content" => [%{"type" => "text", "text" => message}], "isError" => true}
+           }
+  end
+
   test "filters finance tools from restricted MCP sessions without finance access" do
     conn = %{assigns: %{mcp_claims: %{"mcp_tool_groups" => []}}}
 

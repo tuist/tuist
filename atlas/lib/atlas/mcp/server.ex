@@ -1138,10 +1138,14 @@ defmodule Atlas.MCP.Server do
 
   defp dispatch_tool_call(conn, request, id, name, arguments) do
     Audit.with_context(Audit.context_from_conn(conn), fn ->
+      # A refused or failed proxied call is a tool result with `isError`, as
+      # Atlas's own tools answer, not a JSON-RPC error: clients show tool
+      # results whole, while some cut JSON-RPC error messages short, which
+      # cut approval links off after `/approvals/`.
       response =
         case Proxy.call_hoisted_tool(conn, name, arguments) do
           {:ok, result} -> result_response(id, result)
-          {:error, message} -> error_response(id, -32_603, message)
+          {:error, message} -> result_response(id, EMCP.Tool.error(message))
           :not_proxy_tool -> EMCP.Server.handle_message(server(), conn, request)
         end
 
