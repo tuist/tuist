@@ -1995,9 +1995,9 @@ rackFleet:
     # How often the prewarm set is asked for again, which is how a release's
     # new tags reach the cache once a deploy names them.
     syncInterval: 10m
-    # Tags neither in `prewarm` nor pulled within this long are deleted, and
-    # their blobs collected, so a release's previous images go once the rack
-    # has rolled off them.
+    # Tags not pulled within this long are deleted, and their blobs
+    # collected, except each `prewarm` Xcode's newest, so a release's previous
+    # images go once the rack has rolled off them.
     keepPulledWithin: 24h
     image:
       repository: ghcr.io/project-zot/zot-linux-amd64

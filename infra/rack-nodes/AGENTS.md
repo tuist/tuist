@@ -791,7 +791,10 @@ takes the Kura region with it.
   by digest of the same image are two fetches, each staged whole), and the fetch
   carries on when a requester gives up. A `prewarm` container asks for each
   `prewarm` Xcode's image every `syncInterval`, one at a time, so a release's
-  images are fetched as soon as a deploy names them. zot's own periodic sync
+  images are fetched within a pass of a deploy naming them. It reads the list
+  from a ConfigMap of its own each pass, so a release changes neither zot's
+  config nor its pod and restarts nothing: until 2026-11-30 each release
+  recreated zot, which cut the hosts' pulls in flight over to ghcr.io. zot's own periodic sync
   cannot be used: it starts from the registry's repository listing, which
   ghcr.io refuses. The tags come from the same catalog values as the pools'
   images; the deploy passes `runnersFleet.runnerImageSemver` to this release
@@ -803,10 +806,12 @@ takes the Kura region with it.
   Xcode outside `prewarm` is synced on demand by digest, which zot stores
   untagged, so retention frees it at the next garbage collection: list every
   Xcode the rack keeps warm in `prewarm`.
-- **Eviction.** A retention policy keeps the `prewarm` tags and any tag pulled
-  within `keepPulledWithin`, and deletes the rest; garbage collection then
-  frees their blobs. A release's previous images go a day after the rack has
-  rolled off them.
+- **Eviction.** A retention policy matches each `prewarm` Xcode's tags of
+  every release by one pattern, keeps the one zot synced last (this
+  release's, once the prewarm has it) and any pulled within
+  `keepPulledWithin`, and deletes the rest, as it does every other tag not
+  pulled within that; garbage collection then frees their blobs. A release's
+  previous images go a day after the rack has rolled off them.
 - **How the minis use it.** Tart has no mirror configuration, only `--insecure`
   for plain HTTP, so tart-kubelet chooses the reference. Each host named in
   `routeHosts` (`["*"]` for all of them) gets, through the operator's

@@ -38,6 +38,7 @@ that digest from it. An Xcode outside the catalog fails the render rather than
 prewarming an image no pool runs. Without a semver (a render outside a
 deploy, which resolves it) an Xcode without an override is skipped.
 */ -}}
+{{- /* Each `prewarm` Xcode: its tag in this release (empty without a semver), the retention pattern of its tags, and whether that pattern spans releases. */ -}}
 {{- define "rackNodes.imageCachePrewarmTags" -}}
 {{- $tags := list -}}
 {{- $catalog := list -}}
@@ -66,16 +67,18 @@ deploy, which resolves it) an Xcode without an override is skipped.
 {{- if not (has $xcode $catalog) -}}
 {{- fail (printf "rackFleet.imageCache.prewarm names Xcode %s, which is not in the macOS catalog (runnersFleet.xcodeVersions on runnersFleet.macosVersions) or runnersFleet.bundles" $xcode) -}}
 {{- end -}}
+{{- $suffix := ternary "-stacked" "" $stacked -}}
 {{- $tag := dig $xcode "imageTag" "" $overrides -}}
-{{- if and (not $tag) $.Values.runnersFleet.runnerImageSemver -}}
-{{- $tag = printf "macos-%s-%s" ($xcode | replace "." "-") $.Values.runnersFleet.runnerImageSemver -}}
-{{- /* A rack running stacked images pulls each Xcode's `-stacked` tag, not the standalone one. */ -}}
-{{- if $stacked -}}
-{{- $tag = printf "%s-stacked" $tag -}}
+{{- if $tag -}}
+{{- $tags = append $tags (dict "tag" $tag "pattern" (printf "^%s$" (regexQuoteMeta $tag)) "releases" false) -}}
+{{- else -}}
+{{- /* A rack running stacked images pulls each Xcode's `-stacked` tag, not the standalone one. The pattern matches the Xcode's tag of every release, so it does not change with the semver. */ -}}
+{{- $prefix := printf "macos-%s-" ($xcode | replace "." "-") -}}
+{{- $pattern := printf "^%s[0-9]+\\.[0-9]+\\.[0-9]+%s$" (regexQuoteMeta $prefix) $suffix -}}
+{{- with $.Values.runnersFleet.runnerImageSemver -}}
+{{- $tag = printf "%s%s%s" $prefix . $suffix -}}
 {{- end -}}
-{{- end -}}
-{{- with $tag -}}
-{{- $tags = append $tags . -}}
+{{- $tags = append $tags (dict "tag" $tag "pattern" $pattern "releases" true) -}}
 {{- end -}}
 {{- end -}}
 {{- $tags | uniq | toJson -}}
