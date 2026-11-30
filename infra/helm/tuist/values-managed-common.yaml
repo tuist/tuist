@@ -468,6 +468,11 @@ capi:
 # control-plane URL + the per-host pod CIDR.
 macosFleet:
   enabled: true
+  # Host SSH CA (public). Its private half is TUIST_OPS_BOT/host_ssh_ca_key in
+  # tuist-k8s-production, used only by tuist-ops. One CA for every env; see
+  # infra/AGENTS.md "SSH to a macOS host from an orb".
+  hostSSH:
+    caPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK84EBzBT8E+ta+8mP2QMBLUXHg1eBa3+dyn8ZqGzjc6 tuist-host-ssh-ca"
   image:
     repository: ghcr.io/tuist/capi-provider-scaleway-applesilicon
     # Resolved at deploy time from the latest `capi-scaleway@` git tag

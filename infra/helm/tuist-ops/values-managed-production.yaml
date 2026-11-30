@@ -33,6 +33,11 @@ atlas:
 # Connect). Turn on once Carousell has named its contacts (up to three,
 # by their Slack user IDs), the TUIST_OPS_BOT item has `irm_api_token`,
 # and apiUrl is set. Team T1M1R7UYFX91B is IRM's Engineering team.
+# Signs orbs' SSH certificates for macOS hosts (TuistOps.HostSSH) with
+# TUIST_OPS_BOT/host_ssh_ca_key.
+hostSSH:
+  enabled: true
+
 paging:
   enabled: true
   irm:
