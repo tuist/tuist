@@ -440,6 +440,16 @@ struct ResourcesProjectMapperTests {
             ]
         )
         #expect(resourcesTarget.buildableFolders == [expectedMetalFolder])
+        // Sources added to the shared folder after generation must not compile into the bundle, but `.metal` does.
+        guard case let .array(bundleExclusions)? = resourcesTarget.settings?.base["EXCLUDED_SOURCE_FILE_NAMES"] else {
+            Issue.record("The bundle doesn't exclude source file names")
+            return
+        }
+        #expect(bundleExclusions.first == "$(inherited)")
+        #expect(bundleExclusions.contains("*.swift"))
+        #expect(bundleExclusions.contains("*.m"))
+        #expect(bundleExclusions.contains("*.h"))
+        #expect(!bundleExclusions.contains("*.metal"))
 
         // The TuistBundle+ swift accessor is generated so user code can call `Bundle.module`.
         #expect(gotSideEffects.count == 1)
