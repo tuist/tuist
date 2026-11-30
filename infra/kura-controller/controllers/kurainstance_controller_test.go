@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -5952,7 +5953,7 @@ func TestKuraInstanceReconcileReportsWhereThePassSpentItsTime(t *testing.T) {
 		t.Fatalf("expected one completion line, got %d", len(completions))
 	}
 	fields := map[string]float64{}
-	for _, key := range []string{"totalMs", "statusPollMs", "statusPolls"} {
+	for _, key := range []string{"totalMs", "statusPollMs", "statusPolls", "statusPollWaitMs"} {
 		match := regexp.MustCompile(`"` + key + `"=([0-9.]+)`).FindStringSubmatch(completions[0])
 		if match == nil {
 			t.Fatalf("completion line has no %s: %s", key, completions[0])
@@ -5966,7 +5967,47 @@ func TestKuraInstanceReconcileReportsWhereThePassSpentItsTime(t *testing.T) {
 	if fields["statusPollMs"] < polls*float64(delay.Milliseconds()) {
 		t.Fatalf("expected %v polls of %v to account for at least %vms, got %vms", polls, delay, polls*float64(delay.Milliseconds()), fields["statusPollMs"])
 	}
-	if fields["totalMs"] < fields["statusPollMs"] {
-		t.Fatalf("total %vms cannot be shorter than the status polls' %vms", fields["totalMs"], fields["statusPollMs"])
+	// The pods are polled together, so the pass waits for the slowest poll,
+	// not their sum.
+	if fields["statusPollWaitMs"] < float64(delay.Milliseconds()) || fields["totalMs"] < fields["statusPollWaitMs"] {
+		t.Fatalf("expected the pass to wait at least %v for the polls and no longer than its total %vms, waited %vms", delay, fields["totalMs"], fields["statusPollWaitMs"])
+	}
+}
+
+// rendezvousRuntimeStatusClient answers only once every expected pod's poll is
+// in flight, so polls made one after another time out.
+type rendezvousRuntimeStatusClient struct {
+	arrived *sync.WaitGroup
+}
+
+func (c rendezvousRuntimeStatusClient) Status(ctx context.Context, pod corev1.Pod) (runtimeStatus, error) {
+	c.arrived.Done()
+	all := make(chan struct{})
+	go func() { c.arrived.Wait(); close(all) }()
+	select {
+	case <-all:
+		return runtimeStatus{Ready: true, State: "serving"}, nil
+	case <-time.After(time.Second):
+		return runtimeStatus{}, fmt.Errorf("polled alone")
+	}
+}
+
+// Each status poll is a round trip to the pod's region, so an instance's pods
+// are polled together rather than one after another.
+func TestRuntimeStatusPollsOfAnInstanceRunTogether(t *testing.T) {
+	instance := &kurav1alpha1.KuraInstance{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1", Namespace: "kura"}}
+	pods := []corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1-0", Namespace: "kura"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1-1", Namespace: "kura"}},
+	}
+	arrived := &sync.WaitGroup{}
+	arrived.Add(len(pods))
+	r := &KuraInstanceReconciler{RuntimeStatusClient: rendezvousRuntimeStatusClient{arrived: arrived}}
+
+	samples := r.sampleRuntimeStatuses(context.Background(), instance, pods)
+	for _, pod := range pods {
+		if _, ok := samples[pod.Name]; !ok {
+			t.Fatalf("pod %s was not sampled while the other pod's poll was in flight", pod.Name)
+		}
 	}
 }

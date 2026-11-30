@@ -584,6 +584,8 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	stableProbe := r.startStableProbe(ctx, instance, primaryPod, pods, samples)
+	defer stableProbe.stop()
 	// The public peer plane follows the gateway, and the gateway is derived
 	// from the primary, so both reconcile only once the roles are settled.
 	if err := r.reconcileInstancePublicPeerService(ctx, instance, gatewayPod); err != nil {
@@ -622,7 +624,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	if err := r.retireLegacyGRPCCertificate(ctx, instance); err != nil {
 		return ctrl.Result{}, err
 	}
-	if err := r.reconcileStableEndpoint(ctx, instance, primaryPod, pods, samples); err != nil {
+	if err := r.reconcileStableEndpoint(ctx, instance, primaryPod, pods, samples, stableProbe); err != nil {
 		// A DNS control-plane outage must not block repairs to the cache workload.
 		// The failed observation clears readiness; the periodic pass retries it.
 		logger.Error(err, "reconcile stable DNS advertisement")
@@ -2607,10 +2609,26 @@ func (r *KuraInstanceReconciler) sampleRuntimeStatuses(
 ) map[string]runtimeStatus {
 	statusClient := r.runtimeStatusClient(instance)
 
+	// Each poll is a round trip to the pod's region, so they run together.
+	type poll struct {
+		status runtimeStatus
+		err    error
+	}
+	polls := make([]poll, len(pods))
+	var polling sync.WaitGroup
+	for i := range pods {
+		polling.Go(func() {
+			polls[i].status, polls[i].err = statusClient.Status(ctx, pods[i])
+		})
+	}
+	waited := time.Now()
+	polling.Wait()
+	timeCall(ctx, statusPollWaitTiming, waited)
+
 	fresh := map[string]runtimeStatus{}
 	uids := map[string]types.UID{}
 	for i := range pods {
-		status, err := statusClient.Status(ctx, pods[i])
+		status, err := polls[i].status, polls[i].err
 		if err != nil {
 			log.FromContext(ctx).V(1).Info("failed to read Kura pod rollout status", "pod", pods[i].Name, "error", err)
 		}

@@ -21,15 +21,20 @@ type reconcileTimings struct {
 
 type reconcileTimingsKey struct{}
 
-// Timed call kinds, logged as <kind>Ms and <kind>s.
+// Timed call kinds, logged as <kind>Ms and <kind>s. Polls and the stable
+// probe overlap other work, so the pass's own wait on them is timed apart
+// from the calls: totalMs minus the waits, Route53 reads and status writes
+// is API server work.
 const (
-	statusPollTiming  = "statusPoll"
-	stableProbeTiming = "stableProbe"
-	route53ReadTiming = "route53Read"
-	statusWriteTiming = "statusWrite"
+	statusPollTiming      = "statusPoll"
+	statusPollWaitTiming  = "statusPollWait"
+	stableProbeTiming     = "stableProbe"
+	stableProbeWaitTiming = "stableProbeWait"
+	route53ReadTiming     = "route53Read"
+	statusWriteTiming     = "statusWrite"
 )
 
-var timedCalls = []string{statusPollTiming, stableProbeTiming, route53ReadTiming, statusWriteTiming}
+var timedCalls = []string{statusPollTiming, statusPollWaitTiming, stableProbeTiming, stableProbeWaitTiming, route53ReadTiming, statusWriteTiming}
 
 func withReconcileTimings(ctx context.Context) (context.Context, *reconcileTimings) {
 	timings := &reconcileTimings{start: time.Now(), totals: map[string]time.Duration{}, counts: map[string]int{}}
