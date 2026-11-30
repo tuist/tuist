@@ -273,8 +273,17 @@ jobs:
           BUNDLE_TAG: ${{ inputs.bundle_tag }}
           BUNDLE_FIRST: ${{ inputs.bundle_first }}
           BASE_IMAGE: ${{ steps.guest.outputs.base }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # A base of ours (a bundle so far) may sit in a private package, as
+          # macos-golden-gate-xcode does, so Tart clones it with tuist-bot's
+          # token. Only for ours: those credentials do not authorize the
+          # public Cirrus bases, which stay anonymous (see the step above).
+          case "$BASE_IMAGE" in
+            ghcr.io/tuist/*)
+              export TART_REGISTRY_HOSTNAME=ghcr.io TART_REGISTRY_USERNAME=tuist-bot TART_REGISTRY_PASSWORD="$GHCR_TOKEN" ;;
+          esac
           if [ -n "$BUNDLE_TAG" ]; then
             if ! [[ "$BUNDLE_TAG" =~ ^bundle-[a-z0-9-]+$ ]]; then
               echo "::error::bundle_tag must look like bundle-27, not ${BUNDLE_TAG}"; exit 1
