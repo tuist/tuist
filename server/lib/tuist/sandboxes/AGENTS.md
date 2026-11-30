@@ -830,6 +830,14 @@ socket, the poller and the caller share a replica:
   `failed` for a row that had started running and drops its
   `loading_since`. An error report from a node the row is not on is a
   stale copy: only that node's jail is deleted, never the row changed.
+- A macOS create whose host connection dropped (`:node_disconnected`,
+  `:not_connected`, as every server rollout causes) is not failed: the host
+  keeps creating and holds the sandbox's execution reservation, so
+  `macos_create_call/4` waits up to 20 s for the host to reconnect and
+  sends the same create again, up to three times. The host runs creates one
+  at a time and answers one it already ran with the same arguments as done.
+  On 2026-11-30, 3 of the 9 macOS create failures since 11-26 were rollout
+  disconnects.
 - A failed macOS create holds nothing. It never ran (`last_active_at` is
   nil), so `boot/5` deletes it from its host at once and the row keeps
   `error` and its `error_message` with no node, `node_uid` or `resident`:

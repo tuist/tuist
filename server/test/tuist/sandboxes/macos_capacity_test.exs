@@ -565,6 +565,37 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert {:ok, %{state: :paused, resident: true}} = Sandboxes.pause(created)
   end
 
+  # A server rollout closes the host's socket while it boots the VM. The host
+  # keeps creating, so the same create goes to it again once it reconnects,
+  # rather than failing (and the reservation it holds refusing other hosts).
+  test "a create whose host connection dropped is sent again to that host once it reconnects", %{node: node} do
+    name = node.name
+
+    expect(Nodes, :call, fn ^name, "create", %{node_uid: "node-uid"} = args, _opts ->
+      send(self(), {:first_create, args})
+      {:error, :node_disconnected}
+    end)
+
+    expect(Nodes, :await_lookup, fn ^name, _wait_ms -> {:ok, self(), %{name: name}} end)
+
+    expect(Nodes, :call, fn ^name, "create", args, _opts ->
+      assert_received {:first_create, ^args}
+      {:ok, %{"template_tag" => "image@sha256:abc"}}
+    end)
+
+    assert {:ok, %{state: :running, node_name: ^name, template_tag: "image@sha256:abc"}} =
+             Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+  end
+
+  test "a create whose host does not come back fails without waiting longer", %{node: node} do
+    name = node.name
+    expect(Nodes, :call, fn ^name, "create", _args, _opts -> {:error, :node_disconnected} end)
+    expect(Nodes, :await_lookup, fn ^name, _wait_ms -> {:error, :not_connected} end)
+    stub(Nodes, :call, fn ^name, "delete", _args, _opts -> {:error, :not_connected} end)
+
+    assert {:error, :node_disconnected} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
+  end
+
   test "platform-only create uses the native template and shape", %{node: node} do
     expect(Nodes, :call, fn name, "create", args, _opts ->
       assert name == node.name
