@@ -913,8 +913,7 @@ defmodule Tuist.Tests.Selections do
 
   @doc """
   The repository files a test depends on at its impact run's baseline, in
-  path order: what it, its suite's setup or its module's processes executed
-  there, as the test map the run was decided from records it
+  path order: what it or its suite's setup executed there, as the test map the run was decided from records it
   (`Tuist.TestImpactAnalysis.Snapshots.test_files/3`). That's the primary
   checkpoint of the run's decision or, for a run without one, the snapshot
   at the baseline commit for the run's scheme and platform.

@@ -2877,6 +2877,12 @@ sandboxes:
     # rank first in `rackFleet.runners.goldenBudget`, which must hold the
     # default and all of these, so a template never costs disk of its own.
     xcodeVersions: []
+    # Xcode bundles (`runnersFleet.bundles`) sandboxes serve on a stacked
+    # rack. Each of a bundle's Xcodes is a template cloned from the bundle's
+    # image, which an account on the `runner_xcode_bundles` flag boots for that
+    # Xcode instead of its own image. The bundle counts against
+    # `rackFleet.runners.goldenBudget` with the Xcodes above.
+    bundles: []
     # Empty follows the same released, digest-pinned image as the CI pool.
     image: ""
     # Pre-booted 8 vCPU sandbox VMs that a create of the same shape claims

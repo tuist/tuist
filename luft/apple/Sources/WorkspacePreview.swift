@@ -9,7 +9,8 @@
     struct WorkspacePreview: View {
         static var requested: Bool {
             let environment = ProcessInfo.processInfo.environment
-            return environment["LUFT_WORKSPACE_URL"] != nil || environment["LUFT_WORKSPACE_TOKEN"] != nil
+            return ModuleBuilderPreview.requested || environment["LUFT_WORKSPACE_URL"] != nil ||
+                environment["LUFT_WORKSPACE_TOKEN"] != nil
         }
 
         @State private var client = WorkspacePreviewClient()

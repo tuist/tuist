@@ -7,9 +7,11 @@
 # simdiskimaged mounts them as disk images and remounts them as cryptexes
 # 20-60 s later, and a clone during that switch fails with "Unable to clone
 # device due to missing runtime bundle". The runner image re-registers them
-# as disk images (`infra/runner-image/runner.pkr.hcl`). This job fails when a
-# runtime is still a cryptex, when one is mounted through cryptexd, or when
-# any of four staggered parallel `xcodebuild test` runs hits a clone error.
+# as disk images (`infra/runner-image/runner.pkr.hcl`); in a bundle, a runtime
+# that several Xcodes brought, such as watchOS 27.0, can stay a cryptex. This
+# job fails when an iOS runtime is still a cryptex, when one is mounted through
+# cryptexd, or when any of four staggered parallel `xcodebuild test` runs hits
+# a clone error.
 name: macOS Simulator Clone Smoke
 
 on:
@@ -40,10 +42,21 @@ jobs:
           set -euo pipefail
           plist=/Library/Developer/CoreSimulator/Images/images.plist
           sudo plutil -p "$plist" | grep -E 'SimRuntime|mount' || true
-          if sudo plutil -p "$plist" | grep -q personalizeAndMountAsCryptex; then
-            echo "::error::a simulator runtime is registered as a cryptex"
-            exit 1
-          fi
+          sudo plutil -p "$plist" | awk '
+            function flush() {
+              if (id ~ /SimRuntime\.iOS-/ && cryptex) bad = bad " " id
+              else if (cryptex) print "::warning::" id " is registered as a cryptex"
+              else if (id ~ /SimRuntime\.watchOS-/) print id " is a disk image"
+              id = ""; cryptex = 0
+            }
+            /^    [^ ].* => \{$/ { flush(); entries++ }
+            /personalizeAndMountAsCryptex/ { cryptex = 1 }
+            /"bundleIdentifier" => "com\.apple\.CoreSimulator\.SimRuntime\./ { id = $3; gsub(/"/, "", id); ids++ }
+            END {
+              flush()
+              if (ids == 0 || ids != entries) { print "::error::could not read the runtime entries of images.plist"; exit 1 }
+              if (bad != "") { print "::error::iOS simulator runtimes registered as cryptexes:" bad; exit 1 }
+            }'
       - name: Run four staggered parallel simulator test runs
         run: |
           set -euo pipefail

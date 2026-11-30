@@ -1639,6 +1639,44 @@ this list (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`).
 {{- end -}}
 
 {{/*
+The Xcode bundles macOS sandboxes serve (`sandboxes.macos.bundles`), as a JSON
+array of `{name, xcodeVersions}` from `tuist.macosBundles`, so a bundle whose
+pools do not render yet is left out. Each Xcode of a bundle is a sandbox
+template on the rack, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the
+bundle's stacked image; the server picks one for an account on the
+`runner_xcode_bundles` flag (`Tuist.Sandboxes.Xcode`), and the claim selects
+the Xcode in the guest. The bundle's image ranks with the sandbox Xcodes' in
+the golden budget, which has to hold them all.
+*/}}
+{{- define "tuist.macosSandboxBundles" -}}
+{{- $macos := .Values.sandboxes.macos -}}
+{{- $rendered := include "tuist.macosBundles" . | fromJsonArray -}}
+{{- $bundles := list -}}
+{{- range ($macos.bundles | default list) -}}
+{{- $name := . | toString -}}
+{{- if $macos.image -}}
+{{- fail "sandboxes.macos.bundles needs the catalog images: leave sandboxes.macos.image empty" -}}
+{{- end -}}
+{{- if not (and $.Values.rackFleet.enabled (dig "stackedImages" false ($.Values.rackFleet.runners | default dict))) -}}
+{{- fail "sandboxes.macos.bundles needs a rack running stacked images (rackFleet.runners.stackedImages)" -}}
+{{- end -}}
+{{- range $rendered -}}
+{{- if eq .name $name -}}
+{{- $bundles = append $bundles . -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $bundles -}}
+{{- $images := add (len (include "tuist.macosSandboxXcodeVersions" . | fromJsonArray)) (len $bundles) -}}
+{{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
+{{- if lt $budget (int $images) -}}
+{{- fail (printf "sandboxes.macos.bundles: %d sandbox images need rackFleet.runners.goldenBudget of at least %d, which keeps them on every rack host" (int $images) (int $images)) -}}
+{{- end -}}
+{{- end -}}
+{{- $bundles | toJson -}}
+{{- end -}}
+
+{{/*
 The stacked runner image for a catalog Xcode version:
 `<runnersFleet.runnerImageRepository>@<digest>` with the digest
 `runnersFleet.runnerImageStackedDigests` resolves for it, or empty when it has

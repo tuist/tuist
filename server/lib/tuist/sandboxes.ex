@@ -673,6 +673,12 @@ defmodule Tuist.Sandboxes do
       |> platform_defaults()
       |> Map.put(:account_id, account_id)
 
+    # A restore keeps the template its disk snapshot was taken on.
+    attrs =
+      if Keyword.has_key?(opts, :from_disk_snapshot),
+        do: attrs,
+        else: Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
+
     changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id)}, attrs)
 
     with {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
@@ -2622,6 +2628,7 @@ defmodule Tuist.Sandboxes do
       |> maybe_put(:template_tag, reported["template_tag"])
       |> maybe_put_state(reported["state"])
       |> keep_in_flight_state(sandbox, reported["state"])
+      |> keep_restore_archive(sandbox)
       |> put_reported_pause(sandbox)
       |> put_guest_activity(sandbox, reported)
 
@@ -2852,6 +2859,17 @@ defmodule Tuist.Sandboxes do
   end
 
   defp keep_in_flight_state(attrs, _sandbox, _reported_state), do: attrs
+
+  # A restore's node can report it running before the server records the
+  # create answer, such as when the replica waiting on that answer shuts
+  # down. Adopting the report keeps the archive as `mark_created/4` would:
+  # a warm restore still reads its memory and lazy disks from it until
+  # `memory_loaded`. Without this, `Archives.run/0` deleted it under a
+  # resumed sandbox (production, 2026-11-28).
+  defp keep_restore_archive(%{state: :running} = attrs, %Sandbox{state: :creating, archived_at: %DateTime{}} = sandbox),
+    do: Map.merge(attrs, Archives.memory_loading_attrs(sandbox))
+
+  defp keep_restore_archive(attrs, _sandbox), do: attrs
 
   defp stuck?(%Sandbox{updated_at: updated_at}) do
     DateTime.diff(now(), updated_at, :second) > @stuck_after_seconds

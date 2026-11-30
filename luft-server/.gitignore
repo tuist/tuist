@@ -5,5 +5,6 @@
 erl_crash.dump
 *.ez
 
-# The web app build, copied in by the Dockerfile.
-/priv/static/
+# The web app build is copied in by the Dockerfile; brand artwork is source.
+/priv/static/*
+!/priv/static/brand/

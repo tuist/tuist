@@ -581,9 +581,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
             scope.("MyApp.MathTest", "", "adds", 0),
             scope.("MyApp.MathTest", "", "subtracts", 0),
             scope.("MyApp.MathTest", "upcase/1", "upcases", 1),
-            scope.("MyApp.CoreTest", "", "boots", 2),
-            %{kind: "target", module: "MyApp.MathTest", suite: "", files: [0, 1]},
-            %{kind: "target", module: "MyApp.CoreTest", suite: "", files: [2]}
+            scope.("MyApp.CoreTest", "", "boots", 2)
           ],
           overlapped_tests: [%{module: "MyApp.MathTest", suite: "", name: "doubles"}]
         }
@@ -699,6 +697,119 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert Enum.sort(shard.modules) == ["MyApp.CoreTest", "MyApp.MathTest"]
       assert shard.test_impact_run_id == run.id
       refute Map.has_key?(shard, :skipped_tests)
+    end
+  end
+
+  describe "Cargo" do
+    # The baseline c1 ran `tuist cargo nextest run` on x86_64 Linux: the
+    # binary calc (calc's library unit tests, `ops::tests::adds` and
+    # `ops::tests::subtracts`, each over its own file) and calc::api (an
+    # integration test, `api_works`, outside any module), with per-test
+    # evidence, since nextest runs each test in its own process.
+    @cargo_sources ~w(crates/calc/src/add.rs crates/calc/src/sub.rs crates/calc/src/lib.rs)
+    @triple "x86_64-unknown-linux-gnu"
+
+    setup %{project: project} do
+      account = Tuist.Repo.preload(project, :account).account
+      test_case = &%{name: &1, test_suite_name: &2, status: "success", duration: 20}
+      scope = &%{kind: "test", module: &1, suite: &2, name: &3, files: [&4], lines: [[1, 1]]}
+
+      CoverageFixtures.run_with_coverage(project, account, [], %{
+        build_system: "cargo",
+        scheme: "nextest",
+        git_commit_sha: "c1",
+        xcode_coverage: nil,
+        coverage: %{
+          tool: "llvm-cov",
+          partial: false,
+          platform: @triple,
+          files: Enum.map(@cargo_sources, &CoverageFixtures.file(&1, [1]))
+        },
+        test_modules: [
+          %{
+            name: "calc",
+            status: "success",
+            duration: 1,
+            test_cases: [test_case.("adds", "ops::tests"), test_case.("subtracts", "ops::tests")]
+          },
+          %{name: "calc::api", status: "success", duration: 1, test_cases: [test_case.("api_works", "")]}
+        ],
+        coverage_evidence: %{
+          paths: @cargo_sources,
+          scopes: [
+            scope.("calc", "ops::tests", "adds", 0),
+            scope.("calc", "ops::tests", "subtracts", 1),
+            scope.("calc::api", "", "api_works", 2)
+          ]
+        }
+      })
+
+      :ok
+    end
+
+    defp cargo_params(attrs \\ %{}) do
+      Map.merge(
+        %{
+          build_system: "cargo",
+          head_sha: "c2",
+          baseline_sha: "c1",
+          git_branch: "feature",
+          platform: @triple,
+          scope: "nextest",
+          modules: [%{name: "calc"}, %{name: "calc::api"}],
+          changed_files: [
+            %{path: "crates/calc/src/sub.rs", status: "M", blob: "new", affected_modules: ["calc", "calc::api"]}
+          ]
+        },
+        attrs
+      )
+    end
+
+    test "selects from a nextest run's per-test evidence, scoped by its scheme and target", %{project: project} do
+      assert {:ok, %{run: run, skipped_tests: skip}} = Runs.create(project, cargo_params())
+
+      assert {run.outcome, run.build_system, run.platform} == {"selected", "cargo", @triple}
+      assert run.build_context == %{"scheme" => "nextest"}
+      assert {run.requested_count, run.selected_count, run.skipped_count} == {3, 1, 2}
+      assert selected(project, run) == [{"calc", "ops::tests", "subtracts", "impacted", "crates/calc/src/sub.rs"}]
+      assert skip == [%{module: "calc", suite: "ops::tests", name: "adds"}, %{module: "calc::api"}]
+    end
+
+    test "finds no baseline for plain cargo test's scheme or another target", %{project: project} do
+      for attrs <- [%{scope: "cargo test"}, %{platform: "aarch64-apple-darwin"}] do
+        assert {:ok, %{run: run, skipped_tests: nil}} = Runs.create(project, cargo_params(attrs))
+        assert {run.outcome, run.reason} == {"fallback", "no_baseline"}
+      end
+    end
+
+    test "falls back when Cargo.lock changed", %{project: project} do
+      project = project |> Ecto.Changeset.change(build_system: :cargo) |> Tuist.Repo.update!()
+      changed_files = [%{path: "Cargo.lock", status: "M", blob: "new"}]
+
+      assert {:ok, %{run: run, skipped_tests: nil}} = Runs.create(project, cargo_params(%{changed_files: changed_files}))
+      assert {run.outcome, run.reason, run.matched_path} == {"fallback", "tracked_file_changed", "Cargo.lock"}
+    end
+
+    test "a shard plan balances the binaries sent, and each shard reads the whole skip list and the run", %{
+      project: project
+    } do
+      stub(Tuist.Storage, :object_exists?, fn _key, _account -> false end)
+      {:ok, %{run: run}} = Runs.create(project, cargo_params())
+
+      %{plan: plan} =
+        Shards.create_shard_plan(project, %{
+          reference: "cargo-ref",
+          granularity: "module",
+          modules: ["calc"],
+          shard_total: 1,
+          test_impact_run_id: run.id
+        })
+
+      assert {plan.granularity, plan.test_impact_run_id} == {"module", run.id}
+      assert {:ok, shard} = Shards.get_shard(project, project.account, "cargo-ref", 0)
+      assert shard.modules == ["calc"]
+      assert shard.test_impact_run_id == run.id
+      assert shard.skipped_tests == [%{module: "calc", suite: "ops::tests", name: "adds"}, %{module: "calc::api"}]
     end
   end
 

@@ -38,15 +38,15 @@ defmodule Tuist.Tests.Coverage.Reported do
     submodule's, has no blob to compare and never counts);
   - the evidence holds lines, not only files, for every file that counts.
 
-  A test target selective testing skipped carries whole, from its
-  processes' lines in the snapshot of the run that hashed the target the
-  same way the commit's run did: the same inputs, so the same tests over
-  the same code. The guards above apply to it as to a test, but for the
-  blobs and the tracked files: the hash is trusted for every build input,
-  so a commit that changes a tracked file still carries its targets skipped
-  by hash, and nothing else.
-  It needs no observer scope per test, so it covers Swift Testing without
-  the attribution trait and tests that ran in parallel.
+  A test target selective testing skipped carries from the snapshot of the
+  run that hashed the target the same way the commit's run did: the same
+  inputs, so the same tests over the same code. Each of its tests with
+  evidence of its own there carries its lines and its suite's setup's; one
+  without is evaluated as any skipped test, and is a gap without evidence
+  anywhere. The guards above apply to it as to a test, but for the blobs
+  and the tracked files: the hash is trusted for every build input, so a
+  commit that changes a tracked file still carries its targets skipped by
+  hash, and nothing else.
 
   A skipped test that fails any of these is a **gap**: nothing is carried for
   it and the figure is a lower bound, which `kind` says (`partial`), and
@@ -385,9 +385,7 @@ defmodule Tuist.Tests.Coverage.Reported do
         do: id
   end
 
-  # The targets some of the runs recorded test-level evidence for. Only
-  # TestCoverageAttribution records a test's own evidence; every target has
-  # a `target` scope, which the client reads from Xcode's raw profiles. Read
+  # The targets some of the runs recorded test-level evidence for. Read
   # from what the test case runs recorded at ingestion (`coverage_evidence`),
   # which outlives the evidence rows themselves.
   defp linked_targets(project_id, modules, run_ids) do

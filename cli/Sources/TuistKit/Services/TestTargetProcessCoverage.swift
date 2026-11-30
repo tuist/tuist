@@ -5,9 +5,8 @@ import TuistLogging
 import TuistProcess
 import TuistSupport
 
-/// Which files and lines each test target's processes executed, read from the raw profiles Xcode
-/// leaves beside the run's merged profile, so a run has `target` evidence whether or not its test
-/// targets link TestCoverageAttribution.
+/// Which files and lines the processes a test or suite launched executed (the app a UI test
+/// drives), read from the raw profiles Xcode leaves beside the run's merged profile.
 ///
 /// Xcode writes one `<uuid>-<pid>.profraw` per process it instruments (`%p%c`, continuous mode):
 /// every test process, each parallel testing clone, and the app a UI test launches. The file holds
@@ -15,12 +14,13 @@ import TuistSupport
 /// with coverage starts. A process belongs to the test target whose bundle has a function that no
 /// other image of the run has and that ran in it, or, for a bundle with no such function, whose
 /// records TestCoverageAttribution wrote for the process's pid (`modulesByProcess`: it writes each
-/// process's output under a directory named by its pid). Each target's profiles are merged and reported
-/// by `llvm-cov` over the images whose functions ran, the way the run's own coverage is reported.
+/// process's output under a directory named by its pid). A test bundle's own processes are left out:
+/// what they ran outside every test belongs to no scope.
 ///
 /// A process no test bundle claims, such as the app a UI test drives, belongs to the scope that
 /// TestCoverageAttribution recorded launching it, by the pid in the profile's name; each scope's
-/// profiles are reported the same way, over the images other than the test bundles.
+/// profiles are merged and reported by `llvm-cov` over the images other than the test bundles whose
+/// functions ran, the way the run's own coverage is reported.
 struct TestTargetProcessCoverage {
     struct Bundle: Equatable {
         /// The test module, as the result bundle and TestCoverageAttribution name it.
@@ -29,8 +29,6 @@ struct TestTargetProcessCoverage {
     }
 
     struct Result: Equatable {
-        /// Per test module, the files its processes executed and the lines of each that ran.
-        var targets: [String: [String: IndexSet]] = [:]
         /// Per scope that launched a process, the files those processes executed and their lines.
         var launched: [CoverageObserverOutput.Launch.Scope: [String: IndexSet]] = [:]
         /// Processes no test bundle could be told from and no recorded launch claims: the app of a UI
@@ -62,9 +60,10 @@ struct TestTargetProcessCoverage {
         var result = Result()
         let profiles = Self.rawProfiles(in: profileDirectory, createdAfter: date)
         result.processes = profiles.count
-        // A scheme that gathers coverage only for the app leaves its UI test bundles out of the
-        // run's targets, but the app's launches are still there to attribute.
-        guard !profiles.isEmpty, !bundles.isEmpty || !launches.isEmpty else { return result }
+        // Only a process a test or suite launched is attributed, so without launches no profile is
+        // read. A scheme that gathers coverage only for the app leaves its UI test bundles out of
+        // the run's targets, but the app's launches are still there to attribute.
+        guard !profiles.isEmpty, !launches.isEmpty else { return result }
         let allImages = Array(Set(images + bundles.map(\.image))).sorted()
         let architecture = CoverageExportService.architecture(ofImages: allImages)
 
@@ -87,10 +86,10 @@ struct TestTargetProcessCoverage {
         }
         let scopeByProcess = Dictionary(launches.map { ($0.processIdentifier, $0.scope) }, uniquingKeysWith: { $1 })
         let bundleModules = Set(bundles.map(\.module))
-        var profilesByOwner: [Owner: [AbsolutePath]] = [:]
-        var executedByOwner: [Owner: Set<UInt64>] = [:]
+        var profilesByScope: [CoverageObserverOutput.Launch.Scope: [AbsolutePath]] = [:]
+        var executedByScope: [CoverageObserverOutput.Launch.Scope: Set<UInt64>] = [:]
         for (profile, executed) in executedByProfile {
-            let owner: Owner
+            let scope: CoverageObserverOutput.Launch.Scope
             switch Self.owner(
                 ofProcess: Self.processIdentifier(ofProfile: profile),
                 executed: executed,
@@ -98,9 +97,11 @@ struct TestTargetProcessCoverage {
                 scopeByProcess: scopeByProcess,
                 recordedModules: { modulesByProcess[$0, default: []].intersection(bundleModules) }
             ) {
-            case let .owned(found):
-                if case .launch = found { result.launchedProcesses += 1 }
-                owner = found
+            case .owned(.target):
+                continue
+            case let .owned(.launch(found)):
+                result.launchedProcesses += 1
+                scope = found
             case .unmatched:
                 result.unmatchedProcesses += 1
                 continue
@@ -108,50 +109,42 @@ struct TestTargetProcessCoverage {
                 result.ambiguousProcesses += 1
                 continue
             }
-            profilesByOwner[owner, default: []].append(profile)
-            executedByOwner[owner, default: []].formUnion(executed)
+            profilesByScope[scope, default: []].append(profile)
+            executedByScope[scope, default: []].formUnion(executed)
         }
-        guard !profilesByOwner.isEmpty else { return result }
+        guard !profilesByScope.isEmpty else { return result }
 
         let reports = try? await fileSystem.runInTemporaryDirectory(prefix: "tuist-target-coverage") { directory in
-            let merged = await concurrentMap(Array(profilesByOwner.enumerated())) { index, entry in
+            let merged = await concurrentMap(Array(profilesByScope.enumerated())) { index, entry in
                 let output = directory.appending(component: "\(index).profdata")
                 let merged = await run(["/usr/bin/xcrun", "llvm-profdata", "merge", "-sparse", "-o", output.pathString]
                     + entry.value.map(\.pathString)) != nil
                 return (entry.key, merged ? output : nil)
             }
-            // A process loads one test bundle, so the other bundles are left out even where they link
-            // the same code statically: `llvm-cov` counts a function by its name, so this bundle's
-            // copy already reports it. A launched process loads none.
+            // A launched process loads no test bundle.
             let bundleImages = Set(bundles.map(\.image))
-            let exports = merged.flatMap { owner, profile -> [(owner: Owner, image: String, profile: AbsolutePath)] in
-                guard let profile, let executed = executedByOwner[owner] else { return [] }
-                let own: [String]
-                switch owner {
-                case let .target(module): own = bundles.filter { $0.module == module }.map(\.image)
-                case .launch: own = []
-                }
-                return (own + allImages.filter { !bundleImages.contains($0) })
+            let exports = merged.flatMap { scope, profile -> [(
+                scope: CoverageObserverOutput.Launch.Scope,
+                image: String,
+                profile: AbsolutePath
+            )] in
+                guard let profile, let executed = executedByScope[scope] else { return [] }
+                return allImages.filter { !bundleImages.contains($0) }
                     .filter { !(referencesByImage[$0] ?? []).isDisjoint(with: executed) }
-                    .map { (owner, $0, profile) }
+                    .map { (scope, $0, profile) }
             }
             return await concurrentMap(exports) { export in
                 (
-                    export.owner,
+                    export.scope,
                     export.image,
                     await lines(image: export.image, profile: export.profile, architecture: architecture)
                 )
             }
         }
         result.exports = reports?.count ?? 0
-        for (owner, image, files) in reports ?? [] {
+        for (scope, image, files) in reports ?? [] {
             for (file, covered) in files {
-                switch owner {
-                case let .target(module):
-                    result.targets[module, default: [:]][remap(file, image), default: IndexSet()].formUnion(covered)
-                case let .launch(scope):
-                    result.launched[scope, default: [:]][remap(file, image), default: IndexSet()].formUnion(covered)
-                }
+                result.launched[scope, default: [:]][remap(file, image), default: IndexSet()].formUnion(covered)
             }
         }
         return result

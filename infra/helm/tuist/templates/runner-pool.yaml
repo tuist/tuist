@@ -262,13 +262,17 @@ shape fails the render, since a job would get less than its profile names.
 {{- $placements = append $placements (dict "fleet" (include "tuist.rackFleetName" .) "site" .Values.rackFleet.site "overrides" ($rackRunners.xcodeOverrides | default dict) "autoscaling" $rackRunners.autoscaling "rollout" $rackRunners.rollout "shapes" $rackShapes "guestShapes" ($rackRunners.guestShapes | default dict) "stacked" ($rackRunners.stackedImages | default false)) }}
 {{- end }}
 {{- /*
-The catalog pools of the Xcodes macOS sandboxes serve rank first in the golden
+The catalog pools of the Xcodes macOS sandboxes serve, and the pools of the
+bundles they serve (`sandboxes.macos.bundles`), rank first in the golden
 budget (`tuist.dev/macos-sandbox-template`), so every rack host keeps the
 images the sandbox templates are cloned from.
 */}}
 {{- $sandboxXcodeVersions := list }}
 {{- if .Values.sandboxes.macos.enabled }}
 {{- $sandboxXcodeVersions = include "tuist.macosSandboxXcodeVersions" . | fromJsonArray }}
+{{- range (include "tuist.macosSandboxBundles" . | fromJsonArray) }}
+{{- $sandboxXcodeVersions = append $sandboxXcodeVersions .name }}
+{{- end }}
 {{- end }}
 {{- /*
 Xcode bundles (`tuist.macosBundles`) render next to the catalog images, one

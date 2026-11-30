@@ -2798,8 +2798,18 @@ defmodule Tuist.Environment do
   from `TUIST_RUNNER_MACOS_BUNDLES` (JSON, `tuist.macosBundles` in the chart).
   Empty when unset or unparseable.
   """
-  def runner_macos_bundles do
-    with json when json != "" <- System.get_env("TUIST_RUNNER_MACOS_BUNDLES", ""),
+  def runner_macos_bundles, do: macos_bundles_env("TUIST_RUNNER_MACOS_BUNDLES")
+
+  @doc """
+  The Xcode bundles macOS sandboxes serve, as `[%{name:, xcode_versions:}]`,
+  from `TUIST_MACOS_SANDBOX_BUNDLES` (JSON, `tuist.macosSandboxBundles` in the
+  chart). Each of a bundle's Xcodes is a rack template
+  (`Tuist.Sandboxes.Xcode.bundle_template/2`). Empty when unset or unparseable.
+  """
+  def macos_sandbox_bundles, do: macos_bundles_env("TUIST_MACOS_SANDBOX_BUNDLES")
+
+  defp macos_bundles_env(name) do
+    with json when json != "" <- System.get_env(name, ""),
          {:ok, list} when is_list(list) <- JSON.decode(json) do
       for %{"name" => name, "xcodeVersions" => xcodes} <- list, is_binary(name), is_list(xcodes) do
         %{name: name, xcode_versions: xcodes}

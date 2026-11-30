@@ -38,6 +38,9 @@ struct CargoReporting {
     /// Whether test runs collect code coverage (the configuration's `[test_insights.coverage] upload`, or
     /// `TUIST_COVERAGE_UPLOAD`).
     var uploadsCoverage = false
+    /// The tracked-file patterns, relative to the workspace root, when the project opts into coverage-based test
+    /// selection (`[selective_testing] strategy = "coverage"`); nil when it doesn't.
+    var selectionTrackedFiles: [String]?
 
     func metadata() async -> [String: Any] {
         let ci = CIController().ciInfo()
@@ -181,6 +184,7 @@ struct CargoReporting {
         )
         if let inventory = run.inventory { payload["enumerated_tests"] = inventory.enumeration }
         if let shardID = run.shardID { payload["shard_plan_id"] = shardID; payload["shard_index"] = run.shardIndex }
+        if let runID = run.selection.runID { payload["test_impact_run_id"] = runID }
         await submitTests(payload, coverage: coverage)
     }
 
@@ -321,6 +325,8 @@ struct CargoNextestRun {
     let inventory: NextestInventory?
     let shardID: String?
     let shardIndex: Int?
+    /// The invocation's coverage-based selection, whose impact run every upload reports.
+    var selection = CargoTestImpact.Decision.none
     let previousReport: Data?
 
     static func fingerprint(_ url: URL) -> Data? {

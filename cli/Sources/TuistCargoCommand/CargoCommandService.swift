@@ -130,7 +130,9 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             serverURL: serverURL,
             uploadsCoverage: CargoCoverage.requested(
                 upload: config?.testInsights.coverage.upload ?? false, environment: environment
-            )
+            ),
+            // The coverage strategy is the only one.
+            selectionTrackedFiles: config?.testInsights.selectiveTesting.flatMap { $0.strategy == nil ? nil : $0.trackedFiles }
         )
         return CargoExecutionContext(
             executable: executable,
@@ -367,7 +369,9 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                     directory: context.directory,
                     environment: context.environment,
                     fullHandle: context.reporting.handle,
-                    serverURL: context.reporting.serverURL
+                    serverURL: context.reporting.serverURL,
+                    select: CargoTestImpact.applies(context)
+                        ? { await CargoTestImpact(context: context).decide(modules: $0) } : nil
                 )
             } else {
                 if invocation.isNextestRun {
@@ -422,8 +426,10 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
         if let nextest {
             let modules = (try? NextestReport.read(nextest.junitURL))?.modules ?? []
             let coverage = await coverageReport(
-                context, binaries: nextest.inventory?.binaries ?? [:], modules: modules, failed: executionError != nil,
-                remaps: nextest.inventory?.sourceRemaps ?? []
+                context, binaries: nextest.inventory?.binaries ?? [:], executables: nextest.inventory?.executables,
+                modules: modules, failed: executionError != nil, remaps: nextest.inventory?.sourceRemaps ?? [],
+                // What a selection left out isn't the caller's, but the run's coverage doesn't hold it.
+                selectionSkipped: !nextest.selection.skippedTests.isEmpty
             )
             await context.reporting.tests(run: nextest, metadata: metadata, failed: executionError != nil, coverage: coverage)
         }
@@ -448,8 +454,9 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
     /// What the test run says about coverage: off unless it was set up to collect it, and otherwise what it measured
     /// over the test binaries it reported (`binaries`, by path, to their module) and what its caller left out.
     private func coverageReport(
-        _ context: CargoExecutionContext, binaries: [String: String], modules: [[String: Any]], failed: Bool,
-        remaps: [(from: String, to: String)] = []
+        _ context: CargoExecutionContext, binaries: [String: String], executables: [String]? = nil,
+        modules: [[String: Any]], failed: Bool,
+        remaps: [(from: String, to: String)] = [], selectionSkipped: Bool = false
     ) async -> CargoCoverage.Report {
         guard let coverage = context.coverage else { return CargoCoverage.Report(enabled: false) }
         var tests: [(module: String, suite: String, name: String)] = [] // swiftlint:disable:this large_tuple
@@ -485,27 +492,32 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
         }
         report.result = await coverage.collect(
             binaries: binaries,
+            executables: executables,
             tests: tests,
             packages: Self.coveragePackages(metadata),
             workspaceRoot: metadata?["workspace_root"] as? String ?? context.directory.pathString,
             repositoryRoot: repositoryRoot,
             workingDirectory: context.directory.pathString,
             remaps: remaps,
-            partial: CargoCoverage.partial(context.arguments, failed: failed)
+            partial: CargoCoverage.partial(context.arguments, failed: failed) || selectionSkipped
         )
         return report
     }
 
-    /// The packages of `cargo metadata`, with the sources of their test, bench and example targets.
+    /// The packages of `cargo metadata`, with the sources of their test, bench and example targets and the names of
+    /// their executables.
     private static func coveragePackages(_ metadata: [String: Any]?) -> [CargoCoverage.Package] {
         (metadata?["packages"] as? [[String: Any]] ?? []).compactMap { package -> CargoCoverage.Package? in
             guard let name = package["name"] as? String, let manifest = package["manifest_path"] as? String else { return nil }
-            let sources = (package["targets"] as? [[String: Any]] ?? []).compactMap { target -> String? in
+            let targets = package["targets"] as? [[String: Any]] ?? []
+            let sources = targets.compactMap { target -> String? in
                 let kinds = target["kind"] as? [String] ?? []
                 return kinds.contains(where: { ["test", "bench", "example"].contains($0) }) ? target["src_path"] as? String : nil
             }
             return CargoCoverage.Package(
-                name: name, directory: (manifest as NSString).deletingLastPathComponent, testSources: Set(sources)
+                name: name, directory: (manifest as NSString).deletingLastPathComponent, testSources: Set(sources),
+                executables: targets.filter { ($0["kind"] as? [String])?.contains("bin") == true }
+                    .compactMap { $0["name"] as? String }
             )
         }
     }

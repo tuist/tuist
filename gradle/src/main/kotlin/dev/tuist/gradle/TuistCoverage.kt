@@ -83,7 +83,7 @@ enum class CoverageTaskOutcome {
     /** Its actions ran, whether its tests passed or failed. */
     EXECUTED,
 
-    /** Up to date, or loaded from the build cache: its tests did not run, and its outputs, the execution data included, are those of the run that executed it. */
+    /** Up to date, or loaded from the build cache: its tests did not run in this build. */
     RESTORED,
 
     /** It had no test classes. */
@@ -381,12 +381,13 @@ data class CoverageExecutedTest(val module: String, val suite: String?, val name
 
 /**
  * Turns the test tasks of one build into the run's coverage: the `run` scope from the JaCoCo
- * execution data of every test task that executed or was restored, `target`, `suite` and `test`
- * evidence from the tasks that executed, and what the run left out.
+ * execution data of every test task that executed, `suite` and `test` evidence from those tasks,
+ * and what the run left out. What a test JVM ran outside every test class, or while tests
+ * overlapped, is in no scope.
  *
- * A restored task's execution data is that of the run that executed it on the same inputs, its
- * classes included, so it counts as measured. Its evidence describes tests this run did not
- * execute and is not reported again: the run that executed them reported it.
+ * A restored task (up to date or from the build cache) ran no test in this run, so its project
+ * is left out, as `-x` leaves it out, and the run is partial: its tests are carried from the
+ * evidence of the run that executed them.
  */
 internal class GradleCoverage(
     private val repository: CoverageRepository,
@@ -401,15 +402,25 @@ internal class GradleCoverage(
     private val excludedTaskNames: Collection<String>,
     private val executedTests: List<CoverageExecutedTest>,
     private val modulesWithFailures: Set<String>,
-    private val sharded: Boolean
+    private val sharded: Boolean,
+    /** What coverage-based test selection skipped: `Module` and `Module/Suite/test` identifiers. */
+    private val selectionSkips: List<String> = emptyList()
 ) {
     private val logger = Logging.getLogger(GradleCoverage::class.java)
 
     fun build(): CoverageResult {
-        val measured = records.filter { outcomes[it.taskPath] in setOf(CoverageTaskOutcome.EXECUTED, CoverageTaskOutcome.RESTORED) }
-        val executed = measured.filter { outcomes[it.taskPath] == CoverageTaskOutcome.EXECUTED }
+        // A test task restored from the build cache, or up to date, ran no test in this run, so it
+        // is left out like one `-x` excluded: its project is named as skipped and its tests are
+        // carried from their evidence. Its restored execution data is not measured.
+        val measured = records.filter { outcomes[it.taskPath] == CoverageTaskOutcome.EXECUTED }
         val testsByModule = executedTests.groupBy { it.module }
         val unexplained = mutableListOf<String>()
+        val restored = records.filter { outcomes[it.taskPath] == CoverageTaskOutcome.RESTORED }
+        val executedModules = measured.map { it.module }.toSet()
+        val (restoredAlongside, restoredModules) = restored.partition { it.module in executedModules }
+        for (record in restoredAlongside) {
+            unexplained += "${record.taskPath} was restored while other tests of ${record.module} ran"
+        }
 
         val testRoots = measured.flatMap { it.testClassesDirs }.map { it.absoluteFile }.toSet()
         val classes = ClassIndex(measured.flatMap { it.classpath }.filter(repository::isOwnOutput).distinct())
@@ -421,7 +432,7 @@ internal class GradleCoverage(
             val exec = record.execFile
             when {
                 exec == null -> {
-                    if (outcomes[record.taskPath] == CoverageTaskOutcome.RESTORED || testsByModule[record.module].orEmpty().isNotEmpty()) {
+                    if (testsByModule[record.module].orEmpty().isNotEmpty()) {
                         unexplained += "${record.taskPath} ran its tests without JaCoCo"
                     }
                 }
@@ -441,11 +452,6 @@ internal class GradleCoverage(
 
         val narrowed = measured.filter { it.commandLineFilters.isNotEmpty() }.map { it.module }.toSet()
         for (record in measured) {
-            if (record.commandLineFilters.isNotEmpty() && outcomes[record.taskPath] == CoverageTaskOutcome.RESTORED &&
-                executed.none { it.module == record.module }
-            ) {
-                unexplained += "${record.taskPath} was restored with --tests filters, so which tests it ran is unknown"
-            }
             if (record.failFast && record.module in modulesWithFailures) {
                 unexplained += "${record.taskPath} stopped at its first failure"
             }
@@ -463,7 +469,8 @@ internal class GradleCoverage(
             testTasks.entries.groupBy({ it.value }, { it.key }).filterKeys { it !in ranModules }
         }
         val (excluded, unselected) = leftOut.entries.partition { (_, paths) -> paths.all(::isExcluded) }
-        val skipIdentifiers = excluded.map { it.key }.sorted()
+        val restoredSkips = restoredModules.map { it.module }.distinct().sorted()
+        val skipIdentifiers = (excluded.map { it.key } + restoredSkips + selectionSkips).distinct().sorted()
 
         val onlyIdentifiers = if (narrowed.isNotEmpty() || unselected.isNotEmpty()) {
             measured.map { it.module }.distinct().sorted().flatMap { module ->
@@ -480,9 +487,11 @@ internal class GradleCoverage(
         val reasons = unexplained +
             narrowed.sorted().map { "--tests narrowed the tests of $it" } +
             unselected.sortedBy { it.key }.map { (module, paths) -> "the build did not run the tests of $module (${paths.sorted().joinToString(", ")})" } +
-            excluded.sortedBy { it.key }.map { "-x excluded the tests of ${it.key}" }
+            excluded.sortedBy { it.key }.map { "-x excluded the tests of ${it.key}" } +
+            restoredSkips.map { "the tests of $it were restored from the build cache or up to date, so they did not run" }
         if (reasons.isNotEmpty()) logger.warn("Tuist: The run's coverage is partial: ${reasons.joinToString("; ")}.")
-        val partial = reasons.isNotEmpty()
+        // Coverage-based test selection skips tests on purpose, so it makes the run partial without a warning.
+        val partial = reasons.isNotEmpty() || selectionSkips.isNotEmpty()
 
         return CoverageResult(
             coverage = CoveragePayload(
@@ -491,7 +500,7 @@ internal class GradleCoverage(
                 partial = partial,
                 files = repository.payload(files)
             ),
-            evidence = evidence(executed, analysis),
+            evidence = evidence(measured, analysis),
             onlyTestIdentifiers = onlyIdentifiers.takeIf { it.isNotEmpty() },
             skipTestIdentifiers = skipIdentifiers.takeIf { it.isNotEmpty() },
             partialReasons = reasons
@@ -511,10 +520,6 @@ internal class GradleCoverage(
         var failed = false
 
         for ((module, moduleRecords) in withAgent.groupBy { it.module }) {
-            val target = ExecutionDataStore()
-            moduleRecords.forEach { readExecutionData(it.execFile!!.readBytes(), target) }
-            scopes += CoverageScopeKey("target", module, "", "") to analysis.executed(target)
-
             val segments = LinkedHashMap<CoverageScopeKey, ExecutionDataStore>()
             for (record in moduleRecords) {
                 val files = record.evidenceDirectory.listFiles { file -> file.name.endsWith(".evidence") }.orEmpty().sortedBy { it.name }
@@ -538,7 +543,6 @@ internal class GradleCoverage(
             segments.forEach { (key, store) -> scopes += key to analysis.executed(store) }
         }
 
-        val testScoped = scopes.any { it.first.kind != "target" }
         val paths = scopes.flatMap { it.second.keys }.distinct().sorted()
         val index = paths.withIndex().associate { it.value to it.index }
         return CoverageEvidencePayload(
@@ -560,7 +564,7 @@ internal class GradleCoverage(
             },
             status = when {
                 failed -> "failed"
-                testScoped -> "collected"
+                scopes.isNotEmpty() -> "collected"
                 else -> "not_linked"
             }
         )

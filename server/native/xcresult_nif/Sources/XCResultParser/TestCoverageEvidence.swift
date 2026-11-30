@@ -18,7 +18,8 @@ public struct TestCoverageEvidence: Codable, Equatable, Sendable {
         /// What ran around a suite's tests and belongs to none: class `setUp`, a one-time
         /// bootstrap. Every test of the suite may depend on it.
         case suite
-        /// Everything the target's process executed: the floor for each of its tests.
+        /// Everything the target's process executed. Older clients wrote it; it's decoded so their
+        /// bundles still parse, and the server drops it.
         case target
     }
 

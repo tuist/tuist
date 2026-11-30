@@ -97,6 +97,9 @@ type imageLine struct {
 // rankImageLines returns the image lines of fleet's catalog pools, best
 // first: sandbox templates, then warm floors, then the most recent demand by demandBucket, then the
 // lines this host holds, then current demand, then name.
+// The deploy's staging gate (.github/scripts/runner-image-staging-gate.sh,
+// budget_excluded) ranks the same way to tell which hosts will never stage a
+// line; change both together.
 func rankImageLines(pools []runnerPoolSpec, upcoming upcomingImages, fleet string, held map[string]struct{}, now time.Time) []imageLine {
 	byNext := map[string]*imageLine{}
 	for _, pool := range pools {

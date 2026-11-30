@@ -31,6 +31,25 @@ real VM. Add `-LuftSandboxLight` or `-LuftSandboxFailure` to capture those state
 the preview also offers replay, failure and appearance controls. The overlay
 respects the simulator's Reduced Motion accessibility setting.
 
+For a signed-out space-builder walkthrough, launch the iOS simulator app with
+`-LuftModuleBuilderPreview`. Type “Create a Support space with a ticket inbox,
+customer links and a team lounge” in the normal thread composer. The reply links
+to its working preview; native Back returns to the same thread. Reply “Add Normal
+and Urgent priorities”, reopen the preview, try a sample ticket, and choose
+**Make live**. There is no separate builder chat or preset refinement action.
+The thread remains available after activation; subsequent changes explain that
+a new draft would be needed without changing the live space. Unsupported
+refinements leave the draft unchanged and explain the script’s limits; this is
+not arbitrary natural-language generation.
+Support then appears under Spaces in the demo workspace menu, with an empty
+inbox where you can create, resolve and reopen local tickets. A native local view
+picker switches between Inbox, Customers and Team lounge. The lounge accepts local
+demo messages and remains distinct from the workspace-wide General destination.
+Its initial teammate message is a fixture, not another connected user. This is an explicitly
+labeled simulation: no model, network, saved identity, production permissions or
+server release lifecycle is involved. Rust owns the in-memory demo state; restarting
+the process resets it. Publishing never copies sample tickets into the local inbox.
+
 Struo 1.0.0 reads `struo.toml`, writes `.struo/`, and uses `STRUO_*` settings and separate XDG state/cache directories. It does not migrate Once's local outputs or credentials. Rebuild and sign in again instead of copying `.once/out`; the hosted `tuist/luft` identity is unchanged. Historical checksum-pinned Once provider URLs in `modules/` remain adaptation provenance.
 
 Apple builds require Apple Silicon macOS/Xcode and `rustup target add aarch64-apple-ios-sim aarch64-apple-ios`. Android needs Java 17+, Kotlin, compile SDK 36 (target SDK remains 35), build-tools 35.0.0, `ANDROID_HOME`, `ANDROID_NDK_HOME`, `rustup target add aarch64-linux-android`, and a local debug keystore. Struo resolves the NDK linker from `ANDROID_NDK_HOME`; C build scripts, such as bundled SQLite's, also need the NDK's `toolchains/llvm/prebuilt/<host>/bin` on `PATH`. Python 3.11+ is required for preparation. Build products live under `.struo/out/<target>/`: `LuftIOS`, `LuftIOSDevice`, `LuftMacOS`, and `LuftAndroid`. The iOS device output is ad-hoc signed; `mise run bundle:ios-device` signs an installable copy for registered devices (see [Signed device previews](#signed-device-previews)). Simulator-only entitlements give its separate preview sandbox Keychain access.
@@ -172,7 +191,9 @@ Linux executables built through Struo can be published with the Tuist CLI's `sha
 
 ## Icons and names
 
-Native Apple/Android bundles declare **Luft** as their display name and use isolated identities: `dev.tuist.code` on Apple platforms, `dev.tuist.guild` on Android. Their icons are the shipping `../app/Resources/TuistApp/AppIcon.icon` layers on a dark editor background, so Luft is distinguishable from the shipping app; regenerate the checked-in raster/ICNS resources on a Mac with Xcode 26+ using `bash apple/generate-icons.sh`. Shipping resources are read-only inputs. Explicit PNG/ICNS resources keep icons in Struo's cached outputs, including the iOS fallback icons.
+Native Apple/Android bundles declare **Luft** as their display name and use isolated identities: `dev.tuist.code` on Apple platforms, `dev.tuist.guild` on Android. Luft's own icon is the pen-written wind wave in `brand/wind-wave.png`, generated with Painter: black ink on white. The marketing identity pairs handwritten Caveat headings with readable serif body text and the line **A new way to work is in the air**. The homepage explains the ground-up approach to organizations and describes Luft as a shared workspace for people and AI, with one intentional Tuist attribution in the letter. See `brand/README.md` for the social assets and font license.
+
+Regenerate the checked-in native raster/ICNS resources and `../luft-server/priv/static/brand/` images with `bash apple/generate-icons.sh` on Linux or macOS using Python 3 and Pillow 12 (`python3 -m pip install Pillow==12.0.0`). iOS resources remain opaque and unmasked for the system; desktop exports include a rounded body with Apple's 824/1024 safe-area padding. These are flat raster icons, not layered Icon Composer assets. Explicit PNG/ICNS resources keep icons in Struo's cached outputs, including the iOS fallback icons. Shipping app resources are untouched.
 
 Struo (0.81.0 and later) publishes each Apple and Android bundle's icon and display name with the artifact, and the server shows them on the preview. Raw Linux executable previews published with `tuist share` are labeled CLI regardless of whether they open a GUI; pass `--icon gpui/resources/rounded-icon.png` to give them the app icon. Bundle icon changes do not repair existing hosted previews; a fresh upload is needed.
 

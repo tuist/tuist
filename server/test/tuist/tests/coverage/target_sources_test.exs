@@ -44,7 +44,16 @@ defmodule Tuist.Tests.Coverage.TargetSourcesTest do
             ],
             coverage_evidence: %{
               paths: ["Sources/Text.swift"],
-              scopes: [%{kind: "target", module: "TextKitTests", suite: "", name: "", files: [0], lines: [[1, 2]]}]
+              scopes: [
+                %{
+                  kind: "test",
+                  module: "TextKitTests",
+                  suite: "TextTests",
+                  name: "testTrim()",
+                  files: [0],
+                  lines: [[1, 2]]
+                }
+              ]
             }
           },
           attrs

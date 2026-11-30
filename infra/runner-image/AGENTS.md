@@ -164,9 +164,17 @@ before anything starts CoreSimulator, and lets simdiskimaged rediscover the
 runtimes, which registers them as `mountAsDMG` like Xcode 26 runtimes (about a
 minute). On macOS 27 guests (27.2-macos-27: 4 of 5) and with Xcode 27.3 beta
 (0 of 4) simdiskimaged does not register every runtime that way, so the step
-prints the registrations, restores the original `images.plist` and warns
-rather than failing: that profile ships unchanged and the release is not held.
-Otherwise the final reboot fails the build if a runtime is a cryptex again.
+keeps the runtimes that did become disk images, warns with the ones left as
+cryptexes and does not hold the release; it restores the original
+`images.plist` only when a runtime goes missing or none converted. The step
+also moves aside the saved personalization manifests in
+`/Library/Developer/CoreSimulator/Cryptex/Personalization`: simdiskimaged
+registers a runtime that still has one as a cryptex again. bundle-27's image
+had an empty one for watchOS 27.0, which kept that runtime a cryptex (9 of 10
+disk images); on a bundle-27 runner on 2026-11-29, moving it aside made all 10
+disk images in 64 s. The final reboot
+fails the build if a disk image it kept is lost, or, after a full
+re-registration, if any runtime is a cryptex again.
 Verified on rack guests on 2026-11-25 (macOS 26.6.2, Xcode 27.2):
 after re-registering and rebooting with a new serial, the first `simctl` call
 took 2 s, no runtime moved, and four staggered parallel `xcodebuild test` runs

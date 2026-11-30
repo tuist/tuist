@@ -253,7 +253,12 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   agent environments, agent sessions and `create_sandbox` take an exact
   `xcode_version`, validated like a runner profile's; the template is what a
   sandbox keeps, so `Sandbox.xcode_version` is virtual. Amp orb types
-  `macos-xcode-*` map to the same templates. See
+  `macos-xcode-*` map to the same templates. For an account on `runner_xcode_bundles`,
+  `create_sandbox` boots an Xcode that a served bundle holds
+  (`TUIST_MACOS_SANDBOX_BUNDLES`) from the bundle's template,
+  `macos-<bundle>-xcode-<xcode-dashes>`, once a connected host reports it
+  ready (`Xcode.bundle_template_for/2`); restores from a disk snapshot and
+  the default `macos` keep their template. See
   `infra/tart-kubelet/macos-sandboxes.md#xcode-templates`.
 - `Tuist.Sandboxes.Router`: finds or creates the session's sandbox,
   resumes it and records the residency in one step
@@ -590,7 +595,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   becomes `running` and `loading_since` in one transaction: `run/0` deletes
   the archive of any running row without it, and in production
   (2026-11-25) one between two separate updates deleted a lazy-disk
-  restore's only copy. `archived` rows are outside every
+  restore's only copy. A node report that makes a `creating` restore
+  `running` before its create answer arrives sets `loading_since` in the
+  same update, for the same reason (production, 2026-11-28, a create
+  answer lost to a web pod's shutdown). `archived` rows are outside every
   node reservation and the CPU and memory quota. Each store's archive budget counts Orb
   and disk snapshot archives across all accounts, including restored objects
   awaiting deletion, leaving room for shard artifacts; uploads can cross it.

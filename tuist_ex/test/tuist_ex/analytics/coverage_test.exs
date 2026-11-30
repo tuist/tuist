@@ -881,7 +881,7 @@ defmodule TuistEx.Analytics.CoverageTest do
 
       File.write!(ndjson, [
         ~s({"kind":"test","module":"ATest","suite":"","name":"a","files":["lib/a.ex"],"lines":[[3,5]]}\n),
-        ~s({"kind":"target","module":"ATest","suite":"","name":"","files":["lib/a.ex"],"lines":[[1,5]]}\n)
+        ~s({"kind":"test","module":"ATest","suite":"","name":"b","files":["lib/a.ex"],"lines":[[1,5]]}\n)
       ])
 
       %{ndjson: ndjson}

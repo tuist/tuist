@@ -30,6 +30,16 @@
 # announces it itself into the pool's namespace and holds the pool, so the
 # hosts stage it and a later deploy moves the pool within the hour.
 #
+# A fleet with a golden budget (`tuist.dev/runner-golden-budgets`,
+# infra/tart-kubelet/internal/podagent/budget.go) stages on each host only the
+# top `budget` image lines of its catalog pools, so a host whose budget leaves
+# a pool's line out never stages its next image, and pulls it on its first Pod
+# instead. Such a host does not count as serving the pool here: on 2026-11-29
+# the gate held Xcode 26.0.1 on its 0.70 image, and the release's announce job
+# waited past its timeout, on larch-runner-a03, whose budget of 7 left that
+# line out. `budget_excluded` ranks the lines as tart-kubelet does; keep the
+# two in step.
+#
 # Usage: runner-image-staging-gate.sh <digests-json> <stacked-digests-json>
 #   Both map an Xcode version to a manifest digest, as the deploy passes them
 #   to `runnersFleet.runnerImageDigests` and
@@ -48,6 +58,7 @@ now="${NOW:-$(date -u +%s)}"
 pools="$(kubectl --request-timeout=30s get runnerpools.tuist.dev --all-namespaces -l tuist.dev/runner-image-variant -o json)"
 nodes="$(kubectl --request-timeout=30s get nodes -o json)"
 announcements="$(kubectl --request-timeout=30s get configmaps --all-namespaces -l tuist.dev/upcoming-runner-images=true -o json)"
+budgets="$(kubectl --request-timeout=30s get configmaps --all-namespaces -l tuist.dev/runner-golden-budgets=true -o json)"
 
 golden_label() {
   local sum
@@ -58,6 +69,62 @@ golden_label() {
   fi
   echo "tuist.dev/golden-${sum:0:16}"
 }
+
+# Prints {"<node>": ["<image>", …]}: for each Node in a fleet with a golden
+# budget, the next images of the catalog lines its budget leaves out. As
+# tart-kubelet's rankImageLines: the fleet's macOS catalog pools (an Xcode or
+# Xcode bundle label) are grouped by the image they move to next (the
+# announcement's `<line>.<variant>` entry in the pool's namespace, else their
+# current image), and ranked by sandbox template, then warm floor, then days
+# since the pools' last demand, then whether the Node holds that golden, then
+# replicas, then image. The Node keeps the top `budget` lines.
+budget_excluded() {
+  local all_pools labels image
+  all_pools="$(kubectl --request-timeout=30s get runnerpools.tuist.dev --all-namespaces -o json)"
+  labels='{}'
+  while read -r image; do
+    [ -n "$image" ] || continue
+    labels="$(jq -c --arg image "$image" --arg label "$(golden_label "$image")" '. + {($image): $label}' <<< "$labels")"
+  done < <(jq -r --argjson ann "$announcements" '[.items[].spec.image] + [$ann.items[].data // {} | .[]] | unique[]' <<< "$all_pools")
+  # The pools and Nodes go in on stdin: as arguments they can exceed ARG_MAX.
+  printf '%s\n%s\n' "$all_pools" "$nodes" | jq -nc --argjson ann "$announcements" --argjson budgets "$budgets" \
+    --argjson labels "$labels" --argjson now "$now" '
+    input as $pools | input as $nodes
+    | def repo: sub("[@:][^/]*$"; "");
+    def days: if . == null then 4611686018427387903
+      else ($now - (sub("\\.[0-9]+"; "") | fromdateiso8601)) / 86400 | if . < 0 then ceil else floor end end;
+    ([$budgets.items[].data // {} | to_entries[] | select(.value | test("^[0-9]+$"))]
+      | reduce .[] as $e ({}; if has($e.key) then . else . + {($e.key): ($e.value | tonumber)} end)) as $budget
+    | ([$ann.items[] | {ns: .metadata.namespace, data: (.data // {})}]
+      | reduce .[] as $a ({}; .[$a.ns] += $a.data)) as $upcoming
+    | [$pools.items[]
+      | (.metadata.labels // {}) as $l
+      | ($l["tuist.dev/xcode-version"] // $l["tuist.dev/xcode-bundle"] // "") as $line
+      | select($line != "" and (.spec.image // "") != "" and ((.spec.os // "") | . == "" or . == "darwin"))
+      | (($upcoming[.metadata.namespace] // {})[$line + "." + ($l["tuist.dev/runner-image-variant"] // "")] // "") as $u
+      | {fleet: .spec.fleetSelector,
+         next: (if ($l["tuist.dev/runner-image-variant"] // "") != "" and $u != "" and $u != .spec.image
+                  and ($u | repo) == (.spec.image | repo) then $u else .spec.image end),
+         sandbox: ($l["tuist.dev/macos-sandbox-template"] == "true"),
+         floor: (if .spec.autoscaling.enabled == true then (.spec.autoscaling.minWarmPoolFloor // 0) else 0 end),
+         replicas: (.spec.replicas // 0),
+         demand: .status.lastDemandAt}] as $catalog
+    | [$nodes.items[]
+      | .metadata.name as $node
+      | (.metadata.labels // {}) as $held
+      | (.metadata.labels["tuist.dev/fleet"] // "") as $fleet
+      | select($budget | has($fleet))
+      | [$catalog[] | select(.fleet == $fleet)]
+      | group_by(.next)
+      | map({next: .[0].next, sandbox: any(.[]; .sandbox), floor: (map(.floor) | add),
+             replicas: (map(.replicas) | add), age: (map(.demand | select(. != null)) | max | days),
+             held: ($held[$labels[.[0].next]] != null)})
+      | sort_by([(if .sandbox then 0 else 1 end), (if .floor > 0 then 0 else 1 end), .age,
+                 (if .held then 0 else 1 end), -.replicas, .next])
+      | {($node): [.[$budget[$fleet]:][].next]}]
+    | add // {}'
+}
+excluded="$(budget_excluded)"
 
 announcement_name=tuist-upcoming-runner-images
 announced_by_image=tuist.dev/runner-image-announced-at-by-image
@@ -127,13 +194,20 @@ while IFS=$'\t' read -r namespace xcode variant current next; do
     echo "Xcode $xcode ($variant): the release skips staging; moving." >&2
     continue
   fi
-  IFS=$'\t' read -r serving missing <<< "$(jq -r --arg current "$(golden_label "$current")" --arg next "$(golden_label "$next")" '
+  IFS='|' read -r serving missing outside <<< "$(jq -r --arg current "$(golden_label "$current")" --arg next "$(golden_label "$next")" \
+    --arg image "$next" --argjson excluded "$excluded" '
     [.items[]
       | select(.spec.unschedulable != true)
       | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))
       | select(.metadata.labels[$current] != null)]
-    | [length, ([.[] | select(.metadata.labels[$next] == null) | .metadata.name] | join(","))]
-    | @tsv' <<< "$nodes")"
+    | [.[] | select(($excluded[.metadata.name] // []) | index($image))] as $outside
+    | [.[] | select(($excluded[.metadata.name] // []) | index($image) | not)]
+    | [length, ([.[] | select(.metadata.labels[$next] == null) | .metadata.name] | join(",")),
+       ($outside | map(.metadata.name) | join(","))]
+    | map(tostring) | join("|")' <<< "$nodes")"
+  if [ -n "$outside" ]; then
+    echo "Xcode $xcode ($variant): not waiting on ${outside//,/ }, whose golden budget leaves this line out." >&2
+  fi
   if [ -z "$missing" ]; then
     echo "Xcode $xcode ($variant): every host serving it holds $next; moving." >&2
     continue

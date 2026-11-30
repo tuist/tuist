@@ -103,6 +103,14 @@ the default moves. Callers pick one with an exact `xcode_version`
   (`TartRuntime.selectXcode`), as a CI runner does at its claim
   (`infra/runner-image/AGENTS.md`). The selection lives on the VM's disk. An
   image without the script or the Xcode keeps its own, logged, not failed.
+- **Bundles.** `sandboxes.macos.bundles` names Xcode bundles
+  (`runnersFleet.bundles`) the rack serves: each of a bundle's Xcodes is a
+  template, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the bundle's
+  stacked image, whose pools rank with the sandbox Xcodes' in the golden
+  budget. The server boots one instead of the Xcode's own template for an
+  account on `runner_xcode_bundles`, once a connected host reports it ready,
+  and the claim selects the Xcode as above. Every rack host already holds
+  bundle-27 for CI, so its templates cost no disk.
 - **Lifetime.** A sandbox keeps its template, and a resume reads only the VM's
   own disks. Dropping an Xcode from the list stops new creates on it; its
   sandboxes keep running and resuming. Templates no longer configured are not

@@ -6,7 +6,7 @@ defmodule Tuist.Tests.Coverage.TargetSources do
 
   A commit's fold records, for each of its clean runs that executed a target
   whole (no identifier the caller narrowed or skipped the run by names it),
-  passed it and recorded its `target` evidence, the run under the target's
+  passed it and recorded test-level evidence for it, the run under the target's
   selective-testing hash.
   The same hash is the same target over the same inputs, so its tests and
   what they executed are the same; the per-file checks still run on what is
@@ -22,7 +22,6 @@ defmodule Tuist.Tests.Coverage.TargetSources do
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Instrumentation
   alias Tuist.Tests.Coverage.Xcode
-  alias Tuist.Tests.CoverageFile
   alias Tuist.Tests.CoverageTargetSource
   alias Tuist.Tests.TestCaseRun
 
@@ -87,8 +86,8 @@ defmodule Tuist.Tests.Coverage.TargetSources do
   @doc """
   The targets the runs can be a source of, as `%{test_run_id, name, hash}`:
   each target a clean, instrumented Xcode run executed whole (no identifier
-  the caller narrowed or skipped it by names it), passed and recorded its
-  `target` evidence for, under its selective-testing hash.
+  the caller narrowed or skipped it by names it), passed and recorded
+  test-level evidence for, under its selective-testing hash.
   """
   def sources(project_id, runs) do
     runs =
@@ -172,12 +171,12 @@ defmodule Tuist.Tests.Coverage.TargetSources do
     for targets <- hashes |> Enum.map(& &1.name) |> Enum.uniq() |> Coverage.id_chunks(length(run_ids)),
         pair <-
           ClickHouseRepo.all(
-            from(f in CoverageFile,
+            from(r in TestCaseRun,
               where:
-                f.project_id == ^project_id and f.test_run_id in ^run_ids and f.scope_kind == "target" and
-                  f.scope_id in ^targets,
+                r.project_id == ^project_id and r.test_run_id in ^run_ids and r.module_name in ^targets and
+                  r.coverage_evidence == "own",
               distinct: true,
-              select: {fragment("toString(?)", f.test_run_id), f.scope_id}
+              select: {fragment("toString(?)", r.test_run_id), r.module_name}
             )
           ),
         into: MapSet.new(),
