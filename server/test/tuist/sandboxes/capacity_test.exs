@@ -294,6 +294,31 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
     end
 
+    test "reserves a bursting sandbox's memory image at its request or its VM's use, never at the guest's size",
+         %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+
+      node =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: %{available_bytes: 500 * @gib, budget_bytes: 80 * @gib}
+        })
+
+      bursting = [template: template, state: :running, node_name: node, memory_mb: 4096, memory_limit_mb: 16_384]
+      sandbox_fixture(bursting)
+      sandbox_fixture(Keyword.put(bursting, :metered_memory_bytes, 1 * @gib))
+      sandbox_fixture(Keyword.put(bursting, :metered_memory_bytes, 6 * @gib))
+      sandbox_fixture(Keyword.put(bursting, :metered_memory_bytes, 20 * @gib))
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+      disks = 8 * @gib + 10 * @gib + 64 * @mib
+
+      # Unmeasured and under its request: the 4 GiB request. Bursting: the
+      # 6 GiB its VM held. Past the guest: the 16 GiB guest.
+      assert Capacity.reserved_disk_bytes(Map.put(info, :name, node)) ==
+               4 * disks + 4 * @gib + 4 * @gib + 6 * @gib + 16 * @gib
+    end
+
     test "reserves a paused sandbox's measured use plus one resume's growth, and its ceiling while unmeasured or running",
          %{template: template} do
       templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
