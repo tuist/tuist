@@ -439,7 +439,7 @@ defmodule TuistWeb.Marketing.Components.Posts.Sandboxes.MacSession do
                 <div :if={step[:image]} data-part="step-image">
                   <img
                     data-part="screenshot"
-                    src="/marketing/images/blog/2026/12/01/a-mac-for-every-agent/simulator-screenshot.png"
+                    src="/marketing/images/blog/2026/12/01/sandboxes-for-every-coding-agent/simulator-screenshot.png"
                     alt="The habits app on an iPhone 17 Pro simulator, showing a 12-day streak badge above the Today title"
                     width="480"
                     height="997"
