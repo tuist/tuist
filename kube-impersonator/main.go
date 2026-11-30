@@ -187,12 +187,13 @@ func main() {
 		sshCfg := orbSSHConfigFromEnv()
 		orbMux := http.NewServeMux()
 		orbMux.Handle("/", orbHandler(verifier, policyClient, cfg.policyURL, proxy))
-		// Approved SSH tunnels to macOS hosts; see orb_ssh.go.
+		// Approved SSH tunnels to macOS and OVH Linux hosts; see orb_ssh.go.
 		orbMux.Handle(orbSSHPrefix, &orbSSHHandler{
 			cfg:           sshCfg,
 			verifier:      verifier,
 			client:        policyClient,
 			serviceLabels: apiserverServiceLabels(apiURL, apiTransport, tokens),
+			node:          apiserverNode(apiURL, apiTransport, tokens),
 			dial: func(ctx context.Context, address string) (net.Conn, error) {
 				return (&net.Dialer{}).DialContext(ctx, "tcp", address)
 			},
@@ -205,8 +206,8 @@ func main() {
 			// In-cluster clients can hold keep-alive connections open.
 			IdleTimeout: 2 * time.Minute,
 		}
-		log.Printf("kube-impersonator: orb=%s issuer=%s audience=%s workspace=%s project=%s ssh-egress-namespace=%q",
-			orbCfg.listenAddr, orbCfg.issuer, orbCfg.audience, orbCfg.workspaceID, orbCfg.projectID, sshCfg.egressNamespace)
+		log.Printf("kube-impersonator: orb=%s issuer=%s audience=%s workspace=%s project=%s ssh-egress-namespace=%q ssh-linux-nodes=%t",
+			orbCfg.listenAddr, orbCfg.issuer, orbCfg.audience, orbCfg.workspaceID, orbCfg.projectID, sshCfg.egressNamespace, sshCfg.linuxNodes)
 		go func() { errs <- fmt.Errorf("orb listener: %w", orbSrv.ListenAndServe()) }()
 	}
 	log.Fatal(<-errs)

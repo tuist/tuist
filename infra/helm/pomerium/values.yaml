@@ -102,17 +102,21 @@ orbAccess:
   projectID: 1e345004-78e8-4e1d-bb72-27bb1a22d450
   issuer: https://ampcode.com/api/workload-identity
   port: 8083
-  # Approved SSH from orbs to macOS hosts: the listener's
-  # `/orb-ssh/<machine>` route tunnels to the host's tailnet egress
-  # Service on :22 while tuist-ops holds an Atlas-approved grant for the
-  # thread (`request_host_ssh`). The sidecar reads that Service's labels
-  # (a Role in egressNamespace) so it only reaches macOS hosts.
-  # See kube-impersonator/orb_ssh.go.
+  # Approved SSH from orbs to macOS and OVH Linux hosts: the listener's
+  # `/orb-ssh/<machine>` route tunnels to the host's sshd while tuist-ops
+  # holds an Atlas-approved grant for the thread (`request_host_ssh`). A
+  # macOS host is reached through its tailnet egress Service, whose labels
+  # the sidecar reads (a Role in egressNamespace). See
+  # kube-impersonator/orb_ssh.go.
   ssh:
     enabled: true
     # Where the CAPI provider puts the hosts' egress Services
     # (`capi.tailscaleEgress.namespace` in the tuist chart).
     egressNamespace: tailscale-operator
+    # OVH Linux hosts are not on the tailnet: the sidecar dials the Node's
+    # InternalIP:22 when the Node is labelled
+    # `node.cluster.x-k8s.io/instance-type=ovh` (a ClusterRole to get Nodes).
+    linuxNodes: true
 
 # Single replica with memory-backed databroker. Trade-off: a pod
 # restart invalidates open sessions, users re-auth via browser on

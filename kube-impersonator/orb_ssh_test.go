@@ -26,6 +26,10 @@ type orbSSHFixture struct {
 	grantStatus int
 	expiresAt   time.Time
 	labels      map[string]string
+	// The Node named like the machine, for OVH Linux hosts.
+	nodeLabels map[string]string
+	nodeIP     string
+	nodeHits   atomic.Int32
 }
 
 func newOrbSSHFixture(t *testing.T) *orbSSHFixture {
@@ -72,7 +76,7 @@ func newOrbSSHFixture(t *testing.T) *orbSSHFixture {
 	}()
 
 	f.server = httptest.NewServer(&orbSSHHandler{
-		cfg:      orbSSHConfig{grantURL: tuistOps.URL + "/api/v1/ssh-grants", egressNamespace: "tailscale-operator"},
+		cfg:      orbSSHConfig{grantURL: tuistOps.URL + "/api/v1/ssh-grants", egressNamespace: "tailscale-operator", linuxNodes: true},
 		verifier: f.orb.verifier,
 		client:   http.DefaultClient,
 		serviceLabels: func(_ context.Context, namespace, name string) (map[string]string, error) {
@@ -80,6 +84,13 @@ func newOrbSSHFixture(t *testing.T) *orbSSHFixture {
 				return nil, nil
 			}
 			return f.labels, nil
+		},
+		node: func(_ context.Context, name string) (map[string]string, string, error) {
+			f.nodeHits.Add(1)
+			if name != testMachine {
+				return nil, "", nil
+			}
+			return f.nodeLabels, f.nodeIP, nil
 		},
 		dial: func(ctx context.Context, address string) (net.Conn, error) {
 			f.dialed <- address
@@ -199,17 +210,49 @@ func TestOrbSSHRejectsAnInvalidTokenBeforeAskingTuistOps(t *testing.T) {
 	}
 }
 
-// A grant names a machine, but only a macOS host's egress Service is a
-// tunnel target: not a Linux node's, nor the rack's first-dial Service.
-func TestOrbSSHOnlyReachesMacOSHostEgressServices(t *testing.T) {
+// A grant names a machine, but only a macOS host's egress Service or an
+// OVH Linux Node is a tunnel target: not the rack's first-dial Service, nor
+// any other Node.
+func TestOrbSSHOnlyReachesMacOSHostEgressServicesAndOVHNodes(t *testing.T) {
 	f := newOrbSSHFixture(t)
 	f.labels = map[string]string{"app.kubernetes.io/component": "rack-host-egress"}
+	f.nodeLabels = map[string]string{instanceTypeLabel: "hetzner"}
+	f.nodeIP = "203.0.113.7"
 
 	if _, _, status := f.open(t, orbSSHPrefix+testMachine, f.token(t), nil); status != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", status)
 	}
 	if len(f.dialed) != 0 {
-		t.Fatal("dialed a Service that is not a macOS host's")
+		t.Fatal("dialed a target that is neither a macOS host nor an OVH Linux Node")
+	}
+}
+
+// An OVH Linux host is not on the tailnet: the tunnel dials its Node's
+// InternalIP, and only when Linux targets are on.
+func TestOrbSSHTunnelsToAnOVHNodesInternalIP(t *testing.T) {
+	f := newOrbSSHFixture(t)
+	f.labels = nil
+	f.nodeLabels = map[string]string{instanceTypeLabel: ovhInstanceType}
+	f.nodeIP = "57.128.238.54"
+
+	if _, _, status := f.open(t, orbSSHPrefix+testMachine, f.token(t), nil); status != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d, want 101", status)
+	}
+	if got := <-f.dialed; got != "57.128.238.54:22" {
+		t.Fatalf("dialed %q", got)
+	}
+
+	off := newOrbSSHFixture(t)
+	off.labels = nil
+	off.nodeLabels = f.nodeLabels
+	off.nodeIP = f.nodeIP
+	handler := off.server.Config.Handler.(*orbSSHHandler)
+	handler.cfg.linuxNodes = false
+	if _, _, status := off.open(t, orbSSHPrefix+testMachine, off.token(t), nil); status != http.StatusNotFound {
+		t.Fatalf("Linux targets off: status = %d, want 404", status)
+	}
+	if off.nodeHits.Load() != 0 || len(off.dialed) != 0 {
+		t.Fatal("looked up or dialed a Node with Linux targets off")
 	}
 }
 

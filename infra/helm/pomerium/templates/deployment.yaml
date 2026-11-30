@@ -136,6 +136,10 @@ spec:
             {{- if .Values.orbAccess.ssh.enabled }}
             - name: ORB_SSH_EGRESS_NAMESPACE
               value: {{ required "orbAccess.ssh.egressNamespace is required" .Values.orbAccess.ssh.egressNamespace | quote }}
+            {{- if .Values.orbAccess.ssh.linuxNodes }}
+            - name: ORB_SSH_LINUX_NODES
+              value: "true"
+            {{- end }}
             {{- end }}
             {{- end }}
           ports:

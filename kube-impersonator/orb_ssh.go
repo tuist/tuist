@@ -1,19 +1,23 @@
-// Orb SSH: a TCP tunnel from an Amp orb to one macOS host's sshd, for a
-// thread whose creator approved it in Atlas (`request_host_ssh`).
+// Orb SSH: a TCP tunnel from an Amp orb to one macOS or OVH Linux host's
+// sshd, for a thread whose creator approved it in Atlas (`request_host_ssh`).
 //
-// Orbs are not on the tailnet, and the hosts accept :22 only from it. The
+// Orbs are not on the tailnet, and the macOS hosts accept :22 only from it. The
 // orb's ssh runs `infra/k8s/orb-host-ssh` as its ProxyCommand, which
 // sends `GET /orb-ssh/<machine>` with `Upgrade: tuist-orb-ssh` and the
 // orb's Amp token to this listener. The listener verifies the token as it
 // does for kubectl, asks tuist-ops whether that thread holds an unexpired
 // grant for that machine, approved by the thread's creator, checks that
 // the machine's tailnet egress Service is a macOS host's, then answers 101
-// and splices the connection to that Service's :22. The tunnel closes when
-// the grant expires.
+// and splices the connection to that Service's :22. An OVH Linux host is
+// not on the tailnet; with ORB_SSH_LINUX_NODES its Node (labelled
+// `node.cluster.x-k8s.io/instance-type=ovh`) is the target instead, dialled
+// on its InternalIP:22 from this pod, so sshd sees a pod address. The
+// tunnel closes when the grant expires.
 //
 // The tunnel is only transport. The host still requires the certificate
 // tuist-ops signed for the orb's key (principal `diag@<machine>`, source
-// 100.64.0.0/10, pty only), and it logs the certificate's KeyID.
+// the tailnet or the pod network, pty only), and it logs the certificate's
+// KeyID.
 package main
 
 import (
@@ -42,6 +46,10 @@ const (
 	// nodes and the rack's first-dial `rack-<host>` Services lack it.
 	macminiEgressLabel = "tuist.dev/macmini-egress"
 	macminiMachineLbl  = "tuist.dev/macmini-machine"
+	// The label the CAPI provider's OVH self-join gives every OVH Linux
+	// Node (ovhInstanceType in cluster-api-provider-tuist).
+	instanceTypeLabel = "node.cluster.x-k8s.io/instance-type"
+	ovhInstanceType   = "ovh"
 )
 
 // A Machine name, which is also its Node and egress Service name.
@@ -53,12 +61,15 @@ type orbSSHConfig struct {
 	// egressNamespace holds the hosts' tailnet egress Services. Empty
 	// turns the route off.
 	egressNamespace string
+	// linuxNodes also lets OVH Linux Nodes be targets.
+	linuxNodes bool
 }
 
 func orbSSHConfigFromEnv() orbSSHConfig {
 	return orbSSHConfig{
 		grantURL:        envOr("SSH_GRANT_URL", "http://tuist-ops-egress/api/v1/ssh-grants"),
 		egressNamespace: envOr("ORB_SSH_EGRESS_NAMESPACE", ""),
+		linuxNodes:      envOr("ORB_SSH_LINUX_NODES", "") == "true",
 	}
 }
 
@@ -77,8 +88,11 @@ type orbSSHHandler struct {
 	// serviceLabels reads the egress Service's labels through the
 	// apiserver with the pod's ServiceAccount; nil when it does not exist.
 	serviceLabels func(ctx context.Context, namespace, name string) (map[string]string, error)
-	dial          func(ctx context.Context, address string) (net.Conn, error)
-	now           func() time.Time
+	// node reads a Node's labels and InternalIP; nil labels when it does
+	// not exist.
+	node func(ctx context.Context, name string) (labels map[string]string, internalIP string, err error)
+	dial func(ctx context.Context, address string) (net.Conn, error)
+	now  func() time.Time
 }
 
 func (h *orbSSHHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -129,17 +143,11 @@ func (h *orbSSHHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	labels, err := h.serviceLabels(r.Context(), h.cfg.egressNamespace, machine)
-	if err != nil {
-		deny(http.StatusBadGateway, "egress service lookup: "+err.Error(), "egress Service lookup failed")
+	address, status, reason, message := h.target(r.Context(), machine)
+	if address == "" {
+		deny(status, reason, message)
 		return
 	}
-	if labels[macminiEgressLabel] != "true" || labels[macminiMachineLbl] != machine {
-		deny(http.StatusNotFound, "not a macOS host egress Service", "no macOS host egress Service for this machine")
-		return
-	}
-
-	address := net.JoinHostPort(fmt.Sprintf("%s.%s.svc.cluster.local", machine, h.cfg.egressNamespace), "22")
 	dialCtx, cancel := context.WithTimeout(r.Context(), orbSSHDialWait)
 	upstream, err := h.dial(dialCtx, address)
 	cancel()
@@ -173,6 +181,35 @@ func (h *orbSSHHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	up, down, reason := splice(client, rw.Reader, upstream, remaining)
 	log.Printf("orb-ssh: email=%s thread=%s machine=%s grant=%d event=close reason=%s duration=%s bytes_to_host=%d bytes_from_host=%d",
 		orb.email, orb.threadID, machine, grant.ID, reason, h.now().Sub(started).Round(time.Second), up, down)
+}
+
+// target is the sshd address for machine: its macOS egress Service, or an
+// OVH Linux Node's InternalIP. Otherwise it returns the refusal: the
+// reason to log and the message for the orb.
+func (h *orbSSHHandler) target(ctx context.Context, machine string) (address string, status int, reason, message string) {
+	labels, err := h.serviceLabels(ctx, h.cfg.egressNamespace, machine)
+	if err != nil {
+		return "", http.StatusBadGateway, "egress service lookup: " + err.Error(), "egress Service lookup failed"
+	}
+	if labels[macminiEgressLabel] == "true" && labels[macminiMachineLbl] == machine {
+		return net.JoinHostPort(fmt.Sprintf("%s.%s.svc.cluster.local", machine, h.cfg.egressNamespace), "22"), 0, "", ""
+	}
+	if !h.cfg.linuxNodes {
+		return "", http.StatusNotFound, "not a macOS host egress Service", "no macOS host egress Service for this machine"
+	}
+	nodeLabels, internalIP, err := h.node(ctx, machine)
+	if err != nil {
+		return "", http.StatusBadGateway, "node lookup: " + err.Error(), "Node lookup failed"
+	}
+	if nodeLabels[instanceTypeLabel] != ovhInstanceType {
+		return "", http.StatusNotFound, "neither a macOS host egress Service nor an OVH Linux Node",
+			"no macOS host egress Service or OVH Linux Node for this machine"
+	}
+	ip := net.ParseIP(internalIP)
+	if ip == nil {
+		return "", http.StatusBadGateway, "node has no InternalIP", "the Node reports no InternalIP"
+	}
+	return net.JoinHostPort(ip.String(), "22"), 0, "", ""
 }
 
 var errNoGrant = errors.New("no grant")
@@ -286,5 +323,51 @@ func apiserverServiceLabels(apiURL *url.URL, transport http.RoundTripper, tokens
 			return nil, err
 		}
 		return svc.Metadata.Labels, nil
+	}
+}
+
+// apiserverNode reads a Node's labels and InternalIP with the pod's
+// ServiceAccount. A missing Node yields nil labels.
+func apiserverNode(apiURL *url.URL, transport http.RoundTripper, tokens *tokenStore) func(context.Context, string) (map[string]string, string, error) {
+	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+	return func(ctx context.Context, name string) (map[string]string, string, error) {
+		u := *apiURL
+		u.Path = "/api/v1/nodes/" + url.PathEscape(name)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+		if err != nil {
+			return nil, "", err
+		}
+		req.Header.Set("Authorization", "Bearer "+tokens.get())
+		resp, err := client.Do(req)
+		if err != nil {
+			return nil, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, "", nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			return nil, "", fmt.Errorf("apiserver status %d", resp.StatusCode)
+		}
+		var node struct {
+			Metadata struct {
+				Labels map[string]string `json:"labels"`
+			} `json:"metadata"`
+			Status struct {
+				Addresses []struct {
+					Type    string `json:"type"`
+					Address string `json:"address"`
+				} `json:"addresses"`
+			} `json:"status"`
+		}
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&node); err != nil {
+			return nil, "", err
+		}
+		for _, a := range node.Status.Addresses {
+			if a.Type == "InternalIP" {
+				return node.Metadata.Labels, a.Address, nil
+			}
+		}
+		return node.Metadata.Labels, "", nil
 	}
 }

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""SSH from an Amp orb to one of Tuist's macOS hosts, after a person approves it.
+"""SSH from an Amp orb to one of Tuist's macOS or OVH Linux hosts, after a person
+approves it.
 
-Orbs are not on the tailnet, and the hosts accept :22 only from it. This helper
+Orbs are not on the tailnet, which the macOS hosts accept :22 only from. This helper
 makes a throwaway key, stores the certificate tuist-ops signs for it, and
 tunnels ssh through the kube-impersonator's `/orb-ssh/<machine>` route on
 `kube-orb-<env>.tuist.dev`, authenticated by the thread's own Amp workload
