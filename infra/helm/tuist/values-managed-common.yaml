@@ -675,6 +675,9 @@ runnersFleet:
   # deploy resolved its runner image, and every Tahoe profile on one of its
   # Xcodes routes there. Those Xcodes stay in `xcodeVersions` above, which
   # profiles validate against, but render no Tahoe pool of their own.
+  # `pullGiB` bounds what a host writes pulling the bundle's whole image, for a
+  # bundle bigger than tart-kubelet's 140 GiB default; staging waits until the
+  # host has that much above its 15% free floor.
   bundles:
     - name: "bundle-27"
       xcodeVersions: ["27.0", "27.1", "27.2"]

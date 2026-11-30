@@ -527,16 +527,12 @@ func main() {
 	}
 	pruneOtherTemplates()
 
-	go func() {
-		for _, shape := range prebuild {
-			if ctx.Err() != nil {
-				return
-			}
-			if _, err := builder.Prebuild(ctx, defaultTemplate, shape); err != nil {
-				logger.Error("prebuilding template shape", "shape", shape.String(), "error", err)
-			}
-		}
-	}()
+	// memoryGrew wakes prebuildTemplate when the server grows the VMs'
+	// container, so shapes it had no room for are built then.
+	memoryGrew := make(chan struct{}, 1)
+	go prebuildTemplate(ctx, logger, builder, prebuild, memoryGrew, func() (template.Template, error) {
+		return store.Get(templateName, manager.DefaultTemplateTag())
+	})
 
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
@@ -647,10 +643,18 @@ func main() {
 			serverClient.Run(ctx)
 			close(serverDone)
 		}()
+		lastLimit := capacity.MemoryBytes
 		go watchMemoryLimit(ctx, capacity.MemoryBytes, func(limit uint64) {
 			metrics.MemoryBudgetBytes.Set(float64(limit))
 			logger.Info("memory limit changed", "memory_bytes", limit)
 			serverClient.ReportNow()
+			if limit > lastLimit {
+				select {
+				case memoryGrew <- struct{}{}:
+				default:
+				}
+			}
+			lastLimit = limit
 		})
 	} else {
 		close(serverDone)
@@ -853,6 +857,37 @@ func watchMemoryLimit(ctx context.Context, initial uint64, changed func(uint64))
 				last = limit
 				changed(limit)
 			}
+		}
+	}
+}
+
+// prebuildTemplate builds the default template's prebuilt shapes
+// (PREBUILD_SHAPES) at startup, and again each time grew fires. A shape the
+// VMs' container has no room for (Builder.Prebuild) is skipped and tried
+// again on the next growth: a remote execution worker without floor slots
+// starts at 1 GiB and builds its shapes once the server grows it for warm
+// slots, rather than in the first action that needs one. Shapes already
+// built are skipped without a build.
+func prebuildTemplate(ctx context.Context, logger *slog.Logger, builder *template.Builder, shapes []template.Shape,
+	grew <-chan struct{}, current func() (template.Template, error),
+) {
+	for {
+		tmpl, err := current()
+		if err != nil {
+			logger.Warn("resolving the default template to prebuild", "error", err)
+		}
+		for _, shape := range shapes {
+			if err != nil || ctx.Err() != nil {
+				break
+			}
+			if _, buildErr := builder.Prebuild(ctx, tmpl, shape); buildErr != nil {
+				logger.Error("prebuilding template shape", "shape", shape.String(), "error", buildErr)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-grew:
 		}
 	}
 }

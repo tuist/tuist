@@ -73,6 +73,15 @@ type Client struct {
 }
 
 // New returns a Client with sensible defaults.
+//
+// It turns off Tart's auto-prune, as the macOS sandbox store does. Before a
+// pull, Tart compares the image's virtual disk size, not what the pull
+// writes, against free space and deletes cached images, oldest first, until
+// it fits (`Prune.reclaimIfNeeded`). Disks are sparse: an Xcode bundle's
+// runner image is 240 to 290 GB virtual on a host with 330 to 560 GiB free,
+// so Tart would delete images the GC keeps on purpose, such as a pool's
+// previous release, kept as its rollback target. The GC and staging's
+// roomToPull own the host's image space instead.
 func New() *Client {
 	return &Client{
 		Binary:           "/usr/local/bin/tart",
@@ -80,6 +89,7 @@ func New() *Client {
 		LogDir:           "/var/log/tart-vms",
 		EnsureGUISession: EnsureRealGUISession,
 		BackgroundPull:   []string{"/usr/sbin/taskpolicy", "-b"},
+		ExtraEnv:         []string{"TART_NO_AUTO_PRUNE=1"},
 	}
 }
 
