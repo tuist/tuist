@@ -10,7 +10,16 @@ for ENVIRONMENT in staging canary production; do
     -f "$CHART/values-managed-common.yaml" \
     -f "$CHART/values-managed-${ENVIRONMENT}.yaml" \
     -f "$CHART/values-ci.yaml" --set runnersFleetLinux.cacheVolumes.enabled=true |
-    yq -o json -I0 'select(.kind != null)' | jq -s . > "$WORK/render.json"
+    yq -o json -I0 'select(.kind != null)' | jq -s . > "$WORK/tuist.json"
+  # The DaemonSets on the runner boxes ship in the unwaited runner-nodes
+  # release (runnerNodes.ownRelease), rendered as server-deployment.yml does.
+  helm template tuist-runner-nodes "$ROOT/infra/helm/runner-nodes" --namespace tuist \
+    -f "$CHART/values-managed-common.yaml" \
+    -f "$CHART/values-managed-${ENVIRONMENT}.yaml" \
+    -f "$CHART/values-ci.yaml" --set runnersFleetLinux.cacheVolumes.enabled=true \
+    --set tuistRelease=tuist |
+    yq -o json -I0 'select(.kind != null)' | jq -s . > "$WORK/runner-nodes.json"
+  jq -s 'add' "$WORK/tuist.json" "$WORK/runner-nodes.json" > "$WORK/render.json"
   jq -e '
     [.[] | select(.kind == "RunnerPool" and .spec.os == "linux")] as $pools |
     ($pools | length) > 0 and

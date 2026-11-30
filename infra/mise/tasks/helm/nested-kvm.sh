@@ -6,9 +6,14 @@ chart="$root/infra/helm/tuist"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 for env in staging canary production; do
+  # The KVM plugin DaemonSets ship in the unwaited runner-nodes release
+  # (runnerNodes.ownRelease), so a render is both releases, as deployed.
   render() {
-    helm template tuist "$chart" -f "$chart/values-managed-common.yaml" -f "$chart/values-managed-$env.yaml" -f "$chart/values-ci.yaml" "$@" |
-      yq -o=json -I=0 'select(.kind != null)' | jq -s .
+    local values=(-f "$chart/values-managed-common.yaml" -f "$chart/values-managed-$env.yaml" -f "$chart/values-ci.yaml")
+    {
+      helm template tuist "$chart" "${values[@]}" "$@" &&
+        helm template tuist-runner-nodes "$root/infra/helm/runner-nodes" "${values[@]}" --set tuistRelease=tuist "$@"
+    } | yq -o=json -I=0 'select(.kind != null)' | jq -s .
   }
   render > "$work/on.json"
   render --set runnersFleetLinux.nestedVirtualization.defaultEnabled=false > "$work/off.json"
