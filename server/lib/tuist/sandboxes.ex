@@ -675,7 +675,7 @@ defmodule Tuist.Sandboxes do
 
     # A restore keeps the template its disk snapshot was taken on.
     attrs =
-      if Keyword.has_key?(opts, :from_disk_snapshot),
+      if Keyword.get(opts, :from_disk_snapshot),
         do: attrs,
         else: Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
 

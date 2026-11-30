@@ -344,6 +344,11 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
     assert first.template == "macos-bundle-27-xcode-27-1"
     Repo.delete!(first)
 
+    # The API and MCP create passes the key with no snapshot when the repository has none.
+    assert {:ok, unsnapshotted} = Sandboxes.create_sandbox(flagged, %{xcode_version: "27.1"}, from_disk_snapshot: nil)
+    assert_receive {:create, %{template: "macos-bundle-27-xcode-27-1"}}
+    Repo.delete!(unsnapshotted)
+
     # Another account keeps the Xcode's own image.
     assert {:ok, other} = Sandboxes.create_sandbox(account_fixture(), %{xcode_version: "27.1"})
     assert_receive {:create, %{template: "macos-xcode-27-1", xcode_version: "27.1"}}
