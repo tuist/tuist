@@ -1,4 +1,4 @@
-| `BLOB_CACHE_GIB` | `0` | Node cache of remote-execution input blobs under `DATA_DIR/blobs`, emptied at startup; see "Guest to host: blob cache". It comes out of `DISK_BUDGET_GIB`: the daemon reports the budget less the cache, so placement never counts on the cache's bytes, and refuses to start unless the cache is smaller. Its usage is reported in `disk.templates_bytes`. `0` disables it. || `BLOB_CACHE_GIB` | `0` | Node cache of remote-execution input blobs under `DATA_DIR/blobs`, emptied at startup and counted in `disk.templates_bytes`; see "Guest to host: blob cache". `0` disables it. |
+| `BLOB_CACHE_GIB` | `0` | Node cache of remote-execution input blobs under `DATA_DIR/blobs`, kept across restarts; see "Guest to host: blob cache". It comes out of `DISK_BUDGET_GIB`: the daemon reports the budget less the cache, so placement never counts on the cache's bytes, and refuses to start unless the cache is smaller. Its usage is reported in `disk.templates_bytes`. `0` disables it. || `BLOB_CACHE_GIB` | `0` | Node cache of remote-execution input blobs under `DATA_DIR/blobs`, kept across restarts and counted in `disk.templates_bytes`; see "Guest to host: blob cache". `0` disables it. |
 # sandboxd
 
 Per-node daemon that runs Firecracker microVM sandboxes for coding-agent
@@ -65,7 +65,7 @@ reflink, so rootfs clones are instant copy-on-write):
   workspace.ext4      reflink clone of the source sandbox's workspace
   disk-snapshot.json  {id, template, tag, workspace_gb, source_sandbox, created_at}
 /data/sandboxes/blobs/<scope>/<sha256>-<size>
-                      remote-execution input blobs (BLOB_CACHE_GIB), emptied at startup
+                      remote-execution input blobs (BLOB_CACHE_GIB), kept across restarts
 <CACHE_IMAGE_DIR>/rc-<scope digest>-<generation>
                       runner-cache masters copied for cache grants (CACHE_IMAGES_GIB), least
                       recently used first past the budget, removed CACHE_IMAGES_TTL after
@@ -405,6 +405,17 @@ with runner cache volumes, containerd and kubelet (kubelet evicts Pods below
 15%); when nothing is left to evict, the guest reads that blob from the CAS. `seal` ends serving for the exec; the executor sends it before the
 action's command starts, so the build cannot read the project's CAS through
 the host.
+
+A new daemon keeps the blobs the previous one left under
+`blobs/<scope>/<sha256>-<size>`. Every deploy restarts or replaces the
+workers, and an empty cache sends every node's inputs back to the CAS at once.
+Startup removes everything else (unfinished downloads, inputs images and
+their staging trees), then a background pass re-hashes each blob, newest
+first, before serving it, because downloads are not synced to disk. It drops
+a blob whose content no longer matches its name, and the oldest ones past
+the budget. Until a blob is restored, a read for it downloads it as on a
+miss. The pass logs `restored blob cache` with its counts and duration. A
+restored blob keeps its scope key, so it is served only within its scope.
 
 ## Guest to host: checkout
 
@@ -927,8 +938,8 @@ updater, with `workers.vmm.tag` always pinned. What a handed-over VM
 depends on stays in the Pod's environment, so changing it replaces the
 worker: `TEMPLATE_TAG` (the `template` init container installs it) and
 `JAIL_UID_BASE`. An in-place restart keeps the workers' VMs but not an
-action executing in one (`exec` ends with the daemon's connection), nor the
-blob cache, which startup empties. Their deploy waits for a replaced worker
+action executing in one (`exec` ends with the daemon's connection). The blob
+cache survives restarts and replacements, on the node's disk. Their deploy waits for a replaced worker
 to hold no VM (`SANDBOXD_UPGRADE_REPLACE_IDLE_SECONDS`).
 
 The jailer parent exits as soon as it has forked Firecracker into the new
