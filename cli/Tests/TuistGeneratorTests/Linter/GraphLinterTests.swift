@@ -2729,6 +2729,41 @@ struct GraphLinterTests {
     @Test(
         .inTemporaryDirectory,
         .withMockedXcodeController
+    ) func loginItem_cannotBeEmbeddedFromAnotherProject() async throws {
+        // Given
+        let temporaryPath = try #require(FileSystem.temporaryTestDirectory)
+        let appPath = temporaryPath.appending(component: "App")
+        let loginItemPath = temporaryPath.appending(component: "LoginItem")
+        let app = Target.test(name: "App", platform: .macOS, product: .app)
+        let sut = Target.test(name: "LoginItem", platform: .macOS, product: .loginItem)
+        let graph = Graph.test(
+            projects: [
+                appPath: Project.test(path: appPath, targets: [app]),
+                loginItemPath: Project.test(path: loginItemPath, targets: [sut]),
+            ],
+            dependencies: [
+                .target(name: app.name, path: appPath): [
+                    .target(name: sut.name, path: loginItemPath),
+                ],
+            ]
+        )
+        let graphTraverser = GraphTraverser(graph: graph)
+
+        // When
+        let results = try await subject.lint(graphTraverser: graphTraverser, configGeneratedProjectOptions: .test())
+
+        // Then
+        #expect(results == [
+            LintingIssue(
+                reason: "Target App depends on the login item LoginItem from another project. Login items must be defined in the same project as the application that embeds them.",
+                severity: .error
+            ),
+        ])
+    }
+
+    @Test(
+        .inTemporaryDirectory,
+        .withMockedXcodeController
     ) func loginItem_cannotBeEmbeddedInAFramework() async throws {
         // Given
         let path = try #require(FileSystem.temporaryTestDirectory)

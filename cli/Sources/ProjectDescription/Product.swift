@@ -50,6 +50,10 @@ public enum Product: String, Codable, Equatable, Sendable {
     ///
     /// It builds like an application, but the host application embeds the dynamic frameworks it links, the same way it
     /// does for app extensions, and the login item finds them through its runpath search paths.
+    /// The login item must be defined in the same project as the application that embeds it.
+    ///
+    /// The default settings add `@executable_path/../../../../../Frameworks`, the host application's `Contents/Frameworks`,
+    /// to `LD_RUNPATH_SEARCH_PATHS`. With `defaultSettings: .none`, add it to the login item's settings yourself.
     case loginItem = "login_item"
     /// A Swift Macro
     /// Although Apple doesn't officially support Swift Macro Xcode Project targets, we
