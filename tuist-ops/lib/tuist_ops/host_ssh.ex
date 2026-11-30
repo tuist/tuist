@@ -1,6 +1,6 @@
 defmodule TuistOps.HostSSH do
   @moduledoc """
-  Approved SSH access for Amp orbs to Tuist's macOS hosts.
+  Approved SSH access for Amp orbs to Tuist's macOS and OVH Linux hosts.
 
   An agent calls Atlas' `request_host_ssh` MCP tool with a throwaway
   Ed25519 public key; once the person it works for approves that exact
@@ -13,8 +13,12 @@ defmodule TuistOps.HostSSH do
       `tuist-diag` user accepts (`/etc/ssh/tuist-principals/tuist-diag`);
     * carries a KeyID naming the approver, thread and approval, which
       the host's sshd logs on login;
-    * only works from the tailnet (`source-address 100.64.0.0/10`),
-      which is where the kube-impersonator's tunnel arrives from;
+    * only works from where the kube-impersonator's tunnel arrives:
+      the tailnet for a macOS host, and the cluster's pod network for an
+      OVH Linux host, which the tunnel dials from the Pomerium pod
+      (`source-address 100.64.0.0/10,192.168.0.0/16`; every env's pod
+      subnet is 192.168.0.0/16). A macOS host's pf drops :22 from its
+      VMs' 192.168.64.0/24, so the pod range adds no path to it;
     * permits a pty and nothing else: no port, agent or X11 forwarding;
     * expires with the grant, after at most an hour.
 
@@ -35,7 +39,7 @@ defmodule TuistOps.HostSSH do
   # behind ours still accepts it.
   @clock_skew_seconds 60
   @principal_prefix "diag@"
-  @source_address "100.64.0.0/10"
+  @source_address "100.64.0.0/10,192.168.0.0/16"
   @extensions ["permit-pty"]
 
   @doc """

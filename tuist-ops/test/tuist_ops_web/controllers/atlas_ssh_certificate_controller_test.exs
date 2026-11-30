@@ -100,7 +100,7 @@ defmodule TuistOpsWeb.AtlasSSHCertificateControllerTest do
     assert cert.public_key == orb_public
     assert cert.type == 1
     assert cert.principals == ["diag@" <> @machine]
-    assert cert.critical_options == [{"source-address", "100.64.0.0/10"}]
+    assert cert.critical_options == [{"source-address", "100.64.0.0/10,192.168.0.0/16"}]
     assert cert.extensions == ["permit-pty"]
     assert cert.key_id =~ "approver=#{@email}"
     assert cert.key_id =~ "thread=#{@thread}"
