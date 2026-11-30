@@ -111,7 +111,7 @@ func (c *Collector) startFollow(ctx context.Context, images []followPull) {
 		for _, pull := range images {
 			image := pull.image
 			// A later image may be an overlay that fits where this one does not.
-			if disk, err := c.hostDisk(); err == nil && !roomToPull(disk, pullBytes(pull.overlay, false), c.goldenReclaimFreeFloor()) {
+			if disk, err := c.hostDisk(); err == nil && !roomToPull(disk, pullBytes(pull.overlay, 0), c.goldenReclaimFreeFloor()) {
 				logger.Info("not following runner image on disk space", "freePercent", disk.FreePercent(), "overlay", pull.overlay, "image", image)
 				continue
 			}

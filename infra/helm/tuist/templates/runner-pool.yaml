@@ -284,15 +284,22 @@ server and the runner name they hold several Xcodes; tart-kubelet ranks them in
 the golden budget and stages them like any catalog image, keyed by the bundle's
 name, and the guest keeps the image's default Xcode for a job without a
 profile. Replicas and autoscaling come from the
-rack's `xcodeOverrides.<bundle>`.
+rack's `xcodeOverrides.<bundle>`. A bundle's `pullGiB` renders as
+`tuist.dev/golden-pull-gib`, the disk a host needs to stage its whole image
+when it is bigger than tart-kubelet's 140 GiB default for a bundle.
 */}}
 {{- $poolImages := include "tuist.macosCatalogImages" . | fromJsonArray }}
 {{- range $bundle := (include "tuist.macosBundles" . | fromJsonArray) }}
-{{- $poolImages = append $poolImages (dict "xcodeVersion" $bundle.name "default" false "bundle" true) }}
+{{- $pullGiB := 0 }}
+{{- range ($.Values.runnersFleet.bundles | default list) }}
+{{- if eq (.name | toString) $bundle.name }}{{ $pullGiB = .pullGiB | default 0 | int }}{{ end }}
+{{- end }}
+{{- $poolImages = append $poolImages (dict "xcodeVersion" $bundle.name "default" false "bundle" true "pullGiB" $pullGiB) }}
 {{- end }}
 {{- range $xcode := $poolImages }}
 {{- $xcodeVersion := $xcode.xcodeVersion | toString }}
 {{- $bundle := dig "bundle" false $xcode }}
+{{- $pullGiB := dig "pullGiB" 0 $xcode | int }}
 {{- $xcodeTag := include "tuist.macosPoolTag" $xcodeVersion }}
 {{- $imageOverride := dig $xcodeVersion (dict) $overrides }}
 {{- $image := include "tuist.macosRunnerImage" (dict "root" $ "xcodeVersion" $xcodeVersion) }}
@@ -358,6 +365,9 @@ metadata:
     tuist.dev/managed-by: helm
     {{- if $bundle }}
     tuist.dev/xcode-bundle: {{ $xcodeVersion | quote }}
+    {{- if gt $pullGiB 0 }}
+    tuist.dev/golden-pull-gib: {{ $pullGiB | quote }}
+    {{- end }}
     {{- else }}
     tuist.dev/xcode-version: {{ $xcodeVersion | quote }}
     {{- end }}
@@ -460,6 +470,9 @@ metadata:
     tuist.dev/managed-by: helm
     {{- if $bundle }}
     tuist.dev/xcode-bundle: {{ $xcodeVersion | quote }}
+    {{- if gt $pullGiB 0 }}
+    tuist.dev/golden-pull-gib: {{ $pullGiB | quote }}
+    {{- end }}
     {{- else }}
     tuist.dev/xcode-version: {{ $xcodeVersion | quote }}
     {{- end }}
