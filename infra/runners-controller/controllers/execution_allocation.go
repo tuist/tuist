@@ -6,6 +6,7 @@ import (
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -31,15 +32,23 @@ import (
 // build's first actions then find their slots warm instead of waiting for
 // carve-outs to grow out of runner memory.
 //
-// The floor is spread over the workers as per-node warm targets
-// (`SandboxAllocation.WarmBytes`), which the server grows carve-outs to and
-// never shrinks them below while the grant is fresh.
+// The floor is packed onto as few workers as it fits as per-node warm
+// targets (`SandboxAllocation.WarmBytes` and `WarmCPUMilli`), which the
+// server grows carve-outs and their CPU requests to and never shrinks them
+// below while the grant is fresh. Packing, not spreading, is what keeps the
+// floor fleet-wide: the CPU a warm slot reserves is out of exclusive-CPU
+// runners, and spread one slot per host it took 2 CPUs off every host, so
+// none had the 15 whole cores a 16 vCPU runner needs. A host reserved for a
+// runner holds no warm slots.
 const (
 	executionPoolName = "remote-execution"
 	// The worker daemon's own reservation beside its slots (the chart's
 	// 512 MiB), which the allocator never hands out as slots.
 	executionDaemonReserveBytes = 512 << 20
 	defaultExecutionSlotBytes   = 4160 << 20
+	// The CPU a warm slot keeps reserved: the two vCPUs of the chart's
+	// slot (infra/helm/remote-execution, "vmResources").
+	executionSlotCPUMilli = 2000
 )
 
 // executionWorker is one remote execution worker on a fleet node.
@@ -48,6 +57,9 @@ type executionWorker struct {
 	floorSlots int32
 	ceilSlots  int32
 	heldSlots  int32
+	// reserved marks a worker on a host reserved for a runner, which
+	// holds no warm slots.
+	reserved bool
 }
 
 func (r *AutoscalerReconciler) executionSlotBytes() int64 {
@@ -77,7 +89,7 @@ func (r *AutoscalerReconciler) executionWorkers(ctx context.Context, pool *tuist
 	included := map[string]bool{}
 	for i := range nodes.Items {
 		if nodeFilterReason(&nodes.Items[i]) == "" {
-			included[nodes.Items[i].Name] = true
+			included[nodes.Items[i].Name] = isReserved(&nodes.Items[i])
 		}
 	}
 	daemons, err := r.sandboxDaemons(ctx)
@@ -87,14 +99,17 @@ func (r *AutoscalerReconciler) executionWorkers(ctx context.Context, pool *tuist
 	return executionWorkersOf(daemons, included, r.executionSlotBytes()), nil
 }
 
+// executionWorkersOf takes the fleet's included nodes, each mapped to
+// whether it is reserved for a runner.
 func executionWorkersOf(daemons []sandboxDaemon, nodes map[string]bool, slot int64) []executionWorker {
 	var workers []executionWorker
 	for _, d := range daemons {
-		if !d.execution || !nodes[d.node] {
+		reserved, ok := nodes[d.node]
+		if !d.execution || !ok {
 			continue
 		}
 		slots := func(bytes int64) int32 { return int32(max(bytes-executionDaemonReserveBytes, 0) / slot) }
-		w := executionWorker{daemon: d, floorSlots: slots(d.floorBytes), ceilSlots: slots(d.ceilingBytes), heldSlots: slots(d.memory)}
+		w := executionWorker{daemon: d, floorSlots: slots(d.floorBytes), ceilSlots: slots(d.ceilingBytes), heldSlots: slots(d.memory), reserved: reserved}
 		w.ceilSlots = max(w.ceilSlots, w.heldSlots)
 		workers = append(workers, w)
 	}
@@ -132,46 +147,85 @@ func executionDemand(workers []executionWorker, floor int32, slot int64) (scalin
 	}, int64(held) * slot
 }
 
-// executionWarmSlots spreads the remote execution pool's floor over its
-// workers: each keeps its chart floor, then one slot at a time, round
-// robin, to the workers holding the most first, up to each one's ceiling.
-// Only the floor is spread, never the load above it, so a carve-out grown
-// for a build still shrinks back once its VMs are gone.
+// executionWarmSlots packs the remote execution pool's floor onto its
+// workers: each keeps its chart floor, then the rest fills them up to their
+// ceilings one at a time, the workers holding the most first, so the floor
+// lands where a build's VMs already are and leaves the other hosts' CPU to
+// runners. A worker on a reserved host gets nothing, not even its chart
+// floor, so its CPU request can shrink for the runner. Only the floor is
+// placed, never the load above it, so a carve-out grown for a build still
+// shrinks back once its VMs are gone.
 func executionWarmSlots(workers []executionWorker, warm int32) map[string]int32 {
 	out := make(map[string]int32, len(workers))
 	for _, w := range workers {
+		if w.reserved {
+			out[w.daemon.grantNode()] = 0
+			continue
+		}
 		out[w.daemon.grantNode()] = w.floorSlots
 		warm -= w.floorSlots
 	}
-	for progressed := true; warm > 0 && progressed; {
-		progressed = false
-		for _, w := range workers {
-			if warm == 0 {
-				break
-			}
-			if name := w.daemon.grantNode(); out[name] < w.ceilSlots {
-				out[name]++
-				warm--
-				progressed = true
-			}
+	for _, w := range workers {
+		if warm <= 0 {
+			break
+		}
+		if name := w.daemon.grantNode(); !w.reserved && out[name] < w.ceilSlots {
+			add := min(warm, w.ceilSlots-out[name])
+			out[name] += add
+			warm -= add
 		}
 	}
 	return out
 }
 
-// envGiB reads a GiB count from the sandboxd container's environment.
-func envGiB(pod *corev1.Pod, name string) int64 {
+// configGiB reads a GiB count from the sandboxd container's environment,
+// else from its configuration file (config, from daemonConfig): a worker
+// with a vmm container keeps MEMORY_FLOOR_GIB and MEMORY_CEILING_GIB in
+// its ConfigMap, not its environment, and read as 0 its ceiling stopped
+// the floor from growing any worker past what it already held.
+func configGiB(pod *corev1.Pod, config map[string]string, name string) int64 {
+	value, found := config[name]
 	for _, c := range pod.Spec.Containers {
 		if c.Name != sandboxdContainer {
 			continue
 		}
 		for _, env := range c.Env {
 			if env.Name == name {
-				if gib, err := strconv.ParseInt(env.Value, 10, 64); err == nil && gib > 0 {
-					return gib << 30
-				}
+				value, found = env.Value, true
 			}
 		}
 	}
+	if gib, err := strconv.ParseInt(value, 10, 64); found && err == nil && gib > 0 {
+		return gib << 30
+	}
 	return 0
+}
+
+// daemonConfig is the KEY=value configuration file (SANDBOXD_CONFIG) of a
+// worker with a vmm container, read from the ConfigMap its config volume
+// mounts and cached per ConfigMap for one listing. A worker without one, or
+// a read that fails, gives nil, and its bounds read as 0 as before.
+func daemonConfig(ctx context.Context, reader client.Reader, pod *corev1.Pod, cache map[string]map[string]string) map[string]string {
+	for _, volume := range pod.Spec.Volumes {
+		if volume.ConfigMap == nil || volume.Name != "config" {
+			continue
+		}
+		name := volume.ConfigMap.Name
+		if config, ok := cache[name]; ok {
+			return config
+		}
+		var cm corev1.ConfigMap
+		var config map[string]string
+		if err := reader.Get(ctx, client.ObjectKey{Namespace: pod.Namespace, Name: name}, &cm); err == nil {
+			config = map[string]string{}
+			for _, line := range strings.Split(cm.Data["config.env"], "\n") {
+				if key, value, ok := strings.Cut(strings.TrimSpace(line), "="); ok && key != "" && !strings.HasPrefix(key, "#") {
+					config[key] = value
+				}
+			}
+		}
+		cache[name] = config
+		return config
+	}
+	return nil
 }

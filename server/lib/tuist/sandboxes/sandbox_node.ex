@@ -20,6 +20,7 @@ defmodule Tuist.Sandboxes.SandboxNode do
     field :allocation_cpu_reclaimable_milli, :integer
     field :allocation_reclaim, :boolean, default: true
     field :allocation_warm_bytes, :integer
+    field :allocation_warm_cpu_milli, :integer
     field :allocation_sibling_memory_bytes, :integer
 
     timestamps(type: :utc_datetime)
@@ -39,6 +40,7 @@ defmodule Tuist.Sandboxes.SandboxNode do
       :allocation_cpu_reclaimable_milli,
       :allocation_reclaim,
       :allocation_warm_bytes,
+      :allocation_warm_cpu_milli,
       :allocation_sibling_memory_bytes
     ])
     |> validate_required([:name, :pod_name, :memory_limit_bytes])

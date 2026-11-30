@@ -175,6 +175,43 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ $controllerName }}
+{{- if .Values.sandboxes.enabled }}
+{{- $sandboxNamespace := .Values.sandboxes.namespace | default "tuist-sandboxes" }}
+---
+# Remote execution workers with a vmm container keep their carve-out bounds
+# (MEMORY_FLOOR_GIB, MEMORY_CEILING_GIB) in this ConfigMap rather than their
+# environment; the autoscaler reads them to place the fleet-wide floor.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $controllerName }}-execution-config
+  namespace: {{ $sandboxNamespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners-controller
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [remote-execution-workers-config]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $controllerName }}-execution-config
+  namespace: {{ $sandboxNamespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: runners-controller
+subjects:
+  - kind: ServiceAccount
+    name: {{ $controllerSA }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $controllerName }}-execution-config
+{{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -123,6 +123,7 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		return nil, fmt.Errorf("list sandbox daemons: %w", err)
 	}
 	daemons := make([]sandboxDaemon, 0, len(pods.Items))
+	configs := map[string]map[string]string{}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
 		native := pod.Labels[macosSandboxRole] == "execution"
@@ -140,7 +141,8 @@ func listSandboxDaemons(ctx context.Context, reader client.Reader, namespace str
 		daemon := sandboxDaemon{native: native, name: pod.Name, node: pod.Spec.NodeName, memory: max(asked, allocated)}
 		daemon.execution = pod.Labels[executionDaemonLabel] == "true"
 		if daemon.execution {
-			daemon.floorBytes, daemon.ceilingBytes = envGiB(pod, "MEMORY_FLOOR_GIB"), envGiB(pod, "MEMORY_CEILING_GIB")
+			config := daemonConfig(ctx, reader, pod, configs)
+			daemon.floorBytes, daemon.ceilingBytes = configGiB(pod, config, "MEMORY_FLOOR_GIB"), configGiB(pod, config, "MEMORY_CEILING_GIB")
 		}
 		daemon.terminating = !pod.DeletionTimestamp.IsZero()
 		footprint := podFootprint(pod)
