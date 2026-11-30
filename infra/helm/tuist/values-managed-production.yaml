@@ -2547,6 +2547,16 @@ sandboxes:
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
       tag: sha-11e697e85802
+    # 100m, not 250m, so the shared Pods fit beside a 16 vCPU runner on 15
+    # dedicated cores. The daemon bursts to about 0.6 CPU in archives and
+    # restores, into idle shared cores above its request. The DaemonSet is
+    # OnDelete: running daemons keep their request until resized in place.
+    daemonResources:
+      requests:
+        cpu: "100m"
+        memory: 512Mi
+      limits:
+        memory: 2Gi
   # 310 GiB after checkout workspaces: eight 4x8192 Orbs on a 20 GiB rootfs
   # (about 38 GiB each) per node, the seven maxMemoryGiB holds running plus
   # one paused. The nodes have about 830 GiB.
@@ -2604,8 +2614,9 @@ kataContainers:
     memory: "3584Mi"
   # A 16 vCPU runner on 15 dedicated cores pins 30 of a RISE-L's 31
   # allocatable CPUs, so the shared Pods beside it get 1.0: DaemonSets
-  # 0.39, the agent sandboxd 0.5 and a remote execution worker without warm
-  # slots 0.2, which leaves room for 10m here and not 250m.
+  # 0.39, the agent sandboxd 0.35 (daemon 100m, vmm floor 250m) and a remote
+  # execution worker without warm slots 0.2. That is 0.94, which leaves room
+  # for 10m here and not 250m.
   exclusivePodFixedCPU: "10m"
 
 runnersController:
