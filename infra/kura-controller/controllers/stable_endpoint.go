@@ -93,6 +93,7 @@ func stableDNSEndpoint(instance *kurav1alpha1.KuraInstance) *unstructured.Unstru
 
 func (r *KuraInstanceReconciler) saveStableEndpoint(ctx context.Context, instance *kurav1alpha1.KuraInstance) error {
 	state := instance.Status.StableEndpoint
+	defer timeCall(ctx, statusWriteTiming, time.Now())
 	err := r.Status().Update(ctx, instance)
 	if err == nil {
 		instance.Status.StableEndpoint = state
@@ -156,7 +157,10 @@ func (r *KuraInstanceReconciler) reconcileStableEndpoint(ctx context.Context, in
 	}
 	// Direct box connection with real SNI and certificate verification proves
 	// nginx has loaded the host. No DNS dependency before initial advertising.
-	if err := prober.Probe(ctx, state.Host, target); err != nil {
+	probed := time.Now()
+	err = prober.Probe(ctx, state.Host, target)
+	timeCall(ctx, stableProbeTiming, probed)
+	if err != nil {
 		return nil
 	}
 	if state.Target != target || state.HealthCheckID == "" {
@@ -192,7 +196,9 @@ func (r *KuraInstanceReconciler) reconcileStableEndpoint(ctx context.Context, in
 	if err != nil {
 		return err
 	}
+	read := time.Now()
 	record, err := r.StableDNS.Record(ctx, state.Host, state.SetIdentifier)
+	timeCall(ctx, route53ReadTiming, read)
 	if err != nil {
 		return err
 	}
@@ -226,7 +232,9 @@ func (r *KuraInstanceReconciler) withdrawStableEndpoint(ctx context.Context, ins
 	if err := r.Delete(ctx, stableDNSEndpoint(instance)); err != nil && !apierrors.IsNotFound(err) {
 		return false, err
 	}
+	read := time.Now()
 	record, err := r.StableDNS.Record(ctx, state.Host, state.SetIdentifier)
+	timeCall(ctx, route53ReadTiming, read)
 	if err != nil {
 		return false, err
 	}

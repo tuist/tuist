@@ -482,6 +482,7 @@ func terminationGracePeriodSeconds() int64 {
 
 func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := log.FromContext(ctx).WithValues("kurainstance", req.NamespacedName)
+	ctx, timings := withReconcileTimings(ctx)
 
 	instance := &kurav1alpha1.KuraInstance{}
 	if err := r.Get(ctx, req.NamespacedName, instance); err != nil {
@@ -796,7 +797,10 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 	instance.Status.RolloutHealth = r.aggregateRolloutHealth(served, pods)
 	instance.Status.PeerRoles = peerRoles(served, pods, primaryPod, gatewayPod)
 
-	if err := r.Status().Update(ctx, instance); err != nil {
+	written := time.Now()
+	err = r.Status().Update(ctx, instance)
+	timeCall(ctx, statusWriteTiming, written)
+	if err != nil {
 		return ctrl.Result{}, err
 	}
 
@@ -805,7 +809,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 		logger.Error(err, "update optional connectivity diagnostics")
 	}
 
-	logger.Info("reconciled Kura instance", "phase", rollout.phase, "readyReplicas", rollout.readyReplicas)
+	logger.Info("reconciled Kura instance", append([]any{"phase", rollout.phase, "readyReplicas", rollout.readyReplicas}, timings.logValues()...)...)
 	// A held rollout advances on runtime catch-up and endpoint changes, which
 	// raise no pod event, so it is polled rather than left to the resync.
 	if handoffRollout {
@@ -2930,14 +2934,14 @@ func defaultRuntimeStatusClient() RuntimeStatusClient {
 func (r *KuraInstanceReconciler) runtimeStatusClient(instance *kurav1alpha1.KuraInstance) RuntimeStatusClient {
 	if instance.Spec.NodeLocalNetwork != nil {
 		if r.NodeLocalRuntimeStatusClient != nil {
-			return r.NodeLocalRuntimeStatusClient
+			return timedRuntimeStatusClient{r.NodeLocalRuntimeStatusClient}
 		}
 		return unavailableRuntimeStatusClient{reason: "no API server port-forward client is configured for node-local instances"}
 	}
 	if r.RuntimeStatusClient != nil {
-		return r.RuntimeStatusClient
+		return timedRuntimeStatusClient{r.RuntimeStatusClient}
 	}
-	return defaultRuntimeStatusClient()
+	return timedRuntimeStatusClient{defaultRuntimeStatusClient()}
 }
 
 func (c *httpRuntimeStatusClient) Status(ctx context.Context, pod corev1.Pod) (runtimeStatus, error) {
