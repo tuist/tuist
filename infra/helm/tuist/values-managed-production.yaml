@@ -2700,6 +2700,8 @@ runnersFleetLinux:
     # The 16vcpu-64gb shape as customers get it (exclusive: eight two-thread
     # cores) and the same shape on shared cores, for a Redis benchmark
     # (`runs-on: tuist-bench-16x64-exclusive` / `tuist-bench-16x64-shared`).
+    # The shared pool leaves exclusiveCPUs unset so it follows the fleet default
+    # (off); an explicit false would break the exclusive-default render check.
     # Customer jobs never reach them. Scale to zero; remove them once the
     # decision is made.
     - name: bench-16x64-exclusive
@@ -2717,7 +2719,6 @@ runnersFleetLinux:
     - name: bench-16x64-shared
       dispatchLabel: tuist-bench-16x64-shared
       runtimeClass: kata-qemu
-      exclusiveCPUs: false
       pod:
         cpuMilli: 16000
         memoryMB: 65536
