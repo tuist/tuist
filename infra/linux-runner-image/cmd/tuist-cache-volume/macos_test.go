@@ -592,3 +592,57 @@ func TestMacFlushesADetachedImageTheGuestCannotWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestMacBlockDetachUnmountsWithoutDiskArbitrationAndWaitsForTheHost(t *testing.T) {
+	share, mount := t.TempDir(), t.TempDir()
+	block, image := digest("block"), digest("image")
+	for _, scope := range []string{block, image} {
+		_ = os.Mkdir(filepath.Join(mount, scope), 0755)
+		_ = os.WriteFile(filepath.Join(mount, scope, ".tuist-volume"), []byte("lease-"+scope[:4]), 0600)
+	}
+	// A hot-plugged volume has no image in the share, only the host's mark.
+	_ = os.MkdirAll(filepath.Join(share, block), 0755)
+	_ = os.WriteFile(filepath.Join(share, block, ".block"), nil, 0644)
+	makeShare(t, share, image)
+	var unmounts, hdiutil []string
+	busy := true
+	run := func(_ context.Context, _ []byte, name string, args ...string) ([]byte, error) {
+		unmounts = append(unmounts, name+" "+strings.Join(args, " "))
+		if busy {
+			return nil, errors.New("umount: Resource busy")
+		}
+		return nil, nil
+	}
+	command := macDetachCommand(context.Background(), share, run, func(args ...string) error {
+		hdiutil = append(hdiutil, strings.Join(args, " "))
+		return nil
+	})
+	var releases []bool
+	err := detachMacAt(share, mount, command, fakeMacMeasure, func(base string, kill bool) {
+		if base != filepath.Join(mount, block) {
+			t.Fatal(base)
+		}
+		releases = append(releases, kill)
+		busy = false
+	}, func() {
+		// The host lets go of the disk only once the guest marked it detached.
+		if id, err := os.ReadFile(filepath.Join(share, block, ".detached")); err == nil {
+			_ = os.WriteFile(filepath.Join(share, block, ".released"), id, 0644)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(mount, block)
+	if want := "sudo -n /sbin/umount " + base; fmt.Sprint(unmounts) != fmt.Sprint([]string{want, want}) || fmt.Sprint(releases) != "[false]" {
+		t.Fatal(unmounts, releases)
+	}
+	if fmt.Sprint(hdiutil) != fmt.Sprint([]string{"detach " + filepath.Join(mount, image) + " -quiet"}) {
+		t.Fatal(hdiutil)
+	}
+	for _, scope := range []string{block, image} {
+		if marker, _ := os.ReadFile(filepath.Join(share, scope, ".detached")); string(marker) != "lease-"+scope[:4] {
+			t.Fatal(scope, string(marker))
+		}
+	}
+}
