@@ -623,7 +623,7 @@ defmodule Tuist.Snapshots do
     now = DateTime.truncate(DateTime.utc_now(), :second)
 
     fn ->
-      Enum.each(compared, fn {image, attrs} -> image |> Image.comparison_changeset(attrs) |> Repo.update!() end)
+      write_comparisons(compared, now)
 
       Repo.delete_all(from(i in Image, where: i.id in ^Enum.map(placeholders, & &1.id)))
 
@@ -702,6 +702,52 @@ defmodule Tuist.Snapshots do
     end
     |> Repo.transaction()
     |> tap(fn {:ok, build} -> refresh_commit(project, build.git_commit_sha) end)
+  end
+
+  # One UPDATE per thousand images rather than one per image: the transaction
+  # holds its connection while it writes, and thousands of round trips took it
+  # past the 15-second transaction timeout, failing large builds.
+  defp write_comparisons(compared, now) do
+    compared
+    |> Enum.chunk_every(1_000)
+    |> Enum.each(fn chunk ->
+      column = fn key -> Enum.map(chunk, fn {_image, attrs} -> attrs[key] end) end
+      ids = Enum.map(chunk, fn {image, _attrs} -> Ecto.UUID.dump!(image.id) end)
+
+      Repo.update_all(
+        from(i in Image,
+          join:
+            v in fragment(
+              """
+              SELECT * FROM unnest(?::uuid[], ?::text[], ?::text[], ?::integer[], ?::integer[], ?::float8[], ?::text[], ?::text[])
+                AS v(id, status, baseline_content_hash, baseline_width, baseline_height, diff_ratio, diff_key, renamed_from)
+              """,
+              ^ids,
+              ^column.(:status),
+              ^column.(:baseline_content_hash),
+              ^column.(:baseline_width),
+              ^column.(:baseline_height),
+              ^column.(:diff_ratio),
+              ^column.(:diff_key),
+              ^column.(:renamed_from)
+            ),
+          on: i.id == v.id,
+          update: [
+            set: [
+              status: v.status,
+              baseline_content_hash: v.baseline_content_hash,
+              baseline_width: v.baseline_width,
+              baseline_height: v.baseline_height,
+              diff_ratio: v.diff_ratio,
+              diff_key: v.diff_key,
+              renamed_from: v.renamed_from,
+              updated_at: ^now
+            ]
+          ]
+        ),
+        []
+      )
+    end)
   end
 
   # An image that was removed and an added one with exactly its content are a
