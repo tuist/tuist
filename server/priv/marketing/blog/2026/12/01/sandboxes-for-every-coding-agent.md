@@ -17,7 +17,8 @@ live: true
   - Limits for new accounts.
   - GA blockers (tracked from thread T-01a21880-35ee-7666-b442-95321c42dec0): the macOS create
     failure rate, and billing (the Stripe meter, and Macs at $0.05/min instead of the Linux rate card).
-  - Confirm the Linux rate card ($0.048 per vCPU-hour, $0.006 per GiB-hour) is the launch price.
+  - Rates checked against Tuist.Sandboxes.Pricing on main (1e0137f): $0.048/vCPU-h, $0.006/GiB-h, Mac $0.05/min.
+    Sandbox usage is free early access until sandboxes_billing_starts_at is set; set it for launch.
   - How an account outside Claude Code sets up a repository's ready Macs (today: a Tuist Linux
     environment's macos_setup_script).
   - Re-measure the performance numbers right before launch.
@@ -46,7 +47,15 @@ Agents start and stop all day, so the time to get a machine back matters as much
 - A sandbox restored from archive storage is back in **14.5 s** (median), 32 s at the 90th percentile.
 - Pausing writes only what changed since the last pause, in **7.5 s** (median).
 
-When the agent goes idle, the sandbox pauses; its next message resumes it where it left off, running processes included. An agent mostly reads, thinks and waits, then builds in bursts, so every Linux sandbox has 16 vCPUs and bursts into its machine's idle cores. It's guaranteed a quarter of a vCPU per GiB of memory, and you can [guarantee it more](https://tuist.dev/en/docs/guides/features/sandboxes#guaranteed-cpu) for steady builds.
+When the agent goes idle, the sandbox pauses; its next message resumes it where it left off, running processes included.
+
+### Sized for bursts, billed for use
+
+An agent mostly reads, thinks and waits, then builds in bursts. A machine sized for its peak sits idle most of the session, and one sized for its average runs out of room at the first link step. So Linux sandboxes burst, in CPU and in memory, and you pay for what they use:
+
+- **CPU.** Every Linux sandbox boots with 16 vCPUs and uses its machine's idle cores. It's guaranteed a quarter of a vCPU per GiB of memory, or 1, 2, 4 or 8 vCPUs if you [guarantee it more](https://tuist.dev/en/docs/guides/features/sandboxes#guaranteed-cpu) for steady builds. It's billed for the larger of its guarantee and the CPU it actually used, never for the 16 vCPUs it can reach.
+- **[Memory](https://tuist.dev/en/docs/guides/features/sandboxes#memory-bursting).** The size you pick is the memory the sandbox is guaranteed. When a build needs more, the sandbox grows up to 16 GiB while its machine has room, and hands the memory back within about half a minute of the burst ending. It's billed for the larger of its size and what it actually held, and idle file cache doesn't count. <!-- TODO: confirm how shapes of 16 GiB and more (32, 44 GiB in the docs) burst before launch; the 16 GiB ceiling is ours, not user-set. -->
+- **A running command is never killed to make room.** When a machine runs short, idle sandboxes above their size are paused first.
 
 ## And a Mac, when you build for Apple
 
@@ -104,7 +113,7 @@ Then install the Tuist CLI where the agent runs and authenticate it with `tuist 
 
 Sandboxes cost the same as [Tuist Runners](/blog/2026/11/04/runners), and you pay only while one runs. Paused and archived sandboxes cost nothing.
 
-- **A Linux sandbox** is priced on the Linux runners' rate card: **$0.048 per vCPU-hour** and **$0.006 per GiB-hour of memory**. A running 8 GiB sandbox, the size of Amp's default orb, costs at least $0.14 an hour, and more only while it bursts.
+- **A Linux sandbox** is priced on the Linux runners' rate card: **$0.048 per vCPU-hour** and **$0.006 per GiB-hour of memory**, billed on the larger of what it's guaranteed and what it used. A running 8 GiB sandbox, the size of Amp's default orb, costs $0.144 an hour (2 vCPUs and 8 GiB), the price of the same Linux runner, and more only for the CPU and memory it bursts into, while it uses them.
 - **A Mac** costs **$0.05 a minute** ($3 an hour), the price of a macOS runner.
 
 The free minutes every account gets for runners each month, **2,500 Linux minutes** and **100 macOS minutes**, cover sandboxes too, shared between both. New accounts can run **[TBD: limits for new accounts]** at once.

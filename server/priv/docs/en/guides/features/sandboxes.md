@@ -139,6 +139,14 @@ A Linux sandbox is guaranteed a quarter of a vCPU per GiB of its memory, such as
 - **A sandbox keeps its guarantee for life.** To change it, create a new sandbox.
 - **macOS sandboxes always have their whole shape**, so they don't take a guarantee.
 
+### Memory bursting {#memory-bursting}
+
+A Linux sandbox's shape is the memory it's guaranteed. When a process needs more, the sandbox grows up to 16 GiB while its machine has room, and returns the memory to the machine within about 25 seconds of the burst ending. You don't choose that ceiling.
+
+- **It's billed for the larger of its shape's memory and what it used**, measured as the memory its VM actually holds. Idle file cache is dropped first, so it isn't billed.
+- **A running command is never paused or killed to make room.** When a machine runs short of memory, idle sandboxes holding more than their shape are paused first.
+<!-- TODO: confirm how shapes of 16 GiB and more burst. -->
+
 ### Choose an Xcode {#xcode}
 
 Each macOS sandbox runs one Xcode, which you choose when it's created. It boots the same image as the <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link> profile for that Xcode, so an agent builds with the same toolchain and simulators as your CI. On tuist.dev, macOS sandboxes currently offer:
