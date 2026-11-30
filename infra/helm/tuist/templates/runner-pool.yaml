@@ -570,8 +570,8 @@ must leave headroom past that base or the host OOM killer stops the whole VM.
 {{- if and $exclusive (eq $runtimeClass "kata-qemu") }}
 {{- $sized := include "tuist.kataExclusiveRuntimeClass" (dict "root" $ "podMemMiB" $podMem) | fromJson }}
 {{- $podRuntimeClass = $sized.name }}
-{{- $_ := set $kataExclusiveClasses $sized.name $sized.memoryMiB }}
-{{- $runtimeClassRevision = printf "v1|runtimeClass=%s|cpu=%v|memory=%vMi" $sized.name $.Values.kataContainers.podFixed.cpu $sized.memoryMiB | sha256sum }}
+{{- $_ := set $kataExclusiveClasses $sized.name $sized }}
+{{- $runtimeClassRevision = printf "v1|runtimeClass=%s|cpu=%v|memory=%vMi" $sized.name $sized.cpu $sized.memoryMiB | sha256sum }}
 {{- end }}
 ---
 apiVersion: tuist.dev/v1alpha1
@@ -710,6 +710,17 @@ can raise it.
 {{- $podCPU := mul $vcpus 1000 }}
 {{- $podMem := mul $memoryGb 1024 }}
 {{- $exclusive := dig "exclusiveCPUs" (and $.Values.runnersFleetLinux.exclusiveCPUs.defaultEnabled (eq (mod $vcpus 2) 0)) $shape }}
+{{- /* guestVCPUs puts the guest on dedicated cores, one whole physical core
+per vCPU: the Pod pins two CPUs (both threads of a core) per guest vCPU and the
+guest boots with guestVCPUs. Below vcpus where a host cannot give every vCPU a
+core: a 16 vCPU shape on 15 of a RISE-L's 16 cores. */}}
+{{- $guestVCPUs := int (dig "guestVCPUs" 0 $shape) }}
+{{- if $guestVCPUs }}
+{{- if or (not $exclusive) (gt $guestVCPUs $vcpus) }}
+{{- fail (printf "runnersFleetLinux.shapes[%s].guestVCPUs requires exclusiveCPUs and at most vcpus, got %v" $shapeKey $guestVCPUs) }}
+{{- end }}
+{{- $podCPU = mul $guestVCPUs 2000 }}
+{{- end }}
 {{- $isDefault := dig "default" false $shape }}
 {{- $autoscaling := mergeOverwrite (deepCopy $shapeAutoscalingDefaults) (default dict $shape.autoscaling) }}
 {{- if not $os.default }}
@@ -721,8 +732,8 @@ can raise it.
 {{- if and $exclusive (eq $shapeRuntimeClass "kata-qemu") }}
 {{- $sized := include "tuist.kataExclusiveRuntimeClass" (dict "root" $ "podMemMiB" $podMem) | fromJson }}
 {{- $podRuntimeClass = $sized.name }}
-{{- $_ := set $kataExclusiveClasses $sized.name $sized.memoryMiB }}
-{{- $runtimeClassRevision = printf "v1|runtimeClass=%s|cpu=%v|memory=%vMi" $sized.name $.Values.kataContainers.podFixed.cpu $sized.memoryMiB | sha256sum }}
+{{- $_ := set $kataExclusiveClasses $sized.name $sized }}
+{{- $runtimeClassRevision = printf "v1|runtimeClass=%s|cpu=%v|memory=%vMi" $sized.name $sized.cpu $sized.memoryMiB | sha256sum }}
 {{- end }}
 ---
 apiVersion: tuist.dev/v1alpha1
@@ -801,6 +812,9 @@ spec:
   {{- end }}
   exclusiveCPUs: true
   {{- end }}
+  {{- if $guestVCPUs }}
+  guestVCPUs: {{ $guestVCPUs }}
+  {{- end }}
   provisioning:
     maxConcurrentPerNode: {{ dig "maxConcurrentPerNode" 6 $provisioning }}
     startTimeoutSeconds: {{ dig "startTimeoutSeconds" 300 $provisioning }}
@@ -819,7 +833,7 @@ spec:
 {{- end }}
 {{- end }}
 {{- if $.Values.kataContainers.enabled }}
-{{- range $className, $memoryMiB := $kataExclusiveClasses }}
+{{- range $className, $sized := $kataExclusiveClasses }}
 ---
 # kata-qemu with podFixed sized to the guest for exclusive-CPU pools; see
 # tuist.kataExclusiveRuntimeClass.
@@ -836,8 +850,8 @@ scheduling:
     katacontainers.io/kata-runtime: "true"
 overhead:
   podFixed:
-    cpu: {{ $.Values.kataContainers.podFixed.cpu | quote }}
-    memory: {{ printf "%vMi" $memoryMiB | quote }}
+    cpu: {{ $sized.cpu | quote }}
+    memory: {{ printf "%vMi" $sized.memoryMiB | quote }}
 {{- end }}
 {{- end }}
 {{- end }}
