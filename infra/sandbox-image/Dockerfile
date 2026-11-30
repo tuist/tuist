@@ -10,7 +10,9 @@
 # Stages:
 #   builder  compiles the guest binaries (native arch, cross-compiled to amd64)
 #   guest    the filesystem the guest boots, assembled with apt
-#   rootfs   turns the guest stage into rootfs.ext4 and fetches the kernel
+#   kernel   fetches the guest kernel
+#   rootfs   turns the guest stage into rootfs.ext4 by running the image
+#   imagebuild  sbx-imagebuild, which does the same without running the image
 #   final    a small image whose entrypoint installs /template onto the node
 
 ARG KERNEL_URL=https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/v1.15/x86_64/vmlinux-6.1.155
@@ -57,6 +59,11 @@ ARG UBUNTU_MIRROR=http://mirrors.edge.kernel.org/ubuntu
 # in metadata.json.
 ARG GUEST_IMAGE=guest
 ARG TEMPLATE_NAME=default
+# Where the final stage takes rootfs.ext4 and metadata.json from: the
+# `rootfs` stage (`rootfs-template`), or `imagebuild-template`, a build
+# context holding sbx-imagebuild's output (scripts/imagebuild.sh), which
+# sandbox-image.yml publishes.
+ARG TEMPLATE_SOURCE=rootfs-template
 
 FROM ubuntu:24.04 AS elixir-toolchain
 ARG UBUNTU_MIRROR
@@ -291,20 +298,25 @@ RUN case "$EMBEDDED_EXECUTOR" in \
 RUN --mount=type=bind,source=scripts/guest-contract.sh,target=/tmp/guest-contract.sh \
     sh /tmp/guest-contract.sh
 
-# The rootfs stage runs natively: mkfs.ext4 -d produces the same image on any
-# host, and this keeps the multi-gigabyte populate step off the emulator.
-FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS rootfs
-ARG UBUNTU_MIRROR
-ARG TEMPLATE_NAME
-RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#" /etc/apt/sources.list.d/ubuntu.sources
-RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+FROM --platform=$BUILDPLATFORM alpine:3.21 AS kernel
+RUN apk add --no-cache curl
 ARG KERNEL_URL
 ARG KERNEL_SHA256
 RUN mkdir -p /out \
     && curl -fsSL --retry 3 -o /out/vmlinux "${KERNEL_URL}" \
     && curl -fsSL --retry 3 -o /out/vmlinux.config "${KERNEL_URL}.config" \
     && if [ -n "${KERNEL_SHA256}" ]; then echo "${KERNEL_SHA256}  /out/vmlinux" | sha256sum -c -; fi
+
+# The rootfs stage runs natively: mkfs.ext4 -d produces the same image on any
+# host, and this keeps the multi-gigabyte populate step off the emulator.
+FROM --platform=$BUILDPLATFORM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852 AS rootfs
+ARG UBUNTU_MIRROR
+ARG TEMPLATE_NAME
+RUN sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#${UBUNTU_MIRROR}/#" /etc/apt/sources.list.d/ubuntu.sources
+RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs \
+    && rm -rf /var/lib/apt/lists/*
+ARG KERNEL_URL
+RUN mkdir -p /out
 COPY --from=agents / /rootfs
 # /etc/hostname, hosts and resolv.conf are bind mounts inside a build
 # container, so their defaults are seeded here where they are plain files.
@@ -329,6 +341,19 @@ RUN mkdir -p /rootfs/dev /rootfs/proc /rootfs/sys /rootfs/run /rootfs/tmp /rootf
         "${TEMPLATE_NAME}" "${kernel}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${runner_uid}" "${runner_gid}" > /out/metadata.json \
     && cat /out/metadata.json && ls -la /out && du -h /out/*
 
+# sbx-imagebuild (cmd/sbx-imagebuild, "Image builder" in AGENTS.md): turns an
+# OCI image layout into rootfs.ext4 without running anything from the image.
+# It carries the guest binaries it adds and an mkfs.ext4 that reads tarballs
+# (e2fsprogs 1.47.1+ with libarchive, which Ubuntu 24.04's 1.47.0 lacks).
+# Build with --target imagebuild; scripts/imagebuild-parity.sh compares its
+# output with the rootfs stage's.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS imagebuild
+RUN apt-get update && apt-get install -y --no-install-recommends e2fsprogs libarchive13t64 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /out/sbx-imagebuild /opt/sbx/
+COPY --chmod=0755 scripts/template-prepare.sh /opt/sbx/template-prepare.sh
+ENTRYPOINT ["/opt/sbx/sbx-imagebuild", "-guest-bin", "/opt/sbx", "-template-prepare", "/opt/sbx/template-prepare.sh"]
+
 # Build with --target execution-gateway for the stateless public REAPI service.
 FROM alpine:3.21 AS execution-gateway
 RUN apk add --no-cache ca-certificates
@@ -340,8 +365,14 @@ ENTRYPOINT ["/usr/local/bin/reapi-gateway"]
 # GNU coreutils for cp --sparse=always and truncate (busybox's cp cannot keep
 # holes, and a dense copy would cost every node the full rootfs), e2fsck and
 # resize2fs to grow the rootfs to ROOTFS_SIZE.
+FROM scratch AS rootfs-template
+COPY --from=rootfs /out/rootfs.ext4 /out/metadata.json /
+
+FROM ${TEMPLATE_SOURCE} AS template
+
 FROM alpine:3.21
 RUN apk add --no-cache coreutils e2fsprogs e2fsprogs-extra
-COPY --from=rootfs /out /template
+COPY --from=kernel /out /template
+COPY --from=template /rootfs.ext4 /metadata.json /template/
 COPY install-template.sh /install-template.sh
 ENTRYPOINT ["/install-template.sh"]

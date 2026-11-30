@@ -1588,9 +1588,6 @@ rackFleet:
         address: 100.66.71.20
     sizeGi: 4096
     prewarm:
-      - "27.2"
-      - "27.0"
-      - "27.1"
       - "26.6"
       - "27.2-macos-27"
       - "26.5"
@@ -1949,22 +1946,6 @@ rackFleet:
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 8
           maxReplicas: 52
-      # Tahoe 27.0, 27.1 and 27.2 are retiring: since 2026-11-30 every
-      # account's Tahoe profile on them runs on bundle-27 below
-      # (`runner_xcode_bundles`, enabled globally). Their own pools keep no
-      # warm runner, so the rack's seats and the golden budget go to the
-      # bundle; they still take a job, cold, if the flag is turned off.
-      "27.2":
-        autoscaling:
-          enabled: true
-          minWarmPoolFloor: 0
-          maxReplicas: 52
-        shapes:
-          16vcpu-48gb:
-            autoscaling:
-              enabled: true
-              minWarmPoolFloor: 0
-              maxReplicas: 26
       # Golden Gate (`-macos-27`) pools take their Tahoe twin's settings, so
       # an account that moves its profile to Golden Gate gets the same warm
       # runners it had: 27.2 keeps one runner and learns up to sixteen
@@ -1992,8 +1973,8 @@ rackFleet:
           maxLearnedWarmPoolFloor: 11
           maxReplicas: 52
       # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Every account's Tahoe
-      # 27.0-27.2 profiles run on it since `runner_xcode_bundles` was enabled
-      # globally on 2026-11-30. Its image ranks in the golden budget by demand
+      # 27.0-27.2 profiles run on it since 2026-11-30, and those Xcodes have
+      # no Tahoe image of their own. Its image ranks in the golden budget by demand
       # and staging places it only where it fits, so it keeps one runner, as
       # 26.6 does: on 2026-11-29 11 rack hosts held it within an hour of that
       # deploy. It learns up to sixteen, as 27.2 does: it now takes the jobs of
@@ -2013,28 +1994,6 @@ rackFleet:
               enabled: true
               minWarmPoolFloor: 0
               maxLearnedWarmPoolFloor: 3
-              maxReplicas: 26
-      "27.1":
-        autoscaling:
-          enabled: true
-          minWarmPoolFloor: 0
-          maxReplicas: 52
-        shapes:
-          16vcpu-48gb:
-            autoscaling:
-              enabled: true
-              minWarmPoolFloor: 0
-              maxReplicas: 26
-      "27.0":
-        autoscaling:
-          enabled: true
-          minWarmPoolFloor: 0
-          maxReplicas: 52
-        shapes:
-          16vcpu-48gb:
-            autoscaling:
-              enabled: true
-              minWarmPoolFloor: 0
               maxReplicas: 26
     shapes:
       16vcpu-48gb:
@@ -2527,10 +2486,12 @@ sandboxes:
   # Memory bursting: guests return the memory they free (and, once idle,
   # their page cache) to the host, and pauses punch zeros out of images.
   balloonFreePageReporting: true
-  # Off: resumes of Diff images whose pre-pause guest sync failed hung past
-  # BOOT_TIMEOUT (2 of 2 on 2026-11-27) and cold booted, losing unsynced
-  # data. Pauses take full snapshots until that is understood.
-  diffSnapshots: false
+  # Resumes after a failed pre-pause guest sync hang on Full images as well
+  # (3 of 4 from 2026-11-28 to 2026-11-30, against 2 of 2 on Diff), so the
+  # snapshot type is not the cause; sandboxd logs "guest stall diagnostics"
+  # for those guests. Full snapshots would make every pause of a 16 GiB
+  # bursting guest write all of it.
+  diffSnapshots: true
   # What the daemons were started with, so raising maxCpu (read by the
   # server) restarts none of them.
   daemonMaxCpu: "250m"
@@ -2544,11 +2505,14 @@ sandboxes:
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
       tag: sha-11e697e85802
-  # 310 GiB after checkout workspaces: eight 4x8192 Orbs on a 20 GiB rootfs
-  # (about 38 GiB each) per node, the seven maxMemoryGiB holds running plus
-  # one paused. The nodes have about 830 GiB.
-  # Plus 30 GiB for copies of CI cache volumes below.
-  diskGiB: 360
+  # 190 GiB after checkout workspaces and CI cache copies: five 4x8192 Orbs on
+  # a 20 GiB rootfs (about 38 GiB each) per node, 75 across the fleet against
+  # 45-50 at weekday peaks. /data is 828 GiB, but the 350 GB runner-cache
+  # image and the Kata devmapper pool (about 205 GiB) never shrink, and the
+  # kubelet evicts below 15% free, which left room for about five Orbs'
+  # ceilings, not eight (evictions on 2026-11-30). The server also keeps that
+  # 15% free at placement (Tuist.Sandboxes.Capacity).
+  diskGiB: 240
   checkoutWorkspacesGiB: 20
   # Session cache drives, granted only to accounts with the
   # `sandbox_runner_cache` flag. No template placeholder yet, so only
@@ -2563,14 +2527,11 @@ sandboxes:
     archiveStoreEgress: true
     rustfsNamespace: rustfs-production
   macos:
-    # Besides the default 26.6: the Xcode 27 minors, and 26.1.1, which
-    # customers' CI still runs. They rank first in the rack's golden budget
-    # above, so five of its seven images are these and every rack host has
-    # them.
-    xcodeVersions: ["26.1.1", "27.0", "27.1", "27.2"]
-    # bundle-27 (27.0, 27.1, 27.2), for accounts on `runner_xcode_bundles`.
-    # Every rack host already holds it for its CI pools, so it fills the sixth
-    # golden slot without adding disk.
+    # Besides the default 26.6: 26.1.1, which customers' CI still runs. The
+    # Xcode 27 minors (27.0, 27.1, 27.2) are served by bundle-27 below.
+    xcodeVersions: ["26.1.1"]
+    # bundle-27 (27.0, 27.1, 27.2). Every rack host already holds it for its
+    # CI pools, so it ranks in the golden budget without adding disk.
     bundles: ["bundle-27"]
     # A booted 8 vCPU / 8 GiB sandbox VM on the BER1 rack, where macOS
     # sandboxes run. A create of that shape claims it and only adds its

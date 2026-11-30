@@ -12,20 +12,32 @@ defmodule Tuist.Sandboxes.Xcode do
   do; Tuist does not read a repository's `.xcode-version`. A version the
   hosts do not serve is refused with the served list.
 
-  An account on the `runner_xcode_bundles` flag boots an Xcode that a served
-  bundle holds from the bundle's image instead
-  (`macos-<bundle>-xcode-<xcode-dashes>`, `bundle_template_for/2`), as its CI
-  jobs run on the bundle's pools; the claim selects the Xcode in the guest.
+  An Xcode that a served bundle holds has no image of its own: a create of its
+  template boots the bundle's (`macos-<bundle>-xcode-<xcode-dashes>`,
+  `bundle_template_for/2`), as CI jobs run on the bundle's pools, and the
+  claim selects the Xcode in the guest. Its `macos-xcode-*` name stays the
+  one callers and Amp Orb types use.
   """
   import Ecto.Changeset
 
-  alias Tuist.FeatureFlags
   alias Tuist.Sandboxes.MacosCapacity
 
   @default_template "macos"
 
-  @doc "The served Xcodes, the default first. Empty when this server serves only the `macos` template."
-  def versions, do: Tuist.Environment.macos_sandbox_xcode_versions()
+  @doc """
+  The served Xcodes, the default first, then the Xcodes the served bundles
+  hold. Empty when this server serves only the `macos` template.
+  """
+  def versions do
+    case Tuist.Environment.macos_sandbox_xcode_versions() do
+      [] ->
+        []
+
+      versions ->
+        bundled = Enum.flat_map(Tuist.Environment.macos_sandbox_bundles(), & &1.xcode_versions)
+        Enum.uniq(versions ++ bundled)
+    end
+  end
 
   @doc "The template a macOS sandbox boots for `version`; `nil` is the default Xcode's `macos`."
   def template(nil), do: @default_template
@@ -47,15 +59,13 @@ defmodule Tuist.Sandboxes.Xcode do
   def bundle_template(bundle, version), do: "macos-#{bundle}-xcode-" <> String.replace(version, ".", "-")
 
   @doc """
-  The template a create of `template` boots for `account`: the served bundle
-  holding its Xcode, for an account on `runner_xcode_bundles`, once a
-  connected host has that bundle's template ready; otherwise `template`. The
-  default `macos` keeps its warm VMs and is never moved.
+  The template a create of `template` boots: the served bundle holding its
+  Xcode, once a connected host has that bundle's template ready; otherwise
+  `template`. The default `macos` keeps its warm VMs and is never moved.
   """
-  def bundle_template_for(account, template) when is_binary(template) and template != @default_template do
+  def bundle_template_for(_account, template) when is_binary(template) and template != @default_template do
     with version when is_binary(version) <- Enum.find(versions(), &(template(&1) == template)),
          %{name: bundle} <- Enum.find(Tuist.Environment.macos_sandbox_bundles(), &(version in &1.xcode_versions)),
-         true <- FeatureFlags.runner_xcode_bundles_enabled?(account),
          bundle_template = bundle_template(bundle, version),
          true <- MacosCapacity.template_ready?(bundle_template) do
       bundle_template

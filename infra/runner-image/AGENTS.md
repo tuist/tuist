@@ -744,7 +744,7 @@ Active profiles are the single source of truth in
 
 ```json
 // infra/runner-image/profiles.json
-["27.3-beta", "27.2", "27.1", "27.0", "26.6", "26.5", "26.4.1", "26.3", "26.1.1", "26.0.1"]   // newest first
+["27.3-beta", "bundle-27", "26.6", "26.5", "26.4.1", "26.3", "26.1.1", "26.0.1"]   // newest first, plus each `-macos-27` twin
 ```
 
 Beta entries follow the `<major>.<minor>-beta` shape (matching the
@@ -774,10 +774,11 @@ resolved its image. Those pools carry `tuist.dev/xcode-bundle`, not
 tart-kubelet ranks a bundle in the golden budget and stages its releases like
 a catalog Xcode's, keyed by the bundle's name, but sizes a whole-image pull to
 140 GiB instead of 80 GiB, so it only lands where it leaves the 15% floor. The
-server routes a Tahoe profile there only for accounts with
-`:runner_xcode_bundles`, and only when a racked bundle holds the profile's
-Xcode (`TUIST_RUNNER_MACOS_BUNDLES`, rendered once the bundle's digest
-resolved); the claim then selects that Xcode. Other jobs on a bundle keep its
+server routes every Tahoe profile whose Xcode a racked bundle holds there
+(`TUIST_RUNNER_MACOS_BUNDLES`, rendered once the bundle's digest
+resolved); the claim then selects that Xcode. Such an Xcode has no Tahoe
+profile of its own: the chart renders no catalog pool for it, and only its
+`-macos-<major>` twin stays in `profiles.json`. Other jobs on a bundle keep its
 default Xcode (the last one it added). The rack image cache's `prewarm`
 accepts bundle names (`bundle-27`) as well as catalog Xcodes. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the

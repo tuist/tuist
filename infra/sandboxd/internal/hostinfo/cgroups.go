@@ -347,6 +347,59 @@ func (c *VMCgroups) MemoryCurrent(id string) (uint64, bool) {
 	return bytes, err == nil
 }
 
+// stallStatKeys are the memory.stat fields that tell whether a cgroup's
+// writers are held back by dirty-page throttling: how much file memory is
+// dirty or under writeback against what it holds.
+var stallStatKeys = map[string]bool{"anon": true, "file": true, "file_mapped": true, "file_dirty": true, "file_writeback": true}
+
+// StallReport describes the memory and I/O state of the VM's cgroup and of
+// the container's, as key-value pairs for a log line, for a VM whose guest
+// stopped answering: dirty and writeback memory, limits, memory.events and
+// pressure. Files that cannot be read are left out.
+func (c *VMCgroups) StallReport(id string) []any {
+	var attrs []any
+	if c != nil {
+		attrs = append(attrs, cgroupStall("vm_cgroup", filepath.Join(c.dir, vmCgroupPrefix+id))...)
+	}
+	if path, ok := ownCgroup(); ok {
+		attrs = append(attrs, cgroupStall("container_cgroup", filepath.Join(cgroupRoot, path))...)
+	}
+	return attrs
+}
+
+func cgroupStall(prefix, dir string) []any {
+	var attrs []any
+	read := func(file string) (string, bool) {
+		data, err := os.ReadFile(filepath.Join(dir, file))
+		return strings.TrimSpace(string(data)), err == nil
+	}
+	var parts []string
+	for _, file := range []string{"memory.current", "memory.high", "memory.max"} {
+		if value, ok := read(file); ok {
+			parts = append(parts, strings.TrimPrefix(file, "memory.")+"="+value)
+		}
+	}
+	if stat, ok := read("memory.stat"); ok {
+		for _, line := range strings.Split(stat, "\n") {
+			if key, value, ok := strings.Cut(line, " "); ok && stallStatKeys[key] {
+				parts = append(parts, key+"="+value)
+			}
+		}
+	}
+	if len(parts) > 0 {
+		attrs = append(attrs, prefix+"_memory", strings.Join(parts, " "))
+	}
+	if events, ok := read("memory.events"); ok {
+		attrs = append(attrs, prefix+"_memory_events", strings.Join(strings.Fields(events), " "))
+	}
+	for _, file := range []string{"memory.pressure", "io.pressure"} {
+		if value, ok := read(file); ok {
+			attrs = append(attrs, prefix+"_"+strings.ReplaceAll(file, ".", "_"), strings.ReplaceAll(value, "\n", "; "))
+		}
+	}
+	return attrs
+}
+
 // Reweigh sets a running VM's cpu.weight to guaranteeMilli.
 func (c *VMCgroups) Reweigh(id string, guaranteeMilli uint64) error {
 	return writeWeight(filepath.Join(c.dir, vmCgroupPrefix+id), guaranteeMilli)

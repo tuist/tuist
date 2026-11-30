@@ -377,6 +377,23 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
     end
+
+    test "keeps the kubelet's 15% of the filesystem free", %{template: template} do
+      # 140 GiB free fits a memory image, but not beside the 150 GiB the
+      # kubelet needs free on a 1000 GiB filesystem.
+      connect(node_name(), template, %{
+        disk: %{total_bytes: 1000 * @gib, available_bytes: 140 * @gib, sandboxes_bytes: 0, budget_bytes: 0}
+      })
+
+      assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
+
+      roomy =
+        connect(node_name(), template, %{
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 200 * @gib, sandboxes_bytes: 0, budget_bytes: 0}
+        })
+
+      assert {:ok, ^roomy} = Capacity.place(new_sandbox(template))
+    end
   end
 
   describe "admit/1" do

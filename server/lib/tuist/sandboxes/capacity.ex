@@ -89,6 +89,12 @@ defmodule Tuist.Sandboxes.Capacity do
   @vm_overhead_bytes 64 * @mib
   # Room the filesystem must keep beyond the next memory image.
   @disk_headroom_bytes 1024 * @mib
+  # Share of the data filesystem kept free for the kubelet. The runner hosts
+  # evict at imagefs.available<15% (infra/k8s/clusters/bare-metal.yaml), and
+  # /data also holds the runner-cache image and the Kata devmapper pool, so a
+  # placement that only fits beside the next memory image still drove hosts
+  # into eviction (2026-11-30).
+  @kubelet_free_percent 15
   # Per sandbox beyond its three images: the vmstate file, the capped
   # console log and metadata.
   @sandbox_disk_overhead_bytes 64 * @mib
@@ -717,8 +723,11 @@ defmodule Tuist.Sandboxes.Capacity do
 
       fits_filesystem =
         case node do
-          %{disk: %{available_bytes: available}} when is_integer(available) -> available >= ceiling + @disk_headroom_bytes
-          _node -> true
+          %{disk: %{available_bytes: available}} when is_integer(available) ->
+            available >= ceiling + @disk_headroom_bytes + kubelet_free_bytes(node)
+
+          _node ->
+            true
         end
 
       if fits_budget and fits_filesystem do
@@ -741,11 +750,18 @@ defmodule Tuist.Sandboxes.Capacity do
   Whether the filesystem has room for the sandbox's next pause, which
   writes a full memory image beside the previous one.
   """
-  def disk_space?(%{disk: %{available_bytes: available}}, sandbox) when is_integer(available) do
-    available >= pause_bytes(sandbox) + @disk_headroom_bytes
+  def disk_space?(%{disk: %{available_bytes: available}} = node, sandbox) when is_integer(available) do
+    available >= pause_bytes(sandbox) + @disk_headroom_bytes + kubelet_free_bytes(node)
   end
 
   def disk_space?(_node, _sandbox), do: true
+
+  # A daemon that reports no filesystem size (an older one) keeps only the
+  # headroom above.
+  defp kubelet_free_bytes(%{disk: %{total_bytes: total}}) when is_integer(total),
+    do: div(total * @kubelet_free_percent, 100)
+
+  defp kubelet_free_bytes(_node), do: 0
 
   def ready_nodes(template) when is_binary(template) do
     Enum.filter(

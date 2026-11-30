@@ -652,6 +652,7 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	err := m.waitReady(ctx, sb, agent, readiness.add)
 	readiness.report(m.log, meta.ID, time.Since(started), err)
 	if err != nil {
+		m.logStall("not ready", meta.ID, inst.PID())
 		return fail(err)
 	}
 	if err := agent.SetTime(ctx, time.Now()); err != nil {
@@ -1312,6 +1313,7 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 	if args.SyncDisks {
 		if err := m.syncGuest(ctx, sb); err != nil {
 			m.log.Warn("guest sync before pause failed; the disks will not be saved", "sandbox", id, "error", err)
+			m.logStall("pre-pause sync failed", id, inst.PID())
 			syncFailed = true
 		} else {
 			synced = true

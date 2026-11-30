@@ -107,9 +107,9 @@ the default moves. Callers pick one with an exact `xcode_version`
   (`runnersFleet.bundles`) the rack serves: each of a bundle's Xcodes is a
   template, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the bundle's
   stacked image, whose pools rank with the sandbox Xcodes' in the golden
-  budget. The server boots one instead of the Xcode's own template for an
-  account on `runner_xcode_bundles`, once a connected host reports it ready,
-  and the claim selects the Xcode as above. Every rack host already holds
+  budget. The server boots one for every create of a bundled Xcode, once a
+  connected host reports it ready, and the claim selects the Xcode as above;
+  a bundled Xcode has no template of its own. Every rack host already holds
   bundle-27 for CI, so its templates cost no disk.
 - **Lifetime.** A sandbox keeps its template, and a resume reads only the VM's
   own disks. Dropping an Xcode from the list stops new creates on it; its

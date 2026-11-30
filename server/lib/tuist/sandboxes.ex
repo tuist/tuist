@@ -58,6 +58,8 @@ defmodule Tuist.Sandboxes do
   @macos_restore_timeout to_timeout(minute: 31)
   # A tart-kubelet restart reconnects its host in about 7 s (2026-11).
   @macos_reconnect_wait_ms 20_000
+  # A rolling deploy can close a node's socket once per replacement replica.
+  @macos_create_reconnects 3
   @exec_default_timeout_ms 60_000
   @exec_max_timeout_ms 600_000
   # sandboxd ends an exec `timeout_ms` plus 10 s after it starts, then
@@ -1131,7 +1133,7 @@ defmodule Tuist.Sandboxes do
     with {:ok, node_name} <- place.(sandbox, refused) do
       sandbox = Repo.reload!(sandbox)
 
-      case node_call(%{sandbox | node_name: node_name}, "create", args, timeout: timeout) do
+      case macos_create_call(%{sandbox | node_name: node_name}, args, timeout, @macos_create_reconnects) do
         {:ok, data} ->
           {:ok, node_name, data}
 
@@ -1148,6 +1150,35 @@ defmodule Tuist.Sandboxes do
             error
           end
       end
+    end
+  end
+
+  # A host keeps running a create whose connection dropped (a server
+  # rollout closes every node socket), and holds the sandbox's execution
+  # reservation meanwhile, which refused the create on every other host.
+  # So the same create goes again to that host once it reconnects: the host
+  # runs creates one at a time, and answers one it already ran with the same
+  # arguments as done. On 2026-11-30, 3 of the 9 macOS create failures since
+  # 11-26 came from the 13:55 rollout.
+  defp macos_create_call(sandbox, args, timeout, reconnects) do
+    case node_call(sandbox, "create", args, timeout: timeout) do
+      {:error, reason} = error when reason in [:not_connected, :node_disconnected] and reconnects > 0 ->
+        case Nodes.await_lookup(sandbox.node_name, @macos_reconnect_wait_ms) do
+          {:ok, _pid, _info} ->
+            Logger.info("sandboxes: macOS host dropped the create, sending it again",
+              sandbox_id: sandbox.id,
+              node: sandbox.node_name,
+              reason: inspect(reason)
+            )
+
+            macos_create_call(sandbox, args, timeout, reconnects - 1)
+
+          _ ->
+            error
+        end
+
+      result ->
+        result
     end
   end
 

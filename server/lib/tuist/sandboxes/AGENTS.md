@@ -262,17 +262,17 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   that platform's default template and shape
   (`Sandboxes.platform_defaults/1`).
 - `Tuist.Sandboxes.Xcode`: the Xcodes macOS sandboxes serve
-  (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`, the default first) and the template
-  each boots (`macos-xcode-<xcode-dashes>`; `macos` is the default). Create,
-  agent environments, agent sessions and `create_sandbox` take an exact
+  (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`, the default first, then the Xcodes
+  of `TUIST_MACOS_SANDBOX_BUNDLES`) and the template each boots
+  (`macos-xcode-<xcode-dashes>`; `macos` is the default). Create, agent
+  environments, agent sessions and `create_sandbox` take an exact
   `xcode_version`, validated like a runner profile's; the template is what a
   sandbox keeps, so `Sandbox.xcode_version` is virtual. Amp orb types
-  `macos-xcode-*` map to the same templates. For an account on `runner_xcode_bundles`,
-  `create_sandbox` boots an Xcode that a served bundle holds
-  (`TUIST_MACOS_SANDBOX_BUNDLES`) from the bundle's template,
-  `macos-<bundle>-xcode-<xcode-dashes>`, once a connected host reports it
-  ready (`Xcode.bundle_template_for/2`); restores from a disk snapshot and
-  the default `macos` keep their template. See
+  `macos-xcode-*` map to the same templates. An Xcode a served bundle holds
+  has no image of its own: `create_sandbox` boots it from the bundle's
+  template, `macos-<bundle>-xcode-<xcode-dashes>`, once a connected host
+  reports it ready (`Xcode.bundle_template_for/2`); restores from a disk
+  snapshot and the default `macos` keep their template. See
   `infra/tart-kubelet/macos-sandboxes.md#xcode-templates`.
 - `Tuist.Sandboxes.Router`: finds or creates the session's sandbox,
   resumes it and records the residency in one step
@@ -830,6 +830,14 @@ socket, the poller and the caller share a replica:
   `failed` for a row that had started running and drops its
   `loading_since`. An error report from a node the row is not on is a
   stale copy: only that node's jail is deleted, never the row changed.
+- A macOS create whose host connection dropped (`:node_disconnected`,
+  `:not_connected`, as every server rollout causes) is not failed: the host
+  keeps creating and holds the sandbox's execution reservation, so
+  `macos_create_call/4` waits up to 20 s for the host to reconnect and
+  sends the same create again, up to three times. The host runs creates one
+  at a time and answers one it already ran with the same arguments as done.
+  On 2026-11-30, 3 of the 9 macOS create failures since 11-26 were rollout
+  disconnects.
 - A failed macOS create holds nothing. It never ran (`last_active_at` is
   nil), so `boot/5` deletes it from its host at once and the row keeps
   `error` and its `error_message` with no node, `node_uid` or `resident`:
