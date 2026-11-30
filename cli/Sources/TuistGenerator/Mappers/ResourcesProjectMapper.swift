@@ -240,6 +240,25 @@ public struct ResourcesProjectMapper: ProjectMapping {
     ) -> Target {
         var synthesizedMetadata = target.metadata
         synthesizedMetadata.tags.insert("tuist:synthesized")
+        var settings: SettingsDictionary = [
+            "CODE_SIGNING_ALLOWED": "NO",
+            "SKIP_INSTALL": "YES",
+            "GENERATE_MASTER_OBJECT_FILE": "NO",
+            "VERSIONING_SYSTEM": "",
+            // https://github.com/swiftlang/swift-package-manager/blob/main/Sources/XCBuildSupport/PIFBuilder.swift#L925
+            // https://github.com/swiftlang/swift-package-manager/blob/main/Sources/SwiftBuildSupport/PackagePIFProjectBuilder.swift#L225
+            "PACKAGE_RESOURCE_TARGET_KIND": "resource",
+        ]
+        if !buildableFolders.isEmpty {
+            // The bundle shares synchronized folders with the static target, and Xcode adds files created after
+            // generation to both. Name patterns apply at any depth, so sources added later compile only in the
+            // static target. `.metal` stays: it compiles into the bundle.
+            let sourceExtensions = Target.validSourceExtensions + Target.validSourceCompatibleFolderExtensions
+                + Target.validHeaderExtensions
+            settings["EXCLUDED_SOURCE_FILE_NAMES"] = .array(
+                ["$(inherited)"] + sourceExtensions.filter { $0 != "metal" }.map { "*.\($0)" }
+            )
+        }
         return Target(
             name: bundleName,
             destinations: target.destinations,
@@ -248,18 +267,7 @@ public struct ResourcesProjectMapper: ProjectMapping {
             bundleId: "\(target.bundleId).generated.resources",
             deploymentTargets: target.deploymentTargets,
             infoPlist: .extendingDefault(with: [:]),
-            settings: Settings(
-                base: [
-                    "CODE_SIGNING_ALLOWED": "NO",
-                    "SKIP_INSTALL": "YES",
-                    "GENERATE_MASTER_OBJECT_FILE": "NO",
-                    "VERSIONING_SYSTEM": "",
-                    // https://github.com/swiftlang/swift-package-manager/blob/main/Sources/XCBuildSupport/PIFBuilder.swift#L925
-                    // https://github.com/swiftlang/swift-package-manager/blob/main/Sources/SwiftBuildSupport/PackagePIFProjectBuilder.swift#L225
-                    "PACKAGE_RESOURCE_TARGET_KIND": "resource",
-                ],
-                configurations: [:]
-            ),
+            settings: Settings(base: settings, configurations: [:]),
             sources: target.sources.filter(\.path.routesThroughResourceBundle),
             resources: target.resources,
             copyFiles: target.copyFiles,
