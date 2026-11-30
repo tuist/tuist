@@ -137,6 +137,7 @@ func main() {
 		nodeIdentitySweepRevoke      bool
 		linuxNodeCertificates        bool
 		ovhPoolPrepInterval          time.Duration
+		linuxRolloutMaxDraining      int
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -546,6 +547,10 @@ func main() {
 		"How often the OVH pool prep pass looks for boxes named prep-<adoptDisplayNamePrefix> "+
 			"and moves them on. Each pass reads every unclaimed box's displayName; an install "+
 			"takes 20 to 40 minutes. 0 disables it.")
+
+	flag.IntVar(&linuxRolloutMaxDraining, "linux-rollout-max-draining", linux.DefaultKataBlockRootfsMaxConverting,
+		"How many Kata runner boxes the in-place host rollouts (a kubelet config re-push, "+
+			"the devmapper rootfs conversion) may cordon and drain at once, across the cluster.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -1113,6 +1118,9 @@ func main() {
 			RunnerEgressConfigName:   ovhRunnerEgressConfig,
 			RunnerEgressNamespace:    secretsNamespace,
 			HostSSHCAPublicKey:       hostSSHCAPublicKey,
+			// Shared by the kubelet config re-push and the devmapper
+			// conversion (rolloutSlotsTaken).
+			KataBlockRootfsMaxConverting: linuxRolloutMaxDraining,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup OVHDedicatedMachineReconciler")
 			os.Exit(1)

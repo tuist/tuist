@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/internal/credentials"
@@ -131,7 +132,7 @@ func TestReconcileLinuxKubeletConfigDrift_NoOpWhenStamped(t *testing.T) {
 	// identity, matches, and returns before discovering DNS or dialing SSH (the
 	// nil apiReader is safe precisely because the converged path stops at the
 	// compare).
-	requeue, err := reconcileLinuxKubeletConfigDrift(context.Background(), c, nil, cm, KubeletIdentityMode{}, nil, "m", "fleet", "ubuntu", false, node)
+	requeue, _, err := reconcileLinuxKubeletConfigDrift(context.Background(), c, nil, cm, KubeletIdentityMode{}, nil, "m", "fleet", "ubuntu", false, 0, node)
 	if err != nil || requeue {
 		t.Fatalf("expected no-op (requeue=false, err=nil) when the node is already stamped, got requeue=%v err=%v", requeue, err)
 	}
@@ -157,7 +158,7 @@ func TestCertificateMigrationBacksOffAfterAFailure(t *testing.T) {
 			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(node).Build()
 			cm := &credentials.Manager{Client: c, Namespace: "tuist", ClusterCA: []byte("ca\n")}
 			// Past the hold, the re-push defers on the missing kube-dns Service.
-			requeue, err := reconcileLinuxKubeletConfigDrift(context.Background(), c, c, cm, KubeletIdentityMode{Certificates: true}, nil, "m", "fleet", "ubuntu", false, node)
+			requeue, _, err := reconcileLinuxKubeletConfigDrift(context.Background(), c, c, cm, KubeletIdentityMode{Certificates: true}, nil, "m", "fleet", "ubuntu", false, 0, node)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -199,12 +200,19 @@ func TestReconcileLinuxKubeletConfigDrift_FollowsTheNodesKubelet(t *testing.T) {
 		{kubelet: "v1.36.6", stampedFor: "v1.36", converged: true},
 		{kubelet: "v1.36.6", stampedFor: "v1.34"},
 	} {
-		node := &corev1.Node{}
+		node := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "box-" + tc.kubelet + "-" + tc.stampedFor}}
 		node.Status.NodeInfo.KubeletVersion = tc.kubelet
 		node.Annotations = map[string]string{kubeletConfigHashAnnotation: desiredKubeletConfigHash(ca, tc.stampedFor, true, false)}
-		// A drifted node goes on to discover clusterDNS, finds no kube-dns
-		// Service in the fake client, and defers with requeue=true.
-		requeue, err := reconcileLinuxKubeletConfigDrift(context.Background(), c, c, cm, KubeletIdentityMode{}, nil, "m", "fleet", "ubuntu", true, node)
+		if err := c.Create(context.Background(), node.DeepCopy()); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Get(context.Background(), client.ObjectKeyFromObject(node), node); err != nil {
+			t.Fatal(err)
+		}
+		// A drifted node takes a rollout slot, goes on to discover clusterDNS,
+		// finds no kube-dns Service in the fake client, and defers with
+		// requeue=true.
+		requeue, _, err := reconcileLinuxKubeletConfigDrift(context.Background(), c, c, cm, KubeletIdentityMode{}, nil, "m", "fleet", "ubuntu", true, 10, node)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -256,18 +264,119 @@ func TestReconcileLinuxKubeletConfigDrift_HoldsForExclusiveCPUPods(t *testing.T)
 				Type:       corev1.SecretTypeServiceAccountToken,
 				Data:       map[string][]byte{"token": []byte("tok"), "ca.crt": ca},
 			}
-			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tokenSecret, tc.pod).Build()
-			cm := &credentials.Manager{Client: c, Namespace: ns, NodeIdentityClusterRole: linuxNodeIdentityClusterRole}
 			node := runnerBoxNode(corev1.ConditionTrue)
 			node.Status.NodeInfo.KubeletVersion = "v1.36.6"
 			node.Annotations = map[string]string{kubeletConfigHashAnnotation: "stale"}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tokenSecret, tc.pod, node).Build()
+			cm := &credentials.Manager{Client: c, Namespace: ns, NodeIdentityClusterRole: linuxNodeIdentityClusterRole}
+			if err := c.Get(context.Background(), client.ObjectKeyFromObject(node), node); err != nil {
+				t.Fatal(err)
+			}
 
-			requeue, err := reconcileLinuxKubeletConfigDrift(context.Background(), c, c, cm, KubeletIdentityMode{}, nil, "m", "fleet", "ubuntu", true, node)
+			requeue, _, err := reconcileLinuxKubeletConfigDrift(context.Background(), c, c, cm, KubeletIdentityMode{}, nil, "m", "fleet", "ubuntu", true, 1, node)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if requeue == tc.held {
 				t.Fatalf("requeue=%v, want the re-push held=%v", requeue, tc.held)
+			}
+		})
+	}
+}
+
+// A drifted Kata box drains a few at a time, without anyone cordoning it: it
+// takes a rollout slot shared with the devmapper conversion and is cordoned,
+// waits for its exclusive-CPU runners, and once its config is stamped gives the
+// slot back and is uncordoned, unless someone else had cordoned it first.
+func TestReconcileLinuxKubeletConfigDrift_RollingDrain(t *testing.T) {
+	const ns = "tuist-fleet"
+	ca := []byte("-----BEGIN CERTIFICATE-----\nMIIBstampCAbytes\n-----END CERTIFICATE-----\n")
+	scheme := runtime.NewScheme()
+	if err := corev1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := rbacv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	twoCPUs := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("8Gi")}
+	job := runnerPod("job", runnerBox, corev1.PodRunning)
+	job.Spec.Resources = &corev1.ResourceRequirements{Requests: twoCPUs, Limits: twoCPUs}
+	tokenSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "tart-kubelet-m-token"},
+		Type:       corev1.SecretTypeServiceAccountToken,
+		Data:       map[string][]byte{"token": []byte("tok"), "ca.crt": ca},
+	}
+	busy := func(name, key string) *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name, Annotations: map[string]string{key: kataBlockRootfsCordonedByUs}}}
+	}
+	ctx := context.Background()
+	reconcile := func(t *testing.T, c client.Client, node *corev1.Node, limit int) (time.Duration, *corev1.Node) {
+		t.Helper()
+		cm := &credentials.Manager{Client: c, Namespace: ns, NodeIdentityClusterRole: linuxNodeIdentityClusterRole}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(node), node); err != nil {
+			t.Fatal(err)
+		}
+		_, recheck, err := reconcileLinuxKubeletConfigDrift(ctx, c, c, cm, KubeletIdentityMode{}, nil, "m", "fleet", "ubuntu", true, limit, node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := &corev1.Node{}
+		if err := c.Get(ctx, client.ObjectKeyFromObject(node), got); err != nil {
+			t.Fatal(err)
+		}
+		return recheck, got
+	}
+	stale := func() *corev1.Node {
+		node := runnerBoxNode(corev1.ConditionTrue)
+		node.Status.NodeInfo.KubeletVersion = "v1.36.6"
+		node.Annotations = map[string]string{kubeletConfigHashAnnotation: "stale"}
+		return node
+	}
+
+	t.Run("both slots are taken, one by the devmapper conversion: the box waits uncordoned", func(t *testing.T) {
+		node := stale()
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tokenSecret, job, node,
+			busy("a", kataBlockRootfsConvertingAnnotation), busy("b", kubeletConfigDrainingAnnotation)).Build()
+		recheck, got := reconcile(t, c, node, 2)
+		if got.Spec.Unschedulable || got.Annotations[kubeletConfigDrainingAnnotation] != "" || recheck != kubeletRolloutRecheck {
+			t.Fatalf("unschedulable=%v slot=%q recheck=%v, want a waiting, schedulable box", got.Spec.Unschedulable, got.Annotations[kubeletConfigDrainingAnnotation], recheck)
+		}
+	})
+
+	t.Run("a free slot cordons the box and waits for its job", func(t *testing.T) {
+		node := stale()
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tokenSecret, job, node, busy("a", kataBlockRootfsConvertingAnnotation)).Build()
+		recheck, got := reconcile(t, c, node, 2)
+		if !got.Spec.Unschedulable || got.Annotations[kubeletConfigDrainingAnnotation] != kataBlockRootfsCordonedByUs || recheck != kubeletRolloutRecheck {
+			t.Fatalf("unschedulable=%v slot=%q recheck=%v, want cordoned in a slot", got.Spec.Unschedulable, got.Annotations[kubeletConfigDrainingAnnotation], recheck)
+		}
+		// The box holds its slot while it waits, so the next look needs no new one.
+		recheck, got = reconcile(t, c, got, 1)
+		if !got.Spec.Unschedulable || recheck != kubeletRolloutRecheck {
+			t.Fatalf("second look: unschedulable=%v recheck=%v", got.Spec.Unschedulable, recheck)
+		}
+	})
+
+	for _, tc := range []struct {
+		slot      string
+		cordoned  bool
+		uncordons bool
+	}{
+		{slot: kataBlockRootfsCordonedByUs, cordoned: true, uncordons: true},
+		{slot: kataBlockRootfsWasCordoned, cordoned: true},
+	} {
+		t.Run("a stamped box gives back its "+tc.slot+" slot", func(t *testing.T) {
+			node := runnerBoxNode(corev1.ConditionTrue)
+			node.Status.NodeInfo.KubeletVersion = "v1.36.6"
+			node.Spec.Unschedulable = tc.cordoned
+			node.Annotations = map[string]string{
+				kubeletConfigHashAnnotation:     desiredKubeletConfigHash(ca, "v1.36", true, false),
+				kubeletConfigDrainingAnnotation: tc.slot,
+			}
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(tokenSecret, node).Build()
+			_, got := reconcile(t, c, node, 2)
+			if got.Annotations[kubeletConfigDrainingAnnotation] != "" || got.Spec.Unschedulable == tc.uncordons {
+				t.Fatalf("slot=%q unschedulable=%v, want the slot released and uncordoned=%v", got.Annotations[kubeletConfigDrainingAnnotation], got.Spec.Unschedulable, tc.uncordons)
 			}
 		})
 	}
