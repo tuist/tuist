@@ -1949,17 +1949,22 @@ rackFleet:
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 8
           maxReplicas: 52
-      # 27.2's learned floor reached the old cap of eight on one account's
-      # history (p95 burst 8, p99 11 in the 14 days to 2026-11-23), and
-      # Qonto's fan-outs (p90 8, p99 11, up to 14) move onto it. Sixteen
-      # leaves room for both without hand-tuning; the learned value, not the
-      # cap, decides what the pool holds idle.
+      # Tahoe 27.0, 27.1 and 27.2 are retiring: since 2026-11-30 every
+      # account's Tahoe profile on them runs on bundle-27 below
+      # (`runner_xcode_bundles`, enabled globally). Their own pools keep no
+      # warm runner, so the rack's seats and the golden budget go to the
+      # bundle; they still take a job, cold, if the flag is turned off.
       "27.2":
         autoscaling:
           enabled: true
-          minWarmPoolFloor: 1
-          maxLearnedWarmPoolFloor: 16
+          minWarmPoolFloor: 0
           maxReplicas: 52
+        shapes:
+          16vcpu-48gb:
+            autoscaling:
+              enabled: true
+              minWarmPoolFloor: 0
+              maxReplicas: 26
       # Golden Gate (`-macos-27`) pools take their Tahoe twin's settings, so
       # an account that moves its profile to Golden Gate gets the same warm
       # runners it had: 27.2 keeps one runner and learns up to sixteen
@@ -2009,29 +2014,27 @@ rackFleet:
               minWarmPoolFloor: 0
               maxLearnedWarmPoolFloor: 3
               maxReplicas: 26
-      # 27.1's fan-outs outgrow eight: its p90 burst was 11 in the 14 days to
-      # 2026-11-13, and eight left 14% of its jobs on a cold runner. Funded
-      # first while it is the most recently used pool, so on a full rack the
-      # extra three come out of other pools' idle floors, never their jobs.
       "27.1":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 0
-          maxLearnedWarmPoolFloor: 11
           maxReplicas: 52
-      # 27.0's 16 vCPU pool learns up to three warm guests for its fan-outs.
-      # It kept one, a whole host, whatever its history until 2026-11-24, but
-      # had no job in the 14 days before, while 27.1's customer bursts booted
-      # cold for want of the two seats it held. Like every pool, it keeps a
-      # warm guest for a day after a job. The other Xcodes' 16 vCPU pools
-      # keep the shape's scaling below.
-      "27.0":
         shapes:
           16vcpu-48gb:
             autoscaling:
               enabled: true
               minWarmPoolFloor: 0
-              maxLearnedWarmPoolFloor: 3
+              maxReplicas: 26
+      "27.0":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 0
+          maxReplicas: 52
+        shapes:
+          16vcpu-48gb:
+            autoscaling:
+              enabled: true
+              minWarmPoolFloor: 0
               maxReplicas: 26
     shapes:
       16vcpu-48gb:
