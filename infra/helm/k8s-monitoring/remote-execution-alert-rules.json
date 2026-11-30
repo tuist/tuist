@@ -1101,7 +1101,7 @@
         }
       }
     ],
-    "execErrState": "KeepLast",
+    "execErrState": "Error",
     "folderUID": "df5dn1g4rckxsf",
     "for": "0s",
     "isPaused": false,
@@ -1187,7 +1187,7 @@
         }
       }
     ],
-    "execErrState": "KeepLast",
+    "execErrState": "Error",
     "folderUID": "df5dn1g4rckxsf",
     "for": "0s",
     "isPaused": false,
@@ -1274,7 +1274,7 @@
         }
       }
     ],
-    "execErrState": "KeepLast",
+    "execErrState": "Error",
     "folderUID": "df5dn1g4rckxsf",
     "for": "0s",
     "isPaused": false,

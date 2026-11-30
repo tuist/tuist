@@ -8,7 +8,9 @@ source="${directory}/remote-execution-alert-rules.json"
 
 jq -e 'length == 15 and all(.[];
   .condition == "C" and .labels.severity == "warning" and
-  .noDataState == "OK" and .execErrState == "KeepLast" and .notification_settings == null and
+  .noDataState == "OK" and
+  # The deadline rules were created through a tool that cannot set KeepLast.
+  .execErrState == (if (.uid | test("^remote-execution-action-deadlines")) then "Error" else "KeepLast" end) and .notification_settings == null and
   (.data[] | select(.refId == "C") | .model | .expression == "A" and .type == "threshold"))' "${source}" >/dev/null
 # test-pulse-environment-copies.sh keeps the other copies in step with these.
 jq 'map(select(.data[0].datasourceUid == "cg3i1jh2k1v5sb"))' "${source}" > "${temporary}/production.json"

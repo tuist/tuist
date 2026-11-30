@@ -9647,7 +9647,8 @@ sum by (cluster) (increase(reapi_gateway_action_deadlines_total[30m]))
 ```
 
 The copies are `remote-execution-action-deadlines` on production Pulse plus
-`-stg` and `-can`. The guest executor gives an action a 12-minute session.
+`-stg` and `-can`. Unlike the rest of the group they use Error: Error, not
+Keep last state. The guest executor gives an action a 12-minute session.
 When the session runs out while the action is still reading inputs or writing
 outputs, the executor answers `DEADLINE_EXCEEDED` with no result. The
 operation itself completes, so the rule above counts the Execute call as `OK`.
