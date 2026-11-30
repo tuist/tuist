@@ -663,7 +663,7 @@ The code coverage tools are available to accounts with code coverage enabled.
 | Tool | Description | Required parameters |
 |------|-------------|---------------------|
 | `list_generations` | List generation runs for a project. | `account_handle`, `project_handle` |
-| `get_generation` | Get detailed information about a specific generation run. | `generation_id` |
+| `get_generation` | Get detailed information about a specific generation run, including a temporary download URL for its session archive (CLI logs). | `generation_id` |
 
 #### Cache runs
 
