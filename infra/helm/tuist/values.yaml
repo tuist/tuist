@@ -2811,10 +2811,11 @@ macosFleet:
   # Approved SSH from Amp orbs (Atlas `request_host_ssh`). caPublicKey is
   # the public half of the host SSH CA (`ssh-ed25519 …`), whose private
   # half only tuist-ops holds. Set, every macOS host the operator manages,
-  # Scaleway and rack, gets a hidden non-admin `tuist-diag` user that
-  # accepts only that CA's certificates for `diag@<Machine name>`, with a
-  # read-only sudo allowlist. Empty (the default) removes that login on the
-  # next drift push. One CA for every env. See infra/AGENTS.md "SSH to a
+  # Scaleway and rack, and every OVH Linux node gets a hidden non-admin
+  # `tuist-diag` user that accepts only that CA's certificates for
+  # `diag@<Machine name>`, with a read-only sudo allowlist. Empty (the
+  # default) removes that login on the next drift push (macOS) or resync
+  # (OVH). One CA for every env. See infra/AGENTS.md "SSH to a
   # macOS host from an orb".
   hostSSH:
     caPublicKey: ""

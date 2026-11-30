@@ -117,6 +117,13 @@ type OVHDedicatedMachineReconciler struct {
 	KataBlockRootfsMaxConverting int
 	// KataBlockRootfsRunScript is the test seam for the in-place conversion.
 	KataBlockRootfsRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
+
+	// HostSSHCAPublicKey is the host SSH CA (`ssh-ed25519 …`) whose
+	// certificates the hidden tuist-diag user accepts (host_ssh.go). Empty
+	// removes that login from hosts that have it.
+	HostSSHCAPublicKey string
+	// HostSSHRunScript is the test seam for the host SSH repair.
+	HostSSHRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
 }
 
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=ovhdedicatedmachines,verbs=get;list;watch;create;update;patch;delete
@@ -413,6 +420,7 @@ func (r *OVHDedicatedMachineReconciler) reconcileNormal(ctx context.Context, mac
 			} else if requeue {
 				return ctrl.Result{RequeueAfter: 20 * time.Second}, nil
 			}
+			r.reconcileHostSSH(ctx, machine, node)
 		}
 		if networkErr != nil || egressErr != nil {
 			return ctrl.Result{RequeueAfter: 20 * time.Second}, nil

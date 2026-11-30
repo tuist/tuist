@@ -2800,6 +2800,28 @@ string, so the bare number would advertise 5 Mbps for a box reported as
 "5 Gbps"; and every field is nullable, so an absent bandwidth block is an
 ordinary answer that resolves to zero.
 
+## Host SSH for orbs on OVH Linux hosts
+
+`reconcileHostSSH` (`controllers/linux/host_ssh.go`) is the Linux side of
+macos-host-bootstrap's `installHostSSH`: the hidden `tuist-diag` user, the
+CA from `--host-ssh-ca-public-key`, the principal `diag@<Machine>` and an
+`sshd_config.d` drop-in. infra/AGENTS.md "SSH to a macOS host from an orb"
+describes the whole flow.
+
+- It runs last on the OVH Ready path and is never a return path: diagnostic
+  access must not hold another repair. It restarts nothing and reloads sshd
+  only after `sshd -t` and `sshd -T` pass. A script that fails exits 3 after
+  removing the CA and principals file, which sshd reads at each login.
+- `tuist.dev/host-ssh` on the Node is the hash of the script that last ran,
+  so a CA change rolls to every node on its next resync. A host that rejected
+  the script gets `tuist.dev/host-ssh-failed` with that hash and is retried
+  only when the script changes; an unreachable host is retried every resync.
+- Root may run only commands that can neither run another, write, nor print
+  a file. GNU du's `--files0-from` prints the file it reads, so du stays
+  behind its sudoers regular expression, and ctr is pinned to its listings.
+  `TestHostSSHSudoAllowlist` checks this; never add a cleanup command or a
+  content reader without the reviewers who own the host's data.
+
 ## sshd stays reachable on Linux hosts
 
 Every repair the operator makes to a Linux host (kubelet config, private-network

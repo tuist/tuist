@@ -295,7 +295,7 @@ func main() {
 			"macosFleet.sshIngressAllowCIDRs.")
 	flag.StringVar(&hostSSHCAPublicKey, "host-ssh-ca-public-key",
 		envOrDefault("CAPI_HOST_SSH_CA_PUBLIC_KEY", ""),
-		"Public half of the host SSH CA (`ssh-ed25519 …`). Set, every macOS host gets "+
+		"Public half of the host SSH CA (`ssh-ed25519 …`). Set, every macOS and OVH Linux host gets "+
 			"the hidden tuist-diag user, which accepts only that CA's certificates for "+
 			"`diag@<Machine name>`, signed by tuist-ops after an Atlas approval. Empty "+
 			"removes that login. Flows from the chart's macosFleet.hostSSH.caPublicKey.")
@@ -1112,6 +1112,7 @@ func main() {
 			PrivateNetworkNamespace:  secretsNamespace,
 			RunnerEgressConfigName:   ovhRunnerEgressConfig,
 			RunnerEgressNamespace:    secretsNamespace,
+			HostSSHCAPublicKey:       hostSSHCAPublicKey,
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup OVHDedicatedMachineReconciler")
 			os.Exit(1)
