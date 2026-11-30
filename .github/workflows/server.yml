@@ -257,11 +257,13 @@ jobs:
           echo "dir=$plain" >> "$GITHUB_OUTPUT"
       # Pushes and pull requests plan only the tests coverage-based selection
       # picks (`selective_testing` in mix.exs); the nightly run plans every test
-      # and gives them their checkpoint.
+      # and gives them their checkpoint. A small selection gets fewer shards:
+      # each shard spends over a minute and a half before and after its tests,
+      # so the plan aims for about five minutes of tests per shard, up to four.
       - name: Build and plan current ClickHouse shards
         id: current
         run: |
-          mix tuist.test.build --shard-total 4 --warnings-as-errors ${{ steps.plain.outputs.dir && '--cover' || '' }} ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
+          mix tuist.test.build --shard-min 1 --shard-max 4 --shard-max-duration 300000 --warnings-as-errors ${{ steps.plain.outputs.dir && '--cover' || '' }} ${{ github.event_name == 'schedule' && '--no-selective-testing' || '' }}
           echo "reference=$TUIST_SHARD_REFERENCE" >> "$GITHUB_OUTPUT"
         env:
           TUIST_SHARD_REFERENCE: github-${{ github.run_id }}-${{ github.run_attempt }}-server-current
