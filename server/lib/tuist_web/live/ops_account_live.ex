@@ -17,6 +17,7 @@ defmodule TuistWeb.OpsAccountLive do
   alias Tuist.Kura
   alias Tuist.RemoteExecution
   alias Tuist.Repo
+  alias Tuist.Runners.CacheVolumeBilling
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.Prepaid
   alias Tuist.Runners.Trials
@@ -40,6 +41,7 @@ defmodule TuistWeb.OpsAccountLive do
          |> assign(:runner_concurrency_form, runner_concurrency_form(account))
          |> assign(:sandbox_concurrency_form, to_form(SandboxConcurrency.change_limits(account), as: "account"))
          |> assign(:remote_execution_concurrency_form, remote_execution_concurrency_form(account))
+         |> assign(:included_storage_form, included_storage_form(account))
          |> assign(:prepaid_balance, balance)
          |> assign(:on_runner_trial, Trials.on_trial?(account))
          |> assign(:prepaid_pool_quote, nil)
@@ -101,6 +103,21 @@ defmodule TuistWeb.OpsAccountLive do
 
       {:error, changeset} ->
         {:noreply, assign(socket, :sandbox_concurrency_form, to_form(changeset, as: "account"))}
+    end
+  end
+
+  @impl true
+  def handle_event("update_included_storage", %{"account" => params}, socket) do
+    case CacheVolumeBilling.update_included_storage(socket.assigns.account, params) do
+      {:ok, account} ->
+        {:noreply,
+         socket
+         |> assign(:account, account)
+         |> assign(:included_storage_form, included_storage_form(account))
+         |> put_flash(:info, dgettext("dashboard", "Included cache volume storage updated."))}
+
+      {:error, changeset} ->
+        {:noreply, assign(socket, :included_storage_form, to_form(changeset, as: "account"))}
     end
   end
 
@@ -685,6 +702,12 @@ defmodule TuistWeb.OpsAccountLive do
   defp runner_concurrency_form(account) do
     account
     |> Concurrency.change_limits()
+    |> to_form(as: "account")
+  end
+
+  defp included_storage_form(account) do
+    account
+    |> CacheVolumeBilling.change_included_storage()
     |> to_form(as: "account")
   end
 

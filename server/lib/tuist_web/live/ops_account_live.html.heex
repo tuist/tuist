@@ -545,6 +545,36 @@
     </.card_section>
   </.card>
 
+  <.card title={dgettext("dashboard", "Cache volume storage")} icon="server">
+    <.card_section>
+      <p>
+        {dgettext(
+          "dashboard",
+          "The cache volume storage included each billing period. Leave it blank for the standard free tier; set it only when the account's contract includes more."
+        )}
+      </p>
+      <.form
+        for={@included_storage_form}
+        id="included-storage-form"
+        phx-submit="update_included_storage"
+      >
+        <.text_input
+          field={@included_storage_form[:runner_cache_volume_included_gigabytes]}
+          input_type="number"
+          min={100}
+          label={dgettext("dashboard", "Included storage (GB-months)")}
+        />
+        <div data-part="actions">
+          <.button
+            type="submit"
+            variant="primary"
+            label={dgettext("dashboard", "Save included storage")}
+          />
+        </div>
+      </.form>
+    </.card_section>
+  </.card>
+
   <.card title={dgettext("dashboard", "Free tier")} icon="reload">
     <.card_section>
       <p data-part="free-tier-description">

@@ -80,6 +80,24 @@ defmodule TuistWeb.OpsAccountLiveTest do
     assert Concurrency.limits_for(user.account, :macos) == %{vcpus: 18, memory_gb: 42}
   end
 
+  test "sets, rejects and clears the included cache volume storage", %{conn: conn, user: user} do
+    {:ok, lv, _html} = live(conn, ~p"/ops/accounts/#{user.account.id}")
+
+    submit =
+      &(lv
+        |> form("#included-storage-form", %{"account" => %{"runner_cache_volume_included_gigabytes" => &1}})
+        |> render_submit())
+
+    submit.("500")
+    assert Repo.reload!(user.account).runner_cache_volume_included_gigabytes == 500
+
+    assert submit.("50") =~ "must be greater than or equal to"
+    assert Repo.reload!(user.account).runner_cache_volume_included_gigabytes == 500
+
+    submit.("")
+    assert Repo.reload!(user.account).runner_cache_volume_included_gigabytes == nil
+  end
+
   test "updates sandbox and remote execution limits independently and rejects invalid limits", %{conn: conn, user: user} do
     {:ok, lv, _html} = live(conn, ~p"/ops/accounts/#{user.account.id}")
     ci_limits = Concurrency.limits_for(user.account, :linux)

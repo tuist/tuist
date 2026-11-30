@@ -171,7 +171,7 @@ defmodule Tuist.Billing do
         [
           %{
             event_name: CacheVolumeBilling.meter_event_name(),
-            value: CacheVolumeBilling.meter_value(account_id, period_start, period_end)
+            value: CacheVolumeBilling.billable_meter_value(account, period_start, period_end)
           }
         ]
       else
