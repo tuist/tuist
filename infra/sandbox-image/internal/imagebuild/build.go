@@ -97,6 +97,9 @@ func Build(opts Options) (*Metadata, error) {
 	}
 	mkfs := exec.Command(opts.Mkfs, "-q", "-F", "-L", "rootfs", "-d", tarPath,
 		"-E", "lazy_itable_init=0,lazy_journal_init=0", rootfs)
+	// libarchive converts every name and link target to the current locale;
+	// in the C locale a non-ASCII one (the default template has some) fails.
+	mkfs.Env = append(os.Environ(), "LC_ALL=C.UTF-8")
 	if out, err := mkfs.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("mkfs.ext4: %w: %s", err, out)
 	}
