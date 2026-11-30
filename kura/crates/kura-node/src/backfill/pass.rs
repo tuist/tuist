@@ -1365,8 +1365,14 @@ async fn apply_spooled_batch(
                 })?;
             }
             BackfillBodyDisposition::Present => {
-                match apply_present_frame(context, &prelude, &mut reader, Some(&mut apply_batch))
-                    .await?
+                match apply_present_frame(
+                    context.state,
+                    context.tuning.feed_rows,
+                    &prelude,
+                    &mut reader,
+                    Some(&mut apply_batch),
+                )
+                .await?
                 {
                     PresentApply::Applied => {
                         context.guard.resolve_applied(&item.key);
@@ -1458,7 +1464,8 @@ enum PresentApply {
 /// fetch path — the up-front oversized route and bounced fetch-individually
 /// frames, a handful per pass), the record keeps the per-record sync apply.
 async fn apply_present_frame<R>(
-    context: &PassContext<'_>,
+    state: &SharedState,
+    feed_rows: bool,
     prelude: &BackfillBodyFramePrelude,
     reader: &mut R,
     deferred: Option<&mut BackfillApplyBatch>,
@@ -1476,7 +1483,6 @@ where
             meta.producer
         )));
     };
-    let state = context.state;
     // Recipes are indexed as capacity-sensitive records even though their
     // bodies are inline. That keeps an age-bounded pass from accepting a
     // recipe after it has deliberately stopped fetching segment-backed
@@ -1526,7 +1532,7 @@ where
                         ApplyProvenance {
                             origin_region: meta.origin_region.as_deref(),
                             content_sha256: meta.content_sha256.as_deref(),
-                            sync_feed_row: context.tuning.feed_rows,
+                            sync_feed_row: feed_rows,
                         },
                         producer,
                         &meta.namespace_id,
@@ -1596,7 +1602,7 @@ where
                             ApplyProvenance {
                                 origin_region: meta.origin_region.as_deref(),
                                 content_sha256: meta.content_sha256.as_deref(),
-                                sync_feed_row: context.tuning.feed_rows,
+                                sync_feed_row: feed_rows,
                             },
                             producer,
                             &meta.namespace_id,
@@ -1668,7 +1674,7 @@ where
                         ApplyProvenance {
                             origin_region: meta.origin_region.as_deref(),
                             content_sha256: meta.content_sha256.as_deref(),
-                            sync_feed_row: context.tuning.feed_rows,
+                            sync_feed_row: feed_rows,
                         },
                         producer,
                         &meta.namespace_id,
@@ -1833,7 +1839,15 @@ async fn apply_individual_response(
             "backfill artifact response bounced a fetch-individually frame".to_owned(),
         )),
         BackfillBodyDisposition::Present => {
-            match apply_present_frame(context, &prelude, &mut reader, None).await? {
+            match apply_present_frame(
+                context.state,
+                context.tuning.feed_rows,
+                &prelude,
+                &mut reader,
+                None,
+            )
+            .await?
+            {
                 PresentApply::Applied => {
                     context.guard.resolve_applied(key);
                     context
@@ -1856,6 +1870,111 @@ async fn apply_individual_response(
                 }
             }
             Ok(())
+        }
+    }
+}
+
+/// Fetches one artifact from `peer` outside any pass and applies it here, for
+/// the read-time on-demand backfill in `kura-reapi`. The same per-artifact endpoint,
+/// budgets, staging and apply as [`fetch_individual`], without a claim set:
+/// `Ok(true)` when this node now holds the record, `Ok(false)` when the peer
+/// has none. Sends no `peer` parameter, so the peer never mistakes this node
+/// for a sibling consuming its feed. The applied record writes a feed row, so
+/// siblings receive it like any region-link apply.
+pub async fn fetch_peer_artifact(
+    state: &SharedState,
+    peer: &str,
+    artifact_id: &str,
+) -> Result<bool, String> {
+    let url = format!(
+        "{peer}/_internal/backfill/artifacts/{}",
+        url_encode(artifact_id)
+    );
+    let started = Instant::now();
+    let response = state
+        .peer_request(reqwest::Method::GET, peer, &url)?
+        .send()
+        .await
+        .map_err(|error| format!("on-demand backfill request failed: {error:?}"))?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        state
+            .metrics
+            .record_replication(peer, "on_demand_backfill", "absent", started.elapsed());
+        return Ok(false);
+    }
+    let response = match classify_backfill_response(response, "on-demand backfill").await? {
+        RequestDisposition::Success(response) => response,
+        RequestDisposition::Retry { class, .. } => {
+            state
+                .metrics
+                .record_replication(peer, "on_demand_backfill", class, started.elapsed());
+            return Err(format!(
+                "peer {peer} deferred the on-demand backfill fetch ({class})"
+            ));
+        }
+    };
+    state
+        .metrics
+        .record_replication(peer, "on_demand_backfill", "ok", started.elapsed());
+
+    let sanity_limit = MAX_REPLICATION_BODY_BYTES.saturating_add(FRAME_OVERHEAD_ALLOWANCE_BYTES);
+    let limit = match response.content_length() {
+        Some(declared) if declared > sanity_limit => {
+            return Err(format!(
+                "on-demand backfill response declared {declared} bytes, exceeds {sanity_limit}"
+            ));
+        }
+        Some(declared) => declared.max(1),
+        None => sanity_limit,
+    };
+    let _staging_reservation = state.peer_staging_budget.reserve(limit).await;
+    let disk_reservation = state.tmp_staging_budget.try_reserve(limit)?;
+    let _memory_reservation = state
+        .memory
+        .reserve_background_transient(limit.clamp(1, TRANSFER_MEMORY_WINDOW_BYTES))
+        .await
+        .map_err(|()| "on-demand backfill memory admission closed".to_owned())?;
+    let directory = state.config.tmp_dir.join("backfill");
+    state.io.create_dir_all(&directory).await?;
+    let path = temp_file_path(&directory, "on-demand-backfill");
+    let _cleanup = TempFileCleanup::new(path.clone(), disk_reservation);
+    stream_response_to_temp(state, response, &path, limit, true).await?;
+
+    let file = state.io.open_file(&path).await?;
+    let mut reader = tokio::io::BufReader::new(file);
+    let prelude = read_backfill_body_frame_prelude(&mut reader, MAX_REPLICATION_BODY_BYTES)
+        .await?
+        .ok_or_else(|| "empty on-demand backfill response".to_owned())?;
+    if prelude.record_id != artifact_id {
+        return Err(format!(
+            "on-demand backfill response answered for {} (requested {artifact_id})",
+            prelude.record_id
+        ));
+    }
+    match prelude.disposition {
+        BackfillBodyDisposition::Absent => Ok(false),
+        BackfillBodyDisposition::FetchIndividually => {
+            Err("on-demand backfill response bounced a fetch-individually frame".to_owned())
+        }
+        BackfillBodyDisposition::Present => {
+            let applied = apply_present_frame(state, true, &prelude, &mut reader, None)
+                .await
+                .map_err(|abort| match abort {
+                    PassAbort::Hard(error) => error,
+                    PassAbort::Cancelled => "on-demand backfill apply cancelled".to_owned(),
+                })?;
+            match applied {
+                PresentApply::Applied => {
+                    state
+                        .metrics
+                        .record_backfill_applied_bytes(prelude.body_len);
+                    Ok(true)
+                }
+                PresentApply::Staged => {
+                    Err("on-demand backfill apply unexpectedly staged".to_owned())
+                }
+                PresentApply::SkippedUnusable => Ok(false),
+            }
         }
     }
 }

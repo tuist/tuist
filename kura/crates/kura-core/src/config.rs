@@ -45,6 +45,8 @@ const KURA_ACCELERATED_FILE_SERVING_MAX_CONCURRENT: &str =
 const KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES: &str = "KURA_ACCELERATED_FILE_SERVING_CHUNK_BYTES";
 const KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED: &str =
     "KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED";
+const KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED: &str =
+    "KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED";
 
 const DEFAULT_HTTPS_PORT: u16 = 4443;
 const KURA_FILE_DESCRIPTOR_POOL_SIZE: &str = "KURA_FILE_DESCRIPTOR_POOL_SIZE";
@@ -207,6 +209,11 @@ pub struct Config {
     /// being complete (an incomplete reverse map must not drive deletes). The
     /// serve-side presence gates stay on regardless as the backstop.
     pub action_cache_eviction_cascade_enabled: bool,
+    /// When true, an action-cache entry whose output blobs left this node is
+    /// kept on a module-cache lookup and backfilled on demand in the
+    /// background from another region instead of deleted, and the eviction cascade leaves entries written in another
+    /// region to that read-time gate. Off restores delete-on-miss.
+    pub action_cache_on_demand_backfill_enabled: bool,
     pub file_descriptor_pool_size: usize,
     pub file_descriptor_acquire_timeout_ms: u64,
     pub drain_completion_timeout_ms: u64,
@@ -871,6 +878,17 @@ impl Config {
             |value| {
                 value.parse::<bool>().map_err(|_| {
                     format!("{KURA_ACTION_CACHE_EVICTION_CASCADE_ENABLED} must be a valid bool")
+                })
+            },
+        )
+        .unwrap_or(true);
+        let action_cache_on_demand_backfill_enabled = optional_parsed_value(
+            &mut lookup,
+            KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED,
+            &mut invalid,
+            |value| {
+                value.parse::<bool>().map_err(|_| {
+                    format!("{KURA_ACTION_CACHE_ON_DEMAND_BACKFILL_ENABLED} must be a valid bool")
                 })
             },
         )
@@ -2062,6 +2080,7 @@ impl Config {
             accelerated_file_serving: accelerated_file_serving
                 .expect("accelerated_file_serving should be present when configuration is valid"),
             action_cache_eviction_cascade_enabled,
+            action_cache_on_demand_backfill_enabled,
             file_descriptor_pool_size,
             file_descriptor_acquire_timeout_ms,
             drain_completion_timeout_ms,

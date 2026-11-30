@@ -350,6 +350,9 @@ pub struct Store {
     // Whether evicting a blob cascades to the action-cache entries referencing
     // it. Operator-controlled (see `action_cache_cascade_active`).
     action_cache_eviction_cascade_enabled: bool,
+    // Whether the cascade leaves entries written in another region to the
+    // read-time presence gate, which backfills them on demand from that region.
+    action_cache_on_demand_backfill_enabled: bool,
     // Set once the one-time startup backfill has rebuilt the blob-refs reverse
     // map from the entries already on disk. This widens cascade coverage to
     // entries that predate the reverse map; it does not gate the cascade, which
@@ -1608,6 +1611,7 @@ impl Store {
             promotion_queue: StdMutex::new(PromotionQueue::default()),
             promotion_notify: Notify::new(),
             action_cache_eviction_cascade_enabled: config.action_cache_eviction_cascade_enabled,
+            action_cache_on_demand_backfill_enabled: config.action_cache_on_demand_backfill_enabled,
             action_cache_blob_refs_ready: AtomicBool::new(false),
             backfill_index_built: AtomicBool::new(false),
             region: config.region.clone(),
@@ -6212,6 +6216,14 @@ impl Store {
                     // blob; deleting the pair above is enough, leave the live entry.
                     continue;
                 }
+                if self.backfills_on_demand(&entry_manifest) {
+                    // Another region wrote this entry and may still hold the
+                    // blob: its clients keep it alive there, never here, and
+                    // its warmer sees it present and never re-uploads. Leave
+                    // the entry for the read-time gate, which pulls the blob
+                    // back from that region or deletes the entry.
+                    continue;
+                }
                 self.stage_action_cache_entry_delete(batch, &entry_manifest, &entry_bytes);
                 if let Some(removal) = ActionCacheRemoval::for_artifact_key(&entry_manifest.key) {
                     cascade
@@ -9483,6 +9495,17 @@ impl Store {
     /// write path regardless, so the cascade is useful from the first eviction.
     fn action_cache_cascade_active(&self) -> bool {
         self.action_cache_eviction_cascade_enabled
+    }
+
+    /// Whether an entry another region wrote is backfilled on read instead of
+    /// cascaded with its blob. An entry with no recorded origin, or one this
+    /// region wrote, cascades as before: its writer is local.
+    fn backfills_on_demand(&self, entry: &ArtifactManifest) -> bool {
+        self.action_cache_on_demand_backfill_enabled
+            && entry
+                .origin_region
+                .as_deref()
+                .is_some_and(|origin| !origin.is_empty() && origin != self.region)
     }
 
     /// One-time startup migration: rebuild the blob-refs reverse map from the
@@ -14253,6 +14276,7 @@ mod tests {
                 chunk_bytes: 1024 * 1024,
             },
             action_cache_eviction_cascade_enabled: true,
+            action_cache_on_demand_backfill_enabled: true,
             file_descriptor_pool_size: 32,
             file_descriptor_acquire_timeout_ms: 5_000,
             drain_completion_timeout_ms: 240_000,
@@ -21821,6 +21845,54 @@ mod tests {
             "the entry stranded by the evicted blob should be cascaded away"
         );
         assert!(blob_ref_entry_ids(&store, &blob.artifact_id).is_empty());
+    }
+
+    #[tokio::test]
+    async fn eviction_leaves_an_entry_another_region_wrote_for_on_demand_backfill() {
+        async fn evict_blob_under_remote_entry(backfill: bool) -> bool {
+            let (_temp_dir, _config, store) =
+                temp_store_with(|config| config.action_cache_on_demand_backfill_enabled = backfill);
+            let digest = reapi_digest(0xaa, 5);
+            let blob = persist_reapi_blob(&store, "acme", &digest, b"hello").await;
+            let key = crate::utils::action_cache_key(&format!("{}/0", "bb".repeat(32)));
+            store
+                .apply_replicated_inline_artifact_from_bytes_with(
+                    ApplyProvenance {
+                        origin_region: Some("us-east"),
+                        content_sha256: None,
+                        sync_feed_row: false,
+                    },
+                    ArtifactProducer::Reapi,
+                    "acme",
+                    &key,
+                    "application/octet-stream",
+                    &action_result_referencing(&[&digest]),
+                    1,
+                    None,
+                    None,
+                )
+                .await
+                .expect("failed to persist the replicated entry");
+            store
+                .backfill_action_cache_blob_refs()
+                .expect("backfill failed");
+            store
+                .evict_segment(blob.segment_id.as_deref().expect("segment-backed blob"))
+                .await
+                .expect("failed to evict segment");
+            store
+                .artifact_manifest_exists(ArtifactProducer::Reapi, "acme", &key)
+                .expect("existence check failed")
+        }
+
+        assert!(
+            evict_blob_under_remote_entry(true).await,
+            "an entry us-east wrote stays for the read-time gate to backfill from us-east"
+        );
+        assert!(
+            !evict_blob_under_remote_entry(false).await,
+            "with on-demand backfill off the entry cascades with its blob as before"
+        );
     }
 
     #[tokio::test]
