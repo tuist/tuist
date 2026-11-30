@@ -70,8 +70,6 @@ struct ThreadsView: View {
     var settingsAccount: String?
     /// Reveals the selected destination in the adaptive split view.
     var open: (WorkspaceRoute) -> Void = { _ in }
-    /// Opens the palette from the iPhone sidebar's Search.
-    var search: () -> Void = {}
     @State private var showingArchived = false
 
     private var threads: [AppThread] { inbox.threads }
@@ -107,16 +105,6 @@ struct ThreadsView: View {
         #endif
         #if os(iOS)
             .navigationTitle("Luft")
-            .toolbar {
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Button("Search", systemImage: "magnifyingglass", action: search)
-                    Spacer()
-                    if available {
-                        Button("New conversation", systemImage: "square.and.pencil") { startConversation() }
-                            .keyboardShortcut("n", modifiers: .command)
-                    }
-                }
-            }
             // Section labels stay short; tappable rows keep their own 44-point minimum.
             .environment(\.defaultMinListRowHeight, 1)
         #else
@@ -227,14 +215,6 @@ struct ThreadsView: View {
                 sidebarLink("Lounges", systemImage: "number", to: .list(.lounges))
                 sidebarLink("DMs", systemImage: "bubble.left.and.text.bubble.right", to: .list(.dms))
                 sidebarLink("Ops", systemImage: "square.stack.3d.up", to: .list(.ops))
-            }
-            if let handle = client.promptAccountHandle {
-                Section {
-                    sidebarLink("Organization Settings", systemImage: "building.2", to: .organization(handle))
-                        .accessibilityIdentifier("organization-settings")
-                } header: {
-                    Text(verbatim: "@\(handle)")
-                }
             }
             if available {
                 archivePicker

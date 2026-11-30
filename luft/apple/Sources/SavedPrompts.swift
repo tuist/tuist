@@ -13,7 +13,7 @@ extension AppClient {
     var promptAccountHandle: String? {
         view.accounts.first {
             $0.profile_id == view.active_profile_id && $0.selected && !$0.personal && !$0.rejected
-        }?.handle
+        }?.name
     }
 }
 

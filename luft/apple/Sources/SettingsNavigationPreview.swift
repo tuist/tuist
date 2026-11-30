@@ -18,7 +18,7 @@
                 accounts: [
                     AppAccount(
                         profile_id: "preview",
-                        name: "Preview",
+                        name: "preview",
                         server: "https://example.invalid",
                         handle: "preview",
                         personal: true,
@@ -27,9 +27,9 @@
                     ),
                     AppAccount(
                         profile_id: "preview",
-                        name: "Example Organization",
+                        name: "example",
                         server: "https://example.invalid",
-                        handle: "example",
+                        handle: "preview",
                         personal: false,
                         rejected: false,
                         selected: !personal
@@ -44,8 +44,25 @@
             switch operation {
             case "navigate", "select_tab":
                 let path = args["url"] as? String ?? "/\(args["tab"] as? String ?? "ops")"
+                if path == "/threads/new" {
+                    view.navigation = AppNavigation(
+                        tab: .threads, compose: "text", path: path, revision: view.navigation.revision + 1
+                    )
+                    return [:]
+                }
                 guard let tab = AppNavigation.Tab(rawValue: String(path.dropFirst())) else { throw unavailable }
                 view.navigation = AppNavigation(tab: tab, path: path, revision: view.navigation.revision + 1)
+                return [:]
+            case "select_organization":
+                guard let name = args["name"] as? String,
+                      view.accounts.contains(where: { $0.name == name }) else { throw unavailable }
+                view.accounts = view.accounts.map {
+                    AppAccount(
+                        profile_id: $0.profile_id, name: $0.name, server: $0.server, handle: $0.handle,
+                        personal: $0.personal, rejected: $0.rejected, selected: $0.name == name
+                    )
+                }
+                view.generation += 1
                 return [:]
             case "organizations": return ["organizations": []]
             case "cached_threads", "threads":
@@ -60,7 +77,13 @@
                     "name": organization ? "Shared preview tools" : "Personal preview tools",
                     "url": "https://example.invalid/mcp", "connected": true,
                 ]]]
-            case "prompts": return ["prompts": [], "can_edit": false]
+            case "prompts":
+                guard args["account_handle"] as? String == "example" else {
+                    throw AppClientError(message: "Prompt not found in this organization.")
+                }
+                return ["prompts": [[
+                    "name": "ship", "title": "Ship", "body": "Simulated organization prompt", "standard": true,
+                ]], "can_edit": false]
             case "presence", "presence_disconnect", "flush_outbox": return [:]
             default: throw unavailable
             }

@@ -214,7 +214,6 @@ struct AppWorkspace: View {
             NavigationStack {
                 ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) { profilesMenu }
                         ToolbarItem(placement: .confirmationAction) { Button("Done") { showingProfile = false } }
                     }
             }
@@ -265,15 +264,6 @@ struct AppWorkspace: View {
                 Label("DMs", systemImage: "bubble.left.and.text.bubble.right").tag(AppNavigation.Tab.dms)
                 Label("Ops", systemImage: "square.stack.3d.up").tag(AppNavigation.Tab.ops)
                 Label("Your Settings", systemImage: "person.crop.circle").tag(AppNavigation.Tab.profile)
-                if let organization = selectedOrganization {
-                    Section {
-                        Button("Organization Settings", systemImage: "building.2") {
-                            organizationSettings = OrganizationHandle(id: organization.handle)
-                        }
-                    } header: {
-                        Text(verbatim: "@\(organization.handle)")
-                    }
-                }
             }
             .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 280)
         }
@@ -321,9 +311,21 @@ struct AppWorkspace: View {
                 ThreadsView(
                     client: client, starting: .constant(false), inbox: inboxes.threads(client.view.generation),
                     settingsAccount: organizationSettings?.id,
-                    open: { open($0) }, search: { showingPalette = true }
+                    open: { open($0) }
                 )
-                .toolbar { profileButton }
+                .toolbar {
+                    profileButton
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button("Search", systemImage: "magnifyingglass") { showingPalette = true }
+                        Spacer()
+                        profilesMenu
+                        Spacer()
+                        if inboxes.threads(client.view.generation).available {
+                            Button("New conversation", systemImage: "square.and.pencil") { client.startConversation() }
+                                .keyboardShortcut("n", modifiers: .command)
+                        }
+                    }
+                }
                 .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 440)
             } detail: {
                 if let organization = organizationSettings {
@@ -398,9 +400,6 @@ struct AppWorkspace: View {
             LoungeConversationView(client: client, id: id, listedTitle: listedLoungeTitle(id)).id(id)
         case .list(.profile):
             ProfileView(client: client, updater: updater, addingProfile: $addingProfile)
-            #if os(iOS)
-                .toolbar { ToolbarItem(placement: .topBarTrailing) { profilesMenu } }
-            #endif
         case .list(.ops): OpsView(client: client)
         case .list(.home): HomeView(client: client)
         case let .list(tab): LoungesView(client: client, tab: tab.rawValue, inbox: inboxes.lounges(client.view.generation))
@@ -445,10 +444,20 @@ struct AppWorkspace: View {
     }
 
     /// Switches between the personal accounts and organizations of every saved
-    /// profile, adds profiles and signs out: in the window toolbar on the Mac,
-    /// and in Profile's navigation bar on iOS.
+    /// profile: in the window toolbar on the Mac and the bottom toolbar on iOS.
     private var profilesMenu: some View {
         Menu {
+            if let organization = selectedOrganization {
+                Button("Organization Settings", systemImage: "building.2") {
+                    #if os(iOS)
+                        open(.organization(organization.name))
+                    #else
+                        organizationSettings = OrganizationHandle(id: organization.name)
+                    #endif
+                }
+                .accessibilityIdentifier("organization-settings")
+                Divider()
+            }
             ForEach(client.view.accounts) { account in
                 Toggle(isOn: Binding(
                     get: { account.selected },
@@ -474,8 +483,18 @@ struct AppWorkspace: View {
                 }
             #endif
         } label: {
-            Label("Accounts", systemImage: "person.2.circle")
+            HStack(spacing: 8) {
+                Image(systemName: selectedOrganization == nil ? "person.crop.circle" : "building.2")
+                Text(verbatim: client.view.accounts.first(where: \.selected)?.name ?? "")
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down").font(.caption)
+            }
+            .contentShape(Rectangle())
         }
+        .menuOrder(.fixed)
+        .accessibilityLabel("Switch account")
+        .accessibilityValue(client.view.accounts.first(where: \.selected)?.name ?? "")
+        .accessibilityIdentifier("workspace-accounts")
         .help("Switch account")
     }
 
