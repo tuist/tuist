@@ -1,7 +1,8 @@
 defmodule TuistOpsWeb.SlackEventsController do
   @moduledoc """
-  Slack Events API endpoint (`POST /webhooks/slack/events`), signed
-  and verified by `TuistOpsWeb.Plugs.SlackWebhookPlug`. The bot only
+  Events API endpoint of the Tuist On-call Slack app
+  (`POST /webhooks/slack/oncall/events`), signed
+  with that app's secret and verified by `TuistOpsWeb.Plugs.SlackWebhookPlug`. The app only
   subscribes to `app_mention`, which customer contacts use to page
   on-call (`TuistOps.Paging`). Work is queued so Slack gets its
   acknowledgement within three seconds.

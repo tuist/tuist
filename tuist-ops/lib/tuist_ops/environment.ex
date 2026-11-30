@@ -101,6 +101,14 @@ defmodule TuistOps.Environment do
     end
   end
 
+  @doc """
+  Credentials of the separate "Tuist On-call" Slack app that customers
+  mention to page. Kept apart from Tuist Ops so the customer-facing app
+  holds only `app_mentions:read` and `chat:write`.
+  """
+  def oncall_slack_signing_secret, do: System.get_env("ONCALL_SLACK_SIGNING_SECRET")
+  def oncall_slack_bot_token, do: System.get_env("ONCALL_SLACK_BOT_TOKEN")
+
   def irm_api_url, do: System.get_env("IRM_API_URL")
   def irm_api_token, do: System.get_env("IRM_API_TOKEN")
   def irm_team_id, do: System.get_env("IRM_TEAM_ID")

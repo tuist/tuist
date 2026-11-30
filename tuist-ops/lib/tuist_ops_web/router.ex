@@ -6,6 +6,11 @@ defmodule TuistOpsWeb.Router do
     plug TuistOpsWeb.Plugs.SlackWebhookPlug
   end
 
+  pipeline :oncall_slack_webhook do
+    plug :accepts, ["json"]
+    plug TuistOpsWeb.Plugs.SlackWebhookPlug, app: :oncall
+  end
+
   pipeline :pomerium_authz do
     # Called by each env's kube-impersonator sidecar from inside
     # the workload cluster, over the tailnet. No Accept header
@@ -57,6 +62,13 @@ defmodule TuistOpsWeb.Router do
 
     post "/slash", SlackController, :slash
     post "/interactive", SlackController, :interactive
+  end
+
+  # Events from the customer-facing "Tuist On-call" app (TuistOps.Paging),
+  # signed with that app's own secret.
+  scope "/webhooks/slack/oncall", TuistOpsWeb do
+    pipe_through :oncall_slack_webhook
+
     post "/events", SlackEventsController, :create
   end
 

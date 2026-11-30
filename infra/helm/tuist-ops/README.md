@@ -56,22 +56,25 @@ cross-call this deployment via the tailnet for the policy lookup.
 ## Customer paging
 
 `paging` lets an enterprise customer's named contacts page on-call by
-mentioning the Tuist Ops bot in their shared Slack Connect channel
-(`TuistOps.Paging`). To turn it on:
+mentioning the **Tuist On-call** Slack app in their shared Slack Connect
+channel (`TuistOps.Paging`). It is a separate app from Tuist Ops, so the
+app in customers' channels holds only `app_mentions:read` and `chat:write`.
+To set it up:
 
-1. Apply `tuist-ops/slack-app-manifest.yaml` (adds `app_mentions:read` and the
-   `app_mention` event at `https://ops.tuist.dev/webhooks/slack/events`), then
-   reinstall the app so the new scope is granted. Slack verifies the events URL
-   when the manifest is saved, so the release with the endpoint must already
-   be deployed.
-2. In Grafana IRM, create an API token as a user who may direct-page, and copy
-   the OnCall API URL from the same settings page. Store the token as field
-   `irm_api_token` in `TUIST_OPS_BOT`.
+1. Create the app from `tuist-ops/slack-oncall-app-manifest.yaml`, first
+   without `event_subscriptions` (Slack checks the events URL with the app's
+   own signature), and install it. Store its signing secret and bot token
+   as `oncall_slack_signing_secret` and `oncall_slack_bot_token` in
+   `TUIST_OPS_BOT`, deploy, then save the full manifest.
+2. In Grafana IRM, create an OnCall API token (a user token; service account
+   tokens can't direct-page) and store it as `irm_api_token` in
+   `TUIST_OPS_BOT`. Set `paging.irm.apiUrl` to the OnCall API URL.
 3. Make sure the team's Direct Paging integration routes important
-   escalations (`payload.oncall.important`) to a chain that notifies on-call.
-4. Invite the Tuist Ops bot to the customer's channel.
-5. Fill in `paging.irm.apiUrl` and the customer's `contacts` in
-   `values-managed-production.yaml` and set `paging.enabled: true`.
+   escalations (`payload.oncall.important`) to a chain that wakes on-call.
+4. Add Tuist On-call to the customer's channel (channel → Integrations →
+   Add an app).
+5. Add the customer and its contacts' Slack user IDs to `paging.customers`
+   in `values-managed-production.yaml`.
 
 ## Backup key
 

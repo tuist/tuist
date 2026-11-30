@@ -201,4 +201,37 @@ defmodule TuistOpsWeb.Plugs.SlackWebhookPlugTest do
       assert conn.status == 403
     end
   end
+
+  describe "Tuist On-call app" do
+    test "verifies with the on-call app's secret, not Tuist Ops'" do
+      stub(Environment, :slack_signing_secret, fn -> @secret end)
+      stub(Environment, :oncall_slack_signing_secret, fn -> "oncall-secret" end)
+
+      ops_signed = "{}" |> build_signed_conn() |> SlackWebhookPlug.call(app: :oncall)
+      assert ops_signed.halted
+      assert ops_signed.status == 403
+
+      ts = System.system_time(:second)
+
+      oncall_signed =
+        "{}"
+        |> build_signed_conn(timestamp: ts, signature: sign("oncall-secret", ts, "{}"))
+        |> SlackWebhookPlug.call(app: :oncall)
+
+      refute oncall_signed.halted
+    end
+
+    test "rejects everything while the on-call secret is unset" do
+      stub(Environment, :oncall_slack_signing_secret, fn -> nil end)
+
+      ts = System.system_time(:second)
+
+      conn =
+        "{}"
+        |> build_signed_conn(timestamp: ts, signature: sign("", ts, "{}"))
+        |> SlackWebhookPlug.call(app: :oncall)
+
+      assert conn.status == 403
+    end
+  end
 end

@@ -46,9 +46,10 @@ projectAccess:
     - https://tuist.dev
 
 # Enterprise customers' named contacts page Tuist's on-call engineer by
-# mentioning the bot in their shared Slack Connect channel (see
-# `TuistOps.Paging`). Off by default; enabling it also requires the
-# `irm_api_token` field in the TUIST_OPS_BOT item.
+# mentioning the Tuist On-call Slack app in their shared Slack Connect
+# channel (see `TuistOps.Paging`). Off by default; enabling it also
+# requires the `irm_api_token`, `oncall_slack_signing_secret` and
+# `oncall_slack_bot_token` fields in the TUIST_OPS_BOT item.
 #
 # customers: list of
 #   - name: Customer          # shown to on-call and in replies

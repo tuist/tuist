@@ -36,12 +36,14 @@ secrets, and CNPG database, independent of the customer server.
   Slack approval. The customer server verifies signed Ed25519 grants offline.
   See `infra/k8s/operator-project-access-audit.md` for the audit/deployment runbook.
 - Customer paging (`TuistOps.Paging`): an enterprise customer's named contacts
-  page on-call by mentioning the bot in their shared Slack Connect channel, and
+  page on-call by mentioning the separate Tuist On-call Slack app in their
+  shared Slack Connect channel (`/webhooks/slack/oncall/events`), and
   it calls Grafana IRM's direct-paging API with an important team escalation.
   It is an `app_mention` event, not a slash command, because Slack does not let
   external Slack Connect members run another workspace's slash commands.
   Contacts are Slack user IDs per customer in the chart's `paging.customers`;
-  anyone else is told no and nobody is paged. Never page from a check that
+  anyone else is told no and nobody is paged. Keep Tuist Ops itself out of
+  customer channels. Never page from a check that
   trusts message text, display names or emails, which external members control.
 - Migrations run on boot unless `SKIP_MIGRATIONS=true`.
 

@@ -2,7 +2,7 @@ defmodule TuistOps.Paging do
   @moduledoc """
   Lets an enterprise customer's named contacts page Tuist's on-call
   engineer from their shared Slack Connect channel, by mentioning the
-  Tuist Ops bot: `@Tuist Ops checkout builds are failing for everyone`.
+  Tuist On-call bot: `@Tuist On-call checkout builds are failing for everyone`.
 
   It is a mention and not a slash command because Slack only lets
   members of the workspace that installed an app run its slash
@@ -18,8 +18,8 @@ defmodule TuistOps.Paging do
   """
 
   alias TuistOps.Environment
-  alias TuistOps.JIT.SlackClient
   alias TuistOps.Paging.IRMClient
+  alias TuistOps.Paging.SlackClient
 
   require Logger
 
@@ -70,7 +70,7 @@ defmodule TuistOps.Paging do
         reply(
           channel_id,
           thread_ts,
-          "<@#{contact["slackUserId"]}>, tell me what's broken and I'll page Tuist's on-call engineer, for example: `@Tuist Ops builds fail for everyone since 10:00 SGT`. Nobody was paged."
+          "<@#{contact["slackUserId"]}>, tell me what's broken and I'll page Tuist's on-call engineer, for example: `@Tuist On-call builds fail for everyone since 10:00 SGT`. Nobody was paged."
         )
 
       message ->

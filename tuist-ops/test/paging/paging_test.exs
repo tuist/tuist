@@ -3,8 +3,8 @@ defmodule TuistOps.PagingTest do
   use Mimic
 
   alias TuistOps.Environment
-  alias TuistOps.JIT.SlackClient
   alias TuistOps.Paging
+  alias TuistOps.Paging.SlackClient
 
   setup :verify_on_exit!
 
