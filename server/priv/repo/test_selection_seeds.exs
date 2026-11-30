@@ -633,9 +633,9 @@ checkpoints =
       IngestRepo.query!(
         """
         INSERT INTO test_impact_snapshot_files (project_id, snapshot_id, path, is_test, tests, suite_tests,
-          target_tests, expires_at)
+          expires_at)
         SELECT {project_id:Int64}, {snapshot_id:UUID}, f.1, startsWith(f.1, 'Tests/'), bitmapBuild(f.2),
-          bitmapBuild(emptyArrayUInt32()), bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
+          bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
         FROM (SELECT arrayJoin(arrayZip({paths:Array(String)}, {tests:Array(Array(UInt32))})) AS f)
         """,
         Map.merge(params, %{"paths" => Enum.map(files, &elem(&1, 0)), "tests" => Enum.map(files, &elem(&1, 1))})

@@ -194,9 +194,9 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
       IngestRepo.query!(
         """
         INSERT INTO test_impact_snapshot_files (project_id, snapshot_id, path, is_test, tests, suite_tests,
-          target_tests, expires_at)
+          expires_at)
         SELECT {project_id:Int64}, {snapshot_id:UUID}, {path:String}, false, bitmapBuild({idx:Array(UInt32)}),
-          bitmapBuild(emptyArrayUInt32()), bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
+          bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
         """,
         Map.merge(params, %{path: path, idx: idx})
       )

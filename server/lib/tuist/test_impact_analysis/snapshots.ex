@@ -1192,16 +1192,15 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
     """
   end
 
-  # The lines each of the snapshot's tests that ran, each suite's setup and
-  # each module's processes outside its tests ran per repository file, as
-  # line sets: the snapshot points to each scope's set
+  # The lines each of the snapshot's tests that ran and each suite's setup
+  # ran per repository file, as line sets: the snapshot points to each scope's set
   # (`test_impact_snapshot_lines`), and the sets the run's week doesn't hold
   # yet are written once (`test_impact_line_sets`) as the numbers of their
   # files' line patterns (`test_impact_line_patterns`), each file's distinct
   # lines written once a week under the week's path numbers
-  # (`test_impact_line_paths`). A suite's and a module's sets are numbered as
-  # their lowest test (`scope_keys_sql/0`); one with no test in the snapshot
-  # has nothing to carry and isn't written.
+  # (`test_impact_line_paths`). A suite's set is numbered as its lowest test
+  # (`scope_keys_sql/0`); one with no test in the snapshot has nothing to
+  # carry and isn't written.
   defp write_lines(project_id, params, ran_at, sql \\ {line_refs_sql(), paths_sql(), patterns_sql(), line_sets_sql()}) do
     {refs, paths, patterns, sets} = sql
     epoch = epoch(ran_at)
@@ -1460,10 +1459,9 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
   end
 
   @doc """
-  SQL defining `suite_keys` (`module_name`, `suite_name`, `test_idx`) and
-  `module_keys` (`module_name`, `test_idx`): the number a suite's or a
-  module's rows of `test_impact_snapshot_lines` have, its lowest test's in
-  the numbering of `{snapshot_id:UUID}`, and of its checkpoint
+  SQL defining `suite_keys` (`module_name`, `suite_name`, `test_idx`): the
+  number a suite's rows of `test_impact_snapshot_lines` have, its lowest
+  test's in the numbering of `{snapshot_id:UUID}`, and of its checkpoint
   `{checkpoint_id:UUID}` when it's an overlay (the zero UUID otherwise).
   """
   def scope_keys_sql do
@@ -1475,8 +1473,7 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
     suite_keys AS (
       SELECT module_name, suite_name, min(test_idx) AS test_idx FROM numbering WHERE suite_name != ''
       GROUP BY module_name, suite_name
-    ),
-    module_keys AS (SELECT module_name, min(test_idx) AS test_idx FROM numbering GROUP BY module_name)
+    )
     """
   end
 

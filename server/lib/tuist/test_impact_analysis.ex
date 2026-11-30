@@ -13,8 +13,7 @@ defmodule Tuist.TestImpactAnalysis do
   1. `test_file_changed`: a changed test file belongs to its suite;
   2. `failed_last_run`: it failed or was flaky where its files are unchanged;
   3. `no_evidence`: it has no evidence of its own, or it's `stale`;
-  4. `impacted`: a file it, its suite's setup or its module's processes
-     executed changed;
+  4. `impacted`: a file it or its suite's setup executed changed;
   5. `unaffected`: skipped.
 
   A changed file that no evidence includes and no tracked pattern matches
