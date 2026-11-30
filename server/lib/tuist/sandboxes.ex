@@ -56,6 +56,8 @@ defmodule Tuist.Sandboxes do
   # 240 seconds per request.
   @restore_timeout to_timeout(second: 200)
   @macos_restore_timeout to_timeout(minute: 31)
+  # A tart-kubelet restart reconnects its host in about 7 s (2026-11).
+  @macos_reconnect_wait_ms 20_000
   @exec_default_timeout_ms 60_000
   @exec_max_timeout_ms 600_000
   # sandboxd ends an exec `timeout_ms` plus 10 s after it starts, then
@@ -1011,49 +1013,10 @@ defmodule Tuist.Sandboxes do
   # host, as on Linux; without an archive, or when no host can restore it,
   # the template boots at once, since waiting for a holder could take as
   # long as a CI job. A popular snapshot is copied out for the next spawn.
-  defp place_and_create(%Sandbox{platform: :darwin} = sandbox, args, %DiskSnapshot{} = disk_snapshot, _prefer) do
-    held = DiskSnapshots.held_nodes(disk_snapshot)
-
-    case Capacity.place(sandbox, &(&1.name in held)) do
-      {:ok, node_name} ->
-        clone_args = Map.put(args, :from_disk_snapshot, disk_snapshot.id)
-        sandbox = Repo.reload!(sandbox)
-
-        case node_call(%{sandbox | node_name: node_name}, "create", clone_args, timeout: @create_timeout) do
-          {:ok, data} ->
-            DiskSnapshots.touch(disk_snapshot, node_name)
-            {:ok, node_name, Map.put(data, "disk_snapshot_id", disk_snapshot.id)}
-
-          {:error, reason} ->
-            Logger.warning("sandboxes: create from a macOS disk snapshot failed",
-              sandbox_id: sandbox.id,
-              disk_snapshot_id: disk_snapshot.id,
-              node: node_name,
-              reason: inspect(reason)
-            )
-
-            DiskSnapshots.forget_if_missing(disk_snapshot, node_name, reason)
-            DiskSnapshots.queue_copies(disk_snapshot)
-            # The host keeps a failed create's record until it deletes it, so
-            # the template boots on another host, unless the host had no
-            # snapshot and so created nothing.
-            refused = if snapshot_missing?(reason), do: [], else: [node_name]
-            sandbox |> release_node() |> create_from_macos_snapshot_archive(args, disk_snapshot, refused)
-        end
-
-      {:error, reason} ->
-        Logger.info("sandboxes: no macOS host holding the disk snapshot can take the sandbox",
-          sandbox_id: sandbox.id,
-          disk_snapshot_id: disk_snapshot.id,
-          node: Enum.join(held, ","),
-          reason: inspect(reason)
-        )
-
-        # Copy it out ahead of the project's next spawn, as a Linux miss does.
-        DiskSnapshots.queue_copies(disk_snapshot)
-        create_from_macos_snapshot_archive(sandbox, args, disk_snapshot, [])
-    end
-  end
+  # A clone its host dropped (a daemon restart) is retried once on the
+  # holders after the host is back.
+  defp place_and_create(%Sandbox{platform: :darwin} = sandbox, args, %DiskSnapshot{} = disk_snapshot, _prefer),
+    do: create_from_held_macos_snapshot(sandbox, args, disk_snapshot, true)
 
   # A node holding the snapshot (its own, or one it was copied to) clones
   # it fastest, so those go first. When none of them can take the sandbox
@@ -1192,6 +1155,83 @@ defmodule Tuist.Sandboxes do
   defp place_macos_create(sandbox, refused), do: Capacity.place(sandbox, &(&1.name not in refused))
 
   defp snapshot_missing?(reason), do: is_binary(reason) and String.contains?(reason, "disk snapshot not found")
+
+  defp create_from_held_macos_snapshot(sandbox, args, disk_snapshot, retry_reconnect?) do
+    held = DiskSnapshots.held_nodes(disk_snapshot)
+
+    case Capacity.place(sandbox, &(&1.name in held)) do
+      {:ok, node_name} ->
+        clone_args = Map.put(args, :from_disk_snapshot, disk_snapshot.id)
+        sandbox = Repo.reload!(sandbox)
+
+        case node_call(%{sandbox | node_name: node_name}, "create", clone_args, timeout: @create_timeout) do
+          {:ok, data} ->
+            DiskSnapshots.touch(disk_snapshot, node_name)
+            {:ok, node_name, Map.put(data, "disk_snapshot_id", disk_snapshot.id)}
+
+          {:error, reason} ->
+            Logger.warning("sandboxes: create from a macOS disk snapshot failed",
+              sandbox_id: sandbox.id,
+              disk_snapshot_id: disk_snapshot.id,
+              node: node_name,
+              reason: inspect(reason)
+            )
+
+            DiskSnapshots.forget_if_missing(disk_snapshot, node_name, reason)
+
+            sandbox
+            |> release_node()
+            |> create_after_failed_macos_clone(args, disk_snapshot, node_name, reason, retry_reconnect?)
+        end
+
+      {:error, reason} ->
+        Logger.info("sandboxes: no macOS host holding the disk snapshot can take the sandbox",
+          sandbox_id: sandbox.id,
+          disk_snapshot_id: disk_snapshot.id,
+          node: Enum.join(held, ","),
+          reason: inspect(reason)
+        )
+
+        # Copy it out ahead of the project's next spawn, as a Linux miss does.
+        DiskSnapshots.queue_copies(disk_snapshot)
+        create_from_macos_snapshot_archive(sandbox, args, disk_snapshot, [])
+    end
+  end
+
+  # A host whose daemon restarted (a rollout) is back within seconds, and
+  # its clone beats the archive's download by a minute. The host also holds
+  # the sandbox's execution reservation until the create is deleted there,
+  # which refused the restore on every other host (2026-11, during a
+  # tart-kubelet rollout).
+  defp create_after_failed_macos_clone(sandbox, args, disk_snapshot, node_name, reason, true = _retry_reconnect?)
+       when reason in [:not_connected, :node_disconnected] do
+    if reconnected_and_cleared?(sandbox, node_name),
+      do: create_from_held_macos_snapshot(sandbox, args, disk_snapshot, false),
+      else: create_after_failed_macos_clone(sandbox, args, disk_snapshot, node_name, reason, false)
+  end
+
+  # The host keeps a failed create's record until it deletes it, so the
+  # template boots on another host, unless the host had no snapshot and so
+  # created nothing.
+  defp create_after_failed_macos_clone(sandbox, args, disk_snapshot, node_name, reason, _retry_reconnect?) do
+    DiskSnapshots.queue_copies(disk_snapshot)
+    refused = if snapshot_missing?(reason), do: [], else: [node_name]
+    create_from_macos_snapshot_archive(sandbox, args, disk_snapshot, refused)
+  end
+
+  # Waits for a macOS host that dropped a create to come back, then deletes
+  # whatever the create left there, which releases its reservation. A
+  # restarted daemon deletes it itself before it reconnects; a host whose
+  # connection only dropped may still be running it. The delete answers
+  # success for a sandbox the host does not hold.
+  defp reconnected_and_cleared?(sandbox, node_name) do
+    with {:ok, _pid, _info} <- Nodes.await_lookup(node_name, @macos_reconnect_wait_ms),
+         {:ok, _data} <- node_call(%{sandbox | node_name: node_name}, "delete", %{sandbox_id: sandbox.id}, []) do
+      true
+    else
+      _ -> false
+    end
+  end
 
   # A capacity refusal, plain or with the host's reason. One joined with
   # another error (a line break) is not only a refusal.
