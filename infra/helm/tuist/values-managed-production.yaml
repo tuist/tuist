@@ -540,6 +540,15 @@ kuraController:
   # Off the processor pool, which has no memory to spare beside the processor.
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
+  # The leader reconciles about 200 instances continuously and sat at about
+  # 470m under the default 500m limit, so passes were throttled.
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "128Mi"
+    limits:
+      cpu: "1"
+      memory: "512Mi"
   # Incident-only Alloy timeout investigation; selections stay in private config.
   # Collect for one hour from the first selected pod's port-4318 sample.
   # No automatic expiry: remove this block through a follow-up PR and normal
