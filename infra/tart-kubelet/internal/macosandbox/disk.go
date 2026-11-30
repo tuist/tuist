@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -230,7 +231,13 @@ func hasImage(ctx context.Context, c *tart.Client, image string) (bool, error) {
 // Preparation is background work, but a cold image must still leave the CI
 // disk floor intact. An already-cached immutable image needs no registry pull,
 // and one the CI store at ciStore holds is cloned from it (seedImage).
-func ensureImage(ctx context.Context, c *tart.Client, ciStore, image string) error {
+//
+// sibling is another release of image's template the caller knows, such as
+// the template's current image for a restore of an earlier one, or "". When
+// the store holds it stacked, image very likely shares its base, so the pull
+// writes only an overlay (about 7 GB) and the floor is pullFloor's overlay
+// one.
+func ensureImage(ctx context.Context, c *tart.Client, ciStore, image, sibling string) error {
 	cached, err := hasImage(ctx, c, image)
 	if err != nil || cached {
 		return err
@@ -243,14 +250,12 @@ func ensureImage(ctx context.Context, c *tart.Client, ciStore, image string) err
 		slog.Info("cloned macOS sandbox template from the CI store", "image", image)
 		return nil
 	}
-	var fs syscall.Statfs_t
-	if err = syscall.Statfs(c.HomeDir, &fs); err != nil {
+	total, free, err := filesystemSize(c.HomeDir)
+	if err != nil {
 		return err
 	}
-	total, free := uint64(fs.Blocks)*uint64(fs.Bsize), uint64(fs.Bavail)*uint64(fs.Bsize)
-	// Runner images occupy roughly 60 GiB; reserve 100 GiB before beginning a
-	// cold pull, in addition to the same 30% free floor as CI image preparation.
-	if free < total*3/10+100*1024*1024*1024 {
+	overlay := sibling != "" && sibling != image && holdsStacked(c.HomeDir, sibling)
+	if free < pullFloor(total, overlay) {
 		return fmt.Errorf("%w: template disk floor", ErrCapacity)
 	}
 	// A cold Xcode image at background QoS can exceed the CI client's normal
@@ -261,7 +266,183 @@ func ensureImage(ctx context.Context, c *tart.Client, ciStore, image string) err
 	slog.Info("preparing macOS sandbox template", "image", image)
 	err = copy.Pull(tart.InBackground(ctx), image)
 	if err == nil {
-		slog.Info("prepared macOS sandbox template", "image", image, "duration", time.Since(started))
+		slog.Info("prepared macOS sandbox template", "image", image, "overlay_only", overlay, "duration", time.Since(started))
 	}
 	return err
+}
+
+// imageCollectInterval spaces collectImages' passes. Runner images are
+// released several times a day; each release leaves one image behind.
+var imageCollectInterval = 30 * time.Minute
+
+// collectImages removes, every imageCollectInterval while the control Pod
+// that configured them stays current, the cached images nothing on the host
+// clones any more. Until 2026-11-30 nothing did: rack hosts held 80 images in
+// this store, every template image seeded since 2026-11-06, and about 590 GB
+// of their disk files no longer shared blocks with the CI store, which had
+// collected its copies. That kept rack hosts at the 15% free floor below which
+// background cache prefetch stops.
+func (m *Manager) collectImages(ctx context.Context, t *TartRuntime, configured []string) {
+	for {
+		if keep, err := m.usedImages(configured); err != nil {
+			slog.Warn("macOS sandbox images not collected", "error", err)
+		} else if err := t.collectImages(ctx, keep); err != nil && ctx.Err() == nil {
+			slog.Warn("macOS sandbox images not collected", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(imageCollectInterval):
+		}
+	}
+}
+
+// usedImages are the images the host may still clone: the configured
+// templates' (prepared or not yet), the prepared ones' (the previous default
+// while a new one is prepared), and the image of every sandbox, warm VM and
+// disk snapshot on the host. A restore of anything else first prepares its
+// image again (cloneArchived).
+func (m *Manager) usedImages(configured []string) (map[string]bool, error) {
+	keep := map[string]bool{}
+	add := func(image string) {
+		if image != "" {
+			keep[image] = true
+		}
+	}
+	for _, image := range configured {
+		add(image)
+	}
+	for _, image := range m.Templates.Images() {
+		add(image)
+	}
+	m.Gate.Lock()
+	for _, r := range m.records {
+		add(r.TemplateTag)
+	}
+	for _, w := range m.warm {
+		if w.rec != nil {
+			add(w.rec.TemplateTag)
+		}
+	}
+	m.Gate.Unlock()
+	snapshots, err := m.Runtime.DiskSnapshots()
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range snapshots {
+		add(s.TemplateTag)
+	}
+	return keep, nil
+}
+
+// collectImages deletes the store's cached images keep does not name. Local
+// VMs are never touched. `tart delete` of a cached image runs Tart's
+// collection (`prune --gc`): it removes the content-store files that no local
+// VM's or cached image's manifest names, so a sandbox or snapshot keeps its
+// base, and every digest record without Tart's `.explicitly-pulled` mark that
+// no tag links to. A digest pull marks its record and seedImage clones the
+// mark with CI's, but nothing ever collected this store before, so the marks
+// of the images kept are made sure of first. A clone that has chosen its
+// image holds images, and the pass waits for the next one rather than for it.
+func (t *TartRuntime) collectImages(ctx context.Context, keep map[string]bool) error {
+	if len(keep) == 0 {
+		return errors.New("no image to keep")
+	}
+	if !t.images.TryLock() {
+		return nil
+	}
+	defer t.images.Unlock()
+	vms, err := t.Client.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, vm := range vms {
+		if vm.Source != "OCI" || !keep[vm.Name] {
+			continue
+		}
+		// A record elsewhere, such as one Tart keeps by tag, has no mark to
+		// make sure of here.
+		if record, ok := cachedRecord(t.Client.HomeDir, vm.Name); ok && isDir(record) {
+			mark := filepath.Join(record, ".explicitly-pulled")
+			if _, err := os.Lstat(mark); os.IsNotExist(err) {
+				if err := os.WriteFile(mark, nil, 0600); err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			}
+		}
+	}
+	_, before, _ := filesystemSize(t.Client.HomeDir)
+	var removed []string
+	for _, vm := range vms {
+		if vm.Source != "OCI" || keep[vm.Name] {
+			continue
+		}
+		if err := t.Client.Delete(ctx, vm.Name); err != nil {
+			slog.Warn("could not remove an unused macOS sandbox image", "image", vm.Name, "error", err)
+			continue
+		}
+		removed = append(removed, vm.Name)
+	}
+	if len(removed) > 0 {
+		_, after, _ := filesystemSize(t.Client.HomeDir)
+		slog.Info("removed unused macOS sandbox images", "removed", len(removed), "images", removed, "freed_bytes", int64(after)-int64(before))
+	}
+	return nil
+}
+
+// pullFloor is the free space a template pull needs before it starts. A cold
+// runner image is roughly 60 GiB, so it reserves 100 GiB beyond the 30% free
+// floor of CI image preparation. An overlay over a base the store holds keeps
+// the 15% floor CI staging keeps for one (podagent roomToPull) plus 8 GiB;
+// should the release have rebuilt its base, the whole image still leaves a
+// rack host near 11% free, above DiskPressure's 10%. On 2026-11-30 rack hosts
+// had 15 to 23% free, so without it no restore of an earlier release could
+// pull, and 4 of the 12 archive restores of the 48 hours before needed one.
+func pullFloor(total uint64, overlay bool) uint64 {
+	const gib = 1024 * 1024 * 1024
+	if overlay {
+		return total*15/100 + 8*gib
+	}
+	return total*3/10 + 100*gib
+}
+
+// holdsStacked reports whether the store caches image as a stacked image with
+// every disk file its manifest names, so a release sharing its base pulls
+// only an overlay.
+func holdsStacked(store, image string) bool {
+	record, ok := cachedRecord(store, image)
+	if !ok {
+		return false
+	}
+	contents, err := recordContents(record)
+	if err != nil || len(contents) == 0 {
+		return false
+	}
+	for _, hex := range contents {
+		if _, err := os.Stat(filepath.Join(store, "cache", "content", "sha256", hex)); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func isDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}
+
+// cachedRecord is where the store keeps the digest-pinned image's cached OCI
+// record, `cache/OCIs/<host>/<repository>/sha256:<hex>`.
+func cachedRecord(store, image string) (string, bool) {
+	host, reference, ok := strings.Cut(image, "/")
+	if !ok {
+		return "", false
+	}
+	repository, digest, ok := strings.Cut(reference, "@")
+	if !ok || !strings.HasPrefix(digest, "sha256:") {
+		return "", false
+	}
+	return filepath.Join(store, "cache", "OCIs", tartHost(host), repository, digest), true
 }

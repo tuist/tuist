@@ -76,6 +76,10 @@ type TartRuntime struct {
 	rootfs atomic.Int64
 	// snapMu orders the renames and deletes of disk snapshot directories.
 	snapMu sync.Mutex
+	// images is held for reading from choosing a cached image to clone until
+	// the clone exists, and for writing while collectImages deletes cached
+	// images, so it never deletes one a clone is about to read.
+	images sync.RWMutex
 }
 
 func (t *TartRuntime) client(r *Record) *tart.Client {
@@ -110,6 +114,13 @@ func (t *TartRuntime) Create(ctx context.Context, r *Record) error {
 // Warm clones and boots a VM up to a ready guest bridge. Nothing in it
 // belongs to a sandbox yet, so a warm VM can wait for one.
 func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
+	t.images.RLock()
+	cloned := false
+	defer func() {
+		if !cloned {
+			t.images.RUnlock()
+		}
+	}()
 	image, ok := t.Templates.Image(r.Template)
 	if !ok {
 		return errors.New("unknown macOS template")
@@ -145,7 +156,10 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	if err := t.roomForClone(ctx, c, r.MemoryMB); err != nil {
 		return err
 	}
-	if err := c.Clone(ctx, source, r.VMName()); err != nil {
+	err := c.Clone(ctx, source, r.VMName())
+	cloned = true
+	t.images.RUnlock()
+	if err != nil {
 		return err
 	}
 	lap("clone")

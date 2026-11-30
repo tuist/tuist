@@ -91,8 +91,9 @@ const defaultImageFile = "default-image"
 // a deploy moved the default to an image 16 of 23 rack hosts had not staged
 // and had no disk floor to pull, and they all left placement for as long.
 func (s *Service) prepareDefault(parent context.Context, control *corev1.Pod, runtime *TartRuntime, image string) (string, error) {
+	previous, readErr := os.ReadFile(filepath.Join(s.Root, defaultImageFile))
 	err := s.withPreparingControl(parent, control, func(ctx context.Context) error {
-		return ensureImage(ctx, runtime.Client, s.CIStore, image)
+		return ensureImage(ctx, runtime.Client, s.CIStore, image, string(previous))
 	})
 	if err == nil {
 		return image, atomicFile(filepath.Join(s.Root, defaultImageFile), []byte(image))
@@ -101,7 +102,6 @@ func (s *Service) prepareDefault(parent context.Context, control *corev1.Pod, ru
 	if parent.Err() != nil || s.checkPreparingControl(parent, control) != nil {
 		return "", err
 	}
-	previous, readErr := os.ReadFile(filepath.Join(s.Root, defaultImageFile))
 	if readErr != nil || len(previous) == 0 || string(previous) == image {
 		return "", err
 	}
@@ -138,13 +138,15 @@ var templateRetryInterval = 5 * time.Minute
 // while the control Pod that configured them stays current, and adds each to
 // templates once its image is in the sandbox store. Each one is usually a CI
 // runner image the host already holds, so seeding it from the CI store takes
-// seconds. A template that fails is retried after the others.
-func (s *Service) prepareTemplates(ctx context.Context, control *corev1.Pod, runtime *TartRuntime, templates *Templates, pending []TemplateConfig) {
+// seconds. A template that fails is retried after the others. previous is
+// the image each template cloned before this configuration, which a release
+// of the same Xcode pulls only an overlay over (ensureImage).
+func (s *Service) prepareTemplates(ctx context.Context, control *corev1.Pod, runtime *TartRuntime, templates *Templates, pending []TemplateConfig, previous map[string]string) {
 	for len(pending) > 0 {
 		var failed []TemplateConfig
 		for _, t := range pending {
 			err := s.withPreparingControl(ctx, control, func(prepareCtx context.Context) error {
-				return ensureImage(prepareCtx, runtime.Client, s.CIStore, t.Image)
+				return ensureImage(prepareCtx, runtime.Client, s.CIStore, t.Image, previous[t.Template])
 			})
 			if ctx.Err() != nil {
 				return
