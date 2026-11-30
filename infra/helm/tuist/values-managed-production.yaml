@@ -1986,20 +1986,20 @@ rackFleet:
           minWarmPoolFloor: 0
           maxLearnedWarmPoolFloor: 11
           maxReplicas: 52
-      # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Only accounts on the
-      # `runner_xcode_bundles` flag run on it (the `tuist` account first), so it
-      # learns the rest from those accounts' jobs. Its image ranks in the
-      # golden budget by demand and staging places it only where it fits, so
-      # it keeps one runner, as 26.6 does: on 2026-11-29 11 rack hosts held it
-      # within an hour of that deploy. It learns up to eleven, as 27.1 does:
-      # Riverside's 27.1 fan-outs (p90 13, up to 37 in the 14 days to
-      # 2026-11-30) moved onto it, and eight would hold fewer warm runners
-      # than the 27.1 pool held for them.
+      # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Every account's Tahoe
+      # 27.0-27.2 profiles run on it since `runner_xcode_bundles` was enabled
+      # globally on 2026-11-30. Its image ranks in the golden budget by demand
+      # and staging places it only where it fits, so it keeps one runner, as
+      # 26.6 does: on 2026-11-29 11 rack hosts held it within an hour of that
+      # deploy. It learns up to sixteen, as 27.2 does: it now takes the jobs of
+      # the 27.0, 27.1 and 27.2 pools (caps 8, 11 and 16), whose combined
+      # arrivals were p99 14 per minute in the 14 days to 2026-11-30, so eleven
+      # would leave the busiest minutes on cold runners.
       "bundle-27":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 1
-          maxLearnedWarmPoolFloor: 11
+          maxLearnedWarmPoolFloor: 16
           maxReplicas: 52
       "27.0-macos-27":
         shapes:
