@@ -4,7 +4,7 @@ How Tuist skips the tests a change can't affect, using the per-test coverage evi
 
 **The invariant.** Coverage evidence only ever removes tests from what default selective testing would run, never adds to it, so off the default branch a coverage run never runs more than a default run. Within that, anything Tuist can't prove unaffected runs: new tests, tests without evidence, and every test whenever selection can't be computed. When coverage can't decide, the run is a plain selective testing run.
 
-The document has two parts. The [shared model](#strategy) (baselines, the rules, impact runs and their shards, storage, the API, the UI and the flag) holds for every build system and is written in build-system terms; a build system plugs in through the [hooks](#what-each-build-system-supplies), though some shared code still reads Xcode's names (listed under the hooks). The [Xcode](#xcode), [Mix](#mix) and [Gradle](#gradle) parts describe what only each client and its evidence do. Xcode, Mix and Gradle select; Cargo gets a part like them when its selection lands.
+The document has two parts. The [shared model](#strategy) (baselines, the rules, impact runs and their shards, storage, the API, the UI and the flag) holds for every build system and is written in build-system terms; a build system plugs in through the [hooks](#what-each-build-system-supplies), though some shared code still reads Xcode's names (listed under the hooks). The [Xcode](#xcode), [Mix](#mix), [Gradle](#gradle) and [Cargo](#cargo) parts describe what only each client and its evidence do. All four select.
 
 ## Strategy
 
@@ -39,7 +39,7 @@ When the project isn't enabled, the baseline request answers `not_enabled`, the 
 | **`affected_modules`** | Which test modules a changed file can affect, from a build graph. | [The generated graph or XcodeGraphMapper](#rule-inputs-on-xcode) |
 | **Applying a skip list** | How whole modules and single tests are kept from running. | [Pruning, `-skip-testing` and a skip file](#applying-the-selection-on-xcode) |
 
-**Cargo** supplies test-scoped evidence, the platform key and its tracked files so far. `tuist cargo nextest run` records `test` evidence, since nextest runs each test in its own process. Plain `cargo test` records no evidence and reports its tests as overlapped, since a binary's tests share one process. Every coverage upload records the target triple as `platform` (see [Cargo](code-coverage.md#cargo)). Cargo has no selection configuration, module hashing, build-context block or `affected_modules` yet, so Rust projects get coverage and evidence but never select.
+**Cargo** supplies every hook but module hashing, which it doesn't have: `tuist.toml` or `Cargo.toml` configuration, `test` evidence from `tuist cargo nextest run` (plain `cargo test` records no test-scoped evidence, so it never selects), the target triple as platform, the generic `scope` (the nextest scheme) instead of a block, its tracked files, `affected_modules` from the workspace's packages, and nextest filtersets. See [Cargo](#cargo).
 
 **Mix** supplies every hook but module hashing, which it doesn't have: `mix.exs` configuration, `test` evidence from ExUnit tests that run alone, no platform, the `mix` block (scheme, OTP application), its tracked files, `affected_modules` from the project's layout, and ExUnit filters. See [Mix](#mix).
 
@@ -173,7 +173,7 @@ A tracked file is one whose change can affect any test without showing in covera
 | Xcode | `Tuist.swift`: `.selectiveTesting(strategy: .coverage(trackedFiles: ["Fixtures/**", "!**/project.pbxproj"]))`, relative to the directory of `Tuist.swift` |
 | Mix | `mix.exs`: `tuist: [selective_testing: [strategy: :coverage, tracked_files: ["priv/gettext/**"]]]`, relative to the project's directory. The client also sends the `lib/**` and `priv/**` of every path dependency inside the repository, which aren't compiled with counters |
 | Gradle | `settings.gradle.kts`: `tuist { selectiveTesting { trackedFiles.addAll(listOf("src/test/resources/**")) } }`, relative to the root project |
-| Cargo | `Cargo.toml`: `[workspace.metadata.tuist.selective_testing] tracked_files = ["tests/fixtures/**"]`, relative to the workspace root, once Cargo selects by coverage |
+| Cargo | `tuist.toml`: `[selective_testing] tracked_files = ["tests/fixtures/**"]`, or the same table under `[workspace.metadata.tuist]` in `Cargo.toml`, relative to the workspace root |
 | Bazel | `tuist.toml`: `[selective_testing] tracked_files = ["testdata/**"]`, relative to the workspace root, once Bazel reports coverage and selects by it |
 
 The request field is the same for every build system, so a client that starts selecting needs no server change beyond `BuildSystem.selects?/1`.
@@ -233,7 +233,7 @@ Both endpoints are in `TuistWeb.API.SelectiveTestingCoverageController`, under `
 `SkippedTest` is `{module, suite?, name?}`, named the same way for every build system. Both responses call the list `skipped_tests`, since a shard read doesn't depend on which selection produced it; the shard read's existing `skip` (the catch-all's identifiers as strings) is unchanged. The runs response includes `skipped_tests` on every `selected` outcome; sharded clients ignore it and read their shard's list.
 
 - **Required stays minimal.** Only what every build system has is required. A required field can't become optional without breaking generated clients.
-- **One block per build system.** Xcode's build context goes in `xcode` and Mix's in `mix`; the server reads only the block of the request's `build_system`. Gradle and Cargo get their own blocks when they need fields. A field moves to the top level only once a second build system needs it.
+- **One block per build system.** Xcode's build context goes in `xcode` and Mix's in `mix`; the server reads only the block of the request's `build_system`. Cargo sends only the generic `scope`; Gradle gets its own block when it needs fields. A field moves to the top level only once a second build system needs it.
 - **`build_system` is recorded, not used.** It's stored on the impact run and shown on its Configuration sub-tab.
 - **New fields are optional**, with a default that keeps today's behaviour. **Values that will grow are strings, not enums**: the CLI's generated client turns enums into frozen Swift enums, so an unknown value would fail decoding.
 
@@ -663,3 +663,52 @@ tuist {
 ### Tests on Gradle
 
 `TuistTestSelectionFunctionalTest` runs real Gradle builds with the configuration cache in a real Git checkout against a mock server: a run with selection off (a baseline, no requests), a selected run (which tests and tasks ran, the requests' `gradle` block, modules and changed files, the report's impact run and skip identifiers), a fallback, a project that isn't enabled, an unreachable server, coverage off, quarantine with selection, test tasks up to date and from the build cache with configuration-cache reuse and one impact run per invocation, a shard's skipped tests and the impact run its shard read names, a skipped test beside a selected parameterized overload of its method, a `--tests` run narrowed to skipped tests, a run whose selection skipped every test (reported once, not by a later build without tests), tracked files sent repository-relative, untracked files left out of the dirty check and the diff. `TuistTestSelectionTest` covers the skip list, `affected_modules`, tracked-file paths and the diff against a real repository. No automated test runs the plugin against a real server; it was checked by hand with a dev server on an open-source build over a sequence of commits.
+
+## Cargo
+
+What only the Cargo client (`tuist cargo`, `cli/Sources/TuistCargoCommand`) and its evidence do. The client is `CargoTestImpact`, a port of `TestImpactSelector` that shares its server services and `GitController+TestImpact.swift`'s diff.
+
+### Configuration
+
+```toml
+# tuist.toml, or under [workspace.metadata.tuist] in Cargo.toml
+[test_insights.coverage]
+upload = true
+
+[selective_testing]
+strategy = "coverage"
+tracked_files = ["tests/fixtures/**"]
+```
+
+- **Only `tuist cargo nextest run` selects, and only with coverage.** Nextest runs each test in its own process, so every test records `test` evidence. Plain `cargo test` runs a binary's tests in one process, so no test of it records evidence and every one would be `no_evidence`; it asks nothing and runs every test. Its runs report the scheme `cargo test`, a scope of their own, so they never become a nextest run's baseline either.
+- **Turning it off** is `TUIST_TEST_SELECTIVE_TESTING=0`, the variable behind `tuist test --no-selective-testing`, since `tuist cargo` forwards its arguments to Cargo unchanged. Nothing is skipped and no impact run is created; the run still records evidence.
+
+### No hashing step
+
+As on Mix, coverage decides every test: the unit is the nextest binary ID (`<package>` for a library's unit tests, `<package>::<target>` otherwise), as runs report it; the runs request lists every binary nextest enumerates with `skipped: false`; and a run with a reason runs everything.
+
+### Scope, platform and build context
+
+- **The scope** is the run's nextest scheme (`TUIST_SCHEME`, `nextest` by default), sent as the generic `scope` in both requests and stored as `build_context`'s `scheme`. There's no `cargo` block.
+- **The platform** is the target triple every coverage upload records, so a baseline is a run on the same target.
+
+### Rule inputs on Cargo
+
+- **Tracked files.** Cargo's `tracked_file_globs` in `GitHistory` (manifests, `Cargo.lock`, `build.rs`, Cargo and nextest configuration, toolchain pins), then the project's `tracked_files`, resolved from the workspace root.
+- **`affected_modules`**: every binary of the workspace package whose directory holds the changed file, since any file of a package can add tests to its library, binaries or integration tests. The server reads it only for added files, so a binary that gained a file is never skipped whole.
+- **The diff, deepening and timeouts** are the CLI's ([Rule inputs on Xcode](#rule-inputs-on-xcode)). The run's Git history goes up before the baseline request.
+
+### Applying the selection on Cargo
+
+The skip list becomes a nextest filterset: `binary_id(=<module>)` for a whole binary, `test(=<suite>::<name>)` for a test (a test's suite and name split its Rust path at its last `::`), and `test(/^<suite>::/)` for a suite. `not (…)` of it is intersected with the run's own `-E` filtersets, which nextest unites when repeated, and `--no-tests pass` is added so a selection of nothing passes. A test the server hasn't seen runs because nothing names it.
+
+- **The run's coverage is partial** when the skip list holds anything, so the fold writes an overlay rather than a checkpoint.
+- **Shards.** `tuist cargo test-build` decides once and plans only the binaries with something selected (all of them when nothing is), with `test_impact_run_id`; each shard applies the run's whole list from the shard read to its binaries and reports the run.
+- `test_impact_run_id` goes on every nextest test upload of the invocation, a run with a reason included.
+
+**Output**, on standard error: `Tuist: coverage-based test selection: N of R tests selected, S skipped`, then the binaries with nothing selected, or `Tuist: coverage-based test selection not applied:` with the reason and matched path.
+
+### Tests
+
+- `CargoTestImpactTests`: the filterset (whole binaries, tests with and without a suite, suites, other shards' binaries), its intersection with the run's filtersets, `affected_modules` across nested packages, and tracked files resolved to the repository.
+- Server: the Cargo cases in `runs_test.exs` (a selection from nextest evidence scoped by scheme and target, plain `cargo test`'s scheme and another target finding no baseline, a `Cargo.lock` fallback, a module-granular shard plan).

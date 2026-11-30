@@ -243,7 +243,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       organization: organization,
       project: project
     } do
-      project |> Ecto.Changeset.change(build_system: :cargo) |> Tuist.Repo.update!()
+      project |> Ecto.Changeset.change(build_system: :bazel) |> Tuist.Repo.update!()
 
       assert_raise NotFoundError, fn ->
         live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
