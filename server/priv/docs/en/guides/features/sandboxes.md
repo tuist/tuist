@@ -7,11 +7,6 @@
 ---
 # Sandboxes {#sandboxes}
 
-> [!IMPORTANT]
-> **Invite-only**
->
-> Tuist Sandboxes, both Linux and macOS, are currently invite-only while we scale capacity. [Reach out](mailto:contact@tuist.dev) or ping us in the [community Slack](https://slack.tuist.dev) to request access for your account. Pricing will be announced when Sandboxes become generally available.
-
 A sandbox is a virtual machine where a coding agent runs its commands and edits its files. Each agent session gets its own sandbox, which keeps its checkout, build products and installed tools for the life of the session. When the agent goes idle, the sandbox pauses; the next message resumes it where it left off.
 
 Sandboxes run on the same fleet as <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>, next to your team's <.localized_link href="/guides/features/cache">cache</.localized_link>, so an agent's builds can use the same cached artifacts as your CI and local machines.
@@ -37,10 +32,10 @@ tuist auth login
 ### 2. Create a sandbox {#cli-create}
 
 ```bash
-tuist sandbox create --platform macos
+tuist sandbox create
 ```
 
-Omit `--platform` for Linux. Pass `--xcode` with a version, such as `--xcode 26.1.1`, for a Mac with that [Xcode](#xcode); it implies `--platform macos`. Pass `--vcpus` with `--memory-gb` for a larger [shape](#platforms), `--guaranteed-vcpus` to guarantee a Linux sandbox more [CPU](#guaranteed-cpu), and `--workspace-gb` for a larger disk. The sandbox runs for two hours from creation, and again from each resume; pass `--lifetime-minutes` for between 5 minutes and a day. When its lifetime ends, its running commands are cancelled and it's paused and archived, keeping its files, so a forgotten sandbox stops using your account's capacity. The command returns once the sandbox is running and prints its details, including its ID. When every host is busy, such as while CI jobs hold the shared Macs, the server waits 25 seconds for one before the create fails with `fleet_busy`; pass `--wait-timeout 5m` to keep trying for up to 5 minutes (at most an hour), with the reason repeated on stderr about once a minute. It uses the account of the Tuist project in the current directory; pass `--account` to choose another.
+This creates a Linux sandbox. Pass `--platform macos` for a Mac. Pass `--xcode` with a version, such as `--xcode 26.1.1`, for a Mac with that [Xcode](#xcode); it implies `--platform macos`. Pass `--vcpus` with `--memory-gb` for a larger [shape](#platforms), `--guaranteed-vcpus` to guarantee a Linux sandbox more [CPU](#guaranteed-cpu), and `--workspace-gb` for a larger disk. The sandbox runs for two hours from creation, and again from each resume; pass `--lifetime-minutes` for between 5 minutes and a day. When its lifetime ends, its running commands are cancelled and it's paused and archived, keeping its files, so a forgotten sandbox stops using your account's capacity. The command returns once the sandbox is running and prints its details, including its ID. When every host is busy, such as while CI jobs hold the shared Macs, the server waits 25 seconds for one before the create fails with `fleet_busy`; pass `--wait-timeout 5m` to keep trying for up to 5 minutes (at most an hour), with the reason repeated on stderr about once a minute. It uses the account of the Tuist project in the current directory; pass `--account` to choose another.
 
 ### 3. Run commands {#cli-exec}
 
@@ -168,6 +163,22 @@ Choose one with `xcode_version` (`--xcode` in the CLI), using the exact version,
 - **A version Tuist doesn't offer is refused**, and the error lists the versions you can choose, so you know what is available right now.
 - **Tuist doesn't read your repository's `.xcode-version`.** You, or the agent that asks for the Mac, choose the version. The MCP tool and the Tuist Mac plugin tell agents to match the version the project pins.
 - **A sandbox keeps its Xcode for life.** To build with another Xcode, create a new sandbox. `xcodebuild -version` shows which Xcode a Mac runs.
+
+## Pricing and limits {#pricing}
+
+Sandboxes cost the same as <.localized_link href="/guides/features/runners">Tuist Runners</.localized_link>. A **macOS sandbox** costs $0.05 for each minute it runs ($3 an hour), the price of an 8 vCPU macOS runner, whatever its memory: each Mac hosts only two macOS virtual machines, so a smaller one takes the same room. **Linux sandboxes** are priced on the Linux runners' rate card, so the same work costs the same in a sandbox as on a runner of its shape:
+
+| Linux | Price |
+| --- | --- |
+| CPU | $0.048 per vCPU-hour |
+| Memory | $0.006 per GiB-hour |
+
+- **A running Linux sandbox** is billed for its memory, and every 30 seconds for the CPU it used, never less than its [guarantee](#guaranteed-cpu). An 8 GiB sandbox with 2 guaranteed vCPUs costs at least $0.144 an hour.
+- **A running macOS sandbox** is billed $0.05 a minute.
+- **Paused and archived sandboxes** aren't billed.
+- **Free allowance:** the runners' free monthly allowance covers sandboxes too, shared between both: 100 macOS minutes and 2,500 Linux minutes, where a Linux minute is a minute of a 2 vCPU, 8 GB machine ($0.0024). `tuist sandbox analytics` and the dashboard's **Sandboxes** page show your usage.
+
+New accounts can run **[TBD: limits for new accounts]** at once. Each account can create up to 10 sandboxes a minute. [Reach out](mailto:contact@tuist.dev) when you need higher limits.
 
 ## Security {#security}
 
