@@ -5889,7 +5889,7 @@ there would be hold-and-wait on the pool they are waiting for.
 
 ### Kura remote-execution read shed burst
 
-Proposed. Not yet created in Grafana.
+Live as [rule `kura-reapi-shed-burst`](https://tuist.grafana.net/alerting/grafana/kura-reapi-shed-burst/view) since 2026-12-01.
 
 ```promql
 max by (cluster, region, pod) (
@@ -5904,8 +5904,9 @@ max by (cluster, region, pod) (
 - Severity: warning
 - Production Pulse only (`cg3i1jh2k1v5sb`). Folder `Alerts`, group `Cache`.
   No contact point on the rule: the policy tree sends it to Slack, and it
-  never pages. **No Data: Normal**, **Error: Keep Last State**, like
-  **Kura shedding remote-execution reads**.
+  never pages. **No Data: Normal**, **Error: Error** (a failed evaluation
+  raises a `DatasourceError` alert; the Grafana API used to create it does not
+  accept Keep Last State).
 - Summary: `Kura pod {{ $labels.pod }} in {{ $labels.region }} refused
   {{ $values.A.Value | printf "%.0f" }} remote-execution reads at the
   materialization limit in the last hour ({{ $labels.cluster }})`
@@ -5913,7 +5914,7 @@ max by (cluster, region, pod) (
   [`kura-materialization-shed-burst-alert-rules.json`](kura-materialization-shed-burst-alert-rules.json)
   (UID `kura-reapi-shed-burst`) and tested by
   `test-kura-materialization-shed-burst-alert.py` with promtool. Grafana does
-  not import the JSON; create the rule separately.
+  not import the JSON; publish rule changes separately.
 
 The kura-controller's learned memory floor (`memory_autosize.go`) responds
 only to `reapi_materialization` sheds. It raises an instance's floor one band
