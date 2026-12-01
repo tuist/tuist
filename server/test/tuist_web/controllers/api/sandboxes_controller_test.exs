@@ -944,10 +944,20 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert env["TUIST_OIDC_TOKEN"] != token
     end
 
-    test "a prepared Mac's background boot signs its creator in and starts the compilation cache proxy", %{conn: conn} do
-      {conn, account} = member_conn(conn, :user)
-      member = Authentication.authenticated_subject(conn)
-      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+    test "a repository Mac's background boot signs it in with the CI grant and starts the compilation cache proxy", %{
+      conn: conn
+    } do
+      {_conn, account} = member_conn(conn, :user)
+
+      sandbox =
+        sandbox_fixture(
+          account: account,
+          state: :running,
+          node_name: "node-a",
+          platform: :darwin,
+          repository: "tuist/tuist"
+        )
+
       test = self()
 
       stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
@@ -959,16 +969,21 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       end)
 
       # The proxy's agent exited at login without a session, so the command
-      # stores one from its creator's identity and then starts the agent.
-      assert {:ok, _command} = Devices.boot_in_background(sandbox, member)
+      # stores one and then starts the agent. Its creator may hold only the
+      # `mcp` preset, so the Mac signs in with its snapshot build's CI grant.
+      assert {:ok, _command} = Devices.boot_in_background(sandbox)
       assert_received {:env, env}
-      assert "tuist-sandbox-" <> _ = env["TUIST_OIDC_TOKEN"]
+      assert "tuist-sandbox-" <> _ = token = env["TUIST_OIDC_TOKEN"]
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(json_response(exchange(token), :ok)["access_token"])
+      assert claims["sub"] == to_string(account.id)
+      assert claims["scopes"] == ["ci"]
 
       assert env["TUIST_COMMAND"] =~
                ~r/"\$tuist" auth token .*launchctl kickstart "gui\/\$\(id -u\)\/tuist.cas-proxy".*xcrun simctl boot/s
 
-      # Without a creator it still boots the simulator, signed in as nobody.
-      assert {:ok, _command} = Devices.boot_in_background(Repo.reload!(sandbox))
+      # A Mac created for no repository gets no credential.
+      bare = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      assert {:ok, _command} = Devices.boot_in_background(bare)
       assert_received {:env, env}
       refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
     end

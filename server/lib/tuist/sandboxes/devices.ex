@@ -97,7 +97,10 @@ defmodule Tuist.Sandboxes.Devices do
   # snapshot holds (166 s and 2,231 Swift compiles against 14 s and 13 with
   # the proxy, measured 2026-12-01). This command's identity signs the CLI in
   # (`tuist auth token` stores the session, as any token lookup does) and the
-  # agent starts on it. A running proxy is left alone.
+  # agent starts on it. A running proxy is left alone. The identity is the
+  # Mac's own, not its creator's: MCP and Claude Code session credentials hold
+  # only the `mcp` preset, which grants no account cache access, so a
+  # creator's identity left the proxy stopped on every session's Mac.
   @start_cache_proxy_script """
   target="$HOME/.local/state/tuist/cas-launch-target.json"
   if [ -n "${TUIST_OIDC_TOKEN:-}" ] && [ -f "$target" ]; then
@@ -156,13 +159,17 @@ defmodule Tuist.Sandboxes.Devices do
   first boot took 20–28 seconds until ready and the Mac stayed busy for
   about a minute after (measured on Xcode 27.2, 2026-11).
 
-  Before that it starts the compilation cache proxy, signed in as
-  `started_by` (the caller creating the Mac, whose cache access bounds the
-  command's credential, as for their own commands).
+  Before that it starts the compilation cache proxy, signed in with the CI
+  grant the Mac's snapshot was built with (`:repository_mac`, see
+  `Tuist.Sandboxes.CommandCredentials`).
   """
-  def boot_in_background(%Sandbox{platform: :darwin} = sandbox, started_by \\ nil) do
-    params = %{command: "/bin/bash", args: ["-c", @background_boot_script], timeout_ms: to_timeout(minute: 5)}
-    Commands.start(sandbox, if(started_by, do: Map.put(params, :started_by, started_by), else: params))
+  def boot_in_background(%Sandbox{platform: :darwin} = sandbox) do
+    Commands.start(sandbox, %{
+      command: "/bin/bash",
+      args: ["-c", @background_boot_script],
+      timeout_ms: to_timeout(minute: 5),
+      started_by: :repository_mac
+    })
   end
 
   @doc """
