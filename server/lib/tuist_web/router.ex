@@ -1573,6 +1573,7 @@ defmodule TuistWeb.Router do
     put "/atlas/accounts/:account_id/runner-trial", AtlasAccountsController, :update_runner_trial
 
     get "/atlas/kura/rollout", AtlasKuraRolloutsController, :show
+    post "/atlas/kura/rollout/:id/resume", AtlasKuraRolloutsController, :resume
 
     post "/atlas/db/query", AtlasDatabaseController, :query
     get "/atlas/db/tables", AtlasDatabaseController, :tables

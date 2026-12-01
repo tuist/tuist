@@ -1,9 +1,9 @@
 defmodule Tuist.Ops.KuraRollouts do
   @moduledoc """
-  Read-only view of a Kura fleet rollout for Atlas, the counterpart of the
+  View of a Kura fleet rollout for Atlas, the counterpart of the
   `/ops/kura/rollouts/:id` page: the rollout's state and pause reason, its
   per-wave progress, the servers still holding a wave open, and its
-  recent audit trail.
+  recent audit trail. The only write is resuming a paused rollout.
   """
 
   alias Tuist.Kura.Rollout
@@ -22,6 +22,42 @@ defmodule Tuist.Ops.KuraRollouts do
       nil -> {:error, :resource_not_found}
     end
   end
+
+  @resume_fields ~w(expected_paused_at reason actor interface)
+
+  @doc """
+  Resumes the paused rollout `id` for Atlas, exactly as the ops page's
+  resume does, provided it is still the pause the caller read
+  (`expected_paused_at`). Returns the rollout as `get/1` shows it.
+  """
+  def resume(id, params) do
+    with {:ok, expected_paused_at, actor, reason} <- validate_resume(params),
+         %Rollout{} = rollout <- Rollouts.get_rollout(id) || {:error, :resource_not_found},
+         {:ok, _rollout} <- Rollouts.resume(rollout, actor, reason, expected_paused_at: expected_paused_at) do
+      get(id)
+    else
+      {:error, {:not_resumable, _status}} -> {:error, :not_resumable}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  defp validate_resume(params) when is_map(params) do
+    with true <- Enum.all?(Map.keys(params), &(&1 in @resume_fields)),
+         true <- params["interface"] in ~w(mcp worker api),
+         reason when is_binary(reason) and byte_size(reason) in 1..1000 <- params["reason"],
+         true <- String.trim(reason) != "",
+         %{"id" => id, "email" => email} = actor when map_size(actor) == 2 <- params["actor"],
+         {:ok, _} <- Ecto.UUID.cast(id),
+         true <- is_binary(email) and byte_size(email) in 1..320,
+         paused_at when is_binary(paused_at) <- params["expected_paused_at"],
+         {:ok, paused_at, _offset} <- DateTime.from_iso8601(paused_at) do
+      {:ok, DateTime.truncate(paused_at, :second), email, reason}
+    else
+      _ -> {:error, :invalid_request}
+    end
+  end
+
+  defp validate_resume(_params), do: {:error, :invalid_request}
 
   defp fetch(nil), do: Rollouts.active_rollout() || Rollouts.latest_rollout()
   defp fetch(id), do: Rollouts.get_rollout(id)

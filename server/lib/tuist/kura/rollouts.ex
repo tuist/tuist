@@ -1629,10 +1629,17 @@ defmodule Tuist.Kura.Rollouts do
   infrastructure reason would stay a dead end until an unrelated Kura
   release re-triggered scheduling.
   """
-  def resume(%Rollout{} = rollout, actor, reason) when is_binary(actor) do
+  def resume(%Rollout{} = rollout, actor, reason, opts \\ []) when is_binary(actor) do
     reset_tick_health_cache()
+    expected_paused_at = Keyword.get(opts, :expected_paused_at)
 
     with_locked_rollout(rollout.id, fn
+      # A caller that read the pause (Atlas) names it, so a resume decided
+      # for one pause never lifts a later one.
+      %Rollout{status: :paused, paused_at: paused_at}
+      when not is_nil(expected_paused_at) and paused_at != expected_paused_at ->
+        {:error, :stale_revision}
+
       %Rollout{status: :paused} = rollout ->
         reattempt_non_converged(rollout)
 
