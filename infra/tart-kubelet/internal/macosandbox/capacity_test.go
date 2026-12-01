@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -93,7 +94,7 @@ func TestRecoveryRecreatesChargeWhileAdmissionRevoked(t *testing.T) {
 	if err := k.Hold(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+r.SandboxID, metav1.GetOptions{})
+	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(r.SandboxID, "mac-1"), metav1.GetOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,10 +107,12 @@ func TestRecoveryRecreatesChargeWhileAdmissionRevoked(t *testing.T) {
 	}
 }
 
-// The server tries one Mac after another for a restore, and the reservation
-// Pod is named after the sandbox, so a Mac whose create was refused can find
-// it held by another Mac.
-func TestRefusedCreateLeavesAnotherMacsReservationAndCIUnblocked(t *testing.T) {
+// When a Mac stops answering mid-create, the server creates the sandbox on
+// another Mac while the first still holds its reservation until it deletes
+// the incomplete create. Each Mac holds its own (2026-12-01: named after the
+// sandbox alone, every fallback failed with "execution reservation ownership
+// changed").
+func TestCreateSucceedsWhileAnotherMacHoldsTheSameSandbox(t *testing.T) {
 	k, _, record := capacityFixture()
 	m, _, _, args := harness(t)
 	args.SandboxID = record.SandboxID
@@ -119,21 +122,45 @@ func TestRefusedCreateLeavesAnotherMacsReservationAndCIUnblocked(t *testing.T) {
 	if err := other.Hold(ctx, &Record{NodeUID: "node-2", CreateArgs: args}); err != nil {
 		t.Fatal(err)
 	}
-	if m.Create(ctx, args) == nil {
-		t.Fatal("created over another Mac's reservation")
+	if err := m.Create(ctx, args); err != nil {
+		t.Fatalf("create refused while another Mac holds the sandbox: %v", err)
 	}
-	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{})
+	if err := m.Delete(ctx, args.SandboxID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("own reservation not released: %v", err)
+	}
+	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-2"), metav1.GetOptions{})
 	if err != nil || pod.Spec.NodeName != "mac-2" || pod.DeletionTimestamp != nil {
 		t.Fatalf("released another Mac's reservation: %v", err)
 	}
-	service := &Service{manager: m, capacity: k, ready: true}
-	release, err := service.LaunchGuard(ctx, "ci")
-	if err != nil {
-		t.Fatalf("CI launch blocked: %v", err)
+}
+
+// A reservation created before names included the Mac keeps working until the
+// sandbox leaves it, and another Mac's legacy one is never released.
+func TestLegacyReservationIsHeldAndReleasedOnlyByItsMac(t *testing.T) {
+	k, _, r := capacityFixture()
+	ctx := context.Background()
+	legacy := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: legacyReservationName(r.SandboxID), Namespace: Namespace, Labels: map[string]string{RoleLabel: "execution", IDLabel: r.SandboxID}, Annotations: map[string]string{NodeUIDAnnotation: "node-1"}, Finalizers: []string{ReservationFinalizer}}, Spec: corev1.PodSpec{NodeName: "mac-1", Containers: []corev1.Container{{Name: "sandbox", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("8"), corev1.ResourceMemory: resource.MustParse("8192Mi")}}}}}}
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Create(ctx, legacy, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
 	}
-	release()
-	if err := m.Delete(ctx, args.SandboxID); err != nil {
-		t.Fatalf("server delete of the refused sandbox failed: %v", err)
+	other := &KubeCapacity{Kube: k.Kube, Node: "mac-2", NodeUID: "node-2", Namespace: Namespace}
+	if err := other.Release(ctx, &Record{NodeUID: "node-2", CreateArgs: r.CreateArgs}); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.Hold(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(r.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("second reservation created beside the legacy one: %v", err)
+	}
+	if err := k.Release(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, legacyReservationName(r.SandboxID), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("legacy reservation not released: %v", err)
 	}
 }
 
@@ -146,7 +173,7 @@ func TestCILaunchRepairsForceDeletedResidentCharge(t *testing.T) {
 	if err := m.Create(ctx, args); err != nil {
 		t.Fatal(err)
 	}
-	if err := k.Kube.CoreV1().Pods(Namespace).Delete(ctx, "macos-sbx-"+args.SandboxID, metav1.DeleteOptions{}); err != nil {
+	if err := k.Kube.CoreV1().Pods(Namespace).Delete(ctx, reservationName(args.SandboxID, "mac-1"), metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	service := &Service{manager: m, capacity: k, ready: true}
@@ -155,7 +182,7 @@ func TestCILaunchRepairsForceDeletedResidentCharge(t *testing.T) {
 		t.Fatal(err)
 	}
 	release()
-	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{})
+	pod, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{})
 	if err != nil || len(pod.Finalizers) != 1 || runtime.states[args.SandboxID] != "running" {
 		t.Fatalf("resident charge not repaired: %v", err)
 	}

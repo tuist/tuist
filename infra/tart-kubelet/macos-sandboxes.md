@@ -132,10 +132,15 @@ sandbox vCPU, memory and disk limits bound how much of it that account can take.
 The server reserves native CPU, RAM and one VM slot in a PostgreSQL transaction
 under a per-node advisory lock. It binds ownership to the Kubernetes Node UID;
 reusing a node name cannot move a checkpoint to a replacement machine.
-The host's execution reservation Pod is named after the sandbox
-(`macos-sbx-<id>`), so a restore the server passes from one refusing Mac to the
-next can find it held by another Mac. Releasing it is then a no-op on this Mac;
-refusing would strand the record, whose every `Hold` fails the CI launch guard.
+The host's execution reservation Pod is named after the sandbox and the Mac
+(`macos-sbx-<id>-<node hash>`). When a Mac stops answering mid-create, the
+server creates the sandbox on another Mac while the first still holds its
+reservation until it deletes the incomplete create; named after the sandbox
+alone, every such fallback failed with "execution reservation ownership
+changed" (2026-12-01). A reservation from before keeps its old name
+(`macos-sbx-<id>`) on its Mac until the sandbox leaves it; releasing one bound
+to another Mac is a no-op, since refusing would strand the record, whose every
+`Hold` fails the CI launch guard.
 A retried restore matches its journal by the archive's checksum and size, not
 its presigned URL, which the server signs anew for every attempt.
 Account sandbox concurrency quotas also apply to native creation and resume,

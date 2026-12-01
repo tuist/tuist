@@ -99,7 +99,7 @@ func TestWarmPodBootsAsWarmCapacityAndCreateClaimsIt(t *testing.T) {
 	if !m.onWarmVM(a.SandboxID) {
 		t.Fatal("create did not report the warm VM")
 	}
-	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+a.SandboxID, metav1.GetOptions{}); err != nil {
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(a.SandboxID, "mac-1"), metav1.GetOptions{}); err != nil {
 		t.Fatalf("the sandbox's execution reservation is missing: %v", err)
 	}
 	if _, err := k.Kube.CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
