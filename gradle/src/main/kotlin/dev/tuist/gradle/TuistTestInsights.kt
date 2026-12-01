@@ -790,8 +790,10 @@ abstract class TuistTestInsightsService :
                 logger.warn("Tuist: Coverage is only reported from a Git checkout; ${projectDir.path} is not one.")
                 null
             } else {
+                // Only changes to tracked files make a run dirty, as for the CLI and selection's check:
+                // on CI, untracked files are mostly what the job wrote.
                 val dirty = try {
-                    ProcessGitRunner(repository.root).capture(listOf("status", "--porcelain")).isNotBlank()
+                    ProcessGitRunner(repository.root).capture(listOf("status", "--porcelain", "--untracked-files=no")).isNotBlank()
                 } catch (_: Exception) {
                     false
                 }

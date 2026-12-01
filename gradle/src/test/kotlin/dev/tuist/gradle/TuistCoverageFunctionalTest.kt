@@ -527,6 +527,16 @@ class TuistCoverageFunctionalTest {
     }
 
     @Test
+    fun `untracked files alone keep the coverage run clean and its listing uploaded`() {
+        File(projectDir, "written-by-the-job.txt").writeText("untracked\n")
+
+        val run = run(runner("test").build())
+
+        assertEquals(false, run.get("git_dirty").asBoolean)
+        assertNotNull(requests.firstOrNull { it.first == "$apiPath/git-history/listings" })
+    }
+
+    @Test
     fun `tests JUnit runs at the same time in one JVM are reported as overlapped, with their target's evidence`() {
         write(
             "core/build.gradle.kts",
