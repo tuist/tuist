@@ -227,6 +227,11 @@ public struct ResourcesProjectMapper: ProjectMapping {
         var base = modifiedTarget.settings?.base ?? SettingsDictionary()
         base["PACKAGE_RESOURCE_BUNDLE_NAME"] = .string(bundleName)
         base["PACKAGE_RESOURCE_TARGET_KIND"] = .string("regular")
+        // Xcode adds files created after generation to every target sharing a synchronized folder, and this target's
+        // exceptions only cover the resources present at generation. Resources belong in the companion bundle (a
+        // static product can't ship them), so exclude resource file types here, the way the bundle excludes sources.
+        // Excluding by name only adds to the user's exclusions; re-including sources instead would override them.
+        if !partition.originalTargetFolders.isEmpty { excludeStaticTargetResources(in: &base) }
         modifiedTarget.settings = modifiedTarget.settings?.with(base: base)
             ?? Settings(base: base, configurations: [:])
 
@@ -360,4 +365,27 @@ public struct ResourcesProjectMapper: ProjectMapping {
             target.sources.append(SourceFile(path: path))
         }
     }
+}
+
+/// Resource extensions a static target with a companion bundle never needs in its own build phases. Catalogs
+/// (`xcassets`, `xcstrings`) and Core Data models drive code generation on the target, and DocC catalogs hold
+/// `md` and `tutorial` files, so they stay. Unknown extensions still need `tuist generate` to be routed.
+private let staticTargetExcludedResourceExtensions: [String] = {
+    let kept: Set<String> = ["xcstrings", "xcassets", "xcdatamodeld", "xcmappingmodel", "md", "tutorial", "bundle", "app"]
+    let common = [
+        "png", "jpg", "jpeg", "gif", "heic", "webp", "pdf", "svg", "ttf", "otf", "ttc", "woff", "woff2",
+        "html", "css", "csv", "xml", "lottie", "caf", "m4a", "aiff", "scn", "usdz", "reality",
+    ]
+    var seen = Set<String>()
+    return (Target.validResourceExtensions + Target.validResourceCompatibleFolderExtensions + common)
+        .filter { !kept.contains($0) && seen.insert($0).inserted }
+}()
+
+private func excludeStaticTargetResources(in settings: inout SettingsDictionary) {
+    let existing: [String] = switch settings["EXCLUDED_SOURCE_FILE_NAMES"] {
+    case let .array(values): values
+    case let .string(value): [value]
+    case .none: ["$(inherited)"]
+    }
+    settings["EXCLUDED_SOURCE_FILE_NAMES"] = .array(existing + staticTargetExcludedResourceExtensions.map { "*.\($0)" })
 }
