@@ -51,7 +51,7 @@ An agent mostly reads, thinks and waits, then builds in bursts. A machine sized 
 
 Tuist's roots are in the Apple ecosystem, so of course we have macOS sandboxes, too. If you need to build on Apple platforms, you can start your session in a macOS sandbox and get access to all the tools you need in your day-to-day, like Xcode and simulators. They run exclusively on M5 Pros, with remote caching and selective testing out of the box, so you can make the most of your macOS minutes.
 
-We additionally integrate with harnesses like Amp, Claude Code and Claude Managed Agents. And you (or your agent) can create and drive a Mac through the Tuist CLI, API or MCP server. The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
+We additionally integrate with harnesses like [Amp](https://tuist.dev/en/docs/guides/features/sandboxes/amp), [Claude Code](https://tuist.dev/en/docs/guides/features/sandboxes/claude#claude-code) and [Claude Managed Agents](https://tuist.dev/en/docs/guides/features/sandboxes/claude#managed-agents). And you (or your agent) can create and drive a Mac through the [Tuist CLI](https://tuist.dev/en/docs/guides/features/sandboxes#cli), API or [MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp). The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
 
 ### Or keep the agent on Linux with a Mac sidecar
 
