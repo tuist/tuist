@@ -33,6 +33,31 @@ defmodule TuistWeb.SandboxesLiveTest do
     conn |> recycle() |> assign(:selected_account, account) |> log_in_user(member)
   end
 
+  test "snapshot history shows failed output safely and only to administrators", %{conn: conn, account: account} do
+    environment = agent_environment_fixture(account: account)
+    {:ok, build} = Tuist.Sandboxes.DiskSnapshots.start_build(environment, "acme/app", "hash")
+
+    Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed",
+      stderr: "<script>alert('setup')</script>",
+      logs_available: true
+    )
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/sandboxes/snapshot-builds")
+    assert has_element?(view, "#snapshot-builds-table", "acme/app")
+
+    assert has_element?(
+             view,
+             "#sidebar-sandboxes a[href='/#{account.name}/sandboxes/snapshot-builds'] [data-selected]"
+           )
+
+    refute has_element?(view, "#sidebar-sandboxes a[href='/#{account.name}/sandboxes/instances'] [data-selected]")
+    {:ok, detail, _} = live(conn, ~p"/#{account.name}/sandboxes/snapshot-builds/#{build.id}")
+    assert has_element?(detail, "#snapshot-build-stderr", "<script>alert('setup')</script>")
+    refute has_element?(detail, "#snapshot-build-stderr script")
+    member_conn = log_in_with_role(conn, account, :user)
+    assert_raise NotFoundError, fn -> live(member_conn, ~p"/#{account.name}/sandboxes/snapshot-builds") end
+  end
+
   describe "feature flag" do
     test "the pages do not exist while the flag is off", %{conn: conn, account: account} do
       stub(FeatureFlags, :sandboxes_enabled?, fn _ -> false end)

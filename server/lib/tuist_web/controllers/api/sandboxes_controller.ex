@@ -496,6 +496,34 @@ defmodule TuistWeb.API.SandboxesController do
     end
   end
 
+  operation(:list_snapshot_builds,
+    summary: "List repository snapshot setup builds (30-day history). Requires account administration.",
+    operation_id: "listRepositorySnapshotBuilds",
+    parameters: SandboxSchemas.parameters(:list_snapshot_builds),
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Builds", "application/json", SandboxSchemas.response(:list_snapshot_builds)},
+        bad_request: {"Invalid pagination", "application/json", Error}
+      })
+  )
+
+  def list_snapshot_builds(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:list_snapshot_builds, account, string_keys(params)))
+
+  operation(:show_snapshot_build,
+    summary: "Get a repository snapshot build and retained setup output. Requires account administration.",
+    operation_id: "getRepositorySnapshotBuild",
+    parameters: SandboxSchemas.parameters(:show_snapshot_build),
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Build", "application/json", SandboxSchemas.response(:show_snapshot_build)},
+        not_found: {"Build not found", "application/json", Error}
+      })
+  )
+
+  def show_snapshot_build(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:show_snapshot_build, account, string_keys(params)))
+
   operation(:index,
     summary: "List the account's sandboxes.",
     description: "Newest first by default. Deleted sandboxes are not listed.",

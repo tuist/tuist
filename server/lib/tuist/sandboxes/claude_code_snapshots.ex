@@ -61,6 +61,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
@@ -566,6 +567,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     do: {:snooze, @poll_seconds}
 
   defp advance(build, agent_environment, %Sandbox{state: state} = sandbox) when state in [:running, :paused] do
+    RepositorySnapshotBuild.capture(build, sandbox)
+    # Reading final output can resume a builder that idled before this poll.
+    sandbox = Sandboxes.get_sandbox_by_id(build.id)
+
     case Repo.get(SandboxCommand, build.id) do
       nil -> start_command(build, agent_environment, sandbox)
       %SandboxCommand{status: :running} -> {:snooze, @poll_seconds}
@@ -638,6 +643,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
            timeout_ms: @build_timeout_ms
          }) do
       {:ok, _command} ->
+        RepositorySnapshotBuild.capture(build, sandbox)
         {:snooze, @poll_seconds}
 
       {:error, reason} when reason in @retryable_errors ->
@@ -713,6 +719,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # The output tail is logged so a failing script can be fixed; the setup
   # environment holds no credential, and git never prints the token.
   defp fail(build, sandbox, reason) do
+    RepositorySnapshotBuild.capture(build, sandbox)
+
     Logger.warning("sandboxes: claude code repository snapshot build failed",
       disk_snapshot_id: build.id,
       agent_environment_id: build.agent_environment_id,
@@ -721,8 +729,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
       stderr: output_tail(sandbox, build.id, reason)
     )
 
+    :ok = DiskSnapshots.fail_build(build, inspect(reason))
     _ = if sandbox, do: Sandboxes.delete(sandbox)
-    DiskSnapshots.fail_build(build)
+    :ok
   end
 
   defp output_tail(%Sandbox{} = sandbox, id, {status, _exit_code}) when status in [:exited, :timed_out] do
@@ -745,6 +754,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   defp output_tail(_sandbox, _id, _reason), do: nil
 
   defp abandon(build) do
+    RepositorySnapshotBuild.capture(build, Sandboxes.get_sandbox_by_id(build.id))
+    RepositorySnapshotBuild.finish(build.id, "cancelled", error_message: "Environment or setup script changed.")
     _ = with %Sandbox{} = sandbox <- Sandboxes.get_sandbox_by_id(build.id), do: Sandboxes.delete(sandbox)
     _ = DiskSnapshots.delete(build)
     :ok
