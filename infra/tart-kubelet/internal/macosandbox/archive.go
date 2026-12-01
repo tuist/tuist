@@ -30,6 +30,16 @@ var archivedFiles = []string{"config.json", "nvram.bin", "overlay.asif"}
 // 31 minutes for an archive.
 const archiveTimeout = 30 * time.Minute
 
+// A restore is on a waiting session's path and a rack Mac has the memory and
+// the 10G link for it: on 2026-12-01 one fetched 248 MB/s from account
+// storage over 8 streams and 415 MB/s over 32 (256 MiB of segments), and
+// decoded 409 MB/s with one zstd goroutine and 643 MB/s with one per CPU.
+// Restores ran at 77 to 124 MB/s with sandboxd's defaults.
+func init() {
+	archive.DownloadStreams = 32
+	archive.DecoderConcurrency = 0
+}
+
 var (
 	ErrNotArchivable      = errors.New("sandbox is not archivable")
 	ErrArchiveInterrupted = errors.New("archive interrupted by a resume or delete")

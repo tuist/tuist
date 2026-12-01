@@ -210,7 +210,7 @@ func Download(ctx context.Context, client *http.Client, target string, size int6
 // DownloadRange is Download of the size bytes from offset on, such as the
 // disk stream of an archive that holds a memory image ahead of it.
 //
-// A range longer than one segment is fetched as downloadStreams ranged GETs
+// A range longer than one segment is fetched as DownloadStreams ranged GETs
 // at a time and handed to consume in order, so a restore is not held to one
 // connection's throughput while the hash and the extraction still read one
 // sequential stream. A segment that fails is fetched again on its own.
@@ -245,11 +245,15 @@ func DownloadRange(ctx context.Context, client *http.Client, target string, offs
 	return nil
 }
 
-// Segmented downloads hold at most downloadStreams segments in memory: the
+// Segmented downloads hold at most DownloadStreams segments in memory: the
 // ones in flight and the ones waiting for consume.
 var (
 	downloadSegment int64 = 8 << 20
-	downloadStreams       = 8
+	// DownloadStreams is how many segments a download fetches at once. A
+	// daemon with memory to spare raises it before its first download: from
+	// Tigris to a rack Mac, 8 streams carried 248 MB/s and 32 streams 415 MB/s
+	// (measured 2026-12-01).
+	DownloadStreams = 8
 	// getRetryBackoff is a variable so tests do not wait it out.
 	getRetryBackoff = time.Second
 )
@@ -287,7 +291,7 @@ type statusError struct{ code int }
 
 func (e *statusError) Error() string { return fmt.Sprintf("object storage answered %d", e.code) }
 
-// segmentedBody reads a range as consecutive segments that downloadStreams
+// segmentedBody reads a range as consecutive segments that DownloadStreams
 // workers fetch ahead of the reader. A worker takes a buffer from free, and
 // the reader returns it once it has read past that segment, so the buffers
 // bound both the requests in flight and the memory held.
@@ -309,11 +313,11 @@ type segment struct {
 func newSegmentedBody(ctx context.Context, client *http.Client, target string, offset, size int64) *segmentedBody {
 	ctx, cancel := context.WithCancel(ctx)
 	count := int((size + downloadSegment - 1) / downloadSegment)
-	b := &segmentedBody{ctx: ctx, cancel: cancel, results: make([]chan segment, count), free: make(chan []byte, downloadStreams)}
+	b := &segmentedBody{ctx: ctx, cancel: cancel, results: make([]chan segment, count), free: make(chan []byte, DownloadStreams)}
 	for i := range b.results {
 		b.results[i] = make(chan segment, 1)
 	}
-	for range downloadStreams {
+	for range DownloadStreams {
 		b.free <- nil
 	}
 	go func() {
