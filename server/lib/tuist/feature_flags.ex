@@ -274,6 +274,20 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account's Tahoe macOS profiles run on the rack pool of an Xcode
+  bundle in rollout (`flagged` in `runnersFleet.bundles`) that holds their
+  Xcode, instead of the Xcode's own pool. Unflagged bundles take every account.
+  The claim still selects the profile's Xcode.
+  """
+  def runner_xcode_bundle_rollout_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_xcode_bundle_rollout,
+      account,
+      flag_enabled?(:runner_xcode_bundle_rollout, account, flags)
+    )
+  end
+
+  @doc """
   Whether a verified GitHub Actions OIDC token binds the account's runner
   session to the job it names (`Tuist.Runners.ExecutionTokens.prove/1`).
   Production requires the `:runner_oidc_execution` flag for the account during

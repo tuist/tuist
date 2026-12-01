@@ -2808,9 +2808,10 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  The macOS Xcode bundles whose rack pools render, as `[%{name:, os_version:, xcode_versions:}]`,
+  The macOS Xcode bundles whose rack pools render, as `[%{name:, os_version:, xcode_versions:, flagged:}]`,
   from `TUIST_RUNNER_MACOS_BUNDLES` (JSON, `tuist.macosBundles` in the chart).
-  Empty when unset or unparseable.
+  A `flagged` bundle is in rollout: only accounts on
+  `runner_xcode_bundle_rollout` route to it. Empty when unset or unparseable.
   """
   def runner_macos_bundles, do: macos_bundles_env("TUIST_RUNNER_MACOS_BUNDLES")
 
@@ -2826,7 +2827,12 @@ defmodule Tuist.Environment do
     with json when json != "" <- System.get_env(name, ""),
          {:ok, list} when is_list(list) <- JSON.decode(json) do
       for %{"name" => name, "xcodeVersions" => xcodes} = bundle <- list, is_binary(name), is_list(xcodes) do
-        %{name: name, os_version: Map.get(bundle, "osVersion", "macos-26"), xcode_versions: xcodes}
+        %{
+          name: name,
+          os_version: Map.get(bundle, "osVersion", "macos-26"),
+          xcode_versions: xcodes,
+          flagged: bundle["flagged"] == true
+        }
       end
     else
       _ -> []

@@ -61,6 +61,10 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   Xcode. Without a racked bundle pool it keeps its Xcode's pool. The profile's
   Xcode still names the runner and is selected at claim. Golden Gate's bundle
   is keyed `bundle-27-macos-27`, with pools `…-b27-macos-27`.
+  A bundle marked `flagged` in `runnersFleet.bundles` is in rollout: only
+  accounts on `runner_xcode_bundle_rollout` route to it, and its Xcodes keep
+  their own pools (and sandbox images) for everyone else. Drop `flagged` to
+  move every account, then retire the per-Xcode pools.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.

@@ -1078,6 +1078,30 @@ defmodule Tuist.Runners.DispatchTest do
       assert own_pool == "#{prefix}-26-5"
     end
 
+    test "a bundle in rollout takes only accounts on the rollout flag", %{account: account, prefix: prefix} do
+      stub(Environment, :runner_macos_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"], flagged: true}]
+      end)
+
+      stub(Environment, :runners_site_pools, fn ->
+        %{
+          "#{prefix}-ber1-26-6" => %{site: "ber1", platform: :macos},
+          "#{prefix}-ber1-bundle-26" => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      assert {:ok, %{pool_name: own_pool}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
+      assert own_pool == "#{prefix}-ber1-26-6"
+
+      stub(FunWithFlags, :enabled?, fn
+        :runner_xcode_bundle_rollout, [for: %{id: id}] -> id == account.id
+        _, _ -> false
+      end)
+
+      assert {:ok, %{pool_name: bundle_pool}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
+      assert bundle_pool == "#{prefix}-ber1-bundle-26"
+    end
+
     test "without a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do
       stub(Environment, :runner_macos_bundles, fn ->
         [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"]}]
