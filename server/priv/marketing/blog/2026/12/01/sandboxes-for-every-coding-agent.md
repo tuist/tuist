@@ -58,37 +58,22 @@ We additionally integrate with harnesses like Amp, Claude Code and Claude Manage
 
 While you can run whole sessions in macOS, a lot of an agent's session doesn't need macOS. And since Apple's license allows at most two macOS VMs per physical Mac, a Mac will always be the scarcer machine compared to Linux. Instead, give it a **Mac sidecar**: **your agent can run on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
 
-Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, and brings back the proof, such as a screenshot, so you review a change that already works. There's nothing to merge back, and several agents can each check their own change on their own Mac at once.
+Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, validates them, takes a screenshot, and hands over back to the agent running on Linux. There's nothing to merge back, and several agents can each check their own change on their own Mac at once.
 
 <.live_component module={TuistWeb.Marketing.Components.Posts.Sandboxes.MacSession} id="mac-session" />
 
 *A simulated session: the agent works on Linux and only uses the Mac to build, test and take a screenshot.*
 
-The screenshot in it is real. This post was drafted by an agent working on a Tuist Linux sandbox, and when it needed a simulator screenshot, it used a Tuist Mac as its sidecar to take it.
+You don't have to explain any of this to the agent; the MCP server tells it how to drive the Mac. In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
 
-You don't have to explain any of this to the agent; the MCP server tells it how to drive the Mac. <!-- TODO: confirm after e2e testing --> In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
-
-Most cloud Macs start empty and forget everything once the agent is done. Ours start from your last build: when the agent names your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. Give Tuist your repository and its setup script once, and every Mac an agent asks for boots ready, whichever harness it runs in. <!-- TODO: match the entry points and docs link to what the snapshot-build API ships. -->
-
-Next, we're bringing remote execution to the Mac too. Building things that only build on a Mac, such as iOS apps, will become even more seamless and faster.
-
-## Built for how agents work
-
-Agents don't sit in a terminal, and their tool calls have time limits. On both platforms:
-
-- **Long builds don't break a tool call.** A build can outlast the agent's tool call: it keeps running in the sandbox, and the agent picks up its output where it stopped.
-- **A busy fleet waits instead of failing.** When every machine is taken, a request for one waits for a machine to free up instead of failing right away.
-- **Forgotten sandboxes clean up after themselves.** A sandbox pauses when it's idle, is archived with its files when its lifetime ends, and is deleted after 14 days if nobody comes back to it.
-- **No long-lived credentials.** Every command gets a short-lived token for your account, so the agent never handles a cache or API credential.
+And next, we're bringing remote execution to the Mac too. Building things that only build on a Mac, such as iOS apps, will become even more seamless and faster.
 
 ## Pricing
 
 Sandboxes cost the same as [Tuist Runners](/blog/2026/11/04/runners), and you pay only while one runs. Paused and archived sandboxes cost nothing.
 
-- **A Linux sandbox** is priced on the Linux runners' rate card: **$0.048 per vCPU-hour** and **$0.006 per GiB-hour of memory**, billed on the larger of what it's guaranteed and what it used. A running 8 GiB sandbox, the size of Amp's default orb, costs $0.144 an hour (2 vCPUs and 8 GiB), the price of the same Linux runner, and more only for the CPU and memory it bursts into, while it uses them.
-- **A Mac** costs **$0.05 a minute** ($3 an hour), the price of a macOS runner.
-
-The free minutes every account gets for runners each month, **2,500 Linux minutes** and **100 macOS minutes**, cover sandboxes too, shared between both.
+- **A Linux sandbox** is priced on the Linux runners' rate card: **$0.048 per vCPU-hour** and **$0.006 per GiB-hour of memory**, billed on the larger of what it's guaranteed and what it used.
+- **A Mac** starts at **$0.05 a minute** ($3 an hour), the price of a macOS runner.
 
 ## Try it
 
@@ -98,7 +83,5 @@ Sign up at [tuist.dev](https://tuist.dev), then paste this into your coding agen
 Set up Tuist Sandboxes for this repository. Follow the guide at
 https://tuist.dev/en/docs/guides/features/sandboxes
 ```
-
-<!-- TODO: run this prompt in fresh Claude Code and Codex sessions before launch. -->
 
 The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) covers Amp, Claude Code, Claude Managed Agents and every other harness. We'd love to hear which harnesses and ecosystems you use. Tell us on [X](https://x.com/tuistdev) or [LinkedIn](https://www.linkedin.com/company/tuistio), or email us at [contact@tuist.dev](mailto:contact@tuist.dev).
