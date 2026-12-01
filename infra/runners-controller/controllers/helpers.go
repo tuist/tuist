@@ -1,9 +1,12 @@
 package controllers
 
 import (
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+
+	"github.com/tuist/tuist/infra/runners-controller/internal/podtemplate"
 )
 
 const (
@@ -14,7 +17,36 @@ const (
 	nodeFilteredPIDPressure    = "pid_pressure"
 	nodeFilteredPrewarming     = "prewarming"
 	nodeFilteredPowerBudget    = "power_budget"
+	nodeFilteredTainted        = "tainted"
 )
+
+// runnerToleratedTaintKeys are the NoSchedule taints every runner Pod
+// tolerates (podtemplate's nodePlacement): the fleets' own marker taints.
+// The reservation key is tolerated only by its own pool and is handled by
+// isReserved; the kubelet's node.kubernetes.io/ taints mirror the
+// conditions and the cordon nodeFilterReason already reads.
+var runnerToleratedTaintKeys = map[string]bool{
+	"tuist.dev/runner-tier":         true,
+	"tuist.dev/macos":               true,
+	podtemplate.ReservationTaintKey: true,
+}
+
+// hasUntoleratedTaint reports a NoSchedule or NoExecute taint no runner Pod
+// tolerates, such as an operator's `tuist.dev/disk-hold`. Such a host seats
+// no runner, so it is no capacity and no reservation candidate: on
+// 2026-11-30 the fleet's one reservation sat on disk-held p9nkr three times
+// (12:50-14:00) until each timed out, and 16 vCPU jobs waited up to 984 s
+// on a fleet with room for them elsewhere.
+func hasUntoleratedTaint(node *corev1.Node) bool {
+	for _, taint := range node.Spec.Taints {
+		if taint.Effect == corev1.TaintEffectPreferNoSchedule || runnerToleratedTaintKeys[taint.Key] ||
+			strings.HasPrefix(taint.Key, "node.kubernetes.io/") {
+			continue
+		}
+		return true
+	}
+	return false
+}
 
 // powerBudgetTaintKey is the taint cluster-api-provider-tuist's RackSite
 // controller holds a rack Mac mini under while its power chain, or its whole
@@ -52,6 +84,7 @@ var nodeFilterReasons = []string{
 	nodeFilteredPIDPressure,
 	nodeFilteredPrewarming,
 	nodeFilteredPowerBudget,
+	nodeFilteredTainted,
 }
 
 // corev1LocalRef is the obvious shorthand. We refer to the pool by
@@ -76,6 +109,9 @@ func nodeFilterReason(node *corev1.Node) string {
 	}
 	if hasPowerBudgetTaint(node) {
 		return nodeFilteredPowerBudget
+	}
+	if hasUntoleratedTaint(node) {
+		return nodeFilteredTainted
 	}
 
 	ready := false
