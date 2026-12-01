@@ -24,11 +24,11 @@ live: true
 
 Ask a team which coding agent they use, and you'll rarely get one answer. Someone lives in Claude Code, someone else moved to Codex last month, a third person runs a few cloud sessions from their phone while they're away from their desk. This might settle down eventually, but for now, using several harnesses is normal, and we think a platform like Tuist should embrace that diversity.
 
-What every one of those agents needs is a machine. It can be a local one, but as we run more and more agents in parallel, we hit the ceiling of a machine really quickly. We strongly believe more and more development will move to remote environments. The benefits of running sessions remotely span beyond just having access to more parallel compute. We shouldn't be worried to close a laptop. We should be able to start working on an idea from anywhere, from _any_ device, not be strapped to our laptops. We should be able to collaborate directly in these sessions.
+What every one of those agents needs is a machine. It can be a local one, but as we run more and more agents in parallel, we hit the ceiling of a machine really quickly. We strongly believe more and more development will move to remote environments. The benefits of running sessions remotely go beyond just having access to more parallel compute. We shouldn't have to worry about closing a laptop. We should be able to start working on an idea from anywhere, from _any_ device, not be strapped to our laptops. We should be able to collaborate directly in these sessions.
 
 Once you've decided you want to move to remote sessions, it's time to choose a provider for your compute. There are many, many solutions out there, but they are typically a generic container in the cloud that doesn't integrate deeply with your tech stack. The agent can edit your code there, but every build, test run and dependency fetch typically starts from zero and is not shared with the work your CI does.
 
-Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/features/sandboxes): Linux and macOS machines for your agents that, hyper-optimized for the ecosystems you love, be it Xcode, Rust, Elixir, Gradle, or Bazel. All with build caching, selective testing, flaky test detection, and more out-of-the-box.
+Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/features/sandboxes): Linux and macOS machines for your agents, hyper-optimized for the ecosystems you love, be it Xcode, Rust, Elixir, Gradle, or Bazel. All with build caching, selective testing, flaky test detection, and more out of the box.
 
 ## A different kind of machine
 
@@ -49,16 +49,15 @@ An agent mostly reads, thinks and waits, then builds in bursts. A machine sized 
 
 ### Yes, we have macOS sandboxes, too
 
-Tuist's roots are in the Apple ecosystem, so of course we have macOS sandboxes, too. If you need to build on Apple platforms, you can start your session in a macOS sandbox and get access to all the tools you need in your day-to-day, like Xcode and simulators. Exclusively running on M5 Pros, with remote caching and selective testing out-of-the-box, so you can make the most out of the macOS minutes.
+Tuist's roots are in the Apple ecosystem, so of course we have macOS sandboxes, too. If you need to build on Apple platforms, you can start your session in a macOS sandbox and get access to all the tools you need in your day-to-day, like Xcode and simulators. They run exclusively on M5 Pros, with remote caching and selective testing out of the box, so you can make the most of your macOS minutes.
 
-We additionally integrate with harnesses like Amp, Claude Code and Claude Managed Agents. And you (or your agent) can create and drive a Mac itself through the Tuist CLI, API or MCP server. The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
-
+We additionally integrate with harnesses like Amp, Claude Code and Claude Managed Agents. And you (or your agent) can create and drive a Mac through the Tuist CLI, API or MCP server. The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
 
 ### Or keep the agent on Linux with a Mac sidecar
 
-While you can run whole sessions in macOS, a lot of an agent's session doesn't need macOS. And since Apple's license allows at most two macOS VMs per physical Mac, a Mac will always be the scarcer machine compared to Linux. Instead, give it a **Mac sidecar**: **your agent can run on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
+While you can run whole sessions on macOS, a lot of an agent's session doesn't need macOS. And since Apple's license allows at most two macOS VMs per physical Mac, a Mac will always be the scarcer machine compared to Linux. Instead, give it a **Mac sidecar**: **your agent can run on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
 
-Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, validates them, takes a screenshot, and hands over back to the agent running on Linux. There's nothing to merge back, and several agents can each check their own change on their own Mac at once.
+Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, validates them, takes a screenshot, and hands the result back to the agent running on Linux. There's nothing to merge back, and several agents can each check their own change on their own Mac at once.
 
 <.live_component module={TuistWeb.Marketing.Components.Posts.Sandboxes.MacSession} id="mac-session" />
 
