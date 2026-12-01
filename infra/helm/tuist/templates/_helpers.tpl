@@ -1636,7 +1636,9 @@ this list (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`).
 {{- end -}}
 {{- $bundled := list -}}
 {{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- if not .flagged -}}
 {{- $bundled = concat $bundled .xcodeVersions -}}
+{{- end -}}
 {{- end -}}
 {{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
 {{- range ($macos.xcodeVersions | default list) -}}
@@ -1684,6 +1686,9 @@ the golden budget, which has to hold them all.
 {{- end -}}
 {{- range $rendered -}}
 {{- if eq .name $name -}}
+{{- if .flagged -}}
+{{- fail (printf "sandboxes.macos.bundles: %s is still behind the runner_xcode_bundle_rollout flag; serve it to sandboxes once runnersFleet.bundles drops flagged" $name) -}}
+{{- end -}}
 {{- $bundles = append $bundles . -}}
 {{- end -}}
 {{- end -}}
@@ -1831,7 +1836,9 @@ the bundle's pools, so it is left out here and renders no pool.
 {{- $releases := .Values.runnersFleet.macosVersions | default (list (dict "osVersion" "macos-26" "default" true)) -}}
 {{- $bundled := list -}}
 {{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- if not .flagged -}}
 {{- $bundled = concat $bundled .xcodeVersions -}}
+{{- end -}}
 {{- end -}}
 {{- $images := list -}}
 {{- range $release := $releases -}}
@@ -1870,6 +1877,9 @@ macos-27`) and is keyed like its images, `<name>-<osVersion>`
 (`bundle-27-macos-27`), built on that release's base
 (`.github/scripts/runner-image-base.sh`). Such a release names the bundle
 (`runnersFleet.macosVersions[].bundle`) and then has no per-Xcode images.
+A `flagged` bundle is in rollout: only accounts on the server's
+`runner_xcode_bundle_rollout` flag route to its pools, so its Xcodes keep
+their own images and pools for everyone else.
 */}}
 {{- define "tuist.macosBundles" -}}
 {{- $catalog := list -}}
@@ -1896,7 +1906,7 @@ macos-27`) and is keyed like its images, `<name>-<osVersion>`
 {{- $osVersion := $bundle.osVersion | default "macos-26" | toString -}}
 {{- $key := ternary $name (printf "%s-%s" $name $osVersion) (eq $osVersion "macos-26") -}}
 {{- if get $digests $key -}}
-{{- $bundles = append $bundles (dict "name" $key "osVersion" $osVersion "xcodeVersions" $xcodes) -}}
+{{- $bundles = append $bundles (dict "name" $key "osVersion" $osVersion "xcodeVersions" $xcodes "flagged" (dig "flagged" false $bundle)) -}}
 {{- end -}}
 {{- end -}}
 {{- $bundles | toJson -}}

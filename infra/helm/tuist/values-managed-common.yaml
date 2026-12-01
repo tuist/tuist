@@ -677,7 +677,9 @@ runnersFleet:
   # profiles validate against, but render no Tahoe pool of their own.
   # `pullGiB` bounds what a host writes pulling the bundle's whole image, for a
   # bundle bigger than tart-kubelet's 140 GiB default; staging waits until the
-  # host has that much above its 15% free floor.
+  # host has that much above its 15% free floor. A `flagged` bundle is in
+  # rollout: only accounts on the server's `runner_xcode_bundle_rollout` flag
+  # route to it, and its Xcodes keep their own Tahoe pools for everyone else.
   bundles:
     - name: "bundle-27"
       xcodeVersions: ["27.0", "27.1", "27.2"]
@@ -687,6 +689,12 @@ runnersFleet:
     - name: "bundle-27"
       osVersion: "macos-27"
       xcodeVersions: ["27.0", "27.1", "27.2"]
+    # Every Tahoe Xcode 26 with jobs (26.4.1 has none), 26.6 the default. One
+    # 167 GB image on a 290 GB disk; staging it writes about 200 GiB.
+    - name: "bundle-26"
+      xcodeVersions: ["26.0.1", "26.1.1", "26.3", "26.5", "26.6"]
+      pullGiB: 220
+      flagged: true
   macosVersions:
     - osVersion: "macos-26"
       productVersion: "26.6.2"

@@ -150,7 +150,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release == 'true' && needs.plan.outputs.build-count != '0'
     runs-on: [self-hosted, macos, bare-metal, vm-image-builder]
-    timeout-minutes: 150
+    # A bundle pulls and pushes its whole image: bundle-26's is 167 GB, about
+    # 85 minutes to push at the 33 MB/s its base was pushed at.
+    timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 240 || 150 }}
     strategy:
       fail-fast: true
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -191,8 +193,9 @@ jobs:
           # Xcode bundles hold several Xcodes and need a bigger job disk to keep
           # the 100 GiB the disk budget check requires. Set before the command:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
+          # bundle-26's five Xcodes use about 151 GiB, so it takes 290 GB.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=290 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
@@ -218,7 +221,7 @@ jobs:
           fi
 
       - name: Push profile to GHCR
-        timeout-minutes: 90
+        timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 150 || 90 }}
         uses: ./.github/actions/tart-push
         with:
           local-name: tuist-runner
@@ -291,8 +294,9 @@ jobs:
           # Xcode bundles hold several Xcodes and need a bigger job disk to keep
           # the 100 GiB the disk budget check requires. Set before the command:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
+          # bundle-26's five Xcodes use about 151 GiB, so it takes 290 GB.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=290 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
