@@ -58,9 +58,7 @@ An agent mostly reads, thinks and waits, then builds in bursts. A machine sized 
 
 Sometimes the simplest setup is the right one: the agent lives on a Mac, with Xcode and the simulators right where it edits.
 
-- **Amp:** pick the `macos` orb type, or `macos-xcode-26-1-1` for a specific Xcode, for threads that should run on a Mac.
-- **Claude Code:** add a [Tuist macOS environment](https://tuist.dev/en/docs/guides/features/sandboxes/claude#claude-code), and developers pick it for cloud sessions from claude.ai, the desktop and mobile apps, or `claude --cloud`.
-- **Claude Managed Agents:** start a session with `tuist_platform` set to `macos` in its metadata.
+Tuist runs whole sessions on a Mac for Amp, Claude Code and Claude Managed Agents, and any other harness can create and drive a Mac itself through the Tuist CLI, API or MCP server. The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
 
 We've tuned these sessions like the Linux ones: the Mac pauses after each turn so you pay for the minutes the agent works, it builds with one of five Xcodes from the same images as your CI, and it carries a guide for coding agents with its Xcode, simulators and where the repository is, which Claude Code, Codex and Amp find on their own. <!-- TODO: confirm the macOS setup-script snapshot for Claude Code environments before mentioning it here. -->
 
@@ -77,6 +75,8 @@ Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/fe
 You don't have to explain any of this to the agent; the `create_sandbox` tool tells it how to drive the Mac. <!-- TODO: confirm after e2e testing --> In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
 
 When `create_sandbox` gets your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. **[TBD: how an account sets up a repository's ready Macs outside Claude Code]**
+
+Next, we're bringing remote execution to the Mac too. Building things that only build on a Mac, such as iOS apps, will become even more seamless and faster.
 
 ## Built for how agents work
 
