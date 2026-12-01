@@ -47,7 +47,6 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Evidence
   alias Tuist.Tests.Coverage.Instrumentation
-  alias Tuist.Tests.Coverage.TargetSources
   alias Tuist.Tests.Coverage.Xcode
   alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.CoverageRun
@@ -531,10 +530,9 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
   # keep everything they had (status, files, lines), renumbered after the
   # run's own tests: an equal hash means the same tests executed the same
   # files. Copied into the checkpoint's own week, they expire with it like
-  # any of its rows, and the targets' sources are recorded again, so a
-  # later fold carries them from the copy (`carried_copies/3`). A target
-  # without tests is listed with the copied ones and has no row, so the
-  # next commit that skips it under the same hash finds it empty there too.
+  # any of its rows. A target without tests is listed with the copied ones
+  # and has no row, so the next commit that skips it under the same hash
+  # finds it empty there too.
   defp write_carried_checkpoint(project, run, targets) do
     copied = Enum.reject(targets, &Map.get(&1, :empty, false))
 
@@ -572,7 +570,6 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
           measured_at: measured_at
         })
 
-        TargetSources.renew(project.id, run.git_repository_id, copied)
         true
 
       _ ->
@@ -884,31 +881,6 @@ defmodule Tuist.TestImpactAnalysis.Snapshots do
     INNER JOIN known AS p ON p.path_id = n.path_id AND p.line_ranges = d.ranges
     GROUP BY d.line_set
     """
-  end
-
-  @doc """
-  The newest live checkpoint of the repository, at a commit other than
-  `sha`, that copied each of the targets, given as `{name, hash}`, by target
-  (`record/3`). A commit's own checkpoint copies from what its fold carried.
-  """
-  def carried_copies(_project_id, _repository_id, _sha, []), do: %{}
-
-  def carried_copies(project_id, repository_id, sha, targets) do
-    keys = Enum.map(targets, fn {name, hash} -> name <> "\u001F" <> hash end)
-
-    from(s in Snapshot,
-      where:
-        s.project_id == ^project_id and s.repository_id == ^repository_id and s.kind == :checkpoint and
-          s.commit_sha != ^sha and s.expires_at > ^DateTime.utc_now() and
-          fragment("? && ?", s.carried_targets, ^keys),
-      order_by: [asc: s.ran_at, asc: s.inserted_at]
-    )
-    |> Repo.all()
-    |> Enum.flat_map(fn snapshot -> Enum.map(snapshot.carried_targets, &{&1, snapshot}) end)
-    |> Map.new()
-    |> then(fn by_key ->
-      for {name, hash} <- targets, snapshot = by_key[name <> "\u001F" <> hash], into: %{}, do: {{name, hash}, snapshot}
-    end)
   end
 
   # Overlays

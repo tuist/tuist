@@ -41,9 +41,8 @@ defmodule Tuist.Tests.Coverage.GapReasons do
   - `dirty_run_excluded`: a scheme's coverage only came from CI runs on a
     dirty checkout, or the commit's only from dirty runs, local or CI, which
     measured code that is not the commit's and never count.
-  - `target_without_history`: selective testing skipped a test target that
-    no run was recorded under with its hash and the commit's baseline did
-    not execute, so which tests it holds is unknown. A target a passed
+  - `target_without_history`: selective testing skipped a test target the
+    commit's baseline did not execute, so which tests it holds is unknown. A target a passed
     baseline run built under the same hash without recording a test holds
     none, and isn't one.
   - `caller_selected_tests`: every run of a scheme executed only the tests
@@ -53,8 +52,7 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     coverage counters (a binary cache), and none of them ran every test from
     sources (`Tuist.Tests.Coverage.Instrumentation`).
   - `test_list_changed`: a skipped test target's test files changed since
-    the commit's baseline, and no run was recorded under its hash, so which
-    tests it holds now is unknown.
+    the commit's baseline, so which tests it holds now is unknown.
   - `run_data_unavailable`: some of a run's data never reached every
     database replica in time (`Tuist.Tests.Coverage.RunInputs`), so the
     commit was folded without it.
