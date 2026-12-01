@@ -753,6 +753,36 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   end
 
   describe "GET /pricing" do
+    test "both Markdown entry points publish the same compute prices as HTML", %{conn: conn} do
+      document = conn |> get("/pricing") |> html_response(200) |> Floki.parse_document!()
+      assert [_, _] = platforms = Floki.find(document, "#compute .sr-only > div")
+
+      for {path, headers} <- [
+            {"/pricing", [{"accept", "text/markdown"}]},
+            {"/marketing-markdown/pricing", []}
+          ] do
+        request =
+          Enum.reduce(headers, recycle(conn), fn {name, value}, request -> put_req_header(request, name, value) end)
+
+        response_conn = get(request, path)
+        markdown = response(response_conn, 200)
+
+        assert get_resp_header(response_conn, "content-type") == ["text/markdown; charset=utf-8"]
+        assert markdown =~ "| Cache egress | 100 GB | 100 GB; + $0.10 per additional GB | Custom |"
+
+        for platform <- platforms do
+          name = platform |> Floki.find("h4") |> Floki.text() |> String.trim()
+
+          assert [_ | _] = machines = Floki.find(platform, "li")
+
+          for machine <- machines do
+            [_, vcpus, memory, rate] = Regex.run(~r/(\d+) vCPU · (\d+) GB: (\$[\d.]+)\/min/, Floki.text(machine))
+            assert markdown =~ "| #{name} | #{vcpus} | #{memory} GB | #{rate} |"
+          end
+        end
+      end
+    end
+
     test "shares compute rates without rollout messaging or separate billing sections", %{conn: conn} do
       html = conn |> get("/pricing") |> html_response(200) |> Floki.parse_document!()
       compute = Floki.find(html, "#compute")
