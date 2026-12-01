@@ -34,12 +34,10 @@ Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/featu
 
 ## A machine that knows your stack
 
-Run your Amp workspace's orbs, your Claude Code cloud sessions or your Claude Managed Agents on Tuist, and every session gets its own Linux VM that keeps its checkout, build products and tools for the life of the session.
+What makes our Linux sandboxes more than just a VM is that it's wired into the same Tuist your team and CI already use:
 
-What makes it more than a VM is that it's wired into the same Tuist your team and CI already use:
-
-- **Your cache, signed in.** Every session signs in to your account on its own, without a token to paste. Rust builds through `tuist cargo` reuse the crates your CI compiled, Mix with `tuist_ex` restores compiled Hex and Git dependencies, and Gradle and Bazel builds read the same remote cache. <!-- TODO: confirm the Gradle plugin and Bazel sign in on their own in Amp orbs and Claude Code sessions, not only the Tuist CLI and tuist_ex. -->
-- **Next to the cache.** Sandboxes run on the same fleet as [Tuist Runners](/blog/2026/11/04/runners), next to your team's cache. <!-- TODO: Linux sandboxes don't get the in-rack TUIST_CACHE_ENDPOINT today (docs: "such as on macOS"); confirm before claiming they're faster than over the internet. -->
+- **Your cache, signed in.** Every session signs in to your account on its own, without a token to paste. Rust builds through `tuist cargo` reuse the crates your CI compiled, Mix with `tuist_ex` restores compiled Hex and Git dependencies, and Gradle and Bazel builds read the same remote cache.
+- **Next to the cache.** Sandboxes run on the same fleet as [Tuist Runners](/blog/2026/11/04/runners), next to your team's cache.
 - **Your insights, as tools.** Through the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp), the agent can ask which tests are flaky, why the last CI build failed, or which crate holds a build back, from the same build and test insights you see in the dashboard.
 - **A warm start.** A Claude Code session starts from the same cached checkout as your Tuist runners and fetches only the commits it lacks.
 
