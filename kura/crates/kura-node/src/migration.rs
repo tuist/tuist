@@ -13,10 +13,11 @@ use axum::{Json, extract::State, http::StatusCode};
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
+use sha2::{Digest, Sha256};
+
 use crate::{
-    handover::{Record, record, verify_record},
-    state::SharedState,
-    sync::feed::SyncFeedKind,
+    http::BackfillBodyManifestMeta, state::SharedState, store::manifest_version_ms,
+    sync::feed::SyncFeedKind, utils::BackfillRecordKind,
 };
 
 const PAGE: usize = 16;
@@ -795,9 +796,7 @@ pub async fn verify(
         .verifications
         .fetch_add(1, Ordering::Relaxed);
     for expected in &request.records {
-        verify_record(&state, expected)
-            .await
-            .map_err(|error| conflict(error.to_string()))?;
+        verify_record(&state, expected).await.map_err(conflict)?;
     }
     #[cfg(test)]
     state
@@ -1824,4 +1823,120 @@ mod tests {
         let source = test_context(|_| {}).await;
         acknowledge(&source.state).await.unwrap();
     }
+}
+
+/// One retained record's identity and content digest: its manifest metadata
+/// and body bytes, or a namespace tombstone's version.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Record {
+    kind: String,
+    id: String,
+    version: u64,
+    size: u64,
+    digest: String,
+}
+
+fn bounded_detail(detail: &str) -> String {
+    detail.chars().take(1024).collect()
+}
+
+pub async fn record(
+    state: &SharedState,
+    kind: BackfillRecordKind,
+    id: &str,
+    version: u64,
+) -> Result<Option<Record>, String> {
+    if kind == BackfillRecordKind::NamespaceTombstone {
+        return match state.store.namespace_tombstone_version(id)? {
+            Some(current) if current == version => Ok(Some(Record {
+                kind: kind.as_str().into(),
+                id: id.into(),
+                version,
+                size: 0,
+                digest: format!("{current:016x}"),
+            })),
+            _ => Ok(None),
+        };
+    }
+    // Read the authoritative row: a writer may still be updating its manifest
+    // cache after the commit.
+    let Some(manifest) = state.store.manifest_from_db(id)? else {
+        return Ok(None);
+    };
+    if manifest_version_ms(&manifest) != version {
+        return Ok(None);
+    }
+    let meta = BackfillBodyManifestMeta::from_manifest(&manifest).to_wire_bytes()?;
+    let mut digest = Sha256::new();
+    digest.update((meta.len() as u64).to_be_bytes());
+    digest.update(meta);
+    let Some((opened, mut reader)) = state
+        .store
+        .open_artifact_reader_range_tolerating_promotion(&manifest, 0, None)
+        .await?
+    else {
+        return Err("retained body disappeared".into());
+    };
+    if manifest_version_ms(&opened) != version {
+        return Err("retained record changed during verification".into());
+    }
+    let mut bytes = 0u64;
+    loop {
+        let chunk = reader
+            .read_bytes_chunk(64 * 1024)
+            .await
+            .map_err(|e| e.to_string())?;
+        if chunk.is_empty() {
+            break;
+        }
+        bytes += chunk.len() as u64;
+        digest.update(&chunk);
+    }
+    if bytes != manifest.size {
+        return Err("retained body length mismatch".into());
+    }
+    Ok(Some(Record {
+        kind: kind.as_str().into(),
+        id: id.into(),
+        version,
+        size: bytes,
+        digest: format!("{:x}", digest.finalize()),
+    }))
+}
+
+/// Checks that this node holds `expected`, or a strictly newer version of it.
+pub async fn verify_record(state: &SharedState, expected: &Record) -> Result<(), String> {
+    let kind =
+        BackfillRecordKind::from_wire_name(&expected.kind).ok_or("unknown retained record kind")?;
+    let actual = match record(state, kind, &expected.id, expected.version).await? {
+        Some(actual) => actual,
+        None => {
+            let version = if kind == BackfillRecordKind::NamespaceTombstone {
+                state.store.namespace_tombstone_version(&expected.id)?
+            } else {
+                state
+                    .store
+                    .manifest_from_db(&expected.id)?
+                    .as_ref()
+                    .map(manifest_version_ms)
+            };
+            if version.is_some_and(|version| version > expected.version) {
+                return Ok(());
+            }
+            return Err(format!(
+                "retained record missing or version differs: expected_version={} actual_version={version:?}",
+                expected.version
+            ));
+        }
+    };
+    if actual.size != expected.size || actual.digest != expected.digest {
+        return Err(format!(
+            "retained record content mismatch: expected_size={} actual_size={} expected_digest={} actual_digest={}",
+            expected.size,
+            actual.size,
+            bounded_detail(&expected.digest),
+            actual.digest
+        ));
+    }
+    Ok(())
 }
