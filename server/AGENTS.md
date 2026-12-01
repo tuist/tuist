@@ -15,6 +15,7 @@ PostgreSQL is the primary database; ClickHouse analytics writes use `IngestRepo`
 ## Validation
 
 - Prefer focused ExUnit runs: `mix test test/path/to/specific_test.exs`, `mix test test/path/to/test_file.exs:line_number`, or `mix test --only tag_name`.
+- Consider formal laws in `laws/` for high-consequence pure invariants, such as billing arithmetic, allowance thresholds, and resource bounds. Verify production implementations, state input assumptions explicitly, and justify cutoffs as unreachable. Keep ordinary tests for database, integration, and concurrent behavior outside the proofs. See [laws/README.md](laws/README.md) for setup and limitations.
 - Tests compile only English and exclude `:locale` tests by default. Use `TUIST_DEV_ALL_LOCALES=1 mix test` (optionally with a focused path) to compile all locales and include those tests, as CI does.
 - Dev compiles skip Boundary validation. Run `MIX_ENV=test mix compile` to check boundaries before pushing.
 - Format with `mise run format`; lint with `mix credo`; security checks: `mix sobelow` or `mise run security`.
