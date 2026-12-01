@@ -4,7 +4,7 @@
 //! It is a separate crate so Bazel compiles and tests it in parallel with the much larger rest of
 //! the node. Nothing here may depend on the node's HTTP, REAPI, replication or runtime state; where
 //! the store needs the running node it goes through a trait the `kura` crate implements
-//! (`startup::DrainSignal`, `bandwidth::PublicLoad`, `serving_authority::Publisher`).
+//! (`startup::DrainSignal`, `bandwidth::PublicLoad`).
 //!
 //! Test helpers and test-only behaviour are compiled with `cfg(test)` for this crate's own tests
 //! and with the `test-support` feature for the `kura` crate's tests.
@@ -38,7 +38,6 @@ pub mod peer_topology;
 pub mod request_observability;
 pub mod runtime;
 pub mod segment;
-pub mod serving_authority;
 pub mod startup;
 pub mod store;
 pub mod usage;

@@ -95,8 +95,6 @@ const MAX_MULTIPART_PARTS: usize = 10_000;
 const MAX_MULTIPART_RECORD_BYTES: usize = 8 << 20;
 const MULTIPART_RECONCILE_DELETE_BATCH: usize = 256;
 const ACTION_CACHE_STALE_DELETE_BATCH: usize = 1_024;
-// Bytes a handover compaction copies under one segment fsync and one commit.
-const HANDOVER_COMPACTION_CHUNK_BYTES: u64 = 64 << 20;
 // Flush threshold for stale backfill-index row retirement collected across
 // one bodies request (same shape as ACTION_CACHE_STALE_DELETE_BATCH).
 pub const BACKFILL_STALE_RETIRE_BATCH: usize = 1_024;
@@ -184,16 +182,6 @@ pub struct StorageSnapshotData {
 }
 
 pub struct Store {
-    pub handover_hold: Arc<StdMutex<Option<String>>>,
-    // Published by the blocking eviction commit while holding handover_hold.
-    // A repair walk must revisit rows checked before a later eviction.
-    pub handover_eviction_generation: Arc<AtomicU64>,
-    // A named handover sets the oldest version its source retains. Every
-    // capacity or pressure eviction of a segment that may hold a record at or
-    // after it is counted: it may have dropped data the barrier requires.
-    retained_loss_frontier_ms: AtomicU64,
-    retained_loss_evictions: AtomicU64,
-    handover_enabled: bool,
     startup_recovery: Option<Arc<crate::startup::Recovery>>,
     db: Arc<DB>,
     io: IoController,
@@ -461,9 +449,6 @@ pub enum RefreshTrigger {
     ActionCache,
     /// A `FindMissingBlobs` that reported the blob present.
     FindMissing,
-    /// A named handover destination compacting a sealed segment so it can
-    /// reclaim the space the source no longer retains.
-    Handover,
 }
 
 impl RefreshTrigger {
@@ -473,7 +458,6 @@ impl RefreshTrigger {
             Self::Sibling => "sibling",
             Self::ActionCache => "action_cache",
             Self::FindMissing => "find_missing",
-            Self::Handover => "handover",
         }
     }
 
@@ -486,16 +470,13 @@ impl RefreshTrigger {
     /// Whether siblings are told about this refresh. A refresh that mirrors a
     /// sibling's is never echoed back.
     fn hints_siblings(self) -> bool {
-        !matches!(self, Self::Sibling | Self::Handover)
+        self != Self::Sibling
     }
 
     /// Whether this refresh may copy out of `generation`. Lifetime extension
-    /// only rescues Old data; compaction empties any sealed segment.
+    /// only rescues Old data.
     fn copies_from(self, generation: Option<SegmentGeneration>) -> bool {
-        match self {
-            Self::Handover => generation.is_some(),
-            _ => generation == Some(SegmentGeneration::Old),
-        }
+        generation == Some(SegmentGeneration::Old)
     }
 }
 
@@ -1618,11 +1599,6 @@ impl Store {
             newest_listed_version_ms: AtomicU64::new(0),
             newest_listed_version_seeded: AtomicBool::new(false),
             sync_feed: Arc::new(sync_feed),
-            handover_hold: Arc::new(StdMutex::new(None)),
-            handover_eviction_generation: Arc::new(AtomicU64::new(0)),
-            retained_loss_frontier_ms: AtomicU64::new(u64::MAX),
-            retained_loss_evictions: AtomicU64::new(0),
-            handover_enabled: config.serving_authority.is_some(),
             sync_feed_stale_consumer: Duration::from_secs(config.sync_feed_stale_peer_secs),
             wal_writers_ahead_of_durability: Arc::new(DurabilityWriters::default()),
             wal_pending_seq: Arc::new(AtomicU64::new(0)),
@@ -3243,120 +3219,6 @@ impl Store {
         Ok(Some(refreshed))
     }
 
-    /// Copies `manifests`, all from sealed `segment_id`, into the active
-    /// segment for a handover compaction: the appends share one segment fsync
-    /// and the manifest moves one synced metadata commit. Like a `Handover`
-    /// refresh it hints no sibling. Returns the bytes copied and how many of
-    /// them are still in `segment_id`.
-    async fn refresh_handover_manifests(
-        &self,
-        segment_id: &str,
-        manifests: Vec<ArtifactManifest>,
-    ) -> Result<(u64, u64), String> {
-        if manifests.is_empty() {
-            return Ok((0, 0));
-        }
-        if !self.memory.allow_segment_refresh() {
-            self.io
-                .metrics()
-                .record_memory_action("segment_refresh_skipped");
-            for manifest in &manifests {
-                self.io.metrics().record_segment_refresh_skipped(
-                    manifest.producer,
-                    RefreshTrigger::Handover.as_str(),
-                );
-            }
-            return Ok((0, manifests.len() as u64));
-        }
-        let refresh_started = std::time::Instant::now();
-        let _guard = self.segment_refresh_lock.lock().await;
-        if !RefreshTrigger::Handover.copies_from(self.segment_generation(segment_id)?) {
-            return Ok((0, manifests.len() as u64));
-        }
-        let mut pins = vec![self.pin_segment(segment_id)];
-        let (mut staged, mut retired, mut durability_seq) = (Vec::new(), Vec::new(), 0);
-        for manifest in manifests {
-            let Some(current) = self.manifest(&manifest.artifact_id)? else {
-                continue;
-            };
-            if current.segment_id.as_deref() != Some(segment_id)
-                || !self.storage_exists(&current).await?
-            {
-                continue;
-            }
-            let mut reader = self.open_manifest_reader(&current).await?;
-            let (location, evicted, seq) = self
-                .append_reader_to_segment(
-                    &mut reader,
-                    current.size,
-                    None,
-                    FileCachePolicy::Adaptive,
-                    ApplyDurability::DeferredBatch,
-                )
-                .await?;
-            durability_seq = durability_seq.max(seq);
-            pins.push(location.pin.clone());
-            retired.push(evicted);
-            staged.push((current, location));
-        }
-        if !staged.is_empty() {
-            self.ensure_segment_durable(durability_seq).await?;
-        }
-        let mut batch = WriteBatch::default();
-        let mut refreshed = Vec::with_capacity(staged.len());
-        for (current, location) in staged {
-            let mut moved = current.clone();
-            moved.inline = false;
-            moved.blob_path = None;
-            moved.segment_id = Some(location.segment_id.clone());
-            moved.segment_offset = Some(location.offset);
-            batch.put_cf(
-                self.cf(ROCKSDB_CF_MANIFESTS),
-                moved.artifact_id.as_bytes(),
-                encode_manifest_record(&moved)?,
-            );
-            batch.delete_cf(
-                self.cf(ROCKSDB_CF_SEGMENT_ARTIFACTS),
-                segment_artifact_index_key(segment_id, &current.artifact_id).as_bytes(),
-            );
-            batch.put_cf(
-                self.cf(ROCKSDB_CF_SEGMENT_ARTIFACTS),
-                segment_artifact_index_key(&location.segment_id, &current.artifact_id).as_bytes(),
-                [],
-            );
-            refreshed.push(moved);
-        }
-        if !refreshed.is_empty() {
-            self.write_batch_with_segment_pins(
-                batch,
-                "refreshed manifests",
-                ApplyDurability::Sync,
-                pins,
-            )
-            .await?;
-        }
-        let mut copied = 0u64;
-        for moved in &refreshed {
-            if let Some(segment) = moved.segment_id.as_deref() {
-                self.note_segment_version(segment, manifest_version_ms(moved))
-                    .await?;
-            }
-            self.maybe_cache_manifest_copy(moved);
-            self.io.metrics().record_segment_refresh(
-                moved.producer,
-                "ok",
-                RefreshTrigger::Handover.as_str(),
-                moved.size,
-                refresh_started.elapsed(),
-            );
-            copied = copied.saturating_add(moved.size);
-        }
-        for evicted in retired {
-            self.evict_segments(evicted).await?;
-        }
-        Ok((copied, 0))
-    }
-
     /// Presence answer for the "is it there?" paths (FindMissingBlobs, write
     /// short-circuits, HEAD), which run once per digest and can be asked about
     /// thousands of blobs per request. A segment-backed blob is present while
@@ -4714,174 +4576,6 @@ impl Store {
         SegmentRingLimits::with_total(self.disk_pressure_segment_limit.load(Ordering::Acquire))
     }
 
-    pub async fn handover_reclaim_candidates(&self) -> Result<HashSet<String>, String> {
-        let mut recovery = self.disk_pressure_reclamation.lock().await;
-        self.finish_segment_retirement(&mut recovery, true).await?;
-        let _refresh = self.segment_refresh_lock.lock().await;
-        let _exclusive = self.segment_write_barrier.write().await;
-        let _writer = self.segment_write_lock.lock().await;
-        let snapshot = self.segment_state_snapshot();
-        Ok(snapshot
-            .generations
-            .keys()
-            .filter(|id| !self.is_active_segment(id) && !self.segment_is_pinned(id))
-            .cloned()
-            .collect())
-    }
-
-    /// Counts, from now on, capacity and pressure evictions of segments that
-    /// may hold a record at or after `frontier_ms`, the oldest version a named
-    /// handover source retains. Destination-only reclaims are never counted.
-    pub fn watch_retained_evictions(&self, frontier_ms: u64) {
-        self.retained_loss_frontier_ms
-            .store(frontier_ms, Ordering::Release);
-    }
-
-    /// Extends the watch to segments that may hold `version_ms`, before a
-    /// record that old is checked as held, so its later eviction is counted.
-    pub fn lower_retained_watch(&self, version_ms: u64) -> u64 {
-        self.retained_loss_frontier_ms
-            .fetch_min(version_ms, Ordering::AcqRel)
-            .min(version_ms)
-    }
-
-    pub fn retained_loss_evictions(&self) -> u64 {
-        self.retained_loss_evictions.load(Ordering::Acquire)
-    }
-
-    /// Bytes this store can still write before rotation or disk pressure
-    /// evicts a segment that may hold a record at or after `frontier_ms`:
-    /// free ring slots and the active segment's remainder, bounded by disk
-    /// headroom, plus the next evictees whose newest record is older.
-    pub fn handover_admissible_bytes(&self, frontier_ms: u64) -> u64 {
-        let snapshot = self.segment_state_snapshot();
-        let state = &snapshot.state;
-        let segments = state.old.len() + state.current.len() + state.new.len();
-        let free_slots = self
-            .effective_segment_ring_limits()
-            .total_segments()
-            .saturating_sub(segments) as u64;
-        let active_remainder = state.active().map_or(0, |active| {
-            MAX_SEGMENT_BYTES.saturating_sub(
-                try_path_size_bytes(&self.segment_path(&active.segment_id))
-                    .unwrap_or(MAX_SEGMENT_BYTES),
-            )
-        });
-        let mut free = free_slots
-            .saturating_mul(MAX_SEGMENT_BYTES)
-            .saturating_add(active_remainder);
-        if let Some(available) = self.available_segment_disk_bytes() {
-            free = free.min(available.saturating_sub(
-                segment_rotation_required_bytes(0).saturating_add(2 * MAX_SEGMENT_BYTES),
-            ));
-        }
-        let sealed = state.new.len().saturating_sub(1);
-        let evictable = state
-            .old
-            .iter()
-            .chain(&state.current)
-            .chain(state.new.iter().take(sealed))
-            .take_while(|segment| segment.max_version_ms.is_some_and(|max| max < frontier_ms))
-            .count() as u64;
-        free.saturating_add(evictable.saturating_mul(MAX_SEGMENT_BYTES))
-    }
-
-    // Called only after a complete named-source walk excluded every locally
-    // retained source record from this sealed segment. Rotation still uses its
-    // normal FIFO policy and unchanged capacity; this removes destination-only
-    // segments first instead of repairing the shared corpus that FIFO evicts.
-    /// Copies every artifact of sealed `segment_id` that `keep` selects into
-    /// the active segment, without hinting siblings, so a named handover can
-    /// reclaim the rest. Returns the bytes copied and the selected artifacts
-    /// still in the segment; reclaim it only when none are left.
-    pub async fn compact_handover_segment(
-        &self,
-        segment_id: &str,
-        keep: impl Fn(&str) -> bool,
-    ) -> Result<(u64, u64), String> {
-        if self.is_active_segment(segment_id) || self.segment_generation(segment_id)?.is_none() {
-            return Ok((0, u64::MAX));
-        }
-        let prefix = segment_artifact_index_prefix(segment_id);
-        let (mut copied, mut left) = (0u64, 0u64);
-        let mut cursor: Option<Vec<u8>> = None;
-        loop {
-            let page = self
-                .eviction_index_page(ROCKSDB_CF_SEGMENT_ARTIFACTS, &prefix, cursor.as_deref())
-                .await
-                .map_err(|error| error.to_string())?;
-            let Some(last) = page.last().cloned() else {
-                break;
-            };
-            cursor = Some(last);
-            let (mut chunk, mut chunk_bytes) = (Vec::new(), 0u64);
-            for index_key in page {
-                let artifact_id = std::str::from_utf8(&index_key[prefix.len()..])
-                    .map_err(|error| format!("invalid segment index key: {error}"))?;
-                if !keep(artifact_id) {
-                    continue;
-                }
-                let Some(manifest) = self.manifest(artifact_id)? else {
-                    continue;
-                };
-                if manifest.segment_id.as_deref() != Some(segment_id) {
-                    continue;
-                }
-                chunk_bytes = chunk_bytes.saturating_add(manifest.size);
-                chunk.push(manifest);
-                if chunk_bytes >= HANDOVER_COMPACTION_CHUNK_BYTES {
-                    let (moved, still) = self
-                        .refresh_handover_manifests(segment_id, std::mem::take(&mut chunk))
-                        .await?;
-                    (copied, left) = (copied.saturating_add(moved), left.saturating_add(still));
-                    chunk_bytes = 0;
-                }
-            }
-            let (moved, still) = self.refresh_handover_manifests(segment_id, chunk).await?;
-            (copied, left) = (copied.saturating_add(moved), left.saturating_add(still));
-        }
-        Ok((copied, left))
-    }
-
-    pub async fn reclaim_handover_segment(&self, segment_id: &str) -> Result<(), String> {
-        let mut recovery = self.disk_pressure_reclamation.lock().await;
-        self.finish_segment_retirement(&mut recovery, true).await?;
-        {
-            let _refresh = self.segment_refresh_lock.lock().await;
-            let _exclusive = self.segment_write_barrier.write().await;
-            let _writer = self.segment_write_lock.lock().await;
-            let snapshot = self.segment_state_snapshot();
-            let Some(segment) = snapshot
-                .state
-                .old
-                .iter()
-                .chain(&snapshot.state.current)
-                .chain(&snapshot.state.new)
-                .find(|segment| segment.segment_id == segment_id)
-                .cloned()
-            else {
-                return Ok(());
-            };
-            if self.is_active_segment(segment_id) || self.segment_is_pinned(segment_id) {
-                return Ok(());
-            }
-            let bytes = try_path_size_bytes(&self.segment_path(segment_id)).unwrap_or(0);
-            self.mutate_segment_state(|state| state.remove_segment(segment_id))
-                .await?;
-            recovery.pending = Some(PressureRetirement {
-                segment,
-                bytes,
-                available_before: self.available_segment_disk_bytes().unwrap_or(0),
-                reason: "handover",
-            });
-            // Retirement is durable. The supervised worker must finish its
-            // bounded metadata/file cleanup even if the authority deadline
-            // cancels this waiter before the last chunk commits.
-            self.disk_pressure_notify.notify_one();
-        }
-        self.finish_segment_retirement(&mut recovery, true).await
-    }
-
     // Rotation only admits allocation and wakes the worker. It must never wait
     // for reclamation while holding the writer barrier (or a promotion pin).
     fn check_segment_headroom(&self, incoming_size: u64) -> Result<(), String> {
@@ -5000,8 +4694,7 @@ impl Store {
                             );
                         }
                         // Pace retries: rotations keep notifying this worker,
-                        // and a refused retirement (a handover hold) must not
-                        // retry at write rate.
+                        // and a failed retirement must not retry at write rate.
                         drop(recovery);
                         tokio::time::sleep(Duration::from_secs(1)).await;
                         break;
@@ -5142,10 +4835,6 @@ impl Store {
             .await
             .map_err(|error| error.to_string())?;
         self.record_segment_eviction(&pending.segment, artifacts, pending.bytes, pending.reason);
-        if pending.reason == "handover" {
-            tracing::info!(segment_id=%pending.segment.segment_id, bytes=pending.bytes, artifacts,
-                "Reclaimed destination-only segment before retained repair");
-        }
         let available = self.available_segment_disk_bytes();
         if pending.reason == "disk_pressure"
             && available.is_none_or(|available| available <= pending.available_before)
@@ -5433,13 +5122,8 @@ impl Store {
         }
     }
 
-    // A planned handover refuses eviction commits, so a deferred retirement
-    // waits for the hold to clear rather than failing once per pass.
     fn adopt_deferred_capacity_retirement(&self, recovery: &mut PressureReclamation) {
-        if recovery.pending.is_some()
-            || self.handover_hold_active()
-            || self.segment_reclamation_quiesced.load(Ordering::Acquire)
-        {
+        if recovery.pending.is_some() || self.segment_reclamation_quiesced.load(Ordering::Acquire) {
             return;
         }
         recovery.pending = self
@@ -5447,14 +5131,6 @@ impl Store {
             .lock()
             .expect("deferred capacity retirements poisoned")
             .pop_front();
-    }
-
-    fn handover_hold_active(&self) -> bool {
-        self.handover_enabled
-            && self
-                .handover_hold
-                .lock()
-                .map_or(true, |hold| hold.is_some())
     }
 
     fn record_capacity_eviction(
@@ -5475,13 +5151,6 @@ impl Store {
     ) {
         let evicted_at_ms = now_ms();
         let newest_content_at_ms = segment.effective_max_version_ms();
-        if reason != "handover"
-            && segment
-                .max_version_ms
-                .is_none_or(|max| max >= self.retained_loss_frontier_ms.load(Ordering::Acquire))
-        {
-            self.retained_loss_evictions.fetch_add(1, Ordering::AcqRel);
-        }
         if reason == "capacity" {
             self.io.metrics().record_segment_shed_age(
                 evicted_at_ms.saturating_sub(newest_content_at_ms) as f64 / 1_000.0,
@@ -6034,9 +5703,6 @@ impl Store {
         // and nothing would record them again once the commit removed them.
         let removals = std::mem::take(&mut cascade.removals);
         let removal_log = Arc::clone(&self.action_cache_removals);
-        let handover_hold = self.handover_hold.clone();
-        let eviction_generation = self.handover_eviction_generation.clone();
-        let handover_enabled = self.handover_enabled;
         let pressure_write_guards: Vec<_> =
             cascade.pressure_write_guards.values().cloned().collect();
         #[cfg(test)]
@@ -6063,18 +5729,8 @@ impl Store {
                     hook();
                 }
             }
-            let hold = handover_enabled
-                .then(|| handover_hold.lock())
-                .transpose()
-                .map_err(|_| "handover hold poisoned".to_string())?;
-            if hold.as_deref().is_some_and(|hold| hold.is_some()) {
-                return Err("retained corpus frozen for planned handover".into());
-            }
             let result = db.write(batch).map_err(|error| error.to_string());
             if result.is_ok() {
-                // Keep this in the worker: a disconnected repair request can
-                // cancel its waiter while the removal still commits.
-                eviction_generation.fetch_add(1, Ordering::Release);
                 let mut log = removal_log
                     .lock()
                     .expect("action-cache removal log lock poisoned");
@@ -10249,22 +9905,6 @@ impl Store {
         Ok(rows)
     }
 
-    /// This node's forward cursor against a sibling, if it holds one.
-    pub async fn persist_handover_receipt(&self, receipt: &[u8]) -> Result<(), String> {
-        let mut batch = WriteBatch::default();
-        batch.put_cf(
-            self.cf(ROCKSDB_CF_KEY_VALUE),
-            b"handover/last-receipt",
-            receipt,
-        );
-        self.write_batch_with_durability_off_runtime(
-            batch,
-            "handover receipt",
-            ApplyDurability::Sync,
-        )
-        .await
-    }
-
     pub fn sync_cursor(&self, peer: &str) -> Result<Option<SyncPosition>, String> {
         self.db
             .get_cf(
@@ -11052,23 +10692,9 @@ impl Store {
         {
             observer(std::thread::current().id());
         }
-        crate::serving_authority::publish(
-            crate::serving_authority::current_permit().as_ref(),
-            || {
-                let hold = self
-                    .handover_enabled
-                    .then(|| self.handover_hold.lock())
-                    .transpose()
-                    .map_err(|_| "handover hold poisoned")?;
-                if hold.as_deref().is_some_and(|hold| hold.is_some()) && label != "handover receipt"
-                {
-                    return Err("retained corpus frozen for planned handover".into());
-                }
-                self.db
-                    .write_opt(batch, &write_options)
-                    .map_err(|error| format!("failed to write {label}: {error}"))
-            },
-        )?;
+        self.db
+            .write_opt(batch, &write_options)
+            .map_err(|error| format!("failed to write {label}: {error}"))?;
         self.sync_feed.notify_commit();
         Ok(())
     }
@@ -11148,9 +10774,6 @@ impl Store {
             .lock()
             .expect("write observer lock should not be poisoned")
             .clone();
-        let permit = crate::serving_authority::current_permit();
-        let handover_hold = self.handover_hold.clone();
-        let handover_enabled = self.handover_enabled;
         #[cfg(any(test, feature = "test-support"))]
         let commit_observer = self.write_commit_observer.lock().unwrap().clone();
         let durability_seq = self
@@ -11160,23 +10783,12 @@ impl Store {
                 if let Some(observer) = observer {
                     observer(std::thread::current().id());
                 }
-                let result = crate::serving_authority::publish(permit.as_ref(), || {
-                    let hold = handover_enabled
-                        .then(|| handover_hold.lock())
-                        .transpose()
-                        .map_err(|_| "handover hold poisoned")?;
-                    if hold.as_deref().is_some_and(|hold| hold.is_some())
-                        && label != "handover receipt"
-                    {
-                        return Err("retained corpus frozen for planned handover".into());
-                    }
-                    db.write_opt(batch, &write_options)
-                        .map(|()| {
-                            publishes_sequence
-                                .then(|| pending_seq.fetch_add(1, Ordering::AcqRel) + 1)
-                        })
-                        .map_err(|error| error.to_string())
-                });
+                let result = db
+                    .write_opt(batch, &write_options)
+                    .map(|()| {
+                        publishes_sequence.then(|| pending_seq.fetch_add(1, Ordering::AcqRel) + 1)
+                    })
+                    .map_err(|error| error.to_string());
                 // The worker owns both publication and enrollment, even if its
                 // caller is cancelled after the row becomes visible.
                 drop(pending_writer);
@@ -14250,7 +13862,6 @@ mod tests {
     {
         let temp_dir = tempfile::tempdir().expect("failed to create temp dir");
         let mut config = Config {
-            serving_authority: None,
             port: 0,
             internal_port: 7443,
             tenant_id: "test-tenant".into(),
@@ -18953,80 +18564,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn capacity_eviction_refused_by_handover_hold_is_reclaimed_after_release() {
-        let (_temp_dir, _config, store) = temp_store_with(|config| {
-            config.serving_authority = Some(crate::serving_authority::AuthorityConfig {
-                instance: "test".into(),
-                namespace: "test".into(),
-                instance_uid: "test".into(),
-                pod_uid: "test".into(),
-                host: "test".into(),
-            });
-        });
-        let store = Arc::new(store);
-        let manifest = store
-            .persist_artifact_from_bytes(
-                ArtifactProducer::Xcode,
-                "ios",
-                "artifact-1",
-                "application/octet-stream",
-                b"hello",
-            )
-            .await
-            .unwrap();
-        let segment_id = manifest.segment_id.clone().unwrap();
-        let reference = SegmentReference::new(segment_id.clone(), 1_000);
-        // Rotation has already dropped the segment from the durable ring.
-        store
-            .save_segment_state(&SegmentState {
-                old: Vec::new(),
-                current: Vec::new(),
-                new: vec![SegmentReference::new("fresh-segment".into(), 3_000)],
-            })
-            .unwrap();
-        *store.handover_hold.lock().unwrap() = Some("intent".into());
-
-        let error = store
-            .evict_segments(RetiredSegments::new(&store, vec![reference]))
-            .await
-            .unwrap_err();
-        assert!(error.contains("frozen for planned handover"), "{error}");
-        assert!(store.segment_path(&segment_id).exists());
-        assert!(store.manifest(&manifest.artifact_id).unwrap().is_some());
-
-        let worker = tokio::spawn({
-            let store = store.clone();
-            async move { store.run_segment_reclamation_worker().await }
-        });
-        tokio::time::sleep(Duration::from_millis(1_500)).await;
-        assert!(
-            store.segment_path(&segment_id).exists(),
-            "the held corpus must not be evicted"
-        );
-
-        *store.handover_hold.lock().unwrap() = None;
-        // Wait for the report, not the unlink: the worker still commits the
-        // ring state after removing the file, and records the eviction last.
-        let reports = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let reports = store.take_pending_capacity_evictions();
-                if !reports.is_empty() {
-                    break reports;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("released hold must let the worker reclaim the retired segment");
-        worker.abort();
-        assert!(!store.segment_path(&segment_id).exists());
-        assert!(store.manifest(&manifest.artifact_id).unwrap().is_none());
-        assert_eq!(reports.len(), 1);
-        assert_eq!(reports[0].segment_id, segment_id);
-        assert_eq!(reports[0].artifact_count, 1);
-    }
-
-    #[tokio::test]
     async fn capacity_eviction_report_falls_back_to_created_at_without_a_seal_stat() {
         let (_temp_dir, _config, store) = temp_store();
 
@@ -20383,221 +19920,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn handover_compaction_copies_kept_artifacts_out_before_the_segment_is_reclaimed() {
-        let (_temp_dir, _config, store) = temp_store();
-        store.sync_feed_activate().await.unwrap();
-        let mut manifests = Vec::new();
-        for key in ["retained", "destination-only"] {
-            manifests.push(
-                store
-                    .persist_artifact_from_bytes(
-                        ArtifactProducer::Gradle,
-                        "ios",
-                        key,
-                        "application/octet-stream",
-                        key.as_bytes(),
-                    )
-                    .await
-                    .unwrap(),
-            );
-        }
-        let segment = manifests[0].segment_id.clone().unwrap();
-        assert_eq!(manifests[1].segment_id.as_deref(), Some(segment.as_str()));
-        assert_eq!(
-            store
-                .compact_handover_segment(&segment, |_| true)
-                .await
-                .unwrap(),
-            (0, u64::MAX),
-            "the active segment is never compacted"
-        );
-        store.age_every_segment_for_test();
-        let retained = manifests[0].artifact_id.clone();
-        let feed_head = store.sync_feed().head();
-
-        let (copied, left) = store
-            .compact_handover_segment(&segment, |id| id == retained)
-            .await
-            .unwrap();
-
-        assert_eq!((copied, left), (manifests[0].size, 0));
-        let moved = store.manifest(&retained).unwrap().unwrap();
-        assert_ne!(moved.segment_id.as_deref(), Some(segment.as_str()));
-        assert!(
-            store.pending_promotion_for_test(&retained).is_none()
-                && store.sync_feed().head() == feed_head,
-            "compaction neither queues a promotion nor hints the source"
-        );
-        store.reclaim_handover_segment(&segment).await.unwrap();
-        assert_eq!(
-            store.read_artifact_bytes(&moved).await.unwrap(),
-            b"retained".to_vec()
-        );
-        assert!(store.manifest(&manifests[1].artifact_id).unwrap().is_none());
-    }
-
-    #[tokio::test]
-    async fn handover_compaction_syncs_once_per_page_not_once_per_artifact() {
-        let (_temp_dir, _config, store) = temp_store();
-        let mut manifests = Vec::new();
-        for index in 0..64 {
-            manifests.push(
-                store
-                    .persist_artifact_from_bytes(
-                        ArtifactProducer::Gradle,
-                        "ios",
-                        &format!("small-{index}"),
-                        "application/octet-stream",
-                        &[index as u8; 4096],
-                    )
-                    .await
-                    .unwrap(),
-            );
-        }
-        let segment = manifests[0].segment_id.clone().unwrap();
-        assert!(
-            manifests
-                .iter()
-                .all(|manifest| manifest.segment_id.as_deref() == Some(segment.as_str()))
-        );
-        store.age_every_segment_for_test();
-        let fsyncs = store.segment_fsync_count.load(Ordering::Relaxed);
-
-        let (copied, left) = store
-            .compact_handover_segment(&segment, |_| true)
-            .await
-            .unwrap();
-
-        assert_eq!((copied, left), (64 * 4096, 0));
-        assert!(
-            store.segment_fsync_count.load(Ordering::Relaxed) - fsyncs <= 2,
-            "compaction fsynced {} times for one page",
-            store.segment_fsync_count.load(Ordering::Relaxed) - fsyncs
-        );
-        for (index, manifest) in manifests.iter().enumerate() {
-            let moved = store.manifest(&manifest.artifact_id).unwrap().unwrap();
-            assert_ne!(moved.segment_id.as_deref(), Some(segment.as_str()));
-            assert_eq!(
-                store.read_artifact_bytes(&moved).await.unwrap(),
-                vec![index as u8; 4096]
-            );
-        }
-        store.reclaim_handover_segment(&segment).await.unwrap();
-        for manifest in &manifests {
-            assert!(store.manifest(&manifest.artifact_id).unwrap().is_some());
-        }
-    }
-
-    #[tokio::test]
-    async fn cancelled_handover_reclamation_respects_pins_and_finishes_retirement() {
-        let (_temp_dir, _config, store) = temp_store();
-        let store = Arc::new(store);
-        let manifest = store
-            .persist_artifact_from_bytes(
-                ArtifactProducer::Gradle,
-                "ios",
-                "extra",
-                "application/octet-stream",
-                b"extra",
-            )
-            .await
-            .unwrap();
-        let segment = manifest.segment_id.unwrap();
-        assert!(
-            !store
-                .handover_reclaim_candidates()
-                .await
-                .unwrap()
-                .contains(&segment)
-        );
-        store.age_every_segment_for_test();
-        let pin = store.pin_segment(&segment);
-        assert!(
-            !store
-                .handover_reclaim_candidates()
-                .await
-                .unwrap()
-                .contains(&segment)
-        );
-        store.reclaim_handover_segment(&segment).await.unwrap();
-        assert!(store.manifest(&manifest.artifact_id).unwrap().is_some());
-        drop(pin);
-        assert!(
-            store
-                .handover_reclaim_candidates()
-                .await
-                .unwrap()
-                .contains(&segment)
-        );
-
-        let entered = Arc::new(tokio::sync::Notify::new());
-        let finished = Arc::new(tokio::sync::Notify::new());
-        let (release, receiver) = std::sync::mpsc::channel();
-        {
-            let entered = entered.clone();
-            let receiver = StdMutex::new(receiver);
-            let mut hooks = store.eviction_commits.lock().unwrap();
-            hooks.before_commit = Some(Arc::new(move || {
-                entered.notify_one();
-                receiver
-                    .lock()
-                    .unwrap()
-                    .recv_timeout(Duration::from_secs(10))
-                    .unwrap();
-            }));
-            let finished = finished.clone();
-            hooks.after_commit = Some(Arc::new(move || finished.notify_one()));
-        }
-        let task = tokio::spawn({
-            let store = store.clone();
-            let segment = segment.clone();
-            async move { store.reclaim_handover_segment(&segment).await }
-        });
-        tokio::time::timeout(Duration::from_secs(5), entered.notified())
-            .await
-            .unwrap();
-        task.abort();
-        assert!(task.await.unwrap_err().is_cancelled());
-        assert!(
-            store
-                .disk_pressure_reclamation
-                .lock()
-                .await
-                .pending
-                .is_some()
-        );
-        release.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), finished.notified())
-            .await
-            .unwrap();
-        {
-            let mut hooks = store.eviction_commits.lock().unwrap();
-            hooks.before_commit = None;
-            hooks.after_commit = None;
-        }
-        let worker = tokio::spawn({
-            let store = store.clone();
-            async move { store.run_segment_reclamation_worker().await }
-        });
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while store
-                .disk_pressure_reclamation
-                .lock()
-                .await
-                .pending
-                .is_some()
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(store.manifest(&manifest.artifact_id).unwrap().is_none());
-        assert!(!store.segment_path(&segment).exists());
-        worker.abort();
-    }
-
-    #[tokio::test]
     async fn a_cancelled_eviction_still_drops_the_caches_for_what_it_committed() {
         // Review finding (#12587): `spawn_blocking` work is never cancelled,
         // but the future awaiting it can be dropped — and eviction runs on the
@@ -20654,7 +19976,6 @@ mod tests {
 
         let commit_started = Arc::new(tokio::sync::Notify::new());
         let commit_finished = Arc::new(tokio::sync::Notify::new());
-        let eviction_generation = store.handover_eviction_generation.load(Ordering::Acquire);
         let (release_commit, wait_for_release) = std::sync::mpsc::channel();
         {
             let mut commits = store.eviction_commits.lock().unwrap();
@@ -20682,10 +20003,6 @@ mod tests {
         .await
         .expect("eviction must reach its first blocking commit");
         drop(eviction);
-        assert_eq!(
-            store.handover_eviction_generation.load(Ordering::Acquire),
-            eviction_generation
-        );
         assert!(
             artifact_ids
                 .iter()
@@ -20696,7 +20013,6 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(60), commit_finished.notified())
             .await
             .expect("the detached commit must finish after its waiter is dropped");
-        assert!(store.handover_eviction_generation.load(Ordering::Acquire) > eviction_generation);
 
         let evicted: Vec<_> = artifact_ids
             .iter()
@@ -24547,7 +23863,7 @@ mod tests {
         relaxed
             .write_batch_with_segment_pins(
                 WriteBatch::default(),
-                "handover receipt",
+                "metadata",
                 ApplyDurability::Sync,
                 Vec::new(),
             )
@@ -25433,81 +24749,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn held_promotion_rotation_hands_retired_segments_to_the_worker() {
-        let (_temp, _config, store) = temp_store_with(|config| {
-            config.cas_capacity_bytes = Some(10 * MAX_SEGMENT_BYTES);
-            config.serving_authority = Some(crate::serving_authority::AuthorityConfig {
-                instance: "test".into(),
-                namespace: "test".into(),
-                instance_uid: "test".into(),
-                pod_uid: "test".into(),
-                host: "test".into(),
-            });
-        });
-        let store = Arc::new(store);
-        let manifests = seed_pressure_segments(&store, 10).await;
-        let victim = manifests[0].clone();
-        let victim_segment = victim.segment_id.clone().unwrap();
-        let source = manifests[1].clone();
-        let ring = store.segment_state_snapshot();
-        assert_eq!(ring.state.old[0].segment_id, victim_segment);
-        assert_eq!(
-            store
-                .segment_generation(source.segment_id.as_ref().unwrap())
-                .unwrap(),
-            Some(SegmentGeneration::Old)
-        );
-        *store.handover_hold.lock().unwrap() = Some("intent".into());
-        store.segment_write_lock.lock().await.len = MAX_SEGMENT_BYTES;
-
-        let error = store
-            .maybe_refresh_manifest(source.clone(), RefreshTrigger::Serve)
-            .await
-            .unwrap_err();
-        assert!(error.contains("frozen for planned handover"), "{error}");
-        assert!(
-            !store
-                .segment_state_snapshot()
-                .generations
-                .contains_key(&victim_segment),
-            "the promotion's rotation must have retired the oldest segment"
-        );
-        assert!(store.segment_path(&victim_segment).exists());
-        assert!(store.manifest(&victim.artifact_id).unwrap().is_some());
-
-        let worker = tokio::spawn({
-            let store = store.clone();
-            async move { store.run_segment_reclamation_worker().await }
-        });
-        tokio::time::sleep(Duration::from_millis(1_500)).await;
-        assert!(
-            store.segment_path(&victim_segment).exists(),
-            "the held corpus must not be evicted"
-        );
-
-        *store.handover_hold.lock().unwrap() = None;
-        // Wait for the report, not the unlink: the worker still commits the
-        // ring state after removing the file, and records the eviction last.
-        let reports = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                let reports = store.take_pending_capacity_evictions();
-                if !reports.is_empty() {
-                    break reports;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("released hold must let the worker reclaim the retired segment");
-        worker.abort();
-        assert!(!store.segment_path(&victim_segment).exists());
-        assert!(store.manifest(&victim.artifact_id).unwrap().is_none());
-        assert!(store.manifest(&source.artifact_id).unwrap().is_some());
-        assert_eq!(reports.len(), 1);
-        assert_eq!(reports[0].segment_id, victim_segment);
-    }
-
-    #[tokio::test]
     async fn disk_pressure_rotation_does_not_resurrect_a_promoted_manifest() {
         let (_temp, _config, mut store) = temp_store_with(|config| {
             config.cas_capacity_bytes = Some(12 * MAX_SEGMENT_BYTES);
@@ -26085,80 +25326,6 @@ mod tests {
             .expect("eviction should succeed");
 
         assert_eq!(store.segment_generation(&segment_id).expect("lookup"), None);
-    }
-
-    fn aged_segment(segment_id: &str, max_version_ms: Option<u64>) -> SegmentReference {
-        let mut segment = SegmentReference::new(segment_id.into(), 1);
-        segment.max_version_ms = max_version_ms;
-        segment
-    }
-
-    #[tokio::test]
-    async fn handover_admissible_bytes_counts_free_slots_and_evictees_older_than_the_source() {
-        let (_temp_dir, _config, mut store) = temp_store();
-        store.disk_available_override = Some(Arc::new(|| u64::MAX));
-        let limit = store.effective_segment_ring_limits().total_segments();
-        assert!(limit >= 5);
-        let full = SegmentState {
-            old: vec![
-                aged_segment("oldest", Some(10)),
-                aged_segment("older", Some(20)),
-                aged_segment("unsealed-stat", None),
-            ],
-            current: (0..limit - 4)
-                .map(|index| aged_segment(&format!("current-{index}"), Some(5)))
-                .collect(),
-            new: vec![aged_segment("active", Some(100))],
-        };
-        store
-            .mutate_segment_state(|state| *state = full.clone())
-            .await
-            .unwrap();
-        let active = store.segment_path("active");
-        std::fs::create_dir_all(active.parent().unwrap()).unwrap();
-        std::fs::File::create(&active)
-            .unwrap()
-            .set_len(MAX_SEGMENT_BYTES)
-            .unwrap();
-        // A full ring with an active segment that has no room left: only
-        // evictees whose newest record predates the source's oldest count,
-        // and a segment without an age stat stops the run.
-        assert_eq!(store.handover_admissible_bytes(5), 0);
-        assert_eq!(store.handover_admissible_bytes(15), MAX_SEGMENT_BYTES);
-        assert_eq!(
-            store.handover_admissible_bytes(u64::MAX),
-            2 * MAX_SEGMENT_BYTES
-        );
-
-        store
-            .mutate_segment_state(|state| {
-                state.current.pop();
-            })
-            .await
-            .unwrap();
-        assert_eq!(store.handover_admissible_bytes(5), MAX_SEGMENT_BYTES);
-
-        let reserve = segment_rotation_required_bytes(0) + 2 * MAX_SEGMENT_BYTES;
-        store.disk_available_override = Some(Arc::new(move || reserve + 7));
-        assert_eq!(store.handover_admissible_bytes(5), 7);
-        assert_eq!(store.handover_admissible_bytes(15), 7 + MAX_SEGMENT_BYTES);
-    }
-
-    #[tokio::test]
-    async fn retained_loss_evictions_count_segments_that_may_hold_the_source_corpus() {
-        let (_temp_dir, _config, store) = temp_store();
-        store.watch_retained_evictions(50);
-        store.record_segment_eviction(&aged_segment("predates", Some(49)), 1, 1, "capacity");
-        assert_eq!(store.retained_loss_evictions(), 0);
-        store.record_segment_eviction(&aged_segment("frontier", Some(50)), 1, 1, "capacity");
-        store.record_segment_eviction(&aged_segment("unknown", None), 1, 1, "disk_pressure");
-        store.record_segment_eviction(
-            &aged_segment("destination-only", Some(90)),
-            1,
-            1,
-            "handover",
-        );
-        assert_eq!(store.retained_loss_evictions(), 2);
     }
 
     #[cfg(unix)]

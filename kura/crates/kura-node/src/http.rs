@@ -162,10 +162,6 @@ pub fn internal_router(state: SharedState) -> Router {
     internal_routes()
         .layer(middleware::from_fn_with_state(
             state.clone(),
-            reject_uncertain_primary_peer_requests,
-        ))
-        .layer(middleware::from_fn_with_state(
-            state.clone(),
             reject_overloaded_internal_writes,
         ))
         .layer(middleware::from_fn_with_state(
@@ -174,20 +170,6 @@ pub fn internal_router(state: SharedState) -> Router {
         ))
         .layer(middleware::map_response(guard_response_stream_transport))
         .with_state(state)
-}
-
-async fn reject_uncertain_primary_peer_requests(
-    State(state): State<SharedState>,
-    req: Request,
-    next: Next,
-) -> Response {
-    if !state.runtime.authority.peer_safe() {
-        return error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "expired primary volume requires positive fencing and quarantine",
-        );
-    }
-    next.run(req).await
 }
 
 #[cfg(test)]
@@ -328,15 +310,6 @@ fn internal_routes() -> Router<SharedState> {
             post(crate::migration::rebind),
         )
         .route("/_internal/migration/abort", post(crate::migration::abort))
-        .route("/_internal/handover/verify", post(crate::handover::verify))
-        .route(
-            "/_internal/handover/descriptors",
-            post(crate::handover::descriptors),
-        )
-        .route(
-            "/_internal/handover/verify-descriptors",
-            post(crate::handover::verify_descriptors),
-        )
         .route(
             ROUTE_INTERNAL_BACKFILL_ENTRIES,
             get(internal_backfill_entries),
@@ -1331,27 +1304,12 @@ async fn reject_draining_public_requests(
         return draining_response(version);
     }
 
-    let permit = if is_probe_route(&route) {
-        None
-    } else {
-        match state
-            .runtime
-            .authority
-            .admit_request(is_write_method(req.method()))
-        {
-            Ok(permit) => permit,
-            Err(_) => return draining_response(version),
-        }
-    };
     let mutation = is_write_method(req.method());
-    let mut response = crate::serving_authority::scope(permit.clone(), next.run(req)).await;
+    let mut response = next.run(req).await;
     if mutation
         && response.status().is_success()
         && crate::migration::acknowledge(&state).await.is_err()
     {
-        return draining_response(version);
-    }
-    if permit.as_ref().is_some_and(|p| p.check().is_err()) {
         return draining_response(version);
     }
 
@@ -1968,7 +1926,6 @@ async fn rollout_status(State(state): State<SharedState>) -> impl IntoResponse {
     // `backfill_initial_cycle` is the catch-up gate contract consumers
     // (gate.sh, the kura-controller) read: pending | complete | degraded.
     Json(serde_json::json!({
-        "serving_authority": state.runtime.authority.report(),
         "generation": status.generation,
         "ready": status.ready,
         "state": status.state.as_str(),

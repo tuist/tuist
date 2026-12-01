@@ -147,7 +147,6 @@ pub async fn prepare(
 ) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
     if request.incarnation != state.runtime.connection_incarnation()
         || !state.store.backfill_index_built()
-        || state.runtime.authority.enabled()
         || state.runtime.is_draining()
         || !state.peer_views.load().iter().any(|peer| {
             peer.url == request.target.url

@@ -2,67 +2,6 @@
 
 This document explains how Kura works, starting from a very high level and going deeper as you read on. Skim the first sections for an overview; read further for the runtime, replication, and rollout details.
 
-Managed instances can opt into `PositiveFenceV1` serving authority. A dedicated
-thread observes Kubernetes CAS grants bound to immutable identities; public
-middleware and store commits carry epoch permits. Peer replication stays enabled
-on standbys. Expired primaries retain an unclean-volume marker, preventing a
-restarted stale store from rejoining peers. A preparation-capable named standby
-first reconciles retained data under a Serving grant, while the primary continues
-accepting writes. The controller persists that exact intent for at most 20 minutes;
-the destination serializes it with frozen-corpus repair and uses normal background
-bandwidth admission. It completes one retained walk even if live eviction occurred;
-waiting for an eviction-free walk can starve while the source continues writing.
-It never takes a hold or issues a receipt. Its completion report is bound to the source epoch and identity and the
-complete intent. Cancellation, expiry, drain or an identity change stops this work.
-Completion only allows the controller to start the original five-minute Quiescing
-phase; ongoing writes or later eviction can make more repair necessary. Older
-destinations retain the existing direct-quiescence flow, and an older source can
-keep serving during preparation. Named planned handover then freezes the
-source, reconciles its complete retained index on the destination through the
-bounded backfill pipeline, then freezes the destination. The reconciliation
-ignores the normal bootstrap age horizon and recency selection cutoff, but
-preserves store capacity, version and tombstone guards, makes no sibling feed
-echoes, and cancels when the named intent ends. An older missing record may fit
-in the active segment or replace data the source already evicted. Normal ring
-rotation and quota-aware disk admission still apply. Each committed eviction
-advances an in-memory generation in the blocking worker, even when its waiter is
-cancelled. Repair repeats the complete walk if that generation changed during
-the pass: rotation can delete a previously checked blob and cascade its action
-cache entry. A pass without eviction acquires the destination hold under the
-eviction commit lock, closing the final comparison-to-freeze race. These serial
-passes share the original intent deadline and the normal replication budgets;
-they cannot guarantee convergence for every fragmented or undersized ring.
-Full verification still rejects any remaining retained holes. Ordinary backward
-catch-up and forward pages retain their recency policies. Concurrent begin
-requests cannot duplicate repair, and a retry after the hold never reopens it.
-Preparation runs in an owned task so a source's shorter request timeout does not
-discard the walk or interrupt its body transfers. A retry observes preparation
-in progress until the same task finishes. Authoritative intent replacement or
-abort, the original intent deadline, and runtime drain still cancel the repair;
-request retries cannot extend its lifetime. Record verification remains scoped
-to its request and completion of repair alone grants no serving authority.
-Before downloading missing retained bodies, preparation walks the complete source
-index and excludes every locally referenced segment from a bounded candidate set.
-Only sealed, unpinned segments containing exclusively destination-only records may
-be reclaimed. This prevents unrelated newer segments from forcing FIFO repair to
-evict and download the shared corpus repeatedly. Active segments and locally newer
-versions of source-listed records are preserved. Listing failure reclaims nothing;
-the existing supervised cleanup finishes any durable retirement after cancellation.
-Mixed segments still follow normal rotation and the original deadline: this does
-not guarantee convergence for every physical layout or increase the ring budget.
-Handover then verifies every retained record in negotiated bounded batches,
-persists matching receipts and
-positively revokes the old writer. Crash promotion requires external fence
-evidence and accepts an unreplicated tail. See the
-[authority and recovery runbook](../../infra/kura-controller/serving-authority.md)
-for limitations, activation and rollback.
-
-An expired live writer can acknowledge publication fencing under its publication
-mutex once admitted mutations have drained. Only this exact process can resume
-its retained store through a new controller CAS epoch bound to that acknowledgment.
-Its unclean marker remains, and permits from the old epoch stay invalid. This
-recovery path never promotes a standby or authorizes a dirty-volume restart.
-
 Optional provider-aware replication keeps canonical peer identities and persisted
 watermarks separate from transport endpoints. Membership status advertises the
 provider and a deployment-verified private routing domain. All pull requests
@@ -501,7 +440,7 @@ from the client's connection preface. Draining and connection aging are
 unchanged. Only a matching incarnation with zero old connections lets
 the controller delete the thin-migration donor. An old runtime, failed call, or
 process restart holds the move. This complements catch-up and endpoint checks;
-it neither fences serving authority nor adds synchronous replication guarantees.
+it adds no synchronous replication guarantees.
 The repeated staging rehearsal still observed immediate GET misses after
 successful PUTs at handoff. Closing the PUT response can send its following GET
 to the replacement before asynchronous replication arrives. An empty cohort is
@@ -522,5 +461,5 @@ with a weak-reference background task retaining the feed pin. Only a completed,
 failed unarmed preparation can be reset, serialized against acknowledgments.
 Abort clears a migration in any state for a source that was never demoted,
 returning it to ordinary asynchronous acknowledgments.
-This does not change serving-authority grants, cache capacity policy or ordinary
+This does not change cache capacity policy or ordinary
 asynchronous replication. See the [handoff protocol](../../infra/kura-controller/thin-migration.md).
