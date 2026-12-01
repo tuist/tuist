@@ -176,9 +176,9 @@ RebootWatchdogSec=5min
 // on every box until the disk was full: on 2026-11-04 the Gravelines runners
 // held 51 linux-runner versions each, about 300 GB unpacked, and one crossed
 // the eviction threshold. A day matches tart-kubelet's idle retention for
-// macOS goldens. The percentage thresholds stay at their defaults because the
-// Kura cache boxes share this config and run /data near 80% by design: a lower
-// threshold would empty their image store on every GC pass. The kubelet keeps
+// macOS goldens. Kura cache boxes keep the default percentage thresholds because
+// they run /data near 80% by design: a lower threshold would empty their image
+// store on every GC pass. Kata hosts override them in kubeletConfig. The kubelet keeps
 // last-use times in memory, so a restart (including this config's re-push)
 // starts every unused image's day over.
 // kubeletConfigContent writes it ahead of the reservations, where it sat before
@@ -472,7 +472,15 @@ func clientCAFilePath(opts linuxCloudInitOptions) string {
 // the kubelet rotates its client certificate; every writer of config.yaml goes
 // through here, so none drops the rotation and lets the certificate lapse.
 func (opts linuxCloudInitOptions) kubeletConfig(clusterDNS string, exclusiveCPUs bool) string {
-	return kubeletConfigContent(clusterDNS, clientCAFilePath(opts), opts.K8sMinor, exclusiveCPUs) + kubeletIdentityConfig(opts.NodeCertificates)
+	config := kubeletConfigContent(clusterDNS, clientCAFilePath(opts), opts.K8sMinor, exclusiveCPUs) + kubeletIdentityConfig(opts.NodeCertificates)
+	if opts.KataRuntime {
+		// Reclaim unused images before the host's disk guard holds admission at
+		// 80% used (cleared at 75%). Age-based GC alone cannot do this after a
+		// kubelet restart resets last-use times. Keep this on legacy shared-CPU
+		// Kata hosts too: CPU policy does not change their disk consumers.
+		config += "imageGCHighThresholdPercent: 70\nimageGCLowThresholdPercent: 65\n"
+	}
+	return config
 }
 
 func kubeletIdentityConfig(certificates bool) string {
