@@ -67,7 +67,7 @@ When a thread goes idle, Amp pauses its orb. The next message resumes it with it
 
 An orb that stays idle without Amp pausing it, for example because a pause never arrived, is paused after ten minutes with almost no CPU use.
 
-## Use a Mac from any Amp thread {#remote-mac}
+## Use a Mac sidecar from any Amp thread {#remote-mac}
 
 The Tuist Mac plugin gives an Amp thread a macOS sandbox with Xcode, the iOS simulators and Homebrew while the thread keeps running where it is, for example on one of Amp's own Linux orbs. Ask Amp for the work, and it starts a Mac when it needs one:
 
@@ -100,7 +100,7 @@ A thread uses one Mac. Amp passes `tuist_mac_start` the <.localized_link href="/
 
 The CLI reaches the Mac only through `tuist.dev`, so an environment that restricts network access needs to allow only that domain. To use a CLI that isn't on `PATH`, set `TUIST_MAC_CLI` to its path.
 
-Agents that don't support Amp plugins, such as Claude Code or Cursor, can do the same through the Tuist MCP server and the CLI, as described in <.localized_link href="/guides/features/sandboxes#coding-agents">Build on a Mac from a coding agent</.localized_link>.
+Agents that don't support Amp plugins, such as Claude Code or Cursor, can do the same through the Tuist MCP server and the CLI, as described in <.localized_link href="/guides/features/sandboxes#coding-agents">Mac sidecar for coding agents</.localized_link>.
 
 ### Use Tuist Macs instead of Amp's macOS Satellites {#remote-mac-satellites}
 
