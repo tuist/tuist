@@ -90,9 +90,28 @@ defmodule Tuist.Sandboxes.Devices do
 
   @open_url_script @prelude <> @require_booted <> ~s(xcrun simctl openurl "$TUIST_DEVICE" "$TUIST_URL" >&2 || exit 1\n)
 
+  # The compilation cache proxy's launch agent ran at login, before the Mac
+  # had a Tuist session (its snapshot's build removes the one it stored), and
+  # `tuist cache-proxy` exits cleanly when signed out, so nothing restarts it:
+  # the session's first build then compiled from scratch beside the store the
+  # snapshot holds (166 s and 2,231 Swift compiles against 14 s and 13 with
+  # the proxy, measured 2026-12-01). This command's identity signs the CLI in
+  # (`tuist auth token` stores the session, as any token lookup does) and the
+  # agent starts on it. A running proxy is left alone.
+  @start_cache_proxy_script """
+  target="$HOME/.local/state/tuist/cas-launch-target.json"
+  if [ -n "${TUIST_OIDC_TOKEN:-}" ] && [ -f "$target" ]; then
+    tuist="$(/usr/bin/plutil -extract executable raw -o - "$target" 2>/dev/null || true)"
+    if [ -x "$tuist" ] && "$tuist" auth token >/dev/null 2>&1; then
+      launchctl kickstart "gui/$(id -u)/tuist.cas-proxy" >/dev/null 2>&1 || true
+    fi
+  fi
+  """
+
   # The image's newest Pro iPhone (iPhone 18 Pro on Xcode 27.2), else its
   # first iPhone.
   @background_boot_script @prelude <>
+                            @start_cache_proxy_script <>
                             """
                             available="$(xcrun simctl list devices available)"
                             device="$(printf '%s\\n' "$available" | sed -nE 's/^ +iPhone ([0-9]+) Pro \\(([0-9A-F-]{36})\\).*/\\1 \\2/p' | sort -rn | head -1 | cut -d' ' -f2)"
@@ -136,13 +155,14 @@ defmodule Tuist.Sandboxes.Devices do
   the time its first build ends instead of booting one cold after it: a
   first boot took 20–28 seconds until ready and the Mac stayed busy for
   about a minute after (measured on Xcode 27.2, 2026-11).
+
+  Before that it starts the compilation cache proxy, signed in as
+  `started_by` (the caller creating the Mac, whose cache access bounds the
+  command's credential, as for their own commands).
   """
-  def boot_in_background(%Sandbox{platform: :darwin} = sandbox) do
-    Commands.start(sandbox, %{
-      command: "/bin/bash",
-      args: ["-c", @background_boot_script],
-      timeout_ms: to_timeout(minute: 5)
-    })
+  def boot_in_background(%Sandbox{platform: :darwin} = sandbox, started_by \\ nil) do
+    params = %{command: "/bin/bash", args: ["-c", @background_boot_script], timeout_ms: to_timeout(minute: 5)}
+    Commands.start(sandbox, if(started_by, do: Map.put(params, :started_by, started_by), else: params))
   end
 
   @doc """

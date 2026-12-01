@@ -50,29 +50,7 @@ defmodule Tuist.Sandboxes.Query do
   # inside MCP clients' 60-second tool timeout. Creates are also limited per
   # account (`@creates_per_minute`), so agents retrying in a loop are slowed
   # down before they reach admission.
-  def run(:create, account, params) do
-    attrs = for {key, value} <- params, key in @create_fields, into: %{}, do: {String.to_existing_atom(key), value}
-    attrs = put_guarantee(attrs, params["guaranteed_vcpus"])
-    # Sandboxes created here are the caller's to end; a lifetime ends the
-    # ones they forget (`Sandboxes.expire_sandboxes/0`).
-    attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
-
-    with :ok <- limit_creates(account),
-         {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
-         # The source's template is the one its snapshot was saved on (a
-         # bundle's, for an Xcode a bundle holds), which a restore keeps.
-         attrs = if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template])), else: attrs),
-         {:ok, created} <-
-           Sandboxes.create_sandbox(account, attrs,
-             from_disk_snapshot: source && source.snapshot,
-             capacity_wait_ms: capacity_wait_ms()
-           ) do
-      ClaudeCodeSnapshots.request_mac_build(source)
-      held = kept(created)
-      if source, do: boot_device_in_background(held)
-      {:ok, sandbox(held)}
-    end
-  end
+  def run(:create, account, params), do: run(:create, account, params, nil)
 
   def run(:show, account, params) do
     with {:ok, found} <- find(account, params), do: {:ok, sandbox(found)}
@@ -189,6 +167,35 @@ defmodule Tuist.Sandboxes.Query do
              )
          }
        }}
+    end
+  end
+
+  @doc """
+  `run/3` for an action the caller's identity matters to: a create's
+  `started_by` (the authenticated subject) signs in the compilation cache
+  proxy of the Mac it prepares (`Devices.boot_in_background/2`).
+  """
+  def run(:create, account, params, started_by) do
+    attrs = for {key, value} <- params, key in @create_fields, into: %{}, do: {String.to_existing_atom(key), value}
+    attrs = put_guarantee(attrs, params["guaranteed_vcpus"])
+    # Sandboxes created here are the caller's to end; a lifetime ends the
+    # ones they forget (`Sandboxes.expire_sandboxes/0`).
+    attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
+
+    with :ok <- limit_creates(account),
+         {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
+         # The source's template is the one its snapshot was saved on (a
+         # bundle's, for an Xcode a bundle holds), which a restore keeps.
+         attrs = if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template])), else: attrs),
+         {:ok, created} <-
+           Sandboxes.create_sandbox(account, attrs,
+             from_disk_snapshot: source && source.snapshot,
+             capacity_wait_ms: capacity_wait_ms()
+           ) do
+      ClaudeCodeSnapshots.request_mac_build(source)
+      held = kept(created)
+      if source, do: boot_device_in_background(held, started_by)
+      {:ok, sandbox(held)}
     end
   end
 
@@ -467,10 +474,11 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   # A repository's Mac is a session's build machine, which tests on a
-  # simulator next: it boots one while the session syncs and builds. The
-  # create succeeds without it.
-  defp boot_device_in_background(sandbox) do
-    case Devices.boot_in_background(sandbox) do
+  # simulator next: it boots one while the session syncs and builds, after
+  # starting the compilation cache proxy as the caller. The create succeeds
+  # without it.
+  defp boot_device_in_background(sandbox, started_by) do
+    case Devices.boot_in_background(sandbox, started_by) do
       {:ok, _command} ->
         :ok
 

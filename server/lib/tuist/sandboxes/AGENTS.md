@@ -530,8 +530,14 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   runtime; one restored with the image's devices kept them and its runtimes
   (measured, 2026-11). `Query.run(:create)` starts booting the image's newest
   Pro iPhone on a prepared Mac as a sandbox command
-  (`Devices.boot_in_background/1`), so it is ready by the time the session's
-  first build ends instead of booting cold after it. Before that it stops
+  (`Devices.boot_in_background/2`), so it is ready by the time the session's
+  first build ends instead of booting cold after it. That command first
+  signs the CLI in with the creator's identity (`tuist auth token`) and starts
+  the `tuist.cas-proxy` launch agent: the agent ran at login without the
+  session the build removed, and `tuist cache-proxy` exits cleanly when
+  signed out, so without it the session's builds reached no compilation
+  cache (166 s and 2,231 Swift compiles for TuistApp against 14 s and 13,
+  measured 2026-12-01). Before that the build stops
   every `tuist.*` launch agent and the build service and waits for each to
   exit (`launchctl bootout` returns first, as CI's `stop_tuist_launch_agents`
   notes), ends whatever `lsof` still finds in `CompilationCache.noindex`,

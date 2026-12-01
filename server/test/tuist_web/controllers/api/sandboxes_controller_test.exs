@@ -10,6 +10,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
@@ -941,6 +942,35 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       {_id, env} = command_env(conn, account, Repo.reload!(sandbox), %{command: "true", env: %{"TUIST_URL" => "x"}})
       assert env["TUIST_URL"] == "x"
       assert env["TUIST_OIDC_TOKEN"] != token
+    end
+
+    test "a prepared Mac's background boot signs its creator in and starts the compilation cache proxy", %{conn: conn} do
+      {conn, account} = member_conn(conn, :user)
+      member = Authentication.authenticated_subject(conn)
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      test = self()
+
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Sandboxes, :hold_host_residency, fn _sandbox, _residency -> :ok end)
+
+      stub(Sandboxes, :exec_running, fn _sandbox, _argv, opts ->
+        send(test, {:env, opts[:env]})
+        {:ok, %{exit_code: 0}}
+      end)
+
+      # The proxy's agent exited at login without a session, so the command
+      # stores one from its creator's identity and then starts the agent.
+      assert {:ok, _command} = Devices.boot_in_background(sandbox, member)
+      assert_received {:env, env}
+      assert "tuist-sandbox-" <> _ = env["TUIST_OIDC_TOKEN"]
+
+      assert env["TUIST_COMMAND"] =~
+               ~r/"\$tuist" auth token .*launchctl kickstart "gui\/\$\(id -u\)\/tuist.cas-proxy".*xcrun simctl boot/s
+
+      # Without a creator it still boots the simulator, signed in as nobody.
+      assert {:ok, _command} = Devices.boot_in_background(Repo.reload!(sandbox))
+      assert_received {:env, env}
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
     end
 
     test "a command's credential is never broader than its starter's cache access", %{conn: conn} do

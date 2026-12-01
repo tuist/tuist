@@ -15,7 +15,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     with {:ok, account} <- MCPTool.resolve_and_authorize_account(args, conn.assigns, :write, :sandboxes),
          {:enabled, true} <- {:enabled, FeatureFlags.sandboxes_enabled?(account)},
          :ok <- guest_access(action, conn, account, args) do
-      case Query.run(action, account, args) do
+      case run(action, account, args, conn) do
         {:ok, data} -> {:ok, data}
         {:error, reason} -> {:error, error_text(Query.error(reason))}
       end
@@ -24,6 +24,11 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       {:error, _message} = error -> error
     end
   end
+
+  defp run(:create, account, args, conn),
+    do: Query.run(:create, account, args, MCPTool.authenticated_subject(conn.assigns))
+
+  defp run(action, account, args, _conn), do: Query.run(action, account, args)
 
   # A guest action is logged like the API's exec, in the same format, before it
   # runs: nothing else records who reached inside which sandbox.

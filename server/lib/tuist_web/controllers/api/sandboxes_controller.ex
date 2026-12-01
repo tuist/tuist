@@ -546,7 +546,7 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create(%{assigns: %{selected_account: account}, body_params: body_params} = conn, _params) do
-    case Query.run(:create, account, string_keys(body_params)) do
+    case Query.run(:create, account, string_keys(body_params), TuistWeb.Authentication.authenticated_subject(conn)) do
       {:ok, sandbox} -> conn |> put_status(:created) |> json(sandbox)
       {:error, reason} -> sandbox_error(conn, reason)
     end
