@@ -62,6 +62,8 @@ defmodule Tuist.MCP.Server do
     Tools.GetRunnerVolumeAnalytics,
     Tools.DeleteRunnerVolume,
     Tools.ListSandboxes,
+    Tools.ListRepositorySnapshotBuilds,
+    Tools.GetRepositorySnapshotBuild,
     Tools.GetSandbox,
     Tools.CreateSandbox,
     Tools.GetSandboxAnalytics,
@@ -202,7 +204,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.87.0",
+      version: "1.88.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

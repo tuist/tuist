@@ -12,6 +12,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Schemas
 
@@ -22,6 +23,15 @@ defmodule Tuist.Sandboxes.Query do
   @create_fields ~w(platform template xcode_version vcpus memory_mb workspace_gb lifetime_seconds)
   @capacity_wait_ms 25_000
   @creates_per_minute 10
+
+  def run(:list_snapshot_builds, account, params) do
+    with {:ok, page, size} <- pagination(params) do
+      {builds, count} = RepositorySnapshotBuild.list(account, page, size)
+      {:ok, %{builds: builds, pagination_metadata: metadata(page, size, count)}}
+    end
+  end
+
+  def run(:show_snapshot_build, account, params), do: RepositorySnapshotBuild.get(account, params["build_id"])
 
   def run(:list, %Account{} = account, params) do
     with {:ok, page, size} <- pagination(params),

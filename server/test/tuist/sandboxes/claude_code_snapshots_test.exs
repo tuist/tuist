@@ -17,6 +17,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.Workers.BuildRepositorySnapshotWorker
@@ -63,6 +64,15 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
   # Answers the node's commands, reporting each to the test.
   defp stub_node(test_pid, exec_stdout \\ "") do
     stub(Nodes, :call, fn
+      "node-a", "exec", %{env: %{"TUIST_STDOUT_OFFSET" => offset} = env}, opts ->
+        command = Repo.get!(SandboxCommand, env["TUIST_COMMAND_ID"])
+        offset = String.to_integer(offset)
+        size = byte_size(exec_stdout)
+        count = min(String.to_integer(env["TUIST_CHUNK"]), max(size - offset, 0))
+        output = binary_part(exec_stdout, min(offset, size), count)
+        opts[:on_stream].({:stdout, "#{command.status} #{command.exit_code || "-"} #{size} 0 -\n" <> output})
+        {:ok, %{"exit_code" => 0}}
+
       "node-a", "exec", args, opts ->
         send(test_pid, {:exec, args})
         if exec_stdout != "", do: opts[:on_stream].({:stdout, exec_stdout})
@@ -137,6 +147,11 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert snapshot.setup_sha256 == build.setup_sha256
     refute Repo.get(DiskSnapshot, build.id)
     refute Repo.get(Sandbox, build.id)
+
+    assert {:ok, %{state: "ready", snapshot_id: snapshot_id, template_tag: "sha-new", logs_available: true}} =
+             RepositorySnapshotBuild.get(%{id: agent_environment.account_id}, build.id)
+
+    assert snapshot_id == snapshot.id
 
     # Sessions boot from it now.
     assert ClaudeCodeSnapshots.find(agent_environment, %{owner: "acme", name: "app"}).id == snapshot.id
@@ -464,7 +479,96 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     )
 
     DiskSnapshots.delete_expired()
+
+    assert {:ok, %{state: "failed", stdout: "npm ERR! missing script\n", logs_available: true}} =
+             RepositorySnapshotBuild.get(%{id: agent_environment.account_id}, build.id)
+
     assert {:ok, _build} = DiskSnapshots.start_build(agent_environment, "acme/app", sha)
+  end
+
+  test "a noisy failed build retains the end of its output after cleanup", %{
+    build: build,
+    agent_environment: environment,
+    test_pid: test_pid
+  } do
+    output = String.duplicate("x", 1_048_600) <> "\nfinal setup failure\n"
+    stub_node(test_pid, output)
+    assert {:snooze, 30} = advance(build)
+    _calls = node_calls()
+    finish_command(build, 1)
+    assert :ok = advance(build)
+    assert {:ok, record} = RepositorySnapshotBuild.get(%{id: environment.account_id}, build.id)
+    assert record.state == "failed"
+    assert record.logs_truncated
+    assert record.logs_available
+    assert byte_size(record.stdout) == 1_048_576
+    assert String.ends_with?(record.stdout, "\nfinal setup failure\n")
+
+    Repo.delete!(environment)
+
+    assert {:ok, %{agent_environment_id: nil, environment_name: name}} =
+             RepositorySnapshotBuild.get(%{id: environment.account_id}, build.id)
+
+    assert name == environment.name
+  end
+
+  test "a failed builder keeps partial output when final collection cannot reach its node", %{
+    account: account,
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid, "installing dependencies\n")
+    assert {:snooze, 30} = advance(build)
+    finish_command(build, 1)
+
+    stub(Nodes, :call, fn
+      "node-a", "exec", _args, _opts -> {:error, :node_disconnected}
+      "node-a", "delete", _args, _opts -> {:ok, %{}}
+    end)
+
+    assert :ok = advance(build)
+
+    assert {:ok,
+            %{
+              state: "failed",
+              stdout: "installing dependencies\n",
+              logs_available: true,
+              logs_complete: false
+            }} = RepositorySnapshotBuild.get(account, build.id)
+  end
+
+  test "final output is collected even if the builder paused before the next poll", %{
+    account: account,
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid, "setup succeeded\n")
+    stub(Capacity, :admit, fn sandbox, _opts -> {:ok, sandbox} end)
+    assert {:snooze, 30} = advance(build)
+    finish_command(build, 0)
+    {:ok, _paused} = Sandboxes.pause(Repo.get!(Sandbox, build.id))
+    _calls = node_calls()
+    assert :ok = advance(build)
+
+    assert {:ok, %{state: "ready", stdout: "setup succeeded\n", logs_complete: true}} =
+             RepositorySnapshotBuild.get(account, build.id)
+
+    calls = node_calls()
+    assert List.keymember?(calls, :resume, 0)
+    assert List.keymember?(calls, :pause, 0)
+    assert List.keymember?(calls, :save_disks, 0)
+  end
+
+  test "terminal history expires after 30 days but active builds are kept", %{account: account, build: build} do
+    old = DateTime.add(DateTime.utc_now(:second), -31, :day)
+    RepositorySnapshotBuild.finish(build.id, "failed")
+    Repo.update_all(RepositorySnapshotBuild, set: [inserted_at: old])
+    active_environment = agent_environment_fixture(account: account)
+    {:ok, active} = DiskSnapshots.start_build(active_environment, "acme/active", "hash")
+    Repo.update_all(from(b in RepositorySnapshotBuild, where: b.id == ^active.id), set: [inserted_at: old])
+    RepositorySnapshotBuild.delete_expired()
+    assert {:error, :not_found} = RepositorySnapshotBuild.get(account, build.id)
+    assert {:ok, %{state: "building"}} = RepositorySnapshotBuild.get(account, active.id)
   end
 
   test "a build whose script changed is dropped with its builder", %{
@@ -480,6 +584,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert :ok = advance(build)
     assert [{:delete, _delete}] = node_calls()
     refute Repo.get(DiskSnapshot, build.id)
+
+    assert {:ok, %{state: "cancelled"}} =
+             RepositorySnapshotBuild.get(%{id: agent_environment.account_id}, build.id)
   end
 
   test "a build stuck past its command's deadline is dropped with its builder", %{account: account, build: build} do
