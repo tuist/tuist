@@ -3403,6 +3403,13 @@ runnersFleetLinux:
     hostPath: /var/lib/tuist-runner-cache
     maxSlots: 100
     minFreeGB: 40 # Includes room for a private image and its publication archive.
+    # Taint the host tuist.dev/disk-guard while /data has less than this
+    # percentage free, until it has five points more. The kubelet evicts below
+    # 15% (imagefs.available), and on these hosts that hits sandboxd while the
+    # space is held by files it does not charge to Pods. Held, the host takes
+    # no new runners, sandboxes or template installs, and the server archives
+    # its paused sandboxes. 0 lifts the taint.
+    diskGuardFreePercent: 20
     volumeGB: 20
     maxVolumeGB: 100 # Largest volume this host accepts, as for Docker volumes and macOS; the server never allocates more.
     provisioning:

@@ -81,6 +81,9 @@ spec:
           operator: Exists
         - key: tuist.dev/reserved-for
           operator: Exists
+        # Running jobs on a host held for low disk keep their KVM devices.
+        - key: tuist.dev/disk-guard
+          operator: Exists
       containers:
         - name: plugin
           image: "{{ .Values.runnersController.image.repository }}:{{ $imageTag }}"

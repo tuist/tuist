@@ -18,7 +18,28 @@ const (
 	nodeFilteredPrewarming     = "prewarming"
 	nodeFilteredPowerBudget    = "power_budget"
 	nodeFilteredTainted        = "tainted"
+	nodeFilteredDiskGuard      = "disk_guard"
 )
+
+// diskGuardTaintKey is the taint the runner-cache-volumes agent holds a Linux
+// runner host under while its /data runs low, before the kubelet's eviction
+// threshold. Runner Pods do not tolerate it, so the host is no capacity, its
+// idle runners are retired like a power-held host's, and its sandbox
+// allocation asks the server to reclaim it, which archives its paused
+// sandboxes while sandboxd still runs.
+//
+// CONTRACT: must match the cache-volumes agent's `diskGuardTaintKey`.
+const diskGuardTaintKey = "tuist.dev/disk-guard"
+
+// hasDiskGuardTaint reports whether the node is held for low disk.
+func hasDiskGuardTaint(node *corev1.Node) bool {
+	for _, taint := range node.Spec.Taints {
+		if taint.Key == diskGuardTaintKey {
+			return true
+		}
+	}
+	return false
+}
 
 // runnerToleratedTaintKeys are the NoSchedule taints every runner Pod
 // tolerates (podtemplate's nodePlacement): the fleets' own marker taints.
@@ -85,6 +106,7 @@ var nodeFilterReasons = []string{
 	nodeFilteredPrewarming,
 	nodeFilteredPowerBudget,
 	nodeFilteredTainted,
+	nodeFilteredDiskGuard,
 }
 
 // corev1LocalRef is the obvious shorthand. We refer to the pool by
@@ -109,6 +131,9 @@ func nodeFilterReason(node *corev1.Node) string {
 	}
 	if hasPowerBudgetTaint(node) {
 		return nodeFilteredPowerBudget
+	}
+	if hasDiskGuardTaint(node) {
+		return nodeFilteredDiskGuard
 	}
 	if hasUntoleratedTaint(node) {
 		return nodeFilteredTainted

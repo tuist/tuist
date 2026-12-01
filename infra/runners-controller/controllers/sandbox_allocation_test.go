@@ -309,3 +309,21 @@ func TestSandboxAllocationsCountTheHostsOtherCarveOut(t *testing.T) {
 		t.Fatalf("a host with one carve-out sent sibling memory %d", got)
 	}
 }
+
+// A host the cache-volumes agent holds for low disk takes no runners and has
+// its sandboxes reclaimed, so the server archives its paused ones while
+// sandboxd still runs, instead of after the kubelet evicted it.
+func TestDiskGuardedHostIsNoCapacityAndReclaimsItsSandboxes(t *testing.T) {
+	node := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: diskGuardTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule})
+	pool := linuxFleetPool("small", 1, 8192, 1, 10)
+	fleet := &fleetAllocation{members: map[string]fleetMember{pool.Name: {pool: pool}}}
+	daemon := sandboxDaemonPod("daemon", node.Name, 1, 1, false)
+
+	if reason := nodeFilterReason(node); reason != nodeFilteredDiskGuard {
+		t.Fatalf("nodeFilterReason = %q, want %q", reason, nodeFilteredDiskGuard)
+	}
+	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim {
+		t.Fatalf("a disk-guarded host must be reclaimed: %+v", allocation)
+	}
+}
