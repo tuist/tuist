@@ -449,7 +449,7 @@ msgstr ""
 #: lib/tuist_web/live/ops_account_helpers.ex:24
 #: lib/tuist_web/live/ops_account_live.ex:1125
 #: lib/tuist_web/live/ops_account_live.ex:1161
-#: lib/tuist_web/live/sandboxes_live.ex:807
+#: lib/tuist_web/live/sandboxes_live.ex:809
 #, elixir-autogen, elixir-format
 msgid "Unknown"
 msgstr ""
