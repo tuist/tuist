@@ -537,6 +537,12 @@ defmodule Tuist.Runners.CacheVolumes do
 
   defdelegate run_identity(job, run), to: Identity, as: :github_identity
 
+  # The published head a new use builds on, or none for a volume never published.
+  defp head_fields(nil), do: %{base_generation: 0, image_digest: nil, content_digest: nil}
+
+  defp head_fields(head),
+    do: %{base_generation: head.generation, image_digest: head.tree_digest, content_digest: head.content_digest}
+
   # Also used by lifecycle tests with already verified provider metadata.
   def allocate_for_job(job, identity, attrs) do
     identity = Identity.storage_scope(identity)
@@ -579,15 +585,13 @@ defmodule Tuist.Runners.CacheVolumes do
           volume_id: volume.id,
           generation: volume.generation,
           parent_id: volume.head_id,
-          base_generation: (head && head.generation) || 0,
-          image_digest: head && head.tree_digest,
-          content_digest: head && head.content_digest,
           workflow_job_id: job.workflow_job_id,
           workflow_run_id: job.workflow_run_id,
           volume_bytes: volume_bytes,
           inserted_at: timestamp,
           updated_at: timestamp
         })
+        |> Map.merge(head_fields(head))
         |> Map.merge(writer_fields(identity, grant))
 
       Repo.insert_all(Usage, [use_attrs],
