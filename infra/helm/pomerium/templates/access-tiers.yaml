@@ -187,6 +187,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods/eviction"]
     verbs: ["create"]
+  # In-place Pod resizes go through this subresource since Kubernetes 1.33
+  # (patching `pods` no longer changes resources). Resizing the OnDelete
+  # sandbox daemons' requests needs it without restarting their VMs.
+  - apiGroups: [""]
+    resources: ["pods/resize"]
+    verbs: ["get", "patch", "update"]
   - apiGroups: [""]
     resources:
       - configmaps
