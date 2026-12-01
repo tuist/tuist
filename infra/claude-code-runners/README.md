@@ -104,12 +104,14 @@ it from the share, and downloads it only when the host has not fetched it yet.
   toolchains and dependencies, prebuild. Sessions boot from the newest
   snapshot of their repository built with the current script, so the runner
   only fetches what changed. A session that finds none starts on the
-  template as without a script and has one built in the background: a
+  template, runs the script itself in its checkout before Claude Code starts
+  (in `sbx-worker`'s session wrapper, at most 10 minutes; a failure is logged
+  and the session starts anyway), and has a snapshot built in the background: a
   builder sandbox of the environment's shape clones the default branch with
   a contents-read token, runs the script there as `user` (`runner` on macOS) in a Bash login
   shell for up to an hour, with only the Tuist environment above (no Tuist
   or GitHub credential), and its disks are saved once it exits 0. No
-  session waits for it. The script's output is in `~/.claude-code-setup.log`
+  session waits for the build. The script's output is in `~/.claude-code-setup.log`
   in the sessions. A failed script is logged and not built again for an
   hour. A changed script or a new template image on the nodes builds again
   on the next session; a new snapshot replaces the older ones of the
