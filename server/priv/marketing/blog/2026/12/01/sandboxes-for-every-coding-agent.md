@@ -34,7 +34,7 @@ Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/featu
 
 What makes our sandboxes more than just a VM is that they're wired into the rest of the Tuist platform:
 
-- **Your cache, signed in.** Every session signs in to your account on its own, without a token to paste.
+- **Seamless access to your cache.** Every session signs in to your account on its own, without a token to paste, so you get access to your remote cache out of the box.
 - **Next to the cache.** Sandboxes run on the same fleet as [Tuist Runners](/blog/2026/11/04/runners). When your account has a cache in the same rack, sessions reach it directly, so those hits don't cross the internet.
 - **Your insights, as tools.** Through the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp), the agent can ask which tests are flaky, why the last CI build failed, or which crate holds a build back, from the same build and test insights you see in the dashboard.
 - **A warm start.** Your sessions share prewarmed setup steps and checkouts, so they can start doing actual work as soon as possible.
