@@ -24,6 +24,7 @@ defmodule TuistWeb.TestSelectionsLive do
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @widgets ~w(skip_rate time_saved runs)
@@ -113,11 +114,12 @@ defmodule TuistWeb.TestSelectionsLive do
 
   @doc """
   An impact run opens the tab that shows it on the test run that reported
-  it; one no test run reported has nowhere to go and stays on this page.
+  it, whose back button leads back here; one no test run reported has
+  nowhere to go and stays on this page.
   """
-  def run_href(%{selected_account: account, selected_project: project}, %{test_run_id: test_run_id})
+  def run_href(%{selected_account: account, selected_project: project} = assigns, %{test_run_id: test_run_id})
       when not is_nil(test_run_id),
-      do: "/#{account.name}/#{project.name}/tests/test-runs/#{test_run_id}?tab=test-optimizations"
+      do: TestRunLive.href(account, project, test_run_id, assigns.current_path_and_query, tab: "test-optimizations")
 
   def run_href(%{uri: uri} = assigns, _run), do: "#{path_from_assigns(assigns)}?#{uri.query}"
 

@@ -249,7 +249,12 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     assert has_element?(lv, "#coverage-files-table", "B.swift")
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
-    assert has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']")
+    # A run opens with this tab as `from`, for its back button to return here.
+    run_href =
+      String.replace_suffix(base, "/coverage", "/test-runs/#{run.id}?") <>
+        URI.encode_query(from: base <> "/commits/b?tab=runs")
+
+    assert has_element?(lv, "#coverage-runs-table a[href='#{run_href}']")
     # One page still shows its buttons, disabled, as every list paged by cursor does.
     assert has_element?(lv, "[data-part='runs-table'] .tuist-pagination button[disabled]", "Next")
   end
@@ -347,7 +352,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
         })
       end
 
-    href = fn run -> "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']" end
+    href = fn run -> "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']" end
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
     rows = lv |> element("#coverage-runs-table") |> render()
@@ -406,7 +411,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
     skipped = unmeasured.(%{scheme: "Acceptance", coverage_enabled: true})
     # Another pipeline's job, not set up to collect coverage, is not the coverage's.
     off = unmeasured.(%{scheme: "Deploy", coverage_enabled: false})
-    href = fn run -> "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']" end
+    href = fn run -> "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']" end
 
     {:ok, lv, _html} = live(conn, base <> "/commits/b?tab=runs")
     assert has_element?(lv, "#coverage-run-kind-#{skipped.id}", "Partial")
@@ -551,7 +556,7 @@ defmodule TuistWeb.CoverageDetailLiveTest do
       assert has_element?(lv, "[data-part='back-button'][href='#{base}']", "Code Coverage")
 
       {:ok, lv, _html} = live(conn, base <> "/branches/main?tab=runs")
-      assert has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']")
+      assert has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']")
     end
 
     test "opens its files on their own page, over the branch and the period shown", %{
@@ -680,8 +685,8 @@ defmodule TuistWeb.CoverageDetailLiveTest do
 
       # An explicit tab is kept, and its runs are the pull request's only.
       {:ok, lv, _html} = live(conn, base <> "/pulls/7?tab=runs")
-      assert has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{p2_run.id}']")
-      refute has_element?(lv, "#coverage-runs-table a[href$='/tests/test-runs/#{run.id}']")
+      assert has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{p2_run.id}?from=']")
+      refute has_element?(lv, "#coverage-runs-table a[href*='/tests/test-runs/#{run.id}?from=']")
     end
 
     test "falls back to the commits whose runs named it when its ref owns none", %{

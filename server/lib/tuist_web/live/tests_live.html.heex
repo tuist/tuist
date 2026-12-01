@@ -414,7 +414,12 @@
         value_format="fn:formatMilliseconds"
         url_fn={
           fn point ->
-            ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-runs/#{point.id}"
+            TestRunLive.href(
+              @selected_account,
+              @selected_project,
+              point.id,
+              @current_path_and_query
+            )
           end
         }
         truncation_title={
@@ -964,8 +969,11 @@
         rows={@recent_test_runs.result |> Enum.reverse() |> Enum.take(7)}
         row_navigate={
           fn test_run ->
-            url(
-              ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{test_run.id}"
+            TestRunLive.href(
+              @selected_project.account,
+              @selected_project,
+              test_run.id,
+              @current_path_and_query
             )
           end
         }

@@ -17,6 +17,7 @@ defmodule TuistWeb.TestsLive do
   alias Tuist.Tests.Analytics
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   def mount(_params, _session, %{assigns: %{selected_project: project, selected_account: account}} = socket) do
@@ -337,7 +338,7 @@ defmodule TuistWeb.TestsLive do
               value: value,
               itemStyle: %{color: color},
               date: run.ran_at,
-              url: ~p"/#{project.account.name}/#{project.name}/tests/test-runs/#{run.id}"
+              url: TestRunLive.href(project.account, project, run.id, "/#{project.account.name}/#{project.name}/tests")
             }
           end)
 

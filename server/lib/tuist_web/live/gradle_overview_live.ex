@@ -11,6 +11,7 @@ defmodule TuistWeb.GradleOverviewLive do
   alias Tuist.Tests.Analytics, as: TestsAnalytics
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.PublicOverviewCache
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @doc """
@@ -110,7 +111,7 @@ defmodule TuistWeb.GradleOverviewLive do
           value: value,
           itemStyle: %{color: color},
           date: run.ran_at,
-          url: ~p"/#{project.account.name}/#{project.name}/tests/test-runs/#{run.id}"
+          url: TestRunLive.href(project.account, project, run.id, "/#{project.account.name}/#{project.name}")
         }
       end)
 

@@ -16,6 +16,7 @@ defmodule TuistWeb.TestRunsLive do
   alias Tuist.Tests.Analytics
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @analytics_widgets ~w(test_run_count failed_test_run_count test_run_duration)

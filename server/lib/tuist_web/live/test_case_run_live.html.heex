@@ -10,9 +10,7 @@
     data-part="back-button"
     variant="secondary"
     size="medium"
-    navigate={
-      ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{@test_case_run.test_run_id}"
-    }
+    navigate={@test_run_href}
   >
     <:icon_left>
       <.icon name="arrow_left" />
@@ -237,9 +235,7 @@
             <div :if={@test_run} data-part="metadata">
               <div data-part="title">{dgettext("dashboard_tests", "Test Run")}</div>
               <.link
-                navigate={
-                  ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{@test_case_run.test_run_id}"
-                }
+                navigate={@test_run_href}
                 data-part="value-link"
               >
                 {test_run_label(@selected_project, @test_run.scheme)}

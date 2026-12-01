@@ -438,7 +438,7 @@ defmodule TuistWeb.TestSelection.RunTab do
             id="selection-tests-table"
             rows={@tests}
             row_key={& &1.test_case_id}
-            row_navigate={&test_href(@account, @project, @test_run_id, &1)}
+            row_navigate={&test_href(@account, @project, @test_run_id, @uri, &1)}
           >
             <:col
               :let={test}
@@ -859,14 +859,25 @@ defmodule TuistWeb.TestSelection.RunTab do
   defp tab_label("config", _assigns), do: dgettext("dashboard_tests", "Config")
   defp tab_label("debug", _assigns), do: dgettext("dashboard_tests", "Debug")
 
-  # A test that ran opens its test case run's Selective Testing tab.
-  defp test_href(account, project, _test_run_id, %{test_case_run_id: id}) when is_binary(id) and id != "",
-    do: "/#{account.name}/#{project.name}/tests/test-cases/runs/#{id}?tab=selective-testing"
+  # A test that ran opens its test case run's Selective Testing tab. Either
+  # page carries this tab as `from`, so its back button returns here.
+  defp test_href(account, project, test_run_id, uri, %{test_case_run_id: id}) when is_binary(id) and id != "",
+    do:
+      "/#{account.name}/#{project.name}/tests/test-cases/runs/#{id}?" <>
+        URI.encode_query(tab: "selective-testing", from: run_path(account, project, test_run_id, uri))
 
   # A test without a run in the test run, such as a skipped one, still has
   # its part in this selection, on a page scoped to the test run.
-  defp test_href(account, project, test_run_id, test),
-    do: "/#{account.name}/#{project.name}/tests/test-runs/#{test_run_id}/test-cases/#{test.test_case_id}"
+  defp test_href(account, project, test_run_id, uri, test),
+    do:
+      "/#{account.name}/#{project.name}/tests/test-runs/#{test_run_id}/test-cases/#{test.test_case_id}?" <>
+        URI.encode_query(from: run_path(account, project, test_run_id, uri))
+
+  defp run_path(account, project, test_run_id, %URI{query: query}) when query not in [nil, ""],
+    do: "/#{account.name}/#{project.name}/tests/test-runs/#{test_run_id}?#{query}"
+
+  defp run_path(account, project, test_run_id, _uri),
+    do: "/#{account.name}/#{project.name}/tests/test-runs/#{test_run_id}"
 
   defp drop_tab_params(query) do
     Enum.reduce(
