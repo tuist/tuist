@@ -43,7 +43,8 @@ defmodule TuistWeb.API.SandboxesController do
     :resume,
     :extend,
     :delete,
-    :archive
+    :archive,
+    :create_snapshot_build
   ]
 
   # The actions that run code in the guest, read what ran there or hand it files.
@@ -523,6 +524,112 @@ defmodule TuistWeb.API.SandboxesController do
 
   def show_snapshot_build(%{assigns: %{selected_account: account}} = conn, params),
     do: respond(conn, Query.run(:show_snapshot_build, account, string_keys(params)))
+
+  operation(:create_snapshot_build,
+    summary: "Build a repository's snapshot now.",
+    description:
+      "Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the repository setup (`PUT .../repository-setups/:owner/:repo`) for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.",
+    operation_id: "createRepositorySnapshotBuild",
+    parameters: [account_handle: [in: :path, type: :string, required: true]],
+    request_body:
+      {"Build params", "application/json",
+       %{SandboxSchemas.inputs(:create_snapshot_build) | title: "CreateRepositorySnapshotBuild"}
+       |> Map.update!(:properties, &Map.delete(&1, :account_handle))
+       |> Map.update!(:required, &List.delete(&1, :account_handle))},
+    responses:
+      Map.merge(@error_responses, %{
+        created: {"Build", "application/json", SandboxSchemas.response(:create_snapshot_build)},
+        bad_request: {"Invalid params", "application/json", Error},
+        conflict: {"A build of the same snapshot is running", "application/json", Error},
+        unprocessable_entity: {"Nothing prepares the repository's sandboxes", "application/json", Error}
+      })
+  )
+
+  def create_snapshot_build(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
+    case Query.run(:create_snapshot_build, account, string_keys(body)) do
+      {:ok, build} -> conn |> put_status(:created) |> json(build)
+      error -> respond(conn, error)
+    end
+  end
+
+  @repository_path_parameters [
+    account_handle: [in: :path, type: :string, required: true],
+    owner: [in: :path, type: :string, required: true, description: "The repository's GitHub owner."],
+    repo: [in: :path, type: :string, required: true, description: "The repository's name."]
+  ]
+
+  operation(:index_repository_setups,
+    summary: "List the account's repository setups.",
+    operation_id: "listRepositorySetups",
+    parameters: [account_handle: [in: :path, type: :string, required: true]],
+    responses:
+      Map.put(@error_responses, :ok, {"Setups", "application/json", SandboxSchemas.response(:list_repository_setups)})
+  )
+
+  def index_repository_setups(%{assigns: %{selected_account: account}} = conn, _params),
+    do: respond(conn, Query.run(:list_repository_setups, account, %{}))
+
+  operation(:show_repository_setup,
+    summary: "Get a repository's setup.",
+    operation_id: "getRepositorySetup",
+    parameters: @repository_path_parameters,
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Setup", "application/json", SandboxSchemas.response(:show_repository_setup)},
+        not_found: {"The repository has no setup", "application/json", Error}
+      })
+  )
+
+  def show_repository_setup(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:show_repository_setup, account, string_keys(params)))
+
+  operation(:put_repository_setup,
+    summary: "Set a repository's setup script for ready Macs.",
+    description:
+      "Macs created for the repository through the sandbox API (`repository` on create, MCP `create_sandbox`, the Tuist Mac plugin) boot from its ready snapshot for their Xcode: the default branch cloned to `$HOME/work/<name>`, this script run there and its build products in place. Setting it starts building the default Xcode's snapshot; other Xcodes build theirs when a Mac first asks. Replaces a Linux Claude Code environment's macOS setup script for this repository. Requires account administration.",
+    operation_id: "putRepositorySetup",
+    parameters: @repository_path_parameters,
+    request_body:
+      {"Setup", "application/json",
+       %Schema{
+         title: "PutRepositorySetup",
+         type: :object,
+         properties: %{setup_script: SandboxSchemas.inputs(:put_repository_setup).properties.setup_script},
+         required: [:setup_script]
+       }},
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Setup", "application/json", SandboxSchemas.response(:put_repository_setup)},
+        bad_request: {"Invalid params", "application/json", Error},
+        unprocessable_entity: {"The repository is not connected to a project", "application/json", Error}
+      })
+  )
+
+  def put_repository_setup(%{assigns: %{selected_account: account}, body_params: body} = conn, params) do
+    params = string_keys(params)
+
+    respond(
+      conn,
+      Query.run(:put_repository_setup, account, %{
+        "repository" => "#{params["owner"]}/#{params["repo"]}",
+        "setup_script" => Map.get(body, :setup_script)
+      })
+    )
+  end
+
+  operation(:delete_repository_setup,
+    summary: "Delete a repository's setup and its snapshots.",
+    operation_id: "deleteRepositorySetup",
+    parameters: @repository_path_parameters,
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Deleted", "application/json", SandboxSchemas.response(:delete_repository_setup)},
+        not_found: {"The repository has no setup", "application/json", Error}
+      })
+  )
+
+  def delete_repository_setup(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:delete_repository_setup, account, string_keys(params)))
 
   operation(:index,
     summary: "List the account's sandboxes.",

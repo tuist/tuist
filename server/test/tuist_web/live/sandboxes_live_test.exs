@@ -58,6 +58,36 @@ defmodule TuistWeb.SandboxesLiveTest do
     assert_raise NotFoundError, fn -> live(member_conn, ~p"/#{account.name}/sandboxes/snapshot-builds") end
   end
 
+  test "an administrator saves a repository's setup and rebuilds its snapshot from the snapshot builds page", %{
+    conn: conn,
+    account: account
+  } do
+    TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(
+      account: account,
+      vcs_connection: [repository_full_handle: "acme/app"]
+    )
+
+    stub(Nodes, :connected_nodes, fn -> [] end)
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/sandboxes/snapshot-builds")
+
+    view
+    |> form("#repository-setup-form", %{repository: "acme/app", setup_script: "tuist generate"})
+    |> render_submit()
+
+    assert has_element?(view, "#repository-setups-table", "acme/app")
+    assert has_element?(view, "#snapshot-builds-table", "acme/app")
+
+    # A build already runs for the same snapshot, so the rebuild says so.
+    view |> element("#repository-setups-table button", "Rebuild") |> render_click()
+    assert render(view) =~ "already running"
+
+    view
+    |> form("#repository-setup-form", %{repository: "acme/secret", setup_script: "x"})
+    |> render_submit()
+
+    assert render(view) =~ "No project of the account is connected"
+  end
+
   describe "feature flag" do
     test "the pages do not exist while the flag is off", %{conn: conn, account: account} do
       stub(FeatureFlags, :sandboxes_enabled?, fn _ -> false end)

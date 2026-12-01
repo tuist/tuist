@@ -113,6 +113,39 @@ Ask me before anything that needs my login or approval, such as tuist auth login
 
 The agent creates one Mac per task, with the [Xcode](#xcode) the project pins: `create_sandbox` lists the Xcodes it can pick and tells the agent to read the project's pin, such as `.xcode-version`. Before each command, it runs `tuist sandbox sync`. It copies the files Git doesn't ignore, committed or not, and afterwards only the ones that changed. The Mac already has [Tuist](#tuist-in-sandbox), the project's pinned version when it pins one, signed in to your account's cache, and the agent reads the Mac's guide once. The agent then runs commands such as `xcodebuild` with `tuist sandbox exec`, launches the app in the Simulator and shows it to you with the MCP server's `get_sandbox_screenshot` or `tuist sandbox screenshot`, copies results such as a built app back with `tuist sandbox cp`, and deletes the Mac when the task is done. A Mac stays running for 10 minutes after its last command, so the next one starts at once; `tuist sandbox pause` gives it back sooner. A Mac left behind then pauses, is archived when its two-hour lifetime ends, and is deleted after 14 days; the agent extends the lifetime before a long build.
 
+## Ready Macs for a repository {#ready-macs}
+
+A Mac created for a repository can boot ready to build: the default branch cloned to `~/work/<name>`, your setup script run there, and its build products in place. Any agent that asks for a Mac with the repository gets one, whether it uses the MCP server's `create_sandbox` with `repository` or the <.localized_link href="/guides/features/sandboxes/amp#remote-mac">Tuist Mac plugin</.localized_link> for Amp.
+
+1. Connect the repository to one of your Tuist projects (Project settings → Integrations). Tuist clones it with your GitHub App installation.
+2. As an account administrator, set the repository's setup script. On the dashboard, open **Sandboxes → Snapshot builds** and fill in **Repository setups**, or call the API:
+
+   ```bash
+   curl -X PUT "https://tuist.dev/api/accounts/<account>/sandboxes/repository-setups/<owner>/<repo>" \
+     -H "Authorization: Bearer $TUIST_TOKEN" -H "Content-Type: application/json" \
+     -d '{"setup_script": "mise install\ntuist install\ntuist generate --no-open\nxcodebuild build -workspace App.xcworkspace -scheme App -destination \"platform=iOS Simulator,name=iPhone 18 Pro\""}'
+   ```
+
+   The MCP server's `set_repository_setup` tool does the same.
+
+Saving the script starts building the snapshot for the default Xcode on an idle Mac, which takes from a few minutes to an hour. A Mac for another Xcode boots bare the first time and has its snapshot built for the Macs after it. The script runs signed in to your account's <.localized_link href="/guides/features/cache">cache</.localized_link>, so its build fills the cache and the snapshot's build products match what a session builds. Build for the image's newest Pro iPhone (iPhone 18 Pro on Xcode 27.2): each prepared Mac starts booting it as soon as it runs.
+
+The first `tuist sandbox sync` to a prepared Mac sends only the files that differ from the snapshot's commit, so Xcode rebuilds only what they change. While Macs keep being created for the repository, Tuist rebuilds the snapshot when the default branch moves, at most every half hour, and when it is older than six hours. A changed script or Xcode image builds it again.
+
+### Rebuild a snapshot {#ready-macs-rebuild}
+
+To refresh a snapshot on your own schedule, such as from a nightly CI job, start a build explicitly. Members of the account and account tokens with the `account:sandboxes:write` scope can:
+
+| Where | How |
+| --- | --- |
+| API | `POST /api/accounts/<account>/sandboxes/snapshot-builds` with `{"repository": "owner/name", "platform": "darwin"}`, and optionally `"xcode_version"` |
+| MCP | `create_repository_snapshot_build` |
+| Dashboard | **Rebuild** on a repository setup or a build in **Sandboxes → Snapshot builds** |
+
+An explicit build runs even when the snapshot is new or a build failed in the last hour. It answers `409` with the code `snapshot_build_in_progress` while a build of the same snapshot runs. Follow builds, with the script's output, under **Sandboxes → Snapshot builds** or `GET /api/accounts/<account>/sandboxes/snapshot-builds/<id>`.
+
+A repository setup replaces a Claude Code environment's <.localized_link href="/guides/features/sandboxes/claude#remote-mac-snapshots">macOS setup script</.localized_link> for its repository. Builds use ordinary macOS sandbox minutes.
+
 ## Linux and macOS {#platforms}
 
 **Linux** sandboxes run Ubuntu 24.04. Every Linux sandbox has 16 vCPUs and bursts into the idle cores of the machine it runs on, so its shape picks its memory:

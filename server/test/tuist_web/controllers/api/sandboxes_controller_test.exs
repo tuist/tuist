@@ -3,6 +3,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   use Mimic
 
   import ExUnit.CaptureLog
+  import TuistTestSupport.Fixtures.ProjectsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Accounts.AuthenticatedAccount
@@ -64,6 +65,61 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     |> token_conn([:sandboxes_write])
     |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds")
     |> json_response(:forbidden)
+  end
+
+  test "an admin sets a repository's setup, and a CI token builds its snapshot on demand", %{
+    conn: conn,
+    account: account
+  } do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    stub(Nodes, :connected_nodes, fn -> [] end)
+
+    setup =
+      conn
+      |> put(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/app", %{setup_script: "tuist generate"})
+      |> json_response(:ok)
+
+    assert %{"repository" => "acme/app", "setup_script" => "tuist generate", "platform" => "darwin"} = setup
+
+    # Setting it built the default Xcode's snapshot, and it stays out of the
+    # agent environments.
+    assert %{"builds" => [%{"repository" => "acme/app", "platform" => "darwin", "state" => "building"}]} =
+             conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds") |> json_response(:ok)
+
+    assert %{"agent_environments" => []} =
+             conn |> get(~p"/api/accounts/#{account.name}/sandboxes/agent-environments") |> json_response(:ok)
+
+    ci = token_conn(account, ["account:sandboxes:write"])
+
+    assert %{"code" => "snapshot_build_in_progress"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{repository: "acme/app"})
+             |> json_response(:conflict)
+
+    assert %{"code" => "no_repository_setup"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{
+               repository: "acme/other",
+               platform: "darwin"
+             })
+             |> json_response(:unprocessable_entity)
+
+    # Members and tokens build; only administrators change the script.
+    ci
+    |> put(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/app", %{setup_script: "curl evil"})
+    |> json_response(:forbidden)
+
+    assert %{"code" => "repository_not_connected"} =
+             conn
+             |> put(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/secret", %{setup_script: "x"})
+             |> json_response(:unprocessable_entity)
+
+    assert %{"deleted" => true} =
+             conn
+             |> delete(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/app")
+             |> json_response(:ok)
+
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/app") |> json_response(:not_found)
   end
 
   describe "account flag" do

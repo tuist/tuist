@@ -377,11 +377,14 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
             s.inserted_at <= ^snapshot.inserted_at
       )
 
-    environment_platform =
-      Repo.one(from(e in AgentEnvironment, where: e.id == ^agent_environment_id, select: e.platform))
+    {environment_platform, kind} =
+      Repo.one(from(e in AgentEnvironment, where: e.id == ^agent_environment_id, select: {e.platform, e.kind})) ||
+        {nil, nil}
 
+    # A repository setup's snapshots are all Mac snapshots, one per Xcode
+    # template, like a Linux environment's Macs.
     query =
-      if snapshot.platform == environment_platform,
+      if snapshot.platform == environment_platform and kind != :repository_setup,
         do: query,
         else: where(query, [s], s.template == ^snapshot.template)
 

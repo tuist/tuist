@@ -584,6 +584,25 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   minute until the build expires. Anything else logs the output's tail, deletes the
   builder and fails the build. Never save a sandbox a session used: every
   later session of the environment boots from the snapshot.
+- `Tuist.Sandboxes.RepositorySetups`: a repository plus the macOS setup
+  script that prepares the Macs any caller of the sandbox API creates for it
+  (`Query.run(:create)` with `repository`: MCP, the Tuist Mac plugin, the
+  CLI), stored as an agent environment of kind `:repository_setup`
+  (`repository`, `macos_setup_script`, no Anthropic columns; one per account
+  and repository, partial unique index). Nothing that runs Claude Code or
+  Managed Agents reads it: `Sandboxes.list_agent_environments/1` and
+  `get_agent_environment/2` leave it out and `create_changeset/2` refuses the
+  kind. `ClaudeCodeSnapshots.mac_source/3` takes a repository's setup first
+  and then only it (an environment's snapshots of that repository are not
+  used), and the snapshot pipeline, `RepositorySnapshotBuild` history and
+  `refresh_mac_snapshots/0` serve it like a Linux environment's
+  `macos_setup_script` (`mac_build?/2`; its snapshots supersede per template).
+  Saving one starts the default Xcode's build. Only administrators set, list or
+  delete one (the script runs with the account's CI cache access); members and
+  `account:sandboxes:write` tokens start explicit builds
+  (`POST .../snapshot-builds`, `ClaudeCodeSnapshots.start_snapshot_build/4`),
+  which delete the key's `failed` row first, so an explicit request retries at
+  once, and answer `snapshot_build_in_progress` (409) while one runs.
 - `Tuist.Sandboxes.Archives`: the archive tier of paused Amp Orbs,
   Claude Code sessions' sandboxes, legacy Tuist threads' sandboxes (provider
   environment `threads/<id>`, retained for offline conversation export)

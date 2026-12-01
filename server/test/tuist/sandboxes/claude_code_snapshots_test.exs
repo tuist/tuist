@@ -17,6 +17,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
@@ -323,6 +325,74 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
 
     assert :ok = ClaudeCodeSnapshots.request_mac_build(source)
     assert building.() == 1
+  end
+
+  test "a repository setup prepares its repository's Macs, and an explicit build retries after a failure", %{
+    account: account,
+    agent_environment: agent_environment,
+    test_pid: test_pid
+  } do
+    {:ok, _environment} =
+      Sandboxes.update_agent_environment(agent_environment, %{macos_setup_script: "environment script\n"})
+
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    project_fixture(account: account_fixture(), vcs_connection: [repository_full_handle: "acme/secret"])
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    stub_node(test_pid)
+
+    assert {:error, :repository_not_connected} = RepositorySetups.put(account, "acme/secret", "setup\n")
+
+    # Setting it starts the default Xcode's build with the setup's own script.
+    assert {:ok, setup} = RepositorySetups.put(account, "ACME/app", "tuist generate\n")
+    assert setup.repository == "acme/app"
+    refute Enum.any?(Sandboxes.list_agent_environments(account), &(&1.id == setup.id))
+
+    build = Repo.one!(from(d in DiskSnapshot, where: d.agent_environment_id == ^setup.id))
+    assert %DiskSnapshot{state: :building, platform: :darwin, template: "macos", repository: "acme/app"} = build
+
+    # It replaces the Linux environment's macOS script for its repository.
+    assert {:ok, %{agent_environment: %{id: id}}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    assert id == setup.id
+
+    assert {:snooze, 30} = advance(build)
+    assert [{:create, _create}, {:hold_residency, _hold}, {:exec, start}] = node_calls()
+    command = start.env["TUIST_COMMAND"]
+    assert command =~ "'/Users/runner/work/app' 'https://github.com/acme/app'"
+    assert command =~ "'tuist generate\n'"
+    assert command =~ ~S|state="$HOME/.tuist-sync/|
+
+    assert %RepositorySnapshotBuild{platform: "darwin", template: "macos", vcpus: 8} =
+             Repo.get!(RepositorySnapshotBuild, build.id)
+
+    # An explicit build of the same snapshot conflicts while one runs...
+    assert {:error, :snapshot_build_in_progress} =
+             Query.run(:create_snapshot_build, account, %{"repository" => "acme/app", "platform" => "darwin"})
+
+    # ...and starts again at once after a failure, which otherwise holds the key for an hour.
+    :ok = DiskSnapshots.fail_build(build, "exit 1")
+
+    assert {:ok, %{state: "building", repository: "acme/app", platform: "darwin"} = retried} =
+             Query.run(:create_snapshot_build, account, %{"repository" => "acme/app"})
+
+    refute retried.id == build.id
+    refute Map.has_key?(retried, :stdout)
+
+    assert {:error, :no_repository_setup} =
+             Query.run(:create_snapshot_build, account, %{"repository" => "acme/other", "platform" => "darwin"})
+
+    # Deleting it hands the repository back to the environment's script.
+    assert {:ok, %{deleted: true}} = Query.run(:delete_repository_setup, account, %{"owner" => "acme", "repo" => "app"})
+
+    assert {:ok, %{agent_environment: %{id: environment_id}}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    assert environment_id == agent_environment.id
   end
 
   test "only a Mac for a repository connected to the account's projects has a snapshot source", %{

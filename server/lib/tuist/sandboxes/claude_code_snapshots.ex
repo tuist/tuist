@@ -310,8 +310,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
         {:ok, nil}
 
       true ->
-        with [_ | _] = environments <- mac_environments(account),
-             repository when is_binary(repository) <- connected_repository(account, repository) do
+        with repository when is_binary(repository) <- connected_repository(account, repository),
+             [_ | _] = environments <- mac_environments(account, repository) do
           environment_snapshots =
             Enum.map(environments, fn environment ->
               {environment,
@@ -390,7 +390,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     from(s in DiskSnapshot,
       join: e in assoc(s, :agent_environment),
       where: s.state == :ready and s.platform == :darwin and s.inserted_at < ^built_before,
-      where: e.enabled and e.kind == :claude_code and e.platform == :linux,
+      where: e.enabled,
+      where: (e.kind == :claude_code and e.platform == :linux) or e.kind == :repository_setup,
       preload: [agent_environment: e]
     )
     |> Repo.all()
@@ -400,12 +401,13 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
       case default_branch_head(account_id, repository) do
         {:ok, head} ->
           for %DiskSnapshot{commit_sha: commit} = snapshot <- snapshots, commit != head do
-            start_mac_build(%{
-              agent_environment: snapshot.agent_environment,
-              repository: repository,
-              template: snapshot.template,
-              workspace_gb: snapshot.workspace_gb
-            })
+            _ =
+              start_mac_build(%{
+                agent_environment: snapshot.agent_environment,
+                repository: repository,
+                template: snapshot.template,
+                workspace_gb: snapshot.workspace_gb
+              })
           end
 
         {:error, _reason} ->
@@ -456,14 +458,83 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   defp stale?(%DiskSnapshot{inserted_at: inserted_at}),
     do: DateTime.diff(DateTime.utc_now(), inserted_at) > @mac_snapshot_max_age_seconds
 
+  @doc """
+  Starts a build of `repository`'s snapshot on `platform` now, as
+  `POST .../sandboxes/snapshot-builds` asks, whatever the age of its
+  snapshot: on `:darwin` with what prepares the account's Macs for it
+  (`mac_source/3`, for `xcode_version`'s template), on `:linux` with the
+  setup script of the account's oldest enabled Linux Claude Code environment
+  that has one. A failed build of the same key no longer holds it: an
+  explicit request is a retry. Answers `{:ok, build}` (the `DiskSnapshot`
+  build row), `{:error, :already_building}`, `{:error, :no_repository_setup}`
+  when nothing prepares the repository's sandboxes on that platform (or it
+  is not connected to one of the account's projects), or a validation error.
+  """
+  def start_snapshot_build(account, repository, platform, xcode_version \\ nil)
+
+  def start_snapshot_build(%Account{} = account, repository, :darwin, xcode_version) do
+    with :ok <- Xcode.served(xcode_version),
+         {:ok, %{} = source} <- mac_source(account, repository, %{platform: :darwin, xcode_version: xcode_version}) do
+      clear_failed(
+        source.agent_environment,
+        source.repository,
+        mac_setup_sha256(source.agent_environment.macos_setup_script),
+        source.template
+      )
+
+      start_mac_build(source)
+    else
+      {:ok, nil} -> {:error, :no_repository_setup}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def start_snapshot_build(%Account{} = account, repository, :linux, _xcode_version) do
+    with true <- is_binary(repository) and Regex.match?(@repository, repository),
+         repository when is_binary(repository) <- connected_repository(account, repository),
+         %AgentEnvironment{setup_script: script} = environment <- linux_environment(account) do
+      environment = %{environment | account: account}
+      clear_failed(environment, repository, setup_sha256(script), environment.template)
+      DiskSnapshots.start_build(environment, repository, setup_sha256(script))
+    else
+      false -> {:error, :invalid_parameters}
+      _none -> {:error, :no_repository_setup}
+    end
+  end
+
+  def start_snapshot_build(_account, _repository, _platform, _xcode_version), do: {:error, :invalid_parameters}
+
+  defp linux_environment(%Account{id: account_id}) do
+    Repo.one(
+      from(e in AgentEnvironment,
+        where: e.account_id == ^account_id and e.enabled and e.kind == :claude_code and e.platform == :linux,
+        where: not is_nil(e.setup_script) and e.setup_script != "",
+        order_by: [asc: e.id],
+        limit: 1
+      )
+    )
+  end
+
+  defp clear_failed(%AgentEnvironment{id: id}, repository, setup_sha256, template) do
+    Repo.delete_all(
+      from(s in DiskSnapshot,
+        where: s.agent_environment_id == ^id and s.repository == ^repository and s.setup_sha256 == ^setup_sha256,
+        where: s.template == ^template and s.state == :failed
+      )
+    )
+  end
+
   defp start_mac_build(%{agent_environment: environment, repository: repository} = source) do
-    case DiskSnapshots.start_build(environment, repository, mac_setup_sha256(environment.macos_setup_script),
-           platform: :darwin,
-           template: source.template,
-           workspace_gb: source.workspace_gb
-         ) do
+    result =
+      DiskSnapshots.start_build(environment, repository, mac_setup_sha256(environment.macos_setup_script),
+        platform: :darwin,
+        template: source.template,
+        workspace_gb: source.workspace_gb
+      )
+
+    case result do
       {:ok, build} ->
-        Logger.info("sandboxes: claude code macOS repository snapshot build started",
+        Logger.info("sandboxes: macOS repository snapshot build started",
           disk_snapshot_id: build.id,
           agent_environment_id: environment.id,
           repository: repository,
@@ -474,30 +545,42 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
         :ok
 
       {:error, reason} ->
-        Logger.warning("sandboxes: claude code macOS repository snapshot build not started",
+        Logger.warning("sandboxes: macOS repository snapshot build not started",
           agent_environment_id: environment.id,
           repository: repository,
           reason: inspect(reason)
         )
     end
+
+    result
   end
 
-  # The account's enabled Linux Claude Code environments with a macOS setup
-  # script, oldest first.
-  defp mac_environments(%Account{} = account) do
-    :claude_code
-    |> Sandboxes.list_enabled_agent_environments()
-    |> Enum.filter(fn environment ->
-      environment.account_id == account.id and environment.platform == :linux and
-        environment.macos_setup_script not in [nil, ""]
-    end)
+  # What prepares the account's Macs for `repository`: its repository setup
+  # (`Tuist.Sandboxes.RepositorySetups`), which replaces the environments'
+  # scripts for it, else the enabled Linux Claude Code environments with a
+  # macOS setup script, oldest first.
+  defp mac_environments(%Account{id: account_id} = account, repository) do
+    from(e in AgentEnvironment,
+      where: e.account_id == ^account_id and e.enabled and not is_nil(e.macos_setup_script),
+      where:
+        (e.kind == :repository_setup and e.repository == ^repository) or
+          (e.kind == :claude_code and e.platform == :linux),
+      order_by: [desc: e.kind == :repository_setup, asc: e.id]
+    )
+    |> Repo.all()
+    |> Enum.reject(&(&1.macos_setup_script == ""))
+    |> case do
+      [%AgentEnvironment{kind: :repository_setup} = setup | _environments] -> [setup]
+      environments -> environments
+    end
     |> Enum.map(&%{&1 | account: account})
   end
 
+  @doc false
   # Any account member can name the repository, and the build clones it with
   # the account's GitHub installation: only a github.com repository one of
   # the account's projects is connected to is built, under its connected name.
-  defp connected_repository(account, repository) do
+  def connected_repository(account, repository) do
     repository
     |> Projects.projects_by_vcs_repository_full_handle(preload: [:vcs_connection], client_url: "https://github.com")
     |> Enum.find_value(fn project ->
@@ -508,6 +591,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # A Mac build of a Linux environment runs its macOS setup script for the
   # Macs its sessions create; every other build runs its own platform's.
   defp mac_build?(%DiskSnapshot{platform: :darwin}, %AgentEnvironment{platform: :linux}), do: true
+  defp mac_build?(%DiskSnapshot{platform: :darwin}, %AgentEnvironment{kind: :repository_setup}), do: true
   defp mac_build?(_build, _agent_environment), do: false
 
   defp script(build, agent_environment) do

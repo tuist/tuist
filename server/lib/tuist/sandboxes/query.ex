@@ -12,9 +12,11 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Schemas
+  alias Tuist.Sandboxes.Xcode
 
   require Logger
 
@@ -32,6 +34,49 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   def run(:show_snapshot_build, account, params), do: RepositorySnapshotBuild.get(account, params["build_id"])
+
+  # An explicit build of a repository's snapshot, such as a CI job on a cron:
+  # whatever the age of its snapshot, and after a failure.
+  def run(:create_snapshot_build, account, params) do
+    platform =
+      case params["platform"] do
+        p when p in [nil, "darwin", "macos"] -> :darwin
+        "linux" -> :linux
+        _other -> :invalid
+      end
+
+    # The dashboard's Rebuild names the template of the build it repeats.
+    xcode_version =
+      case params do
+        %{"xcode_version" => version} when is_binary(version) -> version
+        %{"template" => template} when template not in [nil, "", "macos"] -> Xcode.version(template)
+        _default -> nil
+      end
+
+    case ClaudeCodeSnapshots.start_snapshot_build(account, params["repository"], platform, xcode_version) do
+      {:ok, build} -> RepositorySnapshotBuild.get(account, build.id, logs: false)
+      {:error, :already_building} -> {:error, :snapshot_build_in_progress}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  def run(:list_repository_setups, account, _params),
+    do: {:ok, %{repository_setups: account |> RepositorySetups.list() |> Enum.map(&RepositorySetups.serialize/1)}}
+
+  def run(:show_repository_setup, account, params) do
+    with {:ok, setup} <- repository_setup(account, params), do: {:ok, RepositorySetups.serialize(setup)}
+  end
+
+  def run(:put_repository_setup, account, params) do
+    with {:ok, setup} <- RepositorySetups.put(account, params["repository"], params["setup_script"]),
+         do: {:ok, RepositorySetups.serialize(setup)}
+  end
+
+  def run(:delete_repository_setup, account, params) do
+    with {:ok, setup} <- repository_setup(account, params),
+         {:ok, _deleted} <- RepositorySetups.delete(setup),
+         do: {:ok, %{repository: setup.repository, deleted: true}}
+  end
 
   def run(:list, %Account{} = account, params) do
     with {:ok, page, size} <- pagination(params),
@@ -229,6 +274,31 @@ defmodule Tuist.Sandboxes.Query do
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
 
+  defp describe(:repository_setup_not_found),
+    do:
+      {:not_found, "not_found",
+       "The repository has no setup. Set one with PUT .../sandboxes/repository-setups/:owner/:repo."}
+
+  defp describe(:repository_not_connected),
+    do:
+      {:unprocessable_entity, "repository_not_connected",
+       "No project of the account is connected to this github.com repository. Connect one of its projects to the repository first."}
+
+  defp describe(:no_repository_setup),
+    do:
+      {:unprocessable_entity, "no_repository_setup",
+       "Nothing prepares this repository's sandboxes on that platform: it has no repository setup (or, on Linux, no Claude Code environment has a setup script), or it is not connected to one of the account's projects."}
+
+  defp describe(:snapshot_build_in_progress),
+    do:
+      {:conflict, "snapshot_build_in_progress",
+       "A build of this repository's snapshot is already running for that setup script and image. Follow it on the snapshot builds list."}
+
+  defp describe({:unserved_xcode_version, version}),
+    do:
+      {:bad_request, "invalid_request",
+       "Xcode #{version} is not served. Choose one of: #{Enum.join(Xcode.versions(), ", ")}."}
+
   defp describe(:integration_sandbox),
     do:
       {:forbidden, "forbidden",
@@ -391,7 +461,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed repository_not_connected no_repository_setup snapshot_build_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)
@@ -618,4 +688,16 @@ defmodule Tuist.Sandboxes.Query do
       has_previous_page: page > 1
     }
   end
+
+  defp repository_setup(account, %{"owner" => owner, "repo" => repo}) do
+    case RepositorySetups.get(account, "#{owner}/#{repo}") do
+      {:ok, setup} -> {:ok, setup}
+      {:error, :not_found} -> {:error, :repository_setup_not_found}
+    end
+  end
+
+  defp repository_setup(account, %{"repository" => repository}) when is_binary(repository),
+    do: repository_setup(account, Map.new(Enum.zip(["owner", "repo"], String.split(repository, "/", parts: 2))))
+
+  defp repository_setup(_account, _params), do: {:error, :invalid_parameters}
 end
