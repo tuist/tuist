@@ -19,21 +19,21 @@ live: true
     failure rate, and billing (the Stripe meter, and Macs at $0.05/min instead of the Linux rate card).
   - Rates checked against Tuist.Sandboxes.Pricing on main (1e0137f): $0.048/vCPU-h, $0.006/GiB-h, Mac $0.05/min.
     Sandbox usage is free early access until sandboxes_billing_starts_at is set; set it for launch.
-  - How an account outside Claude Code sets up a repository's ready Macs (today: a Tuist Linux
-    environment's macos_setup_script).
+  - Wait for the snapshot-build API (thread T-01a1e8d6-a023-765e-8e3b-fd4684b55270) to reach production,
+    then check the ready-Mac paragraph against what shipped and link its docs anchor.
 -->
 
 Ask a team which coding agent they use, and you'll rarely get one answer. Someone lives in Claude Code, someone else moved to Codex last month, a third person runs a few cloud sessions from their phone while they're away from their desk. This might settle down eventually, but for now, using several harnesses is normal, and we think a platform like Tuist should embrace that diversity.
 
 What every one of those agents needs is a machine. It can be a local one, but as we run more and more agents in parallel, we hit the ceiling of a machine really quickly. We strongly believe more and more development will move to remote environments. The benefits of running sessions remotely span beyond just having access to more parallel compute. We shouldn't be worried to close a laptop. We should be able to start working on an idea from anywhere, from _any_ device, not be strapped to our laptops.
 
-Once you've decided you want to move to remote sessions, it's time to choose a provider for your compute. There are many, many solutions out there, but they are typically a generic container in the cloud, and doesn't deeply integrate with your tech stack. The agent can edit your code there, but every build, test run and dependency fetch typically starts from zero and is not shared with the work your CI does.
+Once you've decided you want to move to remote sessions, it's time to choose a provider for your compute. There are many, many solutions out there, but they are typically a generic container in the cloud that doesn't integrate deeply with your tech stack. The agent can edit your code there, but every build, test run and dependency fetch typically starts from zero and is not shared with the work your CI does.
 
 Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/features/sandboxes): machines for your agents, deeply integrated with your stack. **Linux sandboxes** for Rust, Elixir, Gradle, Bazel and everything else that builds on Linux, and **macOS sandboxes** for anyone building for Apple platforms. All with build caching, selective testing, flaky test detection, and more out-of-the-box.
 
 ## A machine that knows your stack
 
-What makes our Linux sandboxes more than just a VM is that it's wired into the same Tuist your team and CI already use:
+What makes our Linux sandboxes more than just a VM is that they're wired into the same Tuist your team and CI already use:
 
 - **Your cache, signed in.** Every session signs in to your account on its own, without a token to paste. Rust builds through `tuist cargo` reuse the crates your CI compiled, and Mix with `tuist_ex` restores compiled Hex and Git dependencies. Gradle and Bazel read the same remote cache once `tuist auth login` and `tuist bazel setup` run in your environment's setup script.
 - **Next to the cache.** Sandboxes run on the same fleet as [Tuist Runners](/blog/2026/11/04/runners). When your account has a cache in the same rack, sessions reach it directly, so those hits don't cross the internet.
@@ -60,7 +60,7 @@ Sometimes the simplest setup is the right one: the agent lives on a Mac, with Xc
 
 Tuist runs whole sessions on a Mac for Amp, Claude Code and Claude Managed Agents, and any other harness can create and drive a Mac itself through the Tuist CLI, API or MCP server. The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
 
-We've tuned these sessions like the Linux ones: the Mac pauses after each turn so you pay for the minutes the agent works, it builds with one of five Xcodes from the same images as your CI, and it carries a guide for coding agents with its Xcode, simulators and where the repository is, which Claude Code, Codex and Amp find on their own. <!-- TODO: confirm the macOS setup-script snapshot for Claude Code environments before mentioning it here. -->
+We've tuned these sessions like the Linux ones: the Mac pauses after each turn so you pay for the minutes the agent works, it builds with one of five Xcodes from the same images as your CI, and it carries a guide for coding agents with its Xcode, simulators and where the repository is, which Claude Code, Codex and Amp find on their own.
 
 ### Or keep the agent on Linux and give it a Mac
 
@@ -74,7 +74,7 @@ Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/fe
 
 You don't have to explain any of this to the agent; the MCP server tells it how to drive the Mac. <!-- TODO: confirm after e2e testing --> In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
 
-When the agent names your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. **[TBD: how an account sets up a repository's ready Macs outside Claude Code]**
+When the agent names your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. Give Tuist your repository and its setup script once, and every Mac an agent asks for boots ready, whichever harness it runs in. <!-- TODO: match the entry points and docs link to what the snapshot-build API ships. -->
 
 Next, we're bringing remote execution to the Mac too. Building things that only build on a Mac, such as iOS apps, will become even more seamless and faster.
 
@@ -82,12 +82,10 @@ Next, we're bringing remote execution to the Mac too. Building things that only 
 
 Agents don't sit in a terminal, and their tool calls have time limits. On both platforms:
 
-- **Long builds don't break a tool call.** `tuist sandbox exec --wait <seconds>` hands control back to the agent when the time is up, leaves the build running, and prints the command that picks up its output where it stopped.
-- **A busy fleet waits instead of failing.** When every machine is taken, the server waits before it refuses, and `tuist sandbox create --wait-timeout 5m` keeps trying for longer.
+- **Long builds don't break a tool call.** A build can outlast the agent's tool call: it keeps running in the sandbox, and the agent picks up its output where it stopped.
+- **A busy fleet waits instead of failing.** When every machine is taken, a request for one waits for a machine to free up instead of failing right away.
 - **Forgotten sandboxes clean up after themselves.** A sandbox pauses when it's idle, is archived with its files when its lifetime ends, and is deleted after 14 days if nobody comes back to it.
 - **No long-lived credentials.** Every command gets a short-lived token for your account, so the agent never handles a cache or API credential.
-
-<!-- TODO: no claim that agents can tap or interact with the simulator; there's no tap tool. -->
 
 ## Set it up
 
