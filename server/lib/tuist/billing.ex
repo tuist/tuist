@@ -21,6 +21,7 @@ defmodule Tuist.Billing do
   alias Tuist.Runners.CacheVolumeBilling
   alias Tuist.Runners.Concurrency, as: RunnerConcurrency
   alias Tuist.Runners.Trials
+  alias Tuist.Sandboxes.Concurrency, as: SandboxConcurrency
   alias Tuist.Sandboxes.Pricing, as: SandboxPricing
 
   # Unfortunately, this data can't be obtained and cached
@@ -1462,11 +1463,12 @@ defmodule Tuist.Billing do
           |> Repo.update!()
       end
 
-    # Air starts with lower runner limits than the paid plans; a live paid
-    # subscription brings the account up to its plan's. `plan` is
-    # `get_plan/1`'s string, the stored row's is the atom.
+    # Air starts with lower runner and macOS sandbox limits than the paid
+    # plans; a live paid subscription brings the account up to its plan's.
+    # `plan` is `get_plan/1`'s string, the stored row's is the atom.
     if stored.status in @live_subscription_statuses do
       RunnerConcurrency.raise_to_plan_defaults(account, stored.plan)
+      SandboxConcurrency.raise_to_plan_defaults(account, stored.plan)
     end
 
     notify_when_turned_unpaid(account, current_subscription, subscription)

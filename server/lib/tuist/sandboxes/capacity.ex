@@ -1199,15 +1199,19 @@ defmodule Tuist.Sandboxes.Capacity do
   paused one does not fit as is, and grows an elastic node's carve-out
   when that is not enough.
   """
-  def admit(%Sandbox{platform: :darwin} = sandbox), do: MacosCapacity.admit(sandbox)
+  def admit(sandbox, opts \\ [])
 
-  def admit(%Sandbox{state: :paused, node_name: node_name} = sandbox) when is_binary(node_name) do
-    with :ok <- Concurrency.check(sandbox.account_id, sandbox) do
-      do_admit(sandbox)
+  def admit(%Sandbox{platform: :darwin} = sandbox, _opts), do: MacosCapacity.admit(sandbox)
+
+  def admit(%Sandbox{state: :paused, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
+    quota? = Keyword.get(opts, :quota, true)
+
+    with :ok <- if(quota?, do: Concurrency.check(sandbox.account_id, sandbox), else: :ok) do
+      do_admit(sandbox, quota?)
     end
   end
 
-  defp do_admit(%Sandbox{node_name: node_name} = sandbox) do
+  defp do_admit(%Sandbox{node_name: node_name} = sandbox, quota?) do
     charge = charge_bytes(sandbox)
 
     case Nodes.await_lookup(node_name) do
@@ -1215,7 +1219,7 @@ defmodule Tuist.Sandboxes.Capacity do
         node = Map.put(info, :name, node_name)
 
         reserve = fn node ->
-          reserve(node, charge, fn -> mark_resuming(sandbox) end, fn -> resume_disk_room?(node, sandbox) end)
+          reserve(node, charge, fn -> mark_resuming(sandbox, quota?) end, fn -> resume_disk_room?(node, sandbox) end)
         end
 
         with true <- disk_space?(node, sandbox),
@@ -1226,9 +1230,15 @@ defmodule Tuist.Sandboxes.Capacity do
              :ok <- reserve.(grown) do
           {:ok, Repo.reload!(sandbox)}
         else
-          :ok -> {:ok, Repo.reload!(sandbox)}
-          {:error, reason} when reason in [:sandbox_concurrency_limit, :sandbox_account_busy] -> {:error, reason}
-          _no_room -> {:error, :no_capacity}
+          :ok ->
+            {:ok, Repo.reload!(sandbox)}
+
+          {:error, reason}
+          when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit, :sandbox_account_busy] ->
+            {:error, reason}
+
+          _no_room ->
+            {:error, :no_capacity}
         end
 
       # Not visible after the presence wait. Admitting unbudgeted let a
@@ -2306,7 +2316,14 @@ defmodule Tuist.Sandboxes.Capacity do
     sandbox |> Sandbox.update_changeset(%{node_name: node_name}) |> Repo.update!()
   end
 
-  defp mark_resuming(sandbox) do
+  # Housekeeping resumes (refreshing a checkpoint before archiving) pass
+  # `quota?: false`: they pause again right after, and refusing them at the
+  # account limit left accounts that sat at their limit unable to archive.
+  defp mark_resuming(sandbox, false) do
+    sandbox |> Sandbox.update_changeset(%{state: :resuming}) |> Repo.update!()
+  end
+
+  defp mark_resuming(sandbox, true) do
     case Concurrency.admit(sandbox.account_id, sandbox, fn ->
            sandbox |> Sandbox.update_changeset(%{state: :resuming}) |> Repo.update()
          end) do

@@ -27,6 +27,7 @@ defmodule Tuist.Sandboxes.Analytics do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
@@ -347,13 +348,17 @@ defmodule Tuist.Sandboxes.Analytics do
     duration_summary(current, previous, buckets, & &1.at, & &1.ms, nil)
   end
 
-  # Peak guaranteed vCPUs, what the account's limit counts, and memory in
-  # use within each bucket.
+  # Within each bucket, what each platform's limit counts at its peak: Linux
+  # sandboxes' guaranteed vCPUs and memory, and Macs' vCPUs as
+  # `Concurrency.macos_vcpus/1` counts them.
   defp concurrency(sessions, buckets) do
+    {macos, linux} = Enum.split_with(sessions, &(&1.platform == :darwin))
+
     %{
       dates: Enum.map(buckets, & &1.date),
-      vcpus: peaks(sessions, buckets, & &1.guaranteed_vcpus),
-      memory_gb: sessions |> peaks(buckets, & &1.memory_mb) |> Enum.map(&gigabytes/1)
+      vcpus: peaks(linux, buckets, & &1.guaranteed_vcpus),
+      memory_gb: linux |> peaks(buckets, & &1.memory_mb) |> Enum.map(&gigabytes/1),
+      macos_vcpus: peaks(macos, buckets, &Concurrency.macos_vcpus/1)
     }
   end
 

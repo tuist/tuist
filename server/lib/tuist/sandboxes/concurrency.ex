@@ -1,15 +1,23 @@
 defmodule Tuist.Sandboxes.Concurrency do
   @moduledoc """
-  Account-wide sandbox CPU and memory admission, independent of CI limits.
+  Account-wide sandbox admission, independent of CI limits, with one budget
+  per platform: Linux sandboxes never use the macOS budget and the other way
+  around, so a burst of one cannot lock the other out.
 
-  CPU counts what sandboxes are guaranteed (`Sandbox.guaranteed_cpu_milli/1`),
-  not the vCPUs a Linux sandbox bursts to: a quarter vCPU per GiB of a Linux
-  sandbox's memory, or its creator's pick if more, and every vCPU of a macOS one, against `sandbox_vcpus_limit` in cores.
+  Linux counts what sandboxes are guaranteed (`Sandbox.guaranteed_cpu_milli/1`),
+  not the vCPUs they burst to: a quarter vCPU per GiB of memory, or the
+  creator's pick if more, against `sandbox_vcpus_limit` in cores, and their
+  memory against `sandbox_memory_gb_limit`.
+
+  macOS counts vCPUs against `sandbox_macos_vcpus_limit`, each Mac at least
+  half a host (`macos_vcpus/1`): a rack host has 16 vCPUs and runs at most two
+  VMs, so a Mac of fewer vCPUs still takes one of its two slots. Memory is not
+  limited separately, since every Mac shape fits in half a host's memory.
 
   The account row serializes the usage check and reservation across web replicas
   and nodes. Only database work belongs inside `admit/3`; boot, resize and resume
-  commands run after commit. Creating and resuming rows reserve CPU and memory
-  before a guest starts; paused sandboxes release them. Execution VMs count
+  commands run after commit. Creating and resuming rows reserve their budget
+  before a guest starts; paused sandboxes release it. Execution VMs count
   against the account's execution concurrency instead.
 
   Disk is not an account limit: each node budgets it (`Tuist.Sandboxes.Capacity`)
@@ -22,9 +30,18 @@ defmodule Tuist.Sandboxes.Concurrency do
   alias Tuist.Repo
   alias Tuist.Sandboxes.Sandbox
 
-  @fields [:sandbox_vcpus_limit, :sandbox_memory_gb_limit]
+  @fields [:sandbox_vcpus_limit, :sandbox_memory_gb_limit, :sandbox_macos_vcpus_limit]
   @busy_wait_ms 3_000
   @busy_poll_ms 50
+
+  # Half a rack host (16 vCPUs, two VMs at most): what the smallest Mac takes.
+  @macos_half_host_vcpus 8
+
+  # Runners' macOS defaults (`Tuist.Runners.Concurrency.default_limits/1`):
+  # two of today's 8-vCPU Macs on Air, six on the paid plans. The column's
+  # database default is Air's.
+  @paid_macos_vcpus 48
+  @paid_plans [:pro, :enterprise]
 
   def change_limits(account, attrs \\ %{}) do
     account
@@ -32,22 +49,49 @@ defmodule Tuist.Sandboxes.Concurrency do
     |> validate_required(@fields)
     |> validate_number(:sandbox_vcpus_limit, greater_than: 0)
     |> validate_number(:sandbox_memory_gb_limit, greater_than: 0)
+    |> validate_number(:sandbox_macos_vcpus_limit, greater_than: 0)
     |> check_constraint(:sandbox_vcpus_limit, name: :accounts_sandbox_vcpus_limit_positive)
     |> check_constraint(:sandbox_memory_gb_limit, name: :accounts_sandbox_memory_gb_limit_positive)
+    |> check_constraint(:sandbox_macos_vcpus_limit, name: :accounts_sandbox_macos_vcpus_limit_positive)
   end
 
   # Used only by the operator UI, never by account settings/API changesets.
   def update_limits(account, attrs), do: account |> change_limits(attrs) |> Repo.update()
 
+  @doc """
+  Raises `account`'s macOS sandbox limit to at least `plan`'s default. Never
+  lowers it, so a downgrade keeps what the account had, as runner limits do
+  (`Tuist.Runners.Concurrency.raise_to_plan_defaults/2`).
+  """
+  def raise_to_plan_defaults(%Account{id: account_id}, plan) when plan in @paid_plans do
+    Repo.update_all(
+      from(a in Account, where: a.id == ^account_id and a.sandbox_macos_vcpus_limit < ^@paid_macos_vcpus),
+      set: [sandbox_macos_vcpus_limit: @paid_macos_vcpus]
+    )
+
+    :ok
+  end
+
+  def raise_to_plan_defaults(%Account{}, _plan), do: :ok
+
+  @doc "The vCPUs a Mac counts against the macOS limit: its own, but at least half a host."
+  def macos_vcpus(%{vcpus: vcpus}), do: max(vcpus, @macos_half_host_vcpus)
+
   # Tuist threads' sandboxes are hidden from the account and so do not use
   # its limits (`Tuist.Sandboxes.not_thread/0`).
-  @doc "The account's guaranteed vCPUs (in cores) and memory in use."
-  def usage(account_id) do
+  @doc """
+  What the account's sandboxes of `platform` use of its budget for that
+  platform: guaranteed vCPUs (in cores) and memory on `:linux`, vCPUs as
+  `macos_vcpus/1` counts them on `:darwin`.
+  """
+  def usage(account_id, platform) when platform in [:linux, :darwin] do
     charged =
       Repo.all(
         from s in Sandbox,
           as: :sandbox,
-          where: s.account_id == ^account_id and s.purpose == :agent and s.state in [:creating, :resuming, :running],
+          where:
+            s.account_id == ^account_id and s.purpose == :agent and s.platform == ^platform and
+              s.state in [:creating, :resuming, :running],
           where: ^Tuist.Sandboxes.not_thread(),
           select: %{
             platform: s.platform,
@@ -57,18 +101,32 @@ defmodule Tuist.Sandboxes.Concurrency do
           }
       )
 
-    %{
-      vcpus: charged |> Enum.map(&Sandbox.guaranteed_cpu_milli/1) |> Enum.sum() |> Kernel./(1000),
-      memory_mb: charged |> Enum.map(& &1.memory_mb) |> Enum.sum()
-    }
+    case platform do
+      :linux ->
+        %{
+          vcpus: charged |> Enum.map(&Sandbox.guaranteed_cpu_milli/1) |> Enum.sum() |> Kernel./(1000),
+          memory_mb: charged |> Enum.map(& &1.memory_mb) |> Enum.sum()
+        }
+
+      :darwin ->
+        %{vcpus: charged |> Enum.map(&macos_vcpus/1) |> Enum.sum()}
+    end
   end
 
   # An inexpensive preflight for pollers and before reclaim/resize. The locked
   # admission below remains authoritative when concurrent starts race it.
   def check(account_id, requested), do: check_limits(Repo.get!(Account, account_id), requested)
 
+  defp check_limits(account, %{platform: :darwin} = requested) do
+    used = usage(account.id, :darwin)
+
+    if used.vcpus + macos_vcpus(requested) > account.sandbox_macos_vcpus_limit,
+      do: {:error, :sandbox_macos_concurrency_limit},
+      else: :ok
+  end
+
   defp check_limits(account, %{memory_mb: memory_mb} = requested) do
-    used = usage(account.id)
+    used = usage(account.id, :linux)
 
     if used.vcpus * 1000 + Sandbox.guaranteed_cpu_milli(requested) > account.sandbox_vcpus_limit * 1000 or
          used.memory_mb + memory_mb > account.sandbox_memory_gb_limit * 1024,

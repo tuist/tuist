@@ -72,6 +72,7 @@ defmodule TuistWeb.API.SandboxesController do
     :no_capacity,
     :not_connected,
     :sandbox_concurrency_limit,
+    :sandbox_macos_concurrency_limit,
     :sandbox_account_busy,
     :locked
   ]

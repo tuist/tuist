@@ -72,6 +72,7 @@ defmodule Tuist.Accounts.Account do
     field :custom_cache_endpoints_enabled, :boolean, default: false
     field :sandbox_vcpus_limit, :integer, default: 32
     field :sandbox_memory_gb_limit, :integer, default: 64
+    field :sandbox_macos_vcpus_limit, :integer, default: 16
     field :remote_execution_vcpus_limit, :integer, default: 16
     field :remote_execution_memory_gb_limit, :integer, default: 32
     field :runner_trial_started_at, :utc_datetime

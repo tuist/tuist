@@ -676,10 +676,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   the agent sandboxes still on the node, queues the next archive, and
   raises until only errored rows are left (the runbook is
   `infra/runners-controller/AGENTS.md`, "Replacing a runner box").
-- Account limits (`Tuist.Sandboxes.Concurrency`), never a count: running
-  sandboxes (creating, running or resuming) charge the CPU and memory quota
-  (`:sandbox_concurrency_limit`, checked on create, restore and resume,
-  retryable). The admission locks the account row with `SKIP LOCKED`, so any
+- Account limits (`Tuist.Sandboxes.Concurrency`), never a count, one budget
+  per platform so a burst of one never locks the other out: running
+  sandboxes (creating, running or resuming) charge Linux CPU and memory
+  (`sandbox_vcpus_limit`, `sandbox_memory_gb_limit`,
+  `:sandbox_concurrency_limit`) or macOS vCPUs, each Mac at least half a
+  16-vCPU host (`sandbox_macos_vcpus_limit`, `:sandbox_macos_concurrency_limit`;
+  16 on Air, 48 on paid plans, raised by `Tuist.Billing` like runner limits).
+  Both are checked on create, restore and resume, and are retryable. Refreshing
+  a paused checkpoint before archiving (`Sandboxes.sync_paused_disks/1`) skips
+  them: it pauses again at once, and an account at its limit must still archive. The admission locks the account row with `SKIP LOCKED`, so any
   transaction holding that row answers `:sandbox_account_busy`; outside a
   transaction `Concurrency.admit/3` tries again for 3 s first. Legacy Tuist threads' sandboxes are hidden from the account and use
   none of it (`Sandboxes.not_thread/0`). Disk is not an account limit: each node's disk budget bounds

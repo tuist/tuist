@@ -139,7 +139,9 @@ refusing would strand the record, whose every `Hold` fails the CI launch guard.
 A retried restore matches its journal by the archive's checksum and size, not
 its presigned URL, which the server signs anew for every attempt.
 Account sandbox concurrency quotas also apply to native creation and resume,
-including resident resume. Pausing releases the account's active concurrency
+including resident resume. Macs have their own per-account budget in macOS
+vCPUs (`sandbox_macos_vcpus_limit`), separate from Linux sandboxes; each VM
+counts at least 8, half a host. Pausing releases the account's active concurrency
 quota; a retained VM still holds its full host reservation against CI capacity.
 
 The CI allocator publishes grants for every healthy, unreserved host while fleet

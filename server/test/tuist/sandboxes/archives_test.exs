@@ -16,6 +16,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Archives
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
@@ -245,7 +246,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       end)
 
       expect(Storage, :multipart_abort, fn _key, "upload-1", _account -> :ok end)
-      expect(Capacity, :admit, fn _sandbox -> {:error, :no_capacity} end)
+      expect(Capacity, :admit, fn _sandbox, _opts -> {:error, :no_capacity} end)
 
       log =
         capture_log(fn ->
@@ -365,7 +366,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
     test "a resume its node refuses for room queues that sandbox's archive", %{account: account} do
       sandbox = paused(account, paused_at: hours_ago(1))
-      stub(Capacity, :admit, fn _sandbox -> {:error, :no_capacity} end)
+      stub(Capacity, :admit, fn _sandbox, _opts -> {:error, :no_capacity} end)
 
       assert {:error, :no_capacity} = Sandboxes.resume(sandbox)
       assert [%{args: %{"sandbox_id" => id}}] = all_enqueued(worker: ArchiveSandboxesWorker)
@@ -373,7 +374,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       # The account's quota is no reason to move it.
       other = paused(account, paused_at: hours_ago(1))
-      stub(Capacity, :admit, fn _sandbox -> {:error, :sandbox_concurrency_limit} end)
+      stub(Capacity, :admit, fn _sandbox, _opts -> {:error, :sandbox_concurrency_limit} end)
       assert {:error, :sandbox_concurrency_limit} = Sandboxes.resume(other)
       assert [_only_the_first] = all_enqueued(worker: ArchiveSandboxesWorker)
     end
@@ -873,7 +874,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       end)
 
       expect(Storage, :multipart_abort, fn _key, "upload-1", _account -> :ok end)
-      expect(Capacity, :admit, fn actual -> {:ok, actual} end)
+      expect(Capacity, :admit, fn actual, _opts -> {:ok, actual} end)
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
       expect(Nodes, :call, fn "node-a", "pause", %{sync_disks: true}, _opts -> {:ok, %{"disks_synced" => true}} end)
 
@@ -891,7 +892,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
     test "refreshing an unsynced pause still needs capacity and cannot interrupt a new turn", %{account: account} do
       sandbox = paused_orb(account)
-      expect(Capacity, :admit, fn _actual -> {:error, :no_capacity} end)
+      expect(Capacity, :admit, fn _actual, _opts -> {:error, :no_capacity} end)
       reject(&Nodes.call/4)
       assert {:error, :no_capacity} = Sandboxes.sync_paused_disks(sandbox)
       assert Repo.reload!(sandbox).state == :paused
@@ -903,6 +904,21 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert {:ok, :skipped} = Sandboxes.sync_paused_disks(sandbox)
       assert %Sandbox{state: :running, residency_work_id: "amp:new"} = Repo.reload!(sandbox)
+    end
+
+    test "refreshing an unsynced pause is not refused by the account's sandbox limits", %{account: account} do
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 4})
+      sandbox_fixture(account: account, state: :running, memory_mb: 4096)
+      sandbox = paused_orb(account, memory_mb: 4096)
+      stub(Nodes, :await_lookup, fn _name -> {:ok, self(), %{}} end)
+
+      # A user's resume stops at the limit...
+      assert {:error, :sandbox_concurrency_limit} = Sandboxes.resume(sandbox)
+
+      # ...but refreshing the checkpoint for its archive does not.
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "pause", %{sync_disks: true}, _opts -> {:ok, %{"disks_synced" => true}} end)
+      assert {:ok, %Sandbox{state: :paused}} = Sandboxes.sync_paused_disks(Repo.reload!(sandbox))
     end
 
     test "an Orb resumed during the upload can be archived again after its next pause", %{account: account} do

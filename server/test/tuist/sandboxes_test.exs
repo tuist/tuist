@@ -497,7 +497,7 @@ defmodule Tuist.SandboxesTest do
 
     test "resume/1 refuses without touching the node when the node has no room" do
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
-      expect(Capacity, :admit, fn %Sandbox{state: :paused} -> {:error, :no_capacity} end)
+      expect(Capacity, :admit, fn %Sandbox{state: :paused}, _opts -> {:error, :no_capacity} end)
       reject(&Nodes.call/4)
 
       assert {:error, :no_capacity} = Sandboxes.resume(sandbox)
@@ -1445,7 +1445,7 @@ defmodule Tuist.SandboxesTest do
       expect(Capacity, :place, fn _sandbox -> {:error, :no_capacity} end)
       assert {:error, :no_capacity} = Sandboxes.create_sandbox(account, %{})
 
-      expect(Capacity, :admit, fn _sandbox -> {:error, :no_capacity} end)
+      expect(Capacity, :admit, fn _sandbox, _opts -> {:error, :no_capacity} end)
       assert {:error, :no_capacity} = Sandboxes.resume(paused)
     end
 
@@ -1857,7 +1857,7 @@ defmodule Tuist.SandboxesTest do
           expires_at: ago(300)
         )
 
-      stub(Capacity, :admit, fn sandbox -> {:ok, sandbox} end)
+      stub(Capacity, :admit, fn sandbox, _opts -> {:ok, sandbox} end)
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
 
       assert {:ok, %Sandbox{state: :running, expires_at: expires_at}} = Sandboxes.resume(sandbox)

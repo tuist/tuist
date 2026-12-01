@@ -1571,10 +1571,12 @@ defmodule Tuist.Sandboxes do
 
   defp start_lifetime(result), do: result
 
-  defp do_resume(%Sandbox{state: :paused, node_name: node_name} = sandbox) when is_binary(node_name) do
+  defp do_resume(sandbox, opts \\ [])
+
+  defp do_resume(%Sandbox{state: :paused, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
     started = System.monotonic_time(:millisecond)
 
-    with {:ok, sandbox} <- Capacity.admit(sandbox) do
+    with {:ok, sandbox} <- Capacity.admit(sandbox, opts) do
       admitted = System.monotonic_time(:millisecond)
 
       case node_call(sandbox, "resume", %{sandbox_id: sandbox.id}, timeout: @resume_timeout) do
@@ -1611,7 +1613,7 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  defp do_resume(%Sandbox{state: :paused}), do: {:error, :no_node}
+  defp do_resume(%Sandbox{state: :paused}, _opts), do: {:error, :no_node}
 
   # A restored sandbox runs again, so the restore is admitted against the
   # account's CPU and memory like a create, and then placed on any node with
@@ -1841,8 +1843,9 @@ defmodule Tuist.Sandboxes do
   end
 
   @doc """
-  Refreshes an unsynced paused checkpoint before archiving, through normal
-  resume admission. A new turn or lifecycle change since the failed archive
+  Refreshes an unsynced paused checkpoint before archiving, through resume
+  admission that skips the account's sandbox limits: the sandbox pauses again
+  right after, and an account at its limit must still be able to archive. A new turn or lifecycle change since the failed archive
   wins. Keep its original pause age so the next archive pass can retry.
   """
   def sync_paused_disks(%Sandbox{} = expected) do
@@ -1851,7 +1854,7 @@ defmodule Tuist.Sandboxes do
         %Sandbox{state: :paused, residency_work_id: nil} = sandbox
         when sandbox.node_name == expected.node_name and sandbox.residency_epoch == expected.residency_epoch and
                sandbox.paused_at == expected.paused_at ->
-          with {:ok, running} <- do_resume(sandbox),
+          with {:ok, running} <- do_resume(sandbox, quota: false),
                {:ok, paused} <- do_pause(running) do
             update_sandbox(paused, %{paused_at: expected.paused_at})
           end

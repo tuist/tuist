@@ -141,7 +141,7 @@ defmodule Tuist.Sandboxes.Query do
     with {:ok, {start, finish}} <- period(params) do
       overview = Analytics.overview(account.id, start_datetime: start, end_datetime: finish)
       usage = Analytics.compute(account.id, start_datetime: start, end_datetime: finish)
-      in_use = Concurrency.usage(account.id)
+      in_use = Concurrency.usage(account.id, :linux)
       concurrency = overview.concurrency
 
       {:ok,
@@ -159,6 +159,9 @@ defmodule Tuist.Sandboxes.Query do
          setup: duration(overview.setup),
          time_to_start: duration(overview.time_to_start),
          concurrency: %{
+           # Linux sandboxes' limit, usage and peaks. Macs have a limit of
+           # their own, which this leaves out: released CLIs refuse a
+           # response with fields they do not know.
            limits: %{
              vcpus: account.sandbox_vcpus_limit,
              memory_gb: account.sandbox_memory_gb_limit * 1.0
@@ -226,7 +229,12 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:sandbox_concurrency_limit),
     do:
       {:too_many_requests, "account_limit",
-       "The account is using all of its sandbox CPU or memory. Pause or delete a sandbox it no longer needs, or ask an account admin to raise the limit; retrying does not help until then."}
+       "The account is using all of its Linux sandbox CPU or memory. Pause or delete a Linux sandbox it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Macs have a limit of their own."}
+
+  defp describe(:sandbox_macos_concurrency_limit),
+    do:
+      {:too_many_requests, "account_limit",
+       "The account is running all the Macs its macOS sandbox limit allows. Pause or delete a Mac it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Linux sandboxes have a limit of their own."}
 
   defp describe({:platform_not_enabled, platform}) do
     name = if platform == :darwin, do: "macOS", else: "Linux"
