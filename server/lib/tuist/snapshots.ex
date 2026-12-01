@@ -601,9 +601,13 @@ defmodule Tuist.Snapshots do
           Map.new(Repo.all(from(i in Image, where: i.build_id == ^baseline.id and i.status != "removed")), &{&1.name, &1}),
         else: %{}
 
+    # Each image's baseline is looked up before spawning: a closure over
+    # `baseline_images` copied the whole map into every task, which took
+    # seconds for thousands of images even when none needed a diff.
     compared =
       images
-      |> Task.async_stream(&compare_image(project, build, &1, Map.get(baseline_images, &1.name)),
+      |> Enum.map(&{&1, Map.get(baseline_images, &1.name)})
+      |> Task.async_stream(fn {image, baseline} -> compare_image(project, build, image, baseline) end,
         max_concurrency: 8,
         timeout: 120_000
       )
