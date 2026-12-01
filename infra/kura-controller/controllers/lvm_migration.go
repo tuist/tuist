@@ -22,7 +22,7 @@ const lvmMigrationNodeAnnotation = "tuist.dev/kura-lvm-migrate"
 // own host is selected, and one whose pod the new template can no longer place
 // is rebuilt on its own (lvmLegacyReplicaStranded).
 func (r *KuraInstanceReconciler) lvmMigrationTemplateHeld(ctx context.Context, instance *kurav1.KuraInstance) (bool, error) {
-	if diskResource(instance) != kuraDiskResource || fencedServing(instance) {
+	if diskResource(instance) != kuraDiskResource {
 		return false, nil
 	}
 	replacements, _, err := r.dataVolumesToReplace(ctx, instance, storageQuantity(instance))

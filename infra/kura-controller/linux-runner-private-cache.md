@@ -116,6 +116,10 @@ finalizer used during the cold move were removed. Host release wipes local
 disks, so the retained archives are the preservation copies after retirement.
 Removing the Machine does not cancel the OVH monthly contract.
 
+Positive-fence serving was dropped on 2026-12-01 and both fixture instances
+were deleted. Their released volumes and the archive PV stay `Retain` until an
+operator reclaims them.
+
 On 2026-11-13, before the staging Scaleway Elastic Metal node retired,
 `kura-spec98-final` ordinal 1 moved off it: a live tar of its volume
 (`final-1-frpar-volume-20261113.tar`, recorded in `rise-s-retirement-backups`)

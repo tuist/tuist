@@ -564,9 +564,6 @@ kuraController:
   # Provision the private Secret's instances key before deploying this reference.
   connectivityDiagnostics:
     existingSecret: kura-connectivity-diagnostics
-  # Instance activation remains explicit; keep renewal enabled after activation.
-  servingAuthority:
-    enabled: true
   privateReplication:
     enabled: true
   stableDNS:

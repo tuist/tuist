@@ -451,21 +451,6 @@ func TestCPUResizeHoldRevertsARaiseOnAPodAlreadyOnTheUpdateRevision(t *testing.T
 	assertCPUResizeReleased(t, getStatefulSet(t, r, f))
 }
 
-func TestCPUResizeHoldYieldsToARecovery(t *testing.T) {
-	ctx := context.Background()
-	f := newCPUResizeFixture()
-	f.instance.Status.ReplicaRecovery = &kurav1alpha1.ReplicaRecoveryStatus{}
-	r, resizes, _ := f.reconciler(t, nil, f.pod("kura-acme-eu-east-1-0", "rev-a", "100m"))
-
-	if err := r.reconcileCPUResizeHold(ctx, f.instance, f.now); err != nil {
-		t.Fatal(err)
-	}
-	sts := getStatefulSet(t, r, f)
-	if _, held := sts.Annotations[cpuResizeHoldAnnotation]; held || sts.Spec.UpdateStrategy.Type != appsv1.OnDeleteStatefulSetStrategyType || len(*resizes) != 0 {
-		t.Fatalf("strategy = %+v, annotations = %v, resizes = %+v; want the recovery's OnDelete kept and the marker dropped", sts.Spec.UpdateStrategy, sts.Annotations, *resizes)
-	}
-}
-
 func TestHoldCPURequestChange(t *testing.T) {
 	now := time.Date(2026, 10, 21, 11, 19, 0, 0, time.UTC)
 	partitioned := rollingUpdate()

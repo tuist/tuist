@@ -2557,43 +2557,6 @@ func TestReconcileDataStorageResize(t *testing.T) {
 		}
 	})
 
-	t.Run("leaves a fenced instance's class change to the stale path", func(t *testing.T) {
-		fenced := func() *kurav1alpha1.KuraInstance {
-			instance := encrypted()
-			instance.Spec.ServingMode = servingMode
-			return instance
-		}
-		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-			fenced(), stsOnClass(localPathStorageClass, "40Gi"),
-			claimOnClass(localPathStorageClass, 0, "40Gi"), claimOnClass(localPathStorageClass, 1, "40Gi"),
-			pod(0, true), pod(1, true),
-		).Build()
-		r := &KuraInstanceReconciler{Client: c, Scheme: scheme}
-
-		inProgress, err := r.reconcileDataStorageResize(context.Background(), fenced())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if inProgress {
-			t.Fatal("a fenced instance's storage is not replaced by the resize path")
-		}
-		held, err := r.reconcileStaleDataStorage(context.Background(), fenced())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !held {
-			t.Fatal("expected the stale path to hold a fenced class change")
-		}
-		if !exists(t, c, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace}}) {
-			t.Fatal("expected StatefulSet retained")
-		}
-		for ordinal := 0; ordinal < 2; ordinal++ {
-			if !exists(t, c, claim(ordinal, "40Gi")) || !exists(t, c, pod(ordinal, true)) {
-				t.Fatalf("ordinal %d must be retained for explicit recovery", ordinal)
-			}
-		}
-	})
-
 	// Requiring spread on an instance whose volumes share a host cannot move a
 	// bound local volume, so the standby's volume is rebuilt elsewhere and the
 	// primary keeps serving from its own. The primary here is ordinal 1, so a
@@ -2727,13 +2690,13 @@ func TestReconcileDataStorageResize(t *testing.T) {
 		if err := other.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
 			t.Fatal(err)
 		}
-		live.Status.ImageHold = imageHoldRecoveryRollout
+		live.Status.ImageHold = imageHoldSpreadUnplaceable
 		if err := other.Status().Update(context.Background(), live); err != nil {
 			t.Fatal(err)
 		}
 		r.Client = other
-		if got := publish(other, r).Status.ImageHold; got != imageHoldRecoveryRollout {
-			t.Fatalf("expected the recovery hold kept, got %q", got)
+		if got := publish(other, r).Status.ImageHold; got != imageHoldSpreadUnplaceable {
+			t.Fatalf("expected the spread hold kept, got %q", got)
 		}
 	})
 
@@ -3186,82 +3149,6 @@ func legacyPeerServiceForTest(instance *kurav1alpha1.KuraInstance, host string) 
 		},
 		Annotations: map[string]string{externalDNSHostnameAnnotation: host},
 	}}
-}
-
-func TestKuraInstanceReconcileStaleStoragePreservesOldVolume(t *testing.T) {
-	ctx := context.Background()
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := kurav1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-
-	replicas := int32(1)
-	instance := &kurav1alpha1.KuraInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "kura-tuist-eu-1",
-			Namespace:  "kura",
-			Finalizers: []string{KuraInstanceFinalizer},
-		},
-		Spec: kurav1alpha1.KuraInstanceSpec{
-			ServingMode:      servingMode,
-			AccountHandle:    "tuist",
-			TenantID:         "tuist",
-			Region:           "eu",
-			Image:            "ghcr.io/tuist/kura:0.5.3",
-			Replicas:         &replicas,
-			StorageSize:      "20Gi",
-			StorageClassName: "scw-local-nvme",
-		},
-	}
-	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace},
-		Spec: appsv1.StatefulSetSpec{
-			Replicas:             &replicas,
-			Selector:             &metav1.LabelSelector{MatchLabels: selectorLabels(instance)},
-			Template:             podTemplate(instance, "", "production", "", false, false, false),
-			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{dataVolumeClaim(instance)},
-		},
-	}
-	oldClass := "hcloud-volumes"
-	pvc := dataPersistentVolumeClaim(instance, 0, "200Gi")
-	pvc.Spec.StorageClassName = &oldClass
-	pvc.Spec.VolumeName = "pvc-hcloud-old"
-	pvc.Status.Phase = corev1.ClaimBound
-	pv := &corev1.PersistentVolume{
-		ObjectMeta: metav1.ObjectMeta{Name: "pvc-hcloud-old"},
-		Spec: corev1.PersistentVolumeSpec{
-			PersistentVolumeReclaimPolicy: corev1.PersistentVolumeReclaimRetain,
-		},
-	}
-
-	reconciler := &KuraInstanceReconciler{
-		Client: fake.NewClientBuilder().
-			WithScheme(scheme).
-			WithObjects(instance, sts, pvc, pv).
-			WithStatusSubresource(instance).
-			Build(),
-		Scheme: scheme,
-	}
-
-	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}}); err != nil {
-		t.Fatal(err)
-	}
-
-	updatedPV := &corev1.PersistentVolume{}
-	if err := reconciler.Get(ctx, types.NamespacedName{Name: pv.Name}, updatedPV); err != nil {
-		t.Fatal(err)
-	}
-	if got := updatedPV.Spec.PersistentVolumeReclaimPolicy; got != corev1.PersistentVolumeReclaimRetain {
-		t.Fatalf("expected stale data PV retained, got %q", got)
-	}
-	leftover := &corev1.PersistentVolumeClaim{}
-	err := reconciler.Get(ctx, types.NamespacedName{Name: pvc.Name, Namespace: pvc.Namespace}, leftover)
-	if err != nil {
-		t.Fatalf("expected stale data PVC to survive, got err=%v", err)
-	}
 }
 
 func TestKuraInstanceSpecSupportsLocalWorkloadOverrides(t *testing.T) {
@@ -4577,106 +4464,6 @@ func TestReconcileStaleDataStorage(t *testing.T) {
 			t.Fatalf("a pending PVC on the desired storage class is not stale, got reason %q", reason)
 		}
 	})
-}
-
-func TestReconcileFencedStaleDataStorage(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := kurav1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-
-	const (
-		instanceName = "kura-acme-scw-fr-par"
-		namespace    = "kura"
-	)
-	pvcName := "data-" + instanceName + "-0"
-
-	newInstance := func() *kurav1alpha1.KuraInstance {
-		return &kurav1alpha1.KuraInstance{
-			ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace},
-			Spec: kurav1alpha1.KuraInstanceSpec{
-				ServingMode:      servingMode,
-				Replicas:         ptr(int32(1)),
-				StorageClassName: "scw-local-nvme",
-			},
-		}
-	}
-	newSTS := func() *appsv1.StatefulSet {
-		return &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace}}
-	}
-	boundPVC := func(storageClass, volumeName string) *corev1.PersistentVolumeClaim {
-		sc := storageClass
-		return &corev1.PersistentVolumeClaim{
-			ObjectMeta: metav1.ObjectMeta{Name: pvcName, Namespace: namespace},
-			Spec:       corev1.PersistentVolumeClaimSpec{StorageClassName: &sc, VolumeName: volumeName},
-			Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
-		}
-	}
-	pvPinnedTo := func(name, hostname string) *corev1.PersistentVolume {
-		return &corev1.PersistentVolume{
-			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: corev1.PersistentVolumeSpec{NodeAffinity: &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{
-				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
-					Key: corev1.LabelHostname, Operator: corev1.NodeSelectorOpIn, Values: []string{hostname},
-				}}}},
-			}}},
-		}
-	}
-
-	exists := func(t *testing.T, c interface {
-		Get(context.Context, types.NamespacedName, client.Object, ...client.GetOption) error
-	}, obj client.Object) bool {
-		t.Helper()
-		err := c.Get(context.Background(), types.NamespacedName{Name: obj.GetName(), Namespace: obj.GetNamespace()}, obj)
-		if err == nil {
-			return true
-		}
-		if apierrors.IsNotFound(err) {
-			return false
-		}
-		t.Fatalf("unexpected get error: %v", err)
-		return false
-	}
-
-	t.Run("holds on storage class drift", func(t *testing.T) {
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithObjects(newInstance(), newSTS(), boundPVC("scw-bssd", "pv-old")).Build()
-		r := &KuraInstanceReconciler{Client: c, Scheme: scheme}
-		inProgress, err := r.reconcileStaleDataStorage(context.Background(), newInstance())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !inProgress {
-			t.Fatal("expected recreate in progress for storage-class drift")
-		}
-		if !exists(t, c, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace}}) {
-			t.Fatal("expected StatefulSet retained")
-		}
-		if !exists(t, c, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: pvcName, Namespace: namespace}}) {
-			t.Fatal("expected data PVC retained")
-		}
-	})
-
-	t.Run("holds on node-orphaned volume", func(t *testing.T) {
-		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-			newInstance(), newSTS(), boundPVC("scw-local-nvme", "pv-1"), pvPinnedTo("pv-1", "dead-node"),
-		).Build()
-		r := &KuraInstanceReconciler{Client: c, Scheme: scheme}
-		inProgress, err := r.reconcileStaleDataStorage(context.Background(), newInstance())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !inProgress {
-			t.Fatal("expected recreate in progress for a volume pinned to a missing node")
-		}
-		if !exists(t, c, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: pvcName, Namespace: namespace}}) {
-			t.Fatal("expected data PVC retained")
-		}
-	})
-
 }
 
 func TestRuntimeStatusDecodesTheBackfillWireContract(t *testing.T) {

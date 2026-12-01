@@ -77,7 +77,6 @@ func TestShrinkRebuildsOversizedKuraDiskClaims(t *testing.T) {
 	type setup struct {
 		class       string
 		replicas    int32
-		fenced      bool
 		declared    string
 		bound       string
 		wantRebuild bool
@@ -93,7 +92,6 @@ func TestShrinkRebuildsOversizedKuraDiskClaims(t *testing.T) {
 		"at the declared size":                      {declared: "30Gi", bound: "30Gi"},
 		"growth still rebuilds":                     {declared: "48Gi", bound: "30Gi", wantRebuild: true},
 		"a single live copy keeps its volume":       {replicas: 1, declared: "30Gi", bound: "48Gi"},
-		"a fenced instance keeps its volume":        {fenced: true, declared: "30Gi", bound: "48Gi"},
 		"legacy local-path volumes are not rebuilt": {class: localPathStorageClass, declared: "30Gi", bound: "48Gi"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -108,9 +106,6 @@ func TestShrinkRebuildsOversizedKuraDiskClaims(t *testing.T) {
 				t.Fatal(err)
 			}
 			instance := &kurav1.KuraInstance{ObjectMeta: metav1.ObjectMeta{Name: "acme", Namespace: "kura"}, Spec: kurav1.KuraInstanceSpec{StorageClassName: tc.class, StorageSize: tc.declared, Replicas: ptr(tc.replicas)}}
-			if tc.fenced {
-				instance.Spec.ServingMode = servingMode
-			}
 			bound := resource.MustParse(tc.bound)
 			var objects []client.Object
 			for ordinal := int32(0); ordinal < tc.replicas; ordinal++ {
