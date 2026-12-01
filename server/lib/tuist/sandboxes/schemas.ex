@@ -9,6 +9,37 @@ defmodule Tuist.Sandboxes.Schemas do
   def statuses, do: @statuses
   def sorts, do: @sorts
 
+  def snapshot_build(logs? \\ false) do
+    text = %Schema{type: :string, nullable: true}
+    date = %Schema{type: :string, format: "date-time", nullable: true}
+
+    fields = %{
+      id: %Schema{type: :string, format: "uuid"},
+      account_id: integer(),
+      agent_environment_id: %Schema{type: :integer, nullable: true},
+      environment_name: text,
+      repository: text,
+      setup_sha256: text,
+      platform: text,
+      template: text,
+      template_tag: text,
+      vcpus: integer(),
+      state: %Schema{type: :string, description: "building, ready, failed or cancelled"},
+      snapshot_id: text,
+      started_at: date,
+      finished_at: date,
+      error_message: text,
+      logs_available: boolean(),
+      logs_complete: boolean(),
+      logs_truncated: boolean(),
+      inserted_at: timestamp(),
+      updated_at: timestamp()
+    }
+
+    fields = if logs?, do: Map.merge(fields, %{stdout: text, stderr: text}), else: fields
+    object(if(logs?, do: "RepositorySnapshotBuildDetails", else: "RepositorySnapshotBuild"), fields)
+  end
+
   def sandbox do
     %Schema{
       title: "Sandbox",
@@ -155,6 +186,11 @@ defmodule Tuist.Sandboxes.Schemas do
         width: integer(),
         height: integer()
       })
+
+  def response(:list_snapshot_builds),
+    do: object("RepositorySnapshotBuilds", %{builds: array(snapshot_build()), pagination_metadata: pagination()})
+
+  def response(:show_snapshot_build), do: snapshot_build(true)
 
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
@@ -308,11 +344,21 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  defp fields(:list_snapshot_builds) do
+    %{
+      page: %Schema{type: :integer, minimum: 1, maximum: 100_000},
+      page_size: %Schema{type: :integer, minimum: 1, maximum: 100}
+    }
+  end
+
+  defp fields(:show_snapshot_build), do: %{build_id: %Schema{type: :string, format: "uuid"}}
+
   defp fields(_action) do
     %{sandbox_id: uuid()}
   end
 
-  defp required(action) when action in [:list, :analytics, :create], do: [:account_handle]
+  defp required(action) when action in [:list, :analytics, :create, :list_snapshot_builds], do: [:account_handle]
+  defp required(:show_snapshot_build), do: [:account_handle, :build_id]
   defp required(:boot_device), do: [:account_handle, :sandbox_id, :device]
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
   defp required(_action), do: [:account_handle, :sandbox_id]
@@ -323,7 +369,7 @@ defmodule Tuist.Sandboxes.Schemas do
     schema.properties
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
-      location = if key in [:account_handle, :sandbox_id], do: :path, else: :query
+      location = if key in [:account_handle, :sandbox_id, :build_id], do: :path, else: :query
       {key, [in: location, type: type, required: key in schema.required]}
     end)
   end

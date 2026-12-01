@@ -11,10 +11,12 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.BootSandboxDevice
   alias Tuist.MCP.Components.Tools.CreateSandbox
   alias Tuist.MCP.Components.Tools.DeleteSandbox
+  alias Tuist.MCP.Components.Tools.GetRepositorySnapshotBuild
   alias Tuist.MCP.Components.Tools.GetSandbox
   alias Tuist.MCP.Components.Tools.GetSandboxAnalytics
   alias Tuist.MCP.Components.Tools.GetSandboxScreenshot
   alias Tuist.MCP.Components.Tools.LaunchSandboxApp
+  alias Tuist.MCP.Components.Tools.ListRepositorySnapshotBuilds
   alias Tuist.MCP.Components.Tools.ListSandboxDevices
   alias Tuist.MCP.Components.Tools.ListSandboxes
   alias Tuist.MCP.Components.Tools.OpenSandboxURL
@@ -50,6 +52,35 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
     assert %{"structuredContent" => %{"bucket" => "day", "concurrency" => %{"limits" => %{"vcpus" => 32}}}} =
              GetSandboxAnalytics.call(conn, %{"account_handle" => account.name})
+  end
+
+  test "snapshot build tools return retained metadata and output with account authorization", %{
+    account: account,
+    conn: conn
+  } do
+    environment = agent_environment_fixture(account: account)
+    {:ok, build} = Tuist.Sandboxes.DiskSnapshots.start_build(environment, "acme/app", "hash")
+    Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed", stderr: "setup error", logs_available: true)
+
+    stub(Tuist.Authorization, :authorize, fn action, :subject, %{id: id}
+                                             when id == account.id and action in [:sandboxes_write, :account_update] ->
+      :ok
+    end)
+
+    assert %{"structuredContent" => %{"builds" => [%{"id" => id, "state" => "failed"}]}} =
+             ListRepositorySnapshotBuilds.call(conn, %{"account_handle" => account.name})
+
+    assert id == build.id
+
+    assert %{"structuredContent" => %{"stderr" => "setup error"}} =
+             GetRepositorySnapshotBuild.call(conn, %{"account_handle" => account.name, "build_id" => id})
+
+    stub(Tuist.Authorization, :authorize, fn
+      :sandboxes_write, _, _ -> :ok
+      _, _, _ -> {:error, :forbidden}
+    end)
+
+    assert %{"isError" => true} = ListRepositorySnapshotBuilds.call(conn, %{"account_handle" => account.name})
   end
 
   describe "an account member who isn't an administrator" do

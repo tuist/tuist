@@ -49,6 +49,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   alias Tuist.Sandboxes.DiskSnapshotCopy
   alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Workers.BuildRepositorySnapshotWorker
   alias Tuist.Sandboxes.Workers.CopyDiskSnapshotWorker
@@ -185,6 +186,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     Repo.transaction(fn ->
       with {:ok, build} <- attrs |> DiskSnapshot.build_changeset() |> Repo.insert(),
            {:ok, _job} <- %{disk_snapshot_id: build.id} |> BuildRepositorySnapshotWorker.new() |> Oban.insert() do
+        RepositorySnapshotBuild.start(build, agent_environment)
         build
       else
         {:error, reason} ->
@@ -219,7 +221,12 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
              releases: sandbox,
              shutdown: true
            ) do
-      Repo.delete_all(from(s in DiskSnapshot, where: s.id == ^build.id))
+      {:ok, _} =
+        Repo.transaction(fn ->
+          RepositorySnapshotBuild.finish(build.id, "ready", snapshot_id: ready.id)
+          Repo.delete_all(from(s in DiskSnapshot, where: s.id == ^build.id))
+        end)
+
       {:ok, ready}
     end
   end
@@ -228,10 +235,15 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   Marks a build failed. The row keeps the key from building again until
   `delete_expired/0` removes it.
   """
-  def fail_build(%DiskSnapshot{state: :building, id: id}) do
-    Repo.update_all(from(s in DiskSnapshot, where: s.id == ^id and s.state == :building),
-      set: [state: :failed, updated_at: now()]
-    )
+  def fail_build(%DiskSnapshot{state: :building, id: id}, reason \\ nil) do
+    {:ok, _} =
+      Repo.transaction(fn ->
+        Repo.update_all(from(s in DiskSnapshot, where: s.id == ^id and s.state == :building),
+          set: [state: :failed, updated_at: now()]
+        )
+
+        RepositorySnapshotBuild.finish(id, "failed", error_message: reason)
+      end)
 
     :ok
   end
@@ -558,10 +570,16 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
         last_used_at: snapshot.last_used_at
       )
 
+      if snapshot.state == :building do
+        RepositorySnapshotBuild.capture(snapshot, Sandboxes.get_sandbox_by_id(snapshot.id))
+        RepositorySnapshotBuild.finish(snapshot.id, "failed", error_message: "Build exceeded its 90-minute deadline.")
+      end
+
       delete_builder(snapshot)
       delete(snapshot)
     end)
 
+    RepositorySnapshotBuild.delete_expired()
     delete_expired_copies()
   end
 

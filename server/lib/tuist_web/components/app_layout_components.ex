@@ -547,8 +547,9 @@ defmodule TuistWeb.AppLayoutComponents do
               navigate={child.path}
               selected={
                 cond do
-                  item.id == "sidebar-sandboxes" ->
-                    String.starts_with?(@current_path, item.path <> "/")
+                  item.id == "sidebar-sandboxes" and child.path == item.path <> "/instances" ->
+                    String.starts_with?(@current_path, item.path <> "/") and
+                      not String.starts_with?(@current_path, item.path <> "/snapshot-builds")
 
                   item.id == "sidebar-pulse" ->
                     @current_path == child.path or

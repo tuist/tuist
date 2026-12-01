@@ -226,7 +226,15 @@ defmodule Tuist.MCP.WebMCP do
   defp page_tools("runners", _build_system), do: @runner_tools
   defp page_tools("webhooks", _build_system), do: @webhook_tools
 
-  defp page_tools("sandboxes", _build_system), do: [Tools.ListSandboxes, Tools.GetSandbox, Tools.GetSandboxAnalytics]
+  defp page_tools("sandboxes", _build_system),
+    do: [
+      Tools.ListSandboxes,
+      Tools.GetSandbox,
+      Tools.GetSandboxAnalytics,
+      Tools.ListRepositorySnapshotBuilds,
+      Tools.GetRepositorySnapshotBuild
+    ]
+
   defp page_tools("account-tokens", _build_system), do: [Tools.ListAccountTokens, Tools.GetAccountToken]
   defp page_tools("organization", _build_system), do: [Tools.GetOrganization]
   defp page_tools(_page, _build_system), do: []

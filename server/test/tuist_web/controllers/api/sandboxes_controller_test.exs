@@ -10,6 +10,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
@@ -34,6 +35,34 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     build_conn()
     |> assign(:current_subject, %AuthenticatedAccount{account: account, scopes: scopes})
     |> put_req_header("content-type", "application/json")
+  end
+
+  test "snapshot history is paginated, excludes logs from lists and scopes detail to its account", %{
+    conn: conn,
+    account: account
+  } do
+    environment = agent_environment_fixture(account: account)
+    {:ok, build} = DiskSnapshots.start_build(environment, "acme/app", "hash")
+    Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed", stdout: "setup failed", logs_available: true)
+    {:ok, _second} = DiskSnapshots.start_build(environment, "acme/web", "hash")
+
+    response = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds?page_size=1") |> json_response(:ok)
+    assert length(response["builds"]) == 1
+    assert response["pagination_metadata"]["total_count"] == 2
+    refute Map.has_key?(hd(response["builds"]), "stdout")
+    detail = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds/#{build.id}") |> json_response(:ok)
+    assert detail["state"] == "failed"
+    assert detail["stdout"] == "setup failed"
+
+    foreign_environment = agent_environment_fixture()
+    {:ok, foreign} = DiskSnapshots.start_build(foreign_environment, "other/private", "hash")
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds/#{foreign.id}") |> json_response(:not_found)
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds?page_size=101") |> json_response(:bad_request)
+
+    account
+    |> token_conn([:sandboxes_write])
+    |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds")
+    |> json_response(:forbidden)
   end
 
   describe "account flag" do

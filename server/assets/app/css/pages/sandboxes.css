@@ -35,7 +35,8 @@
 
 #sandboxes,
 #sandbox,
-#sandbox-instances {
+#sandbox-instances,
+#repository-snapshot-builds {
   display: flex;
   flex-direction: column;
   gap: var(--noora-spacing-7);
@@ -225,5 +226,46 @@
     & > [data-part="header"] {
       flex-wrap: wrap;
     }
+  }
+}
+
+#repository-snapshot-builds {
+  min-width: 0;
+
+  & [data-part="details"] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--noora-spacing-6);
+    min-width: 0;
+  }
+
+  & dl {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+    gap: var(--noora-spacing-6);
+  }
+
+  & dt,
+  & p {
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-body-medium);
+  }
+
+  & dd {
+    margin: var(--noora-spacing-2) 0 0;
+    overflow-wrap: anywhere;
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-body-medium);
+  }
+
+  & pre {
+    max-height: 480px;
+    padding: var(--noora-spacing-5);
+    overflow: auto;
+    direction: ltr;
+    background: var(--noora-surface-background-secondary);
+    color: var(--noora-surface-label-primary);
+    font: var(--noora-font-code-small);
   }
 }
