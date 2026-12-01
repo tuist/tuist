@@ -210,6 +210,11 @@ type KuraInstanceReconciler struct {
 	// than on every reconcile. In-memory only: a restart reports it once more.
 	heldRebuildsMu sync.Mutex
 	heldRebuilds   map[types.NamespacedName]map[string]string
+	// stalledMoves names, per instance, the reason its storage work is held
+	// whenever every pending volume replacement is held, so the resize path
+	// makes no progress and the requested image waits on a node that can take
+	// the move (publishResizeStatus).
+	stalledMoves map[types.NamespacedName]string
 
 	// landingLeases holds the one replica move in flight per pool; see
 	// landing_lease.go.
@@ -698,7 +703,7 @@ func (r *KuraInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request
 			if err := r.reconcileStatefulSetDuringResize(ctx, served); err != nil {
 				return ctrl.Result{}, err
 			}
-			return ctrl.Result{RequeueAfter: 10 * time.Second}, r.publishPeerRoles(ctx, served, pods, primaryPod, gatewayPod)
+			return ctrl.Result{RequeueAfter: 10 * time.Second}, r.publishResizeStatus(ctx, served, pods, primaryPod, gatewayPod)
 		}
 		desired = lvmHeldTemplate(served, sts)
 	}
@@ -2841,6 +2846,46 @@ func (r *KuraInstanceReconciler) publishPeerRoles(
 	return r.Status().Update(ctx, instance)
 }
 
+// publishResizeStatus is publishPeerRoles for the resize path's early return,
+// which skips the full status write. While every replacement the resize needs
+// is held (a colocated standby with no host that has room for it), the resize
+// stays in flight indefinitely and a requested image never reaches the pods:
+// that is an image waiting on an operator, like SpreadUnplaceable, so it is
+// published as ReplicaMoveHeld and the rollout gate leaves the server out of
+// convergence instead of pausing the fleet at the wave deadline. The hold is
+// set only while no other hold applies, and cleared once the move proceeds or
+// the image is observed.
+func (r *KuraInstanceReconciler) publishResizeStatus(
+	ctx context.Context,
+	instance *kurav1alpha1.KuraInstance,
+	pods []corev1.Pod,
+	primaryPod, gatewayPod string,
+) error {
+	key := types.NamespacedName{Namespace: instance.Namespace, Name: instance.Name}
+	r.heldRebuildsMu.Lock()
+	reason, stalled := r.stalledMoves[key]
+	r.heldRebuildsMu.Unlock()
+
+	hold, message := instance.Status.ImageHold, instance.Status.Message
+	waiting := stalled && instance.Status.ObservedImage != instance.Spec.Image
+	switch {
+	case waiting && (hold == "" || hold == imageHoldReplicaMoveHeld):
+		hold = imageHoldReplicaMoveHeld
+		message = fmt.Sprintf("Requested image %s waits on a held replica move (%s); a host in the pool needs room for the standby, or the spread must be dropped", instance.Spec.Image, reason)
+	case !waiting && hold == imageHoldReplicaMoveHeld:
+		hold = ""
+	}
+
+	roles := peerRoles(instance, pods, primaryPod, gatewayPod)
+	if peerRolesEqual(instance.Status.PeerRoles, roles) && hold == instance.Status.ImageHold && message == instance.Status.Message {
+		return nil
+	}
+	instance.Status.PeerRoles = roles
+	instance.Status.ImageHold = hold
+	instance.Status.Message = message
+	return r.Status().Update(ctx, instance)
+}
+
 func peerRolesEqual(left, right []kurav1alpha1.KuraInstancePeerRole) bool {
 	if len(left) != len(right) {
 		return false
@@ -3973,6 +4018,14 @@ func (r *KuraInstanceReconciler) reportHeldRebuilds(ctx context.Context, instanc
 	key := types.NamespacedName{Namespace: instance.Namespace, Name: instance.Name}
 	r.heldRebuildsMu.Lock()
 	defer r.heldRebuildsMu.Unlock()
+	if len(held) > 0 && len(held) == len(replacements) {
+		if r.stalledMoves == nil {
+			r.stalledMoves = map[types.NamespacedName]string{}
+		}
+		r.stalledMoves[key] = replacements[0].reason
+	} else {
+		delete(r.stalledMoves, key)
+	}
 	previous := r.heldRebuilds[key]
 	for claim, reason := range held {
 		if previous[claim] != reason {

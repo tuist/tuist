@@ -2388,7 +2388,9 @@ way, and restore `RollingUpdate` one StatefulSet at a time
 Instances that keep `OnDelete` by design do not cause this pause. The
 controller publishes `status.imageHold` for a positively fenced instance
 (`FencedImagePin`, `FencedReplacement`) and for a replica recovery's hold
-(`RecoveryRolloutHold`), and the rollout leaves those servers out of
+(`RecoveryRolloutHold`), for a required spread the pool cannot place
+(`SpreadUnplaceable`) and for a storage move no host has room for
+(`ReplicaMoveHeld`), and the rollout leaves those servers out of
 convergence, recording `server_held` in the rollout's trail and counting them
 in the waves table's Held column. They still need the operator procedure in
 `infra/kura-controller/serving-authority.md`. The canary wave pauses here when

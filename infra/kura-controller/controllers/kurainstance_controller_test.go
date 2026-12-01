@@ -2665,6 +2665,78 @@ func TestReconcileDataStorageResize(t *testing.T) {
 		}
 	})
 
+	// A held move keeps the resize in flight, so a requested image never reaches
+	// the pods. The control plane's rollout gate must see that as an operator
+	// hold, not a failing image, or it pauses the whole fleet at the wave
+	// deadline (production eu-west, 2026-11-30). A move that can proceed is not
+	// a hold, and the hold clears once it can.
+	t.Run("publishes a held move as an image hold while the image waits on it", func(t *testing.T) {
+		build := func(boxB bool) (client.Client, *kurav1alpha1.KuraInstance) {
+			instance := spread()
+			instance.Spec.Image = "ghcr.io/tuist/kura:new"
+			instance.Status.ObservedImage = "ghcr.io/tuist/kura:old"
+			objects := []client.Object{instance, sts("40Gi"), pod(0, true), pod(1, true), primaryService(1), box("box-a", true), box("box-b", boxB)}
+			objects = append(objects, boundOn(0, "box-a")...)
+			objects = append(objects, boundOn(1, "box-a")...)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
+				WithStatusSubresource(&corev1.PersistentVolumeClaim{}, &kurav1alpha1.KuraInstance{}).Build()
+			return c, instance
+		}
+		publish := func(c client.Client, r *KuraInstanceReconciler) *kurav1alpha1.KuraInstance {
+			live := &kurav1alpha1.KuraInstance{}
+			if err := c.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.reconcileDataStorageResize(context.Background(), live); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.publishResizeStatus(context.Background(), live, nil, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
+				t.Fatal(err)
+			}
+			return live
+		}
+
+		c, _ := build(false)
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+		if got := publish(c, r).Status.ImageHold; got != imageHoldReplicaMoveHeld {
+			t.Fatalf("expected %q while the standby has nowhere to move, got %q", imageHoldReplicaMoveHeld, got)
+		}
+
+		// The same instance once a host can take the standby: the move runs,
+		// so nothing is held and the previous hold is withdrawn.
+		movable, _ := build(true)
+		live := &kurav1alpha1.KuraInstance{}
+		if err := movable.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
+			t.Fatal(err)
+		}
+		live.Status.ImageHold = imageHoldReplicaMoveHeld
+		if err := movable.Status().Update(context.Background(), live); err != nil {
+			t.Fatal(err)
+		}
+		r.Client = movable
+		if got := publish(movable, r).Status.ImageHold; got != "" {
+			t.Fatalf("expected the hold withdrawn once the standby can move, got %q", got)
+		}
+
+		// Another hold the controller already published wins.
+		other, _ := build(false)
+		live = &kurav1alpha1.KuraInstance{}
+		if err := other.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
+			t.Fatal(err)
+		}
+		live.Status.ImageHold = imageHoldRecoveryRollout
+		if err := other.Status().Update(context.Background(), live); err != nil {
+			t.Fatal(err)
+		}
+		r.Client = other
+		if got := publish(other, r).Status.ImageHold; got != imageHoldRecoveryRollout {
+			t.Fatalf("expected the recovery hold kept, got %q", got)
+		}
+	})
+
 	// A hold can last as long as a region has one host, and the instance is
 	// reconciled every few seconds, so the hold is reported when it starts,
 	// not on every pass.

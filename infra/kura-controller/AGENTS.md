@@ -34,7 +34,10 @@ Owns `KuraInstance` / `KuraGateway` product workload lifecycle, not CAPI node li
   under OnDelete), `RecoveryRolloutHold` or `SpreadUnplaceable` (a required
   `replicaSpreadTopologyKey` with fewer Ready, schedulable, selected node values
   than replicas, so a replica stays Pending until a host joins or the spread is
-  dropped; set only while no other hold applies). A fully updated set that is not
+  dropped; set only while no other hold applies) or `ReplicaMoveHeld` (every
+  replacement a resize needs is held, such as a colocated standby no host has
+  disk for, so the resize never finishes and the image never lands; published
+  on the resize path's early return, only while no other hold applies). A fully updated set that is not
   Ready is a failing image, not a hold, and unannotated operator OnDelete is
   never reported as one; the control plane's rollout gate relies on both. Same-process resumption needs the exact
   holder's fresh Fencing

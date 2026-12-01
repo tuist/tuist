@@ -14,6 +14,7 @@ const (
 	imageHoldFencedReplacement = "FencedReplacement"
 	imageHoldRecoveryRollout   = "RecoveryRolloutHold"
 	imageHoldSpreadUnplaceable = "SpreadUnplaceable"
+	imageHoldReplicaMoveHeld   = "ReplicaMoveHeld"
 )
 
 // spreadUnplaceable reports whether the instance requires more distinct values
