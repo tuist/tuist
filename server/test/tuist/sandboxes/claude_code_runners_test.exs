@@ -280,8 +280,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     } do
       assert {:ok, :accepted} = ClaudeCodeRunners.spawn(agent_environment, order("session_01"))
       # Nothing runs in the session's sandbox before its runner.
-      assert [{:create, create}, {:start_worker, _start}] = node_calls(2)
+      assert [{:create, create}, {:start_worker, start}] = node_calls(2)
       refute Map.has_key?(create, :from_disk_snapshot)
+      # The session runs the script itself while the snapshot builds.
+      assert start.env["SBX_CLAUDE_CODE_SETUP_SCRIPT"] == @setup_script
 
       assert [%DiskSnapshot{repository: "acme/app"} = build] = await_build(agent_environment)
       assert build.setup_sha256 == ClaudeCodeSnapshots.setup_sha256(@setup_script)
@@ -310,8 +312,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
       stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
 
       assert {:ok, :accepted} = ClaudeCodeRunners.spawn(agent_environment, order("session_01"))
-      assert [{:create, create}, {:start_worker, _start}] = node_calls(2)
+      assert [{:create, create}, {:start_worker, start}] = node_calls(2)
       assert create.from_disk_snapshot == snapshot.id
+      # The snapshot already ran it.
+      refute Map.has_key?(start.env, "SBX_CLAUDE_CODE_SETUP_SCRIPT")
       Process.sleep(200)
       assert builds(agent_environment) == []
     end
