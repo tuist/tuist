@@ -108,4 +108,4 @@ https://tuist.dev/en/docs/guides/features/sandboxes
 
 <!-- TODO: run this prompt in fresh Claude Code and Codex sessions before launch. -->
 
-The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) covers Amp, Claude Code, Claude Managed Agents and every other harness. We'd love to hear which harnesses and ecosystems you use, in the [community Slack](https://slack.tuist.dev).
+The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) covers Amp, Claude Code, Claude Managed Agents and every other harness. We'd love to hear which harnesses and ecosystems you use. Tell us on [X](https://x.com/tuistdev) or [LinkedIn](https://www.linkedin.com/company/tuistio), or email us at [contact@tuist.dev](mailto:contact@tuist.dev).
