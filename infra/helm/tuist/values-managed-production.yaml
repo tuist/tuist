@@ -1755,6 +1755,9 @@ rackFleet:
       power:
         pdu: ber1-pdu-b
         outlet: "8"
+      # No power cable yet, so it cannot boot. Unpark once it is cabled to
+      # outlet 8 and the outlet reads a load.
+      parked: true
     # larch's ten M5 Pro minis, five per chain: a01 to a05 on chain A
     # (larch-tor-a ports 1-5, larch-pdu-a outlets 1-5), b01 to b05 on chain B
     # (larch-tor-b and larch-pdu-b, the same ports and outlets). Serials are
