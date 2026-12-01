@@ -51,7 +51,7 @@ An agent mostly reads, thinks and waits, then builds in bursts. A machine sized 
 
 ## And a Mac, when you build for Apple
 
-`xcodebuild`, the iOS Simulator, and Swift for iOS only run on macOS. An agent on a generic Linux machine can write your SwiftUI view, but it can't build it, run its tests, or look at it. That's the part almost nobody else offers, and it comes in the two ways teams work with agents.
+`xcodebuild`, the iOS Simulator, and Swift for iOS only run on macOS. An agent on a generic Linux machine can write your SwiftUI view, but it can't build it, run its tests, or look at it. Cloud Macs for agents aren't rare anymore. What Tuist adds is a Mac wired into the rest of your stack: it builds with the same Xcode images as your CI, uses the same cache, and starts from your last build instead of from nothing. It comes in the two ways teams work with agents.
 
 ### Run the whole session on a Mac
 
@@ -63,17 +63,19 @@ We've tuned these sessions like the Linux ones: the Mac pauses after each turn s
 
 ### Or keep the agent on Linux and give it a Mac
 
-Much of an agent's session doesn't need macOS, and Apple's license allows at most two macOS VMs per physical Mac, so a Mac is the scarcer machine. The other option splits the work: **the agent runs on Linux, wherever its harness puts it, and reaches for a Mac only to build, test and launch the app in the simulator**.
+Much of an agent's session doesn't need macOS, and Apple's license allows at most two macOS VMs per physical Mac, so a Mac is the scarcer machine. The other option splits the work: **the agent runs on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
 
-Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, and brings back what it needs, such as a screenshot. There's nothing to merge back.
+Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, and brings back the proof, such as a screenshot, so you review a change that already works. There's nothing to merge back, and several agents can each check their own change on their own Mac at once.
 
 <.live_component module={TuistWeb.Marketing.Components.Posts.Sandboxes.MacSession} id="mac-session" />
 
 *A simulated session: the agent works on Linux and only uses the Mac to build, test and take a screenshot.*
 
+The screenshot in it is real. This post was drafted by an agent working on a Tuist Linux sandbox, and when it needed a simulator screenshot, it borrowed a Tuist Mac to take it.
+
 You don't have to explain any of this to the agent; the MCP server tells it how to drive the Mac. <!-- TODO: confirm after e2e testing --> In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
 
-When the agent names your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. Give Tuist your repository and its setup script once, and every Mac an agent asks for boots ready, whichever harness it runs in. <!-- TODO: match the entry points and docs link to what the snapshot-build API ships. -->
+Most cloud Macs start empty and forget everything once the agent is done. Ours start from your last build: when the agent names your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. Give Tuist your repository and its setup script once, and every Mac an agent asks for boots ready, whichever harness it runs in. <!-- TODO: match the entry points and docs link to what the snapshot-build API ships. -->
 
 Next, we're bringing remote execution to the Mac too. Building things that only build on a Mac, such as iOS apps, will become even more seamless and faster.
 
@@ -86,19 +88,6 @@ Agents don't sit in a terminal, and their tool calls have time limits. On both p
 - **Forgotten sandboxes clean up after themselves.** A sandbox pauses when it's idle, is archived with its files when its lifetime ends, and is deleted after 14 days if nobody comes back to it.
 - **No long-lived credentials.** Every command gets a short-lived token for your account, so the agent never handles a cache or API credential.
 
-## Set it up
-
-- **Amp:** connect Tuist as your workspace's [orb provider](https://tuist.dev/en/docs/guides/features/sandboxes/amp) for Linux and macOS orbs. The [Tuist Mac plugin](https://tuist.dev/en/docs/guides/features/sandboxes/amp#remote-mac) gives any thread a Mac.
-- **Claude Code cloud sessions and Claude Managed Agents:** see the [Claude guide](https://tuist.dev/en/docs/guides/features/sandboxes/claude).
-- **Any other agent that should reach for a Mac:** add the MCP server.
-
-```bash
-claude mcp add --transport http tuist https://tuist.dev/mcp
-codex mcp add tuist --url https://tuist.dev/mcp
-```
-
-Then install the Tuist CLI where the agent runs and authenticate it with `tuist auth login` or a `TUIST_TOKEN` [account token](https://tuist.dev/en/docs/guides/server/authentication#account-tokens) with the `account:sandboxes:write` scope. The [sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes#coding-agents) has the details, including which domain to allow when your environment restricts network access.
-
 ## Pricing
 
 Sandboxes cost the same as [Tuist Runners](/blog/2026/11/04/runners), and you pay only while one runs. Paused and archived sandboxes cost nothing.
@@ -110,4 +99,13 @@ The free minutes every account gets for runners each month, **2,500 Linux minute
 
 ## Try it
 
-Sign up at [tuist.dev](https://tuist.dev), follow the [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes), and give your agents a machine that knows your stack. We'd love to hear which harnesses and ecosystems you use, in the [community Slack](https://slack.tuist.dev).
+Sign up at [tuist.dev](https://tuist.dev), then paste this into your coding agent:
+
+```text
+Set up Tuist Sandboxes for this repository. Follow the guide at
+https://tuist.dev/en/docs/guides/features/sandboxes
+```
+
+<!-- TODO: run this prompt in fresh Claude Code and Codex sessions before launch. -->
+
+The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) covers Amp, Claude Code, Claude Managed Agents and every other harness. We'd love to hear which harnesses and ecosystems you use, in the [community Slack](https://slack.tuist.dev).
