@@ -181,7 +181,7 @@ You pay for sandboxes while they run. Paused and archived sandboxes are free, an
 
 Sandboxes share your account's free monthly <.localized_link href="/guides/features/runners">runner</.localized_link> minutes, 100 macOS minutes and 2,500 Linux minutes, with runners. A Mac minute spends one free macOS minute. Linux usage spends the free Linux minutes by its value, at $0.0024 a minute. Sandbox usage appears on your invoice as runner compute, and the Usage page in your account shows it month by month. An account on the free plan can't create sandboxes once the free minutes are spent, until the next month; sandboxes already running keep running.
 
-New accounts can run **[TBD: limits for new accounts]** at once. Each account can create up to 10 sandboxes a minute. [Reach out](mailto:contact@tuist.dev) when you need higher limits.
+Each account can create up to 10 sandboxes a minute. [Reach out](mailto:contact@tuist.dev) when you need higher limits.
 
 ## Security {#security}
 

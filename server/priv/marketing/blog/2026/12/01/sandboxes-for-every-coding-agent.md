@@ -14,7 +14,6 @@ live: true
   - Launch date: the folder date (2026/12/01) is a placeholder. Move this file and the image
     folder to the real date, and update og_image_path.
   - og.png is a crop of the old simulated demo, not a real capture.
-  - Limits for new accounts.
   - GA blockers (tracked from thread T-01a21880-35ee-7666-b442-95321c42dec0): the macOS create
     failure rate, and billing (the Stripe meter, and Macs at $0.05/min instead of the Linux rate card).
   - Rates checked against Tuist.Sandboxes.Pricing on main (1e0137f): $0.048/vCPU-h, $0.006/GiB-h, Mac $0.05/min.
@@ -107,7 +106,7 @@ Sandboxes cost the same as [Tuist Runners](/blog/2026/11/04/runners), and you pa
 - **A Linux sandbox** is priced on the Linux runners' rate card: **$0.048 per vCPU-hour** and **$0.006 per GiB-hour of memory**, billed on the larger of what it's guaranteed and what it used. A running 8 GiB sandbox, the size of Amp's default orb, costs $0.144 an hour (2 vCPUs and 8 GiB), the price of the same Linux runner, and more only for the CPU and memory it bursts into, while it uses them.
 - **A Mac** costs **$0.05 a minute** ($3 an hour), the price of a macOS runner.
 
-The free minutes every account gets for runners each month, **2,500 Linux minutes** and **100 macOS minutes**, cover sandboxes too, shared between both. New accounts can run **[TBD: limits for new accounts]** at once.
+The free minutes every account gets for runners each month, **2,500 Linux minutes** and **100 macOS minutes**, cover sandboxes too, shared between both.
 
 ## Try it
 
