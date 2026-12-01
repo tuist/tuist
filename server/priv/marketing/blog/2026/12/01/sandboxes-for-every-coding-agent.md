@@ -41,13 +41,7 @@ What makes our Linux sandboxes more than just a VM is that it's wired into the s
 - **Your insights, as tools.** Through the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp), the agent can ask which tests are flaky, why the last CI build failed, or which crate holds a build back, from the same build and test insights you see in the dashboard.
 - **A warm start.** A Claude Code session starts from the same cached checkout as your Tuist runners and fetches only the commits it lacks.
 
-Agents start and stop all day, so the time to get a machine back matters as much as the time to build on it. Over a day in production: <!-- TODO: re-measure right before launch. -->
-
-- A new sandbox boots in **0.25 s** and a paused one resumes in **0.10 s** (medians).
-- A sandbox restored from archive storage is back in **14.5 s** (median), 32 s at the 90th percentile.
-- Pausing writes only what changed since the last pause, in **7.5 s** (median).
-
-When the agent goes idle, the sandbox pauses; its next message resumes it where it left off, running processes included.
+Agents start and stop all day, so the time to get a machine back matters as much as the time to build on it. A new sandbox boots in well under a second. When the agent goes idle, the sandbox pauses, writing only what changed since its last pause, and its next message resumes it just as fast, where it left off, running processes included. A sandbox paused long enough to be archived takes a few seconds longer to come back.
 
 ### Sized for bursts, billed for use
 
