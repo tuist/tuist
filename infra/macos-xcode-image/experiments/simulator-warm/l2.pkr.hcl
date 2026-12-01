@@ -86,7 +86,7 @@ build {
       "[ \"$(sysctl -n kern.boottime)\" != \"$(cat /var/tmp/simwarm-boottime)\" ] || { echo 'connected before the reboot' >&2; exit 1; }",
       "rm -f /var/tmp/simwarm-boottime",
       "echo 'admin' | sudo -S true",
-      "if sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep personalizeAndMountAsCryptex >/dev/null; then echo 'a simulator runtime is a cryptex again after the reboot' >&2; exit 1; fi",
+      "if [ -e /var/tmp/tuist-sim-runtimes-cryptex ]; then rm -f /var/tmp/tuist-sim-runtimes-cryptex; elif [ -e /var/tmp/tuist-sim-runtimes-dmg ]; then KEPT=$(cat /var/tmp/tuist-sim-runtimes-dmg); rm -f /var/tmp/tuist-sim-runtimes-dmg; NOW=$(sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep -c mountAsDMG || true); [ \"$NOW\" -ge \"$KEPT\" ] || { echo \"$NOW simulator runtimes are disk images after the reboot, $KEPT before\" >&2; exit 1; }; elif sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep personalizeAndMountAsCryptex >/dev/null; then echo 'a simulator runtime is registered as a cryptex again after the reboot' >&2; exit 1; fi",
       "chmod 0755 /var/tmp/warm.sh",
       "if [ '${var.variant}' = warm ]; then sudo launchctl asuser \"$(id -u runner)\" sudo -u runner -H /bin/zsh -lc \"/var/tmp/warm.sh ${join(" ", [for d in var.devices : "'${d}'"])}\"; fi",
       "sudo rm -f /tmp/warm.sh /var/tmp/reregister-runtimes.sh",

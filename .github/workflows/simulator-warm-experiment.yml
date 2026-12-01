@@ -66,7 +66,9 @@ jobs:
           set -euo pipefail
           t0=$(date +%s); tart pull "$BASE"; echo "SIMWARM pull base s: $(( $(date +%s) - t0 ))"
 
+      # Built and pushed to the experiment tag in run 46683319722.
       - name: Layer 1 with warmed simulators
+        if: ${{ false }}
         run: |
           set -euo pipefail
           t0=$(date +%s)
@@ -76,6 +78,7 @@ jobs:
           echo "SIMWARM l1 disk allocated GB: $(du -sk ~/.tart/vms/simwarm-l1 | awk '{printf "%.1f", $1/1048576}')"
 
       - name: Push the warmed Layer 1 to the experiment tag
+        if: ${{ false }}
         uses: ./.github/actions/tart-push
         with:
           local-name: simwarm-l1
