@@ -10048,14 +10048,25 @@ The server detector is data-driven: `:tuist, :threat_indicator_rules` in
 `server/config/config.exs` supplies ordered `{label, matcher}` pairs for
 `user_agent`, `path`, `address`, `name` and `email`. Matchers are compiled
 regexes or lists of lowercase exact values (exact matching ignores case).
-Use lowercase letters and underscores in labels to preserve the Pulse
+Use 1–64 lowercase letters and underscores in labels to preserve the Pulse
 `field:label` extraction contract. Requests emit every matching rule; names
 and emails use the first match in configuration order. An empty field list
 disables detection for that field. ARTEX is the initial rule set, not a
 special case in the matcher.
 
-The detector reads the application configuration on each call, with no
-process-local rule cache or per-request regex compilation. Updating defaults
+The detector reads the application configuration on each call and validates
+each changed configuration snapshot before matching. Invalid fields, labels,
+matcher types, exact-value lists or regexes are skipped; valid sibling rules
+continue matching. Invalid configuration emits a warning with only a rejected
+entry count, never the configuration values. Duplicate fields are rejected
+after the first occurrence. A wholly invalid configuration disables detection
+rather than failing requests. Regex syntax is validated, but operators must
+still review the cost of valid expressions before deployment.
+
+Validated snapshots are cached locally per node to avoid repeated validation,
+regex compilation and diagnostic logging on requests. Concurrent first reads
+can emit more than one diagnostic; this cache does not distribute configuration
+or delay reading an updated value. Updating defaults
 uses the normal deployment; runtime overrides must converge on every replica
 and be persisted in deployment configuration to survive restarts. There is no
 customer-facing rule API or automatic rule download. The generic server alert

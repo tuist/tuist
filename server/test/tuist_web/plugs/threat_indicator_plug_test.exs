@@ -1,11 +1,24 @@
 defmodule TuistWeb.Plugs.ThreatIndicatorPlugTest do
   use ExUnit.Case, async: true
+  use Mimic
 
   import ExUnit.CaptureLog
   import Plug.Conn
   import Plug.Test
 
   alias TuistWeb.Plugs.ThreatIndicatorPlug
+
+  test "bad rules cannot fail static or routed responses" do
+    stub(Tuist.Environment, :threat_indicator_rules, fn ->
+      [user_agent: [{"bad", "not a matcher"}], path: :invalid]
+    end)
+
+    static = :get |> conn("/favicon.ico") |> put_req_header("user-agent", "scanner") |> TuistWeb.Endpoint.call([])
+    assert static.status == 200
+
+    routed = :get |> conn("/ready") |> put_req_header("user-agent", "scanner") |> TuistWeb.Endpoint.call([])
+    assert routed.status == 200
+  end
 
   test "detects fingerprints on a successfully served static file with request correlation" do
     log =

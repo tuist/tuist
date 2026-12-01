@@ -2,7 +2,60 @@ defmodule Tuist.ThreatIndicatorsTest do
   use ExUnit.Case, async: true
   use Mimic
 
+  import ExUnit.CaptureLog
+
   alias Tuist.ThreatIndicators
+
+  test "ignores malformed configuration without failing detection" do
+    for rules <- [
+          nil,
+          "not rules",
+          %{},
+          [{:user_agent, []} | :improper],
+          [user_agent: "not a rule list"],
+          [user_agent: [{"scanner", "not a matcher"}]],
+          [user_agent: [{"scanner", ["scanner" | :improper]}]],
+          [user_agent: [{"scanner", %Regex{source: "scanner", opts: [:invalid]}}]]
+        ] do
+      stub(Tuist.Environment, :threat_indicator_rules, fn -> rules end)
+
+      assert ThreatIndicators.request_indicators("scanner", "/", "203.0.113.9") == []
+      assert ThreatIndicators.name_indicator("scanner") == nil
+      assert ThreatIndicators.email_indicator("scanner@example.com") == nil
+    end
+  end
+
+  test "keeps valid rules beside invalid labels, fields, values and regexes" do
+    stub(Tuist.Environment, :threat_indicator_rules, fn ->
+      [
+        {:unknown_field, [{"scanner", ~r/scanner/}]},
+        {:user_agent,
+         [
+           {"bad-label", ~r/scanner/},
+           {String.duplicate("x", 65), ~r/scanner/},
+           {:not_a_string, ~r/scanner/},
+           {"bad_values", ["scanner", 123]},
+           {"uppercase_values", ["SCANNER"]},
+           {"invalid_unicode", [<<255>>]},
+           {"broken_regex", %Regex{source: "[", opts: ""}},
+           {"scanner", ~r/scanner/i}
+         ]},
+        {:name, [{"probe", ["scanner"]}]},
+        {:email, [{"actor", ["scanner@example.com"]}]}
+      ]
+    end)
+
+    log =
+      capture_log(fn ->
+        assert ThreatIndicators.request_indicators("Scanner", "/", nil) == ["user_agent:scanner"]
+      end)
+
+    assert log =~ "invalid threat indicator configuration ignored"
+    refute log =~ "bad-label"
+    refute log =~ "scanner@example.com"
+    assert ThreatIndicators.name_indicator("Scanner") == "name:probe"
+    assert ThreatIndicators.email_indicator("SCANNER@example.com") == "email:actor"
+  end
 
   test "uses current configured rules and supports replacing or disabling them" do
     stub(Tuist.Environment, :threat_indicator_rules, fn ->
