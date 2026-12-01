@@ -2823,12 +2823,20 @@ runnersFleetLinux:
     # They moved back to `16vcpu-32gb` the same day, and the idle Pods this
     # pool then held took 16 vCPU seats that pool needed. Only raise these
     # again for sustained demand on this shape.
+    #
+    # That demand is here: one account's Android CI fans out 5 jobs at once
+    # (246 jobs in 139 bursts in the 14 days to 2026-12-01, every weekday),
+    # and the learned floor is 5. Capped at 1, four of every five booted cold:
+    # this pool's queue p90 was 79 s on 2026-11-30 (Linux 58 s), and 5 s with
+    # five warm. The learned floor holds only while the pool had a job in the
+    # last day and yields to every pool's queued jobs, but it holds up to
+    # 5 x 70.25 GiB and five of the fleet's one-per-host 16 vCPU seats.
     - vcpus: 16
       memoryGb: 64
       exclusiveCPUs: true
       autoscaling:
         minWarmPoolFloor: 1
-        maxLearnedWarmPoolFloor: 1
+        maxLearnedWarmPoolFloor: 5
 
 # In-cluster Valkey backs the auth rate limiter (Hammer.Redis). The
 # chart wires TUIST_REDIS_URL to the embedded Service; without it the
