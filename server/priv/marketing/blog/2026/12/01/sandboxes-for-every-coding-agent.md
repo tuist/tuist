@@ -2,7 +2,7 @@
 title: "Sandboxes for every coding agent"
 category: "product"
 tags: ["product", "sandboxes", "ai", "mcp", "linux", "macos"]
-excerpt: "Tuist Sandboxes give coding agents a machine that knows your stack: Linux sandboxes wired into your Rust, Elixir, Gradle and Bazel builds and your team's cache, and Macs for anyone building for Apple platforms. Both are open to every account today."
+excerpt: "Tuist Sandboxes give coding agents a machine that deeply integrates with your stack, be it Xcode, Gradle, Rust, Elixir, or Bazel."
 author: fortmarek
 og_image_path: /marketing/images/blog/2026/12/01/sandboxes-for-every-coding-agent/og.png
 cta_title: "Give your agents a machine that knows your stack."
@@ -24,46 +24,39 @@ live: true
 
 Ask a team which coding agent they use, and you'll rarely get one answer. Someone lives in Claude Code, someone else moved to Codex last month, a third person runs a few cloud sessions from their phone while they're away from their desk. This might settle down eventually, but for now, using several harnesses is normal, and we think a platform like Tuist should embrace that diversity.
 
-What every one of those agents needs is a machine. It can be a local one, but as we run more and more agents in parallel, we hit the ceiling of a machine really quickly. We strongly believe more and more development will move to remote environments. The benefits of running sessions remotely span beyond just having access to more parallel compute. We shouldn't be worried to close a laptop. We should be able to start working on an idea from anywhere, from _any_ device, not be strapped to our laptops.
+What every one of those agents needs is a machine. It can be a local one, but as we run more and more agents in parallel, we hit the ceiling of a machine really quickly. We strongly believe more and more development will move to remote environments. The benefits of running sessions remotely span beyond just having access to more parallel compute. We shouldn't be worried to close a laptop. We should be able to start working on an idea from anywhere, from _any_ device, not be strapped to our laptops. We should be able to collaborate directly in these sessions.
 
 Once you've decided you want to move to remote sessions, it's time to choose a provider for your compute. There are many, many solutions out there, but they are typically a generic container in the cloud that doesn't integrate deeply with your tech stack. The agent can edit your code there, but every build, test run and dependency fetch typically starts from zero and is not shared with the work your CI does.
 
-Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/features/sandboxes): machines for your agents, deeply integrated with your stack. **Linux sandboxes** for Rust, Elixir, Gradle, Bazel and everything else that builds on Linux, and **macOS sandboxes** for anyone building for Apple platforms. All with build caching, selective testing, flaky test detection, and more out-of-the-box.
+Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/features/sandboxes): Linux and macOS machines for your agents that, hyper-optimized for the ecosystems you love, be it Xcode, Rust, Elixir, Gradle, or Bazel. All with build caching, selective testing, flaky test detection, and more out-of-the-box.
 
-## A machine that knows your stack
+## A different kind of machine
 
-What makes our Linux sandboxes more than just a VM is that they're wired into the same Tuist your team and CI already use:
+What makes our sandboxes more than just a VM is that they're wired into the rest of the Tuist platform:
 
-- **Your cache, signed in.** Every session signs in to your account on its own, without a token to paste. Rust builds through `tuist cargo` reuse the crates your CI compiled, and Mix with `tuist_ex` restores compiled Hex and Git dependencies. Gradle and Bazel read the same remote cache once `tuist auth login` and `tuist bazel setup` run in your environment's setup script.
+- **Your cache, signed in.** Every session signs in to your account on its own, without a token to paste.
 - **Next to the cache.** Sandboxes run on the same fleet as [Tuist Runners](/blog/2026/11/04/runners). When your account has a cache in the same rack, sessions reach it directly, so those hits don't cross the internet.
 - **Your insights, as tools.** Through the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp), the agent can ask which tests are flaky, why the last CI build failed, or which crate holds a build back, from the same build and test insights you see in the dashboard.
-- **A warm start.** A Claude Code session starts from the same cached checkout as your Tuist runners and fetches only the commits it lacks.
-
-Agents start and stop all day, so the time to get a machine back matters as much as the time to build on it. A new sandbox boots in well under a second. When the agent goes idle, the sandbox pauses, writing only what changed since its last pause, and its next message resumes it just as fast, where it left off, running processes included. A sandbox paused long enough to be archived takes a few seconds longer to come back.
+- **A warm start.** Your sessions share prewarmed setup steps and checkouts, so they can start doing actual work as soon as possible.
 
 ### Sized for bursts, billed for use
 
 An agent mostly reads, thinks and waits, then builds in bursts. A machine sized for its peak sits idle most of the session, and one sized for its average runs out of room at the first link step. So Linux sandboxes burst, in CPU and in memory, and you pay for what they use:
 
 - **CPU.** Every Linux sandbox boots with 16 vCPUs and uses its machine's idle cores. It's guaranteed a quarter of a vCPU per GiB of memory, or 1, 2, 4 or 8 vCPUs if you [guarantee it more](https://tuist.dev/en/docs/guides/features/sandboxes#guaranteed-cpu) for steady builds. It's billed for the larger of its guarantee and the CPU it actually used, never for the 16 vCPUs it can reach.
-- **[Memory](https://tuist.dev/en/docs/guides/features/sandboxes#memory-bursting).** The size you pick is the memory the sandbox is guaranteed. When a build needs more, the sandbox grows up to 16 GiB while its machine has room, and hands the memory back within about half a minute of the burst ending. It's billed for the larger of its size and what it actually held, and idle file cache doesn't count. <!-- TODO: confirm how shapes of 16 GiB and more (32, 44 GiB in the docs) burst before launch; the 16 GiB ceiling is ours, not user-set. -->
+- **[Memory](https://tuist.dev/en/docs/guides/features/sandboxes#memory-bursting).** The size you pick is the memory the sandbox is guaranteed. When a build needs more, the sandbox grows up to 16 GiB while its machine has room, and hands the memory back within about half a minute of the burst ending. It's billed for the larger of its size and what it actually held, and idle file cache doesn't count.
 - **A running command is never killed to make room.** When a machine runs short, idle sandboxes above their size are paused first.
 
-## And a Mac, when you build for Apple
+### Yes, we have macOS sandboxes, too
 
-`xcodebuild`, the iOS Simulator, and Swift for iOS only run on macOS. An agent on a generic Linux machine can write your SwiftUI view, but it can't build it, run its tests, or look at it. Cloud Macs for agents aren't rare anymore. What Tuist adds is a Mac wired into the rest of your stack: it builds with the same Xcode images as your CI, uses the same cache, and starts from your last build instead of from nothing. It comes in the two ways teams work with agents.
+Tuist's roots are in the Apple ecosystem, so of course we have macOS sandboxes, too. If you need to build on Apple platforms, you can start your session in a macOS sandbox and get access to all the tools you need in your day-to-day, like Xcode and simulators. Exclusively running on M5 Pros, with remote caching and selective testing out-of-the-box, so you can make the most out of the macOS minutes.
 
-### Run the whole session on a Mac
+We additionally integrate with harnesses like Amp, Claude Code and Claude Managed Agents. And you (or your agent) can create and drive a Mac itself through the Tuist CLI, API or MCP server. The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
 
-Sometimes the simplest setup is the right one: the agent lives on a Mac, with Xcode and the simulators right where it edits.
-
-Tuist runs whole sessions on a Mac for Amp, Claude Code and Claude Managed Agents, and any other harness can create and drive a Mac itself through the Tuist CLI, API or MCP server. The [Sandboxes guide](https://tuist.dev/en/docs/guides/features/sandboxes) has the setup for each.
-
-We've tuned these sessions like the Linux ones: the Mac pauses after each turn so you pay for the minutes the agent works, it builds with one of five Xcodes from the same images as your CI, and it carries a guide for coding agents with its Xcode, simulators and where the repository is, which Claude Code, Codex and Amp find on their own.
 
 ### Or keep the agent on Linux with a Mac sidecar
 
-Much of an agent's session doesn't need macOS, and Apple's license allows at most two macOS VMs per physical Mac, so a Mac is the scarcer machine. The other option splits the work, a pattern we call a **Mac sidecar**: **the agent runs on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
+While you can run whole sessions in macOS, a lot of an agent's session doesn't need macOS. And since Apple's license allows at most two macOS VMs per physical Mac, a Mac will always be the scarcer machine compared to Linux. Instead: **your agent can run on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
 
 Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, and brings back the proof, such as a screenshot, so you review a change that already works. There's nothing to merge back, and several agents can each check their own change on their own Mac at once.
 
