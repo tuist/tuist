@@ -87,27 +87,49 @@ defmodule Tuist.Tests.Selections do
 
   # The period's runs' avoided tests over their tests in scope, pooled, as a
   # fraction (`Tuist.Tests.RunSelections`): the same measure as the
-  # dashboards'.
-  defmacrop pooled_skip_rate(s) do
+  # dashboards'. With `avoided`, only those avoided for that reason, so the
+  # reasons' rates add up to the run's.
+  defmacrop pooled_skip_rate(s, avoided \\ :avoided_tests) do
     quote do
       fragment(
         "if(sum(?) > 0, sum(?) / sum(?), 0)",
         unquote(s).scope_tests,
-        unquote(s).avoided_tests,
+        field(unquote(s), unquote(avoided)),
         unquote(s).scope_tests
       )
     end
   end
 
+  # What the period's runs add up to: their skip rate and the estimated time
+  # their skipped tests saved, in milliseconds, each split into what hashing
+  # and coverage skipped.
+  defmacrop selection_sums(r, s) do
+    quote do
+      %{
+        runs: count(),
+        skip_rate: pooled_skip_rate(unquote(s)),
+        module_hash_skip_rate: pooled_skip_rate(unquote(s), :module_hash_avoided),
+        coverage_skip_rate: pooled_skip_rate(unquote(s), :coverage_avoided),
+        module_hash_time_saved: sum(unquote(s).module_hash_duration),
+        coverage_time_saved: sum(unquote(s).coverage_duration),
+        fallbacks: fragment("countIf(? = 'fallback')", unquote(r).outcome)
+      }
+    end
+  end
+
   @doc """
   The project's impact runs over a period, counting only those a test run
-  reported: totals, their trend against the
-  period before, and per-bucket series (hours for a period of two days or
-  less, days otherwise) of runs, selected and skipped tests, and skip rate.
-  The skip rate is the dashboards' test selection effectiveness over the
-  same runs: their avoided tests over their tests in scope, pooled, as the
-  test runs' selections recorded them (`Tuist.Tests.RunSelections`), so a run
-  without its selection recorded yet adds nothing to it.
+  reported: totals, their trend against the period before, and per-bucket
+  series (hours for a period of two days or less, days otherwise) of runs,
+  skip rate and estimated time saved. The skip rate is the dashboards' test
+  selection effectiveness over the same runs: their avoided tests over their
+  tests in scope, pooled, as the test runs' selections recorded them
+  (`Tuist.Tests.RunSelections`), so a run without its selection recorded yet
+  adds nothing to it. The time saved is the skipped tests' baseline
+  durations, in milliseconds. Both are also split into what hashing
+  (`module_hash_*`) and coverage (`coverage_*`) skipped, and `split?` tells
+  whether hashing skipped anything in the period: an Xcode project's runs
+  skip modules by hash before coverage decides, other build systems' don't.
   The end is carried to the close of its second, as the date picker's
   periods are in whole seconds.
   """
@@ -117,73 +139,67 @@ defmodule Tuist.Tests.Selections do
     format = bucket_format(bucket)
 
     rows =
-      from(r in reported_runs(project_id, start_datetime, until),
-        left_join: s in subquery(RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))),
-        on: s.test_impact_run_id == r.id,
-        group_by: fragment("formatDateTime(?, ?)", r.inserted_at, ^format),
-        select: %{
-          date: fragment("formatDateTime(?, ?)", r.inserted_at, ^format),
-          runs: count(),
-          selected: sum(r.selected_count),
-          skipped: sum(r.skipped_count),
-          skip_rate: pooled_skip_rate(s)
-        }
-      )
+      project_id
+      |> selection_query(start_datetime, until)
+      |> group_by([r], fragment("formatDateTime(?, ?)", r.inserted_at, ^format))
+      |> select([r, selection: s], {fragment("formatDateTime(?, ?)", r.inserted_at, ^format), selection_sums(r, s)})
       |> ClickHouseRepo.all()
-      |> Map.new(&{&1.date, &1})
+      |> Map.new(fn {date, row} -> {date, normalize_sums(row)} end)
 
     points =
       start_datetime
       |> buckets(end_datetime, bucket)
-      |> Enum.map(fn {date, key} ->
-        row = Map.get(rows, key, %{runs: 0, selected: 0, skipped: 0, skip_rate: 0.0})
-
-        %{
-          date: date,
-          runs: to_integer(row.runs),
-          selected: to_integer(row.selected),
-          skipped: to_integer(row.skipped),
-          skip_rate: percentage(row.runs, row.skip_rate)
-        }
-      end)
+      |> Enum.map(fn {date, key} -> Map.put(Map.get_lazy(rows, key, fn -> normalize_sums(%{}) end), :date, date) end)
 
     span = DateTime.diff(end_datetime, start_datetime, :second)
     current = totals(project_id, start_datetime, until)
     previous = totals(project_id, DateTime.add(start_datetime, -span, :second), start_datetime)
 
-    %{
-      totals: current,
-      trends: Map.new(~w(runs selected skipped skip_rate)a, &{&1, trend(Map.get(previous, &1), Map.get(current, &1))}),
-      dates: Enum.map(points, & &1.date),
-      runs: Enum.map(points, & &1.runs),
-      selected: Enum.map(points, & &1.selected),
-      skipped: Enum.map(points, & &1.skipped),
-      skip_rates: Enum.map(points, & &1.skip_rate)
-    }
+    series =
+      ~w(runs skip_rate module_hash_skip_rate coverage_skip_rate time_saved module_hash_time_saved coverage_time_saved)a
+
+    Map.merge(
+      Map.new(series, fn key -> {key, Enum.map(points, &Map.fetch!(&1, key))} end),
+      %{
+        totals: current,
+        split?: current.module_hash_skip_rate > 0 or current.module_hash_time_saved > 0,
+        trends: Map.new(~w(runs skip_rate time_saved)a, &{&1, trend(Map.get(previous, &1), Map.get(current, &1))}),
+        dates: Enum.map(points, & &1.date)
+      }
+    )
   end
 
   defp totals(project_id, start_datetime, until) do
-    row =
-      ClickHouseRepo.one(
-        from(r in reported_runs(project_id, start_datetime, until),
-          left_join: s in subquery(RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))),
-          on: s.test_impact_run_id == r.id,
-          select: %{
-            runs: count(),
-            fallbacks: fragment("countIf(? = 'fallback')", r.outcome),
-            selected: sum(r.selected_count),
-            skipped: sum(r.skipped_count),
-            skip_rate: pooled_skip_rate(s)
-          }
-        )
-      ) || %{}
+    project_id
+    |> selection_query(start_datetime, until)
+    |> select([r, selection: s], selection_sums(r, s))
+    |> ClickHouseRepo.one()
+    |> Kernel.||(%{})
+    |> normalize_sums()
+  end
+
+  defp selection_query(project_id, start_datetime, until) do
+    from(r in reported_runs(project_id, start_datetime, until),
+      left_join: s in subquery(RunSelections.by_impact_run(project_id, DateTime.add(start_datetime, -1, :day))),
+      as: :selection,
+      on: s.test_impact_run_id == r.id
+    )
+  end
+
+  defp normalize_sums(row) do
+    runs = row[:runs]
+    module_hash_time_saved = to_integer(row[:module_hash_time_saved])
+    coverage_time_saved = to_integer(row[:coverage_time_saved])
 
     %{
-      runs: to_integer(row[:runs]),
+      runs: to_integer(runs),
       fallbacks: to_integer(row[:fallbacks]),
-      selected: to_integer(row[:selected]),
-      skipped: to_integer(row[:skipped]),
-      skip_rate: percentage(row[:runs], row[:skip_rate])
+      skip_rate: percentage(runs, row[:skip_rate]),
+      module_hash_skip_rate: percentage(runs, row[:module_hash_skip_rate]),
+      coverage_skip_rate: percentage(runs, row[:coverage_skip_rate]),
+      time_saved: module_hash_time_saved + coverage_time_saved,
+      module_hash_time_saved: module_hash_time_saved,
+      coverage_time_saved: coverage_time_saved
     }
   end
 
@@ -455,12 +471,7 @@ defmodule Tuist.Tests.Selections do
   whether `test_run_id` is there to report the selected tests' results.
   """
   def run_summary(%Run{} = run, test_run_id) do
-    skipped_duration =
-      run
-      |> skipped_queries()
-      |> Enum.sum_by(fn query ->
-        from(t in subquery(query), select: sum(t.duration)) |> ClickHouseRepo.one() |> to_integer()
-      end)
+    skipped_duration = run |> skipped_durations() |> Map.values() |> Enum.sum()
 
     %{
       reported: not is_nil(test_run_id),
@@ -634,7 +645,54 @@ defmodule Tuist.Tests.Selections do
     end
   end
 
-  defp skipped_queries(run), do: for({true, branch} <- branches(run, [decision: "skipped"], []), do: branch.())
+  @doc """
+  The estimated duration, in milliseconds, of the tests an impact run
+  skipped, by why: `module_hash` for those in the modules hashing skipped,
+  `coverage` for those its decision skipped, each timed by its average
+  duration in the baseline. A fallback skips none by coverage, and a run
+  without a baseline has no tests to time. The decision is kept for a month
+  (and wasn't stored before 17 November 2026), so without it coverage's
+  skipped tests are derived: the baseline's tests in the requested modules
+  that none of the impact run's test runs executed.
+  """
+  def skipped_durations(%Run{} = run) do
+    if has_baseline?(run) do
+      %{"module_hash" => module_skipped_duration(run), "coverage" => coverage_skipped_duration(run)}
+    else
+      %{}
+    end
+  end
+
+  defp module_skipped_duration(%Run{skipped_modules: modules}) when modules == %{}, do: 0
+  defp module_skipped_duration(run), do: sum_duration(module_skipped_query(run, []))
+
+  defp coverage_skipped_duration(run) do
+    cond do
+      fallback?(run) -> 0
+      ClickHouseRepo.one(decision_snapshot_query(run)) -> sum_duration(decided_query(run, ["skipped"], []))
+      true -> sum_duration(unexecuted_baseline_tests_query(run))
+    end
+  end
+
+  defp sum_duration(query),
+    do: from(t in subquery(query), select: sum(t.duration)) |> ClickHouseRepo.one() |> to_integer()
+
+  defp unexecuted_baseline_tests_query(%Run{project_id: project_id} = run) do
+    test_runs =
+      from(t in Test,
+        where: t.project_id == ^project_id and t.test_impact_run_id == ^run.id,
+        where: t.inserted_at >= ^run.inserted_at and t.inserted_at < ^NaiveDateTime.add(run.inserted_at, 1, :day),
+        select: t.id
+      )
+
+    executed =
+      from(c in TestCaseRun,
+        where: c.project_id == ^project_id and c.test_run_id in subquery(test_runs) and not is_nil(c.test_case_id),
+        select: fragment("assumeNotNull(?)", c.test_case_id)
+      )
+
+    from(b in subquery(baseline_tests_query(run)), where: b.test_case_id not in subquery(executed))
+  end
 
   # The requested modules' baseline tests a fallback that found its baseline
   # ran, under its reason.

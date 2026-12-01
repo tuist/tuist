@@ -12,6 +12,10 @@ defmodule Tuist.Tests.Workers.RunSelectionsBackfillWorker do
   `Tuist.Release.backfill_test_run_selections/1`. A server that starts the job
   before the ClickHouse table exists fails it, and it runs again later.
 
+  A chain started with `"phase" => "impact_runs"` records only the test runs
+  that point to an impact run, skipping the far more numerous runs that only
+  hashed: what storing a new measure of coverage-based selection needs.
+
   Jobs are unique by worker alone, whatever their args, so a second chain
   can't start beside a waiting one: a job queued while another waits is
   dropped, and a running job whose next one finds another waiting ends its
@@ -31,7 +35,9 @@ defmodule Tuist.Tests.Workers.RunSelectionsBackfillWorker do
     cutoff = NaiveDateTime.from_iso8601!(args["cutoff"])
     window = if pass == "recent", do: [since: cutoff], else: [before: cutoff]
 
-    case RunSelections.backfill(project_id, args["cursor"], window) do
+    cursor = args["cursor"] || if(args["phase"], do: %{"phase" => args["phase"]})
+
+    case RunSelections.backfill(project_id, cursor, window) do
       {:continue, cursor} ->
         continue(Map.put(args, "cursor", cursor))
 
@@ -57,12 +63,15 @@ defmodule Tuist.Tests.Workers.RunSelectionsBackfillWorker do
       project_ids ->
         cutoff = NaiveDateTime.add(NaiveDateTime.utc_now(), -@recent_days * 86_400, :second)
 
-        continue(%{
+        args
+        |> Map.take(["phase"])
+        |> Map.merge(%{
           "project_ids" => project_ids,
           "all_project_ids" => project_ids,
           "pass" => "recent",
           "cutoff" => NaiveDateTime.to_iso8601(cutoff)
         })
+        |> continue()
     end
   end
 

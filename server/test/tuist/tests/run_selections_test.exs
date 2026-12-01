@@ -246,6 +246,11 @@ defmodule Tuist.Tests.RunSelectionsTest do
           requested_count: 20
         )
 
+      TestSelectionFixtures.baseline_fixture(
+        project_id: project.id,
+        tests: [%{test_case_id: UUIDv7.generate(), module_name: "BillingTests", name: "test_total()", duration: 1500}]
+      )
+
       run = test_run(project, now, [{"SearchTests", 7}], skipped: 2, test_impact_run_id: impact_run.id)
 
       RunSelections.record(project.id, [run.id])
@@ -255,7 +260,8 @@ defmodule Tuist.Tests.RunSelectionsTest do
                scope_tests: 17,
                avoided_tests: 10,
                estimated_tests: 4,
-               avoided_by: %{"coverage" => 6, "module_hash" => 4}
+               avoided_by: %{"coverage" => 6, "module_hash" => 4},
+               avoided_duration_by: %{"module_hash" => 1500}
              } = selection(project, run)
     end
 
@@ -325,6 +331,20 @@ defmodule Tuist.Tests.RunSelectionsTest do
       assert %{scope_tests: 2} = selection(project, old)
       assert %{scope_tests: 3} = selection(other_project, recent)
       assert all_enqueued(worker: RunSelectionsBackfillWorker) == []
+    end
+
+    test "in its impact_runs phase records only the runs that point to an impact run", %{project: project, now: now} do
+      hashed = test_run(project, days_ago(now, 40), [{"CoreTests", 2}])
+      command_event(project, hashed, [{"CoreTests", "c1", :miss}])
+
+      impact_run = TestSelectionFixtures.run_fixture(project_id: project.id, skipped_count: 3)
+      selected = test_run(project, days_ago(now, 40), [{"SearchTests", 1}], test_impact_run_id: impact_run.id)
+
+      assert :ok = perform_job(RunSelectionsBackfillWorker, %{project_ids: [project.id], phase: "impact_runs"})
+      Oban.drain_queue(queue: :default, with_recursion: true, with_safety: false)
+
+      assert selection(project, hashed) == nil
+      assert %{avoided_tests: 3} = selection(project, selected)
     end
   end
 end

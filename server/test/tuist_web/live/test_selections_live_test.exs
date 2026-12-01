@@ -107,9 +107,11 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
       render_async(lv)
 
-      assert has_element?(lv, "#widget-selected", "1")
-      assert has_element?(lv, "#widget-skipped", "3")
+      refute has_element?(lv, "#widget-selected")
+      refute has_element?(lv, "#widget-skipped")
       assert has_element?(lv, "#widget-skip-rate", "75.0%")
+      # Hashing skipped modules too, so the description splits the rate.
+      assert render(lv) =~ "Skipped by coverage: 25.0%. Skipped by module hash: 50.0%."
       assert has_element?(lv, "#test-selection-runs-table", "1 / 4")
       assert has_element?(lv, "#test-selection-runs-table", "a1b2c3d")
       assert has_element?(lv, "#test-selection-runs-table", "feature/search")

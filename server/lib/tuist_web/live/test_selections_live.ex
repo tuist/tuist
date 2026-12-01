@@ -1,8 +1,9 @@
 defmodule TuistWeb.TestSelectionsLive do
   @moduledoc """
   The project's Test Selection page. The period's figures
-  (`Selections.analytics/2`): how many requested tests the impact runs
-  selected and skipped, the skip rate and the runs. Then the impact runs,
+  (`Selections.analytics/2`): the skip rate, the estimated time saved and
+  the runs, the first two split into what hashing and coverage skipped when
+  hashing skipped anything (an Xcode project's runs). Then the impact runs,
   one per invocation in the period, newest first (`Selections.list_runs/3`), each opening
   the Selective Testing tab of the test run that reported it
   (`TuistWeb.TestSelection.RunTab`).
@@ -25,7 +26,7 @@ defmodule TuistWeb.TestSelectionsLive do
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.Utilities.Query
 
-  @widgets ~w(selected skipped skip_rate runs)
+  @widgets ~w(skip_rate time_saved runs)
 
   def mount(_params, _session, %{assigns: %{selected_project: project, selected_account: account}} = socket) do
     if !enabled?(account, project) do
@@ -139,24 +140,36 @@ defmodule TuistWeb.TestSelectionsLive do
     [line_series(dgettext("dashboard_tests", "Selection runs"), "var:noora-chart-p90", analytics.dates, analytics.runs)]
   end
 
-  def chart_series("skip_rate", analytics) do
+  # The skip rate and the time saved per period as bars, stacked by what
+  # skipped the tests when hashing skipped any, so coverage's share reads
+  # apart from what hashing alone would have saved.
+  def chart_series("time_saved", analytics) do
+    split_series(analytics, dgettext("dashboard_tests", "Est. time saved"), :time_saved)
+  end
+
+  def chart_series(_widget, analytics) do
+    split_series(analytics, dgettext("dashboard_tests", "Skip rate"), :skip_rate)
+  end
+
+  defp split_series(%{split?: true} = analytics, _name, key) do
     [
-      line_series(
-        dgettext("dashboard_tests", "Skip rate"),
-        "var:noora-chart-tertiary",
+      bar_series(
+        dgettext("dashboard_tests", "Skipped by coverage"),
+        "var:noora-chart-primary",
         analytics.dates,
-        analytics.skip_rates
+        Map.fetch!(analytics, :"coverage_#{key}")
+      ),
+      bar_series(
+        dgettext("dashboard_tests", "Skipped by module hash"),
+        "var:noora-chart-secondary",
+        analytics.dates,
+        Map.fetch!(analytics, :"module_hash_#{key}")
       )
     ]
   end
 
-  # Selected and skipped side by side, stacked per period, whichever of the
-  # two widgets is picked.
-  def chart_series(_widget, analytics) do
-    [
-      bar_series(dgettext("dashboard_tests", "Selected"), "var:noora-chart-primary", analytics.dates, analytics.selected),
-      bar_series(dgettext("dashboard_tests", "Skipped"), "var:noora-chart-secondary", analytics.dates, analytics.skipped)
-    ]
+  defp split_series(analytics, name, key) do
+    [bar_series(name, "var:noora-chart-primary", analytics.dates, Map.fetch!(analytics, key))]
   end
 
   defp line_series(name, color, dates, values) do
@@ -175,11 +188,55 @@ defmodule TuistWeb.TestSelectionsLive do
       name: name,
       color: color,
       type: "bar",
-      stack: "decisions",
+      stack: "reasons",
       barMaxWidth: 12,
       data: dates |> Enum.zip(values) |> Enum.map(&Tuple.to_list/1)
     }
   end
+
+  @doc """
+  The skip rate widget's description, with the period's rate split into what
+  coverage and module hashing skipped when the chart splits it.
+  """
+  def skip_rate_description(analytics) do
+    description =
+      dgettext(
+        "dashboard_tests",
+        "The share of the tests in scope the period's selection runs skipped, pooled across runs."
+      )
+
+    split_description(description, analytics, &"#{&1.coverage_skip_rate}%", &"#{&1.module_hash_skip_rate}%")
+  end
+
+  @doc """
+  The time saved widget's description, with the period's time split into
+  what coverage and module hashing skipped when the chart splits it.
+  """
+  def time_saved_description(analytics) do
+    description =
+      dgettext(
+        "dashboard_tests",
+        "The time the tests the period's selection runs skipped took at their baseline, summed one after another. Shards and parallel execution make the wall-clock saving smaller."
+      )
+
+    split_description(
+      description,
+      analytics,
+      &format_duration(&1.coverage_time_saved),
+      &format_duration(&1.module_hash_time_saved)
+    )
+  end
+
+  defp split_description(description, %{split?: true, totals: totals}, coverage, module_hash) do
+    description <>
+      " " <>
+      dgettext("dashboard_tests", "Skipped by coverage: %{coverage}. Skipped by module hash: %{module_hash}.",
+        coverage: coverage.(totals),
+        module_hash: module_hash.(totals)
+      )
+  end
+
+  defp split_description(description, _analytics, _coverage, _module_hash), do: description
 
   @doc false
   def empty_chart?(analytics), do: analytics.totals.runs == 0
@@ -195,7 +252,7 @@ defmodule TuistWeb.TestSelectionsLive do
   end
 
   defp selected_widget(widget) when widget in @widgets, do: widget
-  defp selected_widget(_widget), do: "selected"
+  defp selected_widget(_widget), do: "skip_rate"
 
   defp trend_label("last-24-hours"), do: dgettext("dashboard_tests", "since yesterday")
   defp trend_label("last-7-days"), do: dgettext("dashboard_tests", "since last week")
