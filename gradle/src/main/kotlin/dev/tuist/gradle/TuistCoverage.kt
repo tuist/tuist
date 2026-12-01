@@ -393,10 +393,33 @@ internal object TestTaskCoverage {
             // Once the classes exist, before the test JVM starts. The patterns follow from the
             // classpath, which is already an input, so leaving them out of the cache key is safe.
             val jacoco = jacocoExtension.orNull
+            // Java 9 and later read arguments from a file, so the agent's options can be any length
+            // when the agent's argument can be found to move it there.
+            val agent = jvmArgumentProviders.indexOfFirst { (it as? org.gradle.api.Named)?.name == "jacocoAgent" }
+            val argumentFile = javaVersion.isJava9Compatible && agent >= 0
             if (jacoco != null && jacoco.isEnabled && jacoco.includes.isNullOrEmpty()) {
-                repositoryIncludes(projectDirectory, classpath + pluginClasses).takeIf { it.isNotEmpty() }?.let { jacoco.includes = it }
+                repositoryIncludes(projectDirectory, classpath + pluginClasses, if (argumentFile) Int.MAX_VALUE else MAX_AGENT_ARGUMENT_LENGTH)
+                    .takeIf { it.isNotEmpty() }?.let { jacoco.includes = it }
             }
+            if (argumentFile) moveLongJacocoArgumentToFile(this, agent)
         }
+    }
+
+    /**
+     * Passes the JaCoCo agent's argument to the test JVM as an argument file (`@file`) when it is
+     * too long for the command line: Linux refuses an argument past 128 KiB and Windows a command
+     * line past 32 KiB, and many `includes` easily get there. The JaCoCo plugin adds the argument
+     * through the provider named `jacocoAgent`, at [index].
+     */
+    private fun moveLongJacocoArgumentToFile(task: Test, index: Int) {
+        val providers = task.jvmArgumentProviders
+        val argument = providers[index].asArguments().singleOrNull() ?: return
+        if (argument.length <= MAX_AGENT_ARGUMENT_LENGTH) return
+        // Inside quotes, an argument file reads `\` as an escape.
+        val file = File(task.temporaryDir, "jacoco-agent.args")
+        file.writeText("\"" + argument.replace("\\", "\\\\").replace("\"", "\\\"") + "\"\n")
+        val path = file.absolutePath
+        providers[index] = CommandLineArgumentProvider { listOf("@$path") }
     }
 
     /**
@@ -405,37 +428,54 @@ internal object TestTaskCoverage {
      * coverage is never reported. Empty outside a Git checkout, which instruments everything.
      * `a.b.*` also matches `a.b.c`, so a package a dependency on [classpath] has classes in, or
      * under, is named class by class instead: a stand-in such as `android.content.Intent` then
-     * instruments that one class, not the whole framework package Robolectric loads.
+     * instruments that one class, not the whole framework package Robolectric loads. Past
+     * [maxLength], for an agent argument that cannot go into an argument file, such a package is
+     * named whole when the repository has at least as many classes in and under it as its
+     * dependencies (Hilt's `hilt_aggregated_deps`, not `android.content`), and failing that,
+     * nothing is.
      */
-    fun repositoryIncludes(directory: File, classpath: Collection<File>): List<String> {
+    fun repositoryIncludes(directory: File, classpath: Collection<File>, maxLength: Int = Int.MAX_VALUE): List<String> {
         val root = generateSequence(directory.absoluteFile) { it.parentFile }.firstOrNull { File(it, ".git").exists() }
             ?: return emptyList()
         val repository = CoverageRepository(root, emptyList()) { emptyMap() }
         val (own, dependencies) = classpath.partition(repository::isOwnOutput)
         val classNames = own.flatMap(::classNames).filter { !it.startsWith("META-INF/") && !it.endsWith("module-info") }.distinct()
         val byPackage = classNames.groupBy { it.substringBeforeLast('/', "") }
-        // Every dependency package and the packages above it: `name.*` reaches a dependency class
-        // exactly when `name` is one of them.
-        val reached = HashSet<String>()
+        // Classes in and under each package: `name.*` reaches a dependency class exactly when
+        // `name` has dependency classes.
+        fun MutableMap<String, Int>.add(name: String, count: Int) {
+            for (it in generateSequence(name) { it.substringBeforeLast('/', "").takeIf(String::isNotEmpty) }) merge(it, count, Int::plus)
+        }
+        val reached = HashMap<String, Int>()
         for (dependency in dependencies) {
-            for (name in packagesOf(dependency)) {
-                generateSequence(name) { it.substringBeforeLast('/', "").takeIf(String::isNotEmpty) }.takeWhile(reached::add).count()
-            }
+            for ((name, count) in packagesOf(dependency)) reached.add(name, count)
         }
-        fun wildcardSafe(name: String) = name !in reached
-        val patterns = mutableListOf<String>()
-        for ((name, members) in byPackage) {
-            val covered = generateSequence(name.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }
-                .takeWhile { it.isNotEmpty() }
-                .any { it in byPackage && wildcardSafe(it) }
-            when {
-                covered -> {}
-                name.isNotEmpty() && wildcardSafe(name) -> patterns += "${name.replace('/', '.')}.*"
-                else -> members.mapTo(patterns) { it.replace('/', '.') }
+        val ownClasses = HashMap<String, Int>()
+        for ((name, members) in byPackage) ownClasses.add(name, members.size)
+        fun patterns(wildcardSafe: (String) -> Boolean): List<String> {
+            val patterns = mutableListOf<String>()
+            for ((name, members) in byPackage) {
+                val covered = generateSequence(name.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }
+                    .takeWhile { it.isNotEmpty() }
+                    .any { it in byPackage && wildcardSafe(it) }
+                when {
+                    covered -> {}
+                    name.isNotEmpty() && wildcardSafe(name) -> patterns += "${name.replace('/', '.')}.*"
+                    else -> members.mapTo(patterns) { it.replace('/', '.') }
+                }
             }
+            return patterns.sorted()
         }
-        return patterns.sorted()
+        fun List<String>.fits() = sumOf { it.length + 1 } <= maxLength
+        // Instrumenting a dependency's classes in a shared package costs execution data, not
+        // correctness, and without patterns everything is instrumented.
+        return patterns { it !in reached }.takeIf { it.fits() }
+            ?: patterns { (ownClasses[it] ?: 0) >= (reached[it] ?: 0) }.takeIf { it.fits() }
+            ?: emptyList()
     }
+
+    /** Below Linux's 128 KiB limit on one argument and Windows' 32 KiB command line. */
+    private const val MAX_AGENT_ARGUMENT_LENGTH = 16 * 1024
 
     /**
      * The classpath Gradle TestKit's `withPluginClasspath()` injects into the builds a test task's
@@ -473,11 +513,11 @@ internal object TestTaskCoverage {
         else -> emptyList()
     }
 
-    /** A dependency jar's packages, read once per daemon while the jar is unchanged: test tasks share most of them. */
-    private val jarPackages = java.util.concurrent.ConcurrentHashMap<Triple<String, Long, Long>, Set<String>>()
+    /** A dependency jar's packages and their class counts, read once per daemon while the jar is unchanged: test tasks share most of them. */
+    private val jarPackages = java.util.concurrent.ConcurrentHashMap<Triple<String, Long, Long>, Map<String, Int>>()
 
-    private fun packagesOf(entry: File): Set<String> {
-        fun read() = classNames(entry).filter { !it.startsWith("META-INF/") }.mapTo(HashSet()) { it.substringBeforeLast('/', "") }
+    private fun packagesOf(entry: File): Map<String, Int> {
+        fun read() = classNames(entry).filter { !it.startsWith("META-INF/") }.groupingBy { it.substringBeforeLast('/', "") }.eachCount()
         if (!entry.isFile) return read()
         return jarPackages.getOrPut(Triple(entry.absolutePath, entry.length(), entry.lastModified())) { read() }
     }

@@ -426,6 +426,41 @@ class GradleCoverageTest {
     }
 
     @Test
+    fun `includes too long for the command line name the repository's own packages whole, never a framework's`() {
+        File(tempDir, ".git").mkdirs()
+        val classes = File(tempDir, "app/build/classes").apply { mkdirs() }
+        // Hilt generates a class per module and entry point in `hilt_aggregated_deps`, which
+        // Hilt's own jars also have classes in.
+        for (index in 0 until 3_000) {
+            File(classes, "hilt_aggregated_deps/_com_example_feature${index}_di_Feature${index}Module.class")
+                .apply { parentFile.mkdirs() }.writeBytes(byteArrayOf())
+        }
+        // Robolectric stand-ins in a framework package the framework has many more classes in.
+        for (name in listOf("dev/tuist/demo/Pricing", "android/content/Intent", "android/content/ContextStub")) {
+            File(classes, "$name.class").apply { parentFile.mkdirs() }.writeBytes(byteArrayOf())
+        }
+        val hilt = File(tempDir, ".gradle/caches/hilt-android.jar").apply { parentFile.mkdirs() }
+        java.util.zip.ZipOutputStream(hilt.outputStream()).use { zip ->
+            zip.putNextEntry(java.util.zip.ZipEntry("hilt_aggregated_deps/_dagger_hilt_android_internal_modules_ApplicationContextModule.class"))
+            zip.closeEntry()
+        }
+        val framework = File(tempDir, ".gradle/caches/android-all.jar")
+        java.util.zip.ZipOutputStream(framework.outputStream()).use { zip ->
+            for (name in listOf("Intent", "Context", "ContentResolver", "ContentValues", "res/Resources")) {
+                zip.putNextEntry(java.util.zip.ZipEntry("android/content/$name.class"))
+                zip.closeEntry()
+            }
+        }
+
+        assertEquals(
+            // Only packages that are mostly the repository's own are named whole.
+            listOf("android.content.ContextStub", "android.content.Intent", "dev.tuist.demo.*", "hilt_aggregated_deps.*"),
+            TestTaskCoverage.repositoryIncludes(tempDir, listOf(classes, hilt, framework), maxLength = 16 * 1024)
+        )
+        assertEquals(3_003, TestTaskCoverage.repositoryIncludes(tempDir, listOf(classes, hilt, framework)).size)
+    }
+
+    @Test
     fun `a partial run says why`() {
         val stopped = coverage(
             listOf(record(":core:test", ":core", failFast = true, filters = listOf("*CalcTest"))),

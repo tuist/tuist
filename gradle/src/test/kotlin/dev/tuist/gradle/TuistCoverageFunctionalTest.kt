@@ -445,6 +445,76 @@ class TuistCoverageFunctionalTest {
     }
 
     @Test
+    fun `includes too long for the command line reach the test JVM through an argument file`() {
+        // Named class by class, as Hilt's `hilt_aggregated_deps` classes are: past the 128 KiB
+        // Linux takes in one argument.
+        val stands = (0 until 2_000).map { "StandInForAGeneratedModuleWithAQuiteLongName$it" }
+        for (stand in stands) {
+            write("core/src/main/java/org/junit/jupiter/api/$stand.java", "package org.junit.jupiter.api;\n\npublic final class $stand {}\n")
+        }
+        write(
+            "core/src/main/java/org/junit/jupiter/api/Stand.java",
+            "package org.junit.jupiter.api;\n\npublic final class Stand {\n    public static int touch() {\n        return 1;\n    }\n}\n"
+        )
+        write(
+            "core/src/test/java/dev/tuist/fixture/StandTest.java",
+            """
+            package dev.tuist.fixture;
+
+            import static org.junit.jupiter.api.Assertions.assertEquals;
+
+            import org.junit.jupiter.api.Stand;
+            import org.junit.jupiter.api.Test;
+
+            public class StandTest {
+                @Test
+                void touches() {
+                    assertEquals(1, Stand.touch());
+                }
+            }
+            """.trimIndent()
+        )
+        fixture.git(projectDir, "add", ".")
+        fixture.git(projectDir, "commit", "-q", "-m", "Add stand-ins")
+
+        val result = runner(":core:test", ":app:test").build()
+
+        val store = org.jacoco.core.data.ExecutionDataStore()
+        GradleCoverage.readExecutionData(File(projectDir, "core/build/jacoco/test.exec").readBytes(), store)
+        val instrumented = store.contents.map { it.name }.toSet()
+        assertTrue("org/junit/jupiter/api/Stand" in instrumented, instrumented.toString())
+        assertTrue(instrumented.none { it.startsWith("org/junit/jupiter/api/") && it != "org/junit/jupiter/api/Stand" }, instrumented.toString())
+        val run = run(result)
+        assertEquals(false, run.getAsJsonObject("coverage").get("partial").asBoolean, result.output)
+        assertTrue(scopePaths(run.getAsJsonObject("coverage_evidence"), "test", ":core", "dev.tuist.fixture.StandTest", "touches()").isNotEmpty(), result.output)
+        val argumentFile = File(projectDir, "core/build/tmp/test/jacoco-agent.args")
+        assertTrue(argumentFile.isFile)
+
+        // A Gradle whose JaCoCo plugin names its provider otherwise: the package, mostly the
+        // repository's, is named whole instead.
+        argumentFile.delete()
+        File(projectDir, "core/build.gradle.kts").appendText(
+            """
+
+            tasks.withType<Test>().configureEach {
+                doFirst {
+                    val index = jvmArgumentProviders.indexOfFirst { (it as? Named)?.name == "jacocoAgent" }
+                    val agent = jvmArgumentProviders[index]
+                    jvmArgumentProviders[index] = CommandLineArgumentProvider { agent.asArguments() }
+                }
+            }
+            """.trimIndent()
+        )
+        runner(":core:cleanTest", ":core:test", ":app:test").build()
+        assertFalse(argumentFile.exists())
+        val grouped = org.jacoco.core.data.ExecutionDataStore()
+        GradleCoverage.readExecutionData(File(projectDir, "core/build/jacoco/test.exec").readBytes(), grouped)
+        val groupedNames = grouped.contents.map { it.name }
+        assertTrue("org/junit/jupiter/api/Stand" in groupedNames, groupedNames.toString())
+        assertTrue(groupedNames.none { it.startsWith("org/junit/platform/") }, groupedNames.toString())
+    }
+
+    @Test
     fun `test tasks restored from the build cache, or up to date, ran no test, so the run skips their projects`() {
         runner("test", "--build-cache").build()
         val executed = run()
