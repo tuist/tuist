@@ -924,6 +924,13 @@ server:
       item: ORIGIN_APP
       appIdField: app_id
       field: private_key
+    # Organization private_key_jwt SSO. Enable only after an independent RSA
+    # PEM bundle exists in this environment's vault. First key signs; all
+    # keys are published for rotation. See infra/credential-rotation.md.
+    ssoClientAssertion:
+      enabled: false
+      item: SSO_CLIENT_ASSERTION
+      field: private_keys
     # Apple Push Notification service token-auth key for the Tuist iOS app
     # (the APNS item: key_id, team_id, topic, private-key.p8). Enable only
     # after the item exists in the environment's vault, since a missing field
