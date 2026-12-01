@@ -407,7 +407,7 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
       effective_egress(account, region, entitlements)
     ) <>
       endpoint_identity_revision(account) <>
-      serving_revision(account) <> storage_revision(region, account) <> host_spread_revision(region, account)
+      storage_revision(region, account) <> host_spread_revision(region, account)
   end
 
   @doc "The base manifest revision, independent of dynamic per-account inputs."
@@ -458,7 +458,6 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
     revision =
       manifest_revision_string(region, claim, external_peers, entitlements, egress) <>
         endpoint_identity_revision(account) <>
-        serving_revision(account) <>
         storage_revision(region, account) <>
         host_spread_revision(region, account)
 
@@ -482,7 +481,6 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
         %{
           "accountHandle" => account_handle,
           "tenantID" => account_handle,
-          "servingMode" => if(FeatureFlags.kura_positive_fence_enabled?(account), do: "PositiveFenceV1"),
           "region" => region.id,
           "image" => "ghcr.io/tuist/kura:#{image_tag}",
           # Only the steady-state (`:none`) server publishes the account's
@@ -555,10 +553,6 @@ defmodule Tuist.Kura.Provisioner.KubernetesController do
   # revision.
   defp host_spread_revision(region, account) do
     if Regions.host_spread?(region, account), do: "+host-spread", else: ""
-  end
-
-  defp serving_revision(account) do
-    if FeatureFlags.kura_positive_fence_enabled?(account), do: "+positive-fence-v1", else: ""
   end
 
   defp endpoint_identity_revision(account) do

@@ -16,7 +16,6 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
   setup :set_mimic_from_context
 
   setup do
-    stub(Tuist.FeatureFlags, :kura_positive_fence_enabled?, fn _account -> false end)
     stub(Tuist.FeatureFlags, :kura_replica_spread_enabled?, fn _account -> false end)
     stub(Tuist.FeatureFlags, :kura_encrypted_volumes_enabled?, fn _account -> false end)
     stub(Tuist.FeatureFlags, :kura_thin_volumes_enabled?, fn _account -> false end)
@@ -122,19 +121,6 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
   end
 
   describe "manifest/6" do
-    test "positive fencing is opt-in and changes the manifest revision" do
-      account = %{name: "tuist"}
-      before = KubernetesController.manifest("test", "candidate", account, eu_region(), %Server{})
-      refute Map.has_key?(before["spec"], "servingMode")
-      stub(Tuist.FeatureFlags, :kura_positive_fence_enabled?, fn ^account -> true end)
-      after_manifest = KubernetesController.manifest("test", "candidate", account, eu_region(), %Server{})
-      assert after_manifest["spec"]["servingMode"] == "PositiveFenceV1"
-      revision = "tuist.dev/kura-manifest-revision"
-
-      assert after_manifest["metadata"]["annotations"][revision] ==
-               before["metadata"]["annotations"][revision] <> "+positive-fence-v1"
-    end
-
     test "host spread is opt-in per account and changes the manifest revision" do
       account = %{name: "tuist"}
       before = KubernetesController.manifest("test", "candidate", account, eu_region(), %Server{})
@@ -2018,10 +2004,10 @@ defmodule Tuist.Kura.Provisioner.KubernetesControllerTest do
   describe "rollout_health/2" do
     test "carries the controller's operator image hold with the aggregate" do
       expect(Client, :get_kura_instance, fn "kura", "kura-tuist-local-controller", _opts ->
-        {:ok, %{"status" => %{"imageHold" => "FencedReplacement", "rolloutHealth" => %{"ready" => true}}}}
+        {:ok, %{"status" => %{"imageHold" => "ReplicaMoveHeld", "rolloutHealth" => %{"ready" => true}}}}
       end)
 
-      assert {:ok, %{ready: true, image_hold: "FencedReplacement"}} =
+      assert {:ok, %{ready: true, image_hold: "ReplicaMoveHeld"}} =
                KubernetesController.rollout_health("kura-tuist-local-controller", local_controller_region())
     end
 

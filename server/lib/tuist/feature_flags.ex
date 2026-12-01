@@ -89,15 +89,6 @@ defmodule Tuist.FeatureFlags do
   defp immutable_shard_reports_disabled(account),
     do: Observability.feature_flag_evaluated(:immutable_shard_reports, account, false)
 
-  @doc "Default-off account opt-in to managed positive-fence serving authority."
-  def kura_positive_fence_enabled?(account, flags \\ nil) do
-    Observability.feature_flag_evaluated(
-      :kura_positive_fence,
-      account,
-      flag_enabled?(:kura_positive_fence, account, flags)
-    )
-  end
-
   @doc """
   Default-off account opt-in to one Kura replica per host in regions that
   otherwise co-locate an account's replicas, so the cache survives a host loss.
