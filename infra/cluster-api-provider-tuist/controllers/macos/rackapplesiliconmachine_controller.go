@@ -710,23 +710,30 @@ func (r *RackAppleSiliconMachineReconciler) handleBootstrapFailure(
 				"Not cycling %s's outlet: FileVault is on, so the host would not come back over SSH", host.Name)
 		}
 	case r.BootstrapRebootAfter > 0 && attempts >= r.BootstrapRebootAfter && !machine.Status.BootstrapRebootIssued:
-		if m, off := r.poweredOffAtOutlet(ctx, host); off {
-			// The flag stays clear, so a host that is started but still fails
-			// gets its cycle on a later attempt.
+		// The flag stays clear in both cases below, so a host that is started
+		// or plugged in but still fails gets its cycle on a later attempt.
+		switch draw, m := r.drawBeforeCycle(ctx, host); draw {
+		case power.DrawPoweredOff:
 			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "PowerButtonNeeded",
 				"Not cycling %s's outlet after %d bootstrap failures: the mini is plugged in and powered off (%s), and a cycle starts one only once bootstrap has set `pmset autorestart 1`. Press its power button.",
 				host.Name, attempts, m)
-			break
-		}
-		if err := r.cycleHostPower(ctx, host); err != nil {
-			logger.Error(err, "power cycle for bootstrap recovery failed; will retry on the next attempt")
-			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "RebootForRecoveryFailed",
-				"Power cycle of %s after %d bootstrap failures: %v (will retry)", host.Name, attempts, err)
-		} else {
-			machine.Status.BootstrapRebootIssued = true
-			r.Recorder.Eventf(machine, corev1.EventTypeNormal, "RebootingForRecovery",
-				"Cycled %s's outlet after %d bootstrap failures to clear volatile host state",
-				host.Name, attempts)
+		case power.DrawNoLoad:
+			// Cycling an empty outlet cannot start anything, and the outlet may
+			// feed a load nobody recorded.
+			r.Recorder.Eventf(machine, corev1.EventTypeWarning, NoLoadOnOutletReason,
+				"Not cycling %s's outlet after %d bootstrap failures: it reads %s, so nothing is plugged into it. Check the mini's power cord at the rack, or correct the RackHost's power.outlet if it is on another one.",
+				host.Name, attempts, m)
+		default:
+			if err := r.cycleHostPower(ctx, host); err != nil {
+				logger.Error(err, "power cycle for bootstrap recovery failed; will retry on the next attempt")
+				r.Recorder.Eventf(machine, corev1.EventTypeWarning, "RebootForRecoveryFailed",
+					"Power cycle of %s after %d bootstrap failures: %v (will retry)", host.Name, attempts, err)
+			} else {
+				machine.Status.BootstrapRebootIssued = true
+				r.Recorder.Eventf(machine, corev1.EventTypeNormal, "RebootingForRecovery",
+					"Cycled %s's outlet after %d bootstrap failures to clear volatile host state",
+					host.Name, attempts)
+			}
 		}
 	}
 
@@ -804,25 +811,25 @@ func (r *RackAppleSiliconMachineReconciler) quarantineHost(ctx context.Context, 
 	return nil
 }
 
-// poweredOffAtOutlet reads the host's outlet and its meter, and reports a mini
-// plugged in and off (power.DrawPoweredOff). An outlet that cannot be read, or
-// has no meter, is not: the cycle goes ahead as it would without a meter.
-func (r *RackAppleSiliconMachineReconciler) poweredOffAtOutlet(ctx context.Context, host *infrav1.RackHost) (power.Measures, bool) {
+// drawBeforeCycle reads the host's outlet and its meter, and classifies them.
+// An outlet that cannot be read, or has no meter, reads power.DrawUnknown: the
+// cycle goes ahead as it would without a meter.
+func (r *RackAppleSiliconMachineReconciler) drawBeforeCycle(ctx context.Context, host *infrav1.RackHost) (power.Draw, power.Measures) {
 	logger := log.FromContext(ctx)
 	driver, outlet, err := rackHostOutlet(ctx, r.Client, r.Power, r.SecretsNamespace, r.egressConfig(), host)
 	if err != nil {
-		return power.Measures{}, false
+		return power.DrawUnknown, power.Measures{}
 	}
 	state, err := driver.State(ctx, outlet)
 	if err != nil {
 		logger.Info("could not read the outlet before a recovery cycle; cycling anyway", "host", host.Name, "error", err.Error())
-		return power.Measures{}, false
+		return power.DrawUnknown, power.Measures{}
 	}
 	draw, m, err := outletDraw(ctx, driver, outlet, state)
 	if err != nil && !errors.Is(err, power.ErrMeasuresUnsupported) {
 		logger.Info("could not read the outlet's meter before a recovery cycle; cycling anyway", "host", host.Name, "error", err.Error())
 	}
-	return m, draw == power.DrawPoweredOff
+	return draw, m
 }
 
 func (r *RackAppleSiliconMachineReconciler) cycleHostPower(ctx context.Context, host *infrav1.RackHost) error {
