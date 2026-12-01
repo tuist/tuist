@@ -1635,6 +1635,45 @@ func TestReservation_AFreshCacheVolumeAgentDoesNotHoldBackTheEarlyPath(t *testin
 	}
 }
 
+// A 15-core shape needs 30.25 of a RISE-L's 31 CPUs, so the Pods outside the
+// runners namespace decide whether a host can be cleared at all: on
+// 2026-12-01 a host holding only DaemonSets and one remote-execution gateway
+// replica was reserved and its starved Pod never fit.
+func TestReservation_CountsPodsOutsideTheRunnersNamespace(t *testing.T) {
+	pool := linuxMidPool()
+	pool.Spec.PodCPUMilli = 30000
+	starved := kataPod(pendingPod("mid-0", pool.Name, 5*time.Minute), 30000, 32768)
+	other := func(namespace, name, node string, cpuMilli int64) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{
+				Name: "main",
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+					corev1.ResourceCPU: *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
+				}},
+			}}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+	}
+
+	r := reservationReconciler(pool, linuxSmallPool(), riseLNode("rl-0"), riseLNode("rl-1"), starved,
+		other("kube-system", "daemons-rl-0", "rl-0", 700),
+		other("tuist-sandboxes", "remote-execution-gateway-0", "rl-0", 100),
+		other("kube-system", "daemons-rl-1", "rl-1", 700),
+		kataPod(placedPod("rl-1-warm", linuxSmallPoolName, "rl-1", ""), 2000, 8192),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if isReserved(nodeByName(t, r, "rl-0")) {
+		t.Error("rl-0 was reserved although its DaemonSets and gateway leave 30.2 CPUs for a 30.25 CPU Pod")
+	}
+	if !isReserved(nodeByName(t, r, "rl-1")) {
+		t.Error("rl-1 seats the shape once its idle runner is retired and should be reserved")
+	}
+}
+
 func reserveFor(node *corev1.Node, pool *tuistv1.RunnerPool, ago time.Duration) *corev1.Node {
 	node.Spec.Taints = []corev1.Taint{{
 		Key:    podtemplate.ReservationTaintKey,
