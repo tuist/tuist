@@ -82,13 +82,13 @@ server:
     # Static key authenticating sealed volume-key responses (KURA_VOLUME_TRANSPORT_KEYS).
     kuraVolumeTransportKeys:
       enabled: true
-    # Cloak key rotation off V1, step 2 of the Tuist.Vault moduledoc: new
-    # writes use k2026-11 (SECRET_KEYS/encryption_keys); V1 stays to read
-    # existing values until they are re-encrypted.
+    # Retire V1 from canary's live ring before changing production.
+    # Keep SECRET_KEYS/encryption in 1Password for backup restores.
     encryptionKeys:
       enabled: true
-      keyIds: [V1, k2026-11]
+      keyIds: [k2026-11]
       currentKeyId: k2026-11
+      legacyKey: false
     originAppKey:
       enabled: true
     ssoClientAssertion:
