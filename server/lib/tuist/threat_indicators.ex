@@ -169,10 +169,9 @@ defmodule Tuist.ThreatIndicators do
   def principal(_email), do: nil
 
   @doc """
-  The address when it parses as an IP, else nil. Off the Cloudflare path the
-  client address falls back to the first `X-Forwarded-For` entry, which the
-  client controls; logging only real addresses keeps that from writing
-  arbitrary text into the fields alerts group by.
+  The address when it parses as an IP, else nil. Request attribution comes
+  from the web layer's trusted-proxy handling; this additional shape check
+  keeps arbitrary text out of the fields alerts group by.
   """
   def client_address(address) when is_binary(address) do
     case :inet.parse_address(String.to_charlist(address)) do

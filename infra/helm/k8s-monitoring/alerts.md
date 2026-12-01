@@ -10101,10 +10101,10 @@ client-chosen text (Plug accepts any 20–200 byte `x-request-id`), so both
 server queries take the last `client_address=`, `auth_principal=` and
 `threat_indicator=` in the line and match the message at its end;
 `test-threat-indicator-alerts.py` replays injected lines in the metadata order
-of `server/config/config.exs`. Off the Cloudflare path the client address
-falls back to `X-Forwarded-For`, which the client controls; the server logs it
-only when it parses as an IP, but a direct-to-origin client can still name
-any address, including a published actor address.
+of `server/config/config.exs`. Client attribution uses `RemoteIp`'s trusted
+Cloudflare/private-proxy handling, falling back to the socket peer rather
+than trusting arbitrary forwarded headers. The detector additionally requires
+the attributed value to parse as an IP before logging it.
 
 #### Attack-tool fingerprint at ingress
 

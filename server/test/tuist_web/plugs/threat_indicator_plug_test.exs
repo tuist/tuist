@@ -68,7 +68,8 @@ defmodule TuistWeb.Plugs.ThreatIndicatorPlugTest do
       end)
 
     assert log =~ "threat_indicator=path:canary"
-    refute log =~ "client_address="
+    assert log =~ "client_address=127.0.0.1"
+    refute log =~ "74.211.97.67"
     refute log =~ "address:actor"
   end
 
