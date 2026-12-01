@@ -117,8 +117,8 @@ disks, so the retained archives are the preservation copies after retirement.
 Removing the Machine does not cancel the OVH monthly contract.
 
 Positive-fence serving was dropped on 2026-12-01 and both fixture instances
-were deleted. Their released volumes and the archive PV stay `Retain` until an
-operator reclaims them.
+were deleted. Every host their volumes and the archive were pinned to had
+already been released, so the orphaned PVs and the backup record were removed.
 
 On 2026-11-13, before the staging Scaleway Elastic Metal node retired,
 `kura-spec98-final` ordinal 1 moved off it: a live tar of its volume
