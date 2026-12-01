@@ -28,7 +28,7 @@ When we moved our own work to remote environments, we found agents wasting a ton
 
 So we built on it. Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/features/sandboxes): machines for your agents, built to integrate deeply with your favorite ecosystem, be it Xcode, Rust, Elixir, Gradle or Bazel.
 
-Sandboxes come in Linux and macOS, and every account can use them today. Here's what's in them.
+Sandboxes come in Linux and macOS, and every account can use them today. Here's what's in them and how they're different from the sandboxes you might have come across.
 
 ## A different kind of machine
 
