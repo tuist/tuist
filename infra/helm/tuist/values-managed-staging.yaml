@@ -807,9 +807,9 @@ ovhFleets:
 # tart-kubelet. The Mac mini joins the cluster as a real Node.
 macosFleet:
   # Every Mac host this env runs, including the alder rack hosts production
-  # lends it. Keep the three envs on one release. Staging runs 2.41.1-tuist.3
-  # (infra/tart-build) to validate block cache volumes; its Scaleway Mac is
-  # pinned back to 2.41.1 with tuist.dev/tart-version.
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # with USB disk hot-plug (infra/tart-build), which block cache volumes
+  # need; tart-kubelet uses it only on macOS 27 hosts.
   tart:
     version: "2.41.1-tuist.3"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
@@ -899,9 +899,8 @@ runnersFleet:
   # Custom volumes, and the checkout volumes built on them, as on canary and production.
   customCacheVolumes:
     enabled: true
-    # Layered block volumes for macOS 27 guests. The one staging host that runs
-    # runner VMs is pinned to Tart 2.41.1-tuist.3 (tuist.dev/tart-version),
-    # which --usb-disk-requests needs.
+    # macOS 27 guests get their volumes as USB disks Tart hot-plugs, since
+    # they lose writes to images on the share (podagent.BlockVolumes).
     block: true
   enabled: true
   # Cluster-internal CIDR ranges the runner namespace's

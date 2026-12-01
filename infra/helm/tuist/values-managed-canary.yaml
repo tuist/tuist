@@ -764,9 +764,11 @@ ovhFleets:
 # Mac mini fleet — declarative via CAPI.
 macosFleet:
   # Every Mac host this env runs, including the alder rack hosts production
-  # lends it. Keep the three envs on one release.
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # with USB disk hot-plug (infra/tart-build), which block cache volumes
+  # need; tart-kubelet uses it only on macOS 27 hosts.
   tart:
-    version: "2.41.1"
+    version: "2.41.1-tuist.3"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
   # Service (values.yaml).
   tailscaleEgress:
@@ -826,6 +828,9 @@ macosFleet:
 runnersFleet:
   customCacheVolumes:
     enabled: true
+    # macOS 27 guests get their volumes as USB disks Tart hot-plugs, since
+    # they lose writes to images on the share (podagent.BlockVolumes).
+    block: true
   enabled: true
   networkPolicy:
     enabled: true

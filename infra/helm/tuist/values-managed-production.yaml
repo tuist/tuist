@@ -2225,9 +2225,11 @@ macosFleet:
   # re-push, devmapper conversion): 2 of 15 out is about 13% of capacity.
   linuxRolloutMaxDraining: 2
   # Every Mac host this env runs, including the BER1 rack hosts production
-  # lends it. Keep the three envs on one release.
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # with USB disk hot-plug (infra/tart-build), which block cache volumes
+  # need; tart-kubelet uses it only on macOS 27 hosts.
   tart:
-    version: "2.41.1"
+    version: "2.41.1-tuist.3"
   # Off the processor pool, which has no memory to spare beside the processor.
   operatorNodeSelector:
     node.cluster.x-k8s.io/pool: general
@@ -2319,6 +2321,9 @@ runnersFleet:
   enabled: true
   customCacheVolumes:
     enabled: true
+    # macOS 27 guests get their volumes as USB disks Tart hot-plugs, since
+    # they lose writes to images on the share (podagent.BlockVolumes).
+    block: true
   networkPolicy:
     enabled: true
     rustfsNamespace: rustfs-production

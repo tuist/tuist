@@ -464,7 +464,7 @@ type Config struct {
 
 	// BlockCacheVolumes serves custom cache volumes as USB disks Tart hot-plugs
 	// (podagent.BlockVolumes in tart-kubelet). It needs a Tart built from
-	// infra/tart-build; only staging sets it.
+	// infra/tart-build.
 	BlockCacheVolumes bool
 }
 
