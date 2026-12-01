@@ -6,11 +6,13 @@ name: Simulator warm overlay experiment
 # build time and disk. Then clones the cold bundle and the warmed one with a new
 # serial and times every device as admin (the warmed devices live in admin's
 # home until a Layer 2 moves them). iPhone 17e is never warmed and is the
-# in-VM control. Pushes nothing. Lines start with SIMWARM.
+# in-VM control. measure.sh pre-boots a throwaway device per runtime first,
+# and devices are measured in reverse order of the earlier run. Pushes nothing. Lines start with SIMWARM.
 #
 # Earlier runs on macos-tahoe-xcode:27-2: 45969299540 and 45974750321 (Layer 1
 # at 4 vCPU), 45985014877 (Layer 2 overlays and new-serial timings),
-# 45996590173 (Layer 1 at 8 vCPU, sequential and parallel).
+# 45996590173 (Layer 1 at 8 vCPU, sequential and parallel),
+# 46522148770 (bundle-27, six devices, forward order without pre-boot).
 
 on:
   push:
@@ -33,7 +35,7 @@ env:
   TART_REGISTRY_USERNAME: tuist-bot
   TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
   WARM: '["com.apple.CoreSimulator.SimRuntime.iOS-27-0|iPhone 18 Pro","com.apple.CoreSimulator.SimRuntime.iOS-27-0|iPhone 17","com.apple.CoreSimulator.SimRuntime.iOS-27-1|iPhone Duo","com.apple.CoreSimulator.SimRuntime.iOS-27-2|iPhone 18 Pro","com.apple.CoreSimulator.SimRuntime.iOS-27-2|iPhone 17","com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4|iPhone Duo"]'
-  MEASURE: '["com.apple.CoreSimulator.SimRuntime.iOS-27-0|iPhone 18 Pro","com.apple.CoreSimulator.SimRuntime.iOS-27-0|iPhone 17","com.apple.CoreSimulator.SimRuntime.iOS-27-1|iPhone Duo","com.apple.CoreSimulator.SimRuntime.iOS-27-2|iPhone 18 Pro","com.apple.CoreSimulator.SimRuntime.iOS-27-2|iPhone 17","com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4|iPhone Duo","com.apple.CoreSimulator.SimRuntime.iOS-27-2|iPhone 17e"]'
+  MEASURE: '["com.apple.CoreSimulator.SimRuntime.iOS-27-2|iPhone 17e","com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4|iPhone Duo","com.apple.CoreSimulator.SimRuntime.iOS-27-2|iPhone 17","com.apple.CoreSimulator.SimRuntime.iOS-27-2|iPhone 18 Pro","com.apple.CoreSimulator.SimRuntime.iOS-27-1|iPhone Duo","com.apple.CoreSimulator.SimRuntime.iOS-27-0|iPhone 17","com.apple.CoreSimulator.SimRuntime.iOS-27-0|iPhone 18 Pro"]'
 
 jobs:
   experiment:
