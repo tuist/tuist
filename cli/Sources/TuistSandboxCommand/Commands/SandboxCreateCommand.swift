@@ -32,7 +32,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     @OptionGroup var options: SandboxOptions
 
-    @Option(name: .long, help: "linux or macos. Defaults to linux, or macos with --xcode.")
+    @Option(name: .long, help: "linux or macos. Defaults to linux, or macos with --xcode or --repository.")
     var platform: Platform?
 
     @Option(
@@ -43,6 +43,17 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         """
     )
     var xcode: String?
+
+    @Option(
+        name: .long,
+        help: """
+        macOS: the github.com repository (owner/name) the sandbox is for, connected to one of the account's projects. \
+        When the repository has a setup (`tuist sandbox setup set`), the sandbox boots from its ready snapshot: the \
+        default branch cloned to ~/work/<name>, the setup script run there and its build products in place. \
+        Implies --platform macos.
+        """
+    )
+    var repository: String?
 
     @Option(name: .long, help: "Template name. Defaults to the server's default template for the platform.")
     var template: String?
@@ -110,14 +121,20 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
 
     public var jsonThroughNoora: Bool { true }
 
-    /// The platform the sandbox boots: --platform, else macOS when an Xcode is named, else Linux.
+    /// The platform the sandbox boots: --platform, else macOS when an Xcode or a repository is named, else Linux.
     var resolvedPlatform: Platform {
-        platform ?? (xcode == nil ? .linux : .macos)
+        platform ?? (xcode == nil && repository == nil ? .linux : .macos)
     }
 
     public func validate() throws {
         if xcode != nil, platform == .linux {
             throw ValidationError("--xcode picks a macOS sandbox's Xcode; drop --platform linux.")
+        }
+        if let repository {
+            if platform == .linux {
+                throw ValidationError("--repository prepares a macOS sandbox; drop --platform linux.")
+            }
+            try SandboxRepository.validate(repository)
         }
         let platform = resolvedPlatform
         switch (vcpus, memoryGB) {
@@ -155,6 +172,7 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
             workspaceGB: workspaceGb,
             guaranteedVCPUs: guaranteedVCPUs,
             lifetimeMinutes: lifetimeMinutes,
+            repository: repository,
             waitTimeout: try waitTimeoutSeconds
         )
     }

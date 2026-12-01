@@ -687,12 +687,12 @@ msgstr ""
 msgid "Updated"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:22
-#, elixir-autogen, elixir-format
-msgid "Macs created for a repository (create_sandbox with repository, the Tuist Mac plugin) boot from its ready snapshot: the default branch cloned to ~/work/<name>, the setup script run there and its build products in place. The script runs signed in to the account's cache."
-msgstr ""
-
 #: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:99
 #, elixir-autogen, elixir-format
 msgid "No snapshot builds yet. Saving a repository setup starts one, and so does a Claude Code session whose repository has no ready snapshot and whose environment has a setup script."
+msgstr ""
+
+#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:22
+#, elixir-autogen, elixir-format
+msgid "Macs created for a repository (create_sandbox with repository, the Tuist Mac plugin, tuist sandbox create --repository) boot from its ready snapshot: the default branch cloned to ~/work/<name>, the setup script run there and its build products in place. The script runs signed in to the account's cache."
 msgstr ""

@@ -18,6 +18,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     """
 
     private let sandboxesService = MockSandboxesServicing()
+    private let repositorySnapshotsService = MockRepositorySnapshotsServicing()
 
     private func subject(
         fullHandle: String? = "resolved-account/project",
@@ -32,7 +33,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             return SandboxCommandService(
                 configLoader: configLoader,
                 serverEnvironmentService: serverEnvironmentService,
-                sandboxesService: sandboxesService
+                sandboxesService: sandboxesService,
+                repositorySnapshotsService: repositorySnapshotsService
             )
         }
         return SandboxCommandService(
@@ -169,7 +171,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             memoryMB: .value(nil),
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(2),
-            lifetimeSeconds: .value(1800)
+            lifetimeSeconds: .value(1800),
+            repository: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--guaranteed-vcpus", "2", "--lifetime-minutes", "30"])
@@ -205,8 +208,9 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     private func givenCreates(_ answers: [Result<String, SandboxesServiceError>], clock: FakeClock) {
         given(sandboxesService).createSandbox(
             accountHandle: .any, serverURL: .any, platform: .any, template: .any, xcodeVersion: .any, vcpus: .any,
-            memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any
-        ).willProduce { _, _, _, _, _, _, _, _, _, _ in
+            memoryMB: .any, workspaceGB: .any, guaranteedVCPUs: .any, lifetimeSeconds: .any,
+            repository: .any
+        ).willProduce { _, _, _, _, _, _, _, _, _, _, _ in
             let attempt = clock.attempt()
             guard attempt < 100 else { throw SandboxesServiceError.unknownError(599) }
             clock.advance(25)
@@ -325,7 +329,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             memoryMB: .value(24576),
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
-            lifetimeSeconds: .value(nil)
+            lifetimeSeconds: .value(nil),
+            repository: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--platform", "macos", "--vcpus", "8", "--memory-gb", "24"])
@@ -357,7 +362,8 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             memoryMB: .value(nil),
             workspaceGB: .value(nil),
             guaranteedVCPUs: .value(nil),
-            lifetimeSeconds: .value(nil)
+            lifetimeSeconds: .value(nil),
+            repository: .value(nil)
         ).willReturn(try Self.decode(created))
 
         let command = try SandboxCreateCommand.parse(["--xcode", "26.1.1"])
@@ -373,6 +379,120 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
 
         #expect(ui().contains("Platform: macOS"))
         #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--platform", "linux", "--xcode", "26.1.1"]) }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func aRepositoryAsksForAMacOSSandboxPreparedForIt() async throws {
+        let created = Self.sandbox(status: "starting")
+            .replacingOccurrences(of: "\"vcpus\":4", with: "\"platform\":\"darwin\",\"vcpus\":8")
+        given(sandboxesService).createSandbox(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            platform: .value(.darwin),
+            template: .value(nil),
+            xcodeVersion: .value(nil),
+            vcpus: .value(nil),
+            memoryMB: .value(nil),
+            workspaceGB: .value(nil),
+            guaranteedVCPUs: .value(nil),
+            lifetimeSeconds: .value(nil),
+            repository: .value("acme/app")
+        ).willReturn(try Self.decode(created))
+
+        let command = try SandboxCreateCommand.parse(["--repository", "acme/app"])
+        try await subject().create(
+            options: Self.values(),
+            platform: command.resolvedPlatform.server,
+            template: command.template,
+            xcodeVersion: command.xcode,
+            vcpus: command.vcpus,
+            memoryGB: command.memoryGB,
+            workspaceGB: command.workspaceGb,
+            repository: command.repository
+        )
+
+        #expect(ui().contains("Platform: macOS"))
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--repository", "acme"]) }
+        #expect(throws: (any Error).self) { try SandboxCreateCommand.parse(["--repository", "https://github.com/acme/app"]) }
+        #expect(throws: (any Error).self) {
+            try SandboxCreateCommand.parse(["--platform", "linux", "--repository", "acme/app"])
+        }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func setsARepositorysSetupFromAFile() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("setup-\(UUID().uuidString).sh")
+        try "mise install\ntuist generate --no-open\n".write(to: file, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: file) }
+        given(repositorySnapshotsService).putRepositorySetup(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            repository: .value("acme/app"),
+            setupScript: .value("mise install\ntuist generate --no-open\n")
+        ).willReturn(try Self.decode(
+            """
+            {"repository":"acme/app","setup_script":"mise install\\ntuist generate --no-open\\n","platform":"darwin",
+             "inserted_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}
+            """
+        ))
+
+        let command = try SandboxSetupSetCommand.parse(["acme/app", "--script-file", file.path])
+        try await subject().setSetup(
+            options: Self.values(),
+            repository: command.repository.repository,
+            script: command.script,
+            scriptFile: command.scriptFile
+        )
+
+        #expect(ui().contains("Macs created for acme/app boot from its ready snapshot"))
+        #expect(throws: (any Error).self) { try SandboxSetupSetCommand.parse(["acme/app"]) }
+        #expect(throws: (any Error).self) {
+            try SandboxSetupSetCommand.parse(["acme/app", "--script", "a", "--script-file", "b"])
+        }
+        #expect(throws: (any Error).self) { try SandboxSetupDeleteCommand.parse(["acme/app"]) }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func buildsARepositorysSnapshotOnDemandAndShowsItsOutput() async throws {
+        let buildID = "0b6f1e5c-55a8-4b3e-9a51-8a9d2a1c3f00"
+        let build = """
+        {"id":"\(buildID)","account_id":1,"repository":"acme/app","platform":"darwin","state":"failed","vcpus":8,
+         "template":"macos-xcode-27-2","error_message":"The setup script exited with 65.","logs_available":true,
+         "logs_complete":true,"logs_truncated":false,"started_at":"2026-12-01T10:00:00Z",
+         "finished_at":"2026-12-01T10:05:00Z","inserted_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:05:00Z"}
+        """
+        let details = build.replacingOccurrences(
+            of: "\"logs_truncated\":false",
+            with: "\"logs_truncated\":false,\"stdout\":\"Resolving packages\\\\n\",\"stderr\":\"error: no such scheme\\\\n\""
+        )
+        given(repositorySnapshotsService).createRepositorySnapshotBuild(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            repository: .value("acme/app"),
+            platform: .value(.darwin),
+            xcodeVersion: .value("27.2")
+        ).willReturn(try Self.decode(build))
+        given(repositorySnapshotsService).getRepositorySnapshotBuild(
+            accountHandle: .value("resolved-account"),
+            serverURL: .value(Self.serverURL),
+            buildID: .value(buildID)
+        ).willReturn(try Self.decode(details))
+
+        let command = try SandboxSnapshotBuildsCreateCommand.parse(["acme/app", "--platform", "macos", "--xcode", "27.2"])
+        try await subject().createSnapshotBuild(
+            options: Self.values(),
+            repository: command.repository.repository,
+            platform: command.serverPlatform,
+            xcodeVersion: command.xcode
+        )
+        try await subject().showSnapshotBuild(options: Self.values(), buildID: buildID)
+
+        #expect(ui().contains("Started snapshot build \(buildID) for acme/app"))
+        #expect(ui().contains("Error: The setup script exited with 65."))
+        #expect(ui().contains("error: no such scheme"))
+        #expect(throws: (any Error).self) {
+            try SandboxSnapshotBuildsCreateCommand.parse(["acme/app", "--platform", "linux", "--xcode", "27.2"])
+        }
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

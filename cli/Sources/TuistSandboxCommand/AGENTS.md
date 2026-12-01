@@ -35,6 +35,11 @@
 - Show the dashboard `status` and fall back to `state` for servers that do not
   send it. `status` and `bucket` are open strings: never switch on them exhaustively.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
+- `setup` (repository setups, admin-only on the server) and `snapshot-builds` go
+  through `RepositorySnapshotsService` and mirror the MCP repository setup and
+  snapshot build tools. `create --repository` implies macOS like `--xcode`;
+  `tuist_mac_start` passes the worktree's github.com `origin` and drops the flag
+  for CLIs that predate it.
 - `exec`, `sync`, `cp` and `screenshot` go through the commands API (`SandboxRemote`):
   a command starts detached and its ND-JSON log stream resumes from the last
   byte offsets after a drop, a 5xx or a mid-stream `error` line, giving up after
