@@ -619,22 +619,34 @@ func TestBuilderRefusesABuildTheContainerHasNoRoomFor(t *testing.T) {
 }
 
 // Prebuild leaves a shape for its first create when the container cannot
-// hold the guest, the overhead and the margin, and builds it when it can.
+// hold the guest (at most PrebuildGuestBytes of it), the overhead and the
+// margin, and builds it when it can.
 func TestPrebuildWaitsForRoom(t *testing.T) {
+	small := Shape{VCPUs: 16, MemoryMB: 4096}
 	shape := Shape{VCPUs: 16, MemoryMB: 8192}
+	large := Shape{VCPUs: 16, MemoryMB: 16384}
 	need := uint64(8192)<<20 + BuildOverheadBytes + BuildMarginBytes
+	needSmall := uint64(4096)<<20 + BuildOverheadBytes + BuildMarginBytes
 	for _, tc := range []struct {
 		name  string
+		shape Shape
 		room  uint64
 		known bool
 		built bool
 	}{
-		{"1 GiB floor, as in the production OOMs", 1 << 30, true, false},
-		{"one byte short", need - 1, true, false},
-		{"exactly enough", need, true, true},
-		{"no limit to read", 0, false, true},
+		{"1 GiB floor, as in the production OOMs", shape, 1 << 30, true, false},
+		{"one byte short", shape, need - 1, true, false},
+		{"exactly enough", shape, need, true, true},
+		{"no limit to read", shape, 0, false, true},
+		// A 16 GiB guest asks the same room as an 8 GiB one: its build is
+		// capped to the room and touches far less than its memory.
+		{"16 GiB shape, room for an 8 GiB guest", large, need, true, true},
+		{"16 GiB shape, one byte short", large, need - 1, true, false},
+		{"16 GiB shape, 1 GiB floor", large, 1 << 30, true, false},
+		{"4 GiB shape asks room for its own guest only", small, needSmall, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			shape := tc.shape
 			dataDir := t.TempDir()
 			tmpl := seedTemplate(t, filepath.Join(dataDir, "templates"), "default", "t1")
 			launcher := &fakevm.Launcher{}

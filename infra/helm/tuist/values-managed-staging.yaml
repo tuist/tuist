@@ -966,7 +966,7 @@ sandboxes:
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
       tag: sha-b5987f8dd760
-  prebuildShapes: "16x4096,16x8192"
+  prebuildShapes: "16x16384"
   # Memory bursting prototype: measure how much memory guests return.
   balloonFreePageReporting: true
   # Memory bursting: pauses write only what the guest changed.

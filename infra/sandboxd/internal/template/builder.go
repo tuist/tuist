@@ -35,6 +35,14 @@ const (
 	// MinBuildBytes is the smallest cap a build is started with; below it
 	// the build fails without booting.
 	MinBuildBytes = 256 << 20
+	// PrebuildGuestBytes is the most guest memory Prebuild asks room for. A
+	// build's guest touches a few hundred MiB before its snapshot (the rest
+	// of its memory file is punched), and its cap is lowered to the room
+	// anyway, so a 16 GiB shape builds under a 9 GiB cap as a 8 GiB one
+	// does. Asking room for the whole guest left the 16 GiB shape every
+	// Linux agent sandbox boots at to its first create, which waited for
+	// the build (17-37 s in production on Dec 1).
+	PrebuildGuestBytes = 8192 << 20
 )
 
 // BuildCgroups holds template builds to a memory cap below what the VMs'
@@ -135,14 +143,14 @@ func (b *Builder) Ensure(ctx context.Context, t Template, shape Shape) (Artifact
 
 // Prebuild is Ensure for a build nothing waits on (PREBUILD_SHAPES, a new
 // template tag): with Cgroups set it builds only when the VMs' container
-// has room for the shape's guest memory, the build overhead and the margin,
-// and otherwise answers false and leaves the shape to the first create that
-// needs it, for which the server grows the container first. Room is read
-// once; a sandbox placed meanwhile can still take it, and the cap then
-// fails the build rather than the container.
+// has room for the shape's guest memory (at most PrebuildGuestBytes), the
+// build overhead and the margin, and otherwise answers false and leaves the
+// shape to the first create that needs it, for which the server grows the
+// container first. Room is read once; a sandbox placed meanwhile can still
+// take it, and the cap then fails the build rather than the container.
 func (b *Builder) Prebuild(ctx context.Context, t Template, shape Shape) (bool, error) {
 	if b.Cgroups != nil && !t.ShapeReady(shape) {
-		need := shapeBytes(shape) + BuildOverheadBytes + BuildMarginBytes
+		need := min(shapeBytes(shape), PrebuildGuestBytes) + BuildOverheadBytes + BuildMarginBytes
 		if room, ok := b.Cgroups.MemoryRoom(); ok && room < need {
 			b.logger().Info("leaving a template shape for its first create; the VMs' container has no room to build it",
 				"template", t.Name, "tag", t.Tag, "shape", shape.String(), "room_bytes", room, "needed_bytes", need)
