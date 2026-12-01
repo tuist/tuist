@@ -131,6 +131,7 @@
     "get_tuist_kura_rollout": "Remote production control-plane reads are not local transactional workflow behaviors; require an explicitly reviewed adapter.",
     "resume_tuist_kura_rollout": "Production mutations need an external-effect workflow adapter with durable idempotency and ambiguous-outcome reconciliation before workflow enrollment.",
     "get_tuist_acquisition_funnel": "Remote production database reads are not local transactional workflow behaviors; require an explicitly reviewed adapter.",
+    "get_web_traffic": "Remote production database reads are not local transactional workflow behaviors; require an explicitly reviewed adapter.",
     "get_time_off_overview": "Employee leave and manager-review ownership require dedicated workflow adapters; do not infer approval authority from Automation scopes.",
     "describe_tuist_postgres_table": "Remote arbitrary-query execution is outside bounded local domain actions.",
     "run_automation_workflow": "Control-plane lifecycle operation; recursive workflow authoring/control is not a business behavior.",
