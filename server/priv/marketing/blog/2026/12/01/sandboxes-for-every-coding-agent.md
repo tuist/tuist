@@ -36,8 +36,8 @@ Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/featu
 
 What makes our Linux sandboxes more than just a VM is that it's wired into the same Tuist your team and CI already use:
 
-- **Your cache, signed in.** Every session signs in to your account on its own, without a token to paste. Rust builds through `tuist cargo` reuse the crates your CI compiled, Mix with `tuist_ex` restores compiled Hex and Git dependencies, and Gradle and Bazel builds read the same remote cache.
-- **Next to the cache.** Sandboxes run on the same fleet as [Tuist Runners](/blog/2026/11/04/runners), next to your team's cache.
+- **Your cache, signed in.** Every session signs in to your account on its own, without a token to paste. Rust builds through `tuist cargo` reuse the crates your CI compiled, and Mix with `tuist_ex` restores compiled Hex and Git dependencies. Gradle and Bazel read the same remote cache once `tuist auth login` and `tuist bazel setup` run in your environment's setup script.
+- **Next to the cache.** Sandboxes run on the same fleet as [Tuist Runners](/blog/2026/11/04/runners). When your account has a cache in the same rack, sessions reach it directly, so those hits don't cross the internet.
 - **Your insights, as tools.** Through the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp), the agent can ask which tests are flaky, why the last CI build failed, or which crate holds a build back, from the same build and test insights you see in the dashboard.
 - **A warm start.** A Claude Code session starts from the same cached checkout as your Tuist runners and fetches only the commits it lacks.
 
