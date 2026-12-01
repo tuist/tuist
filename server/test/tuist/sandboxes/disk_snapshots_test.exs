@@ -557,7 +557,8 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
       assert copied_nodes(snapshot) == ["node-b"]
     end
 
-    test "a Linux environment's macOS snapshot is popular through the Macs created for its repository and template" do
+    # Sessions delete their Macs, and the rows popularity counts with them.
+    test "a Linux environment's macOS snapshot is copied onto its most hosts with no Mac left to count" do
       account = AccountsFixtures.account_fixture()
 
       agent_environment =
@@ -570,39 +571,25 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
           repository: "acme/app",
           setup_sha256: "abc",
           platform: :darwin,
-          template: "macos-xcode-27-2",
-          disk_bytes: 1024,
-          node_name: "host-a",
+          template: "macos",
+          template_tag: "img@sha256:a",
+          disk_bytes: 5 * @gib,
+          node_name: "mac-1",
           archive_key: "snapshot-key",
           archive_bytes: 2048,
           archive_sha256: "cafe",
           archived_at: DateTime.utc_now()
         )
 
-      # The environment's Linux sessions, another repository's Mac, the
-      # repository's Mac on another Xcode and a create that failed do not
-      # count.
-      for id <- ~w(s1 s2) do
-        sandbox_fixture(account: account, agent_environment_id: agent_environment.id, anthropic_session_id: id)
-      end
-
-      sandbox_fixture(account: account, platform: :darwin, repository: "acme/other", template: "macos-xcode-27-2")
-      sandbox_fixture(account: account, platform: :darwin, repository: "acme/app", template: "macos-xcode-27-0")
-      sandbox_fixture(account: account, platform: :darwin, repository: "acme/app", template: "macos-xcode-27-2")
-
-      sandbox_fixture(
-        account: account,
-        platform: :darwin,
-        repository: "acme/app",
-        template: "macos-xcode-27-2",
-        state: :error
-      )
-
-      refute DiskSnapshots.queue_copies(snapshot)
-
-      sandbox_fixture(account: account, platform: :darwin, repository: "acme/app", template: "macos-xcode-27-2")
+      hosts = Enum.map(1..7, &mac_host("mac-#{&1}", "img@sha256:a"))
+      stub(Nodes, :connected_nodes, fn -> hosts end)
+      stub(Nodes, :lookup, fn name -> {:ok, self(), Enum.find(hosts, &(&1.name == name))} end)
+      stub(Nodes, :call, fn _host, "copy_disks", _args, _opts -> {:ok, %{"bytes" => 5 * @gib}} end)
 
       assert DiskSnapshots.queue_copies(snapshot)
+      assert :ok = DiskSnapshots.copy(snapshot)
+      assert length(copied_nodes(snapshot)) == 4
+      assert "mac-1" in DiskSnapshots.held_nodes(snapshot)
     end
 
     test "a failed copy gives its reservation back" do

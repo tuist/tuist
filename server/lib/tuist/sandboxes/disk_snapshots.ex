@@ -21,7 +21,11 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   nodes are placed as runner cache volumes are (`Tuist.Runners.VolumePlacement`):
   by the snapshot's lineage, which Amp's refreshes keep, so every snapshot of
   a project goes to the same nodes, and as many as half again its most Orbs
-  running at once, with at most four copies. A copy goes only to a node whose reserved disk stays
+  running at once, with at most four copies. A Claude Code environment's
+  macOS snapshot is copied onto all four whatever its spawns: its Macs'
+  rows, which popularity counts, go when their sessions delete them, and a
+  Mac that misses its hosts downloads the archive instead of cloning (91 s
+  against 15 s in production, 2026-12). A copy goes only to a node whose reserved disk stays
   under the archive high-water mark with it, so it never makes an Orb get
   archived, and it is the first thing dropped when a node needs room
   (`drop_copy/1`).
@@ -703,7 +707,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   Answers whether it queued them.
   """
   def queue_copies(%DiskSnapshot{} = snapshot) do
-    if copyable?(snapshot) and popular?(spawns(snapshot)) do
+    if copyable?(snapshot) and (mac_repository?(snapshot) or popular?(spawns(snapshot))) do
       {:ok, _job} = %{disk_snapshot_id: snapshot.id} |> CopyDiskSnapshotWorker.new() |> Oban.insert()
       true
     else
@@ -713,6 +717,12 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
 
   defp copyable?(%DiskSnapshot{state: :ready, archived_at: %DateTime{}}), do: true
   defp copyable?(%DiskSnapshot{}), do: false
+
+  # A Claude Code environment's macOS snapshot of a repository. Only a Mac
+  # that asked for the repository builds or refreshes one, so it is in use
+  # when it is archived or missed, though its Macs' rows may be gone.
+  defp mac_repository?(%DiskSnapshot{platform: :darwin, agent_environment_id: id}) when is_integer(id), do: true
+  defp mac_repository?(%DiskSnapshot{}), do: false
 
   # The Orbs spawned within the window in the snapshot's lineage, or from its
   # Amp identifier or the one its source Orb was spawned from (Orbs spawned
@@ -805,7 +815,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     with %DiskSnapshot{} = snapshot <- Repo.get(DiskSnapshot, id),
          true <- copyable?(snapshot),
          spawns = spawns(snapshot),
-         true <- popular?(spawns) do
+         true <- mac_repository?(snapshot) or popular?(spawns) do
       copy_to_holders(snapshot, peak_concurrency(spawns))
     else
       _skipped -> :ok
@@ -822,7 +832,9 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
       |> Map.new(&{&1.name, &1})
 
     weights = placement_weights(peers)
-    wanted = VolumePlacement.replicas(peak, map_size(weights))
+
+    wanted = wanted_holders(snapshot, peak, map_size(weights))
+
     copies = Repo.all(from(c in DiskSnapshotCopy, where: c.disk_snapshot_id == ^snapshot.id, select: c.node_name))
     held = if snapshot.node_name, do: [snapshot.node_name | copies], else: copies
 
@@ -840,6 +852,12 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
       {:error, reason} -> {:error, reason}
       acc -> if enough?(acc, wanted), do: :ok, else: {:error, :no_capacity}
     end
+  end
+
+  defp wanted_holders(snapshot, peak, peers) do
+    if mac_repository?(snapshot),
+      do: min(@max_copies + 1, peers),
+      else: VolumePlacement.replicas(peak, peers)
   end
 
   # A macOS snapshot only copies onto hosts running the image it was saved

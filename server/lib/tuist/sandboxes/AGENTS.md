@@ -400,7 +400,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   lineage, not the Amp ids: Amp refreshes the snapshot at nearly every spawn
   and deletes the old row, so a fresh snapshot's own ids have at most one
   spawn when it is archived, and its copies came only after the next spawn
-  had missed. Spawns
+  had missed. A Claude Code environment's macOS repository snapshot is
+  copied onto its most hosts (four copies) without counting spawns: deleting
+  a Mac deletes the row popularity counts, so its snapshot never looked
+  popular and a Mac that found its one host full restored the archive
+  (2026-12-01: 103 s against 15 s from a host copy). Spawns
   place on any node holding a ready copy (`Capacity.place_on_node/2` takes the
   list). Copies are placed as runner cache volumes are
   (`Tuist.Runners.VolumePlacement`): by the snapshot's `lineage_id`, which a
