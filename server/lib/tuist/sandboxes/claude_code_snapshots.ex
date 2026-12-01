@@ -547,10 +547,13 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   defp advance(build, agent_environment, nil), do: create_builder(build, agent_environment)
 
   # A create that placement refused, or whose host disconnected while it
-  # booted, leaves an errored row that never ran the script: replace it.
-  defp advance(build, agent_environment, %Sandbox{state: :error} = sandbox) do
+  # booted, leaves an errored row that never ran the script: replace it. So
+  # does a builder archived before its command started: a deploy that stops
+  # the step between create and command leaves the idle builder to be
+  # archived before Oban runs the step again (2026-12).
+  defp advance(build, agent_environment, %Sandbox{state: state} = sandbox) when state in [:error, :archived] do
     if Repo.get(SandboxCommand, build.id) do
-      fail(build, sandbox, {:builder, :error})
+      fail(build, sandbox, {:builder, state})
     else
       case Sandboxes.delete(sandbox) do
         {:ok, _deleted} -> create_builder(build, agent_environment)

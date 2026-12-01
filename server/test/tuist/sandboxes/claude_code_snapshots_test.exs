@@ -508,6 +508,20 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
   end
 
+  test "a builder archived before its command started is replaced rather than failing the build", %{
+    account: account,
+    build: build,
+    test_pid: test_pid
+  } do
+    sandbox_fixture(account: account, id: build.id, node_name: "node-a", state: :archived)
+
+    stub_node(test_pid)
+    assert {:snooze, 30} = advance(build)
+    assert [{:delete, _delete}, {:create, _create}, {:exec, _start}] = node_calls()
+    assert Repo.get(SandboxCommand, build.id)
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+  end
+
   test "a macOS snapshot in use is rebuilt once its default branch moves", %{
     account: account,
     agent_environment: agent_environment
