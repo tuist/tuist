@@ -3754,9 +3754,9 @@ defmodule Tuist.Accounts do
   # nodes) keep their routing.
   defp legacy_client_kura_url(account_handle) when is_binary(account_handle) do
     with %Account{} = account <- get_account_by_handle(account_handle),
+         false <- account.custom_cache_endpoints_enabled,
          host when is_binary(host) <- StableEndpoint.host(account),
          true <- FeatureFlags.legacy_cache_clients_on_kura_enabled?(account),
-         false <- account.custom_cache_endpoints_enabled,
          [] <- Registrations.list_endpoints(account) do
       "https://#{host}"
     else
