@@ -33,6 +33,9 @@ func main() {
 func run(logger *slog.Logger) int {
 	// The Claude Code runner starts this binary as its session wrapper.
 	if claudeBin := os.Getenv("CLAUDE_RUNNER_CLAUDE_BIN"); claudeBin != "" && os.Getenv(claudeCodeWorkOrderEnv) == "" {
+		dir, _ := os.Getwd()
+		home, _ := os.UserHomeDir()
+		runSessionSetup(context.Background(), logger, os.Environ(), home, dir, setupTimeout)
 		err := execSession(claudeBin, os.Args[1:])
 		logger.Error("claude code session failed to start", slog.Any("error", err))
 		return 1

@@ -564,9 +564,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   ignores it and evicts the builder as before. The snapshot's key hashes the build script with the macOS setup script, so changing either rebuilds it.
   `ClaudeCodeRunners` creates a session's sandbox
   from the repository's snapshot; a new session without one starts on the
-  template and, after its worker started, requests a build. Nothing runs
-  in a session's sandbox before its runner, so the spawn lease never limits
-  the script. `BuildRepositorySnapshotWorker` snoozes through the build:
+  template and, after its worker started, requests a build. That session's
+  worker gets the script as `SBX_CLAUDE_CODE_SETUP_SCRIPT`, and `sbx-worker`'s
+  session wrapper runs it once in the checkout before Claude Code starts
+  (logged to `~/.claude-code-setup.log`, which a snapshot already holds, so
+  it never runs twice; at most 10 minutes, under the runner's 15-minute
+  startup timeout; a failure only costs the session what it did not finish).
+  The spawn lease never limits it: the runner is already registered. `BuildRepositorySnapshotWorker` snoozes through the build:
   a builder sandbox with the build's id (`create_sandbox/3`'s `id:`) runs
   one `Commands` command with the build's id too (an hour at most) that
   clones as `user` with a contents-read token in its environment, unsets

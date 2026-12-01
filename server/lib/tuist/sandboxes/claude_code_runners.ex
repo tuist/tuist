@@ -127,7 +127,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
                {:ok, _data} <-
                  Router.start_worker(
                    sandbox,
-                   worker_env(agent_environment, sandbox, work_id, work_order),
+                   agent_environment
+                   |> worker_env(sandbox, work_id, work_order)
+                   |> put_setup_script(agent_environment, created? and is_nil(snapshot)),
                    checkout(sandbox, repository, work_id)
                  ) do
             if (created? and repository) && is_nil(snapshot),
@@ -222,6 +224,14 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
         nil
     end
   end
+
+  # A new sandbox that did not boot from a snapshot runs the setup script in
+  # its session wrapper before Claude Code starts (sbx-worker's
+  # runSessionSetup), so sessions never start without it while a build runs.
+  defp put_setup_script(env, %AgentEnvironment{setup_script: script}, true) when is_binary(script) and script != "",
+    do: Map.put(env, "SBX_CLAUDE_CODE_SETUP_SCRIPT", script)
+
+  defp put_setup_script(env, _agent_environment, _new?), do: env
 
   # A macOS host refuses a worker without ANTHROPIC_WORK_ID: it records the id
   # as the sandbox's worker so a retried start cannot run a second one. The
