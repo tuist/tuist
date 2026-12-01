@@ -1953,17 +1953,22 @@ container in production is `Error`. Never `OOMKilled`.
 ### Kura instance retention horizon under a day for three days
 
 ```promql
-histogram_quantile(0.5,
-  sum by (cluster, region, tenant_id, pod, le) (
-    increase(kura_segment_shed_age_seconds_bucket{cluster="tuist-production"}[3d])
-    * on (cluster, pod) group_left(region, tenant_id)
-      max by (cluster, pod, region, tenant_id) (kura_node_geo_info{cluster="tuist-production"})
+max by (cluster, region, tenant_id, instance_name) (
+  label_replace(
+    histogram_quantile(0.5,
+      sum by (cluster, pod, le) (
+        increase(kura_segment_shed_age_seconds_bucket{cluster="tuist-production"}[3d])
+      )
+      * on (cluster, pod) group_left(region, tenant_id)
+        max by (cluster, pod, region, tenant_id) (kura_node_geo_info{cluster="tuist-production"})
+    )
+    and on (cluster, pod) (
+      min by (cluster, pod) (
+        min_over_time(kura_backfill_ring_fullness_percent{cluster="tuist-production"}[3d])
+      ) >= 100
+    ),
+    "instance_name", "$1", "pod", "(.+)-[0-9]+"
   )
-)
-and on (cluster, pod) (
-  min by (cluster, pod) (
-    min_over_time(kura_backfill_ring_fullness_percent{cluster="tuist-production"}[3d])
-  ) >= 100
 )
 ```
 
@@ -1977,13 +1982,13 @@ and on (cluster, pod) (
   scope lives). Folder `Alerts`, group `Cache`, receiver
   `Slack #notifications 2`; **No Data: Normal**, **Error: Alerting**. Add
   `affected_service` for the cache component: this is customer-visible.
-- Summary: `Kura instance {{ $labels.pod }} ({{ $labels.tenant_id }}) in
+- Summary: `Kura instance {{ $labels.instance_name }} ({{ $labels.tenant_id }}) in
   {{ $labels.region }} has evicted artifacts after a median of
   {{ $values.A.Value | humanizeDuration }} for three days; claim sizing has
   not fixed it`
-- Description: `The instance's ring has been full for three days and the
-  median age of the youngest artifact in each segment it rotated out over
-  those three days is under a day. Overnight and weekend builds have been
+- Description: `Every replica of the instance whose ring has been full for
+  three days has a median age under a day for the youngest artifact in each
+  segment it rotated out over those three days. Overnight and weekend builds have been
   missing all that time. Tuist.Kura.ClaimSizing grows the claim on its own
   and a resize would have reopened the ring-fullness gate, so this means the
   loop did not act: the claim is clamped at the plan ceiling (64Gi air,
@@ -2007,6 +2012,22 @@ the case that matters: on 2026-09-02 one account's instances sat at about
 three days in both US regions while every other instance in the fleet sat
 above ten, and the region medians read as "about three days" purely because
 of it.
+
+**An instance, not a replica.** Replicas hold the same content on the same
+claim, so a ring that is too small for the account's writes is short on every
+one of them. The rule therefore reads each instance at its longest-retaining
+full replica (pod ordinal stripped into `instance_name`), and a replica that
+reads short on its own does not page. That case is a rebuilt volume: a
+replica moved to another host (as the 2026-11-30 spread of colocated replicas
+did) refills newest-first from its sibling, so its first segments hold the
+newest content and are the first it sheds, and it refills fast enough that
+the fullness gate never drops below 100. On 2026-11-30 that paged one
+account's rebuilt `us-west` replica at 13 to 21 hours while its sibling kept 3 to
+7 days and the account's rollups had shed 4 to 18 days old content every day
+for three weeks. `Tuist.Kura.ClaimSizing` pools both replicas' evictions and
+needs most of them under its threshold, so it already leaves that case
+alone. A replica whose ring was not full for the whole window drops out and
+its siblings decide.
 
 **Sizing is the actor, so this pages only once it has had its turn.**
 `Tuist.Kura.ClaimSizing` does not merely propose: `ClaimSizingWorker` applies
