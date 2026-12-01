@@ -79,7 +79,15 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   def run(:pause, account, params), do: transition(account, params, &Sandboxes.pause/1)
-  def run(:resume, account, params), do: transition(account, params, &resume_and_keep/1)
+  # A resume at the account's limit waits, like a create, for a sandbox to
+  # pause or end (`Concurrency.retry_at_limit/2`).
+  def run(:resume, account, params) do
+    deadline = System.monotonic_time(:millisecond) + capacity_wait_ms()
+
+    transition(account, params, fn found ->
+      Concurrency.retry_at_limit(deadline, fn -> resume_and_keep(found) end)
+    end)
+  end
 
   def run(:extend, account, params) do
     with {:ok, found} <- find(account, params),

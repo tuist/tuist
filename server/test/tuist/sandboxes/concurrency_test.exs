@@ -12,6 +12,7 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.ProviderEnvironment
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
 
   test "CPU and RAM independently reject starts before placement and do not insert failed rows" do
@@ -75,6 +76,40 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
     Repo.update!(Sandbox.update_changeset(small, %{state: :paused}))
     assert Concurrency.usage(account.id, :darwin) == %{vcpus: 40}
     assert :ok = Concurrency.check(account.id, %Sandbox{platform: :darwin, vcpus: 8, memory_mb: 8192})
+  end
+
+  test "a create with a wait is admitted once a sandbox pauses during it, and without one is refused at once" do
+    account = account_fixture()
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 4})
+    running = sandbox_fixture(account: account)
+    assert {:error, :sandbox_concurrency_limit} = Sandboxes.create_sandbox(account)
+
+    # Refused for the whole wait: still no row.
+    assert {:error, :sandbox_concurrency_limit} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 50)
+    assert [_running] = Sandboxes.list_sandboxes(account)
+
+    pause = Task.async(fn -> Process.sleep(50) && Repo.update!(Sandbox.update_changeset(running, %{state: :paused})) end)
+    expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+    expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+    assert {:ok, %Sandbox{state: :running}} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 5_000)
+    Task.await(pause)
+  end
+
+  test "an API resume at the limit waits for a sandbox to pause" do
+    account = account_fixture()
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 4})
+    running = sandbox_fixture(account: account)
+    paused = sandbox_fixture(account: account, state: :paused, node_name: "node-a")
+    stub(Nodes, :await_lookup, fn _ -> {:ok, self(), %{}} end)
+    stub(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+
+    # The test configures Query's wait to 100 ms.
+    assert {:error, :sandbox_concurrency_limit} = Query.run(:resume, account, %{"sandbox_id" => paused.id})
+
+    pause = Task.async(fn -> Process.sleep(30) && Repo.update!(Sandbox.update_changeset(running, %{state: :paused})) end)
+    assert {:ok, %{state: :running}} = Query.run(:resume, account, %{"sandbox_id" => paused.id})
+    Task.await(pause)
   end
 
   test "execution VMs count against the account's execution concurrency, not its sandbox limits" do

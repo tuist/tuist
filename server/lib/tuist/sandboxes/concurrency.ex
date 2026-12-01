@@ -33,6 +33,8 @@ defmodule Tuist.Sandboxes.Concurrency do
   @fields [:sandbox_vcpus_limit, :sandbox_memory_gb_limit, :sandbox_macos_vcpus_limit]
   @busy_wait_ms 3_000
   @busy_poll_ms 50
+  @limit_poll_ms 2_000
+  @limit_reasons [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit]
 
   # Half a rack host (16 vCPUs, two VMs at most): what the smallest Mac takes.
   @macos_half_host_vcpus 8
@@ -161,6 +163,29 @@ defmodule Tuist.Sandboxes.Concurrency do
           admit_waiting(account_id, requested, reserve, deadline)
         else
           busy
+        end
+
+      result ->
+        result
+    end
+  end
+
+  @doc """
+  Runs `attempt` and, while it answers an account limit refusal, runs it
+  again every 2 s until the monotonic `deadline` (milliseconds), for a
+  start that should wait for a sandbox to pause or end instead of failing
+  at once. Nothing is held between attempts; each one is admitted afresh.
+  """
+  def retry_at_limit(deadline, attempt) do
+    case attempt.() do
+      {:error, reason} = refused when reason in @limit_reasons ->
+        poll_ms = :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:limit_poll_ms, @limit_poll_ms)
+
+        if System.monotonic_time(:millisecond) + poll_ms < deadline do
+          Process.sleep(poll_ms)
+          retry_at_limit(deadline, attempt)
+        else
+          refused
         end
 
       result ->

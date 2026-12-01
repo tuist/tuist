@@ -652,10 +652,14 @@ defmodule Tuist.Sandboxes do
   sandbox a copy of a CI cache volume as its cache drive, on a node that can
   attach it (`create_call/3`); elsewhere the sandbox starts without it.
 
-  `capacity_wait_ms:` keeps placing the sandbox, every few seconds, while
-  every node or host refuses it for room, for up to that long, before it
-  answers `:no_capacity` (by default it answers at once). The row holds the
-  account's quota while it waits, as it does while it boots.
+  `capacity_wait_ms:` is how long the create may wait, in total, first for
+  the account's limit and then for room. At the limit it is admitted again
+  every 2 s (`Concurrency.retry_at_limit/2`), holding nothing, so a sandbox
+  that pauses or ends meanwhile lets it in. Once admitted it keeps placing
+  the sandbox, every few seconds, while every node or host refuses it for
+  room, until the same deadline, before it answers `:no_capacity`. By
+  default both answer at once. The row holds the account's quota while it
+  waits for room, as it does while it boots.
 
   A create every node refused for room records no event: it never ran, and
   counting it as a created and then failed sandbox made refusals look like
@@ -679,6 +683,8 @@ defmodule Tuist.Sandboxes do
   excess to be billed on. Sandboxes already running keep running.
   """
   def create_sandbox(%Account{id: account_id} = account, attrs \\ %{}, opts \\ []) when is_map(attrs) do
+    # One wait covers the account's limit and then room on a node.
+    deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :capacity_wait_ms, 0)
     attrs = Map.drop(attrs, [:purpose, "purpose"])
 
     attrs =
@@ -699,7 +705,10 @@ defmodule Tuist.Sandboxes do
            Tuist.FeatureFlags.sandbox_platform_enabled?(account, requested.platform) ||
              {:error, {:platform_not_enabled, requested.platform}},
          true <- not allowance_exhausted?(account) || {:error, :allowance_exhausted},
-         {:ok, sandbox} <- Concurrency.admit(account_id, requested, fn -> Repo.insert(changeset) end) do
+         {:ok, sandbox} <-
+           Concurrency.retry_at_limit(deadline, fn ->
+             Concurrency.admit(account_id, requested, fn -> Repo.insert(changeset) end)
+           end) do
       created_at = NaiveDateTime.utc_now()
 
       result =
@@ -708,7 +717,7 @@ defmodule Tuist.Sandboxes do
           Keyword.get(opts, :from_disk_snapshot),
           Keyword.get(opts, :prefer_nodes, []),
           Keyword.get(opts, :cache),
-          Keyword.get(opts, :capacity_wait_ms, 0)
+          max(deadline - System.monotonic_time(:millisecond), 0)
         )
 
       # Dated when the row was inserted, ahead of the boot's `started` event.
