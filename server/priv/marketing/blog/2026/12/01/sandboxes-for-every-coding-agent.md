@@ -24,13 +24,15 @@ live: true
   - Re-measure the performance numbers right before launch.
 -->
 
-Ask a team which coding agent they use, and you'll rarely get one answer. Someone lives in Claude Code, someone else moved to Codex last month, a third person runs a few cloud sessions from their phone while they're away from their desk. This might settle down eventually, but for now, using several harnesses is normal, and we don't think tools around agents should pick one for you.
+Ask a team which coding agent they use, and you'll rarely get one answer. Someone lives in Claude Code, someone else moved to Codex last month, a third person runs a few cloud sessions from their phone while they're away from their desk. This might settle down eventually, but for now, using several harnesses is normal, and we think a platform like Tuist should embrace that diversity.
 
-What every one of those agents needs is a machine. Usually it gets a generic one: a container in the cloud or a remote box that starts cold, knows nothing about your project, and rebuilds everything your CI built an hour ago. The agent can edit your code there, but every build, test run and dependency fetch starts from zero.
+What every one of those agents needs is a machine. It can be a local one, but as we run more and more agents in parallel, we hit the ceiling of a machine really quickly. We strongly believe more and more development will move to remote environments. The benefits of running sessions remotely span beyond just having access to more parallel compute. We shouldn't be worried to close a laptop. We should be able to start working on an idea from anywhere, from _any_ device, not be strapped to our laptops.
 
-Today we're opening [Tuist Sandboxes](https://tuist.dev/en/docs/guides/features/sandboxes) to every account: machines for your agents that already know your stack. **Linux sandboxes** for Rust, Elixir, Gradle, Bazel and everything else that builds on Linux, and **macOS sandboxes** for anyone building for Apple platforms.
+Once you've decided you want to move to remote sessions, it's time to choose a provider for your compute. There are many, many solutions out there, but they are typically a generic container in the cloud, and doesn't deeply integrate with your tech stack. The agent can edit your code there, but every build, test run and dependency fetch typically starts from zero and is not shared with the work your CI does.
 
-## A Linux machine that knows your stack
+Today, we're announcing [Tuist Sandboxes](https://tuist.dev/en/docs/guides/features/sandboxes): machines for your agents, deeply integrated with your stack. **Linux sandboxes** for Rust, Elixir, Gradle, Bazel and everything else that builds on Linux, and **macOS sandboxes** for anyone building for Apple platforms. All with build caching, selective testing, flaky test detection, and more out-of-the-box.
+
+## A machine that knows your stack
 
 Run your Amp workspace's orbs, your Claude Code cloud sessions or your Claude Managed Agents on Tuist, and every session gets its own Linux VM that keeps its checkout, build products and tools for the life of the session.
 
