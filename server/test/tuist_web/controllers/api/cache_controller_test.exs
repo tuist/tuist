@@ -461,6 +461,41 @@ defmodule TuistWeb.API.CacheControllerTest do
       refute Enum.any?(warnings.(kura), &(&1 =~ "legacy cache servers"))
     end
 
+    test "hands earlier clients the stable Kura hostname for accounts moved off the legacy cache nodes", %{conn: conn} do
+      # Given
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Tuist.Environment, :env, fn -> :prod end)
+      stub(Tuist.Environment, :cache_endpoints, fn -> ["https://default.tuist.dev"] end)
+      moved_user = AccountsFixtures.user_fixture()
+      moved = Accounts.get_account_from_user(moved_user)
+      KuraFixtures.active_server_fixture(moved, url: "https://kura-cache.example.com")
+      FunWithFlags.enable(:legacy_cache_clients_on_kura, for_actor: moved)
+      other_user = AccountsFixtures.user_fixture()
+      other = Accounts.get_account_from_user(other_user)
+
+      request = fn user, account, version, feature_flags ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> Headers.put_cli_version(version)
+        |> Headers.put_client_feature_flags(feature_flags)
+        |> get(~p"/api/cache/endpoints?account_handle=#{account.name}")
+      end
+
+      # When
+      legacy = request.(moved_user, moved, "4.208.0", [])
+      kura_flag = request.(moved_user, moved, "4.208.0", ["kura"])
+      current = request.(moved_user, moved, "4.209.0", [])
+      unflagged = request.(other_user, other, "4.208.0", [])
+
+      # Then
+      stable = "https://#{String.downcase(moved.name)}.cache.tuist.dev"
+      assert json_response(legacy, :ok) == %{"endpoints" => [stable], "provisioning" => false}
+      assert get_resp_header(legacy, "x-tuist-warnings") == []
+      assert json_response(kura_flag, :ok)["endpoints"] == [stable]
+      assert json_response(current, :ok)["endpoints"] == ["https://kura-cache.example.com"]
+      assert json_response(unflagged, :ok)["endpoints"] == ["https://default.tuist.dev"]
+    end
+
     test "keeps routing earlier CLIs by the kura client feature flag", %{conn: conn} do
       # Given
       stub(Tuist.Environment, :tuist_hosted?, fn -> true end)

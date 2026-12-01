@@ -35,6 +35,7 @@ defmodule Tuist.Accounts do
   alias Tuist.CommandEvents
   alias Tuist.Ecto.Utils
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.Kura
   alias Tuist.Kura.Demand
   alias Tuist.Kura.Identity
@@ -3658,6 +3659,10 @@ defmodule Tuist.Accounts do
   - `:legacy` for earlier clients that do not. They get the account's custom
     endpoints, or the Tuist-hosted legacy cache nodes.
 
+  With the `legacy_cache_clients_on_kura` flag, both earlier routings get the
+  account's stable Kura hostname instead, unless the account uses custom or
+  self-hosted endpoints.
+
   Custom endpoints are only returned when:
   - The account exists
   - The account is on the enterprise plan when Tuist-hosted
@@ -3683,6 +3688,9 @@ defmodule Tuist.Accounts do
     cond do
       not Environment.tuist_hosted?() ->
         %{endpoints: CacheEndpoints.active_endpoint_urls(), provisioning: false}
+
+      url = technology != :kura and legacy_client_kura_url(account_handle) ->
+        %{endpoints: [url], provisioning: false}
 
       technology == :legacy ->
         %{endpoints: legacy_cache_endpoint_urls(account_handle), provisioning: false}
@@ -3735,6 +3743,28 @@ defmodule Tuist.Accounts do
         %{endpoints: endpoints, provisioning: false}
     end
   end
+
+  # Clients routed to the legacy cache nodes, moved by the
+  # `legacy_cache_clients_on_kura` flag to the stable hostname 4.209.0 and later
+  # derive themselves. It is the only answer: these clients hold it for an hour,
+  # and the activation gateway behind it wakes an archived instance and
+  # provisions a missing one, so it never goes stale the way a regional URL
+  # would, and the client never gets an empty list, which these versions treat
+  # as an error. Accounts the gateway refuses (custom endpoints, self-hosted
+  # nodes) keep their routing.
+  defp legacy_client_kura_url(account_handle) when is_binary(account_handle) do
+    with %Account{} = account <- get_account_by_handle(account_handle),
+         host when is_binary(host) <- StableEndpoint.host(account),
+         true <- FeatureFlags.legacy_cache_clients_on_kura_enabled?(account),
+         false <- account.custom_cache_endpoints_enabled,
+         [] <- Registrations.list_endpoints(account) do
+      "https://#{host}"
+    else
+      _ -> nil
+    end
+  end
+
+  defp legacy_client_kura_url(_account_handle), do: nil
 
   defp legacy_cache_endpoint_urls(account_handle) when is_binary(account_handle) do
     case get_account_by_handle(account_handle) do

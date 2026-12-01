@@ -111,6 +111,20 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Default-off opt-in, per account or global, that hands CLIs and Gradle plugins
+  still routed to the legacy cache nodes the account's stable Kura hostname
+  instead, the one newer clients derive themselves. Off, those clients keep
+  their routing.
+  """
+  def legacy_cache_clients_on_kura_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :legacy_cache_clients_on_kura,
+      account,
+      flag_enabled?(:legacy_cache_clients_on_kura, account, flags)
+    )
+  end
+
+  @doc """
   Default-off account opt-in to placement reading what each region served, not
   only where runs report from. Off, placement decides exactly as it did before.
   """
