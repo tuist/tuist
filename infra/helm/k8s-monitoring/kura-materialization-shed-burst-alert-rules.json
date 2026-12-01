@@ -1,0 +1,88 @@
+[
+  {
+    "annotations": {
+      "description": "The pod refused more than a thousand remote-execution reads at the response materialization limit in the last hour. Its transient pool, which Kura sizes from the memory floor, stayed full under sustained read concurrency. Clients retry, so this is backpressure, not loss, but a burst this size makes the read slow for the whole build. These sheds are the only thing that makes the kura-controller raise an instance's learned memory floor: once a pod sheds 10 or more in a six-hour window, it raises the floor one band, up to the plan's spec.memoryFloorMaxMib (Enterprise 4096 MiB, Pro 2048 MiB, Air none), and that growth rolls the pods. To see whether the floor grew or is still capped, read the instance's status.memoryAutosize (floorMib, bucketWantedMib, scheduleCapMib). An instance already at its max needs a plan or profile decision.",
+      "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#kura-remote-execution-read-shed-burst",
+      "summary": "Kura pod {{ $labels.pod }} in {{ $labels.region }} refused {{ $values.A.Value | printf \"%.0f\" }} remote-execution reads at the materialization limit in the last hour ({{ $labels.cluster }})"
+    },
+    "condition": "C",
+    "data": [
+      {
+        "datasourceUid": "cg3i1jh2k1v5sb",
+        "model": {
+          "editorMode": "code",
+          "expr": "max by (cluster, region, pod) (\n  increase(kura_capacity_sheds_total_total{kind=\"reapi_materialization\"}[1h])\n  * on (cluster, pod) group_left(region) sgn(topk by (cluster, pod) (1, timestamp((max by (cluster, pod, region) (kura_node_geo_info{cluster=\"tuist-production\"})))))\n)",
+          "instant": true,
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "range": false,
+          "refId": "A"
+        },
+        "queryType": "",
+        "refId": "A",
+        "relativeTimeRange": {
+          "from": 3900,
+          "to": 0
+        }
+      },
+      {
+        "datasourceUid": "__expr__",
+        "model": {
+          "conditions": [
+            {
+              "evaluator": {
+                "params": [
+                  1000
+                ],
+                "type": "gt"
+              },
+              "operator": {
+                "type": "and"
+              },
+              "query": {
+                "params": [
+                  "C"
+                ]
+              },
+              "reducer": {
+                "params": [],
+                "type": "last"
+              },
+              "type": "query"
+            }
+          ],
+          "datasource": {
+            "type": "__expr__",
+            "uid": "__expr__"
+          },
+          "expression": "A",
+          "intervalMs": 1000,
+          "maxDataPoints": 43200,
+          "refId": "C",
+          "type": "threshold"
+        },
+        "queryType": "expression",
+        "refId": "C",
+        "relativeTimeRange": {
+          "from": 0,
+          "to": 0
+        }
+      }
+    ],
+    "execErrState": "KeepLast",
+    "folderUID": "df5dn1g4rckxsf",
+    "for": "0s",
+    "isPaused": false,
+    "keep_firing_for": "0s",
+    "labels": {
+      "severity": "warning"
+    },
+    "noDataState": "OK",
+    "notification_settings": null,
+    "orgID": 1,
+    "record": null,
+    "ruleGroup": "Cache",
+    "title": "Kura - remote-execution read shed burst",
+    "uid": "kura-reapi-shed-burst"
+  }
+]

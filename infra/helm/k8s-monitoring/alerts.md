@@ -5887,6 +5887,53 @@ matching rise in that counter come from the other read sites, which stay
 try-only: they are reached holding admission from another path, so waiting
 there would be hold-and-wait on the pool they are waiting for.
 
+### Kura remote-execution read shed burst
+
+Proposed. Not yet created in Grafana.
+
+```promql
+max by (cluster, region, pod) (
+  increase(kura_capacity_sheds_total_total{kind="reapi_materialization"}[1h])
+  * on (cluster, pod) group_left(region) sgn(topk by (cluster, pod) (1, timestamp((max by (cluster, pod, region) (kura_node_geo_info{cluster="tuist-production"})))))
+)
+```
+
+- Threshold: `> 1000`, as a separate threshold expression on `A`; the alert
+  value is the pod's sheds in the last hour
+- Pending period: none (group `Cache` evaluates every 5 minutes)
+- Severity: warning
+- Production Pulse only (`cg3i1jh2k1v5sb`). Folder `Alerts`, group `Cache`.
+  No contact point on the rule: the policy tree sends it to Slack, and it
+  never pages. **No Data: Normal**, **Error: Keep Last State**, like
+  **Kura shedding remote-execution reads**.
+- Summary: `Kura pod {{ $labels.pod }} in {{ $labels.region }} refused
+  {{ $values.A.Value | printf "%.0f" }} remote-execution reads at the
+  materialization limit in the last hour ({{ $labels.cluster }})`
+- Recorded in
+  [`kura-materialization-shed-burst-alert-rules.json`](kura-materialization-shed-burst-alert-rules.json)
+  (UID `kura-reapi-shed-burst`) and tested by
+  `test-kura-materialization-shed-burst-alert.py` with promtool. Grafana does
+  not import the JSON; create the rule separately.
+
+The kura-controller's learned memory floor (`memory_autosize.go`) responds
+only to `reapi_materialization` sheds. It raises an instance's floor one band
+once a pod sheds at least 10 in a six-hour window, up to the plan's
+`spec.memoryFloorMaxMib` (Enterprise 4096 MiB, Pro 2048 MiB, Air none), and
+each raise rolls the pods. This rule therefore also signals that a floor is
+about to grow. After it fires, read the instance's `status.memoryAutosize`:
+`floorMib` above `spec.memoryFloorMib` means the floor grew, and
+`scheduleCapMib` means the scheduler could not place the larger floor. If an
+instance at its max keeps firing, it needs a plan or profile decision, not
+more autosizing.
+
+**Kura shedding remote-execution reads** fires at more than 10 sheds in
+15 minutes, which is pool saturation of any size. This rule picks out the
+bursts that slow a build. The threshold comes from the 30 days to 2026-12-01.
+Pinterest's us-east pod 1 had five bursts between 2026-11-20 and 11-26, of
+1,251 to about 24,000 sheds in an hour. Every other pod stayed at or below
+217 in any hour: Pinterest's pod 0 reached 217 on 11-17, and n26's us-east
+pod 1 reached 58 on 11-24 (57 that day). The rule fires on each Pinterest burst and on nothing else.
+
 ### Kura shedding remote-execution writes
 
 Live as [rule `cg1z5gl5b2tc0e`](https://tuist.grafana.net/alerting/grafana/cg1z5gl5b2tc0e/view) since 2026-10-22.
