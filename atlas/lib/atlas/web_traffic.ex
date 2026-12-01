@@ -1,0 +1,319 @@
+defmodule Atlas.WebTraffic do
+  @moduledoc """
+  Traffic of Tuist's public sites, tuist.dev (marketing and documentation
+  pages) and struo.run: pageviews and visits per site, day, page, blog post,
+  referring site and campaign.
+
+  The Tuist server records it (see `Tuist.Marketing.Attribution.record_pageview/1`
+  in `server/`) as ClickHouse `marketing_pageviews`, one anonymous row per page
+  a browser rendered, reported by a cookieless beacon. Atlas reads it through
+  `Atlas.TuistServer`'s read-only ClickHouse proxy and stores no copy.
+
+    * A pageview is a page a browser rendered. A visit is an entrance: a
+      pageview with no `Referer` or one from another site. Nothing identifies
+      a visitor, so there are no unique visitors: one person opening the site
+      twice from a search result is two visits.
+    * Humans are approximated, not verified: the beacon runs only after the page
+      renders, skips browsers that declare automation (`navigator.webdriver`)
+      and prerendered pages nobody opened, and the server drops user agents
+      that name themselves crawlers, previews or scripts and rate-limits each
+      address. Headless browsers that hide it are still counted.
+    * Known noise is counted separately rather than in the totals: internal
+      smoke-test traffic (`@internal_campaigns`) and entrances from scraper or
+      GitHub-mirror sites (`@scraper_hosts`).
+    * Counting began when the beacon shipped (`tracking_since`). A window that
+      starts before it is partial, and its trend is not growth.
+  """
+
+  alias Atlas.TuistServer
+
+  require Logger
+
+  # Campaigns Tuist's own automation uses, such as Amp's production smoke
+  # checks of the landing flow.
+  @internal_campaigns ["amp-prod-smoke"]
+
+  # Sites that mirror GitHub or scrape pages and link back to them. Their
+  # entrances are bots or mirrors, not people choosing Tuist.
+  @scraper_hosts ["coder.social", "githubhelp.com", "git.chanpinqingbaoju.com", "pandabuygo.com"]
+
+  @sites ["tuist.dev", "struo.run"]
+  @default_limit 25
+  @max_limit 100
+
+  def sites, do: @sites
+  def internal_campaigns, do: @internal_campaigns
+  def scraper_hosts, do: @scraper_hosts
+
+  @doc """
+  Measures the inclusive `{start_date, end_date}` window (UTC days),
+  optionally for one `:site`, with `:limit` rows per ranking.
+
+  Returns `{:ok, report}` with `sites` (per site: `pageviews`, `visits`,
+  their `previous_*` counts for the equally long window before,
+  `tracking_since` and `comparable`, false when that earlier window predates
+  tracking), `excluded` (internal and scraper pageviews and visits),
+  `series` (per site and day), and the rankings `pages`, `blog_posts`,
+  `referrers` and `campaigns`. `{:error, :not_configured}` without a
+  reachable Tuist server; `{:error, reason}` when a query fails.
+  """
+  def report({%Date{} = start_date, %Date{} = end_date}, opts \\ []) do
+    ch_query = Keyword.get(opts, :ch_query, &TuistServer.clickhouse_query/2)
+    configured_fun = Keyword.get(opts, :configured?, &TuistServer.configured?/0)
+    limit = opts |> Keyword.get(:limit, @default_limit) |> min(@max_limit) |> max(1)
+    site = Keyword.get(opts, :site)
+
+    previous_start = Date.add(start_date, -(Date.diff(end_date, start_date) + 1))
+
+    params = %{
+      "previous_ts" => "#{Date.to_iso8601(previous_start)} 00:00:00",
+      "start_ts" => "#{Date.to_iso8601(start_date)} 00:00:00",
+      "end_ts" => "#{Date.to_iso8601(Date.add(end_date, 1))} 00:00:00",
+      "site" => site || ""
+    }
+
+    run = fn sql, row_limit -> query(ch_query, sql, params, row_limit) end
+
+    if configured_fun.() do
+      with {:ok, summary} <- run.(summary_sql(), 10),
+           {:ok, since} <- run.(tracking_since_sql(), 10),
+           {:ok, series} <- run.(series_sql(), 2 * 400),
+           {:ok, pages} <- run.(pages_sql(""), limit),
+           {:ok, blog_posts} <- run.(pages_sql("AND match(path, '^/blog/[^/]+')"), limit),
+           {:ok, referrers} <- run.(referrers_sql(), limit),
+           {:ok, campaigns} <- run.(campaigns_sql(), limit) do
+        {:ok,
+         %{
+           sites: sites_summary(summary, since, previous_start),
+           excluded: excluded(summary),
+           series:
+             Enum.map(
+               series,
+               &%{
+                 site: &1["site"],
+                 date: parse_date(&1["day"]),
+                 pageviews: int(&1["pageviews"]),
+                 visits: int(&1["visits"])
+               }
+             ),
+           pages: Enum.map(pages, &page/1),
+           blog_posts: Enum.map(blog_posts, &page/1),
+           referrers: Enum.map(referrers, &referrer/1),
+           campaigns: Enum.map(campaigns, &campaign/1)
+         }}
+      end
+    else
+      {:error, :not_configured}
+    end
+  end
+
+  # Every query reads the window and the one before it, classifying each row
+  # once: `noise` names why a row is left out of the totals.
+  defp rows_cte do
+    internal = Enum.map_join(@internal_campaigns, " OR ", &"startsWith(campaign, #{literal(&1)})")
+    scrapers = Enum.map_join(@scraper_hosts, ", ", &literal/1)
+
+    """
+    WITH rows AS (
+      SELECT site, path, locale, entrance, referrer_host, source, medium, campaign, content, inserted_at,
+             inserted_at >= {start_ts:DateTime} AS current,
+             multiIf(#{internal}, 'internal',
+                     entrance AND (referrer_host IN (#{scrapers}) OR source IN (#{scrapers})), 'scraper',
+                     '') AS noise
+      FROM marketing_pageviews
+      WHERE inserted_at >= {previous_ts:DateTime} AND inserted_at < {end_ts:DateTime}
+        AND ({site:String} = '' OR site = {site:String})
+    )
+    """
+  end
+
+  defp summary_sql do
+    rows_cte() <>
+      """
+      SELECT site,
+             countIf(current AND noise = '') AS pageviews,
+             countIf(current AND noise = '' AND entrance) AS visits,
+             countIf(NOT current AND noise = '') AS previous_pageviews,
+             countIf(NOT current AND noise = '' AND entrance) AS previous_visits,
+             countIf(current AND noise = 'internal') AS internal_pageviews,
+             countIf(current AND noise = 'scraper') AS scraper_visits
+      FROM rows
+      GROUP BY site
+      ORDER BY site
+      """
+  end
+
+  defp tracking_since_sql do
+    """
+    SELECT site, toString(min(inserted_at)) AS since
+    FROM marketing_pageviews
+    WHERE ({site:String} = '' OR site = {site:String})
+    GROUP BY site
+    """
+  end
+
+  defp series_sql do
+    rows_cte() <>
+      """
+      SELECT site, toString(toDate(inserted_at)) AS day,
+             count() AS pageviews, countIf(entrance) AS visits
+      FROM rows
+      WHERE current AND noise = ''
+      GROUP BY site, day
+      ORDER BY site, day
+      """
+  end
+
+  # A page's visits are the visits that started on it (it was their landing
+  # page); its pageviews include views reached by links within the site.
+  defp pages_sql(filter) do
+    rows_cte() <>
+      """
+      SELECT site, path,
+             countIf(current) AS pageviews,
+             countIf(current AND entrance) AS visits,
+             countIf(NOT current) AS previous_pageviews,
+             toString(min(inserted_at)) AS first_seen
+      FROM rows
+      WHERE noise = '' #{filter}
+      GROUP BY site, path
+      HAVING pageviews > 0
+      ORDER BY pageviews DESC, visits DESC, site, path
+      LIMIT {limit:UInt32}
+      """
+  end
+
+  defp referrers_sql do
+    rows_cte() <>
+      """
+      SELECT site, referrer_host,
+             countIf(current) AS visits,
+             countIf(NOT current) AS previous_visits
+      FROM rows
+      WHERE noise = '' AND entrance
+      GROUP BY site, referrer_host
+      HAVING visits > 0
+      ORDER BY visits DESC, site, referrer_host
+      LIMIT {limit:UInt32}
+      """
+  end
+
+  defp campaigns_sql do
+    rows_cte() <>
+      """
+      SELECT site, source, medium, campaign, content,
+             countIf(current) AS visits,
+             countIf(NOT current) AS previous_visits
+      FROM rows
+      WHERE noise = '' AND entrance AND source != ''
+      GROUP BY site, source, medium, campaign, content
+      HAVING visits > 0
+      ORDER BY visits DESC, site, source, campaign, content
+      LIMIT {limit:UInt32}
+      """
+  end
+
+  defp query(ch_query, sql, params, row_limit) do
+    case ch_query.(sql, params: Map.put(params, "limit", row_limit), limit: row_limit) do
+      {:ok, %{"rows" => rows}} when is_list(rows) ->
+        {:ok, rows}
+
+      {:error, reason} ->
+        Logger.warning("Web traffic query failed: #{inspect(reason)}")
+        {:error, reason}
+    end
+  end
+
+  defp sites_summary(summary, since, previous_start) do
+    since = Map.new(since, &{&1["site"], parse_datetime(&1["since"])})
+
+    Enum.map(summary, fn row ->
+      tracking_since = since[row["site"]]
+
+      %{
+        site: row["site"],
+        pageviews: int(row["pageviews"]),
+        visits: int(row["visits"]),
+        previous_pageviews: int(row["previous_pageviews"]),
+        previous_visits: int(row["previous_visits"]),
+        tracking_since: tracking_since,
+        comparable:
+          not is_nil(tracking_since) and
+            Date.before?(DateTime.to_date(tracking_since), previous_start)
+      }
+    end)
+  end
+
+  defp excluded(summary) do
+    %{
+      internal_pageviews: summary |> Enum.map(&int(&1["internal_pageviews"])) |> Enum.sum(),
+      scraper_visits: summary |> Enum.map(&int(&1["scraper_visits"])) |> Enum.sum(),
+      internal_campaigns: @internal_campaigns,
+      scraper_hosts: @scraper_hosts
+    }
+  end
+
+  defp page(row) do
+    %{
+      site: row["site"],
+      path: row["path"],
+      pageviews: int(row["pageviews"]),
+      visits: int(row["visits"]),
+      previous_pageviews: int(row["previous_pageviews"]),
+      first_seen: parse_datetime(row["first_seen"])
+    }
+  end
+
+  defp referrer(row) do
+    %{
+      site: row["site"],
+      referrer_host: row["referrer_host"],
+      visits: int(row["visits"]),
+      previous_visits: int(row["previous_visits"])
+    }
+  end
+
+  defp campaign(row) do
+    %{
+      site: row["site"],
+      source: row["source"],
+      medium: row["medium"],
+      campaign: row["campaign"],
+      content: row["content"],
+      visits: int(row["visits"]),
+      previous_visits: int(row["previous_visits"])
+    }
+  end
+
+  # Only constants of this module are inlined into SQL.
+  defp literal(value), do: "'" <> String.replace(value, ~r/['\\]/, "\\\\\\0") <> "'"
+
+  defp parse_date(value) when is_binary(value) do
+    case Date.from_iso8601(String.slice(value, 0, 10)) do
+      {:ok, date} -> date
+      _ -> nil
+    end
+  end
+
+  defp parse_date(_value), do: nil
+
+  defp parse_datetime(value) when is_binary(value) do
+    case NaiveDateTime.from_iso8601(value) do
+      {:ok, naive} -> DateTime.from_naive!(naive, "Etc/UTC")
+      _ -> nil
+    end
+  end
+
+  defp parse_datetime(_value), do: nil
+
+  defp int(value) when is_integer(value), do: value
+
+  defp int(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {int, _rest} -> int
+      :error -> 0
+    end
+  end
+
+  defp int(_value), do: 0
+end

@@ -1,0 +1,67 @@
+defmodule Atlas.WebTrafficTest do
+  use ExUnit.Case, async: true
+
+  alias Atlas.WebTraffic
+
+  @range {~D[2026-11-26], ~D[2026-11-27]}
+
+  # Answers each query by what it selects, and records the SQL it was sent.
+  defp ch_query(test_pid) do
+    fn sql, opts ->
+      send(test_pid, {:sql, sql, opts})
+
+      rows =
+        cond do
+          sql =~ "AS internal_pageviews" ->
+            [
+              %{
+                "site" => "tuist.dev",
+                "pageviews" => "4",
+                "visits" => "2",
+                "previous_pageviews" => "3",
+                "previous_visits" => "1",
+                "internal_pageviews" => "1",
+                "scraper_visits" => "1"
+              }
+            ]
+
+          sql =~ "AS since" ->
+            [%{"site" => "tuist.dev", "since" => "2026-11-26 10:00:00.000000"}]
+
+          true ->
+            []
+        end
+
+      {:ok, %{"rows" => rows}}
+    end
+  end
+
+  test "reports totals, excluded noise and whether the trend is comparable" do
+    assert {:ok, report} = WebTraffic.report(@range, ch_query: ch_query(self()), configured?: fn -> true end)
+
+    # Tracking began inside the earlier window, so its counts are not a baseline.
+    assert [%{site: "tuist.dev", pageviews: 4, visits: 2, previous_visits: 1, comparable: false}] = report.sites
+    assert %{internal_pageviews: 1, scraper_visits: 1} = report.excluded
+  end
+
+  test "classifies internal campaigns and scraper referrers in every query, and passes the site and limit" do
+    WebTraffic.report(@range, ch_query: ch_query(self()), configured?: fn -> true end, site: "struo.run", limit: 500)
+
+    assert_received {:sql, sql, opts}
+    assert sql =~ "startsWith(campaign, 'amp-prod-smoke')"
+    assert sql =~ "'coder.social'"
+    assert opts[:params]["site"] == "struo.run"
+    assert opts[:params]["previous_ts"] == "2026-11-24 00:00:00"
+    assert opts[:params]["end_ts"] == "2026-11-28 00:00:00"
+
+    assert_received {:sql, _sql, _opts}
+    assert_received {:sql, _sql, _opts}
+    assert_received {:sql, pages_sql, pages_opts}
+    assert pages_sql =~ "LIMIT {limit:UInt32}"
+    assert pages_opts[:params]["limit"] == 100
+  end
+
+  test "is unavailable without a Tuist server" do
+    assert {:error, :not_configured} = WebTraffic.report(@range, configured?: fn -> false end)
+  end
+end
