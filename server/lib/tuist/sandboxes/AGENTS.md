@@ -175,7 +175,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   caller; NULL for a request of 16 GiB or more), held at its request by the
   balloon. The ceiling is ours, as Modal's machine is: callers pick only the
   request. Placement charges a bursting sandbox
-  max(request, its last reported Pss, `metered_memory_bytes`), and a report
+  max(request, its last reported Pss, `metered_memory_bytes`), and a warm
+  archive restore, while `creating` or `loading_since`, at least the
+  archive's stored memory (`archive_memory.memory_bytes`), which the restore
+  installs before the balloon holds the guest again, and a report
   showing a burst calls `Capacity.grow_for_bursts/1`, which grows the
   carve-out a step. When the grant or ceiling refuses, it pauses idle
   sandboxes, those most above their request first; never one with a

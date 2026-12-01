@@ -1047,9 +1047,14 @@ func (m *Manager) CapBursts(ctx context.Context, pressed func()) {
 		m.mu.Lock()
 		for _, sb := range m.sandboxes {
 			sb.mu.Lock()
-			meta, running := sb.meta, sb.inst != nil && sb.meta.State == protocol.StateRunning
+			meta := sb.meta
 			sb.mu.Unlock()
-			if !running || meta.BalloonTargetMiB() <= 0 {
+			// Every bursting VM with a cgroup, not only running ones: a warm
+			// archive restore installs the whole stored memory image (15.5
+			// GiB of a guest with an 8 GiB request) before its agent answers
+			// and its balloon is held, and uncapped it OOM-killed the vmm
+			// container with every VM in it (production, 2026-12-01).
+			if meta.BalloonTargetMiB() <= 0 {
 				continue
 			}
 			if current, ok := m.cgroups.MemoryCurrent(meta.ID); ok {

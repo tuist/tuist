@@ -131,14 +131,34 @@ defmodule Tuist.Sandboxes.Capacity do
   # carve-out's headroom, so a burst throttles instead of OOM-killing the
   # VMM, and `grow_for_bursts/1` grows the carve-out as reports show
   # bursts using it.
+  #
+  # A warm restore from an archive holds the memory image's stored bytes
+  # until its balloon holds the guest again, however little it held before
+  # its pause, so it is charged at least those while it restores
+  # (`restore_bytes/1`). Charged at its request, an archive of 15.5 GiB for
+  # an 8 GiB request OOM-killed two nodes' vmm containers (production,
+  # 2026-12-01).
   def charge_bytes(%{memory_mb: memory_mb} = sandbox) when is_integer(memory_mb) do
     request = memory_mb * @mib + @vm_overhead_bytes
 
-    case {Map.get(sandbox, :memory_limit_mb), Map.get(sandbox, :metered_memory_bytes)} do
-      {limit, used} when is_integer(limit) and is_integer(used) -> max(request, used)
-      _not_bursting -> request
-    end
+    used =
+      case {Map.get(sandbox, :memory_limit_mb), Map.get(sandbox, :metered_memory_bytes)} do
+        {limit, used} when is_integer(limit) and is_integer(used) -> used
+        _not_bursting -> 0
+      end
+
+    Enum.max([request, used, restore_bytes(sandbox)])
   end
+
+  # While it is placed and booting (`creating`), or running before its node
+  # reported the memory loaded (`loading_since`).
+  defp restore_bytes(%{archive_memory: %{"memory_bytes" => bytes} = memory} = sandbox) when is_integer(bytes) do
+    if Map.get(sandbox, :state) == :creating or Map.has_key?(memory, "loading_since"),
+      do: bytes + @vm_overhead_bytes,
+      else: 0
+  end
+
+  defp restore_bytes(_sandbox), do: 0
 
   @doc "What a sandbox is billed for at least: its memory request and the VMM's overhead."
   def request_bytes(%{memory_mb: memory_mb}) when is_integer(memory_mb), do: memory_mb * @mib + @vm_overhead_bytes
@@ -527,17 +547,28 @@ defmodule Tuist.Sandboxes.Capacity do
             {count(s.id), coalesce(sum(s.memory_mb), 0),
              type(
                fragment(
-                 "COALESCE(SUM(GREATEST(? - ? * 1048576::bigint - ?, 0)) FILTER (WHERE ? IS NOT NULL), 0)::bigint",
+                 """
+                 COALESCE(SUM(GREATEST(GREATEST(
+                   CASE WHEN ? IS NOT NULL THEN ? END,
+                   CASE WHEN ? = 'creating' OR ?->>'loading_since' IS NOT NULL
+                     THEN (?->>'memory_bytes')::bigint + ? END
+                 ) - ? * 1048576::bigint - ?, 0)), 0)::bigint
+                 """,
+                 s.memory_limit_mb,
                  s.metered_memory_bytes,
-                 s.memory_mb,
+                 s.state,
+                 s.archive_memory,
+                 s.archive_memory,
                  ^@vm_overhead_bytes,
-                 s.memory_limit_mb
+                 s.memory_mb,
+                 ^@vm_overhead_bytes
                ),
                :integer
              )}
       )
 
-    # `charge_bytes/1` of each: the requests, and what bursts hold past them.
+    # `charge_bytes/1` of each: the requests, and what bursts and warm
+    # archive restores hold past them.
     memory_mb * @mib + count * @vm_overhead_bytes + burst_bytes
   end
 

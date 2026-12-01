@@ -831,6 +831,9 @@ defmodule Tuist.Sandboxes.Archives do
   defp archive_memory(%{"tail_offset" => offset, "tail_sha256" => sha256, "compat" => compat} = data, node)
        when is_integer(offset) and offset > 0 and is_binary(sha256) and is_binary(compat) do
     memory = %{"tail_offset" => offset, "tail_sha256" => sha256, "compat" => compat, "node" => node}
+    # What a warm restore installs before its balloon holds the guest again
+    # (`Capacity.charge_bytes/1`).
+    memory = if is_integer(data["memory_bytes"]), do: Map.put(memory, "memory_bytes", data["memory_bytes"]), else: memory
     memory = if data["lazy_disks"] == true, do: Map.put(memory, "lazy_disks", true), else: memory
     if data["disks_synced"] == false, do: Map.put(memory, "warm_only", true), else: memory
   end

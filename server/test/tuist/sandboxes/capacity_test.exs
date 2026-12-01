@@ -106,6 +106,40 @@ defmodule Tuist.Sandboxes.CapacityTest do
       # The first holds 9000 MiB; the rest are charged their 4 GiB request.
       assert Capacity.reserved_bytes(node) == 9000 * @mib + 3 * (4096 + 64) * @mib
     end
+
+    test "a warm archive restore is charged its stored memory until its node reports it loaded", %{template: template} do
+      node = node_name()
+      memory = %{"tail_offset" => 1, "tail_sha256" => "x", "compat" => "c", "memory_bytes" => 15_000 * @mib}
+
+      restore = fn state, memory, used ->
+        sandbox_fixture(
+          template: template,
+          state: state,
+          node_name: node,
+          memory_mb: 8192,
+          memory_limit_mb: 16_384,
+          metered_memory_bytes: used,
+          archive_memory: memory
+        )
+      end
+
+      # Placed and booting, then running while the memory loads: the stored
+      # 15,000 MiB, not the 8 GiB request nor the 1 GiB it held at its pause.
+      creating = restore.(:creating, memory, 1024 * @mib)
+      loading = restore.(:running, Map.put(memory, "loading_since", "2026-12-01T09:22:00Z"), 1024 * @mib)
+      # Loaded: back to max(request, use).
+      loaded = restore.(:running, Map.put(memory, "loaded", true), 1024 * @mib)
+      # A restore of a memory smaller than the request keeps the request.
+      small = restore.(:creating, Map.put(memory, "memory_bytes", 1024 * @mib), nil)
+
+      assert Capacity.charge_bytes(creating) == (15_000 + 64) * @mib
+      assert Capacity.charge_bytes(loading) == (15_000 + 64) * @mib
+      assert Capacity.charge_bytes(loaded) == (8192 + 64) * @mib
+      assert Capacity.charge_bytes(small) == (8192 + 64) * @mib
+
+      assert Capacity.reserved_bytes(node) ==
+               Enum.sum(Enum.map([creating, loading, loaded, small], &Capacity.charge_bytes/1))
+    end
   end
 
   describe "place/1" do
