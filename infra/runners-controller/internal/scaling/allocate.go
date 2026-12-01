@@ -71,6 +71,21 @@ type PoolDemand struct {
 	// actually seat for that shape. Empty opts the pool out of the cap.
 	// See AllocateCompute's `shapeCaps`.
 	ShapeKey string
+
+	// LoadSeats is how many Pods of the pool's shape (or whole-host group)
+	// the fleet's nodes could seat if no sandbox held any of them. Load may
+	// fill a shape cap up to it rather than the cap itself: a sandbox is
+	// not a permanent tenant, and a queued job with no Pod has no Pending
+	// Pod to start a host reservation or show its wait. Warm tiers stay
+	// within the cap. Zero leaves load to the cap.
+	LoadSeats int32
+
+	// ProtectedFloor is the pool's minWarmPoolFloor when sandboxes may not
+	// reclaim its floor (protectFloorFromSandboxes), else 0. Inside a
+	// shape cap those warm runners are seated with load, up to LoadSeats:
+	// a floor runner replaced after its job must not lose its host to a
+	// sandbox for lack of a Pending Pod to reserve one.
+	ProtectedFloor int32
 }
 
 // AllocateCompute distributes `fleetCapacity` across pools sharing a
@@ -373,10 +388,26 @@ func capByShape(pools []PoolDemand, shapeCaps map[string]int32) []PoolDemand {
 
 		sort.Slice(members, func(a, b int) bool { return out[members[a]].Name < out[members[b]].Name })
 
+		// Load and a protected floor may use the seats an empty fleet has
+		// for the shape: the Pods above the cap go Pending, which is what
+		// starts a reservation once a host can seat one. Every later tier
+		// shares what is left of the cap.
+		loadLimit := limit
+		for _, i := range members {
+			loadLimit = max(loadLimit, out[i].LoadSeats)
+		}
+
 		granted := make([]int32, len(members))
-		remaining := limit
-		ceilings := []func(PoolDemand) int32{loadCeiling, baselineCeiling, learnedBaselineCeiling, activeFloorCeiling, inUseFloorCeiling, floorCeiling, targetCeiling}
+		remaining := loadLimit
+		ceilings := []func(PoolDemand) int32{seatedFirstCeiling, baselineCeiling, learnedBaselineCeiling, activeFloorCeiling, inUseFloorCeiling, floorCeiling, targetCeiling}
 		for phase, ceiling := range ceilings {
+			if phase == 1 {
+				var used int32
+				for _, g := range granted {
+					used += g
+				}
+				remaining = max(limit-used, 0)
+			}
 			// Every warm tier uses the byte allocator's ordering. Load and
 			// headroom retain round-robin placement inside the shape cap.
 			if phase > 0 && phase < len(ceilings)-1 {
@@ -463,6 +494,12 @@ func inUseFloorCeiling(p PoolDemand) int32 {
 		return floorCeiling(p)
 	}
 	return learnedBaselineCeiling(p)
+}
+
+// seatedFirstCeiling is capByShape's first tier: load, raised to the
+// protected floor.
+func seatedFirstCeiling(p PoolDemand) int32 {
+	return clampMax(max(clampMin(p.Load, 0), p.ProtectedFloor), targetCeiling(p))
 }
 
 func loadCeiling(p PoolDemand) int32 {

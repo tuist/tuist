@@ -2810,7 +2810,16 @@ runnersFleetLinux:
       # system. Needs cpu0-only reservedSystemCPUs (31 allocatable) on every
       # runner host.
       guestVCPUs: 15
+      # At 30 of a host's 31 CPUs a runner seats only on a host whose
+      # sandboxes request under one CPU, and sandbox growth reclaims idle
+      # runners, so on 2026-12-01 this shape had no seat for 17 minutes.
+      # Four protected warm runners (protectFloorFromSandboxes) hold four
+      # hosts whole: they cover the p95 of this pool's concurrency over the
+      # 14 days to 2026-12-01 (p95 4, p99 7, peak 14). Jobs past them wait
+      # for a host reservation.
       autoscaling:
+        minWarmPoolFloor: 4
+        protectFloorFromSandboxes: true
         maxLearnedWarmPoolFloor: 2
     # Ceiling shape, production-only. On exclusive CPUs since 2026-11-19, under
     # kata-qemu-64g, whose 6400Mi podFixed makes 70.25 GiB per Pod (67.5 GiB
@@ -2868,8 +2877,12 @@ runnersFleetLinux:
       memoryGb: 64
       exclusiveCPUs: true
       guestVCPUs: 15
+      # Two protected warm runners hold two hosts whole for this shape (see
+      # 16vcpu-32gb above); its peak was 6 over the 14 days to 2026-12-01.
+      # The learned floor above them yields to sandboxes.
       autoscaling:
-        minWarmPoolFloor: 1
+        minWarmPoolFloor: 2
+        protectFloorFromSandboxes: true
         maxLearnedWarmPoolFloor: 5
 
 # In-cluster Valkey backs the auth rate limiter (Hammer.Redis). The

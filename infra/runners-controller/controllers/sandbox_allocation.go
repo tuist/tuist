@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -111,6 +113,7 @@ func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev
 		return allocation
 	}
 	capacity := node.Status.Allocatable.Memory().Value()
+	protected := sandboxProtectedRunners(pods, fleetPools(fleet))
 	var used, reclaimable, cpuUsed, cpuReclaimable int64
 	for i := range pods {
 		pod := &pods[i]
@@ -133,7 +136,7 @@ func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev
 		used += memory
 		cpuUsed += cpu
 		member, ok := fleet.members[pod.Labels["tuist.dev/runner-pool"]]
-		if ok && pod.DeletionTimestamp.IsZero() && isIdle(pod) && isWarmCapacity(pod, member.pool) && !isStaleRunner(pod, member.pool) {
+		if ok && pod.DeletionTimestamp.IsZero() && isIdle(pod) && isWarmCapacity(pod, member.pool) && !isStaleRunner(pod, member.pool) && !protected[pod.UID] {
 			reclaimable += memory
 			cpuReclaimable += cpu
 		}
@@ -154,6 +157,50 @@ func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev
 	allocation.CPUFreeMilli = max(node.Status.Allocatable.Cpu().MilliValue()-cpuUsed, 0)
 	allocation.CPUReclaimableMilli = cpuReclaimable
 	return allocation
+}
+
+// fleetPools is the fleet's members by pool name.
+func fleetPools(fleet *fleetAllocation) map[string]*tuistv1.RunnerPool {
+	pools := make(map[string]*tuistv1.RunnerPool, len(fleet.members))
+	for name, member := range fleet.members {
+		pools[name] = member.pool
+	}
+	return pools
+}
+
+// sandboxProtectedRunners is the idle warm runners sandbox carve-outs may
+// not reclaim: for each pool with autoscaling.protectFloorFromSandboxes,
+// its minWarmPoolFloor longest-standing bound idle runners. Both the grant
+// (which reports them as neither free nor reclaimable) and the growth
+// retirement read this, so a host the floor holds is never offered to a
+// sandbox and never cleared for one.
+func sandboxProtectedRunners(pods []corev1.Pod, pools map[string]*tuistv1.RunnerPool) map[types.UID]bool {
+	byPool := map[string][]*corev1.Pod{}
+	for i := range pods {
+		pod := &pods[i]
+		pool := pools[pod.Labels["tuist.dev/runner-pool"]]
+		if pool == nil || pool.Spec.OS != "linux" || pool.Spec.Autoscaling == nil || !pool.Spec.Autoscaling.ProtectFloorFromSandboxes {
+			continue
+		}
+		if pod.Spec.NodeName == "" || !isAlive(pod) || !isIdle(pod) || !isWarmCapacity(pod, pool) || isStaleRunner(pod, pool) {
+			continue
+		}
+		byPool[pool.Name] = append(byPool[pool.Name], pod)
+	}
+	protected := map[types.UID]bool{}
+	for name, idle := range byPool {
+		sort.Slice(idle, func(a, b int) bool {
+			if !idle[a].CreationTimestamp.Equal(&idle[b].CreationTimestamp) {
+				return idle[a].CreationTimestamp.Before(&idle[b].CreationTimestamp)
+			}
+			return idle[a].Name < idle[b].Name
+		})
+		floor := int(pools[name].Spec.Autoscaling.MinWarmPoolFloorOrDefault())
+		for _, pod := range idle[:min(floor, len(idle))] {
+			protected[pod.UID] = true
+		}
+	}
+	return protected
 }
 
 // siblingMemory is what the grant counted the host's other carve-out at:

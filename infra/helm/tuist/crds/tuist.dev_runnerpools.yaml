@@ -254,6 +254,16 @@ spec:
                         idle above the pool's load while the pool has had a
                         job in the last day. 0 turns the learned floor off,
                         leaving only minWarmPoolFloor.
+                    protectFloorFromSandboxes:
+                      type: boolean
+                      default: false
+                      description: |
+                        Linux only. Keeps the pool's minWarmPoolFloor idle
+                        runners from being reclaimed by sandbox carve-outs:
+                        they are not reported as reclaimable and never
+                        retired for a carve-out's growth, so a runner that
+                        fills a host keeps it whole. Warm runners above the
+                        floor stay reclaimable.
                     maxReplicas:
                       type: integer
                       default: 0

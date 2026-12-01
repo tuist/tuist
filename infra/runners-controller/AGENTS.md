@@ -215,7 +215,11 @@ cancellable and leaves the reserve intact. See
     deterministically so each pool's reconcile marks only its own runners
     (`tuist.dev/preempted-for: sandboxes`, event
     `RunnerPodPreemptedForSandboxes`). Runners executing a job are never
-    chosen; the growth then waits for them to finish. Retired runners are
+    chosen; the growth then waits for them to finish. A Linux pool with
+    `autoscaling.protectFloorFromSandboxes` keeps its `minWarmPoolFloor`
+    longest-standing idle runners out of both the retirement and the grant's
+    reclaimable CPU and memory (`sandboxProtectedRunners`), so a shape that
+    fills a host (16 vCPU on 15 dedicated cores) keeps that many hosts whole. Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
     would otherwise retire another runner for it. While a growth waits, and
@@ -243,6 +247,11 @@ cancellable and leaves the reserve intact. See
     Per-node shape caps and reservation calculations subtract the same
     allocation plus the daemon's CPU request, including pending shrinks and
     terminating daemons. Never write the adjusted allocatable back to a Node.
+    Queued load, and a pool's protected floor, may exceed those caps, up to
+    the seats the hosts would have without sandboxes (`emptyFleetSeats`,
+    `PoolDemand.LoadSeats`): a queued job or floor runner then has a Pending
+    Pod, which starts a host reservation and shows its wait, instead of no
+    Pod at all.
     Remote execution workers on shared hosts (`tuist.dev/remote-execution-daemon`
     Pods in the same namespace) are a second daemon per node: they are
     subtracted the same way, and their grants and revocations are published as

@@ -335,6 +335,40 @@ func TestAllocateComputeShapeCapPrefersLoadOverWarmth(t *testing.T) {
 	}
 }
 
+// Queued jobs may ask for the seats an empty fleet has for their shape even
+// when sandboxes leave none, so they get Pending Pods that can start a host
+// reservation. Warm stock still only gets what the sandbox-adjusted cap
+// leaves: here nothing, since load already passed it.
+func TestAllocateComputeLoadUsesEmptyFleetSeatsWarmDoesNot(t *testing.T) {
+	const big = 64 * gib
+
+	pools := []PoolDemand{
+		{Name: "a-queued", PerPodCost: big, Load: 2, Floor: 4, MinWarmPoolFloor: 2, Target: 4, ShapeKey: "s", LoadSeats: 15},
+		{Name: "b-warm", PerPodCost: big, Floor: 2, MinWarmPoolFloor: 2, Target: 2, ShapeKey: "s", LoadSeats: 15},
+	}
+
+	got := AllocateCompute(pools, 1000*gib, map[string]int32{"s": 1})
+	if got["a-queued"] != 2 || got["b-warm"] != 0 {
+		t.Fatalf("want both queued jobs placed past the cap and no warm runners, got %v", got)
+	}
+
+	// A protected floor is seated with load: its warm runners get Pending
+	// Pods past the cap, while an unprotected sibling's floor still waits.
+	pools[0].Load, pools[0].ProtectedFloor = 0, 2
+	got = AllocateCompute(pools, 1000*gib, map[string]int32{"s": 1})
+	if got["a-queued"] != 2 || got["b-warm"] != 0 {
+		t.Fatalf("want the protected floor of 2 seated past the cap and no other warm runners, got %v", got)
+	}
+	pools[0].ProtectedFloor = 0
+
+	// Without empty-fleet seats load stays within the cap.
+	pools[0].LoadSeats, pools[1].LoadSeats = 0, 0
+	got = AllocateCompute(pools, 1000*gib, map[string]int32{"s": 0})
+	if got["a-queued"] != 0 || got["b-warm"] != 0 {
+		t.Fatalf("a zero cap without load seats must grant nothing, got %v", got)
+	}
+}
+
 // Two pools contending for a single seat must not both lose it, and the
 // winner must be the same on every reconcile.
 func TestAllocateComputeShapeCapSplitsDeterministically(t *testing.T) {

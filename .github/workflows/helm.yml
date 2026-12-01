@@ -180,6 +180,8 @@ jobs:
         run: python3 infra/helm/k8s-monitoring/test-runner-vm-oom-alert.py
       - name: Test runner queue time alert
         run: bash infra/helm/k8s-monitoring/test-runner-queue-time-alert.sh
+      - name: Test runner 16 vCPU queue alert
+        run: bash infra/helm/k8s-monitoring/test-runner-16vcpu-queue-alert.sh
       - name: Test remote execution alerts
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
       - name: Test alert copies split across Pulse environments

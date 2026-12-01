@@ -838,6 +838,9 @@ spec:
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
     {{- end }}
+    {{- if dig "protectFloorFromSandboxes" false $autoscaling }}
+    protectFloorFromSandboxes: true
+    {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}
   {{- with $shape.rollout }}

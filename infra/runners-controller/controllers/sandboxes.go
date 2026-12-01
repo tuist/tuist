@@ -432,6 +432,7 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 		}
 		free(node, max(gone.memory, 0), max(gone.cpuMilli, 0))
 	}
+	protected := sandboxProtectedRunners(pods.Items, pools)
 	candidates := map[string][]sandboxCandidate{}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
@@ -455,7 +456,7 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 			continue
 		}
 		owner, ok := pools[pod.Labels["tuist.dev/runner-pool"]]
-		if !ok || !isIdle(pod) || isStaleRunner(pod, owner) || !isWarmCapacity(pod, owner) {
+		if !ok || !isIdle(pod) || isStaleRunner(pod, owner) || !isWarmCapacity(pod, owner) || protected[pod.UID] {
 			continue
 		}
 		since, ok := warmSince(pod)

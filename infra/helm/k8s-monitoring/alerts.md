@@ -3389,6 +3389,52 @@ Then work through:
 - **Re-queued jobs.** `tuist_runners_job_requeued_count` rising means GitHub
   ran other jobs on the runners claimed for these.
 
+### Runner 16 vCPU job waiting over 5 minutes
+
+A dispatchable job on a Linux 16 vCPU pool has waited more than 5 minutes
+for a runner. Rule `runner-16vcpu-queue-over-5m`, folder `Alerts`, group
+`Runners`, recorded in
+[`runner-16vcpu-queue-alert-rules.json`](runner-16vcpu-queue-alert-rules.json)
+and created through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`. Merging the file does not provision Grafana:
+change the live rule and the file together.
+
+```promql
+max by (cluster, env, fleet) (
+  tuist_runners_queue_oldest_dispatchable_age_seconds{
+    env="production", fleet=~"tuist-tuist-runner-pool-linux-16vcpu-.*"
+  }
+) > 300
+```
+
+- Pending period 2 minutes, so a job has waited 7; severity warning; no
+  `affected_service`. `noDataState` OK: a pool with no queue has no series.
+- `test-runner-16vcpu-queue-alert.sh` checks the expression with promtool.
+
+These shapes run on 15 dedicated cores, 30 of a RISE-L's 31 allocatable
+CPUs, so a runner seats only on a host whose sandboxes request under one CPU.
+The fleet-wide 30-minute rule and the queue-time p90 rule both missed the
+first waits on 2026-12-01 (a 12-minute customer wait on `16vcpu-32gb`, then
+23 minutes on `16vcpu-64gb`): the first is too slow for one pool, and the
+second averages every Linux job. Over the 14 days to 2026-12-01 this
+condition held 13 times across the two pools, about once a day.
+
+Each pool keeps its `minWarmPoolFloor` warm runners out of sandbox reclaim
+(`protectFloorFromSandboxes`), and queued jobs past that floor get Pending
+Pods even when no host has a seat (the load tier is capped at empty-fleet
+seats, `PoolDemand.LoadSeats`), which starts a host reservation. When it
+fires:
+
+1. The pool's runner Pods: Pending ones and their scheduler reason
+   (`Insufficient cpu` means no host has 30 free CPUs). No Pod at all for a
+   queued job means the allocator granted nothing: check
+   `tuist_runners_autoscaler_allocated_replicas` and `_queued_jobs`.
+2. Whether a host is reserved for the pool (`tuist.dev/reserved-for`) and
+   whether hosts are out for `tuist.dev/disk-guard`.
+3. Sandbox CPU per host: agent `sandboxd` and `remote-execution-workers`
+   Pods in `tuist-sandboxes`. A reservation cannot clear a host whose
+   sandboxes hold more than one CPU; the job waits until one shrinks or ends.
+
 ### Runner fleet out of macOS capacity
 
 Says the cause rather than the symptom: the Scaleway macOS fleet has
