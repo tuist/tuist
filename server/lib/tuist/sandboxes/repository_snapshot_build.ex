@@ -5,6 +5,7 @@ defmodule Tuist.Sandboxes.RepositorySnapshotBuild do
   import Ecto.Query
 
   alias Tuist.Repo
+  alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Commands
 
   @primary_key {:id, :binary_id, autogenerate: false}
@@ -40,9 +41,15 @@ defmodule Tuist.Sandboxes.RepositorySnapshotBuild do
       environment_name: environment.name,
       repository: build.repository,
       setup_sha256: build.setup_sha256,
-      platform: Atom.to_string(environment.platform),
-      template: environment.template,
-      vcpus: environment.vcpus
+      # A Linux environment's Mac builds, and a repository setup's, run on
+      # the build's own platform, template and the default macOS shape.
+      platform: Atom.to_string(build.platform),
+      template: build.template,
+      vcpus:
+        if(build.platform == :darwin,
+          do: Sandboxes.platform_defaults(%{platform: :darwin}).vcpus,
+          else: environment.vcpus
+        )
     })
   end
 
@@ -135,12 +142,14 @@ defmodule Tuist.Sandboxes.RepositorySnapshotBuild do
     {Enum.map(builds, &serialize(&1, false)), Repo.aggregate(query, :count)}
   end
 
-  def get(account, id) do
+  def get(account, id, opts \\ []) do
+    logs? = Keyword.get(opts, :logs, true)
+
     case Ecto.UUID.cast(id) do
       {:ok, id} ->
         case Repo.one(from(b in __MODULE__, where: b.account_id == ^account.id and b.id == ^id)) do
           nil -> {:error, :not_found}
-          build -> {:ok, serialize(build, true)}
+          build -> {:ok, serialize(build, logs?)}
         end
 
       :error ->

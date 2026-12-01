@@ -60,14 +60,14 @@ msgstr ""
 msgid "Bad request"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:63
+#: lib/tuist_web/components/dashboard_navigation.ex:71
 #, elixir-autogen, elixir-format
 msgid "Billing"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:73
 #: lib/tuist_web/components/app_layout_components.ex:341
-#: lib/tuist_web/components/dashboard_navigation.ex:134
+#: lib/tuist_web/components/dashboard_navigation.ex:142
 #: lib/tuist_web/components/dashboard_search.ex:74
 #, elixir-autogen, elixir-format
 msgid "Build Runs"
@@ -75,15 +75,15 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:62
 #: lib/tuist_web/components/app_layout_components.ex:328
-#: lib/tuist_web/components/dashboard_navigation.ex:132
-#: lib/tuist_web/components/dashboard_navigation.ex:299
+#: lib/tuist_web/components/dashboard_navigation.ex:140
+#: lib/tuist_web/components/dashboard_navigation.ex:307
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:488
-#: lib/tuist_web/components/dashboard_navigation.ex:208
-#: lib/tuist_web/components/dashboard_navigation.ex:248
+#: lib/tuist_web/components/dashboard_navigation.ex:216
+#: lib/tuist_web/components/dashboard_navigation.ex:256
 #, elixir-autogen, elixir-format
 msgid "Bundles"
 msgstr ""
@@ -95,7 +95,7 @@ msgid "CI"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:279
-#: lib/tuist_web/components/dashboard_navigation.ex:190
+#: lib/tuist_web/components/dashboard_navigation.ex:198
 #, elixir-autogen, elixir-format
 msgid "Cache Runs"
 msgstr ""
@@ -111,7 +111,7 @@ msgstr ""
 msgid "Download macOS app"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:685
+#: lib/tuist_web/components/app_layout_components.ex:686
 #, elixir-autogen, elixir-format
 msgid "Emails"
 msgstr ""
@@ -123,13 +123,13 @@ msgstr ""
 msgid "Error"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:700
-#: lib/tuist_web/components/dashboard_navigation.ex:59
+#: lib/tuist_web/components/app_layout_components.ex:701
+#: lib/tuist_web/components/dashboard_navigation.ex:67
 #, elixir-autogen, elixir-format
 msgid "Errors"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:678
+#: lib/tuist_web/components/app_layout_components.ex:679
 #, elixir-autogen, elixir-format
 msgid "Flags"
 msgstr ""
@@ -145,14 +145,14 @@ msgstr ""
 msgid "Go to dashboard"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:708
+#: lib/tuist_web/components/app_layout_components.ex:709
 #: lib/tuist_web/live/ops_account_kura_deployment_live.html.heex:52
 #, elixir-autogen, elixir-format
 msgid "Grafana"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:605
-#: lib/tuist_web/components/dashboard_navigation.ex:245
+#: lib/tuist_web/components/app_layout_components.ex:606
+#: lib/tuist_web/components/dashboard_navigation.ex:253
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr ""
@@ -168,7 +168,7 @@ msgstr ""
 msgid "Invalid installation request. Please try again."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:672
+#: lib/tuist_web/components/app_layout_components.ex:673
 #: lib/tuist_web/components/dashboard_navigation.ex:31
 #, elixir-autogen, elixir-format
 msgid "Jobs"
@@ -179,7 +179,7 @@ msgstr ""
 msgid "Learn more"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:666
+#: lib/tuist_web/components/app_layout_components.ex:667
 #, elixir-autogen, elixir-format
 msgid "LiveDashboard"
 msgstr ""
@@ -189,14 +189,14 @@ msgstr ""
 msgid "Log out"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:50
+#: lib/tuist_web/components/dashboard_navigation.ex:58
 #, elixir-autogen, elixir-format
 msgid "Members"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:262
-#: lib/tuist_web/components/dashboard_navigation.ex:188
-#: lib/tuist_web/components/dashboard_navigation.ex:300
+#: lib/tuist_web/components/dashboard_navigation.ex:196
+#: lib/tuist_web/components/dashboard_navigation.ex:308
 #, elixir-autogen, elixir-format
 msgid "Module Cache"
 msgstr ""
@@ -259,7 +259,7 @@ msgid "Operations"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:32
-#: lib/tuist_web/components/dashboard_navigation.ex:131
+#: lib/tuist_web/components/dashboard_navigation.ex:139
 #: lib/tuist_web/live/ops_database_live.html.heex:8
 #: lib/tuist_web/live/pulse_error_live.ex:151
 #: lib/tuist_web/live/pulse_error_live.ex:167
@@ -282,7 +282,7 @@ msgid "Prev"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:476
-#: lib/tuist_web/components/dashboard_navigation.ex:207
+#: lib/tuist_web/components/dashboard_navigation.ex:215
 #: lib/tuist_web/components/dashboard_search.ex:76
 #: lib/tuist_web/controllers/dashboard_search_controller.ex:136
 #, elixir-autogen, elixir-format
@@ -305,15 +305,15 @@ msgstr ""
 msgid "Server error"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:65
-#: lib/tuist_web/components/dashboard_navigation.ex:237
-#: lib/tuist_web/components/dashboard_navigation.ex:244
+#: lib/tuist_web/components/dashboard_navigation.ex:73
+#: lib/tuist_web/components/dashboard_navigation.ex:245
+#: lib/tuist_web/components/dashboard_navigation.ex:252
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:500
-#: lib/tuist_web/components/dashboard_navigation.ex:312
+#: lib/tuist_web/components/dashboard_navigation.ex:320
 #, elixir-autogen, elixir-format
 msgid "Project Settings"
 msgstr ""
@@ -333,7 +333,7 @@ msgstr ""
 msgid "Sorry, you made too many requests. Please try again later."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:692
+#: lib/tuist_web/components/app_layout_components.ex:693
 #, elixir-autogen, elixir-format
 msgid "Storage"
 msgstr ""
@@ -345,7 +345,7 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:127
 #: lib/tuist_web/components/app_layout_components.ex:398
-#: lib/tuist_web/components/dashboard_navigation.ex:144
+#: lib/tuist_web/components/dashboard_navigation.ex:152
 #: lib/tuist_web/components/dashboard_search.ex:73
 #, elixir-autogen, elixir-format
 msgid "Test Cases"
@@ -353,7 +353,7 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:115
 #: lib/tuist_web/components/app_layout_components.ex:383
-#: lib/tuist_web/components/dashboard_navigation.ex:140
+#: lib/tuist_web/components/dashboard_navigation.ex:148
 #: lib/tuist_web/components/dashboard_search.ex:75
 #, elixir-autogen, elixir-format
 msgid "Test Runs"
@@ -361,8 +361,8 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:104
 #: lib/tuist_web/components/app_layout_components.ex:370
-#: lib/tuist_web/components/dashboard_navigation.ex:138
-#: lib/tuist_web/components/dashboard_navigation.ex:298
+#: lib/tuist_web/components/dashboard_navigation.ex:146
+#: lib/tuist_web/components/dashboard_navigation.ex:306
 #, elixir-autogen, elixir-format
 msgid "Tests"
 msgstr ""
@@ -427,8 +427,8 @@ msgstr ""
 msgid "Too many requests."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:747
-#: lib/tuist_web/components/app_layout_components.ex:785
+#: lib/tuist_web/components/app_layout_components.ex:748
+#: lib/tuist_web/components/app_layout_components.ex:786
 #, elixir-autogen, elixir-format
 msgid "Tuist Icon"
 msgstr ""
@@ -455,7 +455,7 @@ msgid "Unknown"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:318
-#: lib/tuist_web/components/dashboard_navigation.ex:181
+#: lib/tuist_web/components/dashboard_navigation.ex:189
 #, elixir-autogen, elixir-format
 msgid "Xcode Cache"
 msgstr ""
@@ -499,7 +499,7 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:166
 #: lib/tuist_web/components/app_layout_components.ex:425
-#: lib/tuist_web/components/dashboard_navigation.ex:145
+#: lib/tuist_web/components/dashboard_navigation.ex:153
 #, elixir-autogen, elixir-format
 msgid "Flaky Tests"
 msgstr ""
@@ -521,19 +521,19 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:177
 #: lib/tuist_web/components/app_layout_components.ex:436
-#: lib/tuist_web/components/dashboard_navigation.ex:146
+#: lib/tuist_web/components/dashboard_navigation.ex:154
 #, elixir-autogen, elixir-format
 msgid "Quarantined Tests"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:291
-#: lib/tuist_web/components/dashboard_navigation.ex:196
+#: lib/tuist_web/components/dashboard_navigation.ex:204
 #, elixir-autogen, elixir-format
 msgid "Generations"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:467
-#: lib/tuist_web/components/dashboard_navigation.ex:183
+#: lib/tuist_web/components/dashboard_navigation.ex:191
 #, elixir-autogen, elixir-format
 msgid "Gradle Cache"
 msgstr ""
@@ -543,8 +543,8 @@ msgstr ""
 msgid "Create project"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:635
-#: lib/tuist_web/components/dashboard_navigation.ex:62
+#: lib/tuist_web/components/app_layout_components.ex:636
+#: lib/tuist_web/components/dashboard_navigation.ex:70
 #: lib/tuist_web/live/bazel_cache_live.ex:24
 #: lib/tuist_web/live/ops_cache_live.html.heex:3
 #, elixir-autogen, elixir-format
@@ -556,7 +556,7 @@ msgstr ""
 msgid "The preview APK doesn't exist or has expired."
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:56
+#: lib/tuist_web/components/dashboard_navigation.ex:64
 #: lib/tuist_web/live/components/machine_metrics_charts.ex:85
 #, elixir-autogen, elixir-format
 msgid "Metrics"
@@ -575,7 +575,7 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:192
 #: lib/tuist_web/components/app_layout_components.ex:447
-#: lib/tuist_web/components/dashboard_navigation.ex:148
+#: lib/tuist_web/components/dashboard_navigation.ex:156
 #, elixir-autogen, elixir-format
 msgid "Shards"
 msgstr ""
@@ -680,7 +680,7 @@ msgstr ""
 msgid "Dashboard"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:648
+#: lib/tuist_web/components/app_layout_components.ex:649
 #: lib/tuist_web/live/ops_accounts_live.ex:19
 #: lib/tuist_web/live/ops_accounts_live.html.heex:3
 #: lib/tuist_web/live/ops_accounts_live.html.heex:5
@@ -688,7 +688,7 @@ msgstr ""
 msgid "Accounts"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:611
+#: lib/tuist_web/components/app_layout_components.ex:612
 #, elixir-autogen, elixir-format
 msgid "Authentication"
 msgstr ""
@@ -963,7 +963,7 @@ msgstr ""
 msgid "Japan"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:641
+#: lib/tuist_web/components/app_layout_components.ex:642
 #: lib/tuist_web/live/ops_account_live.html.heex:25
 #, elixir-autogen, elixir-format
 msgid "Kura"
@@ -1365,7 +1365,7 @@ msgstr ""
 msgid "GitHub Enterprise Server returned HTTP %{status} when converting the manifest. Check the server logs for the request body and retry."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:593
+#: lib/tuist_web/components/app_layout_components.ex:594
 #, elixir-autogen, elixir-format
 msgid "General"
 msgstr ""
@@ -1375,7 +1375,7 @@ msgstr ""
 msgid "Runners"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:61
+#: lib/tuist_web/components/dashboard_navigation.ex:69
 #, elixir-autogen, elixir-format
 msgid "Webhooks"
 msgstr ""
@@ -1473,7 +1473,7 @@ msgstr ""
 msgid "Could not read the cluster's Backup resources from the Kubernetes API — check the server ServiceAccount's RBAC on postgresql.cnpg.io."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:660
+#: lib/tuist_web/components/app_layout_components.ex:661
 #: lib/tuist_web/live/ops_database_live.html.heex:3
 #: lib/tuist_web/live/ops_database_live.html.heex:58
 #, elixir-autogen, elixir-format
@@ -1858,18 +1858,18 @@ msgstr ""
 msgid "Write lag (bytes)"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:64
+#: lib/tuist_web/components/dashboard_navigation.ex:72
 #, elixir-autogen, elixir-format
 msgid "Usage"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:768
+#: lib/tuist_web/components/app_layout_components.ex:769
 #: lib/tuist_web/components/dashboard_search.ex:93
 #, elixir-autogen, elixir-format
 msgid "Documentation"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:599
+#: lib/tuist_web/components/app_layout_components.ex:600
 #, elixir-autogen, elixir-format
 msgid "Tokens"
 msgstr ""
@@ -2636,13 +2636,13 @@ msgid "Temporarily unavailable."
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:305
-#: lib/tuist_web/components/dashboard_navigation.ex:202
+#: lib/tuist_web/components/dashboard_navigation.ex:210
 #, elixir-autogen, elixir-format
 msgid "Modules"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:352
-#: lib/tuist_web/components/dashboard_navigation.ex:166
+#: lib/tuist_web/components/dashboard_navigation.ex:174
 #, elixir-autogen, elixir-format
 msgid "Tasks"
 msgstr ""
@@ -2675,7 +2675,7 @@ msgid "Placement proposes moving this account off its first region, %{from}, to 
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:212
-#: lib/tuist_web/components/dashboard_navigation.ex:171
+#: lib/tuist_web/components/dashboard_navigation.ex:179
 #, elixir-autogen, elixir-format
 msgid "Bazel Cache"
 msgstr ""
@@ -2781,7 +2781,7 @@ msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:143
 #: lib/tuist_web/components/app_layout_components.ex:414
-#: lib/tuist_web/components/dashboard_navigation.ex:154
+#: lib/tuist_web/components/dashboard_navigation.ex:162
 #, elixir-autogen, elixir-format
 msgid "Code Coverage"
 msgstr ""
@@ -3007,7 +3007,7 @@ msgid "Local"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:254
-#: lib/tuist_web/components/dashboard_navigation.ex:180
+#: lib/tuist_web/components/dashboard_navigation.ex:188
 #: lib/tuist_web/live/toolchain_cache_live.ex:189
 #, elixir-autogen, elixir-format
 msgid "Mix Cache"
@@ -3096,7 +3096,7 @@ msgid "This account already has a GitHub App registered for a different GitHub h
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:245
-#: lib/tuist_web/components/dashboard_navigation.ex:179
+#: lib/tuist_web/components/dashboard_navigation.ex:187
 #: lib/tuist_web/live/toolchain_cache_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Cargo Cache"
@@ -3153,7 +3153,7 @@ msgstr ""
 msgid "Credit granted per dollar paid: the on-demand price per minute divided by the deal's prepaid price per minute."
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:621
+#: lib/tuist_web/components/app_layout_components.ex:622
 #: lib/tuist_web/live/organization_ai_settings_live.ex:15
 #, elixir-autogen, elixir-format
 msgid "AI"
@@ -3190,63 +3190,63 @@ msgid "Your account changed while you were signing in. Please try again."
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:155
-#: lib/tuist_web/components/dashboard_navigation.ex:160
+#: lib/tuist_web/components/dashboard_navigation.ex:168
 #, elixir-autogen, elixir-format
 msgid "Test Selection"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:57
+#: lib/tuist_web/components/dashboard_navigation.ex:65
 #, elixir-autogen, elixir-format
 msgid "Logs"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:58
+#: lib/tuist_web/components/dashboard_navigation.ex:66
 #, elixir-autogen, elixir-format
 msgid "Traces"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:106
+#: lib/tuist_web/components/dashboard_navigation.ex:114
 #, elixir-autogen, elixir-format
 msgid "Account AI"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:99
+#: lib/tuist_web/components/dashboard_navigation.ex:107
 #, elixir-autogen, elixir-format
 msgid "Account Authentication"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:92
+#: lib/tuist_web/components/dashboard_navigation.ex:100
 #, elixir-autogen, elixir-format
 msgid "Account Integrations"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:79
+#: lib/tuist_web/components/dashboard_navigation.ex:87
 #, elixir-autogen, elixir-format
 msgid "Account Settings"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:86
+#: lib/tuist_web/components/dashboard_navigation.ex:94
 #, elixir-autogen, elixir-format
 msgid "Account Tokens"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:77
+#: lib/tuist_web/components/dashboard_navigation.ex:85
 #, elixir-autogen, elixir-format
 msgid "Account: %{name}"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:301
+#: lib/tuist_web/components/dashboard_navigation.ex:309
 #: lib/tuist_web/controllers/dashboard_search_controller.ex:138
 #, elixir-autogen, elixir-format
 msgid "App previews"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:302
+#: lib/tuist_web/components/dashboard_navigation.ex:310
 #, elixir-autogen, elixir-format
 msgid "App size analysis"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:247
+#: lib/tuist_web/components/dashboard_navigation.ex:255
 #, elixir-autogen, elixir-format
 msgid "Automations"
 msgstr ""
@@ -3256,7 +3256,7 @@ msgstr ""
 msgid "Back to search"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:292
+#: lib/tuist_web/components/dashboard_navigation.ex:300
 #, elixir-autogen, elixir-format
 msgid "Build and test insights"
 msgstr ""
@@ -3266,7 +3266,7 @@ msgstr ""
 msgid "Builds and test runs appear when you search by ID or link, or with a filter like is:test-run."
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:327
+#: lib/tuist_web/components/dashboard_navigation.ex:335
 #, elixir-autogen, elixir-format
 msgid "Bundle Settings"
 msgstr ""
@@ -3281,32 +3281,32 @@ msgstr ""
 msgid "Commit SHA or prefix"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:303
+#: lib/tuist_web/components/dashboard_navigation.ex:311
 #, elixir-autogen, elixir-format
 msgid "Compilation cache"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:296
+#: lib/tuist_web/components/dashboard_navigation.ex:304
 #, elixir-autogen, elixir-format
 msgid "Configure app bundle analysis"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:295
+#: lib/tuist_web/components/dashboard_navigation.ex:303
 #, elixir-autogen, elixir-format
 msgid "Configure automated project workflows"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:294
+#: lib/tuist_web/components/dashboard_navigation.ex:302
 #, elixir-autogen, elixir-format
 msgid "Configure project notifications"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:94
+#: lib/tuist_web/components/dashboard_navigation.ex:102
 #, elixir-autogen, elixir-format
 msgid "Connect repositories and CI providers"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:293
+#: lib/tuist_web/components/dashboard_navigation.ex:301
 #, elixir-autogen, elixir-format
 msgid "Connect this project to a repository"
 msgstr ""
@@ -3331,17 +3331,17 @@ msgstr ""
 msgid "Help"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:108
+#: lib/tuist_web/components/dashboard_navigation.ex:116
 #, elixir-autogen, elixir-format
 msgid "Manage AI subscriptions and routing"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:101
+#: lib/tuist_web/components/dashboard_navigation.ex:109
 #, elixir-autogen, elixir-format
 msgid "Manage SSO, SCIM and sign-in security"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:88
+#: lib/tuist_web/components/dashboard_navigation.ex:96
 #, elixir-autogen, elixir-format
 msgid "Manage account API keys"
 msgstr ""
@@ -3366,7 +3366,7 @@ msgstr ""
 msgid "No results."
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:246
+#: lib/tuist_web/components/dashboard_navigation.ex:254
 #, elixir-autogen, elixir-format
 msgid "Notifications"
 msgstr ""
@@ -3381,17 +3381,17 @@ msgstr ""
 msgid "Pages"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:321
+#: lib/tuist_web/components/dashboard_navigation.ex:329
 #, elixir-autogen, elixir-format
 msgid "Project Automations"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:313
+#: lib/tuist_web/components/dashboard_navigation.ex:321
 #, elixir-autogen, elixir-format
 msgid "Project Integrations"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:315
+#: lib/tuist_web/components/dashboard_navigation.ex:323
 #, elixir-autogen, elixir-format
 msgid "Project Notifications"
 msgstr ""
@@ -3401,7 +3401,7 @@ msgstr ""
 msgid "Project name"
 msgstr ""
 
-#: lib/tuist_web/components/dashboard_navigation.ex:297
+#: lib/tuist_web/components/dashboard_navigation.ex:305
 #, elixir-autogen, elixir-format
 msgid "Project settings"
 msgstr ""
@@ -3436,7 +3436,7 @@ msgstr ""
 msgid "Search"
 msgstr ""
 
-#: lib/tuist_web/components/app_layout_components.ex:795
+#: lib/tuist_web/components/app_layout_components.ex:796
 #: lib/tuist_web/components/dashboard_search.ex:12
 #: lib/tuist_web/components/dashboard_search.ex:134
 #: lib/tuist_web/components/dashboard_search.ex:150
@@ -3490,7 +3490,7 @@ msgid "to close"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:236
-#: lib/tuist_web/components/dashboard_navigation.ex:174
+#: lib/tuist_web/components/dashboard_navigation.ex:182
 #: lib/tuist_web/live/remote_execution_live.ex:39
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
@@ -3508,7 +3508,7 @@ msgid "Snapshots"
 msgstr ""
 
 #: lib/tuist_web/components/app_layout_components.ex:224
-#: lib/tuist_web/components/dashboard_navigation.ex:172
+#: lib/tuist_web/components/dashboard_navigation.ex:180
 #: lib/tuist_web/live/once_cache_live.ex:28
 #, elixir-autogen, elixir-format
 msgid "Struo Cache"

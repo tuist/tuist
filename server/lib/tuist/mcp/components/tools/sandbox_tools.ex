@@ -8,9 +8,17 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # The device actions run fixed commands in the guest.
   @guest_actions [:devices, :boot_device, :launch_app, :open_url, :screenshot]
 
-  # Snapshot builds keep setup-script output, which can hold secrets: only
-  # account administrators read them, as in the HTTP API.
-  @admin_actions [:list_snapshot_builds, :show_snapshot_build]
+  # Snapshot builds keep setup-script output, which can hold secrets, and a
+  # repository setup's script runs with the account's CI cache access: only
+  # account administrators read or change them, as in the HTTP API. Starting
+  # a build is a member action.
+  @admin_actions [
+    :list_snapshot_builds,
+    :show_snapshot_build,
+    :list_repository_setups,
+    :put_repository_setup,
+    :delete_repository_setup
+  ]
 
   # The same rule as the HTTP API (`TuistWeb.API.SandboxesController`):
   # members (`:sandboxes_write`) use every sandbox in the account, and only
@@ -38,7 +46,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   defp admin_access(action, conn, account) when action in @admin_actions do
     case MCPTool.authorize_account(conn.assigns, account, :update, :account) do
       {:ok, _} -> :ok
-      _ -> {:error, "Repository snapshot builds require an account administrator."}
+      _ -> {:error, "Repository setups and their snapshot builds require an account administrator."}
     end
   end
 
@@ -122,6 +130,78 @@ defmodule Tuist.MCP.Components.Tools.GetRepositorySnapshotBuild do
       "Get a repository setup build's environment, image, script hash, timestamps, resulting snapshot and output. Output is retained up to 1 MiB per stream; logs_available and logs_truncated distinguish missing and capped output. Requires account administration."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:show_snapshot_build, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateRepositorySnapshotBuild do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_repository_snapshot_build",
+    title: "Build Repository Snapshot",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_snapshot_build)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_snapshot_build))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Start building the ready snapshot a repository's sandboxes boot from now, whatever the age of the current one and after a failed build. On `darwin` (default) it runs the repository's setup for `xcode_version` (default Xcode when omitted); on `linux`, the setup script of the account's Linux Claude Code environment. Returns the build; follow it with `get_repository_snapshot_build`. Builds hold an idle Mac for minutes to an hour, so start one only when the user asks. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_snapshot_build, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.ListRepositorySetups do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_repository_setups",
+    title: "List Repository Setups",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:list_repository_setups)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:list_repository_setups))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the account's repository setups: each repository whose Macs boot ready, with its setup script. Requires account administration."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_repository_setups, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.SetRepositorySetup do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "set_repository_setup",
+    title: "Set Repository Setup",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:put_repository_setup)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:put_repository_setup))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Set or replace the setup script that prepares the Macs created for a repository (`create_sandbox` with `repository`): each boots from the repository's ready snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run there and its build products in place. The script runs on a builder Mac signed in to the account's cache, so confirm it with the user first. Setting it starts building the default Xcode's snapshot. The repository must be connected to one of the account's projects. Requires account administration."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:put_repository_setup, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.DeleteRepositorySetup do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "delete_repository_setup",
+    title: "Delete Repository Setup",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:delete_repository_setup)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:delete_repository_setup))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Delete a repository's setup and its snapshots; Macs created for it then boot bare. Requires account administration."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_repository_setup, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.ListSandboxes do

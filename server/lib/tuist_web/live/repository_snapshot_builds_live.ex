@@ -33,6 +33,70 @@ defmodule TuistWeb.RepositorySnapshotBuildsLive do
     {:noreply, load(socket)}
   end
 
+  # Every event rechecks the page's authorization: a repository setup runs its
+  # script with the account's CI cache access.
+  @impl true
+  def handle_event("save_repository_setup", %{"repository" => repository, "setup_script" => script}, socket) do
+    authorize!(socket)
+
+    case Query.run(:put_repository_setup, socket.assigns.selected_account, %{
+           "repository" => String.trim(repository),
+           "setup_script" => script
+         }) do
+      {:ok, setup} ->
+        {:noreply,
+         socket
+         |> put_flash(
+           :info,
+           dgettext("dashboard_sandboxes", "Saved the setup of %{repository}. Its snapshot is building.",
+             repository: setup.repository
+           )
+         )
+         |> load()}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, Query.error(reason).message)}
+    end
+  end
+
+  def handle_event("delete_repository_setup", %{"repository" => repository}, socket) do
+    authorize!(socket)
+
+    case Query.run(:delete_repository_setup, socket.assigns.selected_account, %{"repository" => repository}) do
+      {:ok, _deleted} ->
+        {:noreply,
+         socket
+         |> put_flash(
+           :info,
+           dgettext("dashboard_sandboxes", "Deleted the setup of %{repository}.", repository: repository)
+         )
+         |> load()}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, Query.error(reason).message)}
+    end
+  end
+
+  def handle_event("rebuild", %{"repository" => repository, "platform" => platform} = params, socket) do
+    authorize!(socket)
+
+    params = %{"repository" => repository, "platform" => platform, "template" => params["template"]}
+
+    case Query.run(:create_snapshot_build, socket.assigns.selected_account, params) do
+      {:ok, build} ->
+        {:noreply,
+         socket
+         |> put_flash(
+           :info,
+           dgettext("dashboard_sandboxes", "Rebuilding the snapshot of %{repository}.", repository: repository)
+         )
+         |> push_navigate(to: ~p"/#{socket.assigns.selected_account.name}/sandboxes/snapshot-builds/#{build.id}")}
+
+      {:error, reason} ->
+        {:noreply, put_flash(socket, :error, Query.error(reason).message)}
+    end
+  end
+
   defp authorize!(socket) do
     %{selected_account: account, current_user: user} = socket.assigns
     SandboxesLive.ensure_available!(user, account)
@@ -50,7 +114,14 @@ defmodule TuistWeb.RepositorySnapshotBuildsLive do
       end
     else
       {:ok, page} = Query.run(:list_snapshot_builds, account, %{"page" => socket.assigns.page})
-      assign(socket, builds: page.builds, pagination: page.pagination_metadata, build: nil)
+      {:ok, %{repository_setups: setups}} = Query.run(:list_repository_setups, account, %{})
+
+      assign(socket,
+        builds: page.builds,
+        pagination: page.pagination_metadata,
+        build: nil,
+        repository_setups: setups
+      )
     end
   end
 
@@ -70,5 +141,14 @@ defmodule TuistWeb.RepositorySnapshotBuildsLive do
     else
       dgettext("dashboard_sandboxes", "Not started")
     end
+  end
+
+  defp setup_script_placeholder do
+    """
+    mise install
+    tuist install
+    tuist generate --no-open
+    xcodebuild build -workspace App.xcworkspace -scheme App -destination 'platform=iOS Simulator,name=iPhone 18 Pro'
+    """
   end
 end

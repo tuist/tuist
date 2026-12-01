@@ -170,8 +170,15 @@ defmodule Tuist.Sandboxes do
     end
   end
 
+  # Repository setups (`Tuist.Sandboxes.RepositorySetups`) share the table
+  # but are no Anthropic environment: the agent environment API and
+  # integrations never see them.
   def list_agent_environments(%Account{id: account_id}) do
-    Repo.all(from e in AgentEnvironment, where: e.account_id == ^account_id, order_by: [asc: e.id])
+    Repo.all(
+      from e in AgentEnvironment,
+        where: e.account_id == ^account_id and e.kind != :repository_setup,
+        order_by: [asc: e.id]
+    )
   end
 
   @doc """
@@ -207,7 +214,10 @@ defmodule Tuist.Sandboxes do
   end
 
   def get_agent_environment(%Account{id: account_id}, id) do
-    case Repo.get_by(AgentEnvironment, id: id, account_id: account_id) do
+    case Repo.one(
+           from e in AgentEnvironment,
+             where: e.id == ^id and e.account_id == ^account_id and e.kind != :repository_setup
+         ) do
       nil -> {:error, :not_found}
       agent_environment -> {:ok, agent_environment}
     end
