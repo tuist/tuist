@@ -204,9 +204,7 @@ struct TargetGenerator: TargetGenerating {
             // target has been generated, in `generateBuildableFolderForeignExceptions`, where the foreign PBXTarget
             // exists.
             for exception in buildableFolder.exceptions where exception.target == nil {
-                let membershipExceptions = exception.excluded.compactMap {
-                    $0.isDescendant(of: buildableFolder.path) ? $0.relative(to: buildableFolder.path).pathString : nil
-                }
+                let membershipExceptions = buildableFolder.membershipExceptions(excluding: exception.excluded)
 
                 for excludedPath in exception.excluded {
                     guard excludedPath.isDescendant(of: buildableFolder.path) else { continue }
@@ -400,5 +398,35 @@ struct TargetGenerator: TargetGenerating {
             }
         }
         Logger.current.debug("TargetGenerator: Finished generating target dependencies")
+    }
+}
+
+extension BuildableFolder {
+    /// Xcode ignores per-locale paths such as `en.lproj/Localizable.strings` in a synchronized folder's
+    /// membership exceptions. It only honours the variant-group form `/Localized: Localizable.strings`, which
+    /// covers every locale of the file. When no locale of a localized file stays a member, write that form.
+    fileprivate func membershipExceptions(excluding excluded: [AbsolutePath]) -> [String] {
+        let memberVariants = Set(resolvedFiles.compactMap { localizedVariant(of: $0.path) })
+        var seen = Set<String>()
+        return excluded.compactMap { excludedPath -> String? in
+            guard excludedPath.isDescendant(of: path) else { return nil }
+            let membershipException: String
+            if let variant = localizedVariant(of: excludedPath), !memberVariants.contains(variant) {
+                membershipException = "/Localized: \(variant)"
+            } else {
+                membershipException = excludedPath.relative(to: path).pathString
+            }
+            return seen.insert(membershipException).inserted ? membershipException : nil
+        }
+    }
+
+    /// The path of a localized file relative to the folder without its `.lproj` component, e.g.
+    /// `Sub/Other.strings` for `Sub/en.lproj/Other.strings`.
+    private func localizedVariant(of filePath: AbsolutePath) -> String? {
+        let components = filePath.relative(to: path).components
+        guard let index = components.firstIndex(where: { $0.lowercased().hasSuffix(".lproj") }),
+              index < components.count - 1
+        else { return nil }
+        return (components[..<index] + components[(index + 1)...]).joined(separator: "/")
     }
 }

@@ -251,7 +251,13 @@ public struct TargetContentHasher: TargetContentHashing { // swiftlint:disable:t
                     let compilerFlagsHash = try contentHasher.hash(
                         buildableFile.compilerFlags ?? ""
                     )
-                    var stringsToHash = [fileHash, compilerFlagsHash]
+                    // The path reaches the product through `#fileID` and private symbol names, so renaming or moving
+                    // a file changes the hash, as it does for `Target.sources`.
+                    var stringsToHash = [
+                        buildableFile.path.relative(to: buildableFolder.path).pathString,
+                        fileHash,
+                        compilerFlagsHash,
+                    ]
 
                     if publicHeaders.contains(buildableFile.path) {
                         stringsToHash.append("public-header")
