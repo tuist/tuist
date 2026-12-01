@@ -106,6 +106,14 @@ before a snapshot exists. A completed empty briefing fills the content area bene
 the masthead. Generation timestamps remain internal; Home does not display a
 generation-date footer.
 
+On iOS, leaving the app schedules an opportunistic `BGAppRefreshTask` to warm
+the selected account's thread inbox and open conversation in the existing local
+store. iOS decides when it runs (the earliest request is 15 minutes); force-quit,
+disabled Background App Refresh or power restrictions can prevent it. No queued
+writes are sent by this task and Home is not persisted. Returning to the app
+immediately restarts conversation polling and live connections, instead of
+resuming their old sleep interval. The inbox and Home already refresh on activation.
+
 For a signed-out native Apple preview, launch the simulator or macOS app with
 `-LuftHomePreview -LuftHomeState ready`. Other states are `refreshing`, `empty`,
 `refreshing_empty`, `generating`, `updates`, `loading`, `unavailable`, `sign_in`,

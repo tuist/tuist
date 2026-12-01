@@ -179,6 +179,9 @@ struct AppWorkspace: View {
                 // Send what was written offline, such as threads started on a plane.
                 Task { _ = try? await client.call("flush_outbox") }
             }
+            #if os(iOS)
+                if phase == .background, client.view.active != nil { BackgroundSync.schedule() }
+            #endif
         }
         .sheet(isPresented: $startingConversation, onDismiss: {
             // Cancel and swipe-down leave the core's Start conversation route.
@@ -341,13 +344,22 @@ struct AppWorkspace: View {
 
         /// Each destination uses the system's navigation stack and Back gesture.
         @ViewBuilder private func destinationStack(_ tab: AppNavigation.Tab) -> some View {
-            switch tab {
-            case .threads:
-                NavigationStack { threadsRoot }
-            case .lounges, .dms:
-                loungesStack(tab)
-            case .home, .profile, .ops:
-                NavigationStack { destination(.list(tab)) }
+            NavigationStack(path: Binding<[WorkspaceRoute]>(
+                get: {
+                    guard tab == .lounges || tab == .dms else { return [] }
+                    return openConversations[tab].map { [WorkspaceRoute.lounge($0)] } ?? []
+                },
+                set: { routes in
+                    if case let .lounge(id) = routes.last { show(id, in: tab) } else { show(nil, in: tab) }
+                }
+            )) {
+                Group {
+                    switch tab {
+                    case .threads: threadsRoot
+                    default: destination(.list(tab))
+                    }
+                }
+                .navigationDestination(for: WorkspaceRoute.self) { destination($0) }
             }
         }
 
@@ -383,7 +395,8 @@ struct AppWorkspace: View {
             case let .list(tab): url = "/\(tab.rawValue)"
             }
             organizationSettings = nil
-            preferredColumn = .detail
+            // Reveal only after the core publishes the new destination. Revealing here
+            // pushes the previous screen, then replaces its stack halfway through the animation.
             Task { await client.perform("navigate", ["url": url]) }
         }
     #endif

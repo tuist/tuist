@@ -45,6 +45,33 @@ Boruta owns the downstream authorization-code, PKCE, access-grant and refresh li
 - The API serves `/api/accounts/:account_handle/threads` and `/lounges` locally. `/threads/socket/websocket` terminates in Luft, including inbox and presence channels. `/api/me/ai-subscriptions` (list, `PUT /claude`, `POST /chatgpt/login`, `POST /chatgpt/login/poll`, `DELETE /chatgpt/login`, `DELETE /:provider`) is served by `LuftServer.AISubscriptions`, which keeps the credentials encrypted under a key derived from `SECRET_KEY_BASE` and runs ChatGPT inference against OpenAI's Codex backend directly; ChatGPT sign-in needs `LUFT_CHATGPT_CLIENT_ID`. Each change that succeeds is broadcast to the person's `ai_subscriptions` channel on the same socket. MCP servers live in `LuftServer.MCPServers`: a person's own under `/api/me/mcp-servers` and an organization's under `/api/accounts/:account_handle/mcp-servers`, which every member lists and only admins change. Their OAuth sign-in returns to `/mcp-servers/callback`, which hands the answer to `luft://mcp-callback` for the app to complete with its bearer, and every request to an MCP or authorization server goes over a pinned, SSRF-guarded connection. Discovery drops each tool that breaks a rule and logs the rule. Only identity/organization, preview/project, account deletion and generic device-transport requests go upstream.
 - Local runner registration returns a `luft_runner_local_…` credential once, stores only its SHA-256 hash, and binds it to the exact Luft session. Logout, expiry and revocation invalidate it. Legacy encrypted upstream wrappers remain recognizable but are not newly issued. Preview links and media use the Luft origin; object-storage URLs remain unchanged.
 
+### MCP endpoint discovery
+
+Adding an MCP server requires only `url`; `name` remains an optional explicit
+override. Before saving, Luft sends an unauthenticated, bounded `initialize` over
+the same pinned HTTPS transport as tool calls. A valid JSON or SSE response
+discovers `serverInfo.title`, then `serverInfo.name`, with the endpoint hostname
+as fallback. Names from providers must be printable and at most 64 characters.
+A 401 discovers protected-resource and authorization-server metadata using the
+challenge or well-known locations; its `resource_name` supplies the display name,
+falling back to the hostname. Other failures do not silently become public servers.
+Discovery never registers a client or starts browser authorization.
+
+Create, list and complete responses expose
+`{id,name,url,auth_method,connected,updated_at}`. `auth_method` is `none` or `oauth`:
+`none` is immediately `connected:true` and tool requests omit Authorization;
+`oauth` needs the existing authorize/complete browser flow when disconnected.
+Authorizing a `none` server returns 422 with `code:authorization_not_required`.
+Adding the same URL returns the existing connection unchanged, without probing.
+Existing rows retain `oauth`; remove and re-add to rediscover a changed endpoint.
+
+The `mcp_servers.auth_method` column is non-secret connection metadata. Include it
+in personal/organization exports alongside the saved name and endpoint, selecting
+by the existing `owner` scope. Export `auth_method = 'none' OR access_token IS NOT
+NULL AS connected`, not just token presence. Retention, deletion and encrypted
+credential exclusion are unchanged; tool catalogs and raw discovery responses
+are not persisted. See the Luft storage section of `../server/data-export.md`.
+
 ### Conversation authority and cutover
 
 Threads run on the owner's ChatGPT subscription and offer the originating author's own MCP servers and the thread account's. Execution reloads Tuist authorization; it never chooses another sign-in for the same person. Tuist's built-in MCP tools, workspace/repository and notification APIs retain upstream secrets without owning conversations. Invoking Ship authorizes publication through the organization prompt; the host persists the exact validated snapshot before dispatch. An uncertain publication is reconciled by observation, never retried as a new write.

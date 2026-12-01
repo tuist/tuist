@@ -169,7 +169,9 @@ impl McpServersPanel {
             this.adding = None;
             this.input
                 .update(cx, |input, cx| input.set_value(String::new(), cx));
-            if let Some(id) = data["server"]["id"].as_str() {
+            if data["server"]["auth_method"] != "none"
+                && let Some(id) = data["server"]["id"].as_str()
+            {
                 this.authorize(&list, id.to_owned(), cx);
             }
         });
@@ -256,26 +258,28 @@ impl McpServersPanel {
                             div()
                                 .flex()
                                 .gap_2()
-                                .child(
-                                    Button::new(
-                                        SharedString::from(format!("mcp-sign-in-{id}")),
-                                        if connected {
-                                            "Sign in again"
-                                        } else {
-                                            "Sign in"
-                                        },
-                                        Variant::Secondary,
+                                .when(server["auth_method"] != "none", |actions| {
+                                    actions.child(
+                                        Button::new(
+                                            SharedString::from(format!("mcp-sign-in-{id}")),
+                                            if connected {
+                                                "Sign in again"
+                                            } else {
+                                                "Sign in"
+                                            },
+                                            Variant::Secondary,
+                                        )
+                                        .enabled(!self.busy)
+                                        .render(
+                                            None,
+                                            window,
+                                            cx,
+                                            move |this, _, cx| {
+                                                this.authorize(&sign_in, sign_in_id.clone(), cx)
+                                            },
+                                        ),
                                     )
-                                    .enabled(!self.busy)
-                                    .render(
-                                        None,
-                                        window,
-                                        cx,
-                                        move |this, _, cx| {
-                                            this.authorize(&sign_in, sign_in_id.clone(), cx)
-                                        },
-                                    ),
-                                )
+                                })
                                 .child(
                                     Button::new(
                                         SharedString::from(format!("mcp-remove-{id}")),

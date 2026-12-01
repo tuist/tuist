@@ -170,7 +170,9 @@ struct ThreadsView: View {
         )) {
             // Render what's on the device first, then bring it up to date. Coming back
             // to the tab or the app keeps what it showed and only refreshes it.
-            if !inbox.loaded { await inbox.fetch(client, operation: "cached_threads", cursor: nil) }
+            guard scenePhase == .active else { return }
+            // Background refresh may have updated the store while this view stayed alive.
+            await inbox.fetch(client, operation: "cached_threads", cursor: nil)
             await reload()
             // Then follow the inbox while the app is in front: a thread that starts working,
             // answers or finishes changes its row and section without a pull to refresh.
@@ -449,11 +451,19 @@ struct ThreadsView: View {
         let detail = [thread.repository, thread.snooze?.label ?? statusLabel(thread.state)]
             .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: thread.section == "archived" ? "archivebox"
-                : thread.section == "snoozed" ? "moon.zzz"
-                : thread.section == "in_progress" ? "circle.dotted" : "bubble.left")
-                .foregroundStyle(thread.section == "in_progress" ? Noora.primary : Noora.labelSecondary)
-                .frame(width: iconWidth)
+            Group {
+                if thread.working, thread.section == "in_progress" {
+                    WorkingIndicator()
+                        .scaleEffect(0.65)
+                        .frame(width: iconWidth, height: 22)
+                } else {
+                    Image(systemName: thread.section == "archived" ? "archivebox"
+                        : thread.section == "snoozed" ? "moon.zzz" : "bubble.left")
+                        .foregroundStyle(Noora.labelSecondary)
+                        .frame(width: iconWidth)
+                }
+            }
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: thread.title ?? thread.goal ?? "").font(.body.weight(.medium))
                     // One line per chat in the iPhone's sidebar, as in Claude's.

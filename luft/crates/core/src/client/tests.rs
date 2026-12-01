@@ -9,6 +9,44 @@ mod releases;
 mod resources;
 
 #[test]
+fn background_sync_warms_reads_without_navigating_and_rejects_stale_accounts() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let selected = call(
+        &mut c,
+        &mut h,
+        "navigate",
+        json!({"url":format!("/threads/{id}")}),
+    );
+    let generation = selected["view"]["generation"].clone();
+    let navigation = selected["view"]["navigation"].clone();
+    h.responses.extend([
+        (200, json!({"threads":[{"id":id,"title":"Fresh title","status":"idle","archive_status":"active"}],"next_cursor":null})),
+        (200, json!({"id":id,"status":"idle","archive_status":"active","messages":[{"id":"reply","role":"assistant","content":"Finished while away"}]})),
+    ]);
+    let synced = call(&mut c, &mut h, "sync", json!({"if_generation":generation}));
+    assert_eq!(synced["data"]["fresh"], true, "{synced}");
+    assert_eq!(synced["view"]["navigation"], navigation);
+    assert_eq!(
+        call(&mut c, &mut h, "cached_threads", json!({}))["data"]["threads"][0]["title"],
+        "Fresh title"
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["messages"][0]["content"],
+        "Finished while away"
+    );
+
+    h.offline = true;
+    let offline = call(&mut c, &mut h, "sync", json!({"if_generation":generation}));
+    assert_eq!(offline["data"]["fresh"], false, "{offline}");
+    assert_eq!(offline["view"]["navigation"], navigation);
+    let before = h.actions.len();
+    assert!(call(&mut c, &mut h, "sync", json!({"if_generation":0}))["error"].is_string());
+    assert_eq!(h.actions.len(), before);
+}
+
+#[test]
 fn home_uses_selected_scope_and_never_the_offline_thread_store() {
     let (mut client, mut host) = (MobileClient::new(), Fake::default());
     login(&mut client, &mut host, "https://one.test", 1, i64::MAX);

@@ -510,6 +510,9 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         var arguments: [String: Any] = ["id": id]
         if let accountHandle { arguments["account_handle"] = accountHandle }
         let data = try await call("authorize_mcp_server", arguments)
+        #if os(iOS) && targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested { return }
+        #endif
         guard let text = data["url"] as? String, let url = URL(string: text) else {
             throw AppClientError(message: String(localized: "Sign-in could not be started."))
         }

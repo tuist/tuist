@@ -15,6 +15,97 @@ defmodule LuftServerWeb.MCPServersControllerTest do
     %{bearer: bearer()}
   end
 
+  test "public endpoints discover names, are immediately connected and need no browser", %{
+    bearer: bearer
+  } do
+    Req.Test.stub(LuftServer.MCPServers, fn conn ->
+      assert Plug.Conn.get_req_header(conn, "authorization") == []
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+      assert %{"id" => 1, "method" => "initialize"} = Jason.decode!(body)
+
+      Req.Test.json(conn, %{
+        jsonrpc: "2.0",
+        id: 1,
+        result: %{
+          protocolVersion: "2025-06-18",
+          capabilities: %{},
+          serverInfo: %{name: "machine-name", title: "Public tools"}
+        }
+      })
+    end)
+
+    assert %{
+             "server" => %{
+               "id" => id,
+               "name" => "Public tools",
+               "auth_method" => "none",
+               "connected" => true
+             }
+           } =
+             authorized(bearer)
+             |> post("/api/me/mcp-servers", %{url: "https://public.example/mcp"})
+             |> json_response(200)
+
+    assert {:ok, %{access_token: nil}} = LuftServer.MCPServers.credentials("user:1", id)
+
+    assert %{"servers" => [%{"auth_method" => "none", "connected" => true}]} =
+             authorized(bearer) |> get("/api/me/mcp-servers") |> json_response(200)
+
+    assert %{"code" => "authorization_not_required"} =
+             authorized(bearer)
+             |> post("/api/me/mcp-servers/#{id}/authorize")
+             |> json_response(422)
+
+    # Duplicate adds do not probe again or overwrite a saved name.
+    Req.Test.stub(LuftServer.MCPServers, fn _ -> flunk("duplicate was probed") end)
+
+    assert %{"server" => %{"id" => ^id, "name" => "Public tools"}} =
+             authorized(bearer)
+             |> post("/api/me/mcp-servers", %{url: "https://public.example/mcp", name: "Changed"})
+             |> json_response(200)
+  end
+
+  test "OAuth discovery uses resource_name but preserves explicit overrides", %{bearer: bearer} do
+    stub_oauth(self(), "Discovered provider")
+
+    assert %{
+             "server" => %{
+               "id" => id,
+               "name" => "Discovered provider",
+               "auth_method" => "oauth",
+               "connected" => false
+             }
+           } =
+             authorized(bearer)
+             |> post("/api/me/mcp-servers", %{url: "https://mcp.example/mcp"})
+             |> json_response(200)
+
+    authorized(bearer) |> delete("/api/me/mcp-servers/#{id}") |> response(204)
+
+    assert %{"server" => %{"name" => "Provider", "auth_method" => "oauth", "connected" => false}} =
+             authorized(bearer)
+             |> post("/api/me/mcp-servers", %{url: "https://mcp.example/mcp", name: " Provider "})
+             |> json_response(200)
+
+    assert [%Server{auth_method: "oauth", name: "Provider"}] = Repo.all(Server)
+  end
+
+  test "arbitrary successful HTTP responses are not mistaken for public MCP", %{bearer: bearer} do
+    for body <- [
+          "<html>hello</html>",
+          Jason.encode!(%{jsonrpc: "2.0", id: 99, result: %{}}),
+          Jason.encode!(%{jsonrpc: "2.0", id: 1, error: %{code: -32_000, message: "denied"}})
+        ] do
+      Req.Test.stub(LuftServer.MCPServers, &Plug.Conn.send_resp(&1, 200, body))
+
+      assert authorized(bearer)
+             |> post("/api/me/mcp-servers", %{url: "https://bad.example/mcp"})
+             |> json_response(422)
+    end
+
+    assert Repo.all(Server) == []
+  end
+
   test "a person adds a server, signs in through the app and removes it", %{bearer: bearer} do
     assert %{"server" => %{"id" => id, "name" => "mcp.example", "connected" => false}} =
              authorized(bearer)
@@ -252,7 +343,7 @@ defmodule LuftServerWeb.MCPServersControllerTest do
   end
 
   # An MCP server at mcp.example whose authorization server is auth.example.
-  defp stub_oauth(test) do
+  defp stub_oauth(test, resource_name \\ nil) do
     Req.Test.stub(LuftServer.MCPServers, fn conn ->
       {:ok, body, conn} = Plug.Conn.read_body(conn)
 
@@ -268,6 +359,7 @@ defmodule LuftServerWeb.MCPServersControllerTest do
         {"mcp.example", "/.well-known/oauth-protected-resource"} ->
           Req.Test.json(conn, %{
             resource: "https://mcp.example",
+            resource_name: resource_name,
             authorization_servers: ["https://auth.example"]
           })
 

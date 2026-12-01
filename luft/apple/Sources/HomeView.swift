@@ -85,20 +85,11 @@ struct HomeView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button("Refresh", systemImage: "arrow.clockwise") {
-                    if preview != nil { showPreview() } else { client.homeRefresh += 1 }
-                }
-                .labelStyle(.iconOnly)
-                .disabled(data?["status"] as? String == "refreshing")
-            }
-        }
         .onAppear { if preview != nil { showPreview() } }
     }
 
     private var reconnect: some View {
-        ContentUnavailableView("Let’s reconnect", systemImage: "wifi.slash", description: Text("Home needs a connection. Refresh to try again."))
+        ContentUnavailableView("Let’s reconnect", systemImage: "wifi.slash", description: Text("Home will update when you’re connected again."))
     }
 
     /// Only the first fetch or an expired briefing needs a placeholder. Refreshes never replace content.

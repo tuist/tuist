@@ -1338,8 +1338,12 @@ class MainActivity : Activity() {
                 button("${server.optString("name")} · $state") {
                     AlertDialog.Builder(this).setTitle(server.optString("name"))
                         .setMessage(server.optString("url"))
-                        .setPositiveButton(R.string.mcp_sign_in) { _, _ ->
-                            authorizeMcpServer(args().put("id", server.optString("id")))
+                        .apply {
+                            if (server.optString("auth_method") != "none") {
+                                setPositiveButton(R.string.mcp_sign_in) { _, _ ->
+                                    authorizeMcpServer(args().put("id", server.optString("id")))
+                                }
+                            }
                         }
                         .setNeutralButton(R.string.mcp_remove) { _, _ ->
                             call("remove_mcp_server", args().put("id", server.optString("id"))) { refreshMcpServers() }
@@ -1369,8 +1373,11 @@ class MainActivity : Activity() {
                 if (url.text.isBlank()) return@setPositiveButton
                 call("add_mcp_server", args.put("url", url.text.toString()).put("name", name.text.toString())) { data ->
                     refreshMcpServers()
-                    val id = (data as? JSONObject)?.optJSONObject("server")?.optString("id").orEmpty()
-                    if (id.isNotBlank()) authorizeMcpServer(JSONObject(args.toString()).put("id", id))
+                    val server = (data as? JSONObject)?.optJSONObject("server")
+                    val id = server?.optString("id").orEmpty()
+                    if (id.isNotBlank() && server?.optString("auth_method") != "none") {
+                        authorizeMcpServer(JSONObject(args.toString()).put("id", id))
+                    }
                 }
             }.setNegativeButton(R.string.cancel, null).show()
     }

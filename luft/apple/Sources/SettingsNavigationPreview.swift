@@ -3,7 +3,12 @@
 
     /// Signed-out fixtures for exercising the actual workspace and settings views.
     /// No operation falls through to credentials, HTTP or the production core.
+    @MainActor
     enum SettingsNavigationPreview {
+        private static var personalServers: [[String: Any]] = [[
+            "id": "00000000-0000-4000-8000-000000000001", "name": "Personal preview tools",
+            "url": "https://example.invalid/mcp", "auth_method": "oauth", "connected": false,
+        ]]
         static var requested: Bool {
             ProcessInfo.processInfo.arguments.contains("-LuftSettingsPreview")
         }
@@ -73,7 +78,7 @@
             case "organizations": return ["organizations": []]
             case "cached_threads", "threads":
                 return ["available": true, "threads": [
-                    ["id": "preview-thread", "title": "Review navigation", "section": "recent", "state": "completed"],
+                    ["id": "preview-thread", "title": "Review navigation", "section": "in_progress", "state": "running"],
                     ["id": "archived-thread", "title": "Previous discussion", "section": "archived"],
                 ], "next_cursor": NSNull()]
             case "cached_thread", "thread":
@@ -89,11 +94,27 @@
                 return ["subscriptions": [["provider": "chatgpt", "connected": false, "login_available": false]]]
             case "mcp_servers":
                 let organization = args["account_handle"] != nil
+                if !organization { return ["servers": personalServers] }
                 return ["servers": [[
                     "id": "00000000-0000-4000-8000-000000000001",
                     "name": organization ? "Shared preview tools" : "Personal preview tools",
                     "url": "https://example.invalid/mcp", "connected": true,
                 ]]]
+            case "add_mcp_server":
+                let server: [String: Any] = [
+                    "id": UUID().uuidString, "name": "Discovered preview tools",
+                    "url": args["url"] as? String ?? "", "auth_method": "none", "connected": true,
+                ]
+                personalServers.append(server)
+                return ["server": server]
+            case "authorize_mcp_server":
+                if let index = personalServers.firstIndex(where: { $0["id"] as? String == args["id"] as? String }) {
+                    personalServers[index]["connected"] = true
+                }
+                return [:]
+            case "remove_mcp_server":
+                personalServers.removeAll { $0["id"] as? String == args["id"] as? String }
+                return [:]
             case "prompts":
                 guard args["account_handle"] as? String == "example" else {
                     throw AppClientError(message: "Prompt not found in this organization.")

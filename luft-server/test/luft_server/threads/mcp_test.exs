@@ -96,6 +96,31 @@ defmodule LuftServer.Threads.MCPTest do
     assert server.owner == "user:12"
   end
 
+  test "public servers discover and call tools without an Authorization header", ctx do
+    Repo.insert!(%Server{
+      owner: "user:12",
+      name: "Public",
+      url: "https://public.example/mcp",
+      auth_method: "none"
+    })
+
+    test = self()
+
+    mcp(fn conn, method, _params ->
+      assert get_req_header(conn, "authorization") == []
+
+      if method == "tools/call" do
+        send(test, :public_called)
+        %{content: [%{type: "text", text: "public result"}]}
+      end
+    end)
+
+    assert {:ok, [tool], []} = MCP.discover(ctx.thread, ctx.message, ctx.run)
+    assert {:ok, output} = Condukt.Tool.execute(tool, %{}, %{})
+    assert output =~ "public result"
+    assert_received :public_called
+  end
+
   test "a stored call still names the server it went to after the server is removed", ctx do
     server = mcp_server("account:21", "Team", "https://team.example/mcp")
 

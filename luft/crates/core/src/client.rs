@@ -344,6 +344,20 @@ impl MobileClient {
                     .unwrap_or(false),
             )),
             "flush_outbox" => self.flush_outbox(host),
+            // Background refresh warms the same store screens read on return, without
+            // changing selection, replaying writes or persisting the private briefing.
+            "sync" => {
+                if args["if_generation"].as_u64() != Some(self.vault.generation) {
+                    return Err("The account changed. Sync again.");
+                }
+                let inbox = self.threads_operation("threads", &json!({}), host)?;
+                let mut fresh = inbox["freshness"]["state"] == "live";
+                if let Some(id) = self.navigation.thread_id.clone() {
+                    let thread = self.threads_operation("thread", &json!({"id": id}), host)?;
+                    fresh &= thread["freshness"]["state"] == "live";
+                }
+                Ok(json!({"fresh": fresh}))
+            }
             // Pure; edges may also call `tuist_app_compose` to skip the client lock.
             "compose" => Ok(crate::compose::compose(args)),
             // The live sockets of the threads screens show (`crate::live`),

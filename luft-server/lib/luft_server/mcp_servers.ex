@@ -57,15 +57,18 @@ defmodule LuftServer.MCPServers do
           id: s.id,
           name: s.name,
           url: s.url,
-          connected: not is_nil(s.access_token),
+          auth_method: s.auth_method,
+          connected: s.auth_method == "none" or not is_nil(s.access_token),
           updated_at: s.updated_at
         }
     )
   end
 
   @doc """
-  Adds an MCP server by its HTTPS endpoint, without authorizing it yet. Adding
-  a URL the owner already added returns the existing server.
+  Adds an MCP server by its HTTPS endpoint, discovering its name and auth
+  method before persisting it. An explicit name overrides discovery. Public
+  endpoints are immediately usable; OAuth endpoints still need sign-in.
+  Adding a URL the owner already added returns the existing server unchanged.
   """
   def add(actor, owner, attrs) when is_binary(actor) and is_binary(owner) do
     url = string_attr(attrs, "url")
@@ -73,13 +76,29 @@ defmodule LuftServer.MCPServers do
 
     with {:ok, uri} <- OAuth.https_uri(url) do
       url = URI.to_string(uri)
-      name = if name == "", do: uri.host, else: name
 
-      locked(owner, fn -> insert(actor, owner, name, url) end)
+      case Repo.get_by(Server, owner: owner, url: url) do
+        %Server{} = server ->
+          {:ok, server}
+
+        nil ->
+          add_discovered(actor, owner, name, url)
+      end
     end
   end
 
-  defp insert(actor, owner, name, url) do
+  defp add_discovered(actor, owner, name, url) do
+    with true <- String.length(name) <= 64,
+         {:ok, discovery} <- OAuth.discover_endpoint(url) do
+      name = if name == "", do: discovery.name, else: name
+      locked(owner, fn -> insert(actor, owner, name, url, discovery.auth_method) end)
+    else
+      false -> {:error, :invalid_name}
+      error -> error
+    end
+  end
+
+  defp insert(actor, owner, name, url, auth_method) do
     cond do
       server = Repo.get_by(Server, owner: owner, url: url) ->
         {:ok, server}
@@ -89,7 +108,7 @@ defmodule LuftServer.MCPServers do
 
       true ->
         case %Server{owner: owner}
-             |> Server.changeset(%{name: name, url: url})
+             |> Server.changeset(%{name: name, url: url, auth_method: auth_method})
              |> Repo.insert() do
           {:ok, server} ->
             record!(actor, "mcp_server.added", server)
@@ -117,6 +136,7 @@ defmodule LuftServer.MCPServers do
   """
   def start_authorization(actor, owner, server_id, redirect_uri) when is_binary(actor) do
     with %Server{} = server <- get(owner, server_id),
+         true <- server.auth_method == "oauth",
          :ok <-
            SignInLimit.hit("mcp:" <> owner, @authorization_limit, @authorization_window),
          {:ok, discovery} <- OAuth.discover(server.url),
@@ -138,6 +158,7 @@ defmodule LuftServer.MCPServers do
       locked(owner, fn -> save_authorization(actor, owner, server_id, config, pending) end)
     else
       nil -> {:error, :not_found}
+      false -> {:error, :authorization_not_required}
       {:error, reason} -> {:error, reason}
     end
   end
@@ -320,9 +341,17 @@ defmodule LuftServer.MCPServers do
 
   defp claim_credentials(owner, server_id) do
     case get_locked(owner, server_id) do
-      %Server{access_token: token} = server when is_binary(token) -> claim_refresh(server)
-      %Server{} -> {:error, :not_connected}
-      nil -> {:error, :not_found}
+      %Server{auth_method: "none"} = server ->
+        {:ok, %{id: server.id, url: server.url, access_token: nil}}
+
+      %Server{access_token: token} = server when is_binary(token) ->
+        claim_refresh(server)
+
+      %Server{} ->
+        {:error, :not_connected}
+
+      nil ->
+        {:error, :not_found}
     end
   end
 
