@@ -223,8 +223,15 @@ jobs:
           # shapes it finds ready at startup. Only running workers: the
           # DaemonSet keeps recreating a worker on a node under disk pressure,
           # and those Pods are evicted before they ever report a template.
+          # Only workers on this template tag: the upgrade leaves a worker on
+          # a node the DaemonSet no longer schedules on (disk-guard taint),
+          # and that one never builds the new tag (production, 2026-12-01).
           for pod in $(kubectl -n "$NAMESPACE" get pods -l "app=$HELM_RELEASE_NAME-workers" \
-            --field-selector status.phase=Running -o jsonpath='{.items[*].metadata.name}'); do
+            --field-selector status.phase=Running -o json | jq -r --arg tag "$TEMPLATE_IMAGE_TAG" '
+              .items[]
+              | select(any(.spec.containers[] | select(.name == "sandboxd") | .env[]?;
+                  .name == "TEMPLATE_TAG" and .value == $tag))
+              | .metadata.name'); do
             bash .github/scripts/remote-execution-worker-templates.sh "$NAMESPACE" "$pod" "$TEMPLATE_IMAGE_TAG"
           done
       # OnDelete leaves running workers on the old images. Replace them one at
