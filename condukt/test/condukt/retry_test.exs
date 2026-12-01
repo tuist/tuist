@@ -49,19 +49,47 @@ defmodule Condukt.RetryTest do
       assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: "Stream failed: ...", cause: cause}) == :retry
     end
 
-    test "retries Stream errors with overload/rate-limit/timeout text when no cause is present" do
+    test "retries raw and wrapped transient stream messages when no cause is present" do
       for reason <- [
             "Stream failed: service overloaded, please try again later",
             "Stream failed: rate limit exceeded",
-            "Stream failed: connection timed out"
+            "Stream failed: connection timed out",
+            "upstream_error: upstream SSE stream failed",
+            "upstream_error: UPSTREAM SSE STREAM FAILED"
           ] do
+        assert Retry.default_classify(reason) == :retry
         assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: reason, cause: nil}) == :retry
+        refute Retry.context_overflow?(reason)
       end
     end
 
+    test "retries gateway errors decoded from Responses API failures" do
+      error = responses_stream_failure("upstream_error: upstream SSE stream failed")
+      assert Retry.default_classify(error) == :retry
+      refute Retry.context_overflow?(error)
+    end
+
+    test "structured causes take priority over transient stream wording" do
+      reason = "upstream_error: upstream SSE stream failed"
+
+      for cause <- [
+            %ReqLLM.Error.API.Request{status: 401, reason: reason},
+            %ReqLLM.Error.API.Response{status: 400, reason: reason},
+            :unknown
+          ] do
+        assert Retry.default_classify(cause) == :stop
+        assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: reason, cause: cause}) == :stop
+      end
+
+      cause = %ReqLLM.Error.API.Request{status: 503, reason: "unavailable"}
+      assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: reason, cause: cause}) == :retry
+    end
+
     test "stops on Stream errors with non-transient text" do
-      assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: "Stream failed: malformed response", cause: nil}) ==
-               :stop
+      for reason <- ["Stream failed: malformed response", "invalid API key", "upstream provider unavailable"] do
+        assert Retry.default_classify(reason) == :stop
+        assert Retry.default_classify(%ReqLLM.Error.API.Stream{reason: reason, cause: nil}) == :stop
+      end
     end
 
     test "stops on unknown error shapes" do

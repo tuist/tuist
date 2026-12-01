@@ -7,8 +7,9 @@ defmodule Condukt.Retry do
 
   - HTTP `408`, `425`, `429`, `500`, `502`, `503`, `504`
   - Streaming failures whose underlying `cause` matches the list above
-  - Stream errors whose textual reason mentions overload, rate-limit,
-    or timeout when no structured cause is available
+  - Stream errors, including raw provider messages, whose textual reason
+    mentions overload, rate-limit, timeout, or `upstream SSE stream failed`
+    when no structured cause is available
 
   Streaming calls only retry while no event has been emitted to the
   caller. Once a `:text` or `:thinking` chunk has been delivered the
@@ -126,6 +127,10 @@ defmodule Condukt.Retry do
     if transient_reason?(reason), do: :retry, else: :stop
   end
 
+  def default_classify(reason) when is_binary(reason) do
+    if transient_reason?(reason), do: :retry, else: :stop
+  end
+
   def default_classify(%ReqLLM.Error.API.Request{status: status}) when status in @retryable_statuses, do: :retry
 
   def default_classify(%ReqLLM.Error.API.Response{status: status}) when status in @retryable_statuses, do: :retry
@@ -215,7 +220,7 @@ defmodule Condukt.Retry do
   defp response_strings(_body), do: []
 
   defp transient_reason?(reason) do
-    needles = ["overloaded", "rate limit", "timeout", "timed out", " 503", " 504", " 429"]
+    needles = ["overloaded", "rate limit", "timeout", "timed out", " 503", " 504", " 429", "upstream sse stream failed"]
     downcased = String.downcase(reason)
     Enum.any?(needles, &String.contains?(downcased, &1))
   end
