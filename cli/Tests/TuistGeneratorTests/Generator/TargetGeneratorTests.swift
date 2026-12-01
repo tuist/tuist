@@ -101,6 +101,73 @@ struct TargetGeneratorTests {
         #expect(exception.platformFiltersByRelativePath == ["Resources/ios_only.mp4": ["ios"]])
     }
 
+    @Test func generateTarget_synchronizedGroups_excludesLocalizedFilesInVariantGroupForm() async throws {
+        // Given: every locale of Localizable.strings is excluded; only one locale of Other.strings is.
+        let folderPath = path.appending(component: "Sources")
+        let target = Target.test(
+            name: "Kit",
+            product: .staticFramework,
+            scripts: [],
+            buildableFolders: [
+                BuildableFolder(path: folderPath, exceptions: BuildableFolderExceptions(exceptions: [
+                    BuildableFolderException(
+                        excluded: [
+                            folderPath.appending(components: ["en.lproj", "Localizable.strings"]),
+                            folderPath.appending(components: ["ru.lproj", "Localizable.strings"]),
+                            folderPath.appending(components: ["Sub", "en.lproj", "Localizable.strings"]),
+                            folderPath.appending(components: ["Sub", "en.lproj", "Other.strings"]),
+                        ],
+                        compilerFlags: [:],
+                        publicHeaders: [],
+                        privateHeaders: []
+                    ),
+                ]), resolvedFiles: [
+                    BuildableFolderFile(path: folderPath.appending(component: "Greeting.swift"), compilerFlags: nil),
+                    BuildableFolderFile(
+                        path: folderPath.appending(components: ["Sub", "ru.lproj", "Other.strings"]),
+                        compilerFlags: nil
+                    ),
+                ]),
+            ]
+        )
+        let project = Project.test(
+            path: path,
+            sourceRootPath: path,
+            xcodeProjPath: path.appending(component: "Test.xcodeproj"),
+            targets: [target]
+        )
+        let graphTraverser = GraphTraverser(graph: Graph.test())
+        let groups = ProjectGroups.generate(project: project, pbxproj: pbxproj)
+        try fileElements.generateProjectFiles(
+            project: project,
+            graphTraverser: graphTraverser,
+            groups: groups,
+            pbxproj: pbxproj
+        )
+
+        // When
+        let (generatedTarget, _) = try await subject.generateTarget(
+            target: target,
+            project: project,
+            pbxproj: pbxproj,
+            pbxProject: pbxProject,
+            projectSettings: Settings.test(),
+            fileElements: fileElements,
+            path: path,
+            graphTraverser: graphTraverser
+        )
+
+        // Then: Xcode ignores per-locale paths for localized files, so fully excluded ones use the variant form.
+        // A file with a locale still in the target keeps the per-locale path.
+        let group = try #require(generatedTarget.fileSystemSynchronizedGroups?.first)
+        let exception = try #require(group.exceptions?.first as? PBXFileSystemSynchronizedBuildFileExceptionSet)
+        #expect(exception.membershipExceptions == [
+            "/Localized: Localizable.strings",
+            "/Localized: Sub/Localizable.strings",
+            "Sub/en.lproj/Other.strings",
+        ])
+    }
+
     @Test func generateTarget_macro_usesHostBuildToolProductType() async throws {
         // Given
         let target = Target.test(name: "MacroImplementation", destinations: [.mac], product: .macro)
