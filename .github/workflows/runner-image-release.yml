@@ -247,7 +247,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release == 'true' && needs.plan.outputs.stacked-build-count != '0'
     runs-on: [self-hosted, macos, bare-metal, macos-27, "${{ matrix.builder }}"]
-    timeout-minutes: 150
+    # A bundle's first stacked push uploads its whole base too (167 GB for
+    # bundle-26), since Tart does not mount blobs from macos-tahoe-xcode.
+    timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 240 || 150 }}
     strategy:
       fail-fast: true
       matrix: ${{ fromJSON(needs.plan.outputs.stacked-matrix) }}
@@ -324,7 +326,7 @@ jobs:
           fi
 
       - name: Push profile to GHCR
-        timeout-minutes: 90
+        timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 150 || 90 }}
         uses: ./.github/actions/tart-push
         with:
           local-name: tuist-runner
