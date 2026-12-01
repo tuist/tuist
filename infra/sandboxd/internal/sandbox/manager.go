@@ -668,7 +668,18 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	m.observePhase("agent_ready", started)
 	started = time.Now()
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
-		return fail(fmt.Errorf("configure: %w", err))
+		if formatWorkspace || !rootfsFull(err) {
+			return fail(fmt.Errorf("configure: %w", err))
+		}
+		// The guest filled its own root disk. An agent of an older rootfs
+		// stops configuring at /etc/hostname, which is only cosmetic:
+		// failing the resume cold booted the sandbox and every later
+		// resume failed the same way, so its user could never free the
+		// space (production, 2026-11-30). Finish what the agent skipped.
+		m.log.Warn("guest root filesystem is full; resuming without rewriting its name and resolver files", "sandbox", meta.ID, "error", err)
+		if err := finishConfigure(ctx, agent); err != nil {
+			return fail(fmt.Errorf("configure on a full root filesystem: %w", err))
+		}
 	}
 	m.observePhase("guest_configure", started)
 	if _, err := agent.Ping(ctx); err != nil {

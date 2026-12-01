@@ -139,6 +139,14 @@ memory image until they cold boot.
   never loaded again. When that Firecracker does not die, the sandbox moves
   to `error` (`sandbox_died`) instead, as a pause does: a second VM on the
   disks it may still write would corrupt them.
+  A guest that filled its own root disk fails `configure` writing
+  `/etc/hostname` (older agents stop there). That alone never fails the
+  resume or cold boot: the daemon logs `guest root filesystem is full` and
+  flushes the guest's neighbours and mounts `/workspace` itself with an exec
+  (`finishConfigure` in `internal/sandbox/rootfs.go`), so the user gets the
+  sandbox back to free space. Failing it cold booted the sandbox, every
+  later resume failed the same way, and the expiry archive retried it every
+  six minutes (production, 2026-11-30).
 - Rootfs growth (`internal/sandbox/rootfs.go`): a sandbox keeps the rootfs
   it was created with, so after every `resume` and every create that cold
   boots its own disks (disk snapshot, archive), a rootfs smaller than the

@@ -72,6 +72,9 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   it alone. The flush is there because the block layer may still hold zero
   sectors it cached from the empty template disk before the sandbox's own disk
   file was substituted under the same device.
+- `configure` logs a failure to write `/etc/hostname`, `/etc/hosts` or
+  `/etc/resolv.conf` (a guest can fill its root disk) and goes on to the
+  neighbours and the workspace, so a full root disk never stops a resume.
 - `/dev/vdc`, when sandboxd attaches one, is a private clone of a runner-cache
   volume (or, in a template snapshot built with `CACHE_DRIVE_IN_TEMPLATE`, a
   blank 1 MiB placeholder). After the workspace, `configure` runs `BLKFLSBUF`
