@@ -113,10 +113,11 @@ defmodule Tuist.Marketing.Attribution do
   end
 
   @doc """
-  Counts a landing from a campaign link. Buffered into ClickHouse, so the
-  request does not wait on the write.
+  Counts a landing from a campaign link on `site` (tuist.dev, or struo.run
+  from its pageview beacon's campaign entrances). Buffered into ClickHouse, so the request does
+  not wait on the write.
   """
-  def record_landing(%{source: source} = attribution, path, referrer_host) when is_binary(source) do
+  def record_landing(%{source: source} = attribution, path, referrer_host, site \\ "tuist.dev") when is_binary(source) do
     Landing.Buffer.insert(%{
       id: UUIDv7.generate(),
       source: source,
@@ -126,6 +127,7 @@ defmodule Tuist.Marketing.Attribution do
       term: attribution[:term] || "",
       referrer_host: referrer_host || "",
       path: truncate(path),
+      site: site,
       inserted_at: NaiveDateTime.utc_now()
     })
 

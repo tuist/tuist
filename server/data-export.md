@@ -997,7 +997,9 @@ page's campaign parameters along links within the site.
   referring host when one was sent, the landing path and
   the time. Rows carry no IP address, user agent, cookie, session or account
   identifier, so they cannot be tied to a person and are not part of a personal
-  export. Rows expire after 730 days.
+  export. Rows expire after 730 days. A `site` column says which site the visit
+  landed on: `tuist.dev`, or `struo.run`, whose campaign entrances are reported
+  by its pageview beacon with the same fields and no identifier.
 
 Atlas reads both through its read-only Tuist database access and joins
 signups with subscriptions; it stores none of this data itself.
