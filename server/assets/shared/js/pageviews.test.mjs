@@ -27,11 +27,18 @@ function fakeWindow({ href, referrer = "", webdriver = false, prerendering = fal
 }
 
 test("sends the page and its referrer once rendered", () => {
-  const { win, sent } = fakeWindow({ href: "https://tuist.dev/blog/a?utm_source=x", referrer: "https://news.ycombinator.com/" });
+  const { win, sent } = fakeWindow({
+    href: "https://tuist.dev/blog/a?utm_source=x",
+    referrer: "https://news.ycombinator.com/",
+  });
 
   assert.equal(initPageviews({ win }), true);
   assert.deepEqual(sent, [
-    { endpoint: "/api/marketing/pageviews", u: "https://tuist.dev/blog/a?utm_source=x", r: "https://news.ycombinator.com/" },
+    {
+      endpoint: "/api/marketing/pageviews",
+      u: "https://tuist.dev/blog/a?utm_source=x",
+      r: "https://news.ycombinator.com/",
+    },
   ]);
 });
 
