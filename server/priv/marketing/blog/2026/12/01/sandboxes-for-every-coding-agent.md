@@ -21,7 +21,6 @@ live: true
     Sandbox usage is free early access until sandboxes_billing_starts_at is set; set it for launch.
   - How an account outside Claude Code sets up a repository's ready Macs (today: a Tuist Linux
     environment's macos_setup_script).
-  - Re-measure the performance numbers right before launch.
 -->
 
 Ask a team which coding agent they use, and you'll rarely get one answer. Someone lives in Claude Code, someone else moved to Codex last month, a third person runs a few cloud sessions from their phone while they're away from their desk. This might settle down eventually, but for now, using several harnesses is normal, and we think a platform like Tuist should embrace that diversity.
@@ -77,7 +76,7 @@ Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/fe
 
 You don't have to explain any of this to the agent; the `create_sandbox` tool tells it how to drive the Mac. <!-- TODO: confirm after e2e testing --> In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
 
-When `create_sandbox` gets your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. **[TBD: how an account sets up a repository's ready Macs outside Claude Code]** On our own repository, that took a session from creating the Mac to its last test from about **12.5 minutes to about 5.6**, with a **10-second** warm build after the agent's first edit. <!-- TODO: re-measure right before launch. -->
+When `create_sandbox` gets your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. **[TBD: how an account sets up a repository's ready Macs outside Claude Code]**
 
 ## Built for how agents work
 
