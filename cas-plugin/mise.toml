@@ -1,6 +1,6 @@
 [tools]
 rust = { version = "1.94.1", profile = "default", components = "clippy,rustfmt" }
-tuist = "4.214.0"
+tuist = "4.218.7"
 
 [tasks.build]
 description = "Build the release cas-plugin dylib and tuist-cas-proxy binary for the host arch"

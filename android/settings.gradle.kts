@@ -23,7 +23,7 @@ dependencyResolutionManagement {
 rootProject.name = "Tuist"
 
 plugins {
-    id("dev.tuist") version "0.23.3"
+    id("dev.tuist") version "0.25.1"
 }
 
 tuist {
