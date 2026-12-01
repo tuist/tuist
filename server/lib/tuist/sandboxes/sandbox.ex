@@ -101,6 +101,10 @@ defmodule Tuist.Sandboxes.Sandbox do
     # (`Capacity.charge_bytes/1`), and a resume brings that memory back.
     field :metered_memory_bytes, :integer
     field :paused_at, :utc_datetime
+    # When the sandbox last started running; nil while it is not running.
+    # `Tuist.Sandboxes.pause_long_running/0` pauses Orbs and agent sandboxes
+    # that ran too long by it.
+    field :running_since, :utc_datetime
     field :error_message, :string
     # When a delete was asked for; kept on a row whose delete failed so a
     # create still in flight does not bring the sandbox back.
@@ -344,5 +348,16 @@ defmodule Tuist.Sandboxes.Sandbox do
       :cache_generation
     ])
     |> validate_required([:state])
+    |> stamp_running_since()
+  end
+
+  # Every write through `update_changeset/2` that changes the state keeps
+  # `running_since`: stamped on entering `running`, cleared on leaving it.
+  defp stamp_running_since(changeset) do
+    case fetch_change(changeset, :state) do
+      {:ok, :running} -> put_change(changeset, :running_since, DateTime.utc_now(:second))
+      {:ok, _other} -> put_change(changeset, :running_since, nil)
+      :error -> changeset
+    end
   end
 end

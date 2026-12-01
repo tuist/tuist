@@ -805,6 +805,21 @@ defmodule Tuist.SandboxesTest do
       end
     end
 
+    test "a report that a sandbox runs again stamps running_since, and one that it paused clears it" do
+      sandbox = [state: :paused, node_name: "node-a"] |> sandbox_fixture() |> backdate(60)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => [%{"id" => sandbox.id, "state" => "running"}]})
+
+      assert %Sandbox{state: :running, running_since: %DateTime{}} = running = Repo.reload!(sandbox)
+      backdate(running, 60)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => [%{"id" => sandbox.id, "state" => "paused"}]})
+
+      assert %Sandbox{state: :paused, running_since: nil} = Repo.reload!(sandbox)
+    end
+
     test "a delayed paused report cannot end a freshly started turn" do
       sandbox =
         sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "amp:new", residency_epoch: 7)
@@ -1815,6 +1830,55 @@ defmodule Tuist.SandboxesTest do
       # The client's next read answers from the row instead of resuming the sandbox.
       reject(&Nodes.call/4)
       assert {:ok, %{status: "cancelled", complete: true}} = Tuist.Sandboxes.Commands.read(paused, command_id)
+    end
+
+    test "pause_long_running/0 pauses Orbs and agent sandboxes idle 12 h, and any after 24 h" do
+      account = account_fixture()
+      environment = agent_environment_fixture(account: account)
+
+      long_running = fn hours, attrs ->
+        account
+        |> then(&sandbox_fixture([account: &1, node_name: "node-a"] ++ attrs))
+        |> Ecto.Changeset.change(running_since: DateTime.truncate(ago(hours * 3600), :second))
+        |> Repo.update!()
+      end
+
+      idle_orb = long_running.(13, amp_orb_id: "orb-idle")
+      idle_agent = long_running.(13, agent_environment_id: environment.id, anthropic_session_id: "s1")
+      in_turn = long_running.(13, amp_orb_id: "orb-turn", residency_work_id: "amp:turn")
+      hard = long_running.(25, amp_orb_id: "orb-hard", residency_work_id: "amp:long-turn")
+      young = long_running.(11, amp_orb_id: "orb-young")
+      # API sandboxes end by their lifetime instead.
+      api = long_running.(25, [])
+
+      paused_ids = MapSet.new([idle_orb.id, idle_agent.id, hard.id])
+
+      expect(Nodes, :call, 3, fn "node-a", "pause", %{sandbox_id: id}, _opts ->
+        assert id in paused_ids
+        {:ok, %{}}
+      end)
+
+      Sandboxes.pause_long_running()
+
+      for sandbox <- [idle_orb, idle_agent, hard] do
+        assert %Sandbox{state: :paused, running_since: nil, residency_work_id: nil} = Repo.reload!(sandbox)
+      end
+
+      for sandbox <- [in_turn, young, api], do: assert(%Sandbox{state: :running} = Repo.reload!(sandbox))
+    end
+
+    test "running_since is stamped when a sandbox starts running and cleared when it stops" do
+      sandbox = sandbox_fixture(state: :creating, node_name: "node-a")
+      assert is_nil(sandbox.running_since)
+
+      running = sandbox |> Sandbox.update_changeset(%{state: :running}) |> Repo.update!()
+      assert %DateTime{} = running.running_since
+      # A write that keeps it running keeps the time.
+      assert running |> Sandbox.update_changeset(%{last_active_at: ago(0)}) |> Repo.update!() |> Map.get(:running_since) ==
+               running.running_since
+
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      assert {:ok, %Sandbox{state: :paused, running_since: nil}} = Sandboxes.pause(running)
     end
 
     test "expire_sandboxes/0 archives an expired paused Mac once its host evicted it" do

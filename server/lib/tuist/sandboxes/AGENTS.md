@@ -730,7 +730,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   start a new lifetime. Archive, not delete: the files survive, a
   resume restores them, and the 14-day retention deletes the rest. Sandboxes
   of Amp Orbs and agent environments (Claude) have no lifetime and are never
-  expired: their integrations own them.
+  expired: their integrations own them. They have a maximum run time instead,
+  by `running_since` (stamped by `Sandbox.update_changeset/2` and node
+  reports on entering `running`, cleared on leaving it): every five minutes
+  `PauseLongRunningSandboxesWorker` (`pause_long_running/0`) pauses one
+  running 12 hours with no residency or command (`pause_idle/2`), and any
+  running 24 hours, cancelling its commands with a note. The next turn
+  resumes it.
   Guest CPU never records activity on a non-Orb Mac: there `last_active_at`
   is the session lease, and a guest busy on its own (indexing, a simulator)
   kept a forgotten Mac and its CI slot running for as long as nobody used it.

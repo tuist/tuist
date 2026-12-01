@@ -48,6 +48,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"*/10 * * * *", Tuist.Sandboxes.Workers.RefreshMacSnapshotsWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ArchiveSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ExpireSandboxesWorker},
+    {"*/5 * * * *", Tuist.Sandboxes.Workers.PauseLongRunningSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ShrinkCarveOutsWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ReleaseRemovedNodesWorker},
     {"10 5 * * *", Tuist.Tests.Coverage.Workers.RetentionWorker},

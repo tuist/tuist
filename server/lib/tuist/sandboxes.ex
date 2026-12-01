@@ -51,6 +51,10 @@ defmodule Tuist.Sandboxes do
   @default_pause_grace_seconds 30
   @shared_command_pause_grace_seconds 20
   @create_timeout to_timeout(second: 120)
+  # How long an Orb or agent sandbox may run (`pause_long_running/0`): idle,
+  # and at all.
+  @max_idle_running_hours 12
+  @max_running_hours 24
   # How often a create waiting for room (`capacity_wait_ms:`) places again.
   @capacity_poll_ms 2_000
   @resume_timeout to_timeout(second: 120)
@@ -1760,6 +1764,59 @@ defmodule Tuist.Sandboxes do
     if Archives.archivable?(sandbox), do: Archives.request(sandbox)
   end
 
+  @doc """
+  Pauses Amp Orbs and agent-environment sandboxes that have run too long,
+  which have no lifetime (`expire_sandboxes/0` ends only API sandboxes):
+  one running #{@max_idle_running_hours} hours with no agent turn or command
+  in flight (`pause_idle/2`), and any running #{@max_running_hours} hours,
+  cancelling what runs in it. Their integrations resume them on the next
+  turn, and a paused one holds none of the account's limits. Run every five
+  minutes by `Workers.PauseLongRunningSandboxesWorker`.
+  """
+  @ran_too_long_note "tuist: the sandbox ran for #{@max_running_hours} hours, so this command was cancelled and the sandbox paused with its files. The next turn or command resumes it."
+
+  def pause_long_running do
+    now = now()
+    idle_before = DateTime.add(now, -@max_idle_running_hours, :hour)
+    hard_before = DateTime.add(now, -@max_running_hours, :hour)
+
+    from(s in Sandbox,
+      where:
+        s.state == :running and s.running_since <= ^idle_before and
+          (not is_nil(s.amp_orb_id) or not is_nil(s.agent_environment_id)),
+      order_by: [asc: s.running_since],
+      limit: 100
+    )
+    |> Repo.all()
+    |> Enum.each(fn sandbox ->
+      result =
+        if DateTime.after?(sandbox.running_since, hard_before),
+          do: pause_idle(sandbox.id, wait: false),
+          else: stop_ran_too_long(sandbox)
+
+      with {:ok, %Sandbox{state: :paused}} <- result do
+        Logger.info("sandboxes: paused a sandbox running since #{sandbox.running_since}", sandbox_id: sandbox.id)
+      end
+    end)
+  end
+
+  defp stop_ran_too_long(%Sandbox{id: id, running_since: since}) do
+    with_sandbox_lock(
+      id,
+      fn ->
+        with_fresh(id, fn
+          %Sandbox{state: :running, running_since: ^since} = sandbox ->
+            Commands.cancel_expired(sandbox, @ran_too_long_note)
+            do_pause(sandbox)
+
+          _sandbox ->
+            {:ok, :skipped}
+        end)
+      end,
+      wait: false
+    )
+  end
+
   defp commands_running?(%Sandbox{id: id}) do
     Repo.exists?(from(c in Tuist.Sandboxes.SandboxCommand, where: c.sandbox_id == ^id and c.status == :running))
   end
@@ -1791,6 +1848,7 @@ defmodule Tuist.Sandboxes do
                set: [
                  state: :paused,
                  paused_at: now(),
+                 running_since: nil,
                  residency_work_id: nil,
                  guest_cpu_ms: nil,
                  metered_cpu_ms: nil,
@@ -2050,6 +2108,7 @@ defmodule Tuist.Sandboxes do
            set: [
              state: :paused,
              paused_at: now(),
+             running_since: nil,
              residency_work_id: nil,
              guest_cpu_ms: nil,
              metered_cpu_ms: nil,
@@ -2757,6 +2816,12 @@ defmodule Tuist.Sandboxes do
 
   defp bursting?(_sandbox, _attrs), do: false
 
+  # A report's raw write keeps `running_since` as `Sandbox.update_changeset/2` does.
+  defp with_running_since(%{state: :running} = attrs, :running), do: attrs
+  defp with_running_since(%{state: :running} = attrs, _from), do: Map.put(attrs, :running_since, now())
+  defp with_running_since(%{state: state} = attrs, _from) when is_atom(state), do: Map.put(attrs, :running_since, nil)
+  defp with_running_since(attrs, _from), do: attrs
+
   # Reports run on the socket, which cannot take the lifecycle lock.
   # Never let a report read before a resume, delete or new turn overwrite
   # it, even when both writes land within the same timestamp second.
@@ -2769,6 +2834,7 @@ defmodule Tuist.Sandboxes do
         select: s
       )
 
+    attrs = with_running_since(attrs, sandbox.state)
     updates = [set: Map.to_list(Map.put(attrs, :updated_at, now()))]
 
     updates =
