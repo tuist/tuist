@@ -56,7 +56,7 @@ We additionally integrate with harnesses like Amp, Claude Code and Claude Manage
 
 ### Or keep the agent on Linux with a Mac sidecar
 
-While you can run whole sessions in macOS, a lot of an agent's session doesn't need macOS. And since Apple's license allows at most two macOS VMs per physical Mac, a Mac will always be the scarcer machine compared to Linux. Instead: **your agent can run on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
+While you can run whole sessions in macOS, a lot of an agent's session doesn't need macOS. And since Apple's license allows at most two macOS VMs per physical Mac, a Mac will always be the scarcer machine compared to Linux. Instead, give it a **Mac sidecar**: **your agent can run on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
 
 Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, and brings back the proof, such as a screenshot, so you review a change that already works. There's nothing to merge back, and several agents can each check their own change on their own Mac at once.
 
@@ -64,7 +64,7 @@ Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/fe
 
 *A simulated session: the agent works on Linux and only uses the Mac to build, test and take a screenshot.*
 
-The screenshot in it is real. This post was drafted by an agent working on a Tuist Linux sandbox, and when it needed a simulator screenshot, it borrowed a Tuist Mac to take it.
+The screenshot in it is real. This post was drafted by an agent working on a Tuist Linux sandbox, and when it needed a simulator screenshot, it used a Tuist Mac as its sidecar to take it.
 
 You don't have to explain any of this to the agent; the MCP server tells it how to drive the Mac. <!-- TODO: confirm after e2e testing --> In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
 
