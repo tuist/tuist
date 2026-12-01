@@ -193,9 +193,10 @@ jobs:
           # Xcode bundles hold several Xcodes and need a bigger job disk to keep
           # the 100 GiB the disk budget check requires. Set before the command:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
-          # bundle-26's five Xcodes use about 151 GiB, so it takes 290 GB.
+          # bundle-26's five Xcodes and 21 simulator runtimes use about 194 GiB
+          # (release 46606175821), so it takes 330 GB, leaving a job about 113 GiB.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=290 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
@@ -294,9 +295,10 @@ jobs:
           # Xcode bundles hold several Xcodes and need a bigger job disk to keep
           # the 100 GiB the disk budget check requires. Set before the command:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
-          # bundle-26's five Xcodes use about 151 GiB, so it takes 290 GB.
+          # bundle-26's five Xcodes and 21 simulator runtimes use about 194 GiB
+          # (release 46606175821), so it takes 330 GB, leaving a job about 113 GiB.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=290 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \

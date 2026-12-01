@@ -690,7 +690,7 @@ runnersFleet:
       osVersion: "macos-27"
       xcodeVersions: ["27.0", "27.1", "27.2"]
     # Every Tahoe Xcode 26 with jobs (26.4.1 has none), 26.6 the default. One
-    # 167 GB image on a 290 GB disk; staging it writes about 200 GiB.
+    # 167 GB image on a 330 GB disk; staging it writes about 200 GiB.
     - name: "bundle-26"
       xcodeVersions: ["26.0.1", "26.1.1", "26.3", "26.5", "26.6"]
       pullGiB: 220

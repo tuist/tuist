@@ -782,7 +782,7 @@ profile of its own: the chart renders no catalog pool for it, and only its
 (bundle-26 while it rolls out) routes only accounts on the server's
 `runner_xcode_bundle_rollout` flag, so its Xcodes keep their own profiles and
 pools until the flag is dropped. bundle-26 holds five Xcodes and builds on a
-290 GB disk. Other jobs on a bundle keep its
+330 GB disk. Other jobs on a bundle keep its
 default Xcode (the last one it added). The rack image cache's `prewarm`
 accepts bundle names (`bundle-27`) as well as catalog Xcodes. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the
