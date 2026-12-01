@@ -182,6 +182,163 @@ class TuistCoverageFunctionalTest {
     }
 
     @Test
+    fun `what a test's TestKit build runs counts as the test's coverage`() {
+        val pluginPath = "plugin/src/main/java/dev/tuist/fixture/plugin/GreetPlugin.java"
+        File(projectDir, "settings.gradle.kts").appendText("\ninclude(\"plugin\")\n")
+        write(
+            "plugin/build.gradle.kts",
+            """
+            plugins {
+                `java-gradle-plugin`
+            }
+
+            dependencies {
+                testImplementation(gradleTestKit())
+                testImplementation(files(${classpath("junit", "opentest4j", "apiguardian")}))
+            }
+
+            plugins.withId("jacoco") {
+                dependencies {
+                    "jacocoAgent"(files(${classpath("org.jacoco.agent")}))
+                }
+            }
+
+            // Like the functionalTest source set `gradle init` generates: the tests reach the
+            // plugin only through TestKit's plugin classpath.
+            sourceSets.test {
+                compileClasspath -= sourceSets.main.get().output
+                runtimeClasspath -= sourceSets.main.get().output
+            }
+
+            gradlePlugin {
+                plugins {
+                    create("greet") {
+                        id = "dev.tuist.fixture.greet"
+                        implementationClass = "dev.tuist.fixture.plugin.GreetPlugin"
+                    }
+                }
+            }
+
+            tasks.withType<Test>().configureEach {
+                useJUnitPlatform()
+            }
+            """.trimIndent()
+        )
+        write(
+            pluginPath,
+            """
+            package dev.tuist.fixture.plugin;
+
+            import org.gradle.api.Plugin;
+            import org.gradle.api.Project;
+
+            public final class GreetPlugin implements Plugin<Project> {
+                @Override
+                public void apply(Project project) {
+                    project.getTasks().register("greet", task -> { String name = project.getName(); task.doLast(action -> System.out.println(greeting(name))); });
+                }
+
+                static String greeting(String name) {
+                    return "Hello from " + name;
+                }
+
+                static String unused() {
+                    return "never";
+                }
+            }
+            """.trimIndent()
+        )
+        write(
+            "plugin/src/test/java/dev/tuist/fixture/plugin/GreetPluginTest.java",
+            """
+            package dev.tuist.fixture.plugin;
+
+            import static org.junit.jupiter.api.Assertions.assertTrue;
+
+            import java.io.File;
+            import java.nio.file.Files;
+            import org.gradle.testkit.runner.BuildResult;
+            import org.gradle.testkit.runner.GradleRunner;
+            import org.junit.jupiter.api.Test;
+            import org.junit.jupiter.api.io.TempDir;
+
+            public class GreetPluginTest {
+                @TempDir
+                File directory;
+
+                @Test
+                void greets() throws Exception {
+                    Files.write(new File(directory, "settings.gradle").toPath(), "rootProject.name = 'greeted'".getBytes());
+                    Files.write(new File(directory, "build.gradle").toPath(), "plugins { id 'dev.tuist.fixture.greet' }".getBytes());
+                    BuildResult result = GradleRunner.create()
+                        .withProjectDir(directory)
+                        .withPluginClasspath()
+                        .withArguments("greet", "--configuration-cache")
+                        .build();
+                    assertTrue(result.getOutput().contains("Hello from greeted"), result.getOutput());
+                }
+
+                @Test
+                void touchesNothing() {
+                    assertTrue(true);
+                }
+            }
+            """.trimIndent()
+        )
+        fixture.git(projectDir, "add", ".")
+        fixture.git(projectDir, "commit", "-q", "-m", "Fixture plugin")
+
+        val result = runner(":plugin:test").build()
+        val run = run(result)
+
+        val coverage = run.getAsJsonObject("coverage")
+        val lines = lineCounts(file(coverage, pluginPath))
+        assertEquals(1, lines[line("GreetPlugin.java", "return \"Hello from \"")], result.output)
+        assertEquals(0, lines[line("GreetPlugin.java", "return \"never\"")])
+
+        val evidence = run.getAsJsonObject("coverage_evidence")
+        val greets = expand(scopeLines(evidence, "test", ":plugin", "dev.tuist.fixture.plugin.GreetPluginTest", "greets()", pluginPath))
+        assertTrue(line("GreetPlugin.java", "getTasks().register") in greets, greets.toString())
+        assertTrue(line("GreetPlugin.java", "return \"Hello from \"") in greets, greets.toString())
+        assertFalse(line("GreetPlugin.java", "return \"never\"") in greets, greets.toString())
+        assertFalse(pluginPath in scopePaths(evidence, "test", ":plugin", "dev.tuist.fixture.plugin.GreetPluginTest", "touchesNothing()"))
+        assertFalse(result.output.contains("does not match the classes"), result.output)
+
+        // Tests that give their builds JVM arguments of their own keep them, so those builds run
+        // without the agent, and the plugin's classes are left out rather than read as never run.
+        val testPath = File(projectDir, "plugin/src/test/java/dev/tuist/fixture/plugin/GreetPluginTest.java")
+        testPath.writeText(
+            testPath.readText().replace(
+                "Files.write(new File(directory, \"settings.gradle\")",
+                "Files.write(new File(directory, \"gradle.properties\").toPath(), \"org.gradle.jvmargs=-Xmx384m -Dfixture=1\\n\".getBytes());\n" +
+                    "        Files.write(new File(directory, \"settings.gradle\")"
+            )
+        )
+        val ownArguments = runner(":plugin:test").build()
+        assertTrue(ownArguments.output.contains(CoverageListenerArguments.testKitWarning(":plugin:test", listOf("-Xmx384m -Dfixture=1"))), ownArguments.output)
+        assertNoPluginCoverage(run(ownArguments), pluginPath)
+
+        // Set on the test task, they reach the builds with the agent.
+        File(projectDir, "plugin/build.gradle.kts").appendText(
+            "\ntasks.withType<Test>().configureEach {\n    systemProperty(\"org.gradle.jvmargs\", \"-Xmx384m -Dfixture=1\")\n}\n"
+        )
+        val onTask = runner(":plugin:test").build()
+        assertFalse(onTask.output.contains("Coverage leaves out the code that the Gradle TestKit builds"), onTask.output)
+        assertTrue(pluginPath in scopePaths(run(onTask).getAsJsonObject("coverage_evidence"), "test", ":plugin", "dev.tuist.fixture.plugin.GreetPluginTest", "greets()"))
+
+        // A test task can leave its tests' TestKit builds out.
+        File(projectDir, "plugin/build.gradle.kts").appendText(
+            "\ntasks.withType<Test>().configureEach {\n    systemProperty(\"tuist.coverage.testkit\", \"false\")\n}\n"
+        )
+        assertNoPluginCoverage(run(runner(":plugin:test").build()), pluginPath)
+    }
+
+    private fun assertNoPluginCoverage(run: JsonObject, pluginPath: String) {
+        assertFalse(pluginPath in scopePaths(run.getAsJsonObject("coverage_evidence"), "test", ":plugin", "dev.tuist.fixture.plugin.GreetPluginTest", "greets()"))
+        assertTrue(run.getAsJsonObject("coverage").getAsJsonArray("files").none { it.asJsonObject.get("path").asString == pluginPath })
+    }
+
+    @Test
     fun `a test class that shadows a main class counts for its own file`() {
         val mainClock = "core/src/main/java/dev/tuist/fixture/Clock.java"
         val testClock = "core/src/test/java/dev/tuist/fixture/Clock.java"

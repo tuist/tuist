@@ -69,6 +69,8 @@ data class TuistGradleConfig(
     val shard: Shard? = null,
     val shardIndex: Int? = null,
     val coverageEnabled: Boolean = false,
+    /** Whether coverage also records what the Gradle TestKit builds of tests run (`coverage { testKit }`). */
+    val coverageTestKit: Boolean = true,
     /**
      * Whether the build selects its tests by coverage: the `coverage` strategy, with coverage on
      * and `TUIST_TEST_SELECTIVE_TESTING` not turning it off.
@@ -132,6 +134,7 @@ data class TuistGradleConfig(
                 rootProjectName = settings.rootProject.name,
                 projectPaths = projectPaths(settings.rootProject),
                 coverageEnabled = coverageEnabled,
+                coverageTestKit = extension.coverage.testKit ?: true,
                 testSelection = SelectiveTestingSettings.declaresCoverage(extension.selectiveTesting.strategy) &&
                     coverageEnabled &&
                     !SelectiveTestingSettings.disabledByEnvironment(System.getenv(SelectiveTestingSettings.ENVIRONMENT_VARIABLE)),

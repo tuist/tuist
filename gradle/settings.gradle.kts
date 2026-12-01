@@ -10,8 +10,9 @@ tuist {
     }
     selectiveTesting {
         strategy = "coverage"
-        // The functional tests run the plugin in a separate TestKit daemon, whose coverage is not
-        // recorded yet, so a change to the plugin's sources runs every test.
+        // The functional tests run the plugin in separate TestKit daemons, whose coverage the
+        // plugin records from the release after 0.24.0 on. Until this build uses that release, a
+        // change to the plugin's sources runs every test.
         trackedFiles.addAll(listOf("src/main/**", "src/coverageListener/**"))
     }
 }

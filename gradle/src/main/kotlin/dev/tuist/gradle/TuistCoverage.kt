@@ -5,6 +5,7 @@ import org.gradle.api.Project
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.logging.Logging
+import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Internal
@@ -34,6 +35,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.TreeMap
+import java.util.concurrent.Callable
 import java.util.jar.Manifest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -50,6 +52,14 @@ open class CoverageExtension {
      * unless the `TUIST_TEST_COVERAGE` environment variable turns it on.
      */
     var enabled: Boolean? = null
+
+    /**
+     * Whether the code the Gradle TestKit builds of a test run counts as that test's coverage.
+     * When null (default), it does on Gradle 9.7 and later, which run a TestKit build with a Java
+     * agent under the configuration cache; earlier versions fail such a build, so their TestKit
+     * builds are never given the agent. Set `false` to leave TestKit builds out.
+     */
+    var testKit: Boolean? = null
 }
 
 internal object CoverageSettings {
@@ -115,13 +125,144 @@ abstract class CoverageListenerArguments : CommandLineArgumentProvider {
     @get:Internal
     abstract val directory: DirectoryProperty
 
-    override fun asArguments(): Iterable<String> = listOf(
+    /** Whether TestKit builds may get the agent: turned on, and a Gradle that runs them with one. It changes only evidence, local state. */
+    @get:Internal
+    abstract val testKit: Property<Boolean>
+
+    /** The test task's runtime classpath, which tells whether its tests use TestKit. */
+    @get:Internal
+    abstract val testRuntime: ConfigurableFileCollection
+
+    /** The test task's classes, read for the `org.gradle.jvmargs` its tests give their TestKit builds. */
+    @get:Internal
+    abstract val testClasses: ConfigurableFileCollection
+
+    /** Whether the test task sets the test JVM's `org.gradle.jvmargs`, to which the agent is appended. */
+    @get:Internal
+    abstract val ownJvmArguments: Property<Boolean>
+
+    /** Whether the test task leaves TestKit builds out with its `tuist.coverage.testkit=false` system property. */
+    @get:Internal
+    abstract val optedOut: Property<Boolean>
+
+    @get:Internal
+    abstract val taskPath: Property<String>
+
+    @Transient
+    private var capturing: Boolean? = null
+
+    override fun asArguments(): Iterable<String> = listOfNotNull(
         "-javaagent:${listener.singleFile.absolutePath}",
-        "-D$EVIDENCE_DIRECTORY_PROPERTY=${directory.get().asFile.absolutePath}"
+        "-D$EVIDENCE_DIRECTORY_PROPERTY=${directory.get().asFile.absolutePath}",
+        "-D$TEST_KIT_SUPPORTED_PROPERTY=true".takeIf { capturesTestKit() }
     )
+
+    /**
+     * Whether the TestKit builds of the task's tests get the agent. The agent reaches them through
+     * the test JVM's `org.gradle.jvmargs`, which takes the place of a TestKit build's own: Gradle
+     * reads one value, and a system property of the JVM that starts the build wins over the
+     * build's `gradle.properties`. So tests that set it for their builds keep it, and run their
+     * builds without the agent, unless the test task sets it, which the agent is appended to.
+     */
+    fun capturesTestKit(): Boolean = capturing ?: decideTestKit().also { capturing = it }
+
+    private fun decideTestKit(): Boolean {
+        if (!testKit.getOrElse(false) || optedOut.getOrElse(false)) return false
+        val classpath = testRuntime.files
+        if (classpath.none { it.name.startsWith("gradle-test-kit") }) return false
+        if (ownJvmArguments.getOrElse(false)) return true
+        val pluginClasses = TestTaskCoverage.pluginUnderTestClasspath(classpath).toSet()
+        val declared = TestKitJvmArguments.declared((testClasses.files + classpath.filter { it.isDirectory }) - pluginClasses)
+            ?: return true
+        Logging.getLogger(CoverageListenerArguments::class.java).warn(testKitWarning(taskPath.get(), declared))
+        return false
+    }
 
     companion object {
         const val EVIDENCE_DIRECTORY_PROPERTY = "tuist.coverage.evidence.dir"
+
+        /** Set by the plugin; a test task leaves TestKit builds out with `systemProperty("tuist.coverage.testkit", "false")`. */
+        const val TEST_KIT_SUPPORTED_PROPERTY = "tuist.coverage.testkit.supported"
+
+        const val TEST_KIT_PROPERTY = "tuist.coverage.testkit"
+
+        /**
+         * Why the TestKit builds of [taskPath] run without the agent, and the test task setting
+         * that records them: the [values] its tests give `org.gradle.jvmargs`, set on the task.
+         */
+        fun testKitWarning(taskPath: String, values: List<String>): String {
+            val name = taskPath.substringAfterLast(':')
+            val project = taskPath.substringBeforeLast(':').ifEmpty { ":" }
+            val script = if (project == ":") "the root project's build script" else "the build script of $project"
+            val value = values.joinToString(" ").ifEmpty { "<the arguments your tests set>" }
+            return """
+                |Tuist: Coverage leaves out the code that the Gradle TestKit builds of $taskPath run.
+                |Its tests set org.gradle.jvmargs for those builds ($value), and coverage passes its agent to TestKit builds through the same property, which would replace yours.
+                |To record that code, set the same arguments on the test task in $script, and the agent is added to them:
+                |    tasks.named<Test>("$name") {
+                |        systemProperty("org.gradle.jvmargs", "$value")
+                |    }
+                |To leave TestKit builds out without this warning, set coverage { testKit = false } in settings.gradle.kts.
+            """.trimMargin()
+        }
+
+        /** The first Gradle that runs a TestKit build with a third-party Java agent under the configuration cache. */
+        val TEST_KIT_MINIMUM_GRADLE: org.gradle.util.GradleVersion = org.gradle.util.GradleVersion.version("9.7")
+
+        /**
+         * TestKit runs the Gradle of the build that runs the tests, unless a test names another
+         * with `withGradleVersion`, so that build's version decides.
+         */
+        fun testKitSupported(enabled: Boolean, gradle: org.gradle.util.GradleVersion = org.gradle.util.GradleVersion.current()): Boolean =
+            enabled && gradle.baseVersion >= TEST_KIT_MINIMUM_GRADLE
+    }
+}
+
+/**
+ * The `org.gradle.jvmargs` a test task's tests give their TestKit builds, found in its classes and
+ * resources: a `gradle.properties` line, or a string constant a test writes one from.
+ */
+internal object TestKitJvmArguments {
+    private val key = "org.gradle.jvmargs".toByteArray()
+
+    /** The values set after the property's name, or null when no file names it. */
+    fun declared(roots: Collection<File>): List<String>? {
+        var mentioned = false
+        val values = linkedSetOf<String>()
+        for (root in roots.filter { it.isDirectory }) {
+            for (file in root.walkTopDown().filter { it.isFile }) {
+                val bytes = try {
+                    file.readBytes()
+                } catch (_: Exception) {
+                    continue
+                }
+                var index = indexOf(bytes, 0)
+                while (index >= 0) {
+                    mentioned = true
+                    value(bytes, index + key.size)?.let(values::add)
+                    index = indexOf(bytes, index + key.size)
+                }
+            }
+        }
+        return if (mentioned) values.toList() else null
+    }
+
+    // The text after `=` (or `:`) up to the line's end or the end of the string constant.
+    private fun value(bytes: ByteArray, start: Int): String? {
+        var index = start
+        while (index < bytes.size && (bytes[index] == ' '.code.toByte() || bytes[index] == '\t'.code.toByte())) index++
+        if (index >= bytes.size || (bytes[index] != '='.code.toByte() && bytes[index] != ':'.code.toByte())) return null
+        val begin = ++index
+        while (index < bytes.size && bytes[index] in 0x20..0x7E && bytes[index] != '"'.code.toByte() && bytes[index] != '\\'.code.toByte()) index++
+        return String(bytes, begin, index - begin, Charsets.US_ASCII).trim().ifEmpty { null }
+    }
+
+    private fun indexOf(bytes: ByteArray, from: Int): Int {
+        outer@ for (index in from..bytes.size - key.size) {
+            for (offset in key.indices) if (bytes[index + offset] != key[offset]) continue@outer
+            return index
+        }
+        return -1
     }
 }
 
@@ -191,7 +332,8 @@ internal object TestTaskCoverage {
         task: Test,
         project: Project,
         module: String,
-        insights: Provider<TuistTestInsightsService>
+        insights: Provider<TuistTestInsightsService>,
+        testKit: Boolean = true
     ) {
         val listenerJar = CoverageListenerJar.file(project.gradle.gradleUserHomeDir)
         val evidenceDirectory = project.layout.buildDirectory.dir("tuist/coverage/${task.name}")
@@ -202,12 +344,20 @@ internal object TestTaskCoverage {
         val taskPath = task.path
 
         task.localState.register(evidenceDirectory)
-        if (listenerJar != null) {
-            CoverageListenerJar.ensure(listenerJar)
-            val arguments = project.objects.newInstance(CoverageListenerArguments::class.java)
-            arguments.listener.from(listenerJar)
-            arguments.directory.set(evidenceDirectory)
-            task.jvmArgumentProviders.add(arguments)
+        val arguments = listenerJar?.let {
+            CoverageListenerJar.ensure(it)
+            project.objects.newInstance(CoverageListenerArguments::class.java).apply {
+                listener.from(it)
+                directory.set(evidenceDirectory)
+                this.testKit.set(CoverageListenerArguments.testKitSupported(testKit))
+                // Read when used: the `java` plugin sets the task's classpath after this runs.
+                testRuntime.from(Callable { task.classpath })
+                testClasses.from(Callable { task.testClassesDirs })
+                ownJvmArguments.set(project.provider { task.systemProperties.containsKey("org.gradle.jvmargs") })
+                optedOut.set(project.provider { task.systemProperties[CoverageListenerArguments.TEST_KIT_PROPERTY]?.toString().equals("false", ignoreCase = true) })
+                this.taskPath.set(task.path)
+                task.jvmArgumentProviders.add(this)
+            }
         }
 
         // Evaluated before Gradle decides whether to execute the task or restore its outputs, so
@@ -235,11 +385,16 @@ internal object TestTaskCoverage {
         }
         task.doFirst {
             evidenceDirectory.get().asFile.deleteRecursively()
+            val classpath = (this as Test).classpath.files
+            // The plugin under test's classes run only in the TestKit builds, so they are measured
+            // only when those builds get the agent; otherwise they would read as never run.
+            val pluginClasses = if (arguments?.capturesTestKit() == true) pluginUnderTestClasspath(classpath) else emptyList()
+            if (pluginClasses.isNotEmpty()) insights.get().addCoverageClasspath(taskPath, pluginClasses)
             // Once the classes exist, before the test JVM starts. The patterns follow from the
             // classpath, which is already an input, so leaving them out of the cache key is safe.
             val jacoco = jacocoExtension.orNull
             if (jacoco != null && jacoco.isEnabled && jacoco.includes.isNullOrEmpty()) {
-                repositoryIncludes(projectDirectory, (this as Test).classpath.files).takeIf { it.isNotEmpty() }?.let { jacoco.includes = it }
+                repositoryIncludes(projectDirectory, classpath + pluginClasses).takeIf { it.isNotEmpty() }?.let { jacoco.includes = it }
             }
         }
     }
@@ -281,6 +436,31 @@ internal object TestTaskCoverage {
         }
         return patterns.sorted()
     }
+
+    /**
+     * The classpath Gradle TestKit's `withPluginClasspath()` injects into the builds a test task's
+     * tests run, which the `java-gradle-plugin` lists in `plugin-under-test-metadata.properties`
+     * on the test classpath: the listener's TestKit daemons run that code, which a separate test
+     * source set may not have on its own classpath.
+     */
+    fun pluginUnderTestClasspath(classpath: Collection<File>): List<File> =
+        classpath.asSequence()
+            .map { File(it, "plugin-under-test-metadata.properties") }
+            .filter { it.isFile }
+            .flatMap { metadata ->
+                val properties = java.util.Properties()
+                try {
+                    metadata.inputStream().use(properties::load)
+                } catch (_: Exception) {
+                    return@flatMap emptySequence()
+                }
+                properties.getProperty("implementation-classpath").orEmpty().split(File.pathSeparator).asSequence()
+            }
+            .filter { it.isNotEmpty() }
+            .map(::File)
+            .filter { it !in classpath }
+            .distinct()
+            .toList()
 
     private fun classNames(entry: File): List<String> = when {
         entry.isDirectory -> entry.walkTopDown().filter { it.isFile && it.name.endsWith(".class") }

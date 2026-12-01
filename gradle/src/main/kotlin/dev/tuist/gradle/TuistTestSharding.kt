@@ -542,7 +542,13 @@ abstract class TuistTestShardingPlugin @Inject constructor(
             usesService(insights)
             filter.isFailOnNoMatchingTests = false
             when {
-                isCatchAll -> skippedSuites.forEach { filter.excludeTestsMatching(it) }
+                // Excluding a class also excluded its nested classes up to Gradle 9.2; Gradle 9.9
+                // keeps running them, so they are excluded by name too. Including a class still
+                // includes them.
+                isCatchAll -> skippedSuites.forEach {
+                    filter.excludeTestsMatching(it)
+                    filter.excludeTestsMatching("$it\$*")
+                }
                 moduleSuites.isEmpty() -> onlyIf("Tuist shard $shardIndex has no test suites in $moduleName") { false }
                 else -> moduleSuites.forEach { filter.includeTestsMatching(it) }
             }

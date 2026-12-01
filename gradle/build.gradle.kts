@@ -106,6 +106,9 @@ tasks.test {
     useJUnitPlatform()
     testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+    // Gradle's own daemon arguments, set here rather than in a fixture's gradle.properties, so that
+    // with Tuist coverage on the TestKit builds of the tests get its agent appended to them.
+    systemProperty("org.gradle.jvmargs", "-Xmx512m -Xms256m -XX:MaxMetaspaceSize=384m -XX:+HeapDumpOnOutOfMemoryError")
 }
 
 gradlePlugin {

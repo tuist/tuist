@@ -63,7 +63,7 @@ class NetworkTrustedPublishingIntegrationTest {
                 "XDG_STATE_HOME" to File(directory, "state").path, "TUIST_ACTOR_ID" to "employee-123", "CI" to "true",
                 "TUIST_GIT_UPLOAD_ENABLED" to "true"
             )
-            val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withGradleVersion("9.2.1")
+            val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withTestedGradleVersion("9.2.1")
                 .withEnvironment(environment).withArguments("test", "--no-watch-fs", "--stacktrace").build()
             var report: RecordedRequest? = null
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
@@ -134,7 +134,7 @@ class NetworkTrustedPublishingIntegrationTest {
             )
             repeat(2) { iteration ->
                 val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath()
-                    .withGradleVersion("9.2.1").withEnvironment(environment)
+                    .withTestedGradleVersion("9.2.1").withEnvironment(environment)
                     .withArguments("example", "--configuration-cache", "--no-watch-fs", "--stacktrace").build()
                 if (iteration == 1) assertTrue(result.output.contains("Reusing configuration cache"), result.output)
                 val report = assertNotNull(requests.poll(20, TimeUnit.SECONDS), result.output)

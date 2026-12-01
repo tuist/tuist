@@ -466,4 +466,26 @@ class GradleCoverageTest {
     fun `lines become inclusive ranges`() {
         assertEquals(listOf(1, 3, 7, 7, 9, 10), GradleCoverage.ranges(setOf(10, 2, 1, 3, 7, 9)))
     }
+
+    @Test
+    fun `TestKit builds get the agent from Gradle 9_7, release candidates included, unless turned off`() {
+        fun supported(version: String, enabled: Boolean = true) =
+            CoverageListenerArguments.testKitSupported(enabled, org.gradle.util.GradleVersion.version(version))
+        assertFalse(supported("9.6.2"))
+        assertTrue(supported("9.7-rc-1"))
+        assertTrue(supported("9.7"))
+        assertTrue(supported("10.0"))
+        assertFalse(supported("9.9.3", enabled = false))
+    }
+
+    @Test
+    fun `the TestKit warning names the test task's setting in its project's build script`() {
+        val warning = CoverageListenerArguments.testKitWarning(":plugins:greet:functionalTest", listOf("-Xmx2g -XX:+UseParallelGC"))
+        assertTrue("in the build script of :plugins:greet, and the agent is added to them:" in warning, warning)
+        assertTrue(
+            "    tasks.named<Test>(\"functionalTest\") {\n        systemProperty(\"org.gradle.jvmargs\", \"-Xmx2g -XX:+UseParallelGC\")\n    }" in warning,
+            warning
+        )
+        assertTrue("in the root project's build script" in CoverageListenerArguments.testKitWarning(":test", emptyList()))
+    }
 }

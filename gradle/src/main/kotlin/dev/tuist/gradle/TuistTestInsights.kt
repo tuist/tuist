@@ -485,6 +485,12 @@ abstract class TuistTestInsightsService :
         coverageRecords[record.taskPath] = record
     }
 
+    /** Classes a test task's TestKit builds ran with the agent, measured with its own classpath. */
+    @Synchronized
+    internal fun addCoverageClasspath(taskPath: String, files: List<java.io.File>) {
+        coverageRecords[taskPath]?.let { coverageRecords[taskPath] = it.copy(classpath = (it.classpath + files).distinct()) }
+    }
+
     private val compiledSources = mutableMapOf<java.io.File, Set<java.io.File>>()
 
     /** The source files a compile task compiled into each of its output directories. */
@@ -994,7 +1000,7 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             usesService(serviceProvider)
             buildServiceProvider?.let { usesService(it) }
             addTestListener(TuistTestListener(serviceProvider, moduleName))
-            if (coverageEnabled) TestTaskCoverage.configure(this, project, moduleName, serviceProvider)
+            if (coverageEnabled) TestTaskCoverage.configure(this, project, moduleName, serviceProvider, config.coverageTestKit)
             val taskPath = path
             doFirst {
                 serviceProvider.get().registerTestTask(moduleName, taskPath)

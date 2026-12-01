@@ -516,7 +516,7 @@ class TuistBuildInsightsTest {
         val options = listOf("--build-cache", "--configuration-cache", "-Dorg.gradle.unsafe.isolated-projects=true", "--max-workers=2")
         val runner = GradleRunner.create()
             .withProjectDir(projectDir)
-            .withGradleVersion(gradleVersion)
+            .withTestedGradleVersion(gradleVersion)
             .withArguments(listOf("generate") + options)
             .withEnvironment(System.getenv() + mapOf(
                 "TUIST_TOKEN" to "test-token",

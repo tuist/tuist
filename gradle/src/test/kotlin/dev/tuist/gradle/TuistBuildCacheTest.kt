@@ -681,5 +681,7 @@ class TuistBuildCacheTest {
         }
 
         override fun getSize(): Long = content.length.toLong()
+
+        override fun getInputStream(): InputStream = content.toByteArray().inputStream()
     }
 }
