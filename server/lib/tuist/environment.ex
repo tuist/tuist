@@ -2102,6 +2102,10 @@ defmodule Tuist.Environment do
     get([:secret_key, :base], secrets)
   end
 
+  def threat_indicator_rules do
+    Application.get_env(:tuist, :threat_indicator_rules, [])
+  end
+
   def secret_key_password(secrets \\ secrets()) do
     get([:secret_key, :password], secrets, default_value: secret_key_base(secrets))
   end

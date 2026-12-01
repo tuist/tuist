@@ -1,8 +1,6 @@
 defmodule Tuist.ThreatIndicators do
   @moduledoc """
-  Fingerprints of the ARTEX autonomous pentest platform, from the indicator
-  table of Bitrise's incident report (https://bitrise.io/artex-incident-report,
-  Nov 19, 2026).
+  Configurable, log-only threat fingerprint detection.
 
   A match logs `threat indicator observed` with a bounded `threat_indicator`
   kind, never the raw attacker-supplied value. Pulse alerts on that line
@@ -10,73 +8,46 @@ defmodule Tuist.ThreatIndicators do
   blocked here: the edge rule in `infra/flux/cloudflare-config/` does that,
   and names alone are too weak to refuse a sign-up.
 
-  Only the report's exact labels match. Generic `*-probe/1.0` user agents
-  (MCP census bots) and words such as "probe" inside ordinary names do not.
+  Rules come from the runtime `:tuist, :threat_indicator_rules` configuration
+  through `Tuist.Environment`. Each field has ordered `{label, matcher}` pairs:
+  a compiled regex or a list of lowercase exact values. Labels use lowercase
+  letters and underscores so Pulse can extract the bounded `field:label` kind.
+  ARTEX is the initial rule set in `config/config.exs`; adding another rule
+  needs no matcher or alert-query changes. Rules are trusted operator config,
+  never supplied by requests. Configuration must converge on all replicas.
   """
 
   require Logger
 
-  # Self-labelled "authorized pentest" scanner user agents (the report's
-  # family regex). Their target name varies, so match the label, not the
-  # whole string.
-  @pentest_user_agent ~r/pentest-probe|authorized-pentest|authorized-security-research|research-readonly|research; read-only; pentest|\(authorized read-only/i
-  # Web-fetch client of the agent SDK ARTEX is built on. Other agents send it
-  # too, so it is a weaker signal kept as its own kind.
-  @norma_user_agent ~r{\bnorma/0\.4\b}i
-  # SSRF callback canaries named after task numbers (/_i6084_probe_missing).
-  @canary_path ~r"/_i\d{3,5}_probe_[a-z_]+|/nope-\d{3,5}(?:/|$)"
-  # Account, organization and project names in the intent-id style
-  # (i871-probe, i1170certs, i3694canary), the throw-away probe accounts
-  # (pentestprobe-1d2bf9, pentest-probe-v2-..., idor-probe-812) and the
-  # pq/probe-numbered sign-up bursts (pqp390718, probe3196914374).
-  # A letter must follow the digits (after an optional hyphen), so bare
-  # numbers (i7000, email-derived i123) and x86 names (i386, i686-linux) do
-  # not match.
-  @intent_name ~r/^(?!i[3-6]86(?:-|$))i\d{3,5}-?[a-z][a-z-]{0,11}$/i
-  @probe_name ~r/^(pentest-?prob|idor-probe)|^(pqprobe|pqp|probe)\d{6,10}$/i
-  @probe_email ~r/^pentest-?prob[a-z0-9-]*@/i
-  # Published actor identities and source addresses.
-  @actor_names ["auwiqns"]
-  @actor_emails ["wanyyj999@gmail.com"]
-  @actor_addresses ["74.211.97.67", "118.100.234.120", "95.40.73.129"]
-
   @doc "Indicator kinds for one HTTP request; empty when nothing matches."
   def request_indicators(user_agent, path, address) do
-    user_agent = user_agent || ""
+    rules = Tuist.Environment.threat_indicator_rules()
 
-    Enum.reject(
-      [
-        Regex.match?(@pentest_user_agent, user_agent) && "user_agent:pentest_label",
-        Regex.match?(@norma_user_agent, user_agent) && "user_agent:norma",
-        Regex.match?(@canary_path, path || "") && "path:canary",
-        address in @actor_addresses && "address:actor"
-      ],
-      &(&1 == false)
-    )
+    Enum.flat_map([user_agent: user_agent, path: path, address: address], fn {field, value} ->
+      indicators(rules, field, value)
+    end)
   end
 
   @doc "Indicator kind for an account, organization or project name, or nil."
-  def name_indicator(name) when is_binary(name) do
-    cond do
-      String.downcase(name) in @actor_names -> "name:actor"
-      Regex.match?(@intent_name, name) -> "name:intent_id"
-      Regex.match?(@probe_name, name) -> "name:probe"
-      true -> nil
-    end
+  def name_indicator(name) do
+    Tuist.Environment.threat_indicator_rules() |> indicators(:name, name) |> List.first()
   end
-
-  def name_indicator(_name), do: nil
 
   @doc "Indicator kind for a sign-up email, or nil."
-  def email_indicator(email) when is_binary(email) do
-    cond do
-      String.downcase(email) in @actor_emails -> "email:actor"
-      Regex.match?(@probe_email, email) -> "email:probe"
-      true -> nil
+  def email_indicator(email) do
+    Tuist.Environment.threat_indicator_rules() |> indicators(:email, email) |> List.first()
+  end
+
+  defp indicators(rules, field, value) when is_binary(value) do
+    for {label, matcher} <- Keyword.get(rules, field, []), matches?(matcher, value) do
+      "#{field}:#{label}"
     end
   end
 
-  def email_indicator(_email), do: nil
+  defp indicators(_rules, _field, _value), do: []
+
+  defp matches?(%Regex{} = pattern, value), do: Regex.match?(pattern, value)
+  defp matches?(values, value) when is_list(values), do: String.downcase(value) in values
 
   @doc """
   A stable pseudonym for a sign-in email, so Pulse can count distinct

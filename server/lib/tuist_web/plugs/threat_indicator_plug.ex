@@ -1,10 +1,9 @@
 defmodule TuistWeb.Plugs.ThreatIndicatorPlug do
   @moduledoc """
-  Logs requests carrying ARTEX fingerprints (`Tuist.ThreatIndicators`): its
-  self-labelled pentest and `norma/0.4` user agents, task-numbered canary
-  paths and published source addresses. It runs in the endpoint so 404s and
-  routes without the observability pipeline are covered too, and only logs;
-  the edge rule challenges.
+  Logs requests matching the configured `Tuist.ThreatIndicators` rules.
+  It runs before static handling in the endpoint, so assets, 404s and routes
+  without the observability pipeline are covered too. It only logs; edge
+  challenges are configured separately.
   """
 
   alias Tuist.ThreatIndicators

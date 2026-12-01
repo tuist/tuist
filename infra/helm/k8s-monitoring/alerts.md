@@ -10044,6 +10044,28 @@ file together afterwards. All three are production only, read Pulse SQL
 
 #### Threat indicator observed
 
+The server detector is data-driven: `:tuist, :threat_indicator_rules` in
+`server/config/config.exs` supplies ordered `{label, matcher}` pairs for
+`user_agent`, `path`, `address`, `name` and `email`. Matchers are compiled
+regexes or lists of lowercase exact values (exact matching ignores case).
+Use lowercase letters and underscores in labels to preserve the Pulse
+`field:label` extraction contract. Requests emit every matching rule; names
+and emails use the first match in configuration order. An empty field list
+disables detection for that field. ARTEX is the initial rule set, not a
+special case in the matcher.
+
+The detector reads the application configuration on each call, with no
+process-local rule cache or per-request regex compilation. Updating defaults
+uses the normal deployment; runtime overrides must converge on every replica
+and be persisted in deployment configuration to survive restarts. There is no
+customer-facing rule API or automatic rule download. The generic server alert
+already handles new labels without SQL changes. Edge challenges and the ingress
+fallback are deliberately separate, reviewed rules; extending server detection
+does not silently expand Cloudflare enforcement.
+
+Detection runs before static-file handling, with a request ID, so successful
+asset responses are covered as well as routed requests and 404s.
+
 `Tuist.ThreatIndicators` logs `threat indicator observed` with a bounded
 `threat_indicator` kind when a request carries a self-labelled pentest user
 agent (`user_agent:pentest_label`), the `norma/0.4` agent-SDK fetcher

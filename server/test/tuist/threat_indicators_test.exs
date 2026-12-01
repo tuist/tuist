@@ -4,6 +4,32 @@ defmodule Tuist.ThreatIndicatorsTest do
 
   alias Tuist.ThreatIndicators
 
+  test "uses current configured rules and supports replacing or disabling them" do
+    stub(Tuist.Environment, :threat_indicator_rules, fn ->
+      [
+        user_agent: [{"new_scanner", ~r/another-scanner\/v\d+/i}],
+        path: [{"new_canary", ~r{^/new-canary/}}],
+        address: [{"new_source", ["203.0.113.9"]}],
+        name: [{"new_probe", ~r/^newprobe-\d+$/}],
+        email: [{"new_actor", ["scanner@example.com"]}]
+      ]
+    end)
+
+    assert ThreatIndicators.request_indicators("Another-Scanner/v2", "/new-canary/x", "203.0.113.9") ==
+             ["user_agent:new_scanner", "path:new_canary", "address:new_source"]
+
+    assert ThreatIndicators.name_indicator("newprobe-12") == "name:new_probe"
+    assert ThreatIndicators.email_indicator("SCANNER@example.com") == "email:new_actor"
+    assert ThreatIndicators.request_indicators("norma/0.4", "/", nil) == []
+    assert ThreatIndicators.name_indicator("ordinary") == nil
+    assert ThreatIndicators.email_indicator("other@example.com") == nil
+
+    stub(Tuist.Environment, :threat_indicator_rules, fn -> [] end)
+    assert ThreatIndicators.request_indicators("Another-Scanner/v2", "/new-canary/x", "203.0.113.9") == []
+    assert ThreatIndicators.name_indicator("newprobe-12") == nil
+    assert ThreatIndicators.email_indicator("scanner@example.com") == nil
+  end
+
   describe "request_indicators/3" do
     test "flags the ARTEX user agents, canary paths and source addresses from the Bitrise report" do
       for user_agent <- [
@@ -45,7 +71,17 @@ defmodule Tuist.ThreatIndicatorsTest do
 
   describe "name_indicator/1" do
     test "flags intent-id, throw-away probe and published actor names" do
-      for name <- ["i871-probe", "i901a", "i1170certs", "i3694canary", "I1655nodeopt"] do
+      for name <- [
+            "i871-probe",
+            "i901a",
+            "i1170certs",
+            "i3694canary",
+            "I1655nodeopt",
+            "i1170den2",
+            "i1170den3",
+            "i1246net2",
+            "i1246net3"
+          ] do
         assert ThreatIndicators.name_indicator(name) == "name:intent_id", name
       end
 

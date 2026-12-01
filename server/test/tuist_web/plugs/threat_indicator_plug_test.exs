@@ -7,6 +7,27 @@ defmodule TuistWeb.Plugs.ThreatIndicatorPlugTest do
 
   alias TuistWeb.Plugs.ThreatIndicatorPlug
 
+  test "detects fingerprints on a successfully served static file with request correlation" do
+    log =
+      capture_log([level: :warning], fn ->
+        conn =
+          :get
+          |> conn("/favicon.ico")
+          |> put_req_header("user-agent", "norma/0.4")
+          |> Map.put(:remote_ip, {74, 211, 97, 67})
+          |> TuistWeb.Endpoint.call([])
+
+        assert conn.status == 200
+        assert conn.halted
+        assert conn.resp_body != ""
+      end)
+
+    assert log =~ "threat_indicator=user_agent:norma"
+    assert log =~ "threat_indicator=address:actor"
+    assert log =~ "request_path=/favicon.ico"
+    assert log =~ ~r/request_id=\S+/
+  end
+
   test "logs a request carrying an ARTEX user agent and canary path, and lets it through" do
     log =
       capture_log([level: :warning], fn ->

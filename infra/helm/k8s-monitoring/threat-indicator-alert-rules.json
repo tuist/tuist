@@ -1,7 +1,7 @@
 [
   {
     "annotations": {
-      "description": "Tuist.ThreatIndicators matched an ARTEX fingerprint (Bitrise incident report, Nov 2026): a self-labelled pentest or norma/0.4 user agent, a task-numbered canary path, a published actor address, or a probe-style account, organization or project name. The log line carries client_address and threat_subject.",
+      "description": "Tuist.ThreatIndicators matched a configured threat fingerprint. See :tuist, :threat_indicator_rules in server/config/config.exs for the rule behind the field:label kind; ARTEX is the initial rule set. Request lines carry client_address and creation lines carry threat_subject. Detection is log-only and is not proof of compromise.",
       "runbook_url": "https://github.com/tuist/tuist/blob/main/infra/helm/k8s-monitoring/alerts.md#threat-indicator-observed",
       "summary": "{{ $values.A.Value }} '{{ $labels.threat_indicator }}' threat indicator lines from the server in the last 15 minutes"
     },

@@ -648,6 +648,32 @@ config :tuist, :runner_macos_xcode_versions, [
   %{xcode_version: "26.0.1"}
 ]
 
+# Log-only detection rules. Add {label, regex_or_lowercase_exact_values} to
+# any field without changing the detector or generic Pulse alert. Labels must
+# use lowercase letters/underscores. Regexes compile at config load, not on
+# each request. Runtime overrides must be applied consistently to all replicas.
+# Initial indicators: https://bitrise.io/artex-incident-report (Nov 19, 2026).
+config :tuist, :threat_indicator_rules,
+  user_agent: [
+    {"pentest_label",
+     ~r/pentest-probe|authorized-pentest|authorized-security-research|research-readonly|research; read-only; pentest|\(authorized read-only/i},
+    # Other agents use the same SDK, so this is a weaker, separate signal.
+    {"norma", ~r{\bnorma/0\.4\b}i}
+  ],
+  path: [{"canary", ~r"/_i\d{3,5}_probe_[a-z_]+|/nope-\d{3,5}(?:/|$)"}],
+  address: [{"actor", ["74.211.97.67", "118.100.234.120", "95.40.73.129"]}],
+  name: [
+    {"actor", ["auwiqns"]},
+    # Require a suffix letter, retain numbered suffixes (i1170den2), and
+    # exclude bare i7000/email-derived i123 and x86 names like i686-linux.
+    {"intent_id", ~r/^(?!i[3-6]86(?:-|$))i\d{3,5}-?[a-z][a-z0-9-]{0,11}$/i},
+    {"probe", ~r/^(pentest-?prob|idor-probe)|^(pqprobe|pqp|probe)\d{6,10}$/i}
+  ],
+  email: [
+    {"actor", ["wanyyj999@gmail.com"]},
+    {"probe", ~r/^pentest-?prob[a-z0-9-]*@/i}
+  ]
+
 config :tuist, :urls,
   production: "https://tuist.dev",
   contact: "mailto:contact@tuist.dev",
