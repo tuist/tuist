@@ -590,6 +590,8 @@ jobs:
         env:
           TEMPLATE: ${{ matrix.template }}
           TEMPLATE_IMAGE: sandbox-tools-template:validation
+          # As on canary: shape snapshots carry the cache placeholder too.
+          CACHE_DRIVE_IN_TEMPLATE: "true"
         run: |
           docker buildx prune -af >/dev/null || true
           df -h /

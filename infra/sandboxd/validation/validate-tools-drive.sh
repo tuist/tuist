@@ -162,7 +162,7 @@ sudo mkfs.ext4 -q -F -d "$work/volume" "$work/data/tools/cache-images/cache" 256
 python3 -I "$repo/infra/sandboxd/validation/objstore.py" "$work/store" 9472 > "$evidence/store.log" 2>&1 &
 store_pid=$!
 start_daemon tools "$work/data/tools" -e TOOLS_DRIVE=true -e TEMPLATE_BOOT_TIMEOUT=300s \
-  -e CACHE_IMAGE_DIR=/data/sandboxes/cache-images
+  -e CACHE_IMAGE_DIR=/data/sandboxes/cache-images -e CACHE_DRIVE_IN_TEMPLATE="${CACHE_DRIVE_IN_TEMPLATE:-false}"
 
 # guest ID SCRIPT: runs as root in the guest, prints stdout, fails on a
 # non-zero exit.
@@ -216,6 +216,13 @@ boot_log() {
     | tee "$evidence/sbx-boot-$1.log"
   if grep -q 'booting without the tools drive' "$evidence/sbx-boot-$1.log"; then return 1; fi
 }
+
+if [[ ${CACHE_DRIVE_IN_TEMPLATE:-false} == true ]]; then
+  echo '== cached: from the shape snapshot, with its cache placeholder swapped for a cache image'
+  api POST /v1/sandboxes --data "{\"id\":\"cached\",$shape,\"cache_image\":\"cache\"}" | tee "$evidence/create-cached.json"; echo
+  check cached yes created
+  api POST /v1/sandboxes/cached/delete >/dev/null
+fi
 
 echo '== base: from the shape snapshot, then a warm pause and resume'
 api POST /v1/sandboxes --data "{\"id\":\"base\",$shape}" | tee "$evidence/create-base.json"; echo
