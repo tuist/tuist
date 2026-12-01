@@ -137,7 +137,7 @@ defmodule Condukt.Retry do
 
   def default_classify(_), do: :stop
 
-  # Provider messages for requests whose input exceeds the context window.
+  # Provider messages for requests whose input exceeds the context window or request-byte cap.
   # Each pattern names an overflow, not a generic invalid request: output limits
   # such as "max_tokens is too large" and rate limits must not match.
   @context_overflow_patterns [
@@ -149,6 +149,8 @@ defmodule Condukt.Retry do
     ~r/exceeds the context window/i,
     # OpenAI error code, also used by OpenAI-compatible providers
     ~r/context_length_exceeded/i,
+    # OpenCode Go reports its request-byte cap as HTTP 400.
+    ~r/decoded body exceeds \d+ bytes/i,
     # OpenAI Chat Completions, OpenRouter, vLLM: "This model's maximum context length is 128000 tokens"
     ~r/maximum context length is \d+/i,
     # LiteLLM and OpenAI-compatible servers: "exceeds model's maximum context length (262144)"
@@ -169,12 +171,12 @@ defmodule Condukt.Retry do
 
   @doc """
   Returns `true` when a provider rejected a request because its input exceeds
-  the model's context window.
+  the model's context window or a known request-byte cap.
 
   Native sessions with a compactor compact and retry such a request once. A
   provider error matches when it has HTTP status `413`, or status `400` (or
-  none, for stream failures) together with a known context-length message or
-  error code from Anthropic, OpenAI, Google, Amazon Bedrock, xAI, Groq,
+  none, for stream failures) together with a known context-length or request-byte
+  limit message or error code from Anthropic, OpenAI, Google, Amazon Bedrock, xAI, Groq,
   Mistral, or an OpenAI-compatible server. A stream that fails with an error
   event, such as OpenAI's `response.failed`, matches on its message. Only the
   provider's error message, code, and type are inspected, never the request

@@ -7,6 +7,8 @@ defmodule Condukt.RetryTest do
   alias ReqLLM.Step.Error, as: StepError
   alias ReqLLM.Streaming.Failure
 
+  @request_body_limit "Upstream request failed: [invalid_request_error] decoded body exceeds 50331648 bytes"
+
   describe "normalize/1" do
     test "nil and true return the default policy" do
       assert Retry.normalize(nil) == Retry.default()
@@ -125,6 +127,12 @@ defmodule Condukt.RetryTest do
             ~s|{"type":"error","error":{"type":"request_too_large",| <>
               ~s|"message":"Request exceeds the maximum allowed number of bytes."}}|
           ),
+        opencode_go_request_bytes:
+          buffered_error(ReqLLM.Providers.Groq, 400, %{
+            "type" => "invalid_request_error",
+            "code" => "invalid_request_error",
+            "message" => @request_body_limit
+          }),
         openai_responses:
           buffered_error(ReqLLM.Providers.OpenAI.ResponsesAPI, 400, %{
             "error" => %{
@@ -213,6 +221,8 @@ defmodule Condukt.RetryTest do
             ~s|{"type":"error","error":{"type":"request_too_large",| <>
               ~s|"message":"Request exceeds the maximum allowed number of bytes."}}|
           ),
+        opencode_go_request_bytes: stream_error(400, JSON.encode!(%{"message" => @request_body_limit})),
+        request_bytes_response_failed: responses_stream_failure(@request_body_limit),
         openai:
           stream_error(
             400,
@@ -239,6 +249,27 @@ defmodule Condukt.RetryTest do
       for {provider, error} <- errors do
         assert Retry.context_overflow?(error), "expected #{provider} to be a context overflow: #{inspect(error)}"
       end
+    end
+
+    test "request-byte limits retain narrow messages, statuses and error envelopes" do
+      assert Retry.context_overflow?(String.upcase(@request_body_limit))
+      assert Retry.context_overflow?("decoded body exceeds 123 bytes")
+
+      for module <- [ReqLLM.Error.API.Request, ReqLLM.Error.API.Response], status <- [401, 403, 422, 429] do
+        error = struct(module, status: status, reason: @request_body_limit)
+        refute Retry.context_overflow?(error)
+        refute Retry.context_overflow?(%ReqLLM.Error.API.Stream{reason: @request_body_limit, cause: error})
+      end
+
+      for message <- ["body too large", "decoded body exceeds many bytes", "max_tokens is too large"] do
+        refute Retry.context_overflow?(buffered_error(nil, 400, %{"message" => message}))
+      end
+
+      refute Retry.context_overflow?(buffered_error(nil, 400, %{"message" => "invalid input"}, @request_body_limit))
+
+      refute Retry.context_overflow?(buffered_error(nil, 400, %{"detail" => [%{"input" => @request_body_limit}]}))
+
+      refute Retry.context_overflow?(%RuntimeError{message: @request_body_limit})
     end
 
     test "does not treat other rejections as context overflow" do
