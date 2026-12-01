@@ -106,8 +106,9 @@ RUN set -eu; \
     rm -rf /tmp/otp.tar.gz /tmp/elixir.zip /tmp/hex.ez /tmp/hex.tar.gz /tmp/hex /tmp/rebar.tar.gz /tmp/rebar
 
 FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
-# sbx-worker's checkout tests build and export real repositories.
-RUN apk add --no-cache git
+# sbx-worker's checkout tests build and export real repositories, and its
+# session setup tests run scripts with the guest's /bin/bash.
+RUN apk add --no-cache git bash
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
