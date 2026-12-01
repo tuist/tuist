@@ -91,6 +91,8 @@ server:
       currentKeyId: k2026-11
     originAppKey:
       enabled: true
+    ssoClientAssertion:
+      enabled: true
     apns:
       enabled: true
     fcm:
