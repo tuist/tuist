@@ -31,6 +31,7 @@ run_boot() {
   wait
   BOOT=$(perl -e "printf '%.1f', $(cat /tmp/simwarm-booted 2>/dev/null || echo 0) - $s")
   QUIET=$(perl -e "printf '%.1f', $(now) - $s - 15")
+  PB=$(xcrun simctl spawn "$u" launchctl print-disabled system 2>/dev/null | grep -c 'PosterBoard" => disabled')
   xcrun simctl shutdown "$u" 2>/dev/null
   sleep 10
 }
@@ -62,5 +63,5 @@ for spec in "$@"; do
   [ -n "$udid" ] || { echo "SIMWARM $LABEL missing: $name on $rt"; continue; }
   before=$(du -sh "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data" 2>/dev/null | cut -f1)
   run_boot "$udid"
-  echo "SIMWARM $LABEL $name ($rt): data before $before, boot ${BOOT}s, quiet at ${QUIET}s, cpu-seconds $CS, sim cpu-seconds $SCS"
+  echo "SIMWARM $LABEL $name ($rt): data before $before, boot ${BOOT}s, quiet at ${QUIET}s, cpu-seconds $CS, sim cpu-seconds $SCS, PosterBoard disabled $PB"
 done

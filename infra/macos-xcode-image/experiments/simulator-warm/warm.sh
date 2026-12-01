@@ -53,6 +53,8 @@ else
     b=$(now)
     settle 1
     q=$(now)
+    # Shipped setting: no lock-screen poster rendering on every boot.
+    xcrun simctl spawn "$u" launchctl disable system/com.apple.PosterBoard 2>/dev/null
     xcrun simctl shutdown "$u"
     e=$(now)
     echo "SIMWARM warmed ${*:$((i + 1)):1} ($u): boot $(since "$s" "$b")s settle $(since "$b" "$q")s shutdown $(since "$q" "$e")s data $(du -sh "$DEVICES/$u/data" 2>/dev/null | cut -f1)"

@@ -1,18 +1,19 @@
 name: Simulator warm overlay experiment
 
-# Throwaway experiment (branch exp/simulator-warm-overlay only). Warms the six
-# iOS simulators bundle-27 jobs use most in a Layer 1 clone of the pinned
-# macos-tahoe-xcode:bundle-27-27-2, one at a time at 8 vCPU, and records the
-# build time and disk. Then clones the cold bundle and the warmed one with a new
-# serial and times every device as admin (the warmed devices live in admin's
-# home until a Layer 2 moves them). iPhone 17e is never warmed and is the
-# in-VM control. measure.sh pre-boots a throwaway device per runtime first,
-# and devices are measured in reverse order of the earlier run. Pushes nothing. Lines start with SIMWARM.
+# Throwaway experiment (branch exp/simulator-warm-overlay only). Tests the
+# shipping shape: warm the six iOS simulators bundle-27 jobs use most in a
+# Layer 1 built from the pinned macos-tahoe-xcode:bundle-27-27-2 (one at a time,
+# 8 vCPU, PosterBoard disabled before the final shutdown), push it to the
+# experiment tag :exp-simwarm-bundle-27 (nothing routes to it), then build a
+# minimal stacked Layer 2 on it that moves admin's device set into runner's
+# home (`mv`), next to a control Layer 2 on the cold bundle. Measures both
+# overlays, then boots each Layer 2 with a new serial and times every device as
+# runner. iPhone 17e is never warmed and is the control. Lines start with SIMWARM.
 #
-# Earlier runs on macos-tahoe-xcode:27-2: 45969299540 and 45974750321 (Layer 1
-# at 4 vCPU), 45985014877 (Layer 2 overlays and new-serial timings),
-# 45996590173 (Layer 1 at 8 vCPU, sequential and parallel),
-# 46522148770 (bundle-27, six devices, forward order without pre-boot).
+# Earlier runs: 45969299540 and 45974750321 (Layer 1 at 4 vCPU, 27-2),
+# 45985014877 (Layer 2 overlays and new-serial timings, 27-2), 45996590173
+# (Layer 1 at 8 vCPU, sequential and parallel), 46522148770 and 46612761365
+# (bundle-27, six devices, measured as admin).
 
 on:
   push:
@@ -27,10 +28,11 @@ concurrency:
 
 permissions:
   contents: read
-  packages: read
+  packages: write
 
 env:
   BASE: ghcr.io/tuist/macos-tahoe-xcode:bundle-27-27-2
+  WARMED: ghcr.io/tuist/macos-tahoe-xcode:exp-simwarm-bundle-27
   TART_REGISTRY_HOSTNAME: ghcr.io
   TART_REGISTRY_USERNAME: tuist-bot
   TART_REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
@@ -39,8 +41,9 @@ env:
 
 jobs:
   experiment:
+    # Stacked clone and run need macOS 27 and Tart 2.36 or newer.
     runs-on: [self-hosted, macos, bare-metal, macos-27, vm-image-builder]
-    timeout-minutes: 300
+    timeout-minutes: 420
     defaults:
       run:
         working-directory: infra/macos-xcode-image/experiments/simulator-warm
@@ -49,13 +52,13 @@ jobs:
 
       - uses: ./.github/actions/reclaim-tart-disk
         with:
-          free-floor-gb: "300"
+          free-floor-gb: "400"
           keep: |
             ghcr.io/tuist/macos-tahoe-xcode:bundle-27-27-2
 
       - name: Initialize Packer
         run: |
-          for t in l1 measure; do packer init -upgrade "$t.pkr.hcl"; done
+          for t in l1 l2 measure; do packer init -upgrade "$t.pkr.hcl"; done
           tart --version
 
       - name: Pull the base
@@ -72,22 +75,57 @@ jobs:
           echo "SIMWARM build l1 s: $(( $(date +%s) - t0 ))"
           echo "SIMWARM l1 disk allocated GB: $(du -sk ~/.tart/vms/simwarm-l1 | awk '{printf "%.1f", $1/1048576}')"
 
-      - name: Boot with a new serial and time the simulators
+      - name: Push the warmed Layer 1 to the experiment tag
+        uses: ./.github/actions/tart-push
+        with:
+          local-name: simwarm-l1
+          remote-names: ghcr.io/tuist/macos-tahoe-xcode:exp-simwarm-bundle-27
+
+      - name: Layer 2 overlays
+        run: |
+          set -euo pipefail
+          tart delete simwarm-l1 || true
+          export PATH="$GITHUB_WORKSPACE/infra/runner-image/stacked-tart:$PATH"
+          t0=$(date +%s); tart pull "$WARMED"; echo "SIMWARM pull warmed s: $(( $(date +%s) - t0 ))"
+          for v in control mv; do
+            base="$BASE"; [ "$v" = mv ] && base="$WARMED"
+            t0=$(date +%s)
+            env -u GITHUB_TOKEN packer build -var "base_image=$base" -var "output_image=simwarm-l2-$v" \
+              -var "variant=$v" -var "devices=$WARM" l2.pkr.hcl
+            echo "SIMWARM build l2 $v s: $(( $(date +%s) - t0 ))"
+          done
+
+      - name: Overlay sizes
+        run: |
+          set -euo pipefail
+          for v in control mv; do
+            d=~/.tart/vms/simwarm-l2-$v
+            ls -la "$d"
+            for f in "$d"/*; do
+              [ -f "$f" ] || continue
+              alloc=$(du -sk "$f" | awk '{print $1}')
+              [ "$alloc" -gt 102400 ] || continue
+              gz=$(gzip -1 -c "$f" | wc -c)
+              echo "SIMWARM overlay $v $(basename "$f"): allocated $(awk -v k="$alloc" 'BEGIN {printf "%.2f", k/1048576}') GB, gzip -1 $(awk -v b="$gz" 'BEGIN {printf "%.2f", b/1e9}') GB"
+            done
+          done
+
+      - name: Boot with a new serial and time the simulators as runner
         run: |
           set -euo pipefail
           export PATH="$PWD/serial-tart:$PATH"
-          for v in control warm; do
-            base="$BASE"; [ "$v" = warm ] && base=simwarm-l1
+          for v in control mv; do
             t0=$(date +%s)
-            env -u GITHUB_TOKEN packer build -var "base_image=$base" -var "output_image=simwarm-measure-$v" \
-              -var "label=$v" -var "devices=$MEASURE" -var as_user=admin measure.pkr.hcl
+            env -u GITHUB_TOKEN packer build -var "base_image=simwarm-l2-$v" -var "output_image=simwarm-measure-$v" \
+              -var "label=$v" -var "devices=$MEASURE" measure.pkr.hcl
             echo "SIMWARM measure $v s: $(( $(date +%s) - t0 ))"
             tart delete "simwarm-measure-$v" || true
           done
 
       - name: Cleanup
         if: always()
+        working-directory: .
         run: |
-          for vm in simwarm-l1 simwarm-measure-control simwarm-measure-warm; do
+          for vm in simwarm-l1 simwarm-l2-control simwarm-l2-mv simwarm-measure-control simwarm-measure-mv; do
             tart delete "$vm" 2>/dev/null || true
           done
