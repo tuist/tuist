@@ -67,6 +67,12 @@ kuraController:
   telemetry:
     deploymentEnvironment: staging
 
+# Best-fit placement on tuist.dev/kura-disk for new Kura StatefulSets and image
+# changes; running replicas keep their scheduler. Roll back assignPods first.
+kuraScheduler:
+  enabled: true
+  assignPods: true
+
 # Shared per-node egress HTB tree on the surviving OVH ca-east pool. Its
 # box advertises tuist.dev/egress-mbps (1000), and the staging region sets
 # egress_burst_mbps, so the controller renders the tuist.dev/egress-class pod

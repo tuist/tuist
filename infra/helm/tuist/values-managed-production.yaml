@@ -536,6 +536,14 @@ kuraActivation:
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
 
+# Best-fit placement on tuist.dev/kura-disk for new Kura StatefulSets and image
+# changes, so small replicas fill busy hosts and large holes stay whole for
+# large standbys. Running replicas keep their scheduler. Its pods inherit
+# kuraController.nodeSelector (general). Roll back assignPods first.
+kuraScheduler:
+  enabled: true
+  assignPods: true
+
 kuraController:
   # Off the processor pool, which has no memory to spare beside the processor.
   nodeSelector:
