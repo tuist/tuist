@@ -730,32 +730,32 @@ url = "https://github.com/realm/SwiftLint/releases/download/0.59.1/portable_swif
 url = "https://github.com/realm/SwiftLint/releases/download/0.59.1/portable_swiftlint.zip"
 
 [[tools.tuist]]
-version = "4.220.0-canary.42"
+version = "4.220.0-canary.47"
 backend = "aqua:tuist/tuist"
 
 [tools.tuist."platforms.linux-arm64"]
-checksum = "sha256:25a0dc1b485a3e862eeb59f30d4b466fc278e2034970e045aa440e1bab5698f1"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.42/tuist-linux-aarch64.tar.gz"
+checksum = "sha256:2637329d9950a2339462addf8f246df19dca0d1dbc20c334634c701118f4a7f8"
+url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.47/tuist-linux-aarch64.tar.gz"
 
 [tools.tuist."platforms.linux-arm64-musl"]
-checksum = "sha256:25a0dc1b485a3e862eeb59f30d4b466fc278e2034970e045aa440e1bab5698f1"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.42/tuist-linux-aarch64.tar.gz"
+checksum = "sha256:2637329d9950a2339462addf8f246df19dca0d1dbc20c334634c701118f4a7f8"
+url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.47/tuist-linux-aarch64.tar.gz"
 
 [tools.tuist."platforms.linux-x64"]
-checksum = "sha256:55cd4bbc0d0b18a0ebb201529aae98480b56ea9411ff9d0d77ea205a8c064c89"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.42/tuist-linux-x86_64.tar.gz"
+checksum = "sha256:99db37068ed2a8c3a04d76ca63e30c26dc6586b4d8c8a7485b1284a23b6fa72a"
+url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.47/tuist-linux-x86_64.tar.gz"
 
 [tools.tuist."platforms.linux-x64-musl"]
-checksum = "sha256:55cd4bbc0d0b18a0ebb201529aae98480b56ea9411ff9d0d77ea205a8c064c89"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.42/tuist-linux-x86_64.tar.gz"
+checksum = "sha256:99db37068ed2a8c3a04d76ca63e30c26dc6586b4d8c8a7485b1284a23b6fa72a"
+url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.47/tuist-linux-x86_64.tar.gz"
 
 [tools.tuist."platforms.macos-arm64"]
-checksum = "sha256:b767a0f04a8fd22410ab63a606a60e9679712e93a6d583349b7d9a66474329ae"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.42/tuist.zip"
+checksum = "sha256:337097c54bc9b1df92ec01c6b628fd3930824387b9e0f12f75a2799c2b749554"
+url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.47/tuist.zip"
 
 [tools.tuist."platforms.macos-x64"]
-checksum = "sha256:b767a0f04a8fd22410ab63a606a60e9679712e93a6d583349b7d9a66474329ae"
-url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.42/tuist.zip"
+checksum = "sha256:337097c54bc9b1df92ec01c6b628fd3930824387b9e0f12f75a2799c2b749554"
+url = "https://github.com/tuist/tuist/releases/download/4.220.0-canary.47/tuist.zip"
 
 [[tools.xcodes]]
 version = "2.1.0"
