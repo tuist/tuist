@@ -10,6 +10,7 @@
 # Stages:
 #   builder  compiles the guest binaries (native arch, cross-compiled to amd64)
 #   guest    the filesystem the guest boots, assembled with apt
+#   tools    the read-only tools drive and the initramfs that mounts it
 #   kernel   fetches the guest kernel
 #   rootfs   turns the guest stage into rootfs.ext4 by running the image
 #   imagebuild  sbx-imagebuild, which does the same without running the image
@@ -120,6 +121,30 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ ./cmd/...
+
+# The read-only tools drive (tools.ext4, labelled sbx-tools) carrying the
+# guest binaries at their guest paths, and the initramfs whose /init,
+# sbx-boot, binds them over the rootfs (internal/toolsdrive). sandboxd attaches
+# both with TOOLS_DRIVE; the rootfs keeps its own copies until every daemon
+# boots this way. bsdtar reads the initramfs back as a check of its format.
+FROM alpine:3.21 AS tools
+RUN apk add --no-cache e2fsprogs libarchive-tools
+COPY --from=builder /out/sbx-boot /out/sbx-initrd /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /tmp/bin/
+COPY scripts/template-prepare.sh /tmp/bin/sbx-template-prepare
+RUN set -eu; \
+    mkdir -p /tools/sbin /tools/usr/local/bin /out; \
+    install -m 0755 /tmp/bin/sbx-init /tools/sbin/sbx-init; \
+    for bin in sbx-agent sbx-worker sbx-executor sbx-template-prepare; do \
+        install -m 0755 "/tmp/bin/$bin" "/tools/usr/local/bin/$bin"; \
+    done; \
+    used_mib="$(du -sm /tools | cut -f1)"; \
+    truncate -s "$((used_mib + used_mib / 4 + 16))M" /out/tools.ext4; \
+    mkfs.ext4 -q -F -L sbx-tools -O ^has_journal -E root_owner=0:0 -d /tools /out/tools.ext4; \
+    /tmp/bin/sbx-initrd -init /tmp/bin/sbx-boot -out /out/initrd; \
+    bsdtar -tvf /out/initrd; \
+    bsdtar -tvf /out/initrd | grep -Eq '^-rwxr-xr-x .* init$'; \
+    bsdtar -tvf /out/initrd | grep -Eq '^crw------- .* dev/console$'; \
+    ls -l /out
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS amp-wayland
 RUN apk add --no-cache curl jq tar
@@ -373,6 +398,7 @@ FROM ${TEMPLATE_SOURCE} AS template
 FROM alpine:3.21
 RUN apk add --no-cache coreutils e2fsprogs e2fsprogs-extra
 COPY --from=kernel /out /template
+COPY --from=tools /out /template
 COPY --from=template /rootfs.ext4 /metadata.json /template/
 COPY install-template.sh /install-template.sh
 ENTRYPOINT ["/install-template.sh"]

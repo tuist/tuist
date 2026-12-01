@@ -3056,6 +3056,12 @@ sandboxes:
   # snapshot on the node. See infra/sandboxd/AGENTS.md,
   # BALLOON_FREE_PAGE_REPORTING.
   balloonFreePageReporting: false
+  # Experimental: new sandboxes of a template that carries an initramfs and a
+  # tools drive boot through them and run the guest binaries from the
+  # read-only drive instead of the rootfs. Changing it rebuilds those
+  # templates' shape snapshots; existing sandboxes keep how they were created.
+  # See infra/sandboxd/AGENTS.md, TOOLS_DRIVE.
+  toolsDrive: false
   # Experimental: pauses write a Diff snapshot of the pages a guest changed
   # since its restore, merged into a reflink of its last memory image, so a
   # pause costs what the guest touched rather than its whole memory. Takes

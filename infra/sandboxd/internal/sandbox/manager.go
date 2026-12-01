@@ -455,6 +455,13 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 	if err := vm.HardLink(tmpl.Kernel(), filepath.Join(root, firecracker.KernelPath)); err != nil {
 		return res, err
 	}
+	// The snapshot opens the tools drive on restore, and a cold boot of the
+	// sandbox keeps booting through it.
+	if artifacts.Meta.ToolsDrive {
+		if err := template.LinkTools(tmpl, root); err != nil {
+			return res, err
+		}
+	}
 	if err := vm.HardLink(artifacts.Memfile, filepath.Join(root, firecracker.MemPath)); err != nil {
 		return res, err
 	}
@@ -742,6 +749,7 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 		return nil, nil, err
 	}
 	api := inst.API()
+	tools := hasTools(sb.root)
 	steps := []struct {
 		name string
 		fn   func() error
@@ -750,7 +758,11 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 			return api.PutMachineConfig(ctx, firecracker.MachineConfig{VCPUCount: meta.VCPUs, MemSizeMiB: meta.MemoryMB, SMT: false, TrackDirtyPages: false})
 		}},
 		{"boot-source", func() error {
-			return api.PutBootSource(ctx, firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(m.cfg.DNS, meta.Hostname)})
+			source := firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(m.cfg.DNS, meta.Hostname)}
+			if tools {
+				source.InitrdPath = inst.GuestPath(firecracker.InitrdPath)
+			}
+			return api.PutBootSource(ctx, source)
 		}},
 		{"rootfs drive", func() error {
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.RootDriveID, PathOnHost: inst.GuestPath(firecracker.RootfsPath), IsRootDevice: true})
@@ -764,6 +776,13 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 				return nil
 			}
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.CacheDriveID, PathOnHost: inst.GuestPath(firecracker.CachePath)})
+		}},
+		// So does the tools drive, after the cache so the cache stays /dev/vdc.
+		{"tools drive", func() error {
+			if !tools {
+				return nil
+			}
+			return api.PutDrive(ctx, firecracker.ToolsDrive(inst.GuestPath(firecracker.ToolsPath)))
 		}},
 		{"network-interface", func() error {
 			return api.PutNetworkInterface(ctx, firecracker.NetworkInterface{IfaceID: firecracker.IfaceID, GuestMAC: firecracker.GuestMAC, HostDevName: firecracker.TapName})

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,7 +127,7 @@ func (m *Manager) SaveDisks(ctx context.Context, args protocol.SaveDisksArgs) (r
 		return res, err
 	}
 	defer os.RemoveAll(tmp)
-	if err := vm.HardLink(filepath.Join(sb.root, firecracker.KernelPath), filepath.Join(tmp, firecracker.KernelPath)); err != nil {
+	if err := linkKernel(sb.root, tmp); err != nil {
 		return res, err
 	}
 	for _, name := range []string{firecracker.RootfsPath, firecracker.WorkspacePath} {
@@ -190,7 +191,7 @@ func (m *Manager) CopyDisks(ctx context.Context, args protocol.CopyDisksArgs) (r
 	if err != nil {
 		return res, err
 	}
-	for _, name := range archivedFiles {
+	for _, name := range slices.Concat(archivedFiles, presentBootFiles(tmp)) {
 		if err := syncFile(filepath.Join(tmp, name)); err != nil {
 			return res, err
 		}
@@ -296,7 +297,7 @@ func (m *Manager) cloneDiskSnapshot(snapshotID, template string, workspaceGB int
 	if snap.Template != template || snap.WorkspaceGB != workspaceGB {
 		return snap, fmt.Errorf("%w: %s holds template %s with a %d GB workspace", ErrDiskSnapshotMismatch, snapshotID, snap.Template, snap.WorkspaceGB)
 	}
-	if err := vm.HardLink(filepath.Join(dir, firecracker.KernelPath), filepath.Join(root, firecracker.KernelPath)); err != nil {
+	if err := linkKernel(dir, root); err != nil {
 		return snap, err
 	}
 	for _, name := range []string{firecracker.RootfsPath, firecracker.WorkspacePath} {

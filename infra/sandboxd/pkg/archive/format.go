@@ -171,6 +171,22 @@ func writeFile(out *bufio.Writer, src Source, buf []byte) (int64, error) {
 // yet. limits names the files the archive must contain and the largest size
 // each may declare; anything else is refused.
 func Extract(r io.Reader, dir string, limits map[string]int64) (Header, error) {
+	return ExtractOptional(r, dir, limits, nil)
+}
+
+// ExtractOptional is Extract that also accepts the files optional names, up
+// to their sizes, without requiring them.
+func ExtractOptional(r io.Reader, dir string, limits, optional map[string]int64) (Header, error) {
+	required := limits
+	if len(optional) > 0 {
+		limits = make(map[string]int64, len(required)+len(optional))
+		for name, size := range optional {
+			limits[name] = size
+		}
+		for name, size := range required {
+			limits[name] = size
+		}
+	}
 	var header Header
 	dec, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1))
 	if err != nil {
@@ -201,7 +217,7 @@ func Extract(r io.Reader, dir string, limits map[string]int64) (Header, error) {
 		}
 		switch kind {
 		case recordFinal:
-			for name := range limits {
+			for name := range required {
 				if !seen[name] {
 					return header, fmt.Errorf("%w: missing %s", ErrInvalid, name)
 				}

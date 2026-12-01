@@ -28,7 +28,7 @@ if [ -f "$TEMPLATE_DIR/rootfs.ext4" ]; then
 else
     rm -rf "$STAGING_DIR"
     mkdir -p "$STAGING_DIR" "$(dirname "$TEMPLATE_DIR")"
-    for file in vmlinux vmlinux.config rootfs.ext4; do
+    for file in vmlinux vmlinux.config initrd tools.ext4 rootfs.ext4; do
         echo "copying $file to $STAGING_DIR"
         cp --sparse=always "/template/$file" "$STAGING_DIR/$file"
         if [ "$file" = rootfs.ext4 ]; then

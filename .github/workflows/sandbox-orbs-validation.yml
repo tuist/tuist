@@ -46,6 +46,10 @@ on:
         description: Resume a real guest whose memory image was taken while its agent hung
         type: boolean
         default: false
+      tools_drive:
+        description: Boot the default and ci templates with their guest binaries only on the read-only tools drive
+        type: boolean
+        default: false
 
 concurrency:
   group: sandbox-orbs-validation-${{ github.event.pull_request.number || github.ref }}
@@ -520,6 +524,84 @@ jobs:
         with:
           name: checkout-cache-validation-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/checkout-cache-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  tools-drive:
+    name: Real Firecracker ${{ matrix.template }} template from the tools drive
+    if: github.event_name == 'workflow_dispatch' && inputs.tools_drive && !inputs.live_amp
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [default, ci]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require hardware virtualization and free disk
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo test -r /dev/kvm
+          sudo test -w /dev/kvm
+          # The ci template's image unpacks to about 7 GB.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/share/boost
+          df -h /
+      - name: Resolve the guest image
+        id: guest
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          set -euo pipefail
+          if [[ $TEMPLATE == ci ]]; then
+            echo "image=$(tr -d '[:space:]' < infra/sandbox-image/ci-guest-image)" >> "$GITHUB_OUTPUT"
+          else
+            echo "image=guest" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the template
+        uses: docker/build-push-action@v6
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: sandbox-tools-template:validation
+          build-args: |
+            GUEST_IMAGE=${{ steps.guest.outputs.image }}
+            TEMPLATE_NAME=${{ matrix.template }}
+          cache-from: |
+            type=gha,scope=sandbox-orbs-validation
+            type=gha,scope=sandbox-image
+      - name: Build sandboxd
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/sandboxd/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: sandbox-orbs-daemon:validation
+          cache-from: type=gha,scope=sandboxd-image
+      - name: Guest binaries from the tools drive on real sandboxes
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          TEMPLATE_IMAGE: sandbox-tools-template:validation
+        run: |
+          docker buildx prune -af >/dev/null || true
+          df -h /
+          sudo apt-get update -qq
+          sudo apt-get install -y xfsprogs
+          bash infra/sandboxd/validation/validate-tools-drive.sh
+      - name: Upload tools drive evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools-drive-${{ matrix.template }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/tools-drive-evidence/
           if-no-files-found: ignore
           retention-days: 7
 

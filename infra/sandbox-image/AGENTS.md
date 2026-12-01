@@ -61,6 +61,8 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   rootfstype=ext4 init=/sbin/sbx-init sbx.dns=<ip,ip> sbx.hostname=<name>`.
   `sbx.dns` is comma separated and falls back to `1.1.1.1`; `sbx.hostname`
   falls back to `sandbox`.
+- With `TOOLS_DRIVE` the kernel also gets `initrd` and the read-only tools
+  drive (see "Tools drive"); `root=` and `init=` then pass through `sbx-boot`.
 - `/dev/vda` is the rootfs. `/dev/vdb` is the workspace disk: attached but not
   mounted when the template snapshot is taken. `sbx-init` never touches it.
 - `configure` over vsock owns `/dev/vdb`. With `format_workspace: true` it
@@ -146,6 +148,24 @@ budget for each sandbox, and 30 fit one `ci` sandbox per canary node). Like
 any size change, a new one reaches nodes with the next template tag. `validate-ci-template.sh` in
 sandboxd boots the same pin on KVM (`sandbox-orbs-validation.yml`,
 `ci_template` input).
+
+## Tools drive
+
+The `tools` stage writes `tools.ext4`, a read-only ext4 drive labelled
+`sbx-tools` holding the guest binaries at their guest paths
+(`internal/toolsdrive.Files`), and `initrd`, a newc initramfs whose `/init` is
+`cmd/sbx-boot`. The template image carries both and the installer copies them
+beside `rootfs.ext4`. With sandboxd's `TOOLS_DRIVE`, the kernel runs `sbx-boot`
+first: it mounts the root from the command line, finds the drive by its label
+(only `vd*` disks; the cache drive shifts device numbers), binds each file
+read-only, `nosuid` and `nodev` over its rootfs path (creating a missing
+target), unmounts the drive, switches root and execs the command line's
+`init`. Without a drive, or when a step fails, it boots the rootfs's own init
+and says so on the console (`sbx-boot:` lines in `firecracker.log`).
+`configure` never mounts a disk labelled `sbx-tools` as the cache.
+The rootfs keeps its own copies of the binaries until every node boots this
+way; sbx-imagebuild still writes them. `validate-tools-drive.sh` in sandboxd
+deletes them from the rootfs and boots on KVM.
 
 ## Image builder
 

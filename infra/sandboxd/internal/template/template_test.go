@@ -460,7 +460,11 @@ func TestCleanPartialBuilds(t *testing.T) {
 	uncached := tmpl.ShapeDir(Shape{VCPUs: 4, MemoryMB: 4096})
 	// Built without the free-page-reporting balloon the daemon now boots.
 	unballooned := tmpl.ShapeDir(Shape{VCPUs: 8, MemoryMB: 8192})
-	for _, d := range []string{ready, partial, staging, stale, resized, uncached, unballooned} {
+	// Booted with a tools drive the template no longer carries: the daemon
+	// runs with TOOLS_DRIVE, but only a template with an initramfs and a
+	// drive boots through them.
+	tooled := tmpl.ShapeDir(Shape{VCPUs: 1, MemoryMB: 4096})
+	for _, d := range []string{ready, partial, staging, stale, resized, uncached, unballooned, tooled} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -471,6 +475,7 @@ func TestCleanPartialBuilds(t *testing.T) {
 		resized:     `{"firecracker_version":"v1.16.2","workspace_gb":10,"cache_drive":true,"balloon":true}`,
 		uncached:    `{"firecracker_version":"v1.16.2","workspace_gb":30,"balloon":true}`,
 		unballooned: `{"firecracker_version":"v1.16.2","workspace_gb":30,"cache_drive":true}`,
+		tooled:      `{"firecracker_version":"v1.16.2","workspace_gb":30,"cache_drive":true,"balloon":true,"tools_drive":true}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, ReadyFile), nil, 0o644); err != nil {
 			t.Fatal(err)
@@ -480,10 +485,10 @@ func TestCleanPartialBuilds(t *testing.T) {
 		}
 	}
 	store := &Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds("v1.16.2", 30, true, true); err != nil {
+	if err := store.CleanPartialBuilds("v1.16.2", 30, true, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if !vm.Exists(ready) || vm.Exists(partial) || vm.Exists(staging) || vm.Exists(stale) || vm.Exists(resized) || vm.Exists(uncached) || vm.Exists(unballooned) {
+	if !vm.Exists(ready) || vm.Exists(partial) || vm.Exists(staging) || vm.Exists(stale) || vm.Exists(resized) || vm.Exists(uncached) || vm.Exists(unballooned) || vm.Exists(tooled) {
 		t.Fatal("clean removed the wrong directories")
 	}
 }
