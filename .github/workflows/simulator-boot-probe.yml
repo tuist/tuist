@@ -1,0 +1,62 @@
+name: Simulator boot probe
+
+# Throwaway measurement (branch exp/simulator-warm-overlay only). Each job runs
+# on a production runner from the pool its label routes to and boots one iOS
+# simulator, as a customer job would: the first simulator boot in a fresh VM.
+# Records bootstatus time, time until simulator processes are quiet, and
+# simulator CPU-seconds. Run before and after the warmed images ship to compare.
+# iPhone 17e is never warmed and is the control. Lines start with SIMPROBE.
+
+on:
+  push:
+    branches: [exp/simulator-warm-overlay]
+    paths:
+      - .github/workflows/simulator-boot-probe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        runner: [tuist-macos-27-1, tuist-macos]
+        device:
+          - "iOS-27-0|iPhone 18 Pro"
+          - "iOS-27-0|iPhone 17"
+          - "iOS-27-1|iPhone Duo"
+          - "iOS-27-2|iPhone 18 Pro"
+          - "iOS-27-2|iPhone 17"
+          - "iOS-27-2-iPhone19-4|iPhone Duo"
+          - "iOS-27-2|iPhone 17e"
+        attempt: [1, 2]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - name: Boot one simulator
+        env:
+          SPEC: ${{ matrix.device }}
+          LABEL: ${{ matrix.runner }}
+        run: |
+          set -uo pipefail
+          now() { perl -MTime::HiRes=time -e 'printf "%.1f", time'; }
+          simcpu() { ps -A -o %cpu=,comm= | awk '/CoreSimulator/ {s+=$1} END {printf "%d", s}'; }
+          rt=com.apple.CoreSimulator.SimRuntime.${SPEC%%|*}; name=${SPEC#*|}
+          udid=$(xcrun simctl list devices -j | jq -r --arg rt "$rt" --arg n "$name" '.devices[$rt][]? | select(.name == $n) | .udid' | head -n1)
+          [ -n "$udid" ] || { echo "SIMPROBE $LABEL missing $name on $rt"; exit 0; }
+          data=$(du -sh "$HOME/Library/Developer/CoreSimulator/Devices/$udid/data" 2>/dev/null | cut -f1)
+          s=$(now); rm -f /tmp/booted
+          ( xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; now > /tmp/booted ) &
+          scs=0; quiet=0; i=0
+          while [ "$quiet" -lt 3 ] && [ "$i" -lt 72 ]; do
+            sleep 5; i=$((i + 1)); c=$(simcpu); scs=$((scs + c * 5 / 100))
+            if [ -f /tmp/booted ] && [ "$c" -lt 60 ]; then quiet=$((quiet + 1)); else quiet=0; fi
+          done
+          wait
+          boot=$(perl -e "printf '%.1f', $(cat /tmp/booted) - $s")
+          q=$(perl -e "printf '%.1f', $(now) - $s - 15")
+          echo "SIMPROBE $LABEL|${TUIST_RUNNER_IMAGE:-unknown}|$(sysctl -n hw.ncpu)|$rt|$name|data $data|boot $boot|quiet $q|simcpu $scs|uptime $(sysctl -n kern.boottime | awk '{print $4}' | tr -d ,)"
+          xcrun simctl shutdown "$udid" || true
