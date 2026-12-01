@@ -66,15 +66,15 @@ We've tuned these sessions like the Linux ones: the Mac pauses after each turn s
 
 Much of an agent's session doesn't need macOS, and Apple's license allows at most two macOS VMs per physical Mac, so a Mac is the scarcer machine. The other option splits the work: **the agent runs on Linux, wherever its harness puts it, and reaches for a Mac only to build, test and launch the app in the simulator**.
 
-Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and install the Tuist CLI next to it. When the agent needs a Mac, it creates one with `create_sandbox`, syncs your working copy with `tuist sandbox sync`, runs `xcodebuild` or the simulator with `tuist sandbox exec`, copies results back with `tuist sandbox cp`, and deletes the Mac when it's done. The Mac only ever gets a copy, so there's nothing to merge back.
+Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, and brings back what it needs, such as a screenshot. There's nothing to merge back.
 
 <.live_component module={TuistWeb.Marketing.Components.Posts.Sandboxes.MacSession} id="mac-session" />
 
 *A simulated session: the agent works on Linux and only uses the Mac to build, test and take a screenshot.*
 
-You don't have to explain any of this to the agent; the `create_sandbox` tool tells it how to drive the Mac. <!-- TODO: confirm after e2e testing --> In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
+You don't have to explain any of this to the agent; the MCP server tells it how to drive the Mac. <!-- TODO: confirm after e2e testing --> In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
 
-When `create_sandbox` gets your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. **[TBD: how an account sets up a repository's ready Macs outside Claude Code]**
+When the agent names your repository, the Mac boots from a **ready snapshot** of it: the default branch cloned, your setup script run, and the build products in place, so Xcode rebuilds only what the agent changed. **[TBD: how an account sets up a repository's ready Macs outside Claude Code]**
 
 Next, we're bringing remote execution to the Mac too. Building things that only build on a Mac, such as iOS apps, will become even more seamless and faster.
 
