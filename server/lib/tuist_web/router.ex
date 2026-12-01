@@ -583,6 +583,12 @@ defmodule TuistWeb.Router do
     get "/blog/bazel/timeline.json", BazelShowcaseController, :timeline, metadata: %{type: :marketing, robots_txt: false}
   end
 
+  # The pageview beacon of tuist.dev and struo.run. No pipeline: it reads no
+  # session or cookie, and its `text/plain` body is read by the controller.
+  scope "/", TuistWeb.Marketing do
+    post "/api/marketing/pageviews", PageviewController, :create, metadata: %{robots_txt: false}
+  end
+
   scope "/", TuistWeb do
     pipe_through [:non_authenticated_api]
 

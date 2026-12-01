@@ -1033,8 +1033,18 @@ page's campaign parameters along links within the site.
   export. Rows expire after 730 days. A `site` column says which site the visit
   landed on: `tuist.dev`, or `struo.run`, whose campaign entrances are reported
   by its pageview beacon with the same fields and no identifier.
+- Public site pageviews (`marketing_pageviews`, ClickHouse): one row per page a
+  browser rendered on tuist.dev's marketing and documentation pages or on
+  struo.run, sent by a cookieless beacon (`POST /api/marketing/pageviews`) on
+  Tuist-hosted deployments only. Each row holds the site, the unlocalized path
+  and its locale, whether it entered the site from outside, the external
+  referring host, the campaign fields of the page URL and the time. The IP
+  address is read only to key a rate limit and the user agent only to drop
+  declared crawlers; neither is stored, and no cookie, storage, session or
+  account identifier is used, so rows cannot be tied to a person and are not
+  part of a personal export. Rows expire after 730 days.
 
-Atlas reads both through its read-only Tuist database access and joins
+Atlas reads these through its read-only Tuist database access and joins
 signups with subscriptions; it stores none of this data itself.
 
 ### Website localization analytics

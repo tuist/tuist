@@ -1,0 +1,127 @@
+defmodule TuistWeb.Marketing.PageviewController do
+  @moduledoc """
+  Receives the cookieless pageview beacon of the public sites, tuist.dev's
+  marketing and documentation pages and struo.run (see
+  `assets/shared/js/pageviews.mjs`), and counts it through
+  `Tuist.Marketing.Attribution.record_pageview/5`.
+
+  The beacon sends the page URL and `document.referrer` as a `text/plain`
+  body, so a cross-site page needs no CORS preflight. Nothing about the
+  visitor is stored: the IP address only keys a rate limit and the user agent
+  only filters out declared crawlers. Every request is answered 204, counted
+  or not, so the response tells a caller nothing.
+  """
+  use TuistWeb, :controller
+
+  alias Tuist.Marketing.Attribution
+  alias TuistWeb.Marketing.Localization
+  alias TuistWeb.RateLimit
+  alias TuistWeb.RemoteIp
+
+  @max_body_bytes 4_096
+
+  # Far above what a person reading pages sends; past it, views are dropped.
+  @views_per_client_per_hour 300
+
+  def create(conn, _params) do
+    conn =
+      case read_body(conn, length: @max_body_bytes) do
+        {:ok, body, conn} ->
+          maybe_record(conn, body)
+          conn
+
+        {_more_or_error, _body_or_reason, conn} ->
+          conn
+
+        {:error, _reason} ->
+          conn
+      end
+
+    conn
+    |> put_resp_header("cache-control", "no-store")
+    |> send_resp(:no_content, "")
+  end
+
+  defp maybe_record(conn, body) do
+    with {:ok, %{"u" => url} = payload} when is_binary(url) <- JSON.decode(body),
+         %URI{scheme: scheme, host: host, path: path, query: query} when scheme in ["http", "https"] and is_binary(host) <-
+           URI.parse(url),
+         site when is_binary(site) <- Attribution.pageview_site(host),
+         true <- from_site?(conn, site),
+         true <- conn |> get_req_header("user-agent") |> List.first() |> Attribution.human_user_agent?(),
+         {:allow, _count} <-
+           RateLimit.hit("pageview:#{RemoteIp.get(conn)}",
+             limit: @views_per_client_per_hour,
+             window: to_timeout(hour: 1)
+           ) do
+      referrer = if is_binary(payload["r"]), do: payload["r"]
+      {page, locale} = page(site, path)
+      entrance = not same_site?(referrer, site)
+      referrer_host = Attribution.external_referrer_host(referrer, site)
+      attribution = query |> decode_query() |> Attribution.from_params()
+
+      Attribution.record_pageview(%{
+        site: site,
+        path: page,
+        locale: locale,
+        entrance: entrance,
+        referrer_host: referrer_host,
+        attribution: attribution
+      })
+
+      if site == "struo.run" and entrance, do: maybe_record_landing(conn, attribution, page, referrer_host)
+    end
+  end
+
+  # struo.run is served elsewhere, so its campaign entrances reach Tuist only
+  # through this beacon. tuist.dev's are recorded by `AttributionPlug` when the
+  # page is requested; recording them here too would count them twice.
+  defp maybe_record_landing(conn, %{source: _source} = attribution, page, referrer_host) do
+    case RateLimit.hit("attribution:#{RemoteIp.get(conn)}", limit: 20, window: to_timeout(hour: 1)) do
+      {:allow, _count} -> Attribution.record_landing(attribution, page, referrer_host, "struo.run")
+      _deny -> :ok
+    end
+  end
+
+  defp maybe_record_landing(_conn, _attribution, _page, _referrer_host), do: :ok
+
+  # Browsers send `Origin` on every POST, the beacon's included, so a page of
+  # another site cannot count views for ours.
+  defp from_site?(conn, site) do
+    case get_req_header(conn, "origin") do
+      [origin | _] -> Attribution.pageview_site(URI.parse(origin).host || "") == site
+      [] -> false
+    end
+  end
+
+  defp same_site?(referrer, site) when is_binary(referrer),
+    do: Attribution.pageview_site(URI.parse(referrer).host || "") == site
+
+  defp same_site?(_referrer, _site), do: false
+
+  # tuist.dev serves each page under every locale (`/ko/blog/...`), so a page
+  # is counted under its English path, with the locale kept beside it.
+  # Trailing slashes are dropped so `/blog/` and `/blog` are one page.
+  defp page(site, path) do
+    path = if path in [nil, ""], do: "/", else: path
+
+    {page, locale} =
+      if site == Attribution.pageview_site(URI.parse(Tuist.Environment.app_url()).host || "") do
+        unlocalized = Localization.path_without_locale(path)
+        locale = path |> String.split("/", trim: true) |> List.first()
+        {unlocalized, if(unlocalized != path and locale in Localization.all_locales(), do: locale, else: "")}
+      else
+        {path, ""}
+      end
+
+    {if(page == "/", do: page, else: String.trim_trailing(page, "/")), locale}
+  end
+
+  defp decode_query(nil), do: %{}
+
+  defp decode_query(query) do
+    URI.decode_query(query)
+  rescue
+    ArgumentError -> %{}
+  end
+end

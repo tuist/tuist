@@ -7,12 +7,17 @@ defmodule Tuist.Marketing.Attribution do
   `Referer` header. Nothing is stored on the visitor's device, not even in the
   session cookie: links carry the campaign from page to page up to the sign-up
   form, and across an identity provider's round trip it waits on the server,
-  keyed by the OAuth `state` the round trip already carries. Two records come
+  keyed by the OAuth `state` the round trip already carries. Three records come
   out of it:
 
     * `Tuist.Marketing.Attribution.Landing`: one anonymous ClickHouse row per
       visit that arrived from a campaign link on another site or app. It holds the
       campaign and landing path only, no visitor identifier.
+    * `Tuist.Marketing.Attribution.Pageview`: one anonymous ClickHouse row per
+      page a browser rendered on tuist.dev's marketing and documentation pages
+      or struo.run, reported by a cookieless beacon after the page rendered,
+      so CDN-cached pages are counted too. No visitor identifier, so it
+      counts pageviews and visits (entrances), never unique people.
     * `Tuist.Marketing.Attribution.SignupAttribution`: the first-touch
       campaign or referring site of a user who signed up in the browser,
       stored with the user and deleted with them.
@@ -23,7 +28,10 @@ defmodule Tuist.Marketing.Attribution do
 
   alias Tuist.KeyValueStore
   alias Tuist.Marketing.Attribution.Landing
+  alias Tuist.Marketing.Attribution.Pageview
   alias Tuist.Marketing.Attribution.SignupAttribution
+
+  @non_human_user_agent ~r/bot|crawl|spider|slurp|preview|headless|fetch|ChatGPT-User|python|curl|wget/i
 
   @campaign_params %{
     "utm_source" => :source,
@@ -133,6 +141,56 @@ defmodule Tuist.Marketing.Attribution do
 
     :ok
   end
+
+  @doc """
+  The sites whose pages the pageview beacon counts: this server's own host
+  (tuist.dev in production) and struo.run. Returns the site `host` belongs
+  to, without `www.`, or nil for any other host.
+  """
+  def pageview_site(host) when is_binary(host) do
+    host = normalize_host(host)
+    if host in [normalize_host(URI.parse(Tuist.Environment.app_url()).host), "struo.run"], do: host
+  end
+
+  def pageview_site(_host), do: nil
+
+  @doc """
+  Counts a page a browser rendered on one of `pageview_site/1`'s sites:
+  `%{site, path, locale, entrance, referrer_host, attribution}`. `entrance`
+  marks the first page of a visit (no `Referer`, or one from another site),
+  `referrer_host` is that other site, and `attribution` is the campaign the
+  page's URL carried (`from_params/1`), which links carry along every page of
+  the visit. Buffered into ClickHouse; nothing identifies the visitor.
+  """
+  def record_pageview(%{site: site, path: path} = view) when is_binary(site) and is_binary(path) do
+    attribution = view[:attribution] || %{}
+
+    Pageview.Buffer.insert(%{
+      id: UUIDv7.generate(),
+      site: site,
+      path: truncate(path),
+      locale: view[:locale] || "",
+      entrance: view[:entrance] == true,
+      referrer_host: view[:referrer_host] || "",
+      source: attribution[:source] || "",
+      medium: attribution[:medium] || "",
+      campaign: attribution[:campaign] || "",
+      content: attribution[:content] || "",
+      inserted_at: NaiveDateTime.utc_now()
+    })
+
+    :ok
+  end
+
+  @doc """
+  Whether a `User-Agent` looks like a person's browser: previews, crawlers,
+  agents fetching on someone's behalf and missing agents are not visits.
+  This is a heuristic, not proof of a human.
+  """
+  def human_user_agent?(user_agent) when is_binary(user_agent),
+    do: user_agent != "" and not Regex.match?(@non_human_user_agent, user_agent)
+
+  def human_user_agent?(_user_agent), do: false
 
   @doc """
   The changeset that stores a new user's first touch, the map `from_params/1`
