@@ -220,8 +220,11 @@ jobs:
           set -euo pipefail
           bash .github/scripts/sandboxd-upgrade.sh "$NAMESPACE" "$HELM_RELEASE_NAME-workers"
           # Replaced workers build the template; an upgraded daemon lists the
-          # shapes it finds ready at startup.
-          for pod in $(kubectl -n "$NAMESPACE" get pods -l "app=$HELM_RELEASE_NAME-workers" -o jsonpath='{.items[*].metadata.name}'); do
+          # shapes it finds ready at startup. Only running workers: the
+          # DaemonSet keeps recreating a worker on a node under disk pressure,
+          # and those Pods are evicted before they ever report a template.
+          for pod in $(kubectl -n "$NAMESPACE" get pods -l "app=$HELM_RELEASE_NAME-workers" \
+            --field-selector status.phase=Running -o jsonpath='{.items[*].metadata.name}'); do
             bash .github/scripts/remote-execution-worker-templates.sh "$NAMESPACE" "$pod" "$TEMPLATE_IMAGE_TAG"
           done
       # OnDelete leaves running workers on the old images. Replace them one at
