@@ -2,8 +2,9 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   @moduledoc """
   Repository setups: one github.com repository, connected to one of the
   account's projects, and the setup script that prepares the Macs created for
-  it through the sandbox API (`create_sandbox` with `repository` or the Tuist
-  Mac plugin), whatever agent asks for them. The Mac boots from the repository's ready snapshot for its Xcode: the
+  it through the sandbox API (`create_sandbox` with `repository`, the Tuist
+  Mac plugin, `tuist sandbox create --repository`), whatever agent asks for
+  them. The Mac boots from the repository's ready snapshot for its Xcode: the
   default branch cloned to `$HOME/work/<name>`, the script run there, the
   build products in place.
 

@@ -71,13 +71,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/jobs/{workflow_job_id}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/jobs/{workflow_job_id}/get(getRunnerJob)`.
     func getRunnerJob(_ input: Operations.getRunnerJob.Input) async throws -> Operations.getRunnerJob.Output
-    /// Disconnects one of the signed-in user's AI subscriptions
-    ///
-    /// Deletes the provider's saved credentials and any pending sign-in. It does not revoke the authorization at the provider.
-    ///
-    /// - Remark: HTTP `DELETE /api/me/ai-subscriptions/{provider}`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/{provider}/delete(disconnectAISubscription)`.
-    func disconnectAISubscription(_ input: Operations.disconnectAISubscription.Input) async throws -> Operations.disconnectAISubscription.Output
     /// Downloads an artifact from the cache.
     ///
     /// This endpoint returns a signed URL that can be used to download an artifact from the cache.
@@ -124,13 +117,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/projects/{account_handle}/{project_handle}/previews/{preview_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/previews/{preview_id}/delete(deletePreview)`.
     func deletePreview(_ input: Operations.deletePreview.Input) async throws -> Operations.deletePreview.Output
-    /// Connects the signed-in user's Claude subscription
-    ///
-    /// Saves the subscription token `claude setup-token` prints, replacing any saved one. Tuist validates its format only, not that the subscription can serve requests. The token is never returned.
-    ///
-    /// - Remark: HTTP `PUT /api/me/ai-subscriptions/claude`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)`.
-    func connectClaudeSubscription(_ input: Operations.connectClaudeSubscription.Input) async throws -> Operations.connectClaudeSubscription.Output
     /// Get a test case by ID.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}`.
@@ -590,6 +576,23 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/pulse/errors/issues/{fingerprint}`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/pulse/errors/issues/{fingerprint}/get(getPulseErrorIssue)`.
     func getPulseErrorIssue(_ input: Operations.getPulseErrorIssue.Input) async throws -> Operations.getPulseErrorIssue.Output
+    /// Get a repository's setup.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/get(getRepositorySetup)`.
+    func getRepositorySetup(_ input: Operations.getRepositorySetup.Input) async throws -> Operations.getRepositorySetup.Output
+    /// Set a repository's setup script for ready Macs.
+    ///
+    /// Macs created for the repository through the sandbox API (`repository` on create, MCP `create_sandbox`, the Tuist Mac plugin) boot from its ready snapshot for their Xcode: the default branch cloned to `$HOME/work/<name>`, this script run there and its build products in place. Setting it starts building the default Xcode's snapshot; other Xcodes build theirs when a Mac first asks. Replaces a Linux Claude Code environment's macOS setup script for this repository. Requires account administration.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/put(putRepositorySetup)`.
+    func putRepositorySetup(_ input: Operations.putRepositorySetup.Input) async throws -> Operations.putRepositorySetup.Output
+    /// Delete a repository's setup and its snapshots.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/delete(deleteRepositorySetup)`.
+    func deleteRepositorySetup(_ input: Operations.deleteRepositorySetup.Input) async throws -> Operations.deleteRepositorySetup.Output
     /// List cacheable tasks for a given build.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks`.
@@ -619,20 +622,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/runners/jobs/{workflow_job_id}/volumes`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/runners/jobs/{workflow_job_id}/volumes/get(listRunnerJobVolumes)`.
     func listRunnerJobVolumes(_ input: Operations.listRunnerJobVolumes.Input) async throws -> Operations.listRunnerJobVolumes.Output
-    /// Starts connecting the signed-in user's ChatGPT subscription
-    ///
-    /// Starts an OpenAI device sign-in. Show the user the verification URL and code, then poll with the login ID no faster than `interval` seconds until it connects or `expires_at` passes. Saved credentials stay until the sign-in succeeds.
-    ///
-    /// - Remark: HTTP `POST /api/me/ai-subscriptions/chatgpt/login`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)`.
-    func startChatGPTSubscriptionLogin(_ input: Operations.startChatGPTSubscriptionLogin.Input) async throws -> Operations.startChatGPTSubscriptionLogin.Output
-    /// Cancels a pending ChatGPT sign-in
-    ///
-    /// Discards the pending sign-in. A ChatGPT subscription that is already connected stays connected.
-    ///
-    /// - Remark: HTTP `DELETE /api/me/ai-subscriptions/chatgpt/login`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/delete(cancelChatGPTSubscriptionLogin)`.
-    func cancelChatGPTSubscriptionLogin(_ input: Operations.cancelChatGPTSubscriptionLogin.Input) async throws -> Operations.cancelChatGPTSubscriptionLogin.Output
     /// Cleans cache for a given project
     ///
     /// - Remark: HTTP `PUT /api/projects/{account_handle}/{project_handle}/cache/clean`.
@@ -797,6 +786,18 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/remote-execution/activity`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/remote-execution/activity/get(getRemoteExecutionActivity)`.
     func getRemoteExecutionActivity(_ input: Operations.getRemoteExecutionActivity.Input) async throws -> Operations.getRemoteExecutionActivity.Output
+    /// List repository snapshot setup builds (30-day history). Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)`.
+    func listRepositorySnapshotBuilds(_ input: Operations.listRepositorySnapshotBuilds.Input) async throws -> Operations.listRepositorySnapshotBuilds.Output
+    /// Build a repository's snapshot now.
+    ///
+    /// Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the repository setup (`PUT .../repository-setups/:owner/:repo`) for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)`.
+    func createRepositorySnapshotBuild(_ input: Operations.createRepositorySnapshotBuild.Input) async throws -> Operations.createRepositorySnapshotBuild.Output
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -840,6 +841,11 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive`.
     /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/{sandbox_id}/archive/post(archiveSandbox)`.
     func archiveSandbox(_ input: Operations.archiveSandbox.Input) async throws -> Operations.archiveSandbox.Output
+    /// List the account's repository setups.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/repository-setups`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/get(listRepositorySetups)`.
+    func listRepositorySetups(_ input: Operations.listRepositorySetups.Input) async throws -> Operations.listRepositorySetups.Output
     /// It initiates a multipart upload for a preview artifact.
     ///
     /// The endpoint returns an upload ID that can be used to generate URLs for the individual parts and complete the upload.
@@ -1092,7 +1098,7 @@ public protocol APIProtocol: Sendable {
     func uploadCommitListing(_ input: Operations.uploadCommitListing.Input) async throws -> Operations.uploadCommitListing.Output
     /// List the test runs with code coverage behind a commit or a branch.
     ///
-    /// One page of the runs with coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
+    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/runs`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/runs/get(listCoverageRuns)`.
@@ -1157,6 +1163,11 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/notification-alerts`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/notification-alerts/get(listProjectNotificationAlerts)`.
     func listProjectNotificationAlerts(_ input: Operations.listProjectNotificationAlerts.Input) async throws -> Operations.listProjectNotificationAlerts.Output
+    /// Get a repository snapshot build and retained setup output. Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)`.
+    func getRepositorySnapshotBuild(_ input: Operations.getRepositorySnapshotBuild.Input) async throws -> Operations.getRepositorySnapshotBuild.Output
     /// Get a Cargo build with compiler diagnostics and decoded cache measurements.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/cargo/builds/{build_id}`.
@@ -1195,13 +1206,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/tests/crash-reports`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/crash-reports/post(createCrashReport)`.
     func createCrashReport(_ input: Operations.createCrashReport.Input) async throws -> Operations.createCrashReport.Output
-    /// Lists the signed-in user's AI subscriptions
-    ///
-    /// Returns connection metadata for every supported provider. Credentials are never returned.
-    ///
-    /// - Remark: HTTP `GET /api/me/ai-subscriptions`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/get(listAISubscriptions)`.
-    func listAISubscriptions(_ input: Operations.listAISubscriptions.Input) async throws -> Operations.listAISubscriptions.Output
     /// List Cargo crates across builds.
     ///
     /// Observed Rust crates identified by exact recorded crate root, name and kind. Paths are not normalized and build configurations are not distinguished. History contains measured rustc invocations, not per-source-file timing or cache hits. Missing observations do not establish removals or a complete workspace inventory.
@@ -1556,13 +1560,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/gradle/builds/{build_id}`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/gradle/builds/{build_id}/get(getGradleBuild)`.
     func getGradleBuild(_ input: Operations.getGradleBuild.Input) async throws -> Operations.getGradleBuild.Output
-    /// Polls a pending ChatGPT sign-in
-    ///
-    /// Returns `pending` until the user approves the code, then `connected`. Polls sooner than the sign-in's interval return `pending` without asking OpenAI.
-    ///
-    /// - Remark: HTTP `POST /api/me/ai-subscriptions/chatgpt/login/poll`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)`.
-    func pollChatGPTSubscriptionLogin(_ input: Operations.pollChatGPTSubscriptionLogin.Input) async throws -> Operations.pollChatGPTSubscriptionLogin.Output
     /// Get the baseline of a snapshot set for a checkout.
     ///
     /// The build a build of the set uploaded from this checkout would be compared with, and its images, each with a presigned URL to download the PNG from. Clients use it to verify images locally against the baseline instead of keeping reference images in the repository. `build` is null and `images` empty while the set has no baseline.
@@ -1980,21 +1977,6 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Disconnects one of the signed-in user's AI subscriptions
-    ///
-    /// Deletes the provider's saved credentials and any pending sign-in. It does not revoke the authorization at the provider.
-    ///
-    /// - Remark: HTTP `DELETE /api/me/ai-subscriptions/{provider}`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/{provider}/delete(disconnectAISubscription)`.
-    public func disconnectAISubscription(
-        path: Operations.disconnectAISubscription.Input.Path,
-        headers: Operations.disconnectAISubscription.Input.Headers = .init()
-    ) async throws -> Operations.disconnectAISubscription.Output {
-        try await disconnectAISubscription(Operations.disconnectAISubscription.Input(
-            path: path,
-            headers: headers
-        ))
-    }
     /// Downloads an artifact from the cache.
     ///
     /// This endpoint returns a signed URL that can be used to download an artifact from the cache.
@@ -2091,21 +2073,6 @@ extension APIProtocol {
         try await deletePreview(Operations.deletePreview.Input(
             path: path,
             headers: headers
-        ))
-    }
-    /// Connects the signed-in user's Claude subscription
-    ///
-    /// Saves the subscription token `claude setup-token` prints, replacing any saved one. Tuist validates its format only, not that the subscription can serve requests. The token is never returned.
-    ///
-    /// - Remark: HTTP `PUT /api/me/ai-subscriptions/claude`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)`.
-    public func connectClaudeSubscription(
-        headers: Operations.connectClaudeSubscription.Input.Headers = .init(),
-        body: Operations.connectClaudeSubscription.Input.Body
-    ) async throws -> Operations.connectClaudeSubscription.Output {
-        try await connectClaudeSubscription(Operations.connectClaudeSubscription.Input(
-            headers: headers,
-            body: body
         ))
     }
     /// Get a test case by ID.
@@ -3239,6 +3206,49 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Get a repository's setup.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/get(getRepositorySetup)`.
+    public func getRepositorySetup(
+        path: Operations.getRepositorySetup.Input.Path,
+        headers: Operations.getRepositorySetup.Input.Headers = .init()
+    ) async throws -> Operations.getRepositorySetup.Output {
+        try await getRepositorySetup(Operations.getRepositorySetup.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Set a repository's setup script for ready Macs.
+    ///
+    /// Macs created for the repository through the sandbox API (`repository` on create, MCP `create_sandbox`, the Tuist Mac plugin) boot from its ready snapshot for their Xcode: the default branch cloned to `$HOME/work/<name>`, this script run there and its build products in place. Setting it starts building the default Xcode's snapshot; other Xcodes build theirs when a Mac first asks. Replaces a Linux Claude Code environment's macOS setup script for this repository. Requires account administration.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/put(putRepositorySetup)`.
+    public func putRepositorySetup(
+        path: Operations.putRepositorySetup.Input.Path,
+        headers: Operations.putRepositorySetup.Input.Headers = .init(),
+        body: Operations.putRepositorySetup.Input.Body? = nil
+    ) async throws -> Operations.putRepositorySetup.Output {
+        try await putRepositorySetup(Operations.putRepositorySetup.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete a repository's setup and its snapshots.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/delete(deleteRepositorySetup)`.
+    public func deleteRepositorySetup(
+        path: Operations.deleteRepositorySetup.Input.Path,
+        headers: Operations.deleteRepositorySetup.Input.Headers = .init()
+    ) async throws -> Operations.deleteRepositorySetup.Output {
+        try await deleteRepositorySetup(Operations.deleteRepositorySetup.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// List cacheable tasks for a given build.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks`.
@@ -3305,30 +3315,6 @@ extension APIProtocol {
     ) async throws -> Operations.listRunnerJobVolumes.Output {
         try await listRunnerJobVolumes(Operations.listRunnerJobVolumes.Input(
             path: path,
-            headers: headers
-        ))
-    }
-    /// Starts connecting the signed-in user's ChatGPT subscription
-    ///
-    /// Starts an OpenAI device sign-in. Show the user the verification URL and code, then poll with the login ID no faster than `interval` seconds until it connects or `expires_at` passes. Saved credentials stay until the sign-in succeeds.
-    ///
-    /// - Remark: HTTP `POST /api/me/ai-subscriptions/chatgpt/login`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)`.
-    public func startChatGPTSubscriptionLogin(headers: Operations.startChatGPTSubscriptionLogin.Input.Headers = .init()) async throws -> Operations.startChatGPTSubscriptionLogin.Output {
-        try await startChatGPTSubscriptionLogin(Operations.startChatGPTSubscriptionLogin.Input(headers: headers))
-    }
-    /// Cancels a pending ChatGPT sign-in
-    ///
-    /// Discards the pending sign-in. A ChatGPT subscription that is already connected stays connected.
-    ///
-    /// - Remark: HTTP `DELETE /api/me/ai-subscriptions/chatgpt/login`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/delete(cancelChatGPTSubscriptionLogin)`.
-    public func cancelChatGPTSubscriptionLogin(
-        query: Operations.cancelChatGPTSubscriptionLogin.Input.Query,
-        headers: Operations.cancelChatGPTSubscriptionLogin.Input.Headers = .init()
-    ) async throws -> Operations.cancelChatGPTSubscriptionLogin.Output {
-        try await cancelChatGPTSubscriptionLogin(Operations.cancelChatGPTSubscriptionLogin.Input(
-            query: query,
             headers: headers
         ))
     }
@@ -3740,6 +3726,38 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List repository snapshot setup builds (30-day history). Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)`.
+    public func listRepositorySnapshotBuilds(
+        path: Operations.listRepositorySnapshotBuilds.Input.Path,
+        query: Operations.listRepositorySnapshotBuilds.Input.Query = .init(),
+        headers: Operations.listRepositorySnapshotBuilds.Input.Headers = .init()
+    ) async throws -> Operations.listRepositorySnapshotBuilds.Output {
+        try await listRepositorySnapshotBuilds(Operations.listRepositorySnapshotBuilds.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Build a repository's snapshot now.
+    ///
+    /// Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the repository setup (`PUT .../repository-setups/:owner/:repo`) for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)`.
+    public func createRepositorySnapshotBuild(
+        path: Operations.createRepositorySnapshotBuild.Input.Path,
+        headers: Operations.createRepositorySnapshotBuild.Input.Headers = .init(),
+        body: Operations.createRepositorySnapshotBuild.Input.Body? = nil
+    ) async throws -> Operations.createRepositorySnapshotBuild.Output {
+        try await createRepositorySnapshotBuild(Operations.createRepositorySnapshotBuild.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -3839,6 +3857,19 @@ extension APIProtocol {
         headers: Operations.archiveSandbox.Input.Headers = .init()
     ) async throws -> Operations.archiveSandbox.Output {
         try await archiveSandbox(Operations.archiveSandbox.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// List the account's repository setups.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/repository-setups`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/get(listRepositorySetups)`.
+    public func listRepositorySetups(
+        path: Operations.listRepositorySetups.Input.Path,
+        headers: Operations.listRepositorySetups.Input.Headers = .init()
+    ) async throws -> Operations.listRepositorySetups.Output {
+        try await listRepositorySetups(Operations.listRepositorySetups.Input(
             path: path,
             headers: headers
         ))
@@ -4445,7 +4476,7 @@ extension APIProtocol {
     }
     /// List the test runs with code coverage behind a commit or a branch.
     ///
-    /// One page of the runs with coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
+    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/runs`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/runs/get(listCoverageRuns)`.
@@ -4608,6 +4639,19 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// Get a repository snapshot build and retained setup output. Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)`.
+    public func getRepositorySnapshotBuild(
+        path: Operations.getRepositorySnapshotBuild.Input.Path,
+        headers: Operations.getRepositorySnapshotBuild.Input.Headers = .init()
+    ) async throws -> Operations.getRepositorySnapshotBuild.Output {
+        try await getRepositorySnapshotBuild(Operations.getRepositorySnapshotBuild.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Get a Cargo build with compiler diagnostics and decoded cache measurements.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/cargo/builds/{build_id}`.
@@ -4699,15 +4743,6 @@ extension APIProtocol {
             headers: headers,
             body: body
         ))
-    }
-    /// Lists the signed-in user's AI subscriptions
-    ///
-    /// Returns connection metadata for every supported provider. Credentials are never returned.
-    ///
-    /// - Remark: HTTP `GET /api/me/ai-subscriptions`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/get(listAISubscriptions)`.
-    public func listAISubscriptions(headers: Operations.listAISubscriptions.Input.Headers = .init()) async throws -> Operations.listAISubscriptions.Output {
-        try await listAISubscriptions(Operations.listAISubscriptions.Input(headers: headers))
     }
     /// List Cargo crates across builds.
     ///
@@ -5573,21 +5608,6 @@ extension APIProtocol {
         try await getGradleBuild(Operations.getGradleBuild.Input(
             path: path,
             headers: headers
-        ))
-    }
-    /// Polls a pending ChatGPT sign-in
-    ///
-    /// Returns `pending` until the user approves the code, then `connected`. Polls sooner than the sign-in's interval return `pending` without asking OpenAI.
-    ///
-    /// - Remark: HTTP `POST /api/me/ai-subscriptions/chatgpt/login/poll`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)`.
-    public func pollChatGPTSubscriptionLogin(
-        headers: Operations.pollChatGPTSubscriptionLogin.Input.Headers = .init(),
-        body: Operations.pollChatGPTSubscriptionLogin.Input.Body
-    ) async throws -> Operations.pollChatGPTSubscriptionLogin.Output {
-        try await pollChatGPTSubscriptionLogin(Operations.pollChatGPTSubscriptionLogin.Input(
-            headers: headers,
-            body: body
         ))
     }
     /// Get the baseline of a snapshot set for a checkout.
@@ -6590,7 +6610,7 @@ public enum Components {
                     ///
                     /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload/files`.
                     public var files: [Swift.Int]
-                    /// `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed.
+                    /// `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored.
                     ///
                     /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload/kind`.
                     @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -6598,7 +6618,7 @@ public enum Components {
                         case suite = "suite"
                         case target = "target"
                     }
-                    /// `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed.
+                    /// `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored.
                     ///
                     /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload/kind`.
                     public var kind: Components.Schemas.TestParams.coverage_evidencePayload.scopesPayloadPayload.kindPayload
@@ -6614,7 +6634,7 @@ public enum Components {
                     ///
                     /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload/name`.
                     public var name: Swift.String?
-                    /// Empty for a target and for a test outside any suite.
+                    /// Empty for a test outside any suite.
                     ///
                     /// - Remark: Generated from `#/components/schemas/TestParams/coverage_evidence/scopesPayload/suite`.
                     public var suite: Swift.String?
@@ -6622,11 +6642,11 @@ public enum Components {
                     ///
                     /// - Parameters:
                     ///   - files: Indices into `paths`.
-                    ///   - kind: `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed.
+                    ///   - kind: `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored.
                     ///   - lines: The lines the scope ran in each of `files`, in the same order, as inclusive ranges flattened (`[3, 5, 9, 9]` is lines 3 to 5 and line 9); empty for a file without line evidence. Left out when the scope has none.
                     ///   - module: The test target.
                     ///   - name: The test's name; empty unless the scope is a test.
-                    ///   - suite: Empty for a target and for a test outside any suite.
+                    ///   - suite: Empty for a test outside any suite.
                     public init(
                         files: [Swift.Int],
                         kind: Components.Schemas.TestParams.coverage_evidencePayload.scopesPayloadPayload.kindPayload,
@@ -7591,49 +7611,6 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/MixBuildsIndexPage`.
         public typealias MixBuildsIndexPage = Swift.Int
-        /// - Remark: Generated from `#/components/schemas/AISubscription`.
-        public struct AISubscription: Codable, Hashable, Sendable {
-            /// Whether credentials are saved for the provider.
-            ///
-            /// - Remark: Generated from `#/components/schemas/AISubscription/connected`.
-            public var connected: Swift.Bool
-            /// Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-            ///
-            /// - Remark: Generated from `#/components/schemas/AISubscription/login_available`.
-            public var login_available: Swift.Bool
-            /// The provider. Known values: `claude`, `chatgpt`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/AISubscription/provider`.
-            public var provider: Swift.String
-            /// When the connection last changed, or null if it was never connected.
-            ///
-            /// - Remark: Generated from `#/components/schemas/AISubscription/updated_at`.
-            public var updated_at: Foundation.Date?
-            /// Creates a new `AISubscription`.
-            ///
-            /// - Parameters:
-            ///   - connected: Whether credentials are saved for the provider.
-            ///   - login_available: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-            ///   - provider: The provider. Known values: `claude`, `chatgpt`.
-            ///   - updated_at: When the connection last changed, or null if it was never connected.
-            public init(
-                connected: Swift.Bool,
-                login_available: Swift.Bool,
-                provider: Swift.String,
-                updated_at: Foundation.Date? = nil
-            ) {
-                self.connected = connected
-                self.login_available = login_available
-                self.provider = provider
-                self.updated_at = updated_at
-            }
-            public enum CodingKeys: String, CodingKey {
-                case connected
-                case login_available
-                case provider
-                case updated_at
-            }
-        }
         /// It represents an artifact that's associated with a command event (e.g. result bundles)
         ///
         /// - Remark: Generated from `#/components/schemas/CommandEventArtifact`.
@@ -8164,7 +8141,7 @@ public enum Components {
                 case updated_at
             }
         }
-        /// A page of the test runs with coverage behind a commit or a branch, newest first.
+        /// A page of the test runs behind the coverage of a commit or a branch, newest first: those that gathered coverage and those set up to collect it that selective testing skipped whole.
         ///
         /// - Remark: Generated from `#/components/schemas/CoverageRuns`.
         public struct CoverageRuns: Codable, Hashable, Sendable {
@@ -8229,7 +8206,7 @@ public enum Components {
                 public var ran_at: Foundation.Date?
                 /// - Remark: Generated from `#/components/schemas/CoverageRuns/runsPayload/scheme`.
                 public var scheme: Swift.String
-                /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+                /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
                 ///
                 /// - Remark: Generated from `#/components/schemas/CoverageRuns/runsPayload/status`.
                 public var status: Swift.String
@@ -8244,7 +8221,7 @@ public enum Components {
                 ///   - git_commit_sha:
                 ///   - ran_at:
                 ///   - scheme:
-                ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+                ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
                 ///   - test_run_id:
                 public init(
                     coverage: Swift.Double,
@@ -8465,6 +8442,44 @@ public enum Components {
                 case token
             }
         }
+        /// - Remark: Generated from `#/components/schemas/RepositorySetupDeleted`.
+        public struct RepositorySetupDeleted: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RepositorySetupDeleted/deleted`.
+            public var deleted: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RepositorySetupDeleted/repository`.
+            public var repository: Swift.String
+            /// Creates a new `RepositorySetupDeleted`.
+            ///
+            /// - Parameters:
+            ///   - deleted:
+            ///   - repository:
+            public init(
+                deleted: Swift.Bool,
+                repository: Swift.String
+            ) {
+                self.deleted = deleted
+                self.repository = repository
+            }
+            public enum CodingKeys: String, CodingKey {
+                case deleted
+                case repository
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.deleted = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .deleted
+                )
+                self.repository = try container.decode(
+                    Swift.String.self,
+                    forKey: .repository
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "deleted",
+                    "repository"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/WriteSandboxCommandStdin`.
         public struct WriteSandboxCommandStdin: Codable, Hashable, Sendable {
             /// End the command's stdin after the data.
@@ -8515,6 +8530,68 @@ public enum Components {
             }
             public enum CodingKeys: String, CodingKey {
                 case hash
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild`.
+        public struct CreateRepositorySnapshotBuild: Codable, Hashable, Sendable {
+            /// `darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild/platform`.
+            @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case darwin = "darwin"
+                case linux = "linux"
+            }
+            /// `darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild/platform`.
+            public var platform: Components.Schemas.CreateRepositorySnapshotBuild.platformPayload?
+            /// The github.com repository (`owner/name`), connected to one of the account's projects.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild/repository`.
+            public var repository: Swift.String
+            /// `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild/xcode_version`.
+            public var xcode_version: Swift.String?
+            /// Creates a new `CreateRepositorySnapshotBuild`.
+            ///
+            /// - Parameters:
+            ///   - platform: `darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+            ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
+            ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+            public init(
+                platform: Components.Schemas.CreateRepositorySnapshotBuild.platformPayload? = nil,
+                repository: Swift.String,
+                xcode_version: Swift.String? = nil
+            ) {
+                self.platform = platform
+                self.repository = repository
+                self.xcode_version = xcode_version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case platform
+                case repository
+                case xcode_version
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.platform = try container.decodeIfPresent(
+                    Components.Schemas.CreateRepositorySnapshotBuild.platformPayload.self,
+                    forKey: .platform
+                )
+                self.repository = try container.decode(
+                    Swift.String.self,
+                    forKey: .repository
+                )
+                self.xcode_version = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .xcode_version
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "platform",
+                    "repository",
+                    "xcode_version"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/RunnerVolumeAnalytics`.
@@ -10671,6 +10748,23 @@ public enum Components {
                 case updated_at
             }
         }
+        /// - Remark: Generated from `#/components/schemas/PutRepositorySetup`.
+        public struct PutRepositorySetup: Codable, Hashable, Sendable {
+            /// Bash, run in the clone of the default branch at `$HOME/work/<name>` on a builder Mac, signed in to the account's cache. Build the project here (for the simulator the session will use) so the Macs boot with its build products.
+            ///
+            /// - Remark: Generated from `#/components/schemas/PutRepositorySetup/setup_script`.
+            public var setup_script: Swift.String
+            /// Creates a new `PutRepositorySetup`.
+            ///
+            /// - Parameters:
+            ///   - setup_script: Bash, run in the clone of the default branch at `$HOME/work/<name>` on a builder Mac, signed in to the account's cache. Build the project here (for the simulator the session will use) so the Macs boot with its build products.
+            public init(setup_script: Swift.String) {
+                self.setup_script = setup_script
+            }
+            public enum CodingKeys: String, CodingKey {
+                case setup_script
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CoverageRunRow`.
         public struct CoverageRunRow: Codable, Hashable, Sendable {
             /// Line coverage the run measured, in percent.
@@ -10687,7 +10781,7 @@ public enum Components {
             public var ran_at: Foundation.Date?
             /// - Remark: Generated from `#/components/schemas/CoverageRunRow/scheme`.
             public var scheme: Swift.String
-            /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+            /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
             ///
             /// - Remark: Generated from `#/components/schemas/CoverageRunRow/status`.
             public var status: Swift.String
@@ -10702,7 +10796,7 @@ public enum Components {
             ///   - git_commit_sha:
             ///   - ran_at:
             ///   - scheme:
-            ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+            ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
             ///   - test_run_id:
             public init(
                 coverage: Swift.Double,
@@ -12274,6 +12368,110 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/GradleBuildsIndexPageSize`.
         public typealias GradleBuildsIndexPageSize = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/RepositorySetups`.
+        public struct RepositorySetups: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RepositorySetups/repository_setupsPayload`.
+            public struct repository_setupsPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RepositorySetups/repository_setupsPayload/inserted_at`.
+                public var inserted_at: Foundation.Date
+                /// `darwin`: repository setups prepare Macs.
+                ///
+                /// - Remark: Generated from `#/components/schemas/RepositorySetups/repository_setupsPayload/platform`.
+                public var platform: Swift.String
+                /// The github.com `owner/name` the setup prepares Macs for.
+                ///
+                /// - Remark: Generated from `#/components/schemas/RepositorySetups/repository_setupsPayload/repository`.
+                public var repository: Swift.String
+                /// The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+                ///
+                /// - Remark: Generated from `#/components/schemas/RepositorySetups/repository_setupsPayload/setup_script`.
+                public var setup_script: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RepositorySetups/repository_setupsPayload/updated_at`.
+                public var updated_at: Foundation.Date
+                /// Creates a new `repository_setupsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - inserted_at:
+                ///   - platform: `darwin`: repository setups prepare Macs.
+                ///   - repository: The github.com `owner/name` the setup prepares Macs for.
+                ///   - setup_script: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+                ///   - updated_at:
+                public init(
+                    inserted_at: Foundation.Date,
+                    platform: Swift.String,
+                    repository: Swift.String,
+                    setup_script: Swift.String,
+                    updated_at: Foundation.Date
+                ) {
+                    self.inserted_at = inserted_at
+                    self.platform = platform
+                    self.repository = repository
+                    self.setup_script = setup_script
+                    self.updated_at = updated_at
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case inserted_at
+                    case platform
+                    case repository
+                    case setup_script
+                    case updated_at
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.inserted_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .inserted_at
+                    )
+                    self.platform = try container.decode(
+                        Swift.String.self,
+                        forKey: .platform
+                    )
+                    self.repository = try container.decode(
+                        Swift.String.self,
+                        forKey: .repository
+                    )
+                    self.setup_script = try container.decode(
+                        Swift.String.self,
+                        forKey: .setup_script
+                    )
+                    self.updated_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .updated_at
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "inserted_at",
+                        "platform",
+                        "repository",
+                        "setup_script",
+                        "updated_at"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/RepositorySetups/repository_setups`.
+            public typealias repository_setupsPayload = [Components.Schemas.RepositorySetups.repository_setupsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/RepositorySetups/repository_setups`.
+            public var repository_setups: Components.Schemas.RepositorySetups.repository_setupsPayload
+            /// Creates a new `RepositorySetups`.
+            ///
+            /// - Parameters:
+            ///   - repository_setups:
+            public init(repository_setups: Components.Schemas.RepositorySetups.repository_setupsPayload) {
+                self.repository_setups = repository_setups
+            }
+            public enum CodingKeys: String, CodingKey {
+                case repository_setups
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.repository_setups = try container.decode(
+                    Components.Schemas.RepositorySetups.repository_setupsPayload.self,
+                    forKey: .repository_setups
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "repository_setups"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/CoverageCommitRow`.
         public struct CoverageCommitRow: Codable, Hashable, Sendable {
             /// Percentage points the commit moved coverage from the complete commit before it. Only complete commits have one.
@@ -13365,7 +13563,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateShardPlanParams/skipped_test_suites`.
             public var skipped_test_suites: [Swift.String]?
-            /// The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list and its `test_impact_run_id`. Omit it on fallbacks and default selective testing.
+            /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateShardPlanParams/test_impact_run_id`.
             public var test_impact_run_id: Swift.String?
@@ -13389,7 +13587,7 @@ public enum Components {
             ///   - shard_min: Minimum number of shards.
             ///   - shard_total: Exact number of shards. With suite granularity, the final shard is the catch-all.
             ///   - skipped_test_suites: Test suite names the built products take out of the run, as `Module/Suite`. They are excluded from the plan, including when a module's suites would otherwise be resolved from run history.
-            ///   - test_impact_run_id: The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list and its `test_impact_run_id`. Omit it on fallbacks and default selective testing.
+            ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests.
             ///   - test_suites: Test suite names (for suite-level granularity).
             public init(
                 build_run_id: Swift.String? = nil,
@@ -14003,23 +14201,6 @@ public enum Components {
                 case started_at
                 case status
                 case tuist_version
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/ChatGPTSubscriptionLoginStatus`.
-        public struct ChatGPTSubscriptionLoginStatus: Codable, Hashable, Sendable {
-            /// Known values: `pending`, `connected`.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ChatGPTSubscriptionLoginStatus/status`.
-            public var status: Swift.String
-            /// Creates a new `ChatGPTSubscriptionLoginStatus`.
-            ///
-            /// - Parameters:
-            ///   - status: Known values: `pending`, `connected`.
-            public init(status: Swift.String) {
-                self.status = status
-            }
-            public enum CodingKeys: String, CodingKey {
-                case status
             }
         }
         /// What the stress gate for newly added tests did during this run: the mode it ran in, whether it found a flaky candidate or why it ran nothing, and every test case it examined.
@@ -20603,6 +20784,41 @@ public enum Components {
                 case xcode_version
             }
         }
+        /// - Remark: Generated from `#/components/schemas/RunnerMacOSVersion`.
+        public struct RunnerMacOSVersion: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunnerMacOSVersion/default`.
+            public var _default: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RunnerMacOSVersion/label`.
+            public var label: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunnerMacOSVersion/os_version`.
+            public var os_version: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunnerMacOSVersion/xcode_versions`.
+            public var xcode_versions: [Swift.String]
+            /// Creates a new `RunnerMacOSVersion`.
+            ///
+            /// - Parameters:
+            ///   - _default:
+            ///   - label:
+            ///   - os_version:
+            ///   - xcode_versions:
+            public init(
+                _default: Swift.Bool,
+                label: Swift.String,
+                os_version: Swift.String,
+                xcode_versions: [Swift.String]
+            ) {
+                self._default = _default
+                self.label = label
+                self.os_version = os_version
+                self.xcode_versions = xcode_versions
+            }
+            public enum CodingKeys: String, CodingKey {
+                case _default = "default"
+                case label
+                case os_version
+                case xcode_versions
+            }
+        }
         /// The category of the cache.
         ///
         /// - Remark: Generated from `#/components/schemas/CacheCategory`.
@@ -26299,66 +26515,6 @@ public enum Components {
                 ])
             }
         }
-        /// - Remark: Generated from `#/components/schemas/AISubscriptions`.
-        public struct AISubscriptions: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/AISubscriptions/subscriptionsPayload`.
-            public struct subscriptionsPayloadPayload: Codable, Hashable, Sendable {
-                /// Whether credentials are saved for the provider.
-                ///
-                /// - Remark: Generated from `#/components/schemas/AISubscriptions/subscriptionsPayload/connected`.
-                public var connected: Swift.Bool
-                /// Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                ///
-                /// - Remark: Generated from `#/components/schemas/AISubscriptions/subscriptionsPayload/login_available`.
-                public var login_available: Swift.Bool
-                /// The provider. Known values: `claude`, `chatgpt`.
-                ///
-                /// - Remark: Generated from `#/components/schemas/AISubscriptions/subscriptionsPayload/provider`.
-                public var provider: Swift.String
-                /// When the connection last changed, or null if it was never connected.
-                ///
-                /// - Remark: Generated from `#/components/schemas/AISubscriptions/subscriptionsPayload/updated_at`.
-                public var updated_at: Foundation.Date?
-                /// Creates a new `subscriptionsPayloadPayload`.
-                ///
-                /// - Parameters:
-                ///   - connected: Whether credentials are saved for the provider.
-                ///   - login_available: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                ///   - provider: The provider. Known values: `claude`, `chatgpt`.
-                ///   - updated_at: When the connection last changed, or null if it was never connected.
-                public init(
-                    connected: Swift.Bool,
-                    login_available: Swift.Bool,
-                    provider: Swift.String,
-                    updated_at: Foundation.Date? = nil
-                ) {
-                    self.connected = connected
-                    self.login_available = login_available
-                    self.provider = provider
-                    self.updated_at = updated_at
-                }
-                public enum CodingKeys: String, CodingKey {
-                    case connected
-                    case login_available
-                    case provider
-                    case updated_at
-                }
-            }
-            /// - Remark: Generated from `#/components/schemas/AISubscriptions/subscriptions`.
-            public typealias subscriptionsPayload = [Components.Schemas.AISubscriptions.subscriptionsPayloadPayload]
-            /// - Remark: Generated from `#/components/schemas/AISubscriptions/subscriptions`.
-            public var subscriptions: Components.Schemas.AISubscriptions.subscriptionsPayload
-            /// Creates a new `AISubscriptions`.
-            ///
-            /// - Parameters:
-            ///   - subscriptions:
-            public init(subscriptions: Components.Schemas.AISubscriptions.subscriptionsPayload) {
-                self.subscriptions = subscriptions
-            }
-            public enum CodingKeys: String, CodingKey {
-                case subscriptions
-            }
-        }
         /// The page number to return.
         ///
         /// - Remark: Generated from `#/components/schemas/GradleBuildsIndexPage`.
@@ -26513,6 +26669,266 @@ public enum Components {
             public enum CodingKeys: String, CodingKey {
                 case data
                 case status
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails`.
+        public struct RepositorySnapshotBuildDetails: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/account_id`.
+            public var account_id: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/agent_environment_id`.
+            public var agent_environment_id: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/environment_name`.
+            public var environment_name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/error_message`.
+            public var error_message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/finished_at`.
+            public var finished_at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/inserted_at`.
+            public var inserted_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/logs_available`.
+            public var logs_available: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/logs_complete`.
+            public var logs_complete: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/logs_truncated`.
+            public var logs_truncated: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/platform`.
+            public var platform: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/repository`.
+            public var repository: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/setup_sha256`.
+            public var setup_sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/snapshot_id`.
+            public var snapshot_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/started_at`.
+            public var started_at: Foundation.Date?
+            /// building, ready, failed or cancelled
+            ///
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/state`.
+            public var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/stderr`.
+            public var stderr: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/stdout`.
+            public var stdout: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/template`.
+            public var template: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/template_tag`.
+            public var template_tag: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/updated_at`.
+            public var updated_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/vcpus`.
+            public var vcpus: Swift.Int
+            /// Creates a new `RepositorySnapshotBuildDetails`.
+            ///
+            /// - Parameters:
+            ///   - account_id:
+            ///   - agent_environment_id:
+            ///   - environment_name:
+            ///   - error_message:
+            ///   - finished_at:
+            ///   - id:
+            ///   - inserted_at:
+            ///   - logs_available:
+            ///   - logs_complete:
+            ///   - logs_truncated:
+            ///   - platform:
+            ///   - repository:
+            ///   - setup_sha256:
+            ///   - snapshot_id:
+            ///   - started_at:
+            ///   - state: building, ready, failed or cancelled
+            ///   - stderr:
+            ///   - stdout:
+            ///   - template:
+            ///   - template_tag:
+            ///   - updated_at:
+            ///   - vcpus:
+            public init(
+                account_id: Swift.Int,
+                agent_environment_id: Swift.Int? = nil,
+                environment_name: Swift.String? = nil,
+                error_message: Swift.String? = nil,
+                finished_at: Foundation.Date? = nil,
+                id: Swift.String,
+                inserted_at: Foundation.Date,
+                logs_available: Swift.Bool,
+                logs_complete: Swift.Bool,
+                logs_truncated: Swift.Bool,
+                platform: Swift.String? = nil,
+                repository: Swift.String? = nil,
+                setup_sha256: Swift.String? = nil,
+                snapshot_id: Swift.String? = nil,
+                started_at: Foundation.Date? = nil,
+                state: Swift.String,
+                stderr: Swift.String? = nil,
+                stdout: Swift.String? = nil,
+                template: Swift.String? = nil,
+                template_tag: Swift.String? = nil,
+                updated_at: Foundation.Date,
+                vcpus: Swift.Int
+            ) {
+                self.account_id = account_id
+                self.agent_environment_id = agent_environment_id
+                self.environment_name = environment_name
+                self.error_message = error_message
+                self.finished_at = finished_at
+                self.id = id
+                self.inserted_at = inserted_at
+                self.logs_available = logs_available
+                self.logs_complete = logs_complete
+                self.logs_truncated = logs_truncated
+                self.platform = platform
+                self.repository = repository
+                self.setup_sha256 = setup_sha256
+                self.snapshot_id = snapshot_id
+                self.started_at = started_at
+                self.state = state
+                self.stderr = stderr
+                self.stdout = stdout
+                self.template = template
+                self.template_tag = template_tag
+                self.updated_at = updated_at
+                self.vcpus = vcpus
+            }
+            public enum CodingKeys: String, CodingKey {
+                case account_id
+                case agent_environment_id
+                case environment_name
+                case error_message
+                case finished_at
+                case id
+                case inserted_at
+                case logs_available
+                case logs_complete
+                case logs_truncated
+                case platform
+                case repository
+                case setup_sha256
+                case snapshot_id
+                case started_at
+                case state
+                case stderr
+                case stdout
+                case template
+                case template_tag
+                case updated_at
+                case vcpus
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.account_id = try container.decode(
+                    Swift.Int.self,
+                    forKey: .account_id
+                )
+                self.agent_environment_id = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .agent_environment_id
+                )
+                self.environment_name = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .environment_name
+                )
+                self.error_message = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .error_message
+                )
+                self.finished_at = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .finished_at
+                )
+                self.id = try container.decode(
+                    Swift.String.self,
+                    forKey: .id
+                )
+                self.inserted_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .inserted_at
+                )
+                self.logs_available = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_available
+                )
+                self.logs_complete = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_complete
+                )
+                self.logs_truncated = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_truncated
+                )
+                self.platform = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .platform
+                )
+                self.repository = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .repository
+                )
+                self.setup_sha256 = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .setup_sha256
+                )
+                self.snapshot_id = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .snapshot_id
+                )
+                self.started_at = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .started_at
+                )
+                self.state = try container.decode(
+                    Swift.String.self,
+                    forKey: .state
+                )
+                self.stderr = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .stderr
+                )
+                self.stdout = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .stdout
+                )
+                self.template = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .template
+                )
+                self.template_tag = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .template_tag
+                )
+                self.updated_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .updated_at
+                )
+                self.vcpus = try container.decode(
+                    Swift.Int.self,
+                    forKey: .vcpus
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "account_id",
+                    "agent_environment_id",
+                    "environment_name",
+                    "error_message",
+                    "finished_at",
+                    "id",
+                    "inserted_at",
+                    "logs_available",
+                    "logs_complete",
+                    "logs_truncated",
+                    "platform",
+                    "repository",
+                    "setup_sha256",
+                    "snapshot_id",
+                    "started_at",
+                    "state",
+                    "stderr",
+                    "stdout",
+                    "template",
+                    "template_tag",
+                    "updated_at",
+                    "vcpus"
+                ])
             }
         }
         /// Parameters to upload a single crash report.
@@ -27272,6 +27688,29 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ResolveTestImpactBaselineParams/commit_sha`.
             public var commit_sha: Swift.String
+            /// Gradle only: the scope the invocation tests.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ResolveTestImpactBaselineParams/gradle`.
+            public struct gradlePayload: Codable, Hashable, Sendable {
+                /// The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                ///
+                /// - Remark: Generated from `#/components/schemas/ResolveTestImpactBaselineParams/gradle/scheme`.
+                public var scheme: Swift.String?
+                /// Creates a new `gradlePayload`.
+                ///
+                /// - Parameters:
+                ///   - scheme: The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                public init(scheme: Swift.String? = nil) {
+                    self.scheme = scheme
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case scheme
+                }
+            }
+            /// Gradle only: the scope the invocation tests.
+            ///
+            /// - Remark: Generated from `#/components/schemas/ResolveTestImpactBaselineParams/gradle`.
+            public var gradle: Components.Schemas.ResolveTestImpactBaselineParams.gradlePayload?
             /// Mix only: the scope the invocation tests.
             ///
             /// - Remark: Generated from `#/components/schemas/ResolveTestImpactBaselineParams/mix`.
@@ -27313,7 +27752,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ResolveTestImpactBaselineParams/platform`.
             public var platform: Swift.String?
-            /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+            /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
             ///
             /// - Remark: Generated from `#/components/schemas/ResolveTestImpactBaselineParams/scope`.
             public var scope: Swift.String?
@@ -27364,15 +27803,17 @@ public enum Components {
             ///   - ancestor_shas: The checked-out commit's ancestors the client has locally, nearest first, at most 200 (the rest are ignored). Sent on the retry after `history_unknown`, once the client deepened its checkout by 100 commits. The walk also starts from every one of them the server's history has. A known ancestor's distance from the checkout is its position in the list: exact for linear history, approximate across merges.
             ///   - build_system: The build system, `xcode` first. A plain string so new build systems don't need a new client.
             ///   - commit_sha: The checked-out commit, such as GitHub's synthetic merge commit on `pull_request` runs. It keys the stored diff.
+            ///   - gradle: Gradle only: the scope the invocation tests.
             ///   - mix: Mix only: the scope the invocation tests.
             ///   - parent_shas: The parents of the checked-out commit (the pull request head and the base-branch tip) when it's a merge commit the server's history doesn't have. The walk then starts from both.
             ///   - platform: The platform the tests run on. Only a baseline on the same platform is picked. Absent where the build system has none.
-            ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+            ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
             ///   - xcode: Xcode only: the scope the invocation tests.
             public init(
                 ancestor_shas: [Swift.String]? = nil,
                 build_system: Swift.String,
                 commit_sha: Swift.String,
+                gradle: Components.Schemas.ResolveTestImpactBaselineParams.gradlePayload? = nil,
                 mix: Components.Schemas.ResolveTestImpactBaselineParams.mixPayload? = nil,
                 parent_shas: [Swift.String]? = nil,
                 platform: Swift.String? = nil,
@@ -27382,6 +27823,7 @@ public enum Components {
                 self.ancestor_shas = ancestor_shas
                 self.build_system = build_system
                 self.commit_sha = commit_sha
+                self.gradle = gradle
                 self.mix = mix
                 self.parent_shas = parent_shas
                 self.platform = platform
@@ -27392,11 +27834,372 @@ public enum Components {
                 case ancestor_shas
                 case build_system
                 case commit_sha
+                case gradle
                 case mix
                 case parent_shas
                 case platform
                 case scope
                 case xcode
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds`.
+        public struct RepositorySnapshotBuilds: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload`.
+            public struct buildsPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/account_id`.
+                public var account_id: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/agent_environment_id`.
+                public var agent_environment_id: Swift.Int?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/environment_name`.
+                public var environment_name: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/error_message`.
+                public var error_message: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/finished_at`.
+                public var finished_at: Foundation.Date?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/id`.
+                public var id: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/inserted_at`.
+                public var inserted_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/logs_available`.
+                public var logs_available: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/logs_complete`.
+                public var logs_complete: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/logs_truncated`.
+                public var logs_truncated: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/platform`.
+                public var platform: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/repository`.
+                public var repository: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/setup_sha256`.
+                public var setup_sha256: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/snapshot_id`.
+                public var snapshot_id: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/started_at`.
+                public var started_at: Foundation.Date?
+                /// building, ready, failed or cancelled
+                ///
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/state`.
+                public var state: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/template`.
+                public var template: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/template_tag`.
+                public var template_tag: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/updated_at`.
+                public var updated_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/vcpus`.
+                public var vcpus: Swift.Int
+                /// Creates a new `buildsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - account_id:
+                ///   - agent_environment_id:
+                ///   - environment_name:
+                ///   - error_message:
+                ///   - finished_at:
+                ///   - id:
+                ///   - inserted_at:
+                ///   - logs_available:
+                ///   - logs_complete:
+                ///   - logs_truncated:
+                ///   - platform:
+                ///   - repository:
+                ///   - setup_sha256:
+                ///   - snapshot_id:
+                ///   - started_at:
+                ///   - state: building, ready, failed or cancelled
+                ///   - template:
+                ///   - template_tag:
+                ///   - updated_at:
+                ///   - vcpus:
+                public init(
+                    account_id: Swift.Int,
+                    agent_environment_id: Swift.Int? = nil,
+                    environment_name: Swift.String? = nil,
+                    error_message: Swift.String? = nil,
+                    finished_at: Foundation.Date? = nil,
+                    id: Swift.String,
+                    inserted_at: Foundation.Date,
+                    logs_available: Swift.Bool,
+                    logs_complete: Swift.Bool,
+                    logs_truncated: Swift.Bool,
+                    platform: Swift.String? = nil,
+                    repository: Swift.String? = nil,
+                    setup_sha256: Swift.String? = nil,
+                    snapshot_id: Swift.String? = nil,
+                    started_at: Foundation.Date? = nil,
+                    state: Swift.String,
+                    template: Swift.String? = nil,
+                    template_tag: Swift.String? = nil,
+                    updated_at: Foundation.Date,
+                    vcpus: Swift.Int
+                ) {
+                    self.account_id = account_id
+                    self.agent_environment_id = agent_environment_id
+                    self.environment_name = environment_name
+                    self.error_message = error_message
+                    self.finished_at = finished_at
+                    self.id = id
+                    self.inserted_at = inserted_at
+                    self.logs_available = logs_available
+                    self.logs_complete = logs_complete
+                    self.logs_truncated = logs_truncated
+                    self.platform = platform
+                    self.repository = repository
+                    self.setup_sha256 = setup_sha256
+                    self.snapshot_id = snapshot_id
+                    self.started_at = started_at
+                    self.state = state
+                    self.template = template
+                    self.template_tag = template_tag
+                    self.updated_at = updated_at
+                    self.vcpus = vcpus
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case account_id
+                    case agent_environment_id
+                    case environment_name
+                    case error_message
+                    case finished_at
+                    case id
+                    case inserted_at
+                    case logs_available
+                    case logs_complete
+                    case logs_truncated
+                    case platform
+                    case repository
+                    case setup_sha256
+                    case snapshot_id
+                    case started_at
+                    case state
+                    case template
+                    case template_tag
+                    case updated_at
+                    case vcpus
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.account_id = try container.decode(
+                        Swift.Int.self,
+                        forKey: .account_id
+                    )
+                    self.agent_environment_id = try container.decodeIfPresent(
+                        Swift.Int.self,
+                        forKey: .agent_environment_id
+                    )
+                    self.environment_name = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .environment_name
+                    )
+                    self.error_message = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .error_message
+                    )
+                    self.finished_at = try container.decodeIfPresent(
+                        Foundation.Date.self,
+                        forKey: .finished_at
+                    )
+                    self.id = try container.decode(
+                        Swift.String.self,
+                        forKey: .id
+                    )
+                    self.inserted_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .inserted_at
+                    )
+                    self.logs_available = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .logs_available
+                    )
+                    self.logs_complete = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .logs_complete
+                    )
+                    self.logs_truncated = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .logs_truncated
+                    )
+                    self.platform = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .platform
+                    )
+                    self.repository = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .repository
+                    )
+                    self.setup_sha256 = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .setup_sha256
+                    )
+                    self.snapshot_id = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .snapshot_id
+                    )
+                    self.started_at = try container.decodeIfPresent(
+                        Foundation.Date.self,
+                        forKey: .started_at
+                    )
+                    self.state = try container.decode(
+                        Swift.String.self,
+                        forKey: .state
+                    )
+                    self.template = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .template
+                    )
+                    self.template_tag = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .template_tag
+                    )
+                    self.updated_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .updated_at
+                    )
+                    self.vcpus = try container.decode(
+                        Swift.Int.self,
+                        forKey: .vcpus
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "account_id",
+                        "agent_environment_id",
+                        "environment_name",
+                        "error_message",
+                        "finished_at",
+                        "id",
+                        "inserted_at",
+                        "logs_available",
+                        "logs_complete",
+                        "logs_truncated",
+                        "platform",
+                        "repository",
+                        "setup_sha256",
+                        "snapshot_id",
+                        "started_at",
+                        "state",
+                        "template",
+                        "template_tag",
+                        "updated_at",
+                        "vcpus"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/builds`.
+            public typealias buildsPayload = [Components.Schemas.RepositorySnapshotBuilds.buildsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/builds`.
+            public var builds: Components.Schemas.RepositorySnapshotBuilds.buildsPayload
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata`.
+            public struct pagination_metadataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/current_page`.
+                public var current_page: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/has_next_page`.
+                public var has_next_page: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/has_previous_page`.
+                public var has_previous_page: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/page_size`.
+                public var page_size: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/total_count`.
+                public var total_count: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/total_pages`.
+                public var total_pages: Swift.Int
+                /// Creates a new `pagination_metadataPayload`.
+                ///
+                /// - Parameters:
+                ///   - current_page:
+                ///   - has_next_page:
+                ///   - has_previous_page:
+                ///   - page_size:
+                ///   - total_count:
+                ///   - total_pages:
+                public init(
+                    current_page: Swift.Int,
+                    has_next_page: Swift.Bool,
+                    has_previous_page: Swift.Bool,
+                    page_size: Swift.Int,
+                    total_count: Swift.Int,
+                    total_pages: Swift.Int
+                ) {
+                    self.current_page = current_page
+                    self.has_next_page = has_next_page
+                    self.has_previous_page = has_previous_page
+                    self.page_size = page_size
+                    self.total_count = total_count
+                    self.total_pages = total_pages
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case current_page
+                    case has_next_page
+                    case has_previous_page
+                    case page_size
+                    case total_count
+                    case total_pages
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.current_page = try container.decode(
+                        Swift.Int.self,
+                        forKey: .current_page
+                    )
+                    self.has_next_page = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .has_next_page
+                    )
+                    self.has_previous_page = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .has_previous_page
+                    )
+                    self.page_size = try container.decode(
+                        Swift.Int.self,
+                        forKey: .page_size
+                    )
+                    self.total_count = try container.decode(
+                        Swift.Int.self,
+                        forKey: .total_count
+                    )
+                    self.total_pages = try container.decode(
+                        Swift.Int.self,
+                        forKey: .total_pages
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "current_page",
+                        "has_next_page",
+                        "has_previous_page",
+                        "page_size",
+                        "total_count",
+                        "total_pages"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata`.
+            public var pagination_metadata: Components.Schemas.RepositorySnapshotBuilds.pagination_metadataPayload
+            /// Creates a new `RepositorySnapshotBuilds`.
+            ///
+            /// - Parameters:
+            ///   - builds:
+            ///   - pagination_metadata:
+            public init(
+                builds: Components.Schemas.RepositorySnapshotBuilds.buildsPayload,
+                pagination_metadata: Components.Schemas.RepositorySnapshotBuilds.pagination_metadataPayload
+            ) {
+                self.builds = builds
+                self.pagination_metadata = pagination_metadata
+            }
+            public enum CodingKeys: String, CodingKey {
+                case builds
+                case pagination_metadata
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.builds = try container.decode(
+                    Components.Schemas.RepositorySnapshotBuilds.buildsPayload.self,
+                    forKey: .builds
+                )
+                self.pagination_metadata = try container.decode(
+                    Components.Schemas.RepositorySnapshotBuilds.pagination_metadataPayload.self,
+                    forKey: .pagination_metadata
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "builds",
+                    "pagination_metadata"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/UpdateNotificationRule`.
@@ -27776,57 +28579,6 @@ public enum Components {
                 case started_at
                 case status
                 case tests
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/ChatGPTSubscriptionLogin`.
-        public struct ChatGPTSubscriptionLogin: Codable, Hashable, Sendable {
-            /// When the sign-in expires.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ChatGPTSubscriptionLogin/expires_at`.
-            public var expires_at: Foundation.Date
-            /// The minimum number of seconds between polls.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ChatGPTSubscriptionLogin/interval`.
-            public var interval: Swift.Int
-            /// The opaque ID to poll and cancel the sign-in with.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ChatGPTSubscriptionLogin/login_id`.
-            public var login_id: Swift.String
-            /// The code the user enters on the verification page.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ChatGPTSubscriptionLogin/user_code`.
-            public var user_code: Swift.String
-            /// The OpenAI page where the user enters the code.
-            ///
-            /// - Remark: Generated from `#/components/schemas/ChatGPTSubscriptionLogin/verification_url`.
-            public var verification_url: Swift.String
-            /// Creates a new `ChatGPTSubscriptionLogin`.
-            ///
-            /// - Parameters:
-            ///   - expires_at: When the sign-in expires.
-            ///   - interval: The minimum number of seconds between polls.
-            ///   - login_id: The opaque ID to poll and cancel the sign-in with.
-            ///   - user_code: The code the user enters on the verification page.
-            ///   - verification_url: The OpenAI page where the user enters the code.
-            public init(
-                expires_at: Foundation.Date,
-                interval: Swift.Int,
-                login_id: Swift.String,
-                user_code: Swift.String,
-                verification_url: Swift.String
-            ) {
-                self.expires_at = expires_at
-                self.interval = interval
-                self.login_id = login_id
-                self.user_code = user_code
-                self.verification_url = verification_url
-            }
-            public enum CodingKeys: String, CodingKey {
-                case expires_at
-                case interval
-                case login_id
-                case user_code
-                case verification_url
             }
         }
         /// Response schema for bundle
@@ -30389,6 +31141,10 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/platform`.
             public var platform: Components.Schemas.CreateSandbox.platformPayload?
+            /// macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the repository has a setup (`PUT .../sandboxes/repository-setups/:owner/:repo`), or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; a repository nothing prepares boots bare.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateSandbox/repository`.
+            public var repository: Swift.String?
             /// Sandbox template name.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateSandbox/template`.
@@ -30418,6 +31174,7 @@ public enum Components {
             ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
             ///   - memory_mb:
             ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
+            ///   - repository: macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the repository has a setup (`PUT .../sandboxes/repository-setups/:owner/:repo`), or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; a repository nothing prepares boots bare.
             ///   - template: Sandbox template name.
             ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
             ///   - workspace_gb:
@@ -30427,6 +31184,7 @@ public enum Components {
                 lifetime_seconds: Swift.Int? = nil,
                 memory_mb: Components.Schemas.CreateSandbox.memory_mbPayload? = nil,
                 platform: Components.Schemas.CreateSandbox.platformPayload? = nil,
+                repository: Swift.String? = nil,
                 template: Swift.String? = nil,
                 vcpus: Components.Schemas.CreateSandbox.vcpusPayload? = nil,
                 workspace_gb: Swift.Int? = nil,
@@ -30436,6 +31194,7 @@ public enum Components {
                 self.lifetime_seconds = lifetime_seconds
                 self.memory_mb = memory_mb
                 self.platform = platform
+                self.repository = repository
                 self.template = template
                 self.vcpus = vcpus
                 self.workspace_gb = workspace_gb
@@ -30446,6 +31205,7 @@ public enum Components {
                 case lifetime_seconds
                 case memory_mb
                 case platform
+                case repository
                 case template
                 case vcpus
                 case workspace_gb
@@ -32931,6 +33691,83 @@ public enum Components {
                 case workflow_job_id
                 case workflow_name
                 case workflow_run_id
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RepositorySetup`.
+        public struct RepositorySetup: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RepositorySetup/inserted_at`.
+            public var inserted_at: Foundation.Date
+            /// `darwin`: repository setups prepare Macs.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RepositorySetup/platform`.
+            public var platform: Swift.String
+            /// The github.com `owner/name` the setup prepares Macs for.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RepositorySetup/repository`.
+            public var repository: Swift.String
+            /// The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RepositorySetup/setup_script`.
+            public var setup_script: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RepositorySetup/updated_at`.
+            public var updated_at: Foundation.Date
+            /// Creates a new `RepositorySetup`.
+            ///
+            /// - Parameters:
+            ///   - inserted_at:
+            ///   - platform: `darwin`: repository setups prepare Macs.
+            ///   - repository: The github.com `owner/name` the setup prepares Macs for.
+            ///   - setup_script: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+            ///   - updated_at:
+            public init(
+                inserted_at: Foundation.Date,
+                platform: Swift.String,
+                repository: Swift.String,
+                setup_script: Swift.String,
+                updated_at: Foundation.Date
+            ) {
+                self.inserted_at = inserted_at
+                self.platform = platform
+                self.repository = repository
+                self.setup_script = setup_script
+                self.updated_at = updated_at
+            }
+            public enum CodingKeys: String, CodingKey {
+                case inserted_at
+                case platform
+                case repository
+                case setup_script
+                case updated_at
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.inserted_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .inserted_at
+                )
+                self.platform = try container.decode(
+                    Swift.String.self,
+                    forKey: .platform
+                )
+                self.repository = try container.decode(
+                    Swift.String.self,
+                    forKey: .repository
+                )
+                self.setup_script = try container.decode(
+                    Swift.String.self,
+                    forKey: .setup_script
+                )
+                self.updated_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .updated_at
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "inserted_at",
+                    "platform",
+                    "repository",
+                    "setup_script",
+                    "updated_at"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/MissingCommitListingsResponse`.
@@ -36257,7 +37094,7 @@ public enum Components {
             public var memory_gb: Swift.Int
             /// - Remark: Generated from `#/components/schemas/RunnerProfile/name`.
             public var name: Swift.String
-            /// The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+            /// The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.
             ///
             /// - Remark: Generated from `#/components/schemas/RunnerProfile/os_version`.
             public var os_version: Swift.String?
@@ -36290,7 +37127,7 @@ public enum Components {
             ///   - inserted_at:
             ///   - memory_gb:
             ///   - name:
-            ///   - os_version: The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+            ///   - os_version: The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.
             ///   - platform:
             ///   - protected:
             ///   - runs_on_label: The label workflows reference in runs-on to run jobs on this profile.
@@ -38832,6 +39669,244 @@ public enum Components {
             case in_progress = "in_progress"
             case not_measured = "not_measured"
         }
+        /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild`.
+        public struct RepositorySnapshotBuild: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/account_id`.
+            public var account_id: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/agent_environment_id`.
+            public var agent_environment_id: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/environment_name`.
+            public var environment_name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/error_message`.
+            public var error_message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/finished_at`.
+            public var finished_at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/inserted_at`.
+            public var inserted_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/logs_available`.
+            public var logs_available: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/logs_complete`.
+            public var logs_complete: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/logs_truncated`.
+            public var logs_truncated: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/platform`.
+            public var platform: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/repository`.
+            public var repository: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/setup_sha256`.
+            public var setup_sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/snapshot_id`.
+            public var snapshot_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/started_at`.
+            public var started_at: Foundation.Date?
+            /// building, ready, failed or cancelled
+            ///
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/state`.
+            public var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/template`.
+            public var template: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/template_tag`.
+            public var template_tag: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/updated_at`.
+            public var updated_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/vcpus`.
+            public var vcpus: Swift.Int
+            /// Creates a new `RepositorySnapshotBuild`.
+            ///
+            /// - Parameters:
+            ///   - account_id:
+            ///   - agent_environment_id:
+            ///   - environment_name:
+            ///   - error_message:
+            ///   - finished_at:
+            ///   - id:
+            ///   - inserted_at:
+            ///   - logs_available:
+            ///   - logs_complete:
+            ///   - logs_truncated:
+            ///   - platform:
+            ///   - repository:
+            ///   - setup_sha256:
+            ///   - snapshot_id:
+            ///   - started_at:
+            ///   - state: building, ready, failed or cancelled
+            ///   - template:
+            ///   - template_tag:
+            ///   - updated_at:
+            ///   - vcpus:
+            public init(
+                account_id: Swift.Int,
+                agent_environment_id: Swift.Int? = nil,
+                environment_name: Swift.String? = nil,
+                error_message: Swift.String? = nil,
+                finished_at: Foundation.Date? = nil,
+                id: Swift.String,
+                inserted_at: Foundation.Date,
+                logs_available: Swift.Bool,
+                logs_complete: Swift.Bool,
+                logs_truncated: Swift.Bool,
+                platform: Swift.String? = nil,
+                repository: Swift.String? = nil,
+                setup_sha256: Swift.String? = nil,
+                snapshot_id: Swift.String? = nil,
+                started_at: Foundation.Date? = nil,
+                state: Swift.String,
+                template: Swift.String? = nil,
+                template_tag: Swift.String? = nil,
+                updated_at: Foundation.Date,
+                vcpus: Swift.Int
+            ) {
+                self.account_id = account_id
+                self.agent_environment_id = agent_environment_id
+                self.environment_name = environment_name
+                self.error_message = error_message
+                self.finished_at = finished_at
+                self.id = id
+                self.inserted_at = inserted_at
+                self.logs_available = logs_available
+                self.logs_complete = logs_complete
+                self.logs_truncated = logs_truncated
+                self.platform = platform
+                self.repository = repository
+                self.setup_sha256 = setup_sha256
+                self.snapshot_id = snapshot_id
+                self.started_at = started_at
+                self.state = state
+                self.template = template
+                self.template_tag = template_tag
+                self.updated_at = updated_at
+                self.vcpus = vcpus
+            }
+            public enum CodingKeys: String, CodingKey {
+                case account_id
+                case agent_environment_id
+                case environment_name
+                case error_message
+                case finished_at
+                case id
+                case inserted_at
+                case logs_available
+                case logs_complete
+                case logs_truncated
+                case platform
+                case repository
+                case setup_sha256
+                case snapshot_id
+                case started_at
+                case state
+                case template
+                case template_tag
+                case updated_at
+                case vcpus
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.account_id = try container.decode(
+                    Swift.Int.self,
+                    forKey: .account_id
+                )
+                self.agent_environment_id = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .agent_environment_id
+                )
+                self.environment_name = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .environment_name
+                )
+                self.error_message = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .error_message
+                )
+                self.finished_at = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .finished_at
+                )
+                self.id = try container.decode(
+                    Swift.String.self,
+                    forKey: .id
+                )
+                self.inserted_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .inserted_at
+                )
+                self.logs_available = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_available
+                )
+                self.logs_complete = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_complete
+                )
+                self.logs_truncated = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_truncated
+                )
+                self.platform = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .platform
+                )
+                self.repository = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .repository
+                )
+                self.setup_sha256 = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .setup_sha256
+                )
+                self.snapshot_id = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .snapshot_id
+                )
+                self.started_at = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .started_at
+                )
+                self.state = try container.decode(
+                    Swift.String.self,
+                    forKey: .state
+                )
+                self.template = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .template
+                )
+                self.template_tag = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .template_tag
+                )
+                self.updated_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .updated_at
+                )
+                self.vcpus = try container.decode(
+                    Swift.Int.self,
+                    forKey: .vcpus
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "account_id",
+                    "agent_environment_id",
+                    "environment_name",
+                    "error_message",
+                    "finished_at",
+                    "id",
+                    "inserted_at",
+                    "logs_available",
+                    "logs_complete",
+                    "logs_truncated",
+                    "platform",
+                    "repository",
+                    "setup_sha256",
+                    "snapshot_id",
+                    "started_at",
+                    "state",
+                    "template",
+                    "template_tag",
+                    "updated_at",
+                    "vcpus"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SandboxResourceLimits`.
         public struct SandboxResourceLimits: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxResourceLimits/memory_gb`.
@@ -39158,6 +40233,29 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/git_branch`.
             public var git_branch: Swift.String?
+            /// Gradle only: the scope the invocation tests.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/gradle`.
+            public struct gradlePayload: Codable, Hashable, Sendable {
+                /// The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                ///
+                /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/gradle/scheme`.
+                public var scheme: Swift.String?
+                /// Creates a new `gradlePayload`.
+                ///
+                /// - Parameters:
+                ///   - scheme: The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                public init(scheme: Swift.String? = nil) {
+                    self.scheme = scheme
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case scheme
+                }
+            }
+            /// Gradle only: the scope the invocation tests.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/gradle`.
+            public var gradle: Components.Schemas.CreateTestImpactRunParams.gradlePayload?
             /// The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/head_sha`.
@@ -39238,7 +40336,7 @@ public enum Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/platform`.
             public var platform: Swift.String?
-            /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+            /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
             ///
             /// - Remark: Generated from `#/components/schemas/CreateTestImpactRunParams/scope`.
             public var scope: Swift.String?
@@ -39300,12 +40398,13 @@ public enum Components {
             ///   - dirty: Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run.
             ///   - fallback_reason: The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules.
             ///   - git_branch: The git branch, shown on the overview.
+            ///   - gradle: Gradle only: the scope the invocation tests.
             ///   - head_sha: The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
             ///   - mix: Mix only: the scope the invocation tests.
             ///   - modules: Every test module in scope: what the invocation asked for, each marked `skipped` when the client skipped it because its hash matched. The rules decide the tests of the modules not skipped. The baseline's tests in skipped modules count as requested and skipped, and are never run. When every module is skipped, the server records a selection of nothing, without a diff or the rules.
             ///   - parent_shas: The parents of the checked-out commit, as sent to the baseline request, so the server can resolve the same baseline again.
             ///   - platform: The platform the tests run on. Absent where the build system has none.
-            ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+            ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
             ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
             ///   - xcode: Xcode only: the scope the invocation tests.
             public init(
@@ -39319,6 +40418,7 @@ public enum Components {
                 dirty: Swift.Bool? = nil,
                 fallback_reason: Swift.String? = nil,
                 git_branch: Swift.String? = nil,
+                gradle: Components.Schemas.CreateTestImpactRunParams.gradlePayload? = nil,
                 head_sha: Swift.String,
                 mix: Components.Schemas.CreateTestImpactRunParams.mixPayload? = nil,
                 modules: Components.Schemas.CreateTestImpactRunParams.modulesPayload,
@@ -39338,6 +40438,7 @@ public enum Components {
                 self.dirty = dirty
                 self.fallback_reason = fallback_reason
                 self.git_branch = git_branch
+                self.gradle = gradle
                 self.head_sha = head_sha
                 self.mix = mix
                 self.modules = modules
@@ -39358,6 +40459,7 @@ public enum Components {
                 case dirty
                 case fallback_reason
                 case git_branch
+                case gradle
                 case head_sha
                 case mix
                 case modules
@@ -39421,6 +40523,49 @@ public enum Components {
         public typealias BuildFilesIndexPage = Swift.Int
         /// - Remark: Generated from `#/components/schemas/RunnerCatalog`.
         public struct RunnerCatalog: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunnerCatalog/macos_os_versionsPayload`.
+            public struct macos_os_versionsPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/RunnerCatalog/macos_os_versionsPayload/default`.
+                public var _default: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/RunnerCatalog/macos_os_versionsPayload/label`.
+                public var label: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RunnerCatalog/macos_os_versionsPayload/os_version`.
+                public var os_version: Swift.String
+                /// - Remark: Generated from `#/components/schemas/RunnerCatalog/macos_os_versionsPayload/xcode_versions`.
+                public var xcode_versions: [Swift.String]
+                /// Creates a new `macos_os_versionsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - _default:
+                ///   - label:
+                ///   - os_version:
+                ///   - xcode_versions:
+                public init(
+                    _default: Swift.Bool,
+                    label: Swift.String,
+                    os_version: Swift.String,
+                    xcode_versions: [Swift.String]
+                ) {
+                    self._default = _default
+                    self.label = label
+                    self.os_version = os_version
+                    self.xcode_versions = xcode_versions
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case _default = "default"
+                    case label
+                    case os_version
+                    case xcode_versions
+                }
+            }
+            /// The macOS releases macOS profiles can run on, each with the Xcode versions built for it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerCatalog/macos_os_versions`.
+            public typealias macos_os_versionsPayload = [Components.Schemas.RunnerCatalog.macos_os_versionsPayloadPayload]
+            /// The macOS releases macOS profiles can run on, each with the Xcode versions built for it.
+            ///
+            /// - Remark: Generated from `#/components/schemas/RunnerCatalog/macos_os_versions`.
+            public var macos_os_versions: Components.Schemas.RunnerCatalog.macos_os_versionsPayload?
             /// - Remark: Generated from `#/components/schemas/RunnerCatalog/os_versionsPayload`.
             public struct os_versionsPayloadPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/RunnerCatalog/os_versionsPayload/default`.
@@ -39528,19 +40673,23 @@ public enum Components {
             /// Creates a new `RunnerCatalog`.
             ///
             /// - Parameters:
+            ///   - macos_os_versions: The macOS releases macOS profiles can run on, each with the Xcode versions built for it.
             ///   - os_versions:
             ///   - shapes:
             ///   - xcode_versions:
             public init(
+                macos_os_versions: Components.Schemas.RunnerCatalog.macos_os_versionsPayload? = nil,
                 os_versions: Components.Schemas.RunnerCatalog.os_versionsPayload,
                 shapes: Components.Schemas.RunnerCatalog.shapesPayload,
                 xcode_versions: Components.Schemas.RunnerCatalog.xcode_versionsPayload
             ) {
+                self.macos_os_versions = macos_os_versions
                 self.os_versions = os_versions
                 self.shapes = shapes
                 self.xcode_versions = xcode_versions
             }
             public enum CodingKeys: String, CodingKey {
+                case macos_os_versions
                 case os_versions
                 case shapes
                 case xcode_versions
@@ -44919,6 +46068,10 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/platform`.
                     public var platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload?
+                    /// macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the repository has a setup (`PUT .../sandboxes/repository-setups/:owner/:repo`), or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; a repository nothing prepares boots bare.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/repository`.
+                    public var repository: Swift.String?
                     /// Sandbox template name.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/POST/requestBody/json/template`.
@@ -44948,6 +46101,7 @@ public enum Operations {
                     ///   - lifetime_seconds: How long the sandbox may run, in seconds, from now and again after each resume: 2 hours by default, at most 24. When it ends, running commands are cancelled and the sandbox is paused and archived, keeping its files, so a forgotten sandbox stops billing and frees its Mac.
                     ///   - memory_mb:
                     ///   - platform: Omitted: `darwin` when `xcode_version` is set, otherwise `linux`.
+                    ///   - repository: macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the repository has a setup (`PUT .../sandboxes/repository-setups/:owner/:repo`), or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; a repository nothing prepares boots bare.
                     ///   - template: Sandbox template name.
                     ///   - vcpus: With `memory_mb`, the shape. Linux: 2x4096, 4x8192 or 8x16384; the shape picks the memory, and every Linux sandbox boots with 16 vCPUs it bursts into. macOS: 8x8192, 8x16384 or 8x24576.
                     ///   - workspace_gb:
@@ -44957,6 +46111,7 @@ public enum Operations {
                         lifetime_seconds: Swift.Int? = nil,
                         memory_mb: Operations.createSandbox.Input.Body.jsonPayload.memory_mbPayload? = nil,
                         platform: Operations.createSandbox.Input.Body.jsonPayload.platformPayload? = nil,
+                        repository: Swift.String? = nil,
                         template: Swift.String? = nil,
                         vcpus: Operations.createSandbox.Input.Body.jsonPayload.vcpusPayload? = nil,
                         workspace_gb: Swift.Int? = nil,
@@ -44966,6 +46121,7 @@ public enum Operations {
                         self.lifetime_seconds = lifetime_seconds
                         self.memory_mb = memory_mb
                         self.platform = platform
+                        self.repository = repository
                         self.template = template
                         self.vcpus = vcpus
                         self.workspace_gb = workspace_gb
@@ -44976,6 +46132,7 @@ public enum Operations {
                         case lifetime_seconds
                         case memory_mb
                         case platform
+                        case repository
                         case template
                         case vcpus
                         case workspace_gb
@@ -46416,356 +47573,6 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Disconnects one of the signed-in user's AI subscriptions
-    ///
-    /// Deletes the provider's saved credentials and any pending sign-in. It does not revoke the authorization at the provider.
-    ///
-    /// - Remark: HTTP `DELETE /api/me/ai-subscriptions/{provider}`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/{provider}/delete(disconnectAISubscription)`.
-    public enum disconnectAISubscription {
-        public static let id: Swift.String = "disconnectAISubscription"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/path`.
-            public struct Path: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/path/provider`.
-                @frozen public enum providerPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                    case chatgpt = "chatgpt"
-                    case claude = "claude"
-                }
-                /// The provider to disconnect.
-                ///
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/path/provider`.
-                public var provider: Operations.disconnectAISubscription.Input.Path.providerPayload
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - provider: The provider to disconnect.
-                public init(provider: Operations.disconnectAISubscription.Input.Path.providerPayload) {
-                    self.provider = provider
-                }
-            }
-            public var path: Operations.disconnectAISubscription.Input.Path
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.disconnectAISubscription.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.disconnectAISubscription.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.disconnectAISubscription.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            public init(
-                path: Operations.disconnectAISubscription.Input.Path,
-                headers: Operations.disconnectAISubscription.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/json/subscriptionsPayload`.
-                        public struct subscriptionsPayloadPayload: Codable, Hashable, Sendable {
-                            /// Whether credentials are saved for the provider.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/json/subscriptionsPayload/connected`.
-                            public var connected: Swift.Bool
-                            /// Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/json/subscriptionsPayload/login_available`.
-                            public var login_available: Swift.Bool
-                            /// The provider. Known values: `claude`, `chatgpt`.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/json/subscriptionsPayload/provider`.
-                            public var provider: Swift.String
-                            /// When the connection last changed, or null if it was never connected.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/json/subscriptionsPayload/updated_at`.
-                            public var updated_at: Foundation.Date?
-                            /// Creates a new `subscriptionsPayloadPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - connected: Whether credentials are saved for the provider.
-                            ///   - login_available: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                            ///   - provider: The provider. Known values: `claude`, `chatgpt`.
-                            ///   - updated_at: When the connection last changed, or null if it was never connected.
-                            public init(
-                                connected: Swift.Bool,
-                                login_available: Swift.Bool,
-                                provider: Swift.String,
-                                updated_at: Foundation.Date? = nil
-                            ) {
-                                self.connected = connected
-                                self.login_available = login_available
-                                self.provider = provider
-                                self.updated_at = updated_at
-                            }
-                            public enum CodingKeys: String, CodingKey {
-                                case connected
-                                case login_available
-                                case provider
-                                case updated_at
-                            }
-                        }
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/json/subscriptions`.
-                        public typealias subscriptionsPayload = [Operations.disconnectAISubscription.Output.Ok.Body.jsonPayload.subscriptionsPayloadPayload]
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/json/subscriptions`.
-                        public var subscriptions: Operations.disconnectAISubscription.Output.Ok.Body.jsonPayload.subscriptionsPayload
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - subscriptions:
-                        public init(subscriptions: Operations.disconnectAISubscription.Output.Ok.Body.jsonPayload.subscriptionsPayload) {
-                            self.subscriptions = subscriptions
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case subscriptions
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/200/content/application\/json`.
-                    case json(Operations.disconnectAISubscription.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.disconnectAISubscription.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.disconnectAISubscription.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.disconnectAISubscription.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// The user's AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/{provider}/delete(disconnectAISubscription)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.disconnectAISubscription.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.disconnectAISubscription.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Unauthorized: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/401/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/401/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.disconnectAISubscription.Output.Unauthorized.Body
-                /// Creates a new `Unauthorized`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.disconnectAISubscription.Output.Unauthorized.Body) {
-                    self.body = body
-                }
-            }
-            /// You need to be authenticated to access this resource
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/{provider}/delete(disconnectAISubscription)/responses/401`.
-            ///
-            /// HTTP response code: `401 unauthorized`.
-            case unauthorized(Operations.disconnectAISubscription.Output.Unauthorized)
-            /// The associated value of the enum case if `self` is `.unauthorized`.
-            ///
-            /// - Throws: An error if `self` is not `.unauthorized`.
-            /// - SeeAlso: `.unauthorized`.
-            public var unauthorized: Operations.disconnectAISubscription.Output.Unauthorized {
-                get throws {
-                    switch self {
-                    case let .unauthorized(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unauthorized",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.disconnectAISubscription.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.disconnectAISubscription.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Only a signed-in user can manage AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/{provider}/delete(disconnectAISubscription)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.disconnectAISubscription.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.disconnectAISubscription.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/{provider}/DELETE/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.disconnectAISubscription.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.disconnectAISubscription.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// AI subscriptions are not available to this user
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/{provider}/delete(disconnectAISubscription)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.disconnectAISubscription.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.disconnectAISubscription.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
                             response: self
                         )
                     }
@@ -49604,461 +50411,6 @@ public enum Operations {
             }
         }
     }
-    /// Connects the signed-in user's Claude subscription
-    ///
-    /// Saves the subscription token `claude setup-token` prints, replacing any saved one. Tuist validates its format only, not that the subscription can serve requests. The token is never returned.
-    ///
-    /// - Remark: HTTP `PUT /api/me/ai-subscriptions/claude`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)`.
-    public enum connectClaudeSubscription {
-        public static let id: Swift.String = "connectClaudeSubscription"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.connectClaudeSubscription.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.connectClaudeSubscription.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.connectClaudeSubscription.Input.Headers
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// The token `claude setup-token` prints. Not an Anthropic API key.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/requestBody/json/token`.
-                    public var token: Swift.String
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - token: The token `claude setup-token` prints. Not an Anthropic API key.
-                    public init(token: Swift.String) {
-                        self.token = token
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case token
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/requestBody/content/application\/json`.
-                case json(Operations.connectClaudeSubscription.Input.Body.jsonPayload)
-            }
-            public var body: Operations.connectClaudeSubscription.Input.Body
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - headers:
-            ///   - body:
-            public init(
-                headers: Operations.connectClaudeSubscription.Input.Headers = .init(),
-                body: Operations.connectClaudeSubscription.Input.Body
-            ) {
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/json/subscriptionsPayload`.
-                        public struct subscriptionsPayloadPayload: Codable, Hashable, Sendable {
-                            /// Whether credentials are saved for the provider.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/json/subscriptionsPayload/connected`.
-                            public var connected: Swift.Bool
-                            /// Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/json/subscriptionsPayload/login_available`.
-                            public var login_available: Swift.Bool
-                            /// The provider. Known values: `claude`, `chatgpt`.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/json/subscriptionsPayload/provider`.
-                            public var provider: Swift.String
-                            /// When the connection last changed, or null if it was never connected.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/json/subscriptionsPayload/updated_at`.
-                            public var updated_at: Foundation.Date?
-                            /// Creates a new `subscriptionsPayloadPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - connected: Whether credentials are saved for the provider.
-                            ///   - login_available: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                            ///   - provider: The provider. Known values: `claude`, `chatgpt`.
-                            ///   - updated_at: When the connection last changed, or null if it was never connected.
-                            public init(
-                                connected: Swift.Bool,
-                                login_available: Swift.Bool,
-                                provider: Swift.String,
-                                updated_at: Foundation.Date? = nil
-                            ) {
-                                self.connected = connected
-                                self.login_available = login_available
-                                self.provider = provider
-                                self.updated_at = updated_at
-                            }
-                            public enum CodingKeys: String, CodingKey {
-                                case connected
-                                case login_available
-                                case provider
-                                case updated_at
-                            }
-                        }
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/json/subscriptions`.
-                        public typealias subscriptionsPayload = [Operations.connectClaudeSubscription.Output.Ok.Body.jsonPayload.subscriptionsPayloadPayload]
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/json/subscriptions`.
-                        public var subscriptions: Operations.connectClaudeSubscription.Output.Ok.Body.jsonPayload.subscriptionsPayload
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - subscriptions:
-                        public init(subscriptions: Operations.connectClaudeSubscription.Output.Ok.Body.jsonPayload.subscriptionsPayload) {
-                            self.subscriptions = subscriptions
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case subscriptions
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/200/content/application\/json`.
-                    case json(Operations.connectClaudeSubscription.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.connectClaudeSubscription.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.connectClaudeSubscription.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.connectClaudeSubscription.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// The user's AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.connectClaudeSubscription.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.connectClaudeSubscription.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Unauthorized: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/401/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/401/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.connectClaudeSubscription.Output.Unauthorized.Body
-                /// Creates a new `Unauthorized`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.connectClaudeSubscription.Output.Unauthorized.Body) {
-                    self.body = body
-                }
-            }
-            /// You need to be authenticated to access this resource
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)/responses/401`.
-            ///
-            /// HTTP response code: `401 unauthorized`.
-            case unauthorized(Operations.connectClaudeSubscription.Output.Unauthorized)
-            /// The associated value of the enum case if `self` is `.unauthorized`.
-            ///
-            /// - Throws: An error if `self` is not `.unauthorized`.
-            /// - SeeAlso: `.unauthorized`.
-            public var unauthorized: Operations.connectClaudeSubscription.Output.Unauthorized {
-                get throws {
-                    switch self {
-                    case let .unauthorized(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unauthorized",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.connectClaudeSubscription.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.connectClaudeSubscription.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Only a signed-in user can manage AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.connectClaudeSubscription.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.connectClaudeSubscription.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.connectClaudeSubscription.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.connectClaudeSubscription.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// AI subscriptions are not available to this user
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.connectClaudeSubscription.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.connectClaudeSubscription.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct UnprocessableContent: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/422/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/422/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.connectClaudeSubscription.Output.UnprocessableContent.Body
-                /// Creates a new `UnprocessableContent`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.connectClaudeSubscription.Output.UnprocessableContent.Body) {
-                    self.body = body
-                }
-            }
-            /// The token is not a Claude subscription token
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)/responses/422`.
-            ///
-            /// HTTP response code: `422 unprocessableContent`.
-            case unprocessableContent(Operations.connectClaudeSubscription.Output.UnprocessableContent)
-            /// The associated value of the enum case if `self` is `.unprocessableContent`.
-            ///
-            /// - Throws: An error if `self` is not `.unprocessableContent`.
-            /// - SeeAlso: `.unprocessableContent`.
-            public var unprocessableContent: Operations.connectClaudeSubscription.Output.UnprocessableContent {
-                get throws {
-                    switch self {
-                    case let .unprocessableContent(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unprocessableContent",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/claude/PUT/responses/503/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.connectClaudeSubscription.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.connectClaudeSubscription.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// The token could not be saved
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/claude/put(connectClaudeSubscription)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.connectClaudeSubscription.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.connectClaudeSubscription.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
     /// Get a test case by ID.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}`.
@@ -52007,7 +52359,7 @@ public enum Operations {
                             public var memory_gb: Swift.Int
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/GET/responses/200/content/json/profilesPayload/name`.
                             public var name: Swift.String
-                            /// The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                            /// The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.
                             ///
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/GET/responses/200/content/json/profilesPayload/os_version`.
                             public var os_version: Swift.String?
@@ -52040,7 +52392,7 @@ public enum Operations {
                             ///   - inserted_at:
                             ///   - memory_gb:
                             ///   - name:
-                            ///   - os_version: The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                            ///   - os_version: The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.
                             ///   - platform:
                             ///   - protected:
                             ///   - runs_on_label: The label workflows reference in runs-on to run jobs on this profile.
@@ -52432,7 +52784,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/requestBody/json/name`.
                     public var name: Swift.String
-                    /// An available Ubuntu release for Linux profiles, for example ubuntu-24.04. Defaults to the catalog default.
+                    /// An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/requestBody/json/os_version`.
                     public var os_version: Swift.String?
@@ -52459,7 +52811,7 @@ public enum Operations {
                     ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save. Defaults to true.
                     ///   - memory_gb: Memory in GB of an available shape for the platform.
                     ///   - name: Up to 32 lowercase letters, digits, and hyphens, starting with a letter. runner, runners, and tuist are reserved.
-                    ///   - os_version: An available Ubuntu release for Linux profiles, for example ubuntu-24.04. Defaults to the catalog default.
+                    ///   - os_version: An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default.
                     ///   - platform:
                     ///   - vcpus: vCPUs of an available shape for the platform.
                     ///   - xcode_version: An available Xcode version, for example 26.5. Required for macOS profiles.
@@ -52542,7 +52894,7 @@ public enum Operations {
                         public var memory_gb: Swift.Int
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/responses/201/content/json/name`.
                         public var name: Swift.String
-                        /// The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                        /// The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/POST/responses/201/content/json/os_version`.
                         public var os_version: Swift.String?
@@ -52575,7 +52927,7 @@ public enum Operations {
                         ///   - inserted_at:
                         ///   - memory_gb:
                         ///   - name:
-                        ///   - os_version: The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                        ///   - os_version: The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.
                         ///   - platform:
                         ///   - protected:
                         ///   - runs_on_label: The label workflows reference in runs-on to run jobs on this profile.
@@ -54491,7 +54843,7 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload/files`.
                             public var files: [Swift.Int]
-                            /// `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed.
+                            /// `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload/kind`.
                             @frozen public enum kindPayload: String, Codable, Hashable, Sendable, CaseIterable {
@@ -54499,7 +54851,7 @@ public enum Operations {
                                 case suite = "suite"
                                 case target = "target"
                             }
-                            /// `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed.
+                            /// `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload/kind`.
                             public var kind: Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload.scopesPayloadPayload.kindPayload
@@ -54515,7 +54867,7 @@ public enum Operations {
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload/name`.
                             public var name: Swift.String?
-                            /// Empty for a target and for a test outside any suite.
+                            /// Empty for a test outside any suite.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/POST/requestBody/json/coverage_evidence/scopesPayload/suite`.
                             public var suite: Swift.String?
@@ -54523,11 +54875,11 @@ public enum Operations {
                             ///
                             /// - Parameters:
                             ///   - files: Indices into `paths`.
-                            ///   - kind: `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed.
+                            ///   - kind: `test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored.
                             ///   - lines: The lines the scope ran in each of `files`, in the same order, as inclusive ranges flattened (`[3, 5, 9, 9]` is lines 3 to 5 and line 9); empty for a file without line evidence. Left out when the scope has none.
                             ///   - module: The test target.
                             ///   - name: The test's name; empty unless the scope is a test.
-                            ///   - suite: Empty for a target and for a test outside any suite.
+                            ///   - suite: Empty for a test outside any suite.
                             public init(
                                 files: [Swift.Int],
                                 kind: Operations.createTest.Input.Body.jsonPayload.coverage_evidencePayload.scopesPayloadPayload.kindPayload,
@@ -91070,6 +91422,1264 @@ public enum Operations {
             }
         }
     }
+    /// Get a repository's setup.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/get(getRepositorySetup)`.
+    public enum getRepositorySetup {
+        public static let id: Swift.String = "getRepositorySetup"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The repository's GitHub owner.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/path/owner`.
+                public var owner: Swift.String
+                /// The repository's name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/path/repo`.
+                public var repo: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - owner: The repository's GitHub owner.
+                ///   - repo: The repository's name.
+                public init(
+                    account_handle: Swift.String,
+                    owner: Swift.String,
+                    repo: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.owner = owner
+                    self.repo = repo
+                }
+            }
+            public var path: Operations.getRepositorySetup.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getRepositorySetup.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getRepositorySetup.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getRepositorySetup.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getRepositorySetup.Input.Path,
+                headers: Operations.getRepositorySetup.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/200/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// `darwin`: repository setups prepare Macs.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/200/content/json/platform`.
+                        public var platform: Swift.String
+                        /// The github.com `owner/name` the setup prepares Macs for.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/200/content/json/repository`.
+                        public var repository: Swift.String
+                        /// The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/200/content/json/setup_script`.
+                        public var setup_script: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - inserted_at:
+                        ///   - platform: `darwin`: repository setups prepare Macs.
+                        ///   - repository: The github.com `owner/name` the setup prepares Macs for.
+                        ///   - setup_script: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+                        ///   - updated_at:
+                        public init(
+                            inserted_at: Foundation.Date,
+                            platform: Swift.String,
+                            repository: Swift.String,
+                            setup_script: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.inserted_at = inserted_at
+                            self.platform = platform
+                            self.repository = repository
+                            self.setup_script = setup_script
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case inserted_at
+                            case platform
+                            case repository
+                            case setup_script
+                            case updated_at
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.inserted_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .inserted_at
+                            )
+                            self.platform = try container.decode(
+                                Swift.String.self,
+                                forKey: .platform
+                            )
+                            self.repository = try container.decode(
+                                Swift.String.self,
+                                forKey: .repository
+                            )
+                            self.setup_script = try container.decode(
+                                Swift.String.self,
+                                forKey: .setup_script
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "inserted_at",
+                                "platform",
+                                "repository",
+                                "setup_script",
+                                "updated_at"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/200/content/application\/json`.
+                    case json(Operations.getRepositorySetup.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getRepositorySetup.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRepositorySetup.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRepositorySetup.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Setup
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/get(getRepositorySetup)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getRepositorySetup.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getRepositorySetup.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRepositorySetup.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRepositorySetup.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/get(getRepositorySetup)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getRepositorySetup.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getRepositorySetup.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRepositorySetup.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRepositorySetup.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The repository has no setup
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/get(getRepositorySetup)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getRepositorySetup.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getRepositorySetup.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getRepositorySetup.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRepositorySetup.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getRepositorySetup.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getRepositorySetup.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/get(getRepositorySetup)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getRepositorySetup.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getRepositorySetup.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Set a repository's setup script for ready Macs.
+    ///
+    /// Macs created for the repository through the sandbox API (`repository` on create, MCP `create_sandbox`, the Tuist Mac plugin) boot from its ready snapshot for their Xcode: the default branch cloned to `$HOME/work/<name>`, this script run there and its build products in place. Setting it starts building the default Xcode's snapshot; other Xcodes build theirs when a Mac first asks. Replaces a Linux Claude Code environment's macOS setup script for this repository. Requires account administration.
+    ///
+    /// - Remark: HTTP `PUT /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/put(putRepositorySetup)`.
+    public enum putRepositorySetup {
+        public static let id: Swift.String = "putRepositorySetup"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The repository's GitHub owner.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/path/owner`.
+                public var owner: Swift.String
+                /// The repository's name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/path/repo`.
+                public var repo: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - owner: The repository's GitHub owner.
+                ///   - repo: The repository's name.
+                public init(
+                    account_handle: Swift.String,
+                    owner: Swift.String,
+                    repo: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.owner = owner
+                    self.repo = repo
+                }
+            }
+            public var path: Operations.putRepositorySetup.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.putRepositorySetup.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.putRepositorySetup.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.putRepositorySetup.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// Bash, run in the clone of the default branch at `$HOME/work/<name>` on a builder Mac, signed in to the account's cache. Build the project here (for the simulator the session will use) so the Macs boot with its build products.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/requestBody/json/setup_script`.
+                    public var setup_script: Swift.String
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - setup_script: Bash, run in the clone of the default branch at `$HOME/work/<name>` on a builder Mac, signed in to the account's cache. Build the project here (for the simulator the session will use) so the Macs boot with its build products.
+                    public init(setup_script: Swift.String) {
+                        self.setup_script = setup_script
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case setup_script
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/requestBody/content/application\/json`.
+                case json(Operations.putRepositorySetup.Input.Body.jsonPayload)
+            }
+            public var body: Operations.putRepositorySetup.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.putRepositorySetup.Input.Path,
+                headers: Operations.putRepositorySetup.Input.Headers = .init(),
+                body: Operations.putRepositorySetup.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/200/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// `darwin`: repository setups prepare Macs.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/200/content/json/platform`.
+                        public var platform: Swift.String
+                        /// The github.com `owner/name` the setup prepares Macs for.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/200/content/json/repository`.
+                        public var repository: Swift.String
+                        /// The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/200/content/json/setup_script`.
+                        public var setup_script: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - inserted_at:
+                        ///   - platform: `darwin`: repository setups prepare Macs.
+                        ///   - repository: The github.com `owner/name` the setup prepares Macs for.
+                        ///   - setup_script: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+                        ///   - updated_at:
+                        public init(
+                            inserted_at: Foundation.Date,
+                            platform: Swift.String,
+                            repository: Swift.String,
+                            setup_script: Swift.String,
+                            updated_at: Foundation.Date
+                        ) {
+                            self.inserted_at = inserted_at
+                            self.platform = platform
+                            self.repository = repository
+                            self.setup_script = setup_script
+                            self.updated_at = updated_at
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case inserted_at
+                            case platform
+                            case repository
+                            case setup_script
+                            case updated_at
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.inserted_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .inserted_at
+                            )
+                            self.platform = try container.decode(
+                                Swift.String.self,
+                                forKey: .platform
+                            )
+                            self.repository = try container.decode(
+                                Swift.String.self,
+                                forKey: .repository
+                            )
+                            self.setup_script = try container.decode(
+                                Swift.String.self,
+                                forKey: .setup_script
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "inserted_at",
+                                "platform",
+                                "repository",
+                                "setup_script",
+                                "updated_at"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/200/content/application\/json`.
+                    case json(Operations.putRepositorySetup.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.putRepositorySetup.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRepositorySetup.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putRepositorySetup.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Setup
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/put(putRepositorySetup)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.putRepositorySetup.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.putRepositorySetup.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRepositorySetup.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putRepositorySetup.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/put(putRepositorySetup)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.putRepositorySetup.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.putRepositorySetup.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRepositorySetup.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putRepositorySetup.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/put(putRepositorySetup)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.putRepositorySetup.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.putRepositorySetup.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRepositorySetup.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.putRepositorySetup.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// The repository is not connected to a project
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/put(putRepositorySetup)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.putRepositorySetup.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.putRepositorySetup.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.putRepositorySetup.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/PUT/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.putRepositorySetup.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.putRepositorySetup.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.putRepositorySetup.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/put(putRepositorySetup)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.putRepositorySetup.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.putRepositorySetup.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Delete a repository's setup and its snapshots.
+    ///
+    /// - Remark: HTTP `DELETE /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/delete(deleteRepositorySetup)`.
+    public enum deleteRepositorySetup {
+        public static let id: Swift.String = "deleteRepositorySetup"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/path/account_handle`.
+                public var account_handle: Swift.String
+                /// The repository's GitHub owner.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/path/owner`.
+                public var owner: Swift.String
+                /// The repository's name.
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/path/repo`.
+                public var repo: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - owner: The repository's GitHub owner.
+                ///   - repo: The repository's name.
+                public init(
+                    account_handle: Swift.String,
+                    owner: Swift.String,
+                    repo: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.owner = owner
+                    self.repo = repo
+                }
+            }
+            public var path: Operations.deleteRepositorySetup.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteRepositorySetup.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.deleteRepositorySetup.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.deleteRepositorySetup.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.deleteRepositorySetup.Input.Path,
+                headers: Operations.deleteRepositorySetup.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/200/content/json/deleted`.
+                        public var deleted: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/200/content/json/repository`.
+                        public var repository: Swift.String
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - deleted:
+                        ///   - repository:
+                        public init(
+                            deleted: Swift.Bool,
+                            repository: Swift.String
+                        ) {
+                            self.deleted = deleted
+                            self.repository = repository
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case deleted
+                            case repository
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.deleted = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .deleted
+                            )
+                            self.repository = try container.decode(
+                                Swift.String.self,
+                                forKey: .repository
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "deleted",
+                                "repository"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/200/content/application\/json`.
+                    case json(Operations.deleteRepositorySetup.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.deleteRepositorySetup.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteRepositorySetup.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteRepositorySetup.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Deleted
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/delete(deleteRepositorySetup)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.deleteRepositorySetup.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.deleteRepositorySetup.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteRepositorySetup.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteRepositorySetup.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/delete(deleteRepositorySetup)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.deleteRepositorySetup.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.deleteRepositorySetup.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteRepositorySetup.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.deleteRepositorySetup.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The repository has no setup
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/delete(deleteRepositorySetup)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.deleteRepositorySetup.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.deleteRepositorySetup.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.deleteRepositorySetup.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/DELETE/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.deleteRepositorySetup.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.deleteRepositorySetup.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.deleteRepositorySetup.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}/delete(deleteRepositorySetup)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.deleteRepositorySetup.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.deleteRepositorySetup.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// List cacheable tasks for a given build.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks`.
@@ -93315,744 +94925,6 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Starts connecting the signed-in user's ChatGPT subscription
-    ///
-    /// Starts an OpenAI device sign-in. Show the user the verification URL and code, then poll with the login ID no faster than `interval` seconds until it connects or `expires_at` passes. Saved credentials stay until the sign-in succeeds.
-    ///
-    /// - Remark: HTTP `POST /api/me/ai-subscriptions/chatgpt/login`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)`.
-    public enum startChatGPTSubscriptionLogin {
-        public static let id: Swift.String = "startChatGPTSubscriptionLogin"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.startChatGPTSubscriptionLogin.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.startChatGPTSubscriptionLogin.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.startChatGPTSubscriptionLogin.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - headers:
-            public init(headers: Operations.startChatGPTSubscriptionLogin.Input.Headers = .init()) {
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// When the sign-in expires.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/200/content/json/expires_at`.
-                        public var expires_at: Foundation.Date
-                        /// The minimum number of seconds between polls.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/200/content/json/interval`.
-                        public var interval: Swift.Int
-                        /// The opaque ID to poll and cancel the sign-in with.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/200/content/json/login_id`.
-                        public var login_id: Swift.String
-                        /// The code the user enters on the verification page.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/200/content/json/user_code`.
-                        public var user_code: Swift.String
-                        /// The OpenAI page where the user enters the code.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/200/content/json/verification_url`.
-                        public var verification_url: Swift.String
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - expires_at: When the sign-in expires.
-                        ///   - interval: The minimum number of seconds between polls.
-                        ///   - login_id: The opaque ID to poll and cancel the sign-in with.
-                        ///   - user_code: The code the user enters on the verification page.
-                        ///   - verification_url: The OpenAI page where the user enters the code.
-                        public init(
-                            expires_at: Foundation.Date,
-                            interval: Swift.Int,
-                            login_id: Swift.String,
-                            user_code: Swift.String,
-                            verification_url: Swift.String
-                        ) {
-                            self.expires_at = expires_at
-                            self.interval = interval
-                            self.login_id = login_id
-                            self.user_code = user_code
-                            self.verification_url = verification_url
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case expires_at
-                            case interval
-                            case login_id
-                            case user_code
-                            case verification_url
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/200/content/application\/json`.
-                    case json(Operations.startChatGPTSubscriptionLogin.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.startChatGPTSubscriptionLogin.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.startChatGPTSubscriptionLogin.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.startChatGPTSubscriptionLogin.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// The pending sign-in
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.startChatGPTSubscriptionLogin.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.startChatGPTSubscriptionLogin.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Unauthorized: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/401/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/401/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.startChatGPTSubscriptionLogin.Output.Unauthorized.Body
-                /// Creates a new `Unauthorized`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.startChatGPTSubscriptionLogin.Output.Unauthorized.Body) {
-                    self.body = body
-                }
-            }
-            /// You need to be authenticated to access this resource
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)/responses/401`.
-            ///
-            /// HTTP response code: `401 unauthorized`.
-            case unauthorized(Operations.startChatGPTSubscriptionLogin.Output.Unauthorized)
-            /// The associated value of the enum case if `self` is `.unauthorized`.
-            ///
-            /// - Throws: An error if `self` is not `.unauthorized`.
-            /// - SeeAlso: `.unauthorized`.
-            public var unauthorized: Operations.startChatGPTSubscriptionLogin.Output.Unauthorized {
-                get throws {
-                    switch self {
-                    case let .unauthorized(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unauthorized",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.startChatGPTSubscriptionLogin.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.startChatGPTSubscriptionLogin.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Only a signed-in user can manage AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.startChatGPTSubscriptionLogin.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.startChatGPTSubscriptionLogin.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.startChatGPTSubscriptionLogin.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.startChatGPTSubscriptionLogin.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// AI subscriptions are not available to this user
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.startChatGPTSubscriptionLogin.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.startChatGPTSubscriptionLogin.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/429/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.startChatGPTSubscriptionLogin.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.startChatGPTSubscriptionLogin.Output.TooManyRequests.Body) {
-                    self.body = body
-                }
-            }
-            /// Too many sign-in attempts. Try again in a few minutes.
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.startChatGPTSubscriptionLogin.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.startChatGPTSubscriptionLogin.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/502/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.startChatGPTSubscriptionLogin.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.startChatGPTSubscriptionLogin.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// OpenAI could not start the sign-in
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.startChatGPTSubscriptionLogin.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.startChatGPTSubscriptionLogin.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct ServiceUnavailable: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/503/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/POST/responses/503/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.startChatGPTSubscriptionLogin.Output.ServiceUnavailable.Body
-                /// Creates a new `ServiceUnavailable`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.startChatGPTSubscriptionLogin.Output.ServiceUnavailable.Body) {
-                    self.body = body
-                }
-            }
-            /// ChatGPT sign-in is not configured on this server
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/post(startChatGPTSubscriptionLogin)/responses/503`.
-            ///
-            /// HTTP response code: `503 serviceUnavailable`.
-            case serviceUnavailable(Operations.startChatGPTSubscriptionLogin.Output.ServiceUnavailable)
-            /// The associated value of the enum case if `self` is `.serviceUnavailable`.
-            ///
-            /// - Throws: An error if `self` is not `.serviceUnavailable`.
-            /// - SeeAlso: `.serviceUnavailable`.
-            public var serviceUnavailable: Operations.startChatGPTSubscriptionLogin.Output.ServiceUnavailable {
-                get throws {
-                    switch self {
-                    case let .serviceUnavailable(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "serviceUnavailable",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Cancels a pending ChatGPT sign-in
-    ///
-    /// Discards the pending sign-in. A ChatGPT subscription that is already connected stays connected.
-    ///
-    /// - Remark: HTTP `DELETE /api/me/ai-subscriptions/chatgpt/login`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/delete(cancelChatGPTSubscriptionLogin)`.
-    public enum cancelChatGPTSubscriptionLogin {
-        public static let id: Swift.String = "cancelChatGPTSubscriptionLogin"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/query`.
-            public struct Query: Sendable, Hashable {
-                /// The opaque sign-in ID that `startChatGPTSubscriptionLogin` returned.
-                ///
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/query/login_id`.
-                public var login_id: Swift.String
-                /// Creates a new `Query`.
-                ///
-                /// - Parameters:
-                ///   - login_id: The opaque sign-in ID that `startChatGPTSubscriptionLogin` returned.
-                public init(login_id: Swift.String) {
-                    self.login_id = login_id
-                }
-            }
-            public var query: Operations.cancelChatGPTSubscriptionLogin.Input.Query
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.cancelChatGPTSubscriptionLogin.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.cancelChatGPTSubscriptionLogin.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.cancelChatGPTSubscriptionLogin.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - query:
-            ///   - headers:
-            public init(
-                query: Operations.cancelChatGPTSubscriptionLogin.Input.Query,
-                headers: Operations.cancelChatGPTSubscriptionLogin.Input.Headers = .init()
-            ) {
-                self.query = query
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct NoContent: Sendable, Hashable {
-                /// Creates a new `NoContent`.
-                public init() {}
-            }
-            /// The sign-in was cancelled
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/delete(cancelChatGPTSubscriptionLogin)/responses/204`.
-            ///
-            /// HTTP response code: `204 noContent`.
-            case noContent(Operations.cancelChatGPTSubscriptionLogin.Output.NoContent)
-            /// The sign-in was cancelled
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/delete(cancelChatGPTSubscriptionLogin)/responses/204`.
-            ///
-            /// HTTP response code: `204 noContent`.
-            public static var noContent: Self {
-                .noContent(.init())
-            }
-            /// The associated value of the enum case if `self` is `.noContent`.
-            ///
-            /// - Throws: An error if `self` is not `.noContent`.
-            /// - SeeAlso: `.noContent`.
-            public var noContent: Operations.cancelChatGPTSubscriptionLogin.Output.NoContent {
-                get throws {
-                    switch self {
-                    case let .noContent(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "noContent",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Unauthorized: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/responses/401/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/responses/401/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.cancelChatGPTSubscriptionLogin.Output.Unauthorized.Body
-                /// Creates a new `Unauthorized`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.cancelChatGPTSubscriptionLogin.Output.Unauthorized.Body) {
-                    self.body = body
-                }
-            }
-            /// You need to be authenticated to access this resource
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/delete(cancelChatGPTSubscriptionLogin)/responses/401`.
-            ///
-            /// HTTP response code: `401 unauthorized`.
-            case unauthorized(Operations.cancelChatGPTSubscriptionLogin.Output.Unauthorized)
-            /// The associated value of the enum case if `self` is `.unauthorized`.
-            ///
-            /// - Throws: An error if `self` is not `.unauthorized`.
-            /// - SeeAlso: `.unauthorized`.
-            public var unauthorized: Operations.cancelChatGPTSubscriptionLogin.Output.Unauthorized {
-                get throws {
-                    switch self {
-                    case let .unauthorized(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unauthorized",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.cancelChatGPTSubscriptionLogin.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.cancelChatGPTSubscriptionLogin.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Only a signed-in user can manage AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/delete(cancelChatGPTSubscriptionLogin)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.cancelChatGPTSubscriptionLogin.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.cancelChatGPTSubscriptionLogin.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/DELETE/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.cancelChatGPTSubscriptionLogin.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.cancelChatGPTSubscriptionLogin.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// No pending sign-in has that ID, or AI subscriptions are not available
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/delete(cancelChatGPTSubscriptionLogin)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.cancelChatGPTSubscriptionLogin.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.cancelChatGPTSubscriptionLogin.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
                             response: self
                         )
                     }
@@ -109287,6 +110159,1432 @@ public enum Operations {
             }
         }
     }
+    /// List repository snapshot setup builds (30-day history). Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)`.
+    public enum listRepositorySnapshotBuilds {
+        public static let id: Swift.String = "listRepositorySnapshotBuilds"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listRepositorySnapshotBuilds.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/query`.
+            public struct Query: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/query/page`.
+                public var page: Swift.Int?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/query/page_size`.
+                public var page_size: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - page:
+                ///   - page_size:
+                public init(
+                    page: Swift.Int? = nil,
+                    page_size: Swift.Int? = nil
+                ) {
+                    self.page = page
+                    self.page_size = page_size
+                }
+            }
+            public var query: Operations.listRepositorySnapshotBuilds.Input.Query
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRepositorySnapshotBuilds.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRepositorySnapshotBuilds.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listRepositorySnapshotBuilds.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.listRepositorySnapshotBuilds.Input.Path,
+                query: Operations.listRepositorySnapshotBuilds.Input.Query = .init(),
+                headers: Operations.listRepositorySnapshotBuilds.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload`.
+                        public struct buildsPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/account_id`.
+                            public var account_id: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/agent_environment_id`.
+                            public var agent_environment_id: Swift.Int?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/environment_name`.
+                            public var environment_name: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/error_message`.
+                            public var error_message: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/finished_at`.
+                            public var finished_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/id`.
+                            public var id: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/inserted_at`.
+                            public var inserted_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/logs_available`.
+                            public var logs_available: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/logs_complete`.
+                            public var logs_complete: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/logs_truncated`.
+                            public var logs_truncated: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/platform`.
+                            public var platform: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/repository`.
+                            public var repository: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/setup_sha256`.
+                            public var setup_sha256: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/snapshot_id`.
+                            public var snapshot_id: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/started_at`.
+                            public var started_at: Foundation.Date?
+                            /// building, ready, failed or cancelled
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/state`.
+                            public var state: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/template`.
+                            public var template: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/template_tag`.
+                            public var template_tag: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/vcpus`.
+                            public var vcpus: Swift.Int
+                            /// Creates a new `buildsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - account_id:
+                            ///   - agent_environment_id:
+                            ///   - environment_name:
+                            ///   - error_message:
+                            ///   - finished_at:
+                            ///   - id:
+                            ///   - inserted_at:
+                            ///   - logs_available:
+                            ///   - logs_complete:
+                            ///   - logs_truncated:
+                            ///   - platform:
+                            ///   - repository:
+                            ///   - setup_sha256:
+                            ///   - snapshot_id:
+                            ///   - started_at:
+                            ///   - state: building, ready, failed or cancelled
+                            ///   - template:
+                            ///   - template_tag:
+                            ///   - updated_at:
+                            ///   - vcpus:
+                            public init(
+                                account_id: Swift.Int,
+                                agent_environment_id: Swift.Int? = nil,
+                                environment_name: Swift.String? = nil,
+                                error_message: Swift.String? = nil,
+                                finished_at: Foundation.Date? = nil,
+                                id: Swift.String,
+                                inserted_at: Foundation.Date,
+                                logs_available: Swift.Bool,
+                                logs_complete: Swift.Bool,
+                                logs_truncated: Swift.Bool,
+                                platform: Swift.String? = nil,
+                                repository: Swift.String? = nil,
+                                setup_sha256: Swift.String? = nil,
+                                snapshot_id: Swift.String? = nil,
+                                started_at: Foundation.Date? = nil,
+                                state: Swift.String,
+                                template: Swift.String? = nil,
+                                template_tag: Swift.String? = nil,
+                                updated_at: Foundation.Date,
+                                vcpus: Swift.Int
+                            ) {
+                                self.account_id = account_id
+                                self.agent_environment_id = agent_environment_id
+                                self.environment_name = environment_name
+                                self.error_message = error_message
+                                self.finished_at = finished_at
+                                self.id = id
+                                self.inserted_at = inserted_at
+                                self.logs_available = logs_available
+                                self.logs_complete = logs_complete
+                                self.logs_truncated = logs_truncated
+                                self.platform = platform
+                                self.repository = repository
+                                self.setup_sha256 = setup_sha256
+                                self.snapshot_id = snapshot_id
+                                self.started_at = started_at
+                                self.state = state
+                                self.template = template
+                                self.template_tag = template_tag
+                                self.updated_at = updated_at
+                                self.vcpus = vcpus
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case account_id
+                                case agent_environment_id
+                                case environment_name
+                                case error_message
+                                case finished_at
+                                case id
+                                case inserted_at
+                                case logs_available
+                                case logs_complete
+                                case logs_truncated
+                                case platform
+                                case repository
+                                case setup_sha256
+                                case snapshot_id
+                                case started_at
+                                case state
+                                case template
+                                case template_tag
+                                case updated_at
+                                case vcpus
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.account_id = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .account_id
+                                )
+                                self.agent_environment_id = try container.decodeIfPresent(
+                                    Swift.Int.self,
+                                    forKey: .agent_environment_id
+                                )
+                                self.environment_name = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .environment_name
+                                )
+                                self.error_message = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .error_message
+                                )
+                                self.finished_at = try container.decodeIfPresent(
+                                    Foundation.Date.self,
+                                    forKey: .finished_at
+                                )
+                                self.id = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .id
+                                )
+                                self.inserted_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .inserted_at
+                                )
+                                self.logs_available = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .logs_available
+                                )
+                                self.logs_complete = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .logs_complete
+                                )
+                                self.logs_truncated = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .logs_truncated
+                                )
+                                self.platform = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .platform
+                                )
+                                self.repository = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .repository
+                                )
+                                self.setup_sha256 = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .setup_sha256
+                                )
+                                self.snapshot_id = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .snapshot_id
+                                )
+                                self.started_at = try container.decodeIfPresent(
+                                    Foundation.Date.self,
+                                    forKey: .started_at
+                                )
+                                self.state = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .state
+                                )
+                                self.template = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .template
+                                )
+                                self.template_tag = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .template_tag
+                                )
+                                self.updated_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .updated_at
+                                )
+                                self.vcpus = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .vcpus
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "account_id",
+                                    "agent_environment_id",
+                                    "environment_name",
+                                    "error_message",
+                                    "finished_at",
+                                    "id",
+                                    "inserted_at",
+                                    "logs_available",
+                                    "logs_complete",
+                                    "logs_truncated",
+                                    "platform",
+                                    "repository",
+                                    "setup_sha256",
+                                    "snapshot_id",
+                                    "started_at",
+                                    "state",
+                                    "template",
+                                    "template_tag",
+                                    "updated_at",
+                                    "vcpus"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/builds`.
+                        public typealias buildsPayload = [Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.buildsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/builds`.
+                        public var builds: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.buildsPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata`.
+                        public struct pagination_metadataPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/current_page`.
+                            public var current_page: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/has_next_page`.
+                            public var has_next_page: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/has_previous_page`.
+                            public var has_previous_page: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/page_size`.
+                            public var page_size: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/total_count`.
+                            public var total_count: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/total_pages`.
+                            public var total_pages: Swift.Int
+                            /// Creates a new `pagination_metadataPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - current_page:
+                            ///   - has_next_page:
+                            ///   - has_previous_page:
+                            ///   - page_size:
+                            ///   - total_count:
+                            ///   - total_pages:
+                            public init(
+                                current_page: Swift.Int,
+                                has_next_page: Swift.Bool,
+                                has_previous_page: Swift.Bool,
+                                page_size: Swift.Int,
+                                total_count: Swift.Int,
+                                total_pages: Swift.Int
+                            ) {
+                                self.current_page = current_page
+                                self.has_next_page = has_next_page
+                                self.has_previous_page = has_previous_page
+                                self.page_size = page_size
+                                self.total_count = total_count
+                                self.total_pages = total_pages
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case current_page
+                                case has_next_page
+                                case has_previous_page
+                                case page_size
+                                case total_count
+                                case total_pages
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.current_page = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .current_page
+                                )
+                                self.has_next_page = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .has_next_page
+                                )
+                                self.has_previous_page = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .has_previous_page
+                                )
+                                self.page_size = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .page_size
+                                )
+                                self.total_count = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .total_count
+                                )
+                                self.total_pages = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .total_pages
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "current_page",
+                                    "has_next_page",
+                                    "has_previous_page",
+                                    "page_size",
+                                    "total_count",
+                                    "total_pages"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata`.
+                        public var pagination_metadata: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - builds:
+                        ///   - pagination_metadata:
+                        public init(
+                            builds: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.buildsPayload,
+                            pagination_metadata: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload
+                        ) {
+                            self.builds = builds
+                            self.pagination_metadata = pagination_metadata
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case builds
+                            case pagination_metadata
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.builds = try container.decode(
+                                Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.buildsPayload.self,
+                                forKey: .builds
+                            )
+                            self.pagination_metadata = try container.decode(
+                                Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload.self,
+                                forKey: .pagination_metadata
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "builds",
+                                "pagination_metadata"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/application\/json`.
+                    case json(Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRepositorySnapshotBuilds.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listRepositorySnapshotBuilds.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Builds
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listRepositorySnapshotBuilds.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listRepositorySnapshotBuilds.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRepositorySnapshotBuilds.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listRepositorySnapshotBuilds.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid pagination
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.listRepositorySnapshotBuilds.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.listRepositorySnapshotBuilds.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRepositorySnapshotBuilds.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listRepositorySnapshotBuilds.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listRepositorySnapshotBuilds.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listRepositorySnapshotBuilds.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listRepositorySnapshotBuilds.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Build a repository's snapshot now.
+    ///
+    /// Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the repository setup (`PUT .../repository-setups/:owner/:repo`) for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)`.
+    public enum createRepositorySnapshotBuild {
+        public static let id: Swift.String = "createRepositorySnapshotBuild"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.createRepositorySnapshotBuild.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRepositorySnapshotBuild.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRepositorySnapshotBuild.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createRepositorySnapshotBuild.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// `darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json/platform`.
+                    @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case darwin = "darwin"
+                        case linux = "linux"
+                    }
+                    /// `darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json/platform`.
+                    public var platform: Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload.platformPayload?
+                    /// The github.com repository (`owner/name`), connected to one of the account's projects.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json/repository`.
+                    public var repository: Swift.String
+                    /// `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json/xcode_version`.
+                    public var xcode_version: Swift.String?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - platform: `darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+                    ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
+                    ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+                    public init(
+                        platform: Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload.platformPayload? = nil,
+                        repository: Swift.String,
+                        xcode_version: Swift.String? = nil
+                    ) {
+                        self.platform = platform
+                        self.repository = repository
+                        self.xcode_version = xcode_version
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case platform
+                        case repository
+                        case xcode_version
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.platform = try container.decodeIfPresent(
+                            Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload.platformPayload.self,
+                            forKey: .platform
+                        )
+                        self.repository = try container.decode(
+                            Swift.String.self,
+                            forKey: .repository
+                        )
+                        self.xcode_version = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .xcode_version
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "platform",
+                            "repository",
+                            "xcode_version"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/content/application\/json`.
+                case json(Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createRepositorySnapshotBuild.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createRepositorySnapshotBuild.Input.Path,
+                headers: Operations.createRepositorySnapshotBuild.Input.Headers = .init(),
+                body: Operations.createRepositorySnapshotBuild.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/account_id`.
+                        public var account_id: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/agent_environment_id`.
+                        public var agent_environment_id: Swift.Int?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/environment_name`.
+                        public var environment_name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/error_message`.
+                        public var error_message: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/finished_at`.
+                        public var finished_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/logs_available`.
+                        public var logs_available: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/logs_complete`.
+                        public var logs_complete: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/logs_truncated`.
+                        public var logs_truncated: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/platform`.
+                        public var platform: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/repository`.
+                        public var repository: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/setup_sha256`.
+                        public var setup_sha256: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/snapshot_id`.
+                        public var snapshot_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/started_at`.
+                        public var started_at: Foundation.Date?
+                        /// building, ready, failed or cancelled
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/state`.
+                        public var state: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/template`.
+                        public var template: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/template_tag`.
+                        public var template_tag: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/vcpus`.
+                        public var vcpus: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - account_id:
+                        ///   - agent_environment_id:
+                        ///   - environment_name:
+                        ///   - error_message:
+                        ///   - finished_at:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - logs_available:
+                        ///   - logs_complete:
+                        ///   - logs_truncated:
+                        ///   - platform:
+                        ///   - repository:
+                        ///   - setup_sha256:
+                        ///   - snapshot_id:
+                        ///   - started_at:
+                        ///   - state: building, ready, failed or cancelled
+                        ///   - template:
+                        ///   - template_tag:
+                        ///   - updated_at:
+                        ///   - vcpus:
+                        public init(
+                            account_id: Swift.Int,
+                            agent_environment_id: Swift.Int? = nil,
+                            environment_name: Swift.String? = nil,
+                            error_message: Swift.String? = nil,
+                            finished_at: Foundation.Date? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            logs_available: Swift.Bool,
+                            logs_complete: Swift.Bool,
+                            logs_truncated: Swift.Bool,
+                            platform: Swift.String? = nil,
+                            repository: Swift.String? = nil,
+                            setup_sha256: Swift.String? = nil,
+                            snapshot_id: Swift.String? = nil,
+                            started_at: Foundation.Date? = nil,
+                            state: Swift.String,
+                            template: Swift.String? = nil,
+                            template_tag: Swift.String? = nil,
+                            updated_at: Foundation.Date,
+                            vcpus: Swift.Int
+                        ) {
+                            self.account_id = account_id
+                            self.agent_environment_id = agent_environment_id
+                            self.environment_name = environment_name
+                            self.error_message = error_message
+                            self.finished_at = finished_at
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.logs_available = logs_available
+                            self.logs_complete = logs_complete
+                            self.logs_truncated = logs_truncated
+                            self.platform = platform
+                            self.repository = repository
+                            self.setup_sha256 = setup_sha256
+                            self.snapshot_id = snapshot_id
+                            self.started_at = started_at
+                            self.state = state
+                            self.template = template
+                            self.template_tag = template_tag
+                            self.updated_at = updated_at
+                            self.vcpus = vcpus
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case account_id
+                            case agent_environment_id
+                            case environment_name
+                            case error_message
+                            case finished_at
+                            case id
+                            case inserted_at
+                            case logs_available
+                            case logs_complete
+                            case logs_truncated
+                            case platform
+                            case repository
+                            case setup_sha256
+                            case snapshot_id
+                            case started_at
+                            case state
+                            case template
+                            case template_tag
+                            case updated_at
+                            case vcpus
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.account_id = try container.decode(
+                                Swift.Int.self,
+                                forKey: .account_id
+                            )
+                            self.agent_environment_id = try container.decodeIfPresent(
+                                Swift.Int.self,
+                                forKey: .agent_environment_id
+                            )
+                            self.environment_name = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .environment_name
+                            )
+                            self.error_message = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .error_message
+                            )
+                            self.finished_at = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .finished_at
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.inserted_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .inserted_at
+                            )
+                            self.logs_available = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_available
+                            )
+                            self.logs_complete = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_complete
+                            )
+                            self.logs_truncated = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_truncated
+                            )
+                            self.platform = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .platform
+                            )
+                            self.repository = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .repository
+                            )
+                            self.setup_sha256 = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .setup_sha256
+                            )
+                            self.snapshot_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .snapshot_id
+                            )
+                            self.started_at = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .started_at
+                            )
+                            self.state = try container.decode(
+                                Swift.String.self,
+                                forKey: .state
+                            )
+                            self.template = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .template
+                            )
+                            self.template_tag = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .template_tag
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            self.vcpus = try container.decode(
+                                Swift.Int.self,
+                                forKey: .vcpus
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "account_id",
+                                "agent_environment_id",
+                                "environment_name",
+                                "error_message",
+                                "finished_at",
+                                "id",
+                                "inserted_at",
+                                "logs_available",
+                                "logs_complete",
+                                "logs_truncated",
+                                "platform",
+                                "repository",
+                                "setup_sha256",
+                                "snapshot_id",
+                                "started_at",
+                                "state",
+                                "template",
+                                "template_tag",
+                                "updated_at",
+                                "vcpus"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/application\/json`.
+                    case json(Operations.createRepositorySnapshotBuild.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createRepositorySnapshotBuild.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRepositorySnapshotBuild.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRepositorySnapshotBuild.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Build
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.createRepositorySnapshotBuild.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.createRepositorySnapshotBuild.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRepositorySnapshotBuild.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRepositorySnapshotBuild.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createRepositorySnapshotBuild.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createRepositorySnapshotBuild.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRepositorySnapshotBuild.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRepositorySnapshotBuild.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createRepositorySnapshotBuild.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createRepositorySnapshotBuild.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRepositorySnapshotBuild.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRepositorySnapshotBuild.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// A build of the same snapshot is running
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.createRepositorySnapshotBuild.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.createRepositorySnapshotBuild.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRepositorySnapshotBuild.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRepositorySnapshotBuild.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Nothing prepares the repository's sandboxes
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createRepositorySnapshotBuild.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createRepositorySnapshotBuild.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createRepositorySnapshotBuild.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRepositorySnapshotBuild.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createRepositorySnapshotBuild.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createRepositorySnapshotBuild.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createRepositorySnapshotBuild.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createRepositorySnapshotBuild.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -112684,6 +114982,372 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "gatewayTimeout",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List the account's repository setups.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/repository-setups`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/get(listRepositorySetups)`.
+    public enum listRepositorySetups {
+        public static let id: Swift.String = "listRepositorySetups"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listRepositorySetups.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRepositorySetups.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRepositorySetups.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listRepositorySetups.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.listRepositorySetups.Input.Path,
+                headers: Operations.listRepositorySetups.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json/repository_setupsPayload`.
+                        public struct repository_setupsPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json/repository_setupsPayload/inserted_at`.
+                            public var inserted_at: Foundation.Date
+                            /// `darwin`: repository setups prepare Macs.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json/repository_setupsPayload/platform`.
+                            public var platform: Swift.String
+                            /// The github.com `owner/name` the setup prepares Macs for.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json/repository_setupsPayload/repository`.
+                            public var repository: Swift.String
+                            /// The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json/repository_setupsPayload/setup_script`.
+                            public var setup_script: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json/repository_setupsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// Creates a new `repository_setupsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - inserted_at:
+                            ///   - platform: `darwin`: repository setups prepare Macs.
+                            ///   - repository: The github.com `owner/name` the setup prepares Macs for.
+                            ///   - setup_script: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
+                            ///   - updated_at:
+                            public init(
+                                inserted_at: Foundation.Date,
+                                platform: Swift.String,
+                                repository: Swift.String,
+                                setup_script: Swift.String,
+                                updated_at: Foundation.Date
+                            ) {
+                                self.inserted_at = inserted_at
+                                self.platform = platform
+                                self.repository = repository
+                                self.setup_script = setup_script
+                                self.updated_at = updated_at
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case inserted_at
+                                case platform
+                                case repository
+                                case setup_script
+                                case updated_at
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.inserted_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .inserted_at
+                                )
+                                self.platform = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .platform
+                                )
+                                self.repository = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .repository
+                                )
+                                self.setup_script = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .setup_script
+                                )
+                                self.updated_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .updated_at
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "inserted_at",
+                                    "platform",
+                                    "repository",
+                                    "setup_script",
+                                    "updated_at"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json/repository_setups`.
+                        public typealias repository_setupsPayload = [Operations.listRepositorySetups.Output.Ok.Body.jsonPayload.repository_setupsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/json/repository_setups`.
+                        public var repository_setups: Operations.listRepositorySetups.Output.Ok.Body.jsonPayload.repository_setupsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - repository_setups:
+                        public init(repository_setups: Operations.listRepositorySetups.Output.Ok.Body.jsonPayload.repository_setupsPayload) {
+                            self.repository_setups = repository_setups
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case repository_setups
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.repository_setups = try container.decode(
+                                Operations.listRepositorySetups.Output.Ok.Body.jsonPayload.repository_setupsPayload.self,
+                                forKey: .repository_setups
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "repository_setups"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/200/content/application\/json`.
+                    case json(Operations.listRepositorySetups.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listRepositorySetups.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRepositorySetups.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listRepositorySetups.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Setups
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/get(listRepositorySetups)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listRepositorySetups.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listRepositorySetups.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRepositorySetups.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listRepositorySetups.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/get(listRepositorySetups)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listRepositorySetups.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listRepositorySetups.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listRepositorySetups.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/repository-setups/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listRepositorySetups.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listRepositorySetups.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listRepositorySetups.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/repository-setups/get(listRepositorySetups)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listRepositorySetups.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listRepositorySetups.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }
@@ -122272,6 +124936,29 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/baseline/POST/requestBody/json/commit_sha`.
                     public var commit_sha: Swift.String
+                    /// Gradle only: the scope the invocation tests.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/baseline/POST/requestBody/json/gradle`.
+                    public struct gradlePayload: Codable, Hashable, Sendable {
+                        /// The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/baseline/POST/requestBody/json/gradle/scheme`.
+                        public var scheme: Swift.String?
+                        /// Creates a new `gradlePayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - scheme: The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                        public init(scheme: Swift.String? = nil) {
+                            self.scheme = scheme
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case scheme
+                        }
+                    }
+                    /// Gradle only: the scope the invocation tests.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/baseline/POST/requestBody/json/gradle`.
+                    public var gradle: Operations.resolveTestImpactBaseline.Input.Body.jsonPayload.gradlePayload?
                     /// Mix only: the scope the invocation tests.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/baseline/POST/requestBody/json/mix`.
@@ -122313,7 +125000,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/baseline/POST/requestBody/json/platform`.
                     public var platform: Swift.String?
-                    /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+                    /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/baseline/POST/requestBody/json/scope`.
                     public var scope: Swift.String?
@@ -122364,15 +125051,17 @@ public enum Operations {
                     ///   - ancestor_shas: The checked-out commit's ancestors the client has locally, nearest first, at most 200 (the rest are ignored). Sent on the retry after `history_unknown`, once the client deepened its checkout by 100 commits. The walk also starts from every one of them the server's history has. A known ancestor's distance from the checkout is its position in the list: exact for linear history, approximate across merges.
                     ///   - build_system: The build system, `xcode` first. A plain string so new build systems don't need a new client.
                     ///   - commit_sha: The checked-out commit, such as GitHub's synthetic merge commit on `pull_request` runs. It keys the stored diff.
+                    ///   - gradle: Gradle only: the scope the invocation tests.
                     ///   - mix: Mix only: the scope the invocation tests.
                     ///   - parent_shas: The parents of the checked-out commit (the pull request head and the base-branch tip) when it's a merge commit the server's history doesn't have. The walk then starts from both.
                     ///   - platform: The platform the tests run on. Only a baseline on the same platform is picked. Absent where the build system has none.
-                    ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+                    ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                     ///   - xcode: Xcode only: the scope the invocation tests.
                     public init(
                         ancestor_shas: [Swift.String]? = nil,
                         build_system: Swift.String,
                         commit_sha: Swift.String,
+                        gradle: Operations.resolveTestImpactBaseline.Input.Body.jsonPayload.gradlePayload? = nil,
                         mix: Operations.resolveTestImpactBaseline.Input.Body.jsonPayload.mixPayload? = nil,
                         parent_shas: [Swift.String]? = nil,
                         platform: Swift.String? = nil,
@@ -122382,6 +125071,7 @@ public enum Operations {
                         self.ancestor_shas = ancestor_shas
                         self.build_system = build_system
                         self.commit_sha = commit_sha
+                        self.gradle = gradle
                         self.mix = mix
                         self.parent_shas = parent_shas
                         self.platform = platform
@@ -122392,6 +125082,7 @@ public enum Operations {
                         case ancestor_shas
                         case build_system
                         case commit_sha
+                        case gradle
                         case mix
                         case parent_shas
                         case platform
@@ -132601,7 +135292,7 @@ public enum Operations {
     }
     /// List the test runs with code coverage behind a commit or a branch.
     ///
-    /// One page of the runs with coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
+    /// One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/tests/coverage/runs`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/tests/coverage/runs/get(listCoverageRuns)`.
@@ -132716,7 +135407,7 @@ public enum Operations {
             public struct Ok: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content`.
                 @frozen public enum Body: Sendable, Hashable {
-                    /// A page of the test runs with coverage behind a commit or a branch, newest first.
+                    /// A page of the test runs behind the coverage of a commit or a branch, newest first: those that gathered coverage and those set up to collect it that selective testing skipped whole.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
@@ -132781,7 +135472,7 @@ public enum Operations {
                             public var ran_at: Foundation.Date?
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content/json/runsPayload/scheme`.
                             public var scheme: Swift.String
-                            /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+                            /// `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
                             ///
                             /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/coverage/runs/GET/responses/200/content/json/runsPayload/status`.
                             public var status: Swift.String
@@ -132796,7 +135487,7 @@ public enum Operations {
                             ///   - git_commit_sha:
                             ///   - ran_at:
                             ///   - scheme:
-                            ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
+                            ///   - status: `full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added.
                             ///   - test_run_id:
                             public init(
                                 coverage: Swift.Double,
@@ -137952,6 +140643,588 @@ public enum Operations {
             }
         }
     }
+    /// Get a repository snapshot build and retained setup output. Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)`.
+    public enum getRepositorySnapshotBuild {
+        public static let id: Swift.String = "getRepositorySnapshotBuild"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/path/build_id`.
+                public var build_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - build_id:
+                public init(
+                    account_handle: Swift.String,
+                    build_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.build_id = build_id
+                }
+            }
+            public var path: Operations.getRepositorySnapshotBuild.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getRepositorySnapshotBuild.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getRepositorySnapshotBuild.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getRepositorySnapshotBuild.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getRepositorySnapshotBuild.Input.Path,
+                headers: Operations.getRepositorySnapshotBuild.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/account_id`.
+                        public var account_id: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/agent_environment_id`.
+                        public var agent_environment_id: Swift.Int?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/environment_name`.
+                        public var environment_name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/error_message`.
+                        public var error_message: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/finished_at`.
+                        public var finished_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/logs_available`.
+                        public var logs_available: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/logs_complete`.
+                        public var logs_complete: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/logs_truncated`.
+                        public var logs_truncated: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/platform`.
+                        public var platform: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/repository`.
+                        public var repository: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/setup_sha256`.
+                        public var setup_sha256: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/snapshot_id`.
+                        public var snapshot_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/started_at`.
+                        public var started_at: Foundation.Date?
+                        /// building, ready, failed or cancelled
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/state`.
+                        public var state: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/stderr`.
+                        public var stderr: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/stdout`.
+                        public var stdout: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/template`.
+                        public var template: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/template_tag`.
+                        public var template_tag: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/vcpus`.
+                        public var vcpus: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - account_id:
+                        ///   - agent_environment_id:
+                        ///   - environment_name:
+                        ///   - error_message:
+                        ///   - finished_at:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - logs_available:
+                        ///   - logs_complete:
+                        ///   - logs_truncated:
+                        ///   - platform:
+                        ///   - repository:
+                        ///   - setup_sha256:
+                        ///   - snapshot_id:
+                        ///   - started_at:
+                        ///   - state: building, ready, failed or cancelled
+                        ///   - stderr:
+                        ///   - stdout:
+                        ///   - template:
+                        ///   - template_tag:
+                        ///   - updated_at:
+                        ///   - vcpus:
+                        public init(
+                            account_id: Swift.Int,
+                            agent_environment_id: Swift.Int? = nil,
+                            environment_name: Swift.String? = nil,
+                            error_message: Swift.String? = nil,
+                            finished_at: Foundation.Date? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            logs_available: Swift.Bool,
+                            logs_complete: Swift.Bool,
+                            logs_truncated: Swift.Bool,
+                            platform: Swift.String? = nil,
+                            repository: Swift.String? = nil,
+                            setup_sha256: Swift.String? = nil,
+                            snapshot_id: Swift.String? = nil,
+                            started_at: Foundation.Date? = nil,
+                            state: Swift.String,
+                            stderr: Swift.String? = nil,
+                            stdout: Swift.String? = nil,
+                            template: Swift.String? = nil,
+                            template_tag: Swift.String? = nil,
+                            updated_at: Foundation.Date,
+                            vcpus: Swift.Int
+                        ) {
+                            self.account_id = account_id
+                            self.agent_environment_id = agent_environment_id
+                            self.environment_name = environment_name
+                            self.error_message = error_message
+                            self.finished_at = finished_at
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.logs_available = logs_available
+                            self.logs_complete = logs_complete
+                            self.logs_truncated = logs_truncated
+                            self.platform = platform
+                            self.repository = repository
+                            self.setup_sha256 = setup_sha256
+                            self.snapshot_id = snapshot_id
+                            self.started_at = started_at
+                            self.state = state
+                            self.stderr = stderr
+                            self.stdout = stdout
+                            self.template = template
+                            self.template_tag = template_tag
+                            self.updated_at = updated_at
+                            self.vcpus = vcpus
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case account_id
+                            case agent_environment_id
+                            case environment_name
+                            case error_message
+                            case finished_at
+                            case id
+                            case inserted_at
+                            case logs_available
+                            case logs_complete
+                            case logs_truncated
+                            case platform
+                            case repository
+                            case setup_sha256
+                            case snapshot_id
+                            case started_at
+                            case state
+                            case stderr
+                            case stdout
+                            case template
+                            case template_tag
+                            case updated_at
+                            case vcpus
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.account_id = try container.decode(
+                                Swift.Int.self,
+                                forKey: .account_id
+                            )
+                            self.agent_environment_id = try container.decodeIfPresent(
+                                Swift.Int.self,
+                                forKey: .agent_environment_id
+                            )
+                            self.environment_name = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .environment_name
+                            )
+                            self.error_message = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .error_message
+                            )
+                            self.finished_at = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .finished_at
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.inserted_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .inserted_at
+                            )
+                            self.logs_available = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_available
+                            )
+                            self.logs_complete = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_complete
+                            )
+                            self.logs_truncated = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_truncated
+                            )
+                            self.platform = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .platform
+                            )
+                            self.repository = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .repository
+                            )
+                            self.setup_sha256 = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .setup_sha256
+                            )
+                            self.snapshot_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .snapshot_id
+                            )
+                            self.started_at = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .started_at
+                            )
+                            self.state = try container.decode(
+                                Swift.String.self,
+                                forKey: .state
+                            )
+                            self.stderr = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .stderr
+                            )
+                            self.stdout = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .stdout
+                            )
+                            self.template = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .template
+                            )
+                            self.template_tag = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .template_tag
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            self.vcpus = try container.decode(
+                                Swift.Int.self,
+                                forKey: .vcpus
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "account_id",
+                                "agent_environment_id",
+                                "environment_name",
+                                "error_message",
+                                "finished_at",
+                                "id",
+                                "inserted_at",
+                                "logs_available",
+                                "logs_complete",
+                                "logs_truncated",
+                                "platform",
+                                "repository",
+                                "setup_sha256",
+                                "snapshot_id",
+                                "started_at",
+                                "state",
+                                "stderr",
+                                "stdout",
+                                "template",
+                                "template_tag",
+                                "updated_at",
+                                "vcpus"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/application\/json`.
+                    case json(Operations.getRepositorySnapshotBuild.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getRepositorySnapshotBuild.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRepositorySnapshotBuild.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRepositorySnapshotBuild.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Build
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getRepositorySnapshotBuild.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getRepositorySnapshotBuild.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRepositorySnapshotBuild.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRepositorySnapshotBuild.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getRepositorySnapshotBuild.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getRepositorySnapshotBuild.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRepositorySnapshotBuild.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getRepositorySnapshotBuild.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Build not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getRepositorySnapshotBuild.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getRepositorySnapshotBuild.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getRepositorySnapshotBuild.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getRepositorySnapshotBuild.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getRepositorySnapshotBuild.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getRepositorySnapshotBuild.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getRepositorySnapshotBuild.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getRepositorySnapshotBuild.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Get a Cargo build with compiler diagnostics and decoded cache measurements.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/cargo/builds/{build_id}`.
@@ -140552,7 +143825,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/shards/POST/requestBody/json/skipped_test_suites`.
                     public var skipped_test_suites: [Swift.String]?
-                    /// The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list and its `test_impact_run_id`. Omit it on fallbacks and default selective testing.
+                    /// The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/shards/POST/requestBody/json/test_impact_run_id`.
                     public var test_impact_run_id: Swift.String?
@@ -140576,7 +143849,7 @@ public enum Operations {
                     ///   - shard_min: Minimum number of shards.
                     ///   - shard_total: Exact number of shards. With suite granularity, the final shard is the catch-all.
                     ///   - skipped_test_suites: Test suite names the built products take out of the run, as `Module/Suite`. They are excluded from the plan, including when a module's suites would otherwise be resolved from run history.
-                    ///   - test_impact_run_id: The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list and its `test_impact_run_id`. Omit it on fallbacks and default selective testing.
+                    ///   - test_impact_run_id: The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests.
                     ///   - test_suites: Test suite names (for suite-level granularity).
                     public init(
                         build_run_id: Swift.String? = nil,
@@ -141475,331 +144748,6 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Lists the signed-in user's AI subscriptions
-    ///
-    /// Returns connection metadata for every supported provider. Credentials are never returned.
-    ///
-    /// - Remark: HTTP `GET /api/me/ai-subscriptions`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/get(listAISubscriptions)`.
-    public enum listAISubscriptions {
-        public static let id: Swift.String = "listAISubscriptions"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAISubscriptions.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listAISubscriptions.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.listAISubscriptions.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - headers:
-            public init(headers: Operations.listAISubscriptions.Input.Headers = .init()) {
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/json/subscriptionsPayload`.
-                        public struct subscriptionsPayloadPayload: Codable, Hashable, Sendable {
-                            /// Whether credentials are saved for the provider.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/json/subscriptionsPayload/connected`.
-                            public var connected: Swift.Bool
-                            /// Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/json/subscriptionsPayload/login_available`.
-                            public var login_available: Swift.Bool
-                            /// The provider. Known values: `claude`, `chatgpt`.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/json/subscriptionsPayload/provider`.
-                            public var provider: Swift.String
-                            /// When the connection last changed, or null if it was never connected.
-                            ///
-                            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/json/subscriptionsPayload/updated_at`.
-                            public var updated_at: Foundation.Date?
-                            /// Creates a new `subscriptionsPayloadPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - connected: Whether credentials are saved for the provider.
-                            ///   - login_available: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                            ///   - provider: The provider. Known values: `claude`, `chatgpt`.
-                            ///   - updated_at: When the connection last changed, or null if it was never connected.
-                            public init(
-                                connected: Swift.Bool,
-                                login_available: Swift.Bool,
-                                provider: Swift.String,
-                                updated_at: Foundation.Date? = nil
-                            ) {
-                                self.connected = connected
-                                self.login_available = login_available
-                                self.provider = provider
-                                self.updated_at = updated_at
-                            }
-                            public enum CodingKeys: String, CodingKey {
-                                case connected
-                                case login_available
-                                case provider
-                                case updated_at
-                            }
-                        }
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/json/subscriptions`.
-                        public typealias subscriptionsPayload = [Operations.listAISubscriptions.Output.Ok.Body.jsonPayload.subscriptionsPayloadPayload]
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/json/subscriptions`.
-                        public var subscriptions: Operations.listAISubscriptions.Output.Ok.Body.jsonPayload.subscriptionsPayload
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - subscriptions:
-                        public init(subscriptions: Operations.listAISubscriptions.Output.Ok.Body.jsonPayload.subscriptionsPayload) {
-                            self.subscriptions = subscriptions
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case subscriptions
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/200/content/application\/json`.
-                    case json(Operations.listAISubscriptions.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.listAISubscriptions.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listAISubscriptions.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listAISubscriptions.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// The user's AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/get(listAISubscriptions)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.listAISubscriptions.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.listAISubscriptions.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Unauthorized: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/401/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/401/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listAISubscriptions.Output.Unauthorized.Body
-                /// Creates a new `Unauthorized`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listAISubscriptions.Output.Unauthorized.Body) {
-                    self.body = body
-                }
-            }
-            /// You need to be authenticated to access this resource
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/get(listAISubscriptions)/responses/401`.
-            ///
-            /// HTTP response code: `401 unauthorized`.
-            case unauthorized(Operations.listAISubscriptions.Output.Unauthorized)
-            /// The associated value of the enum case if `self` is `.unauthorized`.
-            ///
-            /// - Throws: An error if `self` is not `.unauthorized`.
-            /// - SeeAlso: `.unauthorized`.
-            public var unauthorized: Operations.listAISubscriptions.Output.Unauthorized {
-                get throws {
-                    switch self {
-                    case let .unauthorized(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unauthorized",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listAISubscriptions.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listAISubscriptions.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Only a signed-in user can manage AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/get(listAISubscriptions)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.listAISubscriptions.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.listAISubscriptions.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/GET/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listAISubscriptions.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listAISubscriptions.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// AI subscriptions are not available to this user
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/get(listAISubscriptions)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.listAISubscriptions.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.listAISubscriptions.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
                             response: self
                         )
                     }
@@ -143347,7 +146295,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/requestBody/json/memory_gb`.
                     public var memory_gb: Swift.Int?
-                    /// An available Ubuntu release for Linux profiles, for example ubuntu-24.04. Defaults to the catalog default.
+                    /// An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default.
                     ///
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/requestBody/json/os_version`.
                     public var os_version: Swift.String?
@@ -143366,7 +146314,7 @@ public enum Operations {
                     ///   - cache_writer_branches: Additional branch names or * patterns that save. An empty list removes them.
                     ///   - cache_writer_default_branch: Whether jobs on each repository's default branch save. Defaults to true.
                     ///   - memory_gb: Memory in GB of an available shape for the platform.
-                    ///   - os_version: An available Ubuntu release for Linux profiles, for example ubuntu-24.04. Defaults to the catalog default.
+                    ///   - os_version: An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default.
                     ///   - vcpus: vCPUs of an available shape for the platform.
                     ///   - xcode_version: An available Xcode version, for example 26.5. Required for macOS profiles.
                     public init(
@@ -143442,7 +146390,7 @@ public enum Operations {
                         public var memory_gb: Swift.Int
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/responses/200/content/json/name`.
                         public var name: Swift.String
-                        /// The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                        /// The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.
                         ///
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/profiles/{profile_name}/PATCH/responses/200/content/json/os_version`.
                         public var os_version: Swift.String?
@@ -143475,7 +146423,7 @@ public enum Operations {
                         ///   - inserted_at:
                         ///   - memory_gb:
                         ///   - name:
-                        ///   - os_version: The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                        ///   - os_version: The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.
                         ///   - platform:
                         ///   - protected:
                         ///   - runs_on_label: The label workflows reference in runs-on to run jobs on this profile.
@@ -148266,6 +151214,29 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/git_branch`.
                     public var git_branch: Swift.String?
+                    /// Gradle only: the scope the invocation tests.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/gradle`.
+                    public struct gradlePayload: Codable, Hashable, Sendable {
+                        /// The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/gradle/scheme`.
+                        public var scheme: Swift.String?
+                        /// Creates a new `gradlePayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - scheme: The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                        public init(scheme: Swift.String? = nil) {
+                            self.scheme = scheme
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case scheme
+                        }
+                    }
+                    /// Gradle only: the scope the invocation tests.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/gradle`.
+                    public var gradle: Operations.createTestImpactRun.Input.Body.jsonPayload.gradlePayload?
                     /// The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/head_sha`.
@@ -148346,7 +151317,7 @@ public enum Operations {
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/platform`.
                     public var platform: Swift.String?
-                    /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+                    /// The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                     ///
                     /// - Remark: Generated from `#/paths/api/projects/{account_handle}/{project_handle}/tests/selective-testing/coverage/runs/POST/requestBody/json/scope`.
                     public var scope: Swift.String?
@@ -148408,12 +151379,13 @@ public enum Operations {
                     ///   - dirty: Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run.
                     ///   - fallback_reason: The baseline request's reason, or `history_unavailable` when deepening didn't reach the baseline within its budget. The server records a fallback without running the rules.
                     ///   - git_branch: The git branch, shown on the overview.
+                    ///   - gradle: Gradle only: the scope the invocation tests.
                     ///   - head_sha: The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
                     ///   - mix: Mix only: the scope the invocation tests.
                     ///   - modules: Every test module in scope: what the invocation asked for, each marked `skipped` when the client skipped it because its hash matched. The rules decide the tests of the modules not skipped. The baseline's tests in skipped modules count as requested and skipped, and are never run. When every module is skipped, the server records a selection of nothing, without a diff or the rules.
                     ///   - parent_shas: The parents of the checked-out commit, as sent to the baseline request, so the server can resolve the same baseline again.
                     ///   - platform: The platform the tests run on. Absent where the build system has none.
-                    ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+                    ///   - scope: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                     ///   - tracked_files: Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run.
                     ///   - xcode: Xcode only: the scope the invocation tests.
                     public init(
@@ -148427,6 +151399,7 @@ public enum Operations {
                         dirty: Swift.Bool? = nil,
                         fallback_reason: Swift.String? = nil,
                         git_branch: Swift.String? = nil,
+                        gradle: Operations.createTestImpactRun.Input.Body.jsonPayload.gradlePayload? = nil,
                         head_sha: Swift.String,
                         mix: Operations.createTestImpactRun.Input.Body.jsonPayload.mixPayload? = nil,
                         modules: Operations.createTestImpactRun.Input.Body.jsonPayload.modulesPayload,
@@ -148446,6 +151419,7 @@ public enum Operations {
                         self.dirty = dirty
                         self.fallback_reason = fallback_reason
                         self.git_branch = git_branch
+                        self.gradle = gradle
                         self.head_sha = head_sha
                         self.mix = mix
                         self.modules = modules
@@ -148466,6 +151440,7 @@ public enum Operations {
                         case dirty
                         case fallback_reason
                         case git_branch
+                        case gradle
                         case head_sha
                         case mix
                         case modules
@@ -151158,6 +154133,49 @@ public enum Operations {
                 @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json`.
                     public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/macos_os_versionsPayload`.
+                        public struct macos_os_versionsPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/macos_os_versionsPayload/default`.
+                            public var _default: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/macos_os_versionsPayload/label`.
+                            public var label: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/macos_os_versionsPayload/os_version`.
+                            public var os_version: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/macos_os_versionsPayload/xcode_versions`.
+                            public var xcode_versions: [Swift.String]
+                            /// Creates a new `macos_os_versionsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - _default:
+                            ///   - label:
+                            ///   - os_version:
+                            ///   - xcode_versions:
+                            public init(
+                                _default: Swift.Bool,
+                                label: Swift.String,
+                                os_version: Swift.String,
+                                xcode_versions: [Swift.String]
+                            ) {
+                                self._default = _default
+                                self.label = label
+                                self.os_version = os_version
+                                self.xcode_versions = xcode_versions
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case _default = "default"
+                                case label
+                                case os_version
+                                case xcode_versions
+                            }
+                        }
+                        /// The macOS releases macOS profiles can run on, each with the Xcode versions built for it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/macos_os_versions`.
+                        public typealias macos_os_versionsPayload = [Operations.getRunnerCatalog.Output.Ok.Body.jsonPayload.macos_os_versionsPayloadPayload]
+                        /// The macOS releases macOS profiles can run on, each with the Xcode versions built for it.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/macos_os_versions`.
+                        public var macos_os_versions: Operations.getRunnerCatalog.Output.Ok.Body.jsonPayload.macos_os_versionsPayload?
                         /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/os_versionsPayload`.
                         public struct os_versionsPayloadPayload: Codable, Hashable, Sendable {
                             /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/runners/catalog/GET/responses/200/content/json/os_versionsPayload/default`.
@@ -151265,19 +154283,23 @@ public enum Operations {
                         /// Creates a new `jsonPayload`.
                         ///
                         /// - Parameters:
+                        ///   - macos_os_versions: The macOS releases macOS profiles can run on, each with the Xcode versions built for it.
                         ///   - os_versions:
                         ///   - shapes:
                         ///   - xcode_versions:
                         public init(
+                            macos_os_versions: Operations.getRunnerCatalog.Output.Ok.Body.jsonPayload.macos_os_versionsPayload? = nil,
                             os_versions: Operations.getRunnerCatalog.Output.Ok.Body.jsonPayload.os_versionsPayload,
                             shapes: Operations.getRunnerCatalog.Output.Ok.Body.jsonPayload.shapesPayload,
                             xcode_versions: Operations.getRunnerCatalog.Output.Ok.Body.jsonPayload.xcode_versionsPayload
                         ) {
+                            self.macos_os_versions = macos_os_versions
                             self.os_versions = os_versions
                             self.shapes = shapes
                             self.xcode_versions = xcode_versions
                         }
                         public enum CodingKeys: String, CodingKey {
+                            case macos_os_versions
                             case os_versions
                             case shapes
                             case xcode_versions
@@ -170577,418 +173599,6 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Polls a pending ChatGPT sign-in
-    ///
-    /// Returns `pending` until the user approves the code, then `connected`. Polls sooner than the sign-in's interval return `pending` without asking OpenAI.
-    ///
-    /// - Remark: HTTP `POST /api/me/ai-subscriptions/chatgpt/login/poll`.
-    /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)`.
-    public enum pollChatGPTSubscriptionLogin {
-        public static let id: Swift.String = "pollChatGPTSubscriptionLogin"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.pollChatGPTSubscriptionLogin.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.pollChatGPTSubscriptionLogin.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.pollChatGPTSubscriptionLogin.Input.Headers
-            /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// The opaque sign-in ID that `startChatGPTSubscriptionLogin` returned.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/requestBody/json/login_id`.
-                    public var login_id: Swift.String
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - login_id: The opaque sign-in ID that `startChatGPTSubscriptionLogin` returned.
-                    public init(login_id: Swift.String) {
-                        self.login_id = login_id
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case login_id
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/requestBody/content/application\/json`.
-                case json(Operations.pollChatGPTSubscriptionLogin.Input.Body.jsonPayload)
-            }
-            public var body: Operations.pollChatGPTSubscriptionLogin.Input.Body
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - headers:
-            ///   - body:
-            public init(
-                headers: Operations.pollChatGPTSubscriptionLogin.Input.Headers = .init(),
-                body: Operations.pollChatGPTSubscriptionLogin.Input.Body
-            ) {
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// Known values: `pending`, `connected`.
-                        ///
-                        /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/200/content/json/status`.
-                        public var status: Swift.String
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - status: Known values: `pending`, `connected`.
-                        public init(status: Swift.String) {
-                            self.status = status
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case status
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/200/content/application\/json`.
-                    case json(Operations.pollChatGPTSubscriptionLogin.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.pollChatGPTSubscriptionLogin.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pollChatGPTSubscriptionLogin.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pollChatGPTSubscriptionLogin.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// The sign-in status
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.pollChatGPTSubscriptionLogin.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.pollChatGPTSubscriptionLogin.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Unauthorized: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/401/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/401/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pollChatGPTSubscriptionLogin.Output.Unauthorized.Body
-                /// Creates a new `Unauthorized`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pollChatGPTSubscriptionLogin.Output.Unauthorized.Body) {
-                    self.body = body
-                }
-            }
-            /// You need to be authenticated to access this resource
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)/responses/401`.
-            ///
-            /// HTTP response code: `401 unauthorized`.
-            case unauthorized(Operations.pollChatGPTSubscriptionLogin.Output.Unauthorized)
-            /// The associated value of the enum case if `self` is `.unauthorized`.
-            ///
-            /// - Throws: An error if `self` is not `.unauthorized`.
-            /// - SeeAlso: `.unauthorized`.
-            public var unauthorized: Operations.pollChatGPTSubscriptionLogin.Output.Unauthorized {
-                get throws {
-                    switch self {
-                    case let .unauthorized(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unauthorized",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/403/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pollChatGPTSubscriptionLogin.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pollChatGPTSubscriptionLogin.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Only a signed-in user can manage AI subscriptions
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.pollChatGPTSubscriptionLogin.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.pollChatGPTSubscriptionLogin.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/404/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pollChatGPTSubscriptionLogin.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pollChatGPTSubscriptionLogin.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// No pending sign-in has that ID, or AI subscriptions are not available
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.pollChatGPTSubscriptionLogin.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.pollChatGPTSubscriptionLogin.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Gone: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/410/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/410/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pollChatGPTSubscriptionLogin.Output.Gone.Body
-                /// Creates a new `Gone`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pollChatGPTSubscriptionLogin.Output.Gone.Body) {
-                    self.body = body
-                }
-            }
-            /// The sign-in expired. Start a new one.
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)/responses/410`.
-            ///
-            /// HTTP response code: `410 gone`.
-            case gone(Operations.pollChatGPTSubscriptionLogin.Output.Gone)
-            /// The associated value of the enum case if `self` is `.gone`.
-            ///
-            /// - Throws: An error if `self` is not `.gone`.
-            /// - SeeAlso: `.gone`.
-            public var gone: Operations.pollChatGPTSubscriptionLogin.Output.Gone {
-                get throws {
-                    switch self {
-                    case let .gone(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "gone",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadGateway: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/502/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/me/ai-subscriptions/chatgpt/login/poll/POST/responses/502/content/application\/json`.
-                    case json(Components.Schemas._Error)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas._Error {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.pollChatGPTSubscriptionLogin.Output.BadGateway.Body
-                /// Creates a new `BadGateway`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.pollChatGPTSubscriptionLogin.Output.BadGateway.Body) {
-                    self.body = body
-                }
-            }
-            /// OpenAI rejected the sign-in. Start a new one.
-            ///
-            /// - Remark: Generated from `#/paths//api/me/ai-subscriptions/chatgpt/login/poll/post(pollChatGPTSubscriptionLogin)/responses/502`.
-            ///
-            /// HTTP response code: `502 badGateway`.
-            case badGateway(Operations.pollChatGPTSubscriptionLogin.Output.BadGateway)
-            /// The associated value of the enum case if `self` is `.badGateway`.
-            ///
-            /// - Throws: An error if `self` is not `.badGateway`.
-            /// - SeeAlso: `.badGateway`.
-            public var badGateway: Operations.pollChatGPTSubscriptionLogin.Output.BadGateway {
-                get throws {
-                    switch self {
-                    case let .badGateway(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badGateway",
                             response: self
                         )
                     }

@@ -226,16 +226,27 @@ export default async function (amp: PluginAPI) {
 					'--workspace-gb',
 					String(workspaceGB),
 				]
-				// When every Mac is busy (they are shared with CI), wait a few minutes for one instead of
-				// failing after the server's 25 seconds. CLIs before --wait-timeout create without it.
-				const created = await sandboxJSON<Sandbox>([...create, '--wait-timeout', `${HOST_WAIT_MINUTES}m`], {
-					cwd,
-					account,
-					signal: ctx.signal,
-				}).catch((error: Error) => {
-					if (!/Unknown option '--wait-timeout'/.test(error.message)) throw error
-					return sandboxJSON<Sandbox>(create, { cwd, account, signal: ctx.signal })
-				})
+				// A Mac for the worktree's github.com repository boots from its ready snapshot when the
+				// account set the repository up (`tuist sandbox setup set`), and bare otherwise. When every
+				// Mac is busy (they are shared with CI), wait a few minutes for one instead of failing after
+				// the server's 25 seconds. CLIs before --repository or --wait-timeout create without them.
+				const repository = await githubRepository(cwd)
+				const optional = [
+					...(repository ? [['--repository', repository]] : []),
+					['--wait-timeout', `${HOST_WAIT_MINUTES}m`],
+				]
+				const created = await (async () => {
+					for (;;) {
+						try {
+							return await sandboxJSON<Sandbox>([...create, ...optional.flat()], { cwd, account, signal: ctx.signal })
+						} catch (error) {
+							const unknown = /Unknown option '(--[a-z-]+)'/.exec((error as Error).message)?.[1]
+							const index = optional.findIndex(([flag]) => flag === unknown)
+							if (index < 0) throw error
+							optional.splice(index, 1)
+						}
+					}
+				})()
 				const record: SessionRecord = { sandboxId: created.id, account, xcode }
 				sessions.set(thread, record)
 				await persist()
@@ -387,6 +398,21 @@ export default async function (amp: PluginAPI) {
 		const result = await run(record, ['delete', record.sandboxId, '--yes'])
 		if (result.exitCode !== 0) throw new Error(`Deleting the Mac failed:\n${truncate(result.output)}`)
 	}
+}
+
+// The worktree's `origin` as a github.com `owner/name`, or none for another host or no remote.
+function githubRepository(cwd: string): Promise<string | undefined> {
+	return new Promise((resolve) => {
+		const child = spawn('git', ['remote', 'get-url', 'origin'], { cwd, stdio: ['ignore', 'pipe', 'ignore'] })
+		let url = ''
+		child.stdout.on('data', (chunk: Buffer) => (url += chunk.toString()))
+		child.on('error', () => resolve(undefined))
+		child.on('close', () => {
+			const match = /github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.trim())
+			const repository = match ? `${match[1]}/${match[2]}` : undefined
+			resolve(repository && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(repository) ? repository : undefined)
+		})
+	})
 }
 
 function defaultAccount(): string | undefined {

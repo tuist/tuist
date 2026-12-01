@@ -52,6 +52,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let fullHandleService: FullHandleServicing
     private let sandboxesService: SandboxesServicing
+    private let repositorySnapshotsService: RepositorySnapshotsServicing
     private let commandRunner: CommandRunning
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void
@@ -62,6 +63,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
         fullHandleService: FullHandleServicing = FullHandleService(),
         sandboxesService: SandboxesServicing = SandboxesService(),
+        repositorySnapshotsService: RepositorySnapshotsServicing = RepositorySnapshotsService(),
         commandRunner: CommandRunning = CommandRunner(),
         now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
@@ -71,6 +73,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         self.serverEnvironmentService = serverEnvironmentService
         self.fullHandleService = fullHandleService
         self.sandboxesService = sandboxesService
+        self.repositorySnapshotsService = repositorySnapshotsService
         self.commandRunner = commandRunner
         self.now = now
         self.sleep = sleep
@@ -153,6 +156,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         workspaceGB: Int?,
         guaranteedVCPUs: Double? = nil,
         lifetimeMinutes: Int? = nil,
+        repository: String? = nil,
         waitTimeout: TimeInterval? = nil
     ) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
@@ -167,7 +171,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
                 memoryMB: memoryGB.map { $0 * 1024 },
                 workspaceGB: workspaceGB,
                 guaranteedVCPUs: guaranteedVCPUs,
-                lifetimeSeconds: lifetimeMinutes.map { $0 * 60 }
+                lifetimeSeconds: lifetimeMinutes.map { $0 * 60 },
+                repository: repository
             )
         }
         // The server waits up to 25 seconds for a host when every one is busy. When they stay busy it answers
@@ -488,6 +493,152 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private struct SandboxDeleted: Codable {
         let id: String
         let deleted: Bool
+    }
+
+    func listSetups(options: SandboxOptions.Values) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let setups = try await repositorySnapshotsService.listRepositorySetups(accountHandle: accountHandle, serverURL: serverURL)
+        if options.json {
+            try Noora.current.json(setups)
+            return
+        }
+        guard !setups.isEmpty else {
+            Noora.current.passthrough(
+                "No repository setups. Set one with `tuist sandbox setup set <owner/name> --script-file <path>`.\n"
+            )
+            return
+        }
+        let lines = setups.map { "\($0.repository)  updated \(Formatters.formatDate($0.updated_at))" }
+        Noora.current.passthrough("\(lines.joined(separator: "\n"))\n")
+    }
+
+    func showSetup(options: SandboxOptions.Values, repository: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let setup = try await repositorySnapshotsService.getRepositorySetup(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            repository: repository
+        )
+        try output(setup, options: options) { SandboxOutput.setup($0) }
+    }
+
+    /// Sets the repository's setup script from `script`, or from the file at `scriptFile` (`-` reads stdin).
+    func setSetup(options: SandboxOptions.Values, repository: String, script: String?, scriptFile: String?) async throws {
+        let script = if let script { script } else { try await readScript(scriptFile ?? "-") }
+        let (accountHandle, serverURL) = try await resolve(options)
+        let setup = try await step("Saving the setup...", done: "Saved the setup of \(repository)", options: options) {
+            try await repositorySnapshotsService.putRepositorySetup(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                repository: repository,
+                setupScript: script
+            )
+        }
+        if options.json {
+            try Noora.current.json(setup)
+        } else {
+            let message = "Macs created for \(repository) boot from its ready snapshot once it is built; the default "
+                + "Xcode's build has started. Follow it with `tuist sandbox snapshot-builds list`."
+            Noora.current.passthrough("\(message)\n")
+        }
+    }
+
+    func deleteSetup(options: SandboxOptions.Values, repository: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        try await step("Deleting the setup...", done: "Deleted the setup of \(repository)", options: options) {
+            try await repositorySnapshotsService.deleteRepositorySetup(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                repository: repository
+            )
+        }
+        if options.json {
+            try Noora.current.json(SetupDeleted(repository: repository, deleted: true))
+        }
+    }
+
+    private struct SetupDeleted: Codable {
+        let repository: String
+        let deleted: Bool
+    }
+
+    private func readScript(_ path: String) async throws -> String {
+        let data: Data
+        if path == "-" {
+            data = FileHandle.standardInput.readDataToEndOfFile()
+        } else {
+            let file = try await Environment.current.pathRelativeToWorkingDirectory(path)
+            guard let contents = FileManager.default.contents(atPath: file.pathString) else {
+                throw SandboxCommandError.stepFailed("Reading the setup script", "\(file.pathString) does not exist.")
+            }
+            data = contents
+        }
+        guard let script = String(data: data, encoding: .utf8),
+              !script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw SandboxCommandError.stepFailed("Reading the setup script", "The script is empty or not UTF-8 text.")
+        }
+        return script
+    }
+
+    func createSnapshotBuild(
+        options: SandboxOptions.Values,
+        repository: String,
+        platform: ServerSnapshotBuildPlatform?,
+        xcodeVersion: String?
+    ) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let build = try await repositorySnapshotsService.createRepositorySnapshotBuild(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            repository: repository,
+            platform: platform,
+            xcodeVersion: xcodeVersion
+        )
+        try output(build, options: options) { build in
+            "Started snapshot build \(build.id) for \(repository). Follow it with `tuist sandbox snapshot-builds show \(build.id)`."
+        }
+    }
+
+    func listSnapshotBuilds(options: SandboxOptions.Values, page: Int, pageSize: Int) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let load = { (page: Int) in
+            try await repositorySnapshotsService.listRepositorySnapshotBuilds(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                page: page,
+                pageSize: pageSize
+            )
+        }
+        let response = try await load(page)
+        if options.json {
+            try Noora.current.json(response)
+            return
+        }
+        guard !response.builds.isEmpty else {
+            Noora.current.passthrough("No snapshot builds found on page \(page).\n")
+            return
+        }
+        try await Noora.current.paginatedTable(
+            headers: ["ID", "Repository", "Platform", "State", "Started", "Finished"],
+            pageSize: pageSize,
+            totalPages: response.pagination_metadata.total_pages,
+            startPage: page - 1,
+            loadPage: { pageIndex in
+                let builds = pageIndex == page - 1 ? response.builds : try await load(pageIndex + 1).builds
+                return builds.map(SandboxOutput.buildRow)
+            }
+        )
+    }
+
+    func showSnapshotBuild(options: SandboxOptions.Values, buildID: String) async throws {
+        let (accountHandle, serverURL) = try await resolve(options)
+        let build = try await repositorySnapshotsService.getRepositorySnapshotBuild(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            buildID: buildID
+        )
+        try output(build, options: options) { SandboxOutput.build($0) }
     }
 
     /// A spinner while the server works, which can take a while when it boots, restores or waits for a node.

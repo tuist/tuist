@@ -586,7 +586,7 @@ defmodule TuistWeb.API.SandboxesController do
   operation(:put_repository_setup,
     summary: "Set a repository's setup script for ready Macs.",
     description:
-      "Macs created for the repository through the sandbox API (`repository` on create, MCP `create_sandbox`, the Tuist Mac plugin) boot from its ready snapshot for their Xcode: the default branch cloned to `$HOME/work/<name>`, this script run there and its build products in place. Setting it starts building the default Xcode's snapshot; other Xcodes build theirs when a Mac first asks. Replaces a Linux Claude Code environment's macOS setup script for this repository. Requires account administration.",
+      "Macs created for the repository through the sandbox API (`repository` on create, MCP `create_sandbox`, the Tuist Mac plugin, `tuist sandbox create --repository`) boot from its ready snapshot for their Xcode: the default branch cloned to `$HOME/work/<name>`, this script run there and its build products in place. Setting it starts building the default Xcode's snapshot; other Xcodes build theirs when a Mac first asks. Replaces a Linux Claude Code environment's macOS setup script for this repository. Requires account administration.",
     operation_id: "putRepositorySetup",
     parameters: @repository_path_parameters,
     request_body:
