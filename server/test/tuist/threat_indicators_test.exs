@@ -6,6 +6,15 @@ defmodule Tuist.ThreatIndicatorsTest do
 
   alias Tuist.ThreatIndicators
 
+  test "default threat rules survive release configuration serialization" do
+    config = Config.Reader.read!(Path.expand("../../config/config.exs", __DIR__), env: :prod, target: :host)
+    rules = config[:tuist][:threat_indicator_rules]
+
+    assert {:ok, serialized} = Mix.Utils.consultable(rules)
+    {:ok, tokens, _} = serialized |> IO.iodata_to_binary() |> Kernel.<>(".") |> String.to_charlist() |> :erl_scan.string()
+    assert {:ok, ^rules} = :erl_parse.parse_term(tokens)
+  end
+
   test "ignores malformed configuration without failing detection" do
     for rules <- [
           nil,
