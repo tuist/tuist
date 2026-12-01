@@ -61,9 +61,9 @@ Tuist runs whole sessions on a Mac for Amp, Claude Code and Claude Managed Agent
 
 We've tuned these sessions like the Linux ones: the Mac pauses after each turn so you pay for the minutes the agent works, it builds with one of five Xcodes from the same images as your CI, and it carries a guide for coding agents with its Xcode, simulators and where the repository is, which Claude Code, Codex and Amp find on their own.
 
-### Or keep the agent on Linux and give it a Mac
+### Or keep the agent on Linux with a Mac sidecar
 
-Much of an agent's session doesn't need macOS, and Apple's license allows at most two macOS VMs per physical Mac, so a Mac is the scarcer machine. The other option splits the work: **the agent runs on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
+Much of an agent's session doesn't need macOS, and Apple's license allows at most two macOS VMs per physical Mac, so a Mac is the scarcer machine. The other option splits the work, a pattern we call a **Mac sidecar**: **the agent runs on Linux, wherever its harness puts it, and reaches for a Mac only to check its own work**: build the app, run the tests, and look at it in the simulator.
 
 Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/features/agentic-coding/mcp) and give it the Tuist CLI. When it needs to build, test or look at the app, it asks for a Mac, runs the work there on a copy of its changes, and brings back the proof, such as a screenshot, so you review a change that already works. There's nothing to merge back, and several agents can each check their own change on their own Mac at once.
 
