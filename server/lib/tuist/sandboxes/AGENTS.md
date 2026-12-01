@@ -522,7 +522,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   build drains the publications (`tuist-cas-proxy --drain`, as CI's
   `drain_cas_publications`) and fails when a record remains. The script runs without the
   clone's `GIT_TERMINAL_PROMPT`, since Tuist keys its package-manifest cache
-  on the environment and a session's commands lack it. After the script the build
+  on the environment and a session's commands lack it. The script and every
+  command on a Mac created for a repository generate without binaries
+  (`TUIST_GENERATE_CACHE_PROFILE=none`, the build script and
+  `Sandboxes.tuist_env/2`): binary replacement follows what the remote cache
+  holds at that moment, so a session's project drifted from the snapshot's
+  without any source change, and an edited module moved all its dependents
+  from binary to source. Keep the two in step. After the script the build
   deletes the CLI's stored session (`~/.config/tuist/credentials`) and the
   simulator devices the script created, shuts the image's down and stops the
   simulator services, since runtimes mount at new paths on each boot and a

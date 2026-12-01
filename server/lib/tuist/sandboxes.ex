@@ -161,6 +161,15 @@ defmodule Tuist.Sandboxes do
   """
   def tuist_env(%Account{} = account, %Sandbox{} = sandbox) do
     env = %{"TUIST_URL" => Tuist.Environment.app_url()}
+
+    # A Mac created for a repository boots from a snapshot whose project was
+    # generated without binaries, so its commands generate the same project
+    # (`ClaudeCodeSnapshots`' build script explains why).
+    env =
+      if sandbox.platform == :darwin and is_binary(sandbox.repository),
+        do: Map.put(env, "TUIST_GENERATE_CACHE_PROFILE", "none"),
+        else: env
+
     platform = if sandbox.platform == :darwin, do: :macos, else: :linux
 
     # Clients treat the endpoint as a hard override, so it is only handed to a

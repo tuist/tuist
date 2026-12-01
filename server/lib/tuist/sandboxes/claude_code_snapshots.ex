@@ -155,6 +155,16 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # `GIT_TERMINAL_PROMPT`, which a session's commands lack: Tuist keys its
   # package-manifest cache on the environment, and the variable left the
   # session's first `tuist install` recompiling the manifests.
+  # The script generates without binaries (`TUIST_GENERATE_CACHE_PROFILE=none`),
+  # as the session's commands do (`Sandboxes.tuist_env/2`): which targets
+  # `tuist generate` takes from the binary cache depends on what the remote
+  # cache holds at that moment, so a session's generate with binaries drifted
+  # from the snapshot's without any source change (191 compiles 1 h 40 min
+  # after a build that matched with 0 at 25 min), and an edited module moved
+  # every dependent from binary to source (2,231 compile tasks, and Xcode's
+  # stale-file removal racing the module map copies). From source, a session
+  # that changed nothing builds TuistApp with 0 compiles and one that edited a
+  # low-level module with 17 (10 s, measured 2026-12-01).
   @macos_sync_build_script """
   set -eu
   path=$1 url=$2 script=$3
@@ -163,6 +173,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   git clone --quiet "$url" "$path.sbx-clone"
   mv "$path.sbx-clone" "$path"
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
+  export TUIST_GENERATE_CACHE_PROFILE=none
   cd "$path"
   devices() { xcrun simctl list devices 2>/dev/null | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sort -u || true; }
   image_devices=$(devices)
