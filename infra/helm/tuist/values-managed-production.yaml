@@ -1962,6 +1962,22 @@ rackFleet:
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 16
           maxReplicas: 52
+        # Its 16 vCPU pool learns up to six, one fan-out of the account that
+        # runs it, rather than the shape's one. On 2026-11-30 that account's
+        # 4- and 6-job fan-outs arrived about 70 minutes apart, and the pool
+        # held its runners only through the last hour's peak: 3 of 4 idle
+        # runners were released at 15:52, a minute before 6 jobs arrived, so
+        # 5 booted cold (30 to 74 s) and one waited 200 s for a whole host.
+        # The pool's p90 queue time that day was 57 s. The spare holds only
+        # while the pool is in use, and the allocator funds it after pools
+        # with more cold jobs when the rack is full.
+        shapes:
+          16vcpu-48gb:
+            autoscaling:
+              enabled: true
+              minWarmPoolFloor: 0
+              maxLearnedWarmPoolFloor: 6
+              maxReplicas: 26
       # The Golden Gate Xcode 27 bundle, every macOS 27 profile's pool. It
       # takes Tahoe bundle-27's settings, not a lower floor, so an account
       # that moves to Golden Gate keeps the warm runners it had (Qonto's
