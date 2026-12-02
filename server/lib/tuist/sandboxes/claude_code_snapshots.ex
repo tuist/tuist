@@ -61,6 +61,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
@@ -121,6 +122,31 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   exec /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script"
   """
 
+  # Resets the tracked files a script changed and records the clone as
+  # `tuist sandbox sync` would (`SandboxSync` in the CLI), so the first sync
+  # sends only the files that differ from its commit. A Mac that runs its
+  # repository's prebuild itself (`Tuist.Sandboxes.RepositoryBoot`) ends the
+  # same way.
+  @record_clone """
+  git update-index -q --refresh || true
+  git reset --quiet --hard HEAD
+  root=$(pwd -P)
+  state="$HOME/.tuist-sync/$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
+  rm -rf "$state"
+  mkdir -p "$state"
+  git ls-files -s -z | perl -e '
+    local $/ = "\\0";
+    open my $m, ">", $ARGV[0] or die; open my $p, ">", $ARGV[1] or die;
+    while (<STDIN>) {
+      chomp; my ($meta, $file) = split /\\t/, $_, 2; my ($mode, $object) = split / /, $meta;
+      next if $mode eq "160000"; print $m "$mode $object\\t$file\\0"; print $p "$file\\0";
+    }
+  ' "$state/manifest" "$state/paths"
+  printf '%s' "$(git hash-object --no-filters "$state/manifest")" > "$state/id"
+  rm "$state/manifest"
+  git rev-parse HEAD > "$state/commit"
+  """
+
   # A Mac build ends by recording the clone as `tuist sandbox sync` would
   # (`SandboxSync` in the CLI): the manifest of the commit's files, named by
   # its Git hash, and their paths, under the clone's resolved path. The
@@ -167,78 +193,63 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # that changed nothing builds TuistApp with 0 compiles and one that edited a
   # low-level module with 17 (10 s, measured 2026-12-01).
   @macos_sync_build_script """
-  set -eu
-  path=$1 url=$2 script=$3
-  mkdir -p "$(dirname "$path")"
-  rm -rf "$path" "$path.sbx-clone"
-  git clone --quiet "$url" "$path.sbx-clone"
-  mv "$path.sbx-clone" "$path"
-  unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
-  export TUIST_GENERATE_CACHE_PROFILE=none
-  cd "$path"
-  devices() { xcrun simctl list devices 2>/dev/null | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sort -u || true; }
-  image_devices=$(devices)
-  /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script"
-  derived_data="$HOME/Library/Developer/Xcode/DerivedData"
-  cas_client=$(command -v tuist-cas-proxy 2>/dev/null || echo /opt/tuist/tuist-cas-proxy)
-  for spool in $(find "$derived_data/CompilationCache.noindex" -type d -name tuist-spool 2>/dev/null); do
-    env -u TUIST_CAS_REMOTE_GRPC_URL "$cas_client" --drain "$(dirname "$spool")" --socket "$HOME/.local/state/tuist/cas-proxy.sock" --timeout-ms 300000 || true
-    owed=$(find "$spool" -type f ! -name '*.tags' | wc -l | tr -d ' ')
-    if [ "$owed" -gt 0 ]; then
-      echo "$owed compilation cache publications in $spool did not reach the remote cache" >&2
-      exit 1
-    fi
-  done
-  agents=$(launchctl list 2>/dev/null | awk 'NR > 1 && $3 ~ /^tuist\\./ { print $1, $3 }')
-  echo "$agents" | while read -r pid label; do
-    [ -n "$label" ] || continue
-    launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
-    case "$pid" in ''|*[!0-9]*) continue ;; esac
-    i=0
-    while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.2; done
-  done
-  killall -TERM SWBBuildService XCBBuildService >/dev/null 2>&1 || true
-  i=0
-  while pgrep -x SWBBuildService >/dev/null || pgrep -x XCBBuildService >/dev/null; do
-    i=$((i + 1)); [ "$i" -gt 30 ] && break; sleep 1
-  done
-  store="$derived_data/CompilationCache.noindex"
-  for signal in TERM KILL; do
-    holders=$(lsof -n -w -t +D "$store" 2>/dev/null | sort -u | tr '\\n' ' ')
-    [ -n "$holders" ] || break
-    echo "ending $holders, which still hold $store (SIG$signal)" >&2
-    kill "-$signal" $holders 2>/dev/null || true
-    sleep 2
-  done
-  if [ -d "$derived_data" ]; then
-    find "$derived_data" -type f -exec perl -e 'for (@ARGV) { open my $f, "<", $_ or die "$_: $!"; fcntl($f, 51, 0) or die "$_: $!" }' {} +
-  fi
-  rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/tuist/credentials"
-  xcrun simctl shutdown all >/dev/null 2>&1 || true
-  for device in $(devices); do
-    printf '%s\\n' "$image_devices" | grep -qxF "$device" || xcrun simctl delete "$device" >/dev/null 2>&1 || true
-  done
-  killall -TERM Simulator com.apple.CoreSimulator.CoreSimulatorService >/dev/null 2>&1 || true
-  sudo -n killall -TERM simdiskimaged >/dev/null 2>&1 || true
-  git update-index -q --refresh || true
-  git reset --quiet --hard HEAD
-  root=$(pwd -P)
-  state="$HOME/.tuist-sync/$(printf '%s' "$root" | cksum | cut -d' ' -f1)"
-  rm -rf "$state"
-  mkdir -p "$state"
-  git ls-files -s -z | perl -e '
-    local $/ = "\\0";
-    open my $m, ">", $ARGV[0] or die; open my $p, ">", $ARGV[1] or die;
-    while (<STDIN>) {
-      chomp; my ($meta, $file) = split /\\t/, $_, 2; my ($mode, $object) = split / /, $meta;
-      next if $mode eq "160000"; print $m "$mode $object\\t$file\\0"; print $p "$file\\0";
-    }
-  ' "$state/manifest" "$state/paths"
-  printf '%s' "$(git hash-object --no-filters "$state/manifest")" > "$state/id"
-  rm "$state/manifest"
-  git rev-parse HEAD > "$state/commit"
-  sync
-  """
+                           set -eu
+                           path=$1 url=$2 script=$3
+                           mkdir -p "$(dirname "$path")"
+                           rm -rf "$path" "$path.sbx-clone"
+                           git clone --quiet "$url" "$path.sbx-clone"
+                           mv "$path.sbx-clone" "$path"
+                           unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
+                           export TUIST_GENERATE_CACHE_PROFILE=none
+                           cd "$path"
+                           devices() { xcrun simctl list devices 2>/dev/null | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sort -u || true; }
+                           image_devices=$(devices)
+                           /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script"
+                           derived_data="$HOME/Library/Developer/Xcode/DerivedData"
+                           cas_client=$(command -v tuist-cas-proxy 2>/dev/null || echo /opt/tuist/tuist-cas-proxy)
+                           for spool in $(find "$derived_data/CompilationCache.noindex" -type d -name tuist-spool 2>/dev/null); do
+                             env -u TUIST_CAS_REMOTE_GRPC_URL "$cas_client" --drain "$(dirname "$spool")" --socket "$HOME/.local/state/tuist/cas-proxy.sock" --timeout-ms 300000 || true
+                             owed=$(find "$spool" -type f ! -name '*.tags' | wc -l | tr -d ' ')
+                             if [ "$owed" -gt 0 ]; then
+                               echo "$owed compilation cache publications in $spool did not reach the remote cache" >&2
+                               exit 1
+                             fi
+                           done
+                           agents=$(launchctl list 2>/dev/null | awk 'NR > 1 && $3 ~ /^tuist\\./ { print $1, $3 }')
+                           echo "$agents" | while read -r pid label; do
+                             [ -n "$label" ] || continue
+                             launchctl bootout "gui/$(id -u)/$label" >/dev/null 2>&1 || true
+                             case "$pid" in ''|*[!0-9]*) continue ;; esac
+                             i=0
+                             while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 50 ]; do i=$((i + 1)); sleep 0.2; done
+                           done
+                           killall -TERM SWBBuildService XCBBuildService >/dev/null 2>&1 || true
+                           i=0
+                           while pgrep -x SWBBuildService >/dev/null || pgrep -x XCBBuildService >/dev/null; do
+                             i=$((i + 1)); [ "$i" -gt 30 ] && break; sleep 1
+                           done
+                           store="$derived_data/CompilationCache.noindex"
+                           for signal in TERM KILL; do
+                             holders=$(lsof -n -w -t +D "$store" 2>/dev/null | sort -u | tr '\\n' ' ')
+                             [ -n "$holders" ] || break
+                             echo "ending $holders, which still hold $store (SIG$signal)" >&2
+                             kill "-$signal" $holders 2>/dev/null || true
+                             sleep 2
+                           done
+                           if [ -d "$derived_data" ]; then
+                             find "$derived_data" -type f -exec perl -e 'for (@ARGV) { open my $f, "<", $_ or die "$_: $!"; fcntl($f, 51, 0) or die "$_: $!" }' {} +
+                           fi
+                           rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/tuist/credentials"
+                           xcrun simctl shutdown all >/dev/null 2>&1 || true
+                           for device in $(devices); do
+                             printf '%s\\n' "$image_devices" | grep -qxF "$device" || xcrun simctl delete "$device" >/dev/null 2>&1 || true
+                           done
+                           killall -TERM Simulator com.apple.CoreSimulator.CoreSimulatorService >/dev/null 2>&1 || true
+                           sudo -n killall -TERM simdiskimaged >/dev/null 2>&1 || true
+                           """ <> @record_clone <> "sync\n"
+
+  @doc false
+  def record_clone_script, do: @record_clone
 
   @doc """
   The snapshot a new sandbox of the session's `repository` boots from, or
@@ -289,10 +300,13 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   @doc """
   What a new macOS sandbox created through the sandbox API for `repository`
   (`owner/name`) boots from: `{:ok, nil}` when it has no repository, is not
-  a macOS sandbox, or no Linux Claude Code environment of the account has a
-  macOS setup script, or the repository is not connected to one of the
-  account's projects; otherwise `{:ok, source}` with the environment, the
-  repository's canonical name, the template and the ready snapshot, if any.
+  a macOS sandbox, or the repository is not connected to one of the
+  account's projects, or neither its `tuist.toml` has a `[sandbox.macos]`
+  setup nor a Linux Claude Code environment of the account a macOS setup
+  script; otherwise `{:ok, source}` with the environment that builds its
+  snapshot (nil for a setup with only `boot`), the setup `config` (nil for
+  an environment's script), the repository's canonical name, the template
+  and the ready snapshot, if any.
   A malformed repository is `{:error, :invalid_parameters}`.
   """
   def mac_source(%Account{} = account, repository, attrs) when is_binary(repository) do
@@ -311,7 +325,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
       true ->
         with repository when is_binary(repository) <- connected_repository(account, repository),
-             [_ | _] = environments <- mac_environments(account, repository) do
+             {config, environments} when not is_nil(config) or environments != [] <-
+               mac_environments(account, repository) do
           environment_snapshots =
             Enum.map(environments, fn environment ->
               {environment,
@@ -325,11 +340,14 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
             end)
 
           {environment, snapshot} =
-            Enum.find(environment_snapshots, hd(environment_snapshots), fn {_environment, snapshot} -> snapshot end)
+            Enum.find(environment_snapshots, List.first(environment_snapshots, {nil, nil}), fn {_environment, snapshot} ->
+              snapshot
+            end)
 
           {:ok,
            %{
              agent_environment: environment,
+             config: config,
              repository: repository,
              template: attrs.template,
              workspace_gb: attrs.workspace_gb,
@@ -474,7 +492,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
   def start_snapshot_build(%Account{} = account, repository, :darwin, xcode_version) do
     with :ok <- Xcode.served(xcode_version),
-         {:ok, %{} = source} <- mac_source(account, repository, %{platform: :darwin, xcode_version: xcode_version}) do
+         {:ok, %{agent_environment: %AgentEnvironment{}} = source} <-
+           mac_source(account, repository, %{platform: :darwin, xcode_version: xcode_version}) do
       clear_failed(
         source.agent_environment,
         source.repository,
@@ -484,7 +503,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
       start_mac_build(source)
     else
-      {:ok, nil} -> {:error, :no_repository_setup}
+      {:ok, _none} -> {:error, :no_repository_setup}
       {:error, _reason} = error -> error
     end
   end
@@ -555,25 +574,41 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     result
   end
 
-  # What prepares the account's Macs for `repository`: its repository setup
-  # (`Tuist.Sandboxes.RepositorySetups`), which replaces the environments'
-  # scripts for it, else the enabled Linux Claude Code environments with a
-  # macOS setup script, oldest first.
-  defp mac_environments(%Account{id: account_id} = account, repository) do
-    from(e in AgentEnvironment,
-      where: e.account_id == ^account_id and e.enabled and not is_nil(e.macos_setup_script),
-      where:
-        (e.kind == :repository_setup and e.repository == ^repository) or
-          (e.kind == :claude_code and e.platform == :linux),
-      order_by: [desc: e.kind == :repository_setup, asc: e.id]
+  # What prepares the account's Macs for `repository`: `{config, environments}`.
+  # The `[sandbox.macos]` setup committed to the repository
+  # (`Tuist.Sandboxes.RepositorySetups`) replaces the environments' scripts
+  # for it, and its row, when it names a `prebuild`, is the one environment.
+  # Without one, the enabled Linux Claude Code environments with a macOS
+  # setup script, oldest first, and no config. When GitHub cannot be read,
+  # the row the last read left stands in, without `boot`.
+  defp mac_environments(%Account{} = account, repository) do
+    {config, environments} =
+      case RepositorySetups.config(account, repository) do
+        {:ok, %{} = config} ->
+          {config, List.wrap(RepositorySetups.sync(account, repository, config))}
+
+        {:ok, nil} ->
+          _ = RepositorySetups.sync(account, repository, nil)
+          {nil, linux_mac_environments(account)}
+
+        {:error, _reason} ->
+          case RepositorySetups.get(account, repository) do
+            {:ok, setup} -> {%{prebuild: RepositorySetups.prebuild_path(setup), boot: nil}, [setup]}
+            {:error, :not_found} -> {nil, linux_mac_environments(account)}
+          end
+      end
+
+    {config, Enum.map(environments, &%{&1 | account: account})}
+  end
+
+  defp linux_mac_environments(%Account{id: account_id}) do
+    Repo.all(
+      from(e in AgentEnvironment,
+        where: e.account_id == ^account_id and e.enabled and e.kind == :claude_code and e.platform == :linux,
+        where: not is_nil(e.macos_setup_script) and e.macos_setup_script != "",
+        order_by: [asc: e.id]
+      )
     )
-    |> Repo.all()
-    |> Enum.reject(&(&1.macos_setup_script == ""))
-    |> case do
-      [%AgentEnvironment{kind: :repository_setup} = setup | _environments] -> [setup]
-      environments -> environments
-    end
-    |> Enum.map(&%{&1 | account: account})
   end
 
   @doc false

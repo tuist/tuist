@@ -33,6 +33,7 @@ defmodule Tuist.Sandboxes.Commands do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.CommandCredentials
+  alias Tuist.Sandboxes.RepositoryBoot
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
   alias Tuist.Sandboxes.Workers.CommandWatchWorker
@@ -229,7 +230,9 @@ defmodule Tuist.Sandboxes.Commands do
   most six), `:stdin` (`true` to keep stdin open for `write_stdin/5`;
   otherwise the command reads an empty stdin), `:id` (a UUID the client
   chose, so that sending the request again answers the command it started
-  instead of starting another) and `:started_by` (the API caller: in a
+  instead of starting another), `:await_setup` (`false` to start without
+  waiting for a Mac's repository setup, see `Tuist.Sandboxes.RepositoryBoot`)
+  and `:started_by` (the API caller: in a
   member sandbox the command then also gets the Tuist environment and a
   credential no broader than the caller's cache access, see
   `Tuist.Sandboxes.CommandCredentials`; `:env` overrides it).
@@ -380,7 +383,8 @@ defmodule Tuist.Sandboxes.Commands do
 
     with {:ok, held} <- Sandboxes.begin_shared_residency(sandbox, residency),
          :ok <- Sandboxes.hold_host_residency(held, residency),
-         :ok <- launch(held, command, Map.merge(tuist_env(held, command, params), env)) do
+         :ok <-
+           launch(held, command, Map.merge(tuist_env(held, command, params), env), await_setup?(held, command, params)) do
       {:ok, held}
     end
   end
@@ -391,12 +395,23 @@ defmodule Tuist.Sandboxes.Commands do
   defp tuist_env(sandbox, command, %{started_by: subject}), do: CommandCredentials.env(subject, sandbox, command)
   defp tuist_env(_sandbox, _command, _params), do: %{}
 
-  defp launch(sandbox, command, env) do
+  # A Mac's commands wait for its repository setup and run its `boot` first
+  # (`Tuist.Sandboxes.RepositoryBoot`), except the setup command itself,
+  # which has the sandbox's ID, and the ones started with `await_setup:
+  # false`.
+  defp await_setup?(%Sandbox{platform: :darwin, id: id}, %SandboxCommand{id: command_id}, params),
+    do: command_id != id and Map.get(params, :await_setup) != false
+
+  defp await_setup?(_sandbox, _command, _params), do: false
+
+  defp launch(sandbox, command, env, await_setup?) do
+    script = if await_setup?, do: RepositoryBoot.wait_script(sandbox) <> command.command, else: command.command
+
     exec_opts = [
       env:
         Map.merge(env, %{
           "TUIST_COMMAND_ID" => command.id,
-          "TUIST_COMMAND" => command.command,
+          "TUIST_COMMAND" => script,
           "TUIST_CWD" => command.cwd || "",
           "TUIST_STDIN" => if(command.stdin, do: "1", else: "0")
         }),

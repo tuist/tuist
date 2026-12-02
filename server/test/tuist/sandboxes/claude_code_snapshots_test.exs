@@ -10,6 +10,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
   alias Tuist.GitHub
   alias Tuist.Repo
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.CommandCredentials
@@ -52,6 +53,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
 
     stub(GitHub.Client, :get_repository, fn ^installation, _repository -> {:ok, %{"default_branch" => "main"}} end)
     stub(GitHub.Client, :get_branch, fn ^installation, _repository, "main" -> {:ok, %{"commit" => %{"sha" => "c1"}}} end)
+
+    # No repository commits a `[sandbox.macos]` setup unless a test says so.
+    stub(GitHub.App, :get_installation_token, fn ^installation -> {:ok, %{token: "ghs_read"}} end)
+    stub(GitHub.Client, :get_repository_content, fn _repository, _opts -> {:error, :not_found} end)
 
     stub(GitHub.App, :create_scoped_installation_token, fn ^installation, ["app"], %{contents: "read"} ->
       {:ok, %{token: "ghs_secret_token", expires_at: DateTime.utc_now()}}
@@ -327,7 +332,18 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert building.() == 1
   end
 
-  test "a repository setup prepares its repository's Macs, and an explicit build retries after a failure", %{
+  defp commit_tuist_toml(repository, content) do
+    stub(GitHub.Client, :get_repository_content, fn
+      %{repository_full_handle: ^repository, token: "ghs_read"}, opts ->
+        assert opts[:path] == "tuist.toml"
+        {:ok, %{path: "tuist.toml", content: content}}
+
+      _other, _opts ->
+        {:error, :not_found}
+    end)
+  end
+
+  test "a repository's committed prebuild prepares its Macs, and an explicit build retries after a failure", %{
     account: account,
     agent_environment: agent_environment,
     test_pid: test_pid
@@ -336,7 +352,15 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
       Sandboxes.update_agent_environment(agent_environment, %{macos_setup_script: "environment script\n"})
 
     project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
-    project_fixture(account: account_fixture(), vcs_connection: [repository_full_handle: "acme/secret"])
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/plain"])
+
+    commit_tuist_toml("acme/app", """
+    project = "acme/app"
+
+    [sandbox.macos]
+    prebuild = "./scripts/sandbox-prebuild"
+    boot = "scripts/sandbox-boot"
+    """)
 
     stub(Nodes, :connected_nodes, fn ->
       [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
@@ -344,27 +368,34 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
 
     stub_node(test_pid)
 
-    assert {:error, :repository_not_connected} = RepositorySetups.put(account, "acme/secret", "setup\n")
+    # The committed setup replaces the Linux environment's macOS script for
+    # its repository, in a row no agent environment list shows.
+    assert {:ok, %{agent_environment: setup, snapshot: nil} = source} =
+             ClaudeCodeSnapshots.mac_source(account, "ACME/app", %{platform: "darwin"})
 
-    # Setting it starts the default Xcode's build with the setup's own script.
-    assert {:ok, setup} = RepositorySetups.put(account, "ACME/app", "tuist generate\n")
-    assert setup.repository == "acme/app"
+    assert %{kind: :repository_setup, repository: "acme/app"} = setup
+    assert source.config == %{prebuild: "scripts/sandbox-prebuild", boot: "scripts/sandbox-boot"}
     refute Enum.any?(Sandboxes.list_agent_environments(account), &(&1.id == setup.id))
 
+    assert {:ok, [%{repository: "acme/app", prebuild: "scripts/sandbox-prebuild", commit_sha: nil}]} =
+             Query.run(:list_repository_setups, account, %{})
+
+    # A repository without one keeps the environment's script.
+    assert {:ok, %{agent_environment: %{id: environment_id}, config: nil}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/plain", %{platform: "darwin"})
+
+    assert environment_id == agent_environment.id
+
+    # The build runs the committed script from the clone, marked as a snapshot build.
+    assert :ok = ClaudeCodeSnapshots.request_mac_build(source)
     build = Repo.one!(from(d in DiskSnapshot, where: d.agent_environment_id == ^setup.id))
     assert %DiskSnapshot{state: :building, platform: :darwin, template: "macos", repository: "acme/app"} = build
-
-    # It replaces the Linux environment's macOS script for its repository.
-    assert {:ok, %{agent_environment: %{id: id}}} =
-             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
-
-    assert id == setup.id
 
     assert {:snooze, 30} = advance(build)
     assert [{:create, _create}, {:hold_residency, _hold}, {:exec, start}] = node_calls()
     command = start.env["TUIST_COMMAND"]
     assert command =~ "'/Users/runner/work/app' 'https://github.com/acme/app'"
-    assert command =~ "'tuist generate\n'"
+    assert command =~ "'export TUIST_SANDBOX_SNAPSHOT=1\nexec ./scripts/sandbox-prebuild\n'"
     assert command =~ ~S|state="$HOME/.tuist-sync/|
 
     assert %RepositorySnapshotBuild{platform: "darwin", template: "macos", vcpus: 8} =
@@ -385,14 +416,89 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
 
     assert {:error, :no_repository_setup} =
              Query.run(:create_snapshot_build, account, %{"repository" => "acme/other", "platform" => "darwin"})
+  end
 
-    # Deleting it hands the repository back to the environment's script.
-    assert {:ok, %{deleted: true}} = Query.run(:delete_repository_setup, account, %{"owner" => "acme", "repo" => "app"})
+  test "a repository whose tuist.toml drops its prebuild loses its setup and snapshots", %{account: account} do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
 
-    assert {:ok, %{agent_environment: %{id: environment_id}}} =
+    {:ok, setup} =
+      %AgentEnvironment{account_id: account.id}
+      |> AgentEnvironment.repository_setup_changeset(%{
+        account_id: account.id,
+        repository: "acme/app",
+        macos_setup_script: RepositorySetups.prebuild_command("scripts/old")
+      })
+      |> Repo.insert()
+
+    {:ok, _build} = DiskSnapshots.start_build(%{setup | account: account}, "acme/app", "hash", platform: :darwin)
+
+    commit_tuist_toml("acme/app", "[sandbox.macos]\nboot = \"scripts/boot\"\n")
+
+    # Only `boot` is left: no environment builds a snapshot, and the Mac still runs it.
+    assert {:ok, %{agent_environment: nil, snapshot: nil, config: %{prebuild: nil, boot: "scripts/boot"}}} =
              ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
 
-    assert environment_id == agent_environment.id
+    refute Repo.get(AgentEnvironment, setup.id)
+    refute Repo.exists?(from(d in DiskSnapshot, where: d.agent_environment_id == ^setup.id))
+  end
+
+  test "malformed sandbox tables and paths leaving the repository are refused" do
+    assert {:ok, nil} = RepositorySetups.parse("[project]\nname = \"app\"\n")
+
+    assert {:ok, %{prebuild: "bin/prebuild", boot: nil}} =
+             RepositorySetups.parse("[sandbox.macos]\nprebuild = \"bin/prebuild\"\n")
+
+    for content <- [
+          "[sandbox.macos]\nprebuild = \"../escape\"\n",
+          "[sandbox.macos]\nprebuild = \"/usr/bin/true\"\n",
+          "[sandbox.macos]\nboot = 1\n",
+          "[sandbox.macos\n"
+        ] do
+      assert {:error, :invalid_repository_config} = RepositorySetups.parse(content)
+    end
+  end
+
+  test "a Mac created without its repository's snapshot runs the prebuild itself, and its commands wait for it", %{
+    account: account,
+    test_pid: test_pid
+  } do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    commit_tuist_toml("acme/app", ~s([sandbox.macos]\nprebuild = "bin/prebuild"\nboot = "bin/boot"\n))
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    stub_node(test_pid)
+
+    assert {:ok, %{id: id}} =
+             Query.run(:create, account, %{"platform" => "darwin", "repository" => "acme/app"})
+
+    setup_command = Repo.get!(SandboxCommand, id)
+    assert setup_command.command =~ "'https://github.com/acme/app' '1' 'bin/prebuild' 'bin/boot'"
+    assert setup_command.command =~ ~S|state="$HOME/.tuist-sync/|
+
+    starts =
+      for {:exec, %{env: %{"TUIST_COMMAND_ID" => command_id} = env}} <- node_calls(),
+          do: {command_id, env}
+
+    {_id, setup_env} = Enum.find(starts, fn {command_id, _env} -> command_id == id end)
+    # The clone's token reaches only the setup command, which waits for nothing.
+    assert setup_env["GIT_CONFIG_VALUE_0"] =~ "AUTHORIZATION: basic"
+    # MCP callers hold no cache access, so the prebuild signs in with the Mac's own CI grant.
+    assert is_binary(setup_env["TUIST_OIDC_TOKEN"])
+    assert setup_env["TUIST_GENERATE_CACHE_PROFILE"] == "none"
+    refute setup_env["TUIST_COMMAND"] =~ "__tuist_sandbox_setup"
+
+    # The simulator boots alongside the setup; the caller's commands wait for it.
+    {_id, device_env} = Enum.find(starts, fn {command_id, _env} -> command_id != id end)
+    refute device_env["TUIST_COMMAND"] =~ "__tuist_sandbox_setup"
+
+    sandbox = Sandboxes.get_sandbox_by_id(id)
+    assert {:ok, _command} = Commands.start(sandbox, %{command: "tuist build"})
+    assert [script] = for({:exec, %{env: %{"TUIST_COMMAND" => script}}} <- node_calls(), do: script)
+    assert script =~ ~s|d="$HOME/.cache/tuist/commands/#{id}"|
+    assert String.ends_with?(script, "tuist build")
   end
 
   test "only a Mac for a repository connected to the account's projects has a snapshot source", %{

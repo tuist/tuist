@@ -164,11 +164,13 @@ defmodule Tuist.Sandboxes.Devices do
   `Tuist.Sandboxes.CommandCredentials`).
   """
   def boot_in_background(%Sandbox{platform: :darwin} = sandbox) do
+    # It boots the simulator while the repository's setup runs.
     Commands.start(sandbox, %{
       command: "/bin/bash",
       args: ["-c", @background_boot_script],
       timeout_ms: to_timeout(minute: 5),
-      started_by: :repository_mac
+      started_by: :repository_mac,
+      await_setup: false
     })
   end
 

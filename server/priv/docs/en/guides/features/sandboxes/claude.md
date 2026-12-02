@@ -214,7 +214,7 @@ The Mac has the Tuist CLI, and runs the project's own version when it pins one t
 
 ### Ready Macs {#remote-mac-snapshots}
 
-Set up <.localized_link href="/guides/features/sandboxes#ready-macs">ready Macs</.localized_link> for the repository, which work for every agent and take precedence. Alternatively, a **Tuist Linux** environment can prepare these Macs ahead of time. Set its macOS setup script with the API (`macos_setup_script` on `PATCH /api/accounts/{account}/sandboxes/agent-environments/{id}`), such as:
+Commit a `[sandbox.macos]` setup to the repository for <.localized_link href="/guides/features/sandboxes#ready-macs">ready Macs</.localized_link>, which work for every agent and take precedence. Alternatively, a **Tuist Linux** environment can prepare these Macs ahead of time. Set its macOS setup script with the API (`macos_setup_script` on `PATCH /api/accounts/{account}/sandboxes/agent-environments/{id}`), such as:
 
 ```bash
 mise install

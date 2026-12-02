@@ -1090,10 +1090,6 @@ defmodule TuistWeb.Router do
         post "/agent-sessions/:agent_session_id/archive", AgentSessionsController, :archive
         get "/snapshot-builds", SandboxesController, :list_snapshot_builds
         post "/snapshot-builds", SandboxesController, :create_snapshot_build
-        get "/repository-setups", SandboxesController, :index_repository_setups
-        get "/repository-setups/:owner/:repo", SandboxesController, :show_repository_setup
-        put "/repository-setups/:owner/:repo", SandboxesController, :put_repository_setup
-        delete "/repository-setups/:owner/:repo", SandboxesController, :delete_repository_setup
         get "/snapshot-builds/:build_id", SandboxesController, :show_snapshot_build
         get "/analytics", SandboxesController, :analytics
         get "/", SandboxesController, :index

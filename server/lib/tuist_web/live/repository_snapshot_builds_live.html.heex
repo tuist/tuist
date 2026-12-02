@@ -21,7 +21,7 @@
       <p>
         {dgettext(
           "dashboard_sandboxes",
-          "Macs created for a repository (create_sandbox with repository, the Tuist Mac plugin, tuist sandbox create --repository) boot from its ready snapshot: the default branch cloned to ~/work/<name>, the setup script run there and its build products in place. The script runs signed in to the account's cache."
+          "Macs created for a repository boot from its ready snapshot when the tuist.toml at the root of its default branch names a [sandbox.macos] prebuild script: the default branch cloned to ~/work/<name>, the script run there and its build products in place. Repositories appear here once a Mac is created for them."
         )}
       </p>
       <Noora.Table.table
@@ -32,11 +32,15 @@
         <:col :let={setup} label={dgettext("dashboard_sandboxes", "Repository")}>
           <.text_cell label={setup.repository} />
         </:col>
-        <:col :let={setup} label={dgettext("dashboard_sandboxes", "Setup script")}>
-          <.text_cell label={setup.setup_script |> String.split("\n") |> hd()} />
+        <:col :let={setup} label={dgettext("dashboard_sandboxes", "Prebuild")}>
+          <.text_cell label={setup.prebuild} />
         </:col>
-        <:col :let={setup} label={dgettext("dashboard_sandboxes", "Updated")}>
-          <.text_cell label={Calendar.strftime(setup.updated_at, "%Y-%m-%d %H:%M UTC")} />
+        <:col :let={setup} label={dgettext("dashboard_sandboxes", "Built commit")}>
+          <.text_cell label={
+            if setup.commit_sha,
+              do: String.slice(setup.commit_sha, 0, 7),
+              else: dgettext("dashboard_sandboxes", "Not built yet")
+          } />
         </:col>
         <:col :let={setup}>
           <.button
@@ -47,44 +51,8 @@
             phx-value-repository={setup.repository}
             phx-value-platform="darwin"
           />
-          <.button
-            label={dgettext("dashboard_sandboxes", "Delete")}
-            variant="destructive"
-            size="small"
-            phx-click="delete_repository_setup"
-            phx-value-repository={setup.repository}
-            data-confirm={dgettext("dashboard_sandboxes", "Delete this setup and its snapshots?")}
-          />
         </:col>
       </Noora.Table.table>
-      <.form
-        for={%{}}
-        id="repository-setup-form"
-        phx-submit="save_repository_setup"
-        data-part="setup-form"
-      >
-        <.text_input
-          type="basic"
-          id="repository-setup-repository"
-          name="repository"
-          label={dgettext("dashboard_sandboxes", "Repository")}
-          placeholder="owner/name"
-        />
-        <.text_area
-          id="repository-setup-script"
-          name="setup_script"
-          label={dgettext("dashboard_sandboxes", "Setup script")}
-          rows={6}
-          max_length={65_536}
-          show_character_count={false}
-          placeholder={setup_script_placeholder()}
-        />
-        <.button
-          type="submit"
-          label={dgettext("dashboard_sandboxes", "Save setup")}
-          variant="primary"
-        />
-      </.form>
     </.card_section>
   </.card>
 
@@ -98,7 +66,7 @@
       <p :if={@builds == []}>
         {dgettext(
           "dashboard_sandboxes",
-          "No snapshot builds yet. Saving a repository setup starts one, and so does a Claude Code session whose repository has no ready snapshot and whose environment has a setup script."
+          "No snapshot builds yet. A Mac created for a repository whose tuist.toml names a [sandbox.macos] prebuild script starts one when no ready snapshot exists, and so does a Claude Code session whose repository has no ready snapshot and whose environment has a setup script."
         )}
       </p>
       <Noora.Table.table

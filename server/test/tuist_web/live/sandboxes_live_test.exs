@@ -10,6 +10,7 @@ defmodule TuistWeb.SandboxesLiveTest do
   alias Tuist.Accounts
   alias Tuist.FeatureFlags
   alias Tuist.Repo
+  alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
@@ -58,7 +59,7 @@ defmodule TuistWeb.SandboxesLiveTest do
     assert_raise NotFoundError, fn -> live(member_conn, ~p"/#{account.name}/sandboxes/snapshot-builds") end
   end
 
-  test "an administrator saves a repository's setup and rebuilds its snapshot from the snapshot builds page", %{
+  test "the snapshot builds page lists each repository's committed prebuild and rebuilds its snapshot", %{
     conn: conn,
     account: account
   } do
@@ -67,25 +68,26 @@ defmodule TuistWeb.SandboxesLiveTest do
       vcs_connection: [repository_full_handle: "acme/app"]
     )
 
+    {:ok, _setup} =
+      %AgentEnvironment{account_id: account.id}
+      |> AgentEnvironment.repository_setup_changeset(%{
+        account_id: account.id,
+        repository: "acme/app",
+        macos_setup_script: "export TUIST_SANDBOX_SNAPSHOT=1\nexec ./bin/prebuild\n"
+      })
+      |> Repo.insert()
+
+    # GitHub cannot be read, so the setup the server last read stands in.
+    stub(Tuist.VCS, :get_github_app_installation_for_account, fn _account_id -> {:error, :not_found} end)
     stub(Nodes, :connected_nodes, fn -> [] end)
     {:ok, view, _} = live(conn, ~p"/#{account.name}/sandboxes/snapshot-builds")
 
-    view
-    |> form("#repository-setup-form", %{repository: "acme/app", setup_script: "tuist generate"})
-    |> render_submit()
-
     assert has_element?(view, "#repository-setups-table", "acme/app")
-    assert has_element?(view, "#snapshot-builds-table", "acme/app")
+    assert has_element?(view, "#repository-setups-table", "bin/prebuild")
+    assert has_element?(view, "#repository-setups-table", "Not built yet")
 
-    # A build already runs for the same snapshot, so the rebuild says so.
     view |> element("#repository-setups-table button", "Rebuild") |> render_click()
-    assert render(view) =~ "already running"
-
-    view
-    |> form("#repository-setup-form", %{repository: "acme/secret", setup_script: "x"})
-    |> render_submit()
-
-    assert render(view) =~ "No project of the account is connected"
+    assert_redirect(view)
   end
 
   describe "feature flag" do
