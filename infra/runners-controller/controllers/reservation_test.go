@@ -193,6 +193,43 @@ func nodeByName(t *testing.T, r *RunnerPoolReconciler, name string) *corev1.Node
 	return node
 }
 
+// A rack Node changes every few seconds (tart-kubelet status, cache-volume
+// labels), while the reconcile spends seconds between reading the target and
+// tainting it (pod lists, the sandbox revocation). Production failed 92% of its
+// reservations on 2026-12-01 with "the object has been modified", leaving 16
+// vCPU jobs waiting for a host. A reservation taken from a stale read must
+// still land, and must keep a taint another actor added since that read.
+func TestReservation_ReservesANodeThatChangedSinceItWasRead(t *testing.T) {
+	r := reservationReconciler(ax162Node("node-a"))
+	stale := nodeByName(t, r, "node-a")
+
+	current := stale.DeepCopy()
+	current.Labels["tuist.dev/heartbeat"] = "1"
+	current.Spec.Taints = append(current.Spec.Taints, corev1.Taint{
+		Key: "node.kubernetes.io/memory-pressure", Effect: corev1.TaintEffectNoSchedule,
+	})
+	if err := r.Update(context.Background(), current); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.reserveNode(context.Background(), stale, "pool-a", reservationNow); err != nil {
+		t.Fatalf("reserve from a stale read: %v", err)
+	}
+	got := nodeByName(t, r, "node-a")
+	if !isReserved(got) {
+		t.Fatal("node was not reserved")
+	}
+	keptPressure := false
+	for _, taint := range got.Spec.Taints {
+		if taint.Key == "node.kubernetes.io/memory-pressure" {
+			keptPressure = true
+		}
+	}
+	if !keptPressure {
+		t.Fatalf("taints = %v, dropped the taint added since the read", got.Spec.Taints)
+	}
+}
+
 // The scenario the reservation exists for: both M4 guest slots are held
 // by 6 vCPU jobs, a 12 vCPU Pod has waited past the grace period, and no
 // coincidence of two simultaneously-free slots is going to arrive on its

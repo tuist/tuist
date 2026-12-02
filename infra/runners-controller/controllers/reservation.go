@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -1063,18 +1064,36 @@ func (r *RunnerPoolReconciler) reserveNode(
 			}
 		}
 	}
-	patched := node.DeepCopy()
-	patched.Spec.Taints = append(patched.Spec.Taints, corev1.Taint{
-		Key:    podtemplate.ReservationTaintKey,
-		Value:  value,
-		Effect: corev1.TaintEffectNoSchedule,
+	// Taint the Node as it is now, not as `node` was read. A rack Node
+	// changes every few seconds (tart-kubelet status, cache-volume labels)
+	// and seconds pass between picking the target and this write, so a
+	// patch based on the picked copy lost the optimistic lock on most
+	// attempts (92% on 2026-12-01). Re-reading keeps the lock's guarantee,
+	// that a taint another actor added is never dropped, while leaving only
+	// the read-to-write gap for a conflict, which is retried.
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current := &corev1.Node{}
+		if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(node), current); err != nil {
+			return err
+		}
+		// Another pool took this host since it was picked; one host holds
+		// one reservation.
+		if isReserved(current) {
+			return fmt.Errorf("reserved by another pool since it was picked")
+		}
+		patched := current.DeepCopy()
+		patched.Spec.Taints = append(patched.Spec.Taints, corev1.Taint{
+			Key:    podtemplate.ReservationTaintKey,
+			Value:  value,
+			Effect: corev1.TaintEffectNoSchedule,
+		})
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations[reservationAtAnnotation] = now.UTC().Format(time.RFC3339)
+		return r.Patch(ctx, patched, optimisticPatch(current))
 	})
-	if patched.Annotations == nil {
-		patched.Annotations = map[string]string{}
-	}
-	patched.Annotations[reservationAtAnnotation] = now.UTC().Format(time.RFC3339)
-
-	if err := r.Patch(ctx, patched, optimisticPatch(node)); err != nil {
+	if err != nil {
 		return fmt.Errorf("reserve node %s: %w", node.Name, err)
 	}
 	return nil
