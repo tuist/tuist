@@ -700,6 +700,39 @@ defmodule TuistWeb.Internal.AtlasAccountsControllerTest do
                conn |> authed() |> put(trial_path(account.id), again) |> json_response(409)
     end
 
+    test "schedules and clears the end of an Air account's trial, which needs confirm_air_limits", %{conn: conn} do
+      account = trial_account()
+      reject(&Billing.sync_runner_subscription_items/1)
+      ends_at = :second |> DateTime.utc_now() |> DateTime.add(30, :day) |> DateTime.to_iso8601()
+      request = trial_request(conn, account.id, %{"operation" => "schedule_end", "ends_at" => ends_at})
+
+      assert %{"error" => "paid_plan_required"} =
+               conn |> authed() |> put(trial_path(account.id), request) |> json_response(409)
+
+      confirmed = Map.put(request, "confirm_air_limits", true)
+
+      assert %{"runner_trial" => %{"active" => true, "ended_at" => nil, "ends_at" => ^ends_at}} =
+               conn |> authed() |> put(trial_path(account.id), confirmed) |> json_response(200)
+
+      clear = trial_request(conn, account.id, %{"operation" => "schedule_end", "ends_at" => nil})
+
+      assert %{"runner_trial" => %{"active" => true, "ends_at" => nil}} =
+               conn |> authed() |> put(trial_path(account.id), clear) |> json_response(200)
+
+      assert Repo.aggregate(RunnerTrialChange, :count) == 2
+    end
+
+    test "starts a trial that ends on a date", %{conn: conn} do
+      account = AccountsFixtures.organization_fixture(customer_id: nil, preload: [:account]).account
+      BillingFixtures.subscription_fixture(account_id: account.id, plan: :pro)
+      expect(Billing, :sync_runner_subscription_items, fn _ -> {:ok, :updated} end)
+      ends_at = :second |> DateTime.utc_now() |> DateTime.add(30, :day) |> DateTime.to_iso8601()
+      request = trial_request(conn, account.id, %{"operation" => "start", "ends_at" => ends_at})
+
+      assert %{"runner_trial" => %{"active" => true, "ends_at" => ^ends_at}} =
+               conn |> authed() |> put(trial_path(account.id), request) |> json_response(200)
+    end
+
     test "cancels a paid account's trial, and a Stripe failure leaves the trial and audit untouched", %{conn: conn} do
       account = trial_account()
       BillingFixtures.subscription_fixture(account_id: account.id, plan: :pro)
@@ -795,7 +828,13 @@ defmodule TuistWeb.Internal.AtlasAccountsControllerTest do
             %{"reason" => " "},
             %{"interface" => "slack"},
             %{"actor" => %{"id" => "forged", "email" => "operator@example.com"}},
-            %{"ended_at" => "2026-01-01T00:00:00Z"}
+            %{"ended_at" => "2026-01-01T00:00:00Z"},
+            # A cancel takes no end date, a scheduled end must be in the future, and schedule_end must name one.
+            %{"ends_at" => "2099-01-01T00:00:00Z"},
+            %{"operation" => "schedule_end", "ends_at" => "2020-01-01T00:00:00Z"},
+            %{"operation" => "schedule_end", "ends_at" => "next week"},
+            %{"operation" => "schedule_end"},
+            %{"operation" => "schedule_end", "ends_at" => nil, "confirm_air_limits" => true}
           ] do
         params = trial_request(conn, account.id, Map.merge(%{"operation" => "cancel"}, attrs))
 
