@@ -303,7 +303,9 @@ abstract class TuistBuildInsightsService :
         if (executionTelemetry.tasks.isEmpty() && !executionTelemetry.failures.buildFailed) return
 
         // GitHub uploads the summary when the step ends, so it must be written before Gradle returns.
-        val shouldUploadInBackground = (uploadInBackground ?: parameters.backgroundUpload.getOrElse(!ciDetector.isCi())) && !jobSummary.isEnabled
+        val shouldUploadInBackground = (uploadInBackground ?: parameters.backgroundUpload.getOrElse(!ciDetector.isCi())) && !jobSummary.isEnabled &&
+            // A JVM that exits with the build kills a background upload.
+            ProcessLifetime.outlivesBuild(objects)
         val observations = try {
             withoutMetadataInputTracking(objects.newInstance(MetricsInputTracking::class.java).state) {
                 val maxWorkers = try {
