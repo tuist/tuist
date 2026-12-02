@@ -448,6 +448,10 @@ shape pool can keep a warm floor while the shape's other pools stay cold.
 {{- $shapeKey := printf "%dvcpu-%dgb" $vcpus $memoryGb }}
 {{- $shapeAutoscaling := dig "shapes" $shapeKey "autoscaling" $shape.autoscaling $override }}
 {{- $shapePoolName := printf "%s-%s%s-%s" (include "tuist.componentName" (dict "root" $ "component" "runner-pool-macos")) $sitePart $xcodeTag $shapeKey }}
+{{- /* The name is also a label value, which the API server caps at 63 characters: fail the render rather than the deploy. */}}
+{{- if gt (len $shapePoolName) 63 }}
+{{- fail (printf "macOS pool %s is %d characters, over the 63 a label value takes; shorten its Xcode or bundle key" $shapePoolName (len $shapePoolName)) }}
+{{- end }}
 {{- $shapeGuestVcpus := $vcpus }}
 {{- $shapeGuestMemoryGb := $memoryGb }}
 {{- $shapeGuestDiskGb := 0 }}
