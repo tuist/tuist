@@ -700,6 +700,15 @@ defmodule Tuist.Runners.CacheVolumesTest do
            ]
   end
 
+  test "lists every volume a repository used in the last day, however many it attaches", %{job: job} do
+    now = DateTime.utc_now()
+    keys = for index <- 1..14, do: "volume-#{index}"
+    volumes = published_mac_volumes(job, keys)
+    volumes |> Enum.with_index(1) |> Enum.each(fn {volume, index} -> used_hours_ago(volume, now, [index]) end)
+
+    assert listed_volumes(["node"], now) == Enum.map(volumes, &{&1, "recent"})
+  end
+
   @peers ~w(node mac-02 mac-03 mac-04 mac-05 mac-06)
 
   defp placed_volumes(node, now, weights \\ Map.new(@peers, &{&1, 1})) do
@@ -2469,7 +2478,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
       assert {:ok, %{generation: 1}} = CacheVolumes.image("mac-node", checkout.id, publish)
       assert {:ok, %{action: "delete"}} = CacheVolumes.report("mac-node", checkout.id, report())
-      custom = published_mac_volumes(job, for(n <- 1..9, do: "custom-#{n}"))
+      custom = published_mac_volumes(job, for(n <- 1..65, do: "custom-#{n}"))
 
       account_id = account.id
       checkout_id = checkout.id
@@ -2479,7 +2488,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
       heads = CacheVolumes.prefetch_heads("macos", ["node", "mac-node"], DateTime.utc_now())
 
       listed_custom = for %{kind: "custom"} = head <- heads, do: Repo.get!(Usage, head.id).volume_id
-      assert length(listed_custom) == 8
+      assert length(listed_custom) == 64
       assert MapSet.subset?(MapSet.new(listed_custom), MapSet.new(custom))
 
       assert [

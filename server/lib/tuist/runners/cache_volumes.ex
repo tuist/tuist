@@ -49,7 +49,13 @@ defmodule Tuist.Runners.CacheVolumes do
   @prewarm_idle_seconds 4 * 60 * 60
   @prewarm_limit 32
   @recent_use_seconds 24 * 60 * 60
-  @recent_limit 8
+  # A Node's recent list covers every repository placed on it, and one
+  # repository's jobs can attach 14 volumes. With 8, the rack's 23 Nodes, each
+  # holding 23 to 46 recent volumes, listed none of one account's on any of
+  # its holders (2026-12-02). Hosts skip a HEAD whose lineage they hold and
+  # download only into free space, so a longer list costs one download per new
+  # lineage per Node.
+  @recent_limit 64
   @checkout_limit 16
   @checkout_reserved_bytes 8_000_000_000
   @docker_growth_reserved_bytes 20_000_000_000
