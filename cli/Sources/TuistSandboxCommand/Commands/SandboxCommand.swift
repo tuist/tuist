@@ -21,6 +21,7 @@ public struct SandboxCommand: AsyncParsableCommand {
                 SandboxExtendCommand.self,
                 SandboxArchiveCommand.self,
                 SandboxDeleteCommand.self,
+                SandboxSnapshotBuildsCommand.self,
             ]
         )
     }

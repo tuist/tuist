@@ -652,7 +652,6 @@ struct ConversationView: View {
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
-                        Button("Session details", systemImage: "info.circle") { showingDetails = true }
                         if thread?.section != "archived" {
                             Menu {
                                 SnoozeButtons(
@@ -701,29 +700,34 @@ struct ConversationView: View {
                     }
                 )
             }
-            .task(id: id) { await follow() }
+            .task(id: scenePhase == .active ? id : nil) {
+                guard scenePhase == .active else { return }
+                await follow()
+            }
             .task { await mentions.load(client) }
             .toolbar {
                 if let thread {
                     ToolbarItem(placement: .principal) {
-                        VStack(spacing: 1) {
-                            Text(verbatim: thread.title ?? thread.goal ?? "")
-                                .font(.headline).lineLimit(1)
-                            // Shared threads list who is in them under the title, like a group chat;
-                            // others say where and how the thread runs, like Amp's.
-                            if shared {
-                                ParticipantsLabel(owner: thread.owner, participants: thread.participants ?? [])
-                            } else if let detail = titleDetail(thread) {
-                                Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
+                        Button { showingDetails = true } label: {
+                            VStack(spacing: 1) {
+                                Text(verbatim: thread.title ?? thread.goal ?? "")
+                                    .font(.headline).lineLimit(1)
+                                if shared {
+                                    ParticipantsLabel(owner: thread.owner, participants: thread.participants ?? [])
+                                } else if let detail = titleDetail(thread) {
+                                    Text(verbatim: detail).font(.caption).foregroundStyle(Noora.labelSecondary).lineLimit(1)
+                                }
                             }
+                            .foregroundStyle(Noora.labelPrimary)
+                            #if os(iOS)
+                            .padding(.horizontal, 20).padding(.vertical, 6)
+                            .frame(minHeight: 44)
+                            .titlePill()
+                            #endif
                         }
-                        #if os(iOS)
-                        // A glass pill between the round buttons, as in Amp.
-                        .padding(.horizontal, 20).padding(.vertical, 6)
-                        .frame(minHeight: 44)
-                        .titlePill()
-                        #endif
-                        .accessibilityElement(children: .combine)
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Session details")
+                        .accessibilityIdentifier("session-details")
                     }
                     #if os(iOS)
                     .sharedBackgroundHidden()
@@ -768,7 +772,10 @@ struct ConversationView: View {
                     : "You can find it under Archived.")
             }
             // The live socket: server changes and the agent's calls to this app's tools.
-            .task(id: id) { await client.live(id, changed: { await reloadStored() }) { await reload() } }
+            .task(id: scenePhase == .active ? id : nil) {
+                guard scenePhase == .active else { return }
+                await client.live(id, changed: { await reloadStored() }) { await reload() }
+            }
             // Unaccepted dictation never survives leaving the conversation or the app.
             .onChange(of: scenePhase) { _, phase in
                 // Permission alerts briefly deactivate the scene before their callbacks return.
@@ -802,10 +809,14 @@ struct ConversationView: View {
 
     /// Loads the conversation, then polls while the server is answering.
     private func follow() async {
-        thread = try? await client.conversation("cached_thread", ["id": id])
+        // Seed only the first presentation. Resuming must not replace the visible
+        // conversation with an older cache snapshot, or clear it when the cache fails.
+        if thread == nil { await reloadStored() }
         while !Task.isCancelled {
             do {
-                show(try await client.conversation("thread", ["id": id]))
+                let latest = try await client.conversation("thread", ["id": id])
+                guard !Task.isCancelled else { return }
+                show(latest)
                 live = true
                 error = nil
             } catch {

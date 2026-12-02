@@ -11,7 +11,7 @@ use kura_core::{
 };
 #[cfg(test)]
 use kura_core::{config, failpoints, segment};
-use kura_node::{analytics, auth, bazel_test_artifacts, http, migration, serving_authority, state};
+use kura_node::{analytics, auth, bazel_test_artifacts, http, migration, state};
 #[cfg(test)]
 use kura_node::{peer_tls, test_support};
 

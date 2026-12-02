@@ -76,7 +76,7 @@ Sometimes coverage isn't applied, and the output says why: every test runs. That
 > [!NOTE]
 > **Limitations**
 >
-> Selection reads every project's configuration, so it's off in builds with Isolated Projects or configuration on demand. Coverage only sees the code a test executes: a test whose real inputs are fixtures, resources, the network or the environment can break without any covered code changing, which is why full runs on your default branch matter.
+> Selection reads every project's configuration, so it's off in builds with Isolated Projects or configuration on demand. Tests that run Gradle builds with TestKit, as Gradle plugins' tests do, are selected by the code their builds run only with Gradle 9.7 or later (see <.localized_link href="/guides/features/test-code-coverage/gradle#testkit">Tests that run Gradle builds</.localized_link>); with an older Gradle, list the plugin's sources in `trackedFiles`. Coverage only sees the code a test executes: a test whose real inputs are fixtures, resources, the network or the environment can break without any covered code changing, which is why full runs on your default branch matter.
 
 > [!TIP]
 > **Test coverage**

@@ -9,6 +9,14 @@ defmodule Tuist.FeatureFlagsTest do
 
   setup :set_mimic_from_context
 
+  test "runner payload minimization requires explicit enablement in every environment" do
+    for env <- [:dev, :test, :stag, :can, :prod], enabled <- [false, true] do
+      stub(Environment, :env, fn -> env end)
+      expect(FunWithFlags, :enabled?, fn :runner_payload_minimization -> enabled end)
+      assert FeatureFlags.runner_payload_minimization_enabled?() == enabled
+    end
+  end
+
   describe "organization_luft_enabled?/1" do
     test "requires the account flag in every environment, independently of personal AI" do
       account = %Account{id: 42}

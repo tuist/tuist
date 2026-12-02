@@ -1,0 +1,3 @@
+%{
+  "lynx": {:hex, :lynx, "0.2.0", "260b0f56f91aacc7b89416e79baa308a6b446708008c67e8bc7d2c3d3a369f0d", [:mix], [], "hexpm", "ded81e22eca0ed1d75d2e55a24cc4d3e63852e8f278e05e7160350b9ce53e0a8"},
+}

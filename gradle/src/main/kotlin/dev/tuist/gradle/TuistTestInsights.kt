@@ -485,6 +485,12 @@ abstract class TuistTestInsightsService :
         coverageRecords[record.taskPath] = record
     }
 
+    /** Classes a test task's TestKit builds ran with the agent, measured with its own classpath. */
+    @Synchronized
+    internal fun addCoverageClasspath(taskPath: String, files: List<java.io.File>) {
+        coverageRecords[taskPath]?.let { coverageRecords[taskPath] = it.copy(classpath = (it.classpath + files).distinct()) }
+    }
+
     private val compiledSources = mutableMapOf<java.io.File, Set<java.io.File>>()
 
     /** The source files a compile task compiled into each of its output directories. */
@@ -790,8 +796,10 @@ abstract class TuistTestInsightsService :
                 logger.warn("Tuist: Coverage is only reported from a Git checkout; ${projectDir.path} is not one.")
                 null
             } else {
+                // Only changes to tracked files make a run dirty, as for the CLI and selection's check:
+                // on CI, untracked files are mostly what the job wrote.
                 val dirty = try {
-                    ProcessGitRunner(repository.root).capture(listOf("status", "--porcelain")).isNotBlank()
+                    ProcessGitRunner(repository.root).capture(listOf("status", "--porcelain", "--untracked-files=no")).isNotBlank()
                 } catch (_: Exception) {
                     false
                 }
@@ -992,7 +1000,7 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             usesService(serviceProvider)
             buildServiceProvider?.let { usesService(it) }
             addTestListener(TuistTestListener(serviceProvider, moduleName))
-            if (coverageEnabled) TestTaskCoverage.configure(this, project, moduleName, serviceProvider)
+            if (coverageEnabled) TestTaskCoverage.configure(this, project, moduleName, serviceProvider, config.coverageTestKit)
             val taskPath = path
             doFirst {
                 serviceProvider.get().registerTestTask(moduleName, taskPath)

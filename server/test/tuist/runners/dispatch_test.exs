@@ -1059,7 +1059,9 @@ defmodule Tuist.Runners.DispatchTest do
     end
 
     test "a profile runs on the racked bundle holding its Xcode", %{account: account, prefix: prefix} do
-      stub(Environment, :runner_macos_bundles, fn -> [%{name: "bundle-26", xcode_versions: ["26.6", "26.4.1"]}] end)
+      stub(Environment, :runner_macos_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6", "26.4.1"]}]
+      end)
 
       stub(Environment, :runners_site_pools, fn ->
         %{
@@ -1076,10 +1078,66 @@ defmodule Tuist.Runners.DispatchTest do
       assert own_pool == "#{prefix}-26-5"
     end
 
+    test "a bundle in rollout takes only accounts on the rollout flag", %{account: account, prefix: prefix} do
+      stub(Environment, :runner_macos_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"], flagged: true}]
+      end)
+
+      stub(Environment, :runners_site_pools, fn ->
+        %{
+          "#{prefix}-ber1-26-6" => %{site: "ber1", platform: :macos},
+          "#{prefix}-ber1-bundle-26" => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      assert {:ok, %{pool_name: own_pool}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
+      assert own_pool == "#{prefix}-ber1-26-6"
+
+      stub(FunWithFlags, :enabled?, fn
+        :runner_xcode_bundle_rollout, [for: %{id: id}] -> id == account.id
+        _, _ -> false
+      end)
+
+      assert {:ok, %{pool_name: bundle_pool}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
+      assert bundle_pool == "#{prefix}-ber1-bundle-26"
+    end
+
     test "without a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do
-      stub(Environment, :runner_macos_bundles, fn -> [%{name: "bundle-26", xcode_versions: ["26.6"]}] end)
+      stub(Environment, :runner_macos_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"]}]
+      end)
+
       assert {:ok, %{pool_name: unracked}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
       assert unracked == "#{prefix}-ber1-26-6"
+    end
+
+    test "a Golden Gate profile runs on its own release's bundle", %{account: account, prefix: prefix} do
+      Repo.insert!(%Profile{
+        account_id: account.id,
+        name: "golden-gate",
+        platform: :macos,
+        xcode_version: "27.1",
+        os_version: "macos-27",
+        vcpus: Catalog.default_shape(:macos).vcpus,
+        memory_gb: Catalog.default_shape(:macos).memory_gb
+      })
+
+      stub(Environment, :runner_macos_bundles, fn ->
+        [
+          %{name: "bundle-27", os_version: "macos-26", xcode_versions: ["27.0", "27.1", "27.2"]},
+          %{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.0", "27.1", "27.2"]}
+        ]
+      end)
+
+      stub(Environment, :runners_site_pools, fn ->
+        %{
+          "#{prefix}-ber1-bundle-27" => %{site: "ber1", platform: :macos},
+          "#{prefix}-ber1-b27-macos-27" => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      assert {:ok, %{pool_name: pool_name}} = Dispatch.resolve_dispatch_target(account, ["tuist-golden-gate"])
+      assert pool_name == "#{prefix}-ber1-b27-macos-27"
     end
   end
 

@@ -209,6 +209,18 @@ spec:
       shareProcessNamespace: true
       {{- end }}
       terminationGracePeriodSeconds: 60
+      # Labelling a host tuist.dev/remote-execution-hold=true takes its worker
+      # off it and keeps it off, while CI and the agent sandbox daemon stay:
+      # on a host recovering from disk pressure the template install alone
+      # (about 19 GiB) pushed it back into eviction before sandboxd could
+      # archive its paused Orbs (2026-11-30). A NoSchedule taint cannot do
+      # this, since sandboxd tolerates only the runner taints.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: tuist.dev/remote-execution-hold, operator: DoesNotExist}
       {{- if $shared.enabled }}
       priorityClassName: {{ .Release.Name }}-workers
       nodeSelector: {{ merge (dict "kubernetes.io/arch" "amd64" "kubernetes.io/os" "linux") $shared.nodeSelector | toYaml | nindent 8 }}

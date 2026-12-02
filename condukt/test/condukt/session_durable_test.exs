@@ -1264,7 +1264,7 @@ defmodule Condukt.SessionDurableTest do
       end
     end
 
-    test "keeps a streamed tool round, and does not rerun a call it interrupted", %{key: key} do
+    test "keeps a retried streamed tool round, and does not rerun a call it interrupted", %{key: key} do
       test_pid = self()
 
       tool =
@@ -1280,13 +1280,15 @@ defmodule Condukt.SessionDurableTest do
         )
 
       response = LLMProvider.stream_response([{:text, "Charging."}, {:tool_call, "call_1", "charge", %{}}])
-      {model, model_id} = LLMProvider.model([response])
-      {:ok, pid} = start_session(key, model, [tool])
+      failure = {:stream, [%{"error" => %{"message" => "upstream_error: upstream SSE stream failed"}}]}
+      {model, model_id} = LLMProvider.model([failure, response])
+      {:ok, pid} = start_session(key, model, [tool], retry: [base_delay_ms: 1, max_delay_ms: 1])
       ref = Process.monitor(pid)
 
       assert {:tool_call, "charge", "call_1", %{}} =
                stream_until(pid, "charge the card", [], &match?({:tool_call, _, _, _}, &1))
 
+      assert_received {LLMProvider, :stream_request, ^model_id, _context, _opts}
       assert_received {LLMProvider, :stream_request, ^model_id, _context, _opts}
 
       # Subscribers see the call only once the response asking for it is stored.

@@ -131,14 +131,34 @@ defmodule Tuist.Sandboxes.Capacity do
   # carve-out's headroom, so a burst throttles instead of OOM-killing the
   # VMM, and `grow_for_bursts/1` grows the carve-out as reports show
   # bursts using it.
+  #
+  # A warm restore from an archive holds the memory image's stored bytes
+  # until its balloon holds the guest again, however little it held before
+  # its pause, so it is charged at least those while it restores
+  # (`restore_bytes/1`). Charged at its request, an archive of 15.5 GiB for
+  # an 8 GiB request OOM-killed two nodes' vmm containers (production,
+  # 2026-12-01).
   def charge_bytes(%{memory_mb: memory_mb} = sandbox) when is_integer(memory_mb) do
     request = memory_mb * @mib + @vm_overhead_bytes
 
-    case {Map.get(sandbox, :memory_limit_mb), Map.get(sandbox, :metered_memory_bytes)} do
-      {limit, used} when is_integer(limit) and is_integer(used) -> max(request, used)
-      _not_bursting -> request
-    end
+    used =
+      case {Map.get(sandbox, :memory_limit_mb), Map.get(sandbox, :metered_memory_bytes)} do
+        {limit, used} when is_integer(limit) and is_integer(used) -> used
+        _not_bursting -> 0
+      end
+
+    Enum.max([request, used, restore_bytes(sandbox)])
   end
+
+  # While it is placed and booting (`creating`), or running before its node
+  # reported the memory loaded (`loading_since`).
+  defp restore_bytes(%{archive_memory: %{"memory_bytes" => bytes} = memory} = sandbox) when is_integer(bytes) do
+    if Map.get(sandbox, :state) == :creating or Map.has_key?(memory, "loading_since"),
+      do: bytes + @vm_overhead_bytes,
+      else: 0
+  end
+
+  defp restore_bytes(_sandbox), do: 0
 
   @doc "What a sandbox is billed for at least: its memory request and the VMM's overhead."
   def request_bytes(%{memory_mb: memory_mb}) when is_integer(memory_mb), do: memory_mb * @mib + @vm_overhead_bytes
@@ -527,17 +547,28 @@ defmodule Tuist.Sandboxes.Capacity do
             {count(s.id), coalesce(sum(s.memory_mb), 0),
              type(
                fragment(
-                 "COALESCE(SUM(GREATEST(? - ? * 1048576::bigint - ?, 0)) FILTER (WHERE ? IS NOT NULL), 0)::bigint",
+                 """
+                 COALESCE(SUM(GREATEST(GREATEST(
+                   CASE WHEN ? IS NOT NULL THEN ? END,
+                   CASE WHEN ? = 'creating' OR ?->>'loading_since' IS NOT NULL
+                     THEN (?->>'memory_bytes')::bigint + ? END
+                 ) - ? * 1048576::bigint - ?, 0)), 0)::bigint
+                 """,
+                 s.memory_limit_mb,
                  s.metered_memory_bytes,
-                 s.memory_mb,
+                 s.state,
+                 s.archive_memory,
+                 s.archive_memory,
                  ^@vm_overhead_bytes,
-                 s.memory_limit_mb
+                 s.memory_mb,
+                 ^@vm_overhead_bytes
                ),
                :integer
              )}
       )
 
-    # `charge_bytes/1` of each: the requests, and what bursts hold past them.
+    # `charge_bytes/1` of each: the requests, and what bursts and warm
+    # archive restores hold past them.
     memory_mb * @mib + count * @vm_overhead_bytes + burst_bytes
   end
 
@@ -630,6 +661,7 @@ defmodule Tuist.Sandboxes.Capacity do
       for %{id: id} <- Map.get(node, :sandboxes, []), {:ok, uuid} <- [Ecto.UUID.cast(id)], do: uuid
 
     paused_use = node |> paused_disk_use() |> Map.delete(resuming)
+    error_use = errored_disk_use(node)
     reserved_error = dynamic([s], s.purpose == :remote_execution or s.id in ^reported_ids)
     reserved = dynamic([s], s.state in ^@placed_states or (s.state == :error and ^reserved_error))
 
@@ -648,7 +680,7 @@ defmodule Tuist.Sandboxes.Capacity do
         }
       )
       |> Repo.all()
-      |> Enum.map(&held_disk_bytes(&1, disk_ceiling_bytes(&1, node), paused_use))
+      |> Enum.map(&held_disk_bytes(&1, disk_ceiling_bytes(&1, node), paused_use, error_use))
       |> Enum.unzip()
 
     growth = if resuming, do: 0, else: Enum.max(growths, fn -> 0 end)
@@ -662,13 +694,28 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # The bytes the node measured each errored sandbox's jail holding.
+  defp errored_disk_use(node) do
+    for %{id: id, state: "error", disk_bytes: bytes} <- Map.get(node, :sandboxes, []), is_integer(bytes), into: %{} do
+      {id, bytes}
+    end
+  end
+
   # What a sandbox holds against the budget and how far it can still grow.
-  defp held_disk_bytes(%{state: :paused, id: id}, ceiling, paused_use) when is_map_key(paused_use, id) do
+  defp held_disk_bytes(%{state: :paused, id: id}, ceiling, paused_use, _error_use) when is_map_key(paused_use, id) do
     used = min(paused_use[id], ceiling)
     {used, ceiling - used}
   end
 
-  defp held_disk_bytes(_sandbox, ceiling, _paused_use), do: {ceiling, 0}
+  # An errored jail's VM is gone and nothing runs it again (placed errored
+  # rows are kept only for repair), so it holds what the node measured and
+  # cannot grow. On 2026-12-02, while every Linux node refused restores on
+  # its disk budget, ten Orbs whose Firecracker died on 12-01 reserved up
+  # to a 38 GiB ceiling each on six nodes.
+  defp held_disk_bytes(%{state: :error, id: id}, ceiling, _paused_use, error_use) when is_map_key(error_use, id),
+    do: {min(error_use[id], ceiling), 0}
+
+  defp held_disk_bytes(_sandbox, ceiling, _paused_use, _error_use), do: {ceiling, 0}
 
   @doc """
   The most disk a disk snapshot can take: full copies of its rootfs and
@@ -764,7 +811,10 @@ defmodule Tuist.Sandboxes.Capacity do
   defp released_disk_bytes(nil, _node), do: 0
 
   defp released_disk_bytes(sandbox, node),
-    do: sandbox |> held_disk_bytes(disk_ceiling_bytes(sandbox, node), paused_disk_use(node)) |> elem(0)
+    do:
+      sandbox
+      |> held_disk_bytes(disk_ceiling_bytes(sandbox, node), paused_disk_use(node), errored_disk_use(node))
+      |> elem(0)
 
   @doc """
   Whether the filesystem has room for the sandbox's next pause, which
@@ -1192,20 +1242,26 @@ defmodule Tuist.Sandboxes.Capacity do
 
   @doc """
   Reserves memory on the sandbox's own node for a resume and marks the
-  row `resuming`. A node that is not connected is not budgeted here; the
-  resume command reports it. Pauses idle sandboxes on the node when the
+  row `resuming`. A node that is not connected answers `:not_connected`
+  and leaves the row paused: a daemon that connects later is a new Pod,
+  whose carve-out starts at its floor, so the resume must be budgeted
+  against it. Pauses idle sandboxes on the node when the
   paused one does not fit as is, and grows an elastic node's carve-out
   when that is not enough.
   """
-  def admit(%Sandbox{platform: :darwin} = sandbox), do: MacosCapacity.admit(sandbox)
+  def admit(sandbox, opts \\ [])
 
-  def admit(%Sandbox{state: :paused, node_name: node_name} = sandbox) when is_binary(node_name) do
-    with :ok <- Concurrency.check(sandbox.account_id, sandbox) do
-      do_admit(sandbox)
+  def admit(%Sandbox{platform: :darwin} = sandbox, _opts), do: MacosCapacity.admit(sandbox)
+
+  def admit(%Sandbox{state: :paused, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
+    quota? = Keyword.get(opts, :quota, true)
+
+    with :ok <- if(quota?, do: Concurrency.check(sandbox.account_id, sandbox), else: :ok) do
+      do_admit(sandbox, quota?)
     end
   end
 
-  defp do_admit(%Sandbox{node_name: node_name} = sandbox) do
+  defp do_admit(%Sandbox{node_name: node_name} = sandbox, quota?) do
     charge = charge_bytes(sandbox)
 
     case Nodes.await_lookup(node_name) do
@@ -1213,7 +1269,7 @@ defmodule Tuist.Sandboxes.Capacity do
         node = Map.put(info, :name, node_name)
 
         reserve = fn node ->
-          reserve(node, charge, fn -> mark_resuming(sandbox) end, fn -> resume_disk_room?(node, sandbox) end)
+          reserve(node, charge, fn -> mark_resuming(sandbox, quota?) end, fn -> resume_disk_room?(node, sandbox) end)
         end
 
         with true <- disk_space?(node, sandbox),
@@ -1224,13 +1280,23 @@ defmodule Tuist.Sandboxes.Capacity do
              :ok <- reserve.(grown) do
           {:ok, Repo.reload!(sandbox)}
         else
-          :ok -> {:ok, Repo.reload!(sandbox)}
-          {:error, reason} when reason in [:sandbox_concurrency_limit, :sandbox_account_busy] -> {:error, reason}
-          _no_room -> {:error, :no_capacity}
+          :ok ->
+            {:ok, Repo.reload!(sandbox)}
+
+          {:error, reason}
+          when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit, :sandbox_account_busy] ->
+            {:error, reason}
+
+          _no_room ->
+            {:error, :no_capacity}
         end
 
-      {:error, :not_connected} ->
-        Repo.transaction(fn -> mark_resuming(sandbox) end)
+      # Not visible after the presence wait. Admitting unbudgeted let a
+      # 16 GiB guest restore into a replacement daemon's 1 GiB carve-out,
+      # which OOM-killed it (production, 2026-11-30). The caller keeps the
+      # sandbox paused and the next resume is budgeted once it connects.
+      {:error, :not_connected} = error ->
+        error
     end
   end
 
@@ -2300,7 +2366,14 @@ defmodule Tuist.Sandboxes.Capacity do
     sandbox |> Sandbox.update_changeset(%{node_name: node_name}) |> Repo.update!()
   end
 
-  defp mark_resuming(sandbox) do
+  # Housekeeping resumes (refreshing a checkpoint before archiving) pass
+  # `quota?: false`: they pause again right after, and refusing them at the
+  # account limit left accounts that sat at their limit unable to archive.
+  defp mark_resuming(sandbox, false) do
+    sandbox |> Sandbox.update_changeset(%{state: :resuming}) |> Repo.update!()
+  end
+
+  defp mark_resuming(sandbox, true) do
     case Concurrency.admit(sandbox.account_id, sandbox, fn ->
            sandbox |> Sandbox.update_changeset(%{state: :resuming}) |> Repo.update()
          end) do

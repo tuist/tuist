@@ -2,6 +2,8 @@ defmodule Tuist.Runners.Workers.BuildkitePollWorkerTest do
   use TuistTestSupport.Cases.DataCase, async: false
   use Mimic
 
+  import Ecto.Query
+
   alias Tuist.Runners.Buildkite
   alias Tuist.Runners.Buildkite.Installation
   alias Tuist.Runners.Workers.BuildkitePollWorker
@@ -22,6 +24,40 @@ defmodule Tuist.Runners.Workers.BuildkitePollWorkerTest do
                |> Enum.filter(&(&1.worker == "Tuist.Runners.Workers.BuildkitePollWorker"))
                |> Enum.map(& &1.args["installation_id"])
                |> Enum.sort()
+    end
+
+    test "enqueues the next minute's run while a run orphaned by a deploy still reads as executing" do
+      stub(Buildkite, :list_pollable_installations, fn -> [installation(1)] end)
+
+      # The previous minute's run, whose pod a rolling deploy killed mid-window.
+      # Oban's Lifeline only discards it 30 minutes later, so it stays
+      # `executing` with nothing polling. On 2026-12-01 that skipped the
+      # 20:41 and 20:42 runs and a Buildkite job waited 98 s to be noticed.
+      orphan = %{installation_id: 1} |> BuildkitePollWorker.new() |> Oban.insert!()
+      minute_ago = DateTime.add(DateTime.utc_now(), -60, :second)
+
+      Tuist.Repo.update_all(from(j in Oban.Job, where: j.id == ^orphan.id),
+        set: [state: "executing", inserted_at: minute_ago, attempted_at: minute_ago]
+      )
+
+      assert :ok = BuildkitePollWorker.perform(%Oban.Job{args: %{}})
+
+      assert [%{state: "available"}] =
+               Oban.Job
+               |> Tuist.Repo.all()
+               |> Enum.filter(&(&1.worker == "Tuist.Runners.Workers.BuildkitePollWorker" and &1.id != orphan.id))
+    end
+
+    test "does not enqueue a second run for an installation within the same minute" do
+      stub(Buildkite, :list_pollable_installations, fn -> [installation(1)] end)
+
+      assert :ok = BuildkitePollWorker.perform(%Oban.Job{args: %{}})
+      assert :ok = BuildkitePollWorker.perform(%Oban.Job{args: %{}})
+
+      assert [_one] =
+               Oban.Job
+               |> Tuist.Repo.all()
+               |> Enum.filter(&(&1.worker == "Tuist.Runners.Workers.BuildkitePollWorker"))
     end
 
     test "enqueues nothing when no account has connected Buildkite" do

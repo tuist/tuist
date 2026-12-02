@@ -233,6 +233,10 @@ defmodule Tuist.Sandboxes.AnalyticsTest do
 
     assert result.concurrency.vcpus == [6, 2, 0]
     assert result.concurrency.memory_gb == [12.0, 4.0, 0.0]
+
+    # Limit sizing reads the same per-day peaks for whole days.
+    peaks = Analytics.daily_peaks(account.id, ~D[2026-10-01], ~D[2026-10-02])
+    assert {peaks.vcpus, peaks.memory_gb, peaks.macos_vcpus} == {[6, 2], [12.0, 4.0], [0, 0]}
   end
 
   test "buckets a short window by hour, leaving a session out of the hour it ended at", %{account: account} do

@@ -20,10 +20,12 @@ struct ServerClientRunnerHeadersMiddlewareTests {
             "getShard",
             "startShardUpload",
             "generateShardUploadURL",
-            "completeShardUpload"
+            "completeShardUpload",
+            "createSnapshotBuild",
+            "getSnapshotBaseline",
         ]
     )
-    func forwards_only_for_shard_operations(operation: String) async throws {
+    func forwards_only_for_shard_and_snapshot_operations(operation: String) async throws {
         let environment = Environment(variables: ["TUIST_CACHE_SIGNING_GRANT": "signed.runner.grant"], arguments: [])
         try await Environment.$current.withValue(environment) {
             _ = try await ServerClientRunnerHeadersMiddleware().intercept(

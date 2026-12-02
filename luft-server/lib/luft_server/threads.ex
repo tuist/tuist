@@ -1694,9 +1694,7 @@ defmodule LuftServer.Threads do
             {"workspace_unavailable", nil, [], %{}}
 
           true ->
-            {"failed",
-             "The run could not complete. Check the connected AI account, then send a new message to retry.",
-             [], %{}}
+            {"failed", "The run could not complete. Send a new message to retry.", [], %{}}
         end
 
       Repo.update!(

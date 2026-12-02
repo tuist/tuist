@@ -461,6 +461,11 @@ type Config struct {
 	// principal (installHostSSH); empty or invalid removes that login. Not a
 	// credential, so it is fleet config and hashed.
 	HostSSHCAPublicKey string
+
+	// BlockCacheVolumes serves custom cache volumes as USB disks Tart hot-plugs
+	// (podagent.BlockVolumes in tart-kubelet). It needs a Tart built from
+	// infra/tart-build.
+	BlockCacheVolumes bool
 }
 
 // Run executes the bootstrap. Idempotent: re-running on a partially-
@@ -1199,6 +1204,9 @@ func renderLaunchdPlist(cfg Config) string {
 			runnerCacheArg += fmt.Sprintf("\n    <string>--custom-cache-url=%s</string>\n    <string>--custom-cache-namespace=%s</string>\n    <string>--custom-cache-service-account=%s</string>", xmlEscape(cfg.CustomCacheURL), xmlEscape(cfg.CustomCacheNamespace), xmlEscape(cfg.CustomCacheServiceAccount))
 			if cfg.ActionsCacheStoreURL != "" {
 				runnerCacheArg += fmt.Sprintf("\n    <string>--actions-cache-store=%s</string>", xmlEscape(cfg.ActionsCacheStoreURL))
+			}
+			if cfg.BlockCacheVolumes {
+				runnerCacheArg += "\n    <string>--block-cache-volumes</string>"
 			}
 		}
 	}

@@ -41,16 +41,18 @@ reflink, so rootfs clones are instant copy-on-write):
                       the tag the installer completed last
 /data/sandboxes/templates/<name>/<tag>/
   vmlinux             kernel from the template image
+  initrd, tools.ext4  optional initramfs and read-only tools drive (TOOLS_DRIVE)
   rootfs.ext4         pristine rootfs from the template image
   metadata.json       {name, tag, kernel, built_at}
   shapes/<vcpus>x<memory_mb>/
     rootfs.boot.ext4  rootfs as it was when this shape's snapshot was taken
     memfile           guest memory at the snapshot
     snapshot          Firecracker vmstate at the snapshot
-    metadata.json     {name, tag, vcpus, memory_mb, kernel, firecracker_version, built_at}
+    metadata.json     {name, tag, vcpus, memory_mb, kernel, firecracker_version, built_at, tools_drive}
     ready             present once the snapshot is complete
 /data/sandboxes/jail/firecracker/<sandbox_id>/root/
   vmlinux             hard link to the template kernel
+  initrd, tools.ext4  hard links to the template's, when it boots through the tools drive
   rootfs.ext4         reflink clone of rootfs.boot.ext4
   workspace.ext4      sparse raw ext4 mounted at /workspace in the guest
   cache.ext4          optional private reflink clone of a CACHE_IMAGE_DIR image, the guest's /dev/vdc
@@ -61,6 +63,7 @@ reflink, so rootfs clones are instant copy-on-write):
   metadata.json       {id, template, tag, vcpus, memory_mb, state, generation, firecracker_version, disks_synced, rootfs_grow_pending}
 /data/sandboxes/snapshots/<snapshot_id>/
   vmlinux             hard link to the kernel the source sandbox booted
+  initrd, tools.ext4  hard links to the source sandbox's, when it has them
   rootfs.ext4         reflink clone of the source sandbox's rootfs
   workspace.ext4      reflink clone of the source sandbox's workspace
   disk-snapshot.json  {id, template, tag, workspace_gb, source_sandbox, created_at}
@@ -136,6 +139,14 @@ memory image until they cold boot.
   never loaded again. When that Firecracker does not die, the sandbox moves
   to `error` (`sandbox_died`) instead, as a pause does: a second VM on the
   disks it may still write would corrupt them.
+  A guest that filled its own root disk fails `configure` writing
+  `/etc/hostname` (older agents stop there). That alone never fails the
+  resume or cold boot: the daemon logs `guest root filesystem is full` and
+  flushes the guest's neighbours and mounts `/workspace` itself with an exec
+  (`finishConfigure` in `internal/sandbox/rootfs.go`), so the user gets the
+  sandbox back to free space. Failing it cold booted the sandbox, every
+  later resume failed the same way, and the expiry archive retried it every
+  six minutes (production, 2026-11-30).
 - Rootfs growth (`internal/sandbox/rootfs.go`): a sandbox keeps the rootfs
   it was created with, so after every `resume` and every create that cold
   boots its own disks (disk snapshot, archive), a rootfs smaller than the
@@ -416,6 +427,12 @@ a blob whose content no longer matches its name, and the oldest ones past
 the budget. Until a blob is restored, a read for it downloads it as on a
 miss. The pass logs `restored blob cache` with its counts and duration. A
 restored blob keeps its scope key, so it is served only within its scope.
+The request counts that choose a scope's inputs image are not kept, so
+restored blobs count as requested twice, newest first up to the image's
+4 GiB, and no image is built until the pass ends. The first image after a
+restart then holds what the last builds read, instead of only what was
+requested twice since, which left a build's first minutes reading its
+inputs over vsock.
 
 ## Guest to host: checkout
 
@@ -648,7 +665,8 @@ a guest without the pinned binary downloads and checksums it first.
   plus 1 GiB headroom) is skipped too, as is one whose `disk.budget_bytes`
   cannot take the new sandbox's ceiling on top of the ceilings of every
   sandbox placed there, including errored ones whose jail it still reports;
-  a paused sandbox counts at the `disk_bytes` its report carries, plus one
+  a paused or errored sandbox counts at the `disk_bytes` its report carries
+  (an errored one with no growth), plus one
   resume's growth per node (server `Capacity.reserved_disk_bytes/1`). A sandbox's ceiling is its rootfs
   image (`templates[].rootfs_bytes`), its workspace image (`workspace_gb`)
   and its memory image, all fixed-size files it can never write past, so
@@ -816,7 +834,7 @@ agent so the manager runs end to end without KVM).
 | `FIRECRACKER_BIN`, `JAILER_BIN` | `/usr/local/bin/{firecracker,jailer}` | |
 | `JAILER_ENABLED` | `true` | `false` runs Firecracker directly under `ip netns exec` with absolute paths (debug only). |
 | `JAIL_UID_BASE` | `10000` | Jail uid/gid = base + slot index. |
-| `PREBUILD_SHAPES` | | Comma-separated shapes to build at startup and for each new template tag, e.g. `2x4096,4x8192`. Must be a subset of `ALLOWED_SHAPES` when that is set. With per-VM memory cgroups, a prebuild runs only when the VMs' container has room for the shape's guest memory plus 768 MiB (`memory.max` less `memory.current`, inactive page cache counted free); otherwise the first create that needs the shape builds it, after the server grew the carve-out, and a new tag is switched to without it. Every template build runs in its own `vm-tmpl-*` cgroup with `memory.max` at its guest memory plus 512 MiB, lowered to the container's room less 256 MiB, so a build that outgrows it fails alone: the kubelet's `memory.oom.group` on the container kills every VM when the container's own limit is hit (the Nov 26–27 production vmm OOMKills). |
+| `PREBUILD_SHAPES` | | Comma-separated shapes to build at startup and for each new template tag, e.g. `2x4096,4x8192`. Must be a subset of `ALLOWED_SHAPES` when that is set. With per-VM memory cgroups, a prebuild runs only when the VMs' container has room for the shape's guest memory, at most 8 GiB of it (`PrebuildGuestBytes`: a build touches a few hundred MiB and its cap is lowered to the room), plus 768 MiB (`memory.max` less `memory.current`, inactive page cache counted free); otherwise the first create that needs the shape builds it, after the server grew the carve-out, and a new tag is switched to without it. Every template build runs in its own `vm-tmpl-*` cgroup with `memory.max` at its guest memory plus 512 MiB, lowered to the container's room less 256 MiB, so a build that outgrows it fails alone: the kubelet's `memory.oom.group` on the container kills every VM when the container's own limit is hit (the Nov 26–27 production vmm OOMKills). |
 | `ALLOWED_SHAPES` | | The only shapes `create` and template builds accept. Empty accepts any valid shape. |
 | `DISK_BUDGET_GIB` | `0` | Share of the data filesystem sandboxes may reserve, reported as `disk.budget_bytes`; the server reserves each sandbox's ceiling against it. `0` reports no budget. |
 | `DIRECT_EXEC_ADDR` | | Listen address for claims of claimed execs, e.g. `$(POD_IP):7071`. Empty disables claims. |
@@ -832,6 +850,7 @@ agent so the manager runs end to end without KVM).
 | `CACHE_IMAGE_DIR` | | ext4 cache images a `create {..., from_disk_snapshot, cache_image}` (or `from_archive` of an archive without memory) may attach as a writable `cache` drive (`/dev/vdc`). Each sandbox gets a reflink clone in its jail, deleted with it and never saved by `save_disks` or archives; the master is never written. The guest's `configure` mounts it at `/mnt/tuist-cache` and binds the `~/` paths of its `.tuist-paths` manifest under `user`'s home (`infra/sandbox-image/AGENTS.md`). Must be on the `DATA_DIR` filesystem. Empty refuses `cache_image`. Template creates refuse it too unless the shape snapshot has a cache placeholder (`CACHE_DRIVE_IN_TEMPLATE`): Firecracker cannot add a drive to a restored memory snapshot. A cold reboot keeps the drive. A sandbox with a cache attached archives without its memory, since the clone does not travel and its guest has it mounted. `validation/validate-cache-drive.sh` measures it on a KVM runner. |
 | `BALLOON_FREE_PAGE_REPORTING` | `false` | Experimental. Shape snapshots and cold boots get a virtio-balloon that is never inflated, with `free_page_reporting`, `deflate_on_oom` and 1 s statistics (`firecracker.ReportingBalloon`, `balloon` in shape metadata). The guest reports the pages it frees and Firecracker drops them from the host, so a VM's Pss and `memory.current` fall back as its processes free memory. Page cache is not free memory: the guest only returns it after dropping or reclaiming it, so a pause first runs `sync`, `drop_caches` and `compact_memory` (the guest reports only free 2 MiB blocks) in a guest that has the balloon and, when it held more than 64 MiB of cache, waits up to 5 s for its resident memory to settle before the snapshot. The drop gets 20 s, and is skipped when the pause's guest sync failed. Startup removes shapes built the other way; a sandbox restored from an older memory image gets the balloon on its next cold boot. Free page reporting is stable in Firecracker 1.16.2 (only hinting is a developer preview) and needs the guest's `PAGE_REPORTING`, which the 6.1.155 kernel has. A create may also take `memory_request_mb` below the guest's `memory_mb` (from 128 MiB; refused without the balloon): the guest then bursts. Its VM cgroup's `memory.low` protects only the request, and the daemon holds the balloon at `memory_mb` − request after every boot, resume and re-attach. `HoldBalloons` reads each guest's balloon statistics every second and lowers the balloon by up to 1 GiB when the guest has under 512 MiB available, because the guest's own `deflate_on_oom` frees only about 1 MiB per OOM (about 33 MiB/s on staging). It gives guests together at most the container's headroom (its limit less what it holds, counting only unmapped page cache as free) less 512 MiB: on staging a deflate past the headroom OOM-killed the `vmm` container and every VM in it. A guest that needs more than that triggers a report (at most every 2 s), and the server grows the carve-out from its Pss, so the next deflate has room. Every 30 s it re-inflates toward the target, but only into memory the guest has available, less 1 GiB, so it never takes back what processes hold. Page cache and idle memory stay within the request; processes burst up to `memory_mb`, and free page reporting returns the burst. As backstops for what slips past the balloon, `CapBursts` sets each bursting VM cgroup's `memory.high` (256 MiB under its share of the headroom) and `memory.max` (64 MiB under it) every 250 ms, never below its request plus 64 MiB: `memory.high` slows the VM's faults, and `memory.max` OOM-kills that VM alone instead of the `vmm` container. |
 | `DIFF_SNAPSHOTS` | `false` | Experimental (Firecracker's diff snapshots are a developer preview). VMs restored from their jail's memory image load with KVM dirty-page tracking, and their pauses merge a `Diff` snapshot into a reflink of that image instead of writing all guest memory (see "Sandbox lifecycle on the node"), so pause time and the disk a pause needs follow what the guest changed, not its memory size. The zero-block punch after a pause reads only the image's data (`SEEK_DATA`). Takes effect at a VM's next restore. |
+| `TOOLS_DRIVE` | `false` | Experimental. A template whose tag carries `initrd` and `tools.ext4` (the template image's `tools` stage) boots through them: Firecracker gets the initramfs and the drive, read-only, as drive `tools` after the optional cache drive, and the initramfs's `sbx-boot` binds the guest binaries from the drive over the rootfs's (`infra/sandbox-image/AGENTS.md`, "Tools drive"). Shape snapshots record `tools_drive`, and startup removes shapes built the other way. A jail keeps the boot files it was created with: disk snapshots, their copies and archives carry them, and a cold boot uses them when the jail has them, whatever the setting. `validation/validate-tools-drive.sh` proves it on KVM with the binaries deleted from the rootfs. |
 | `CACHE_DRIVE_IN_TEMPLATE` | `false` | Experimental, needs `CACHE_IMAGE_DIR`. Shape snapshots carry an empty 1 MiB `cache` drive (`cache_drive` in their metadata), and every template create puts one in its jail. A template create with `cache_image` clones the image there instead and `PATCH /drives/cache` makes the guest see its size, so it restores from memory (about 166 ms) instead of cold booting (about 1.2 s). The guest's `configure` drops its `/dev/vdc` buffers before mounting, since the guest may hold the placeholder's blocks, and leaves the blank placeholder unmounted. Startup removes shapes built the other way. Archives with memory record `cache_placeholder`, and a warm restore recreates the placeholder; daemons older than that field cannot warm restore such archives, so enable it only after every node runs a daemon that reads it. `validation/validate-cache-snapshot.sh` measures it. |
 | `POD_INTERFACE` | default route | Pod egress device for the slot-range MASQUERADE. |
 | `DAEMON_ONLY_TCP_PORTS` | | Comma-separated TCP ports the daemon reaches through the pod and the guests may not, on any address: forwarded guest traffic to them is dropped. The chart lists the server Pods' target port (unless `guestServerAccess`) and the in-rack archive store's port when `sandboxes.networkPolicy.archiveStoreEgress` is on. `DAEMON_ONLY_TCP_PORT`, the single port an older chart sets, is still read. |
@@ -867,6 +886,12 @@ checkout inside the guest, in a clone of a disk snapshot and in a create from
 that snapshot's archive. `validate-cache-snapshot.sh` (`cache_snapshot` input)
 compares template creates with and without the cache placeholder, with a
 cache swapped in, and today's disk-snapshot cold boot.
+`validate-tools-drive.sh` (`tools_drive` input, `default` and `ci`) deletes the
+guest binaries from a template's rootfs, shows the template cannot boot
+without `TOOLS_DRIVE`, then checks with it that every guest, from the shape
+snapshot (with and without a cache drive), after a warm resume, and cold booted
+from a disk snapshot and from its archive, runs the drive's binaries,
+read-only.
 
 ### Admin API
 

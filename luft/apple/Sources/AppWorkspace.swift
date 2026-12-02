@@ -179,6 +179,9 @@ struct AppWorkspace: View {
                 // Send what was written offline, such as threads started on a plane.
                 Task { _ = try? await client.call("flush_outbox") }
             }
+            #if os(iOS)
+                if phase == .background, client.view.active != nil { BackgroundSync.schedule() }
+            #endif
         }
         .sheet(isPresented: $startingConversation, onDismiss: {
             // Cancel and swipe-down leave the core's Start conversation route.
@@ -248,9 +251,6 @@ struct AppWorkspace: View {
             }
         )) {
             LoungesView(client: client, tab: tab.rawValue, inbox: inboxes.lounges(client.view.generation))
-            #if os(iOS)
-                .toolbar { profileButton }
-            #endif
                 .navigationDestination(for: WorkspaceRoute.self) { destination($0) }
         }
     }
@@ -331,7 +331,6 @@ struct AppWorkspace: View {
                 if let organization = organizationSettings {
                     NavigationStack {
                         OrganizationSettingsView(client: client, handle: organization.id)
-                            .toolbar { profileButton }
                     }
                 } else {
                     destinationStack(tab)
@@ -345,13 +344,22 @@ struct AppWorkspace: View {
 
         /// Each destination uses the system's navigation stack and Back gesture.
         @ViewBuilder private func destinationStack(_ tab: AppNavigation.Tab) -> some View {
-            switch tab {
-            case .threads:
-                NavigationStack { threadsRoot.toolbar { profileButton } }
-            case .lounges, .dms:
-                loungesStack(tab)
-            case .home, .profile, .ops:
-                NavigationStack { destination(.list(tab)).toolbar { profileButton } }
+            NavigationStack(path: Binding<[WorkspaceRoute]>(
+                get: {
+                    guard tab == .lounges || tab == .dms else { return [] }
+                    return openConversations[tab].map { [WorkspaceRoute.lounge($0)] } ?? []
+                },
+                set: { routes in
+                    if case let .lounge(id) = routes.last { show(id, in: tab) } else { show(nil, in: tab) }
+                }
+            )) {
+                Group {
+                    switch tab {
+                    case .threads: threadsRoot
+                    default: destination(.list(tab))
+                    }
+                }
+                .navigationDestination(for: WorkspaceRoute.self) { destination($0) }
             }
         }
 
@@ -387,7 +395,8 @@ struct AppWorkspace: View {
             case let .list(tab): url = "/\(tab.rawValue)"
             }
             organizationSettings = nil
-            preferredColumn = .detail
+            // Reveal only after the core publishes the new destination. Revealing here
+            // pushes the previous screen, then replaces its stack halfway through the animation.
             Task { await client.perform("navigate", ["url": url]) }
         }
     #endif
@@ -448,13 +457,14 @@ struct AppWorkspace: View {
     private var profilesMenu: some View {
         Menu {
             if let organization = selectedOrganization {
-                Button("Organization Settings", systemImage: "building.2") {
+                Button("Settings", systemImage: "building.2") {
                     #if os(iOS)
                         open(.organization(organization.name))
                     #else
                         organizationSettings = OrganizationHandle(id: organization.name)
                     #endif
                 }
+                .accessibilityLabel("Organization Settings")
                 .accessibilityIdentifier("organization-settings")
                 Divider()
             }
@@ -544,10 +554,31 @@ private struct OrganizationSettingsView: View {
                 LabeledContent("Organization", value: "@\(handle)")
             }
             .listRowBackground(Noora.backgroundTertiary)
-            SavedPromptsSection(client: client, accountHandle: handle, sheet: $sheet)
-                .listRowBackground(Noora.backgroundTertiary)
-            MCPServersSection(client: client, accountHandle: handle, sheet: $sheet)
-                .listRowBackground(Noora.backgroundTertiary)
+            Section {
+                Button {
+                    sheet = SettingsSheet { SavedPromptsView(client: client, accountHandle: handle) }
+                } label: {
+                    Label("Saved Prompts", systemImage: "text.badge.star")
+                        .foregroundStyle(Noora.labelPrimary)
+                }
+                .accessibilityIdentifier("manage-saved-prompts")
+                NavigationLink {
+                    Form {
+                        MCPServersSection(client: client, accountHandle: handle, sheet: $sheet)
+                            .listRowBackground(Noora.backgroundTertiary)
+                    }
+                    #if os(macOS)
+                    .formStyle(.grouped)
+                    #endif
+                    .scrollContentBackground(.hidden)
+                    .background(Noora.backgroundPrimary)
+                    .navigationTitle("MCP Servers")
+                } label: {
+                    Label("MCP Servers", systemImage: "server.rack")
+                }
+                .accessibilityIdentifier("organization-mcp-servers")
+            }
+            .listRowBackground(Noora.backgroundTertiary)
         }
         #if os(macOS)
         .formStyle(.grouped)

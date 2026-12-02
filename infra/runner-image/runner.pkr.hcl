@@ -259,6 +259,12 @@ variable "disk_size_gb" {
   description = "The job VM's disk in GB. Xcode bundles (bundle-* profiles) hold several Xcodes and take a bigger disk so a job keeps the 100 GiB the disk budget check requires; see runner-image-release.yml."
 }
 
+variable "prebooted_simulators_path" {
+  type        = string
+  default     = "/tmp/tuist-runner-prebooted-simulators.json"
+  description = "Host path the build downloads the image's pre-booted simulators to (/opt/tuist/prebooted-simulators.json, a JSON array of {runtime, name})."
+}
+
 variable "stacked" {
   type    = bool
   default = false
@@ -406,6 +412,11 @@ build {
       "set -euo pipefail",
       "echo 'admin' | sudo -S rm -rf /Users/runner",
       "echo 'admin' | sudo -S sysadminctl -addUser runner -fullName 'GitHub Actions Runner' -password runner -admin",
+      # Layer 1 warmed the most-used simulators as admin (warm-simulators.sh). Hand
+      # the device set to runner, whose jobs boot them; a rename on the same
+      # volume, so it adds under 1 GB to the overlay. A base without warmed
+      # devices keeps today's behaviour: runner's set is created on first use.
+      "warmed_kb=$(sudo du -sk /Users/admin/Library/Developer/CoreSimulator/Devices 2>/dev/null | cut -f1 || true); if [ \"$${warmed_kb:-0}\" -gt 1048576 ]; then sudo mkdir -p /Users/runner/Library/Developer && sudo mv /Users/admin/Library/Developer/CoreSimulator /Users/runner/Library/Developer/CoreSimulator && sudo chown -R runner:staff /Users/runner/Library/Developer && echo \"Moved the warmed simulators to runner: $(sudo du -sh /Users/runner/Library/Developer/CoreSimulator | cut -f1)\"; fi",
       "echo 'admin' | sudo -S mkdir -p /opt/tuist /etc/tuist",
       "echo 'admin' | sudo -S chown root:wheel /opt/tuist"
     ]
@@ -1043,6 +1054,12 @@ build {
       "set -euo pipefail",
       "sudo install -m 0755 -o root -g wheel /tmp/agent-guide.sh /opt/tuist/agent-guide.sh",
       "rm -f /tmp/agent-guide.sh",
+      # The simulators Layer 1 warmed (moved into runner's home above), which the
+      # guide marks and the release publishes (download below).
+      "sudo -u runner -H /bin/zsh -lc '/opt/tuist/agent-guide.sh prebooted' > /tmp/prebooted-simulators.json",
+      "sudo install -m 0644 -o root -g wheel /tmp/prebooted-simulators.json /opt/tuist/prebooted-simulators.json",
+      "rm -f /tmp/prebooted-simulators.json",
+      "echo \"Pre-booted simulators: $(cat /opt/tuist/prebooted-simulators.json)\"",
       "sudo -u runner -H /bin/zsh -lc '/opt/tuist/agent-guide.sh write /tmp/agent-guide.md'",
       "sudo install -m 0644 -o root -g wheel /tmp/agent-guide.md /opt/tuist/agent-guide.md",
       # runner wrote it, and /tmp is sticky, so admin cannot remove it unprivileged.
@@ -1052,6 +1069,14 @@ build {
       "grep -q 'Tuist ${var.tuist_version} is installed' /opt/tuist/agent-guide.md || { echo 'agent guide names the wrong Tuist' >&2; exit 1; }",
       "cat /opt/tuist/agent-guide.md"
     ]
+  }
+
+  # The pre-booted simulators, for runner-image-release.yml to record in the
+  # release's build-manifest.json, from which the docs list them.
+  provisioner "file" {
+    direction   = "download"
+    source      = "/opt/tuist/prebooted-simulators.json"
+    destination = var.prebooted_simulators_path
   }
 
   # Sanity check: tools customers expect on a GitHub-parity macOS

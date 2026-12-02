@@ -230,12 +230,12 @@ defmodule Tuist.Runners.ClaimsTest do
       assert row.runner_name == "runner-abc"
     end
 
-    test "is a no-op when the row is gone" do
+    test "rejects dispatch when the row is gone" do
       account = pro_account_fixture()
       {:ok, claim} = Claims.attempt(1501, account.id, "fleet-a", "pod-1", @linux_resources)
       :ok = Claims.complete(1501)
 
-      assert :ok = Claims.mark_running(9_999_999, "runner-x", claim.claimed_at)
+      assert {:error, :stale_claim} = Claims.mark_running(9_999_999, "runner-x", claim.claimed_at)
     end
 
     test "a mint from a reaped claim cannot promote the generation that replaced it" do
@@ -253,7 +253,7 @@ defmodule Tuist.Runners.ClaimsTest do
       :ok = Claims.release(1502, reaped.claimed_at)
       {:ok, replacement} = Claims.attempt(1502, account.id, "fleet-a", "pod-fresh", @linux_resources)
 
-      assert :ok = Claims.mark_running(1502, "runner-from-reaped-pod", reaped.claimed_at)
+      assert {:error, :stale_claim} = Claims.mark_running(1502, "runner-from-reaped-pod", reaped.claimed_at)
 
       claim = Repo.one(from(c in Claim, where: c.workflow_job_id == ^1502))
       assert claim.lifecycle_state == "claimed"

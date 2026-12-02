@@ -16,6 +16,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
   alias Tuist.Sandboxes.AmpOrbs
   alias Tuist.Sandboxes.Archives
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
@@ -245,7 +246,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       end)
 
       expect(Storage, :multipart_abort, fn _key, "upload-1", _account -> :ok end)
-      expect(Capacity, :admit, fn _sandbox -> {:error, :no_capacity} end)
+      expect(Capacity, :admit, fn _sandbox, _opts -> {:error, :no_capacity} end)
 
       log =
         capture_log(fn ->
@@ -365,7 +366,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
     test "a resume its node refuses for room queues that sandbox's archive", %{account: account} do
       sandbox = paused(account, paused_at: hours_ago(1))
-      stub(Capacity, :admit, fn _sandbox -> {:error, :no_capacity} end)
+      stub(Capacity, :admit, fn _sandbox, _opts -> {:error, :no_capacity} end)
 
       assert {:error, :no_capacity} = Sandboxes.resume(sandbox)
       assert [%{args: %{"sandbox_id" => id}}] = all_enqueued(worker: ArchiveSandboxesWorker)
@@ -373,7 +374,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       # The account's quota is no reason to move it.
       other = paused(account, paused_at: hours_ago(1))
-      stub(Capacity, :admit, fn _sandbox -> {:error, :sandbox_concurrency_limit} end)
+      stub(Capacity, :admit, fn _sandbox, _opts -> {:error, :sandbox_concurrency_limit} end)
       assert {:error, :sandbox_concurrency_limit} = Sandboxes.resume(other)
       assert [_only_the_first] = all_enqueued(worker: ArchiveSandboxesWorker)
     end
@@ -873,7 +874,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       end)
 
       expect(Storage, :multipart_abort, fn _key, "upload-1", _account -> :ok end)
-      expect(Capacity, :admit, fn actual -> {:ok, actual} end)
+      expect(Capacity, :admit, fn actual, _opts -> {:ok, actual} end)
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
       expect(Nodes, :call, fn "node-a", "pause", %{sync_disks: true}, _opts -> {:ok, %{"disks_synced" => true}} end)
 
@@ -891,7 +892,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
     test "refreshing an unsynced pause still needs capacity and cannot interrupt a new turn", %{account: account} do
       sandbox = paused_orb(account)
-      expect(Capacity, :admit, fn _actual -> {:error, :no_capacity} end)
+      expect(Capacity, :admit, fn _actual, _opts -> {:error, :no_capacity} end)
       reject(&Nodes.call/4)
       assert {:error, :no_capacity} = Sandboxes.sync_paused_disks(sandbox)
       assert Repo.reload!(sandbox).state == :paused
@@ -903,6 +904,21 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert {:ok, :skipped} = Sandboxes.sync_paused_disks(sandbox)
       assert %Sandbox{state: :running, residency_work_id: "amp:new"} = Repo.reload!(sandbox)
+    end
+
+    test "refreshing an unsynced pause is not refused by the account's sandbox limits", %{account: account} do
+      {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 4})
+      sandbox_fixture(account: account, state: :running, memory_mb: 4096)
+      sandbox = paused_orb(account, memory_mb: 4096)
+      stub(Nodes, :await_lookup, fn _name -> {:ok, self(), %{}} end)
+
+      # A user's resume stops at the limit...
+      assert {:error, :sandbox_concurrency_limit} = Sandboxes.resume(sandbox)
+
+      # ...but refreshing the checkpoint for its archive does not.
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, fn "node-a", "pause", %{sync_disks: true}, _opts -> {:ok, %{"disks_synced" => true}} end)
+      assert {:ok, %Sandbox{state: :paused}} = Sandboxes.sync_paused_disks(Repo.reload!(sandbox))
     end
 
     test "an Orb resumed during the upload can be archived again after its next pause", %{account: account} do
@@ -1360,6 +1376,89 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       expect(Storage, :delete_object, fn _key, _account -> :ok end)
       assert :ok = Archives.delete_restored(running)
       assert Repo.reload!(sandbox).archive_key == nil
+    end
+
+    # A server rollout closes the node's socket while it downloads the archive
+    # (production, 2026-12). The node keeps restoring, refuses a second create
+    # under the same id, and a second copy elsewhere would race it for the
+    # archive, so the restore is followed on that node instead.
+    test "a restore whose node connection dropped is followed on that node once it reconnects", %{account: account} do
+      memory = %{"tail_offset" => 900, "tail_sha256" => "tail", "compat" => "zen5"}
+      sandbox = archived_orb(account, archive_memory: memory)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed, _filter, _opts ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", _args, _opts -> {:error, :node_disconnected} end)
+      expect(Nodes, :await_lookup, 2, fn "node-b", _wait_ms -> {:ok, self(), %{name: "node-b"}} end)
+      id = sandbox.id
+      expect(Nodes, :call, fn "node-b", "status", %{sandbox_id: ^id}, _opts -> {:ok, %{"state" => "creating"}} end)
+
+      expect(Nodes, :call, fn "node-b", "status", %{sandbox_id: ^id}, _opts ->
+        {:ok, %{"state" => "running", "template_tag" => "sha-new"}}
+      end)
+
+      stub(Nodes, :call, fn "node-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      stub(Storage, :delete_object, fn _key, _account -> flunk("the archive went while its memory may be loading") end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b", template_tag: "sha-new"}} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{archive_key: key, archive_memory: %{"loading_since" => _}} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
+    end
+
+    test "a restore the node never received is sent to it again once it reconnects", %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", args, _opts ->
+        send(self(), {:first_create, args})
+        {:error, :not_connected}
+      end)
+
+      expect(Nodes, :await_lookup, fn "node-b", _wait_ms -> {:ok, self(), %{name: "node-b"}} end)
+      expect(Nodes, :call, fn "node-b", "status", _args, _opts -> {:error, "sandbox not found: #{sandbox.id}"} end)
+
+      expect(Nodes, :call, fn "node-b", "create", args, opts ->
+        assert_received {:first_create, ^args}
+        assert opts[:timeout] <= to_timeout(second: 200)
+        {:ok, %{"template_tag" => "sha-new"}}
+      end)
+
+      stub(Nodes, :call, fn "node-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      expect(Storage, :delete_object, fn key, _account when key == sandbox.archive_key -> :ok end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b"}} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+    end
+
+    test "a restore whose node does not come back keeps the Orb archived", %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", _args, _opts -> {:error, :node_disconnected} end)
+      expect(Nodes, :await_lookup, fn "node-b", _wait_ms -> {:error, :not_connected} end)
+      reject(&Storage.delete_object/2)
+
+      assert {:error, :node_disconnected} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{state: :archived, node_name: nil, archive_key: key} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
     end
 
     test "a failed restore keeps the Orb archived for the next spawn", %{account: account} do

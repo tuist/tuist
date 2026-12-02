@@ -151,10 +151,11 @@ jobs:
                   ...context.repo, pull_number,
                 });
                 const translation = path => [
-                  /^\.glossia\/.*\.lock$/,
+                  /^\.(?:10n|glossia)\/.*\.lock$/,
                   /^app\/Resources\/[^/]+\/(?!en\.lproj\/)[^/]+\.lproj\/[^/]+\.strings(dict)?$/,
                   /^server\/priv\/gettext\/(?!en\/)[^/]+\/LC_MESSAGES\/[^/]+\.po$/,
                   /^server\/priv\/docs\/(?!en\/)[^/]+\/.*\.md$/,
+                  /^server\/priv\/docs\/strings\/(?!en\.json$)[^/]+\.json$/,
                   /^android\/app\/src\/main\/res\/values-[^/]+\/strings\.xml$/,
                 ].some(pattern => pattern.test(path));
                 required = !(

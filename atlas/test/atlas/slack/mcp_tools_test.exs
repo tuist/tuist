@@ -35,7 +35,7 @@ defmodule Atlas.Slack.MCPToolsTest do
              get_tuist_account get_tuist_runner_concurrency_limits update_tuist_runner_concurrency_limits
              get_tuist_account_plan update_tuist_account_plan
              get_tuist_runner_billing activate_tuist_runner_prepaid_pool top_up_tuist_runner_prepaid_pool
-             update_tuist_runner_trial) do
+             update_tuist_runner_trial resume_tuist_kura_rollout) do
       refute name in names
     end
   end

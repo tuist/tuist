@@ -27,7 +27,7 @@ privateNetwork:
       podLabels:
         tuist.dev/sandboxd: "true"
 archiveBucket: sandbox-archives
-archiveBudgetGiB: 500
+archiveBudgetGiB: 1250
 actionsCache:
   bucket: actions-cache
   maxGB: 500

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -161,7 +162,7 @@ func (p *Prewarmer) stage(ctx context.Context) {
 		}
 		// A later image may be an overlay that fits where this one does not.
 		overlay := sharesHeldBase(pools, upcoming, held, image)
-		if !roomToPull(disk, pullBytes(overlay, bundleImage(pools, upcoming, image)), defaultGoldenReclaimFreeFloor) {
+		if !roomToPull(disk, pullBytes(overlay, bundlePull(pools, upcoming, image)), defaultGoldenReclaimFreeFloor) {
 			logger.Info("not staging runner image on disk space", "freePercent", disk.FreePercent(), "overlay", overlay, "image", image)
 			continue
 		}
@@ -192,35 +193,49 @@ func (p *Prewarmer) stage(ctx context.Context) {
 const (
 	overlayPullBytes = 4 << 30
 	imagePullBytes   = 80 << 30
-	// An Xcode bundle's image holds three Xcodes on one base: about 105 GB
-	// in the registry against about 60 GB for one Xcode's.
+	// An Xcode bundle's image holds several Xcodes on one base: bundle-27's
+	// three are about 105 GB in the registry against about 60 GB for one
+	// Xcode's. A bundle pool whose image is bigger says so in
+	// goldenPullGiBLabel.
 	bundlePullBytes = 140 << 30
 )
 
-// pullBytes bounds what a pull writes: an overlay, a bundle's whole image or
-// one Xcode's.
-func pullBytes(overlay, bundle bool) uint64 {
+// goldenPullGiBLabel is the chart's bound, in GiB, on what pulling a bundle
+// pool's whole image writes, for bundles bigger than bundlePullBytes allows.
+const goldenPullGiBLabel = "tuist.dev/golden-pull-gib"
+
+// pullBytes bounds what a pull writes: an overlay, a bundle's whole image
+// (bundle, 0 for an image no bundle runs) or one Xcode's.
+func pullBytes(overlay bool, bundle uint64) uint64 {
 	switch {
 	case overlay:
 		return overlayPullBytes
-	case bundle:
-		return bundlePullBytes
+	case bundle > 0:
+		return bundle
 	default:
 		return imagePullBytes
 	}
 }
 
-// bundleImage reports whether image is what a bundle's pool runs or moves to.
-func bundleImage(pools []runnerPoolSpec, upcoming upcomingImages, image string) bool {
+// bundlePull bounds what pulling image writes when a bundle's pool runs or
+// moves to it: the largest goldenPullGiBLabel of those pools, or
+// bundlePullBytes. 0 when no bundle runs image.
+func bundlePull(pools []runnerPoolSpec, upcoming upcomingImages, image string) uint64 {
+	var bytes uint64
 	for _, pool := range pools {
 		if pool.Metadata.Labels[xcodeBundleLabel] == "" {
 			continue
 		}
-		if pool.Spec.Image == image || upcoming.forPool(pool) == image {
-			return true
+		if pool.Spec.Image != image && upcoming.forPool(pool) != image {
+			continue
 		}
+		poolBytes := uint64(bundlePullBytes)
+		if gib, err := strconv.ParseUint(pool.Metadata.Labels[goldenPullGiBLabel], 10, 32); err == nil && gib > 0 {
+			poolBytes = gib << 30
+		}
+		bytes = max(bytes, poolBytes)
 	}
-	return false
+	return bytes
 }
 
 // roomToPull reports whether a staging or follow pull fits on disk: it must

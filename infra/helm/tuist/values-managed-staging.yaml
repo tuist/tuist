@@ -67,6 +67,12 @@ kuraController:
   telemetry:
     deploymentEnvironment: staging
 
+# Best-fit placement on tuist.dev/kura-disk for new Kura StatefulSets and image
+# changes; running replicas keep their scheduler. Roll back assignPods first.
+kuraScheduler:
+  enabled: true
+  assignPods: true
+
 # Shared per-node egress HTB tree on the surviving OVH ca-east pool. Its
 # box advertises tuist.dev/egress-mbps (1000), and the staging region sets
 # egress_burst_mbps, so the controller renders the tuist.dev/egress-class pod
@@ -801,9 +807,11 @@ ovhFleets:
 # tart-kubelet. The Mac mini joins the cluster as a real Node.
 macosFleet:
   # Every Mac host this env runs, including the alder rack hosts production
-  # lends it. Keep the three envs on one release.
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # with USB disk hot-plug (infra/tart-build), which block cache volumes
+  # need; tart-kubelet uses it only on macOS 27 hosts.
   tart:
-    version: "2.41.1"
+    version: "2.41.1-tuist.3"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
   # Service (values.yaml).
   tailscaleEgress:
@@ -891,6 +899,9 @@ runnersFleet:
   # Custom volumes, and the checkout volumes built on them, as on canary and production.
   customCacheVolumes:
     enabled: true
+    # macOS 27 guests get their volumes as USB disks Tart hot-plugs, since
+    # they lose writes to images on the share (podagent.BlockVolumes).
+    block: true
   enabled: true
   # Cluster-internal CIDR ranges the runner namespace's
   # NetworkPolicy blocks egress to. **Pod-network only** — the
@@ -966,7 +977,7 @@ sandboxes:
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
       tag: sha-b5987f8dd760
-  prebuildShapes: "16x4096,16x8192"
+  prebuildShapes: "16x16384"
   # Memory bursting prototype: measure how much memory guests return.
   balloonFreePageReporting: true
   # Memory bursting: pauses write only what the guest changed.
@@ -1148,12 +1159,12 @@ rackFleet:
       minWarmPoolFloor: 0
       maxReplicas: 2
     # `tuist-staging-macos` resolves to 26.6, which the staging smoke runs
-    # on, so one guest stays warm for it. bundle-27, where the `macos-27`
+    # on, so one guest of bundle-26, which holds it, stays warm for it. bundle-27, where the `macos-27`
     # profile (27.1) runs, keeps the other, so both slots hold a warm runner as
     # every production image does, and a job for any third image exercises the
     # allocator giving a warm runner's slot up.
     xcodeOverrides:
-      "26.6":
+      "bundle-26":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 1

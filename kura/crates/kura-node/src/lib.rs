@@ -1,7 +1,7 @@
 //! The running Kura node below its REAPI service: the shared `AppState`, the HTTP API, replication
-//! (sync, backfill, handover, migration), authentication, analytics, usage, telemetry and the
-//! serving authority. The `kura-reapi` crate builds the REAPI/gRPC services on top of it and the
-//! `kura` crate wires both into the process.
+//! (sync, backfill, migration), authentication, analytics, usage and telemetry. The `kura-reapi`
+//! crate builds the REAPI/gRPC services on top of it and the `kura` crate wires both into the
+//! process.
 //!
 //! It is a separate crate so Bazel compiles the REAPI services and their tests in parallel with
 //! this crate's tests. `AppState` therefore holds the REAPI snapshot cache only as an opaque slot
@@ -23,13 +23,11 @@ pub mod analytics_forwarder;
 pub mod auth;
 pub mod backfill;
 pub mod bazel_test_artifacts;
-pub mod handover;
 pub mod http;
 pub mod migration;
 pub mod peer_tls;
 pub mod replication;
 pub mod runtime;
-pub mod serving_authority;
 pub mod state;
 pub mod sync;
 pub mod telemetry;

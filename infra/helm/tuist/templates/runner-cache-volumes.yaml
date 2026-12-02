@@ -164,6 +164,9 @@ spec:
           operator: Exists
         - key: tuist.dev/reserved-for
           operator: Exists
+        # The agent lifts the disk guard it sets, so it must stay on a guarded host.
+        - key: tuist.dev/disk-guard
+          operator: Exists
       containers:
         - name: agent
           image: "{{ $volumes.image.repository }}:{{ $imageTag }}"
@@ -173,6 +176,7 @@ spec:
             - --authorize-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/cache-volumes/authorize
             - --max-slots={{ .Values.runnersFleetLinux.cacheVolumes.maxSlots }}
             - --min-free-gb={{ .Values.runnersFleetLinux.cacheVolumes.minFreeGB }}
+            - --disk-guard-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.diskGuardFreePercent | default 0 }}
             - --volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.volumeGB }}
             - --max-volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.maxVolumeGB }}
             {{- if $sandboxNamespace }}

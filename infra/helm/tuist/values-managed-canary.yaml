@@ -91,6 +91,8 @@ server:
       currentKeyId: k2026-11
     originAppKey:
       enabled: true
+    ssoClientAssertion:
+      enabled: true
     apns:
       enabled: true
     fcm:
@@ -762,9 +764,11 @@ ovhFleets:
 # Mac mini fleet — declarative via CAPI.
 macosFleet:
   # Every Mac host this env runs, including the alder rack hosts production
-  # lends it. Keep the three envs on one release.
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # with USB disk hot-plug (infra/tart-build), which block cache volumes
+  # need; tart-kubelet uses it only on macOS 27 hosts.
   tart:
-    version: "2.41.1"
+    version: "2.41.1-tuist.3"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
   # Service (values.yaml).
   tailscaleEgress:
@@ -824,6 +828,9 @@ macosFleet:
 runnersFleet:
   customCacheVolumes:
     enabled: true
+    # macOS 27 guests get their volumes as USB disks Tart hot-plugs, since
+    # they lose writes to images on the share (podagent.BlockVolumes).
+    block: true
   enabled: true
   networkPolicy:
     enabled: true
@@ -872,11 +879,19 @@ rackFleet:
       enabled: true
       minWarmPoolFloor: 0
       maxReplicas: 2
-    # Runners acceptance runs the default `macos` profile (Xcode 27.2), which
-    # runs on bundle-27, before every production deploy. One warm guest keeps
-    # the bundle's image (about 107 GB) on the host, so acceptance never waits
-    # on its pull.
+    # Runners acceptance (`tuist-canary-macos`) runs tuist's `macos` profile,
+    # Xcode 26.5, which runs on bundle-26, before every production deploy. One
+    # warm guest keeps the bundle's image (about 200 GB) on the host, so
+    # acceptance never waits on its pull: a cold pull outlasts the probe's
+    # 15-minute pickup window, and the cancelled probe's scale-down reaps the
+    # half-pulled guest. bundle-27, which the `macos-27` profile runs on,
+    # keeps the host's other slot.
     xcodeOverrides:
+      "bundle-26":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 1
+          maxReplicas: 2
       "bundle-27":
         autoscaling:
           enabled: true
@@ -947,6 +962,9 @@ sandboxes:
   # Pauses of a VM restored from its own memory image write only the pages
   # it changed, merged onto a clone of that image.
   diffSnapshots: true
+  # New sandboxes run the guest binaries from the template's read-only tools
+  # drive instead of its rootfs (custom images, step 2). Canary first.
+  toolsDrive: true
   # Short so canary exercises archive and restore through the in-rack store
   # within an hour of a pause.
   archiveAfterHours: 1

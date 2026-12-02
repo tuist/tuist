@@ -31,8 +31,10 @@ name: Mgmt Cluster Apply
 #
 # Required secrets (on the mgmt-cluster-apply GitHub Environment):
 #   OP_SERVICE_ACCOUNT_TOKEN - 1Password SA scoped read-only to the
-#     tuist-k8s-mgmt vault, where the mgmt cluster's kubeconfig is
-#     stored as `kubeconfig: tuist-mgmt`.
+#     tuist-k8s-mgmt-admin vault, where the mgmt cluster's kubeconfig is
+#     stored as `kubeconfig: tuist-mgmt`. The mgmt cluster's External
+#     Secrets token reads tuist-k8s-mgmt only, so it cannot reach the
+#     admin kubeconfig (infra/k8s/ci-deployers.md).
 #
 # Required secrets (on the mgmt-hetzner GitHub Environment, used by the
 # `hetzner` job only):
@@ -148,7 +150,7 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
           mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt --output "$KUBECONFIG"
+          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin --output "$KUBECONFIG"
           chmod 600 "$KUBECONFIG"
       - name: Planned changes
         run: infra/mise/tasks/mgmt/reconcile-talos.sh
@@ -191,7 +193,7 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
         run: |
           mkdir -p "$(dirname "$KUBECONFIG")"
-          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt --output "$KUBECONFIG"
+          op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin --output "$KUBECONFIG"
           chmod 600 "$KUBECONFIG"
       - name: Guard management Tailscale DaemonSet replacement
         id: tailscale

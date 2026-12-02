@@ -45,7 +45,7 @@ msgstr ""
 
 #: lib/tuist_web/live/bazel_cache_live.ex:123
 #: lib/tuist_web/live/bazel_invocations_live.ex:264
-#: lib/tuist_web/live/bazel_overview_live.ex:115
+#: lib/tuist_web/live/bazel_overview_live.ex:116
 #: lib/tuist_web/live/cargo_overview_live.html.heex:5
 #: lib/tuist_web/live/once_cache_live.ex:163
 #: lib/tuist_web/live/once_overview_live.ex:109
@@ -58,15 +58,15 @@ msgstr ""
 
 #: lib/tuist_web/live/bazel_invocations_live.ex:948
 #: lib/tuist_web/live/bazel_invocations_live.ex:952
-#: lib/tuist_web/live/bazel_overview_live.ex:685
-#: lib/tuist_web/live/bazel_overview_live.ex:689
+#: lib/tuist_web/live/bazel_overview_live.ex:686
+#: lib/tuist_web/live/bazel_overview_live.ex:690
 #: lib/tuist_web/live/once_overview_live.ex:328
 #: lib/tuist_web/live/once_overview_live.ex:670
 #: lib/tuist_web/live/project_notifications_live.ex:854
 #: lib/tuist_web/live/project_notifications_live.ex:857
 #: lib/tuist_web/live/remote_execution_live.ex:720
 #: lib/tuist_web/live/remote_execution_live.ex:724
-#: lib/tuist_web/live/xcode_overview_live.ex:278
+#: lib/tuist_web/live/xcode_overview_live.ex:279
 #: lib/tuist_web/live/xcode_overview_live.html.heex:23
 #: lib/tuist_web/live/xcode_overview_live.html.heex:816
 #, elixir-autogen, elixir-format
@@ -89,10 +89,10 @@ msgstr ""
 msgid "Are you sure you want to delete this?"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:179
-#: lib/tuist_web/live/bazel_overview_live.ex:432
-#: lib/tuist_web/live/bazel_overview_live.ex:467
-#: lib/tuist_web/live/cargo_overview_live.ex:283
+#: lib/tuist_web/live/bazel_overview_live.ex:180
+#: lib/tuist_web/live/bazel_overview_live.ex:433
+#: lib/tuist_web/live/bazel_overview_live.ex:468
+#: lib/tuist_web/live/cargo_overview_live.ex:284
 #: lib/tuist_web/live/cargo_overview_live.html.heex:24
 #: lib/tuist_web/live/cargo_overview_live.html.heex:78
 #: lib/tuist_web/live/cargo_overview_live.html.heex:196
@@ -130,7 +130,7 @@ msgid "Build time saved"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_builds_live.ex:10
-#: lib/tuist_web/live/bazel_overview_live.ex:307
+#: lib/tuist_web/live/bazel_overview_live.ex:308
 #: lib/tuist_web/live/cargo_overview_live.html.heex:146
 #: lib/tuist_web/live/once_overview_live.ex:316
 #: lib/tuist_web/live/once_runs_live.ex:52
@@ -161,14 +161,14 @@ msgstr ""
 #: lib/tuist_web/live/bazel_invocations_live.ex:946
 #: lib/tuist_web/live/bazel_invocations_live.ex:953
 #: lib/tuist_web/live/bazel_invocations_live.ex:1021
-#: lib/tuist_web/live/bazel_overview_live.ex:683
-#: lib/tuist_web/live/bazel_overview_live.ex:690
+#: lib/tuist_web/live/bazel_overview_live.ex:684
+#: lib/tuist_web/live/bazel_overview_live.ex:691
 #: lib/tuist_web/live/once_overview_live.ex:336
 #: lib/tuist_web/live/once_overview_live.ex:668
 #: lib/tuist_web/live/project_notifications_live.ex:856
 #: lib/tuist_web/live/remote_execution_live.ex:718
 #: lib/tuist_web/live/remote_execution_live.ex:725
-#: lib/tuist_web/live/xcode_overview_live.ex:280
+#: lib/tuist_web/live/xcode_overview_live.ex:281
 #: lib/tuist_web/live/xcode_overview_live.html.heex:31
 #: lib/tuist_web/live/xcode_overview_live.html.heex:824
 #, elixir-autogen, elixir-format
@@ -254,9 +254,9 @@ msgid "Enter this project's name to confirm"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_invocations_live.ex:222
-#: lib/tuist_web/live/bazel_overview_live.ex:123
-#: lib/tuist_web/live/bazel_overview_live.ex:315
-#: lib/tuist_web/live/cargo_overview_live.ex:135
+#: lib/tuist_web/live/bazel_overview_live.ex:124
+#: lib/tuist_web/live/bazel_overview_live.ex:316
+#: lib/tuist_web/live/cargo_overview_live.ex:136
 #: lib/tuist_web/live/once_overview_live.ex:117
 #: lib/tuist_web/live/once_overview_live.ex:324
 #: lib/tuist_web/live/remote_execution_live.ex:206
@@ -268,8 +268,8 @@ msgstr ""
 
 #: lib/tuist_web/live/bazel_invocations_live.ex:706
 #: lib/tuist_web/live/bazel_invocations_live.ex:821
-#: lib/tuist_web/live/bazel_overview_live.ex:364
-#: lib/tuist_web/live/cargo_overview_live.ex:198
+#: lib/tuist_web/live/bazel_overview_live.ex:365
+#: lib/tuist_web/live/cargo_overview_live.ex:199
 #: lib/tuist_web/live/once_overview_live.ex:389
 #: lib/tuist_web/live/once_runs_live.ex:464
 #: lib/tuist_web/live/once_runs_live.ex:1192
@@ -278,8 +278,8 @@ msgstr ""
 msgid "Failed builds"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:511
-#: lib/tuist_web/live/cargo_overview_live.ex:199
+#: lib/tuist_web/live/bazel_overview_live.ex:512
+#: lib/tuist_web/live/cargo_overview_live.ex:200
 #: lib/tuist_web/live/once_overview_live.ex:309
 #: lib/tuist_web/live/once_runs_live.ex:1015
 #: lib/tuist_web/live/xcode_overview_live.html.heex:499
@@ -309,8 +309,8 @@ msgstr ""
 msgid "Install size"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:380
-#: lib/tuist_web/live/cargo_overview_live.ex:232
+#: lib/tuist_web/live/bazel_overview_live.ex:381
+#: lib/tuist_web/live/cargo_overview_live.ex:233
 #: lib/tuist_web/live/once_overview_live.ex:405
 #: lib/tuist_web/live/once_overview_live.ex:561
 #: lib/tuist_web/live/xcode_overview_live.html.heex:961
@@ -318,8 +318,8 @@ msgstr ""
 msgid "Last 30 runs"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:527
-#: lib/tuist_web/live/cargo_overview_live.ex:233
+#: lib/tuist_web/live/bazel_overview_live.ex:528
+#: lib/tuist_web/live/cargo_overview_live.ex:234
 #: lib/tuist_web/live/xcode_overview_live.html.heex:553
 #, elixir-autogen, elixir-format
 msgid "Last 40 runs"
@@ -340,15 +340,15 @@ msgstr ""
 #: lib/tuist_web/live/bazel_invocations_live.ex:947
 #: lib/tuist_web/live/bazel_invocations_live.ex:954
 #: lib/tuist_web/live/bazel_invocations_live.ex:1022
-#: lib/tuist_web/live/bazel_overview_live.ex:684
-#: lib/tuist_web/live/bazel_overview_live.ex:691
+#: lib/tuist_web/live/bazel_overview_live.ex:685
+#: lib/tuist_web/live/bazel_overview_live.ex:692
 #: lib/tuist_web/live/once_overview_live.ex:344
 #: lib/tuist_web/live/once_overview_live.ex:669
 #: lib/tuist_web/live/once_runs_live.ex:919
 #: lib/tuist_web/live/project_notifications_live.ex:855
 #: lib/tuist_web/live/remote_execution_live.ex:719
 #: lib/tuist_web/live/remote_execution_live.ex:726
-#: lib/tuist_web/live/xcode_overview_live.ex:279
+#: lib/tuist_web/live/xcode_overview_live.ex:280
 #: lib/tuist_web/live/xcode_overview_live.html.heex:39
 #: lib/tuist_web/live/xcode_overview_live.html.heex:832
 #, elixir-autogen, elixir-format
@@ -371,7 +371,7 @@ msgstr ""
 msgid "Name"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:675
+#: lib/tuist_web/live/bazel_overview_live.ex:676
 #: lib/tuist_web/live/cargo_overview_live.html.heex:216
 #: lib/tuist_web/live/xcode_overview_live.html.heex:1100
 #, elixir-autogen, elixir-format
@@ -408,16 +408,16 @@ msgstr ""
 msgid "Overview"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:359
-#: lib/tuist_web/live/cargo_overview_live.ex:189
+#: lib/tuist_web/live/bazel_overview_live.ex:360
+#: lib/tuist_web/live/cargo_overview_live.ex:190
 #: lib/tuist_web/live/once_overview_live.ex:384
 #: lib/tuist_web/live/xcode_overview_live.html.heex:903
 #, elixir-autogen, elixir-format
 msgid "Passed builds"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:506
-#: lib/tuist_web/live/cargo_overview_live.ex:190
+#: lib/tuist_web/live/bazel_overview_live.ex:507
+#: lib/tuist_web/live/cargo_overview_live.ex:191
 #: lib/tuist_web/live/once_overview_live.ex:308
 #: lib/tuist_web/live/once_runs_live.ex:1012
 #: lib/tuist_web/live/xcode_overview_live.html.heex:494
@@ -478,7 +478,7 @@ msgstr ""
 msgid "Renaming your project can have unintended side effects."
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:532
+#: lib/tuist_web/live/bazel_overview_live.ex:533
 #: lib/tuist_web/live/cargo_overview_live.html.heex:139
 #: lib/tuist_web/live/xcode_overview_live.html.heex:558
 #, elixir-autogen, elixir-format
@@ -518,7 +518,7 @@ msgstr ""
 msgid "Supported platforms"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:483
+#: lib/tuist_web/live/bazel_overview_live.ex:484
 #: lib/tuist_web/live/cargo_overview_live.html.heex:116
 #: lib/tuist_web/live/once_overview_live.ex:304
 #: lib/tuist_web/live/xcode_overview_live.html.heex:466
@@ -542,8 +542,8 @@ msgid "Tuist Logo"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_cache_live.ex:415
-#: lib/tuist_web/live/bazel_overview_live.ex:425
-#: lib/tuist_web/live/bazel_overview_live.ex:490
+#: lib/tuist_web/live/bazel_overview_live.ex:426
+#: lib/tuist_web/live/bazel_overview_live.ex:491
 #: lib/tuist_web/live/cargo_overview_live.html.heex:122
 #: lib/tuist_web/live/cargo_overview_live.html.heex:187
 #: lib/tuist_web/live/once_cache_live.ex:471
@@ -569,28 +569,28 @@ msgid "You are not authorized to perform this action."
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:32
-#: lib/tuist_web/live/xcode_overview_live.ex:274
+#: lib/tuist_web/live/xcode_overview_live.ex:275
 #, elixir-autogen, elixir-format
 msgid "since last month"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:27
-#: lib/tuist_web/live/xcode_overview_live.ex:269
+#: lib/tuist_web/live/xcode_overview_live.ex:270
 #, elixir-autogen, elixir-format
 msgid "since last week"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:28
-#: lib/tuist_web/live/xcode_overview_live.ex:270
+#: lib/tuist_web/live/xcode_overview_live.ex:271
 #, elixir-autogen, elixir-format
 msgid "since last year"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_cache_live.ex:139
 #: lib/tuist_web/live/bazel_invocations_live.ex:250
-#: lib/tuist_web/live/bazel_overview_live.ex:146
-#: lib/tuist_web/live/bazel_overview_live.ex:338
-#: lib/tuist_web/live/cargo_overview_live.ex:158
+#: lib/tuist_web/live/bazel_overview_live.ex:147
+#: lib/tuist_web/live/bazel_overview_live.ex:339
+#: lib/tuist_web/live/cargo_overview_live.ex:159
 #: lib/tuist_web/live/once_cache_live.ex:152
 #: lib/tuist_web/live/once_overview_live.ex:140
 #: lib/tuist_web/live/once_overview_live.ex:362
@@ -604,7 +604,7 @@ msgid "Apply"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:42
-#: lib/tuist_web/live/cargo_overview_live.ex:174
+#: lib/tuist_web/live/cargo_overview_live.ex:175
 #: lib/tuist_web/live/xcode_overview_live.html.heex:70
 #: lib/tuist_web/live/xcode_overview_live.html.heex:676
 #: lib/tuist_web/live/xcode_overview_live.html.heex:863
@@ -613,7 +613,7 @@ msgid "Custom"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:41
-#: lib/tuist_web/live/cargo_overview_live.ex:173
+#: lib/tuist_web/live/cargo_overview_live.ex:174
 #: lib/tuist_web/live/xcode_overview_live.html.heex:67
 #: lib/tuist_web/live/xcode_overview_live.html.heex:673
 #: lib/tuist_web/live/xcode_overview_live.html.heex:860
@@ -622,7 +622,7 @@ msgid "Last 12 months"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:38
-#: lib/tuist_web/live/cargo_overview_live.ex:170
+#: lib/tuist_web/live/cargo_overview_live.ex:171
 #: lib/tuist_web/live/xcode_overview_live.html.heex:52
 #: lib/tuist_web/live/xcode_overview_live.html.heex:845
 #, elixir-autogen, elixir-format
@@ -630,7 +630,7 @@ msgid "Last 24 hours"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:40
-#: lib/tuist_web/live/cargo_overview_live.ex:172
+#: lib/tuist_web/live/cargo_overview_live.ex:173
 #: lib/tuist_web/live/xcode_overview_live.html.heex:62
 #: lib/tuist_web/live/xcode_overview_live.html.heex:668
 #: lib/tuist_web/live/xcode_overview_live.html.heex:855
@@ -639,7 +639,7 @@ msgid "Last 30 days"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:39
-#: lib/tuist_web/live/cargo_overview_live.ex:171
+#: lib/tuist_web/live/cargo_overview_live.ex:172
 #: lib/tuist_web/live/xcode_overview_live.html.heex:57
 #: lib/tuist_web/live/xcode_overview_live.html.heex:663
 #: lib/tuist_web/live/xcode_overview_live.html.heex:850
@@ -649,14 +649,14 @@ msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:29
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:34
-#: lib/tuist_web/live/xcode_overview_live.ex:271
-#: lib/tuist_web/live/xcode_overview_live.ex:276
+#: lib/tuist_web/live/xcode_overview_live.ex:272
+#: lib/tuist_web/live/xcode_overview_live.ex:277
 #, elixir-autogen, elixir-format
 msgid "since last period"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_analytics_helpers.ex:26
-#: lib/tuist_web/live/xcode_overview_live.ex:268
+#: lib/tuist_web/live/xcode_overview_live.ex:269
 #, elixir-autogen, elixir-format
 msgid "since yesterday"
 msgstr ""
@@ -728,7 +728,7 @@ msgid "Build duration"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_invocations_live.ex:612
-#: lib/tuist_web/live/bazel_overview_live.ex:161
+#: lib/tuist_web/live/bazel_overview_live.ex:162
 #: lib/tuist_web/live/project_notifications_live.ex:732
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate"
@@ -1926,8 +1926,8 @@ msgstr ""
 #: lib/tuist_web/live/bazel_cache_live.ex:428
 #: lib/tuist_web/live/bazel_cache_live.ex:457
 #: lib/tuist_web/live/bazel_cache_live.ex:614
-#: lib/tuist_web/live/bazel_overview_live.ex:241
-#: lib/tuist_web/live/bazel_overview_live.ex:266
+#: lib/tuist_web/live/bazel_overview_live.ex:242
+#: lib/tuist_web/live/bazel_overview_live.ex:267
 #: lib/tuist_web/live/once_cache_live.ex:484
 #: lib/tuist_web/live/once_cache_live.ex:517
 #: lib/tuist_web/live/once_cache_live.ex:675
@@ -2506,14 +2506,14 @@ msgid "No cache activity associated with an invocation yet"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_cache_live.ex:742
-#: lib/tuist_web/live/bazel_overview_live.ex:666
+#: lib/tuist_web/live/bazel_overview_live.ex:667
 #: lib/tuist_web/live/once_cache_live.ex:813
 #, elixir-autogen, elixir-format
 msgid "No cache observations in the selected period"
 msgstr ""
 
 #: lib/tuist_web/live/bazel_cache_live.ex:744
-#: lib/tuist_web/live/bazel_overview_live.ex:668
+#: lib/tuist_web/live/bazel_overview_live.ex:669
 #: lib/tuist_web/live/once_cache_live.ex:815
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:144
 #, elixir-autogen, elixir-format
@@ -2667,7 +2667,7 @@ msgstr ""
 msgid "The percentage of action-cache lookups served from Tuist's remote cache, measured per invocation."
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:163
+#: lib/tuist_web/live/bazel_overview_live.ex:164
 #, elixir-autogen, elixir-format
 msgid "The share of action-cache lookups served from Tuist's remote cache."
 msgstr ""
@@ -2814,7 +2814,7 @@ msgstr ""
 msgid "Cache upload throughput"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:673
+#: lib/tuist_web/live/bazel_overview_live.ex:674
 #, elixir-autogen, elixir-format
 msgid "No builds in the selected period"
 msgstr ""
@@ -2838,7 +2838,7 @@ msgstr ""
 msgid "Recent Invocations"
 msgstr ""
 
-#: lib/tuist_web/live/bazel_overview_live.ex:181
+#: lib/tuist_web/live/bazel_overview_live.ex:182
 #, elixir-autogen, elixir-format
 msgid "The average duration of Bazel build invocations."
 msgstr ""

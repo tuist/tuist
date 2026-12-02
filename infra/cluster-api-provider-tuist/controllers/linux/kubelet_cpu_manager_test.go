@@ -16,8 +16,9 @@ import (
 // the static policy, and only switch a node that has no checkpoint or already
 // runs static.
 func TestKubeletCPUManagerSetup(t *testing.T) {
-	sharedConfig := kubeletConfigContent("10.96.0.10", kubeletClientCAPath, "v1.34", false)
-	staticConfig := kubeletConfigContent("10.96.0.10", kubeletClientCAPath, "v1.34", true)
+	opts := linuxCloudInitOptions{ClusterDNS: "10.96.0.10", ClusterCAPEM: []byte("test-ca"), K8sMinor: "v1.34", KataRuntime: true}
+	sharedConfig := opts.kubeletConfig(opts.ClusterDNS, false)
+	staticConfig := opts.kubeletConfig(opts.ClusterDNS, true)
 	for _, tc := range []struct {
 		name       string
 		checkpoint string
@@ -58,7 +59,7 @@ func TestKubeletCPUManagerSetup(t *testing.T) {
 				"/var/lib/kubelet", kubeletDir,
 				"/sys/devices/system/cpu", filepath.Join(dir, "cpu"),
 			)
-			script := hostPaths.Replace(kubeletCPUManagerSetup("", sharedConfig))
+			script := hostPaths.Replace(kubeletCPUSetupFor("", opts))
 			cmd := exec.Command("/bin/bash", "-s")
 			cmd.Stdin = strings.NewReader(script)
 			cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "TEST_DIR="+dir)
@@ -69,6 +70,16 @@ func TestKubeletCPUManagerSetup(t *testing.T) {
 			config, err := os.ReadFile(filepath.Join(kubeletDir, "config.yaml"))
 			if err != nil {
 				t.Fatal(err)
+			}
+			var parsed struct {
+				High int `json:"imageGCHighThresholdPercent"`
+				Low  int `json:"imageGCLowThresholdPercent"`
+			}
+			if err := yaml.Unmarshal(config, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			if parsed.High != 70 || parsed.Low != 65 {
+				t.Fatalf("CPU policy setup lost runner image GC: high=%d low=%d", parsed.High, parsed.Low)
 			}
 			systemctl, _ := os.ReadFile(filepath.Join(dir, "systemctl.log"))
 			if !tc.wantStatic {

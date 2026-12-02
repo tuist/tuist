@@ -409,11 +409,16 @@ func (t *TartRuntime) waitGuestReady(ctx context.Context, r *Record, h *tart.Run
 	return trace, err
 }
 
+// errGuestBusy refuses a pause or checkpoint while the guest still runs a
+// command or worker. Nothing has changed in the VM yet, so the sandbox keeps
+// its state.
+var errGuestBusy = errors.New("sandbox has active guest work")
+
 func (t *TartRuntime) Pause(ctx context.Context, r *Record) error {
 	if busy, err := t.Busy(ctx, r); err != nil {
 		return err
 	} else if busy {
-		return errors.New("sandbox has active guest work")
+		return errGuestBusy
 	}
 	t.syncGuest(ctx, r)
 	_, err := t.control(ctx, r, "pause")
@@ -475,7 +480,7 @@ func (t *TartRuntime) Save(ctx context.Context, r *Record) error {
 		if busy, err := t.Busy(ctx, r); err != nil {
 			return err
 		} else if busy {
-			return errors.New("sandbox has active guest work")
+			return errGuestBusy
 		}
 		t.syncGuest(ctx, r)
 	}

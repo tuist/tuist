@@ -104,13 +104,14 @@ defmodule TuistWeb.OpsAccountLiveTest do
 
     lv
     |> form("#sandbox-concurrency-form", %{
-      "account" => %{"sandbox_vcpus_limit" => "8", "sandbox_memory_gb_limit" => "24"}
+      "account" => %{"sandbox_vcpus_limit" => "8", "sandbox_memory_gb_limit" => "24", "sandbox_macos_vcpus_limit" => "64"}
     })
     |> render_submit()
 
     account = Repo.reload!(user.account)
     assert account.sandbox_vcpus_limit == 8
     assert account.sandbox_memory_gb_limit == 24
+    assert account.sandbox_macos_vcpus_limit == 64
     assert Concurrency.limits_for(account, :linux) == ci_limits
 
     html =

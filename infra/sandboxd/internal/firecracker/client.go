@@ -27,16 +27,29 @@ const (
 	MemPath       = "/mem"
 	SnapshotPath  = "/snapshot"
 	VsockPath     = "/v.sock"
+
+	// InitrdPath and ToolsPath are the initramfs and the read-only tools
+	// drive (infra/sandbox-image internal/toolsdrive) of a sandbox that boots
+	// with them; like the kernel, a sandbox keeps the pair it was created
+	// with.
+	InitrdPath = "/initrd"
+	ToolsPath  = "/tools.ext4"
+
 	APISocketPath = "/run/firecracker.socket"
 
 	RootDriveID      = "rootfs"
 	WorkspaceDriveID = "workspace"
 	CacheDriveID     = "cache"
-	IfaceID          = "eth0"
-	TapName          = "tap0"
-	GuestMAC         = "06:00:AC:10:00:02"
-	GuestCID         = 3
-	AgentPort        = 5000
+
+	// ToolsDriveID is attached after the cache drive, so the guest finds
+	// the cache at /dev/vdc whether or not it has a tools drive.
+	ToolsDriveID = "tools"
+
+	IfaceID   = "eth0"
+	TapName   = "tap0"
+	GuestMAC  = "06:00:AC:10:00:02"
+	GuestCID  = 3
+	AgentPort = 5000
 )
 
 // BootArgs builds the kernel command line for a template boot. The serial
@@ -63,6 +76,11 @@ type BootSource struct {
 	KernelImagePath string `json:"kernel_image_path"`
 	BootArgs        string `json:"boot_args,omitempty"`
 	InitrdPath      string `json:"initrd_path,omitempty"`
+}
+
+// ToolsDrive is the read-only tools drive at its in-jail path.
+func ToolsDrive(path string) Drive {
+	return Drive{DriveID: ToolsDriveID, PathOnHost: path, IsReadOnly: true}
 }
 
 type Drive struct {

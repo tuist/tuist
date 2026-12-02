@@ -1953,17 +1953,22 @@ container in production is `Error`. Never `OOMKilled`.
 ### Kura instance retention horizon under a day for three days
 
 ```promql
-histogram_quantile(0.5,
-  sum by (cluster, region, tenant_id, pod, le) (
-    increase(kura_segment_shed_age_seconds_bucket{cluster="tuist-production"}[3d])
-    * on (cluster, pod) group_left(region, tenant_id)
-      max by (cluster, pod, region, tenant_id) (kura_node_geo_info{cluster="tuist-production"})
+max by (cluster, region, tenant_id, instance_name) (
+  label_replace(
+    histogram_quantile(0.5,
+      sum by (cluster, pod, le) (
+        increase(kura_segment_shed_age_seconds_bucket{cluster="tuist-production"}[3d])
+      )
+      * on (cluster, pod) group_left(region, tenant_id)
+        max by (cluster, pod, region, tenant_id) (kura_node_geo_info{cluster="tuist-production"})
+    )
+    and on (cluster, pod) (
+      min by (cluster, pod) (
+        min_over_time(kura_backfill_ring_fullness_percent{cluster="tuist-production"}[3d])
+      ) >= 100
+    ),
+    "instance_name", "$1", "pod", "(.+)-[0-9]+"
   )
-)
-and on (cluster, pod) (
-  min by (cluster, pod) (
-    min_over_time(kura_backfill_ring_fullness_percent{cluster="tuist-production"}[3d])
-  ) >= 100
 )
 ```
 
@@ -1977,13 +1982,13 @@ and on (cluster, pod) (
   scope lives). Folder `Alerts`, group `Cache`, receiver
   `Slack #notifications 2`; **No Data: Normal**, **Error: Alerting**. Add
   `affected_service` for the cache component: this is customer-visible.
-- Summary: `Kura instance {{ $labels.pod }} ({{ $labels.tenant_id }}) in
+- Summary: `Kura instance {{ $labels.instance_name }} ({{ $labels.tenant_id }}) in
   {{ $labels.region }} has evicted artifacts after a median of
   {{ $values.A.Value | humanizeDuration }} for three days; claim sizing has
   not fixed it`
-- Description: `The instance's ring has been full for three days and the
-  median age of the youngest artifact in each segment it rotated out over
-  those three days is under a day. Overnight and weekend builds have been
+- Description: `Every replica of the instance whose ring has been full for
+  three days has a median age under a day for the youngest artifact in each
+  segment it rotated out over those three days. Overnight and weekend builds have been
   missing all that time. Tuist.Kura.ClaimSizing grows the claim on its own
   and a resize would have reopened the ring-fullness gate, so this means the
   loop did not act: the claim is clamped at the plan ceiling (64Gi air,
@@ -2007,6 +2012,22 @@ the case that matters: on 2026-09-02 one account's instances sat at about
 three days in both US regions while every other instance in the fleet sat
 above ten, and the region medians read as "about three days" purely because
 of it.
+
+**An instance, not a replica.** Replicas hold the same content on the same
+claim, so a ring that is too small for the account's writes is short on every
+one of them. The rule therefore reads each instance at its longest-retaining
+full replica (pod ordinal stripped into `instance_name`), and a replica that
+reads short on its own does not page. That case is a rebuilt volume: a
+replica moved to another host (as the 2026-11-30 spread of colocated replicas
+did) refills newest-first from its sibling, so its first segments hold the
+newest content and are the first it sheds, and it refills fast enough that
+the fullness gate never drops below 100. On 2026-11-30 that paged one
+account's rebuilt `us-west` replica at 13 to 21 hours while its sibling kept 3 to
+7 days and the account's rollups had shed 4 to 18 days old content every day
+for three weeks. `Tuist.Kura.ClaimSizing` pools both replicas' evictions and
+needs most of them under its threshold, so it already leaves that case
+alone. A replica whose ring was not full for the whole window drops out and
+its siblings decide.
 
 **Sizing is the actor, so this pages only once it has had its turn.**
 `Tuist.Kura.ClaimSizing` does not merely propose: `ClaimSizingWorker` applies
@@ -2365,13 +2386,13 @@ way, and restore `RollingUpdate` one StatefulSet at a time
 (`infra/kura-controller/node-local-recovery.md`) before you resume.
 
 Instances that keep `OnDelete` by design do not cause this pause. The
-controller publishes `status.imageHold` for a positively fenced instance
-(`FencedImagePin`, `FencedReplacement`) and for a replica recovery's hold
-(`RecoveryRolloutHold`), and the rollout leaves those servers out of
-convergence, recording `server_held` in the rollout's trail and counting them
-in the waves table's Held column. They still need the operator procedure in
-`infra/kura-controller/serving-authority.md`. The canary wave pauses here when
-every canary server is held, because it then has no evidence about the target.
+controller publishes `status.imageHold` for a required spread the pool cannot
+place (`SpreadUnplaceable`) and for a storage move no host has room for
+(`ReplicaMoveHeld`), and the rollout leaves those servers out of convergence,
+recording `server_held` in the rollout's trail and counting them in the waves
+table's Held column. They wait on an operator to add a host or drop the
+spread. The canary wave pauses here when every canary server is held, because
+it then has no evidence about the target.
 
 **Why 15 minutes, and why warning.** The orchestrator itself decides when to
 pause, so there is no flapping to smooth over. The pending period only lets an
@@ -3365,6 +3386,87 @@ Then work through:
   and [Runner jobs waiting for a runner](#runner-jobs-waiting-for-a-runner).
 - **Re-queued jobs.** `tuist_runners_job_requeued_count` rising means GitHub
   ran other jobs on the runners claimed for these.
+
+### Runner 16 vCPU job waiting over 5 minutes
+
+A dispatchable job on a Linux 16 vCPU pool has waited more than 5 minutes
+for a runner. Rule `runner-16vcpu-queue-over-5m`, folder `Alerts`, group
+`Runners`, recorded in
+[`runner-16vcpu-queue-alert-rules.json`](runner-16vcpu-queue-alert-rules.json)
+and created through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`. Merging the file does not provision Grafana:
+change the live rule and the file together.
+
+```promql
+max by (cluster, env, fleet) (
+  tuist_runners_queue_oldest_dispatchable_age_seconds{
+    env="production", fleet=~"tuist-tuist-runner-pool-linux-16vcpu-.*"
+  }
+) > 300
+```
+
+- Pending period 2 minutes, so a job has waited 7; severity warning; no
+  `affected_service`. `noDataState` OK: a pool with no queue has no series.
+- `test-runner-16vcpu-queue-alert.sh` checks the expression with promtool.
+
+These shapes run on 15 dedicated cores, 30 of a RISE-L's 31 allocatable
+CPUs, so a runner seats only on a host whose sandboxes request under one CPU.
+The fleet-wide 30-minute rule and the queue-time p90 rule both missed the
+first waits on 2026-12-01 (a 12-minute customer wait on `16vcpu-32gb`, then
+23 minutes on `16vcpu-64gb`): the first is too slow for one pool, and the
+second averages every Linux job. Over the 14 days to 2026-12-01 this
+condition held 13 times across the two pools, about once a day.
+
+Each pool keeps its `minWarmPoolFloor` warm runners out of sandbox reclaim
+(`protectFloorFromSandboxes`), and queued jobs past that floor get Pending
+Pods even when no host has a seat (the load tier is capped at empty-fleet
+seats, `PoolDemand.LoadSeats`), which starts a host reservation. When it
+fires:
+
+1. The pool's runner Pods: Pending ones and their scheduler reason
+   (`Insufficient cpu` means no host has 30 free CPUs). No Pod at all for a
+   queued job means the allocator granted nothing: check
+   `tuist_runners_autoscaler_allocated_replicas` and `_queued_jobs`.
+2. Whether a host is reserved for the pool (`tuist.dev/reserved-for`) and
+   whether hosts are out for `tuist.dev/disk-guard`.
+3. Sandbox CPU per host: agent `sandboxd` and `remote-execution-workers`
+   Pods in `tuist-sandboxes`. A reservation cannot clear a host whose
+   sandboxes hold more than one CPU; the job waits until one shrinks or ends.
+
+### Linux sandboxes refused for room fleet-wide
+
+More than two Linux sandbox creates or archive restores in 15 minutes found
+no node with room. Rule `sandboxes-linux-refused-for-room`, folder `Alerts`,
+group `Sandboxes`, recorded in
+[`sandbox-refusal-alert-rules.json`](sandbox-refusal-alert-rules.json) and
+created through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`. Merging the file does not provision Grafana:
+change the live rule and the file together.
+
+```promql
+sum by (cluster, env) (
+  increase(tuist_sandboxes_refusals_total{env="production", platform="linux"}[15m])
+) > 2
+```
+
+- Pending period 5 minutes; severity warning; no `affected_service`.
+  `noDataState` OK: the counter has no series until a server pod refuses.
+- The server counts a refusal once per create, after `capacity_wait_ms`, and
+  once per failed archive restore (`Tuist.Sandboxes.count_refusal/3`).
+- `test-sandbox-refusal-alert.sh` checks the expression with promtool.
+
+On 2026-12-02 every Linux node refused Amp Orb restores on its disk budget
+from about 09:50 to 12:00 UTC (12 on `disk_budget`, 3 on `cpu`), and the
+Orbs stayed unreachable without a page; an isolated refusal at 12:03 came
+after it, which this rule ignores. When it fires:
+
+1. The server's `reason=:no_capacity` log lines: their `refusals=` list
+   names each node's reason (`disk_budget`, `cpu`, `memory`,
+   `growth_failed`).
+2. Nodes out for `tuist.dev/disk-guard` or `tuist.dev/reserved-for`, and
+   whether a `sandboxd` rollout or node replacement just shrank the fleet.
+3. Errored rows on the refusing nodes whose jails the node still reports:
+   they hold disk until deleted.
 
 ### Runner fleet out of macOS capacity
 
@@ -5863,6 +5965,54 @@ instance's floor is too small for its read concurrency. Sheds without a
 matching rise in that counter come from the other read sites, which stay
 try-only: they are reached holding admission from another path, so waiting
 there would be hold-and-wait on the pool they are waiting for.
+
+### Kura remote-execution read shed burst
+
+Live as [rule `kura-reapi-shed-burst`](https://tuist.grafana.net/alerting/grafana/kura-reapi-shed-burst/view) since 2026-12-01.
+
+```promql
+max by (cluster, region, pod) (
+  increase(kura_capacity_sheds_total_total{kind="reapi_materialization"}[1h])
+  * on (cluster, pod) group_left(region) sgn(topk by (cluster, pod) (1, timestamp((max by (cluster, pod, region) (kura_node_geo_info{cluster="tuist-production"})))))
+)
+```
+
+- Threshold: `> 1000`, as a separate threshold expression on `A`; the alert
+  value is the pod's sheds in the last hour
+- Pending period: none (group `Cache` evaluates every 5 minutes)
+- Severity: warning
+- Production Pulse only (`cg3i1jh2k1v5sb`). Folder `Alerts`, group `Cache`.
+  No contact point on the rule: the policy tree sends it to Slack, and it
+  never pages. **No Data: Normal**, **Error: Error** (a failed evaluation
+  raises a `DatasourceError` alert; the Grafana API used to create it does not
+  accept Keep Last State).
+- Summary: `Kura pod {{ $labels.pod }} in {{ $labels.region }} refused
+  {{ $values.A.Value | printf "%.0f" }} remote-execution reads at the
+  materialization limit in the last hour ({{ $labels.cluster }})`
+- Recorded in
+  [`kura-materialization-shed-burst-alert-rules.json`](kura-materialization-shed-burst-alert-rules.json)
+  (UID `kura-reapi-shed-burst`) and tested by
+  `test-kura-materialization-shed-burst-alert.py` with promtool. Grafana does
+  not import the JSON; publish rule changes separately.
+
+The kura-controller's learned memory floor (`memory_autosize.go`) responds
+only to `reapi_materialization` sheds. It raises an instance's floor one band
+once a pod sheds at least 10 in a six-hour window, up to the plan's
+`spec.memoryFloorMaxMib` (Enterprise 4096 MiB, Pro 2048 MiB, Air none), and
+each raise rolls the pods. This rule therefore also signals that a floor is
+about to grow. After it fires, read the instance's `status.memoryAutosize`:
+`floorMib` above `spec.memoryFloorMib` means the floor grew, and
+`scheduleCapMib` means the scheduler could not place the larger floor. If an
+instance at its max keeps firing, it needs a plan or profile decision, not
+more autosizing.
+
+**Kura shedding remote-execution reads** fires at more than 10 sheds in
+15 minutes, which is pool saturation of any size. This rule picks out the
+bursts that slow a build. The threshold comes from the 30 days to 2026-12-01.
+Pinterest's us-east pod 1 had five bursts between 2026-11-20 and 11-26, of
+1,251 to about 24,000 sheds in an hour. Every other pod stayed at or below
+217 in any hour: Pinterest's pod 0 reached 217 on 11-17, and n26's us-east
+pod 1 reached 58 on 11-24 (57 that day). The rule fires on each Pinterest burst and on nothing else.
 
 ### Kura shedding remote-execution writes
 
@@ -9904,6 +10054,116 @@ count both pipelines should agree on (all other spans are sampled to 5%). A is
 from Tempo's metrics generator; D is `$A / $B < 0.9 && $B >= 50`. Unpause only
 after previewing B: the span-metrics series and their environment label were
 not verified, and an empty B reads as healthy.
+
+### Threat indicator rules
+
+Three rules in folder `Alerts`, group **Threat indicators**, watch for the
+fingerprints of the ARTEX autonomous pentest platform from Bitrise's incident
+report (<https://bitrise.io/artex-incident-report>, Nov 19, 2026). They are
+recorded in
+[`threat-indicator-alert-rules.json`](threat-indicator-alert-rules.json) and
+checked by `test-threat-indicator-alerts.py`. They are not provisioned yet:
+create them through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true` once approved, and change the live rule and the
+file together afterwards. All three are production only, read Pulse SQL
+(`pulse-sql`), fire with no pending period, and route through the policy tree
+(`#notifications`).
+
+| Rule | UID |
+| --- | --- |
+| Threat indicator observed | `threat-indicator-observed` |
+| Attack-tool fingerprint at ingress | `threat-indicator-ingress-fingerprint` |
+| Sign-in attempts across many usernames | `threat-indicator-sign-in-username-spray` |
+
+#### Threat indicator observed
+
+The server detector is data-driven: `:tuist, :threat_indicator_rules` in
+`server/config/config.exs` supplies ordered `{label, matcher}` pairs for
+`user_agent`, `path`, `address`, `name` and `email`. Matchers are compiled
+regexes or lists of lowercase exact values (exact matching ignores case).
+Use 1–64 lowercase letters and underscores in labels to preserve the Pulse
+`field:label` extraction contract. Requests emit every matching rule; names
+and emails use the first match in configuration order. An empty field list
+disables detection for that field. ARTEX is the initial rule set, not a
+special case in the matcher.
+
+The detector reads the application configuration on each call and validates
+each changed configuration snapshot before matching. Invalid fields, labels,
+matcher types, exact-value lists or regexes are skipped; valid sibling rules
+continue matching. Invalid configuration emits a warning with only a rejected
+entry count, never the configuration values. Duplicate fields are rejected
+after the first occurrence. A wholly invalid configuration disables detection
+rather than failing requests. Regex syntax is validated, but operators must
+still review the cost of valid expressions before deployment.
+
+Validated snapshots are cached locally per node to avoid repeated validation,
+regex compilation and diagnostic logging on requests. Concurrent first reads
+can emit more than one diagnostic; this cache does not distribute configuration
+or delay reading an updated value. Updating defaults
+uses the normal deployment; runtime overrides must converge on every replica
+and be persisted in deployment configuration to survive restarts. There is no
+customer-facing rule API or automatic rule download. The generic server alert
+already handles new labels without SQL changes. Edge challenges and the ingress
+fallback are deliberately separate, reviewed rules; extending server detection
+does not silently expand Cloudflare enforcement.
+
+Detection runs before static-file handling, with a request ID, so successful
+asset responses are covered as well as routed requests and 404s.
+
+`Tuist.ThreatIndicators` logs `threat indicator observed` with a bounded
+`threat_indicator` kind when a request carries a self-labelled pentest user
+agent (`user_agent:pentest_label`), the `norma/0.4` agent-SDK fetcher
+(`user_agent:norma`), a task-numbered canary path (`path:canary`) or a
+published actor address (`address:actor`), and when a user, organization or
+project is created with an intent-id or probe-style name (`name:intent_id`,
+`name:probe`, `name:actor`, `email:probe`, `email:actor`). The rule fires per
+kind on any line in the last 15 minutes.
+
+Find the lines in Pulse with `body LIKE '%] threat indicator observed'`. Request
+lines carry `client_address`, `method` and `request_path`; creation lines carry
+`threat_subject` (`account:<id>` or `project:<id>`). `user_agent:norma` alone
+is weak: other agents built on the same SDK send it. A pentest label, canary
+path or actor address is the tool introducing itself; check what the source
+did around it and whether the Cloudflare rule `artex-fingerprints`
+(`infra/flux/cloudflare-config/artex-fingerprints.yaml`) should move from
+`read_only` to `active`. A probe-named account or project is not proof alone;
+look at the account's sign-up source and activity before suspending it.
+
+`request_id` and `request_path` print before the other metadata and carry
+client-chosen text (Plug accepts any 20–200 byte `x-request-id`), so both
+server queries take the last `client_address=`, `auth_principal=` and
+`threat_indicator=` in the line and match the message at its end;
+`test-threat-indicator-alerts.py` replays injected lines in the metadata order
+of `server/config/config.exs`. Client attribution uses `RemoteIp`'s trusted
+Cloudflare/private-proxy handling, falling back to the socket peer rather
+than trusting arbitrary forwarded headers. The detector additionally requires
+the attributed value to parse as an IP before logging it.
+
+#### Attack-tool fingerprint at ingress
+
+The same user-agent and canary-path patterns over ingress-nginx access lines,
+so requests that never reach the server's endpoint (or fail before it logs)
+are still seen. Access lines carry no host, so the `zzq-random-nonexist` host
+probe is covered only at Cloudflare. The line's first field is a Cloudflare
+edge address; take the client from the server line with the same request ID or
+from Cloudflare Security Events.
+
+#### Sign-in attempts across many usernames
+
+Bitrise's high-confidence behavioural indicator: one source making a single
+sign-in attempt against each of several usernames. Browser sign-in and
+`POST /api/auth` log `authentication attempt` with `auth_outcome`,
+`client_address` and `auth_principal`, an HMAC pseudonym of the email tried
+(keyed with a key derived from the server secret, so emails are never
+logged). The rule counts, per `client_address`, the principals with at most two
+failed attempts in the last hour and fires at four or more. A username tried
+more often (someone retrying a forgotten password) is left out without hiding
+the ones tried once.
+
+Shared egress addresses (offices, VPNs, CI providers) can trip it. Check how
+many principals and attempts the address made and whether any later succeeded;
+the Cloudflare `leaked-credentials-challenge` rule and the sign-in rate limit
+already slow the attempts themselves.
 
 ## Useful investigation queries
 

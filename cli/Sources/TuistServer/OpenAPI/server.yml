@@ -304,7 +304,7 @@ components:
                     x-struct:
                     x-validate:
                   kind:
-                    description: "`test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed."
+                    description: "`test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored."
                     enum:
                       - test
                       - suite
@@ -338,7 +338,7 @@ components:
                     x-struct:
                     x-validate:
                   suite:
-                    description: Empty for a target and for a test outside any suite.
+                    description: Empty for a test outside any suite.
                     type: string
                     x-struct:
                     x-validate:
@@ -876,39 +876,6 @@ components:
       type: integer
       x-struct:
       x-validate:
-    AISubscription:
-      properties:
-        connected:
-          description: Whether credentials are saved for the provider.
-          type: boolean
-          x-struct:
-          x-validate:
-        login_available:
-          description: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-          type: boolean
-          x-struct:
-          x-validate:
-        provider:
-          description: 'The provider. Known values: `claude`, `chatgpt`.'
-          type: string
-          x-struct:
-          x-validate:
-        updated_at:
-          description: When the connection last changed, or null if it was never connected.
-          format: date-time
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - provider
-        - connected
-        - updated_at
-        - login_available
-      title: AISubscription
-      type: object
-      x-struct:
-      x-validate:
     CommandEventArtifact:
       description: It represents an artifact that's associated with a command event (e.g. result bundles)
       properties:
@@ -1156,9 +1123,9 @@ components:
           x-struct:
           x-validate:
       required:
+        - page_size
         - page
         - end_at
-        - page_size
         - total_count
         - total_pages
         - has_next_page
@@ -1276,7 +1243,7 @@ components:
       x-struct:
       x-validate:
     CoverageRuns:
-      description: A page of the test runs with coverage behind a commit or a branch, newest first.
+      description: 'A page of the test runs behind the coverage of a commit or a branch, newest first: those that gathered coverage and those set up to collect it that selective testing skipped whole.'
       properties:
         pagination:
           properties:
@@ -1342,7 +1309,7 @@ components:
                 x-struct:
                 x-validate:
               status:
-                description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
+                description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
                 type: string
                 x-struct:
                 x-validate:
@@ -1545,6 +1512,35 @@ components:
           x-struct:
           x-validate:
       title: CacheActionItemUploadParams
+      type: object
+      x-struct:
+      x-validate:
+    CreateRepositorySnapshotBuild:
+      additionalProperties: false
+      properties:
+        platform:
+          description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
+          enum:
+            - darwin
+            - linux
+          type: string
+          x-struct:
+          x-validate:
+        repository:
+          description: The github.com repository (`owner/name`), connected to one of the account's projects.
+          pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+          type: string
+          x-struct:
+          x-validate:
+        xcode_version:
+          description: '`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.'
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - repository
+      title: CreateRepositorySnapshotBuild
       type: object
       x-struct:
       x-validate:
@@ -3082,7 +3078,7 @@ components:
           x-struct:
           x-validate:
         status:
-          description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
+          description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
           type: string
           x-struct:
           x-validate:
@@ -5013,7 +5009,7 @@ components:
           x-struct:
           x-validate:
         test_impact_run_id:
-          description: "The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list and its `test_impact_run_id`. Omit it on fallbacks and default selective testing."
+          description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests."
           format: uuid
           type: string
           x-struct:
@@ -5466,19 +5462,6 @@ components:
         - started_at
         - inserted_at
       title: MixBuildDetail
-      type: object
-      x-struct:
-      x-validate:
-    ChatGPTSubscriptionLoginStatus:
-      properties:
-        status:
-          description: 'Known values: `pending`, `connected`.'
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - status
-      title: ChatGPTSubscriptionLoginStatus
       type: object
       x-struct:
       x-validate:
@@ -7176,8 +7159,8 @@ components:
         - id
         - unit
         - value
-        - previous_value
         - points
+        - previous_value
       title: PulseWidget
       type: object
       x-struct:
@@ -7494,9 +7477,9 @@ components:
               x-struct:
               x-validate:
           required:
+            - page_size
             - page
             - end_at
-            - page_size
             - total_count
             - total_pages
             - has_next_page
@@ -9607,6 +9590,37 @@ components:
         - macos_version
         - is_ci
       title: TestRun
+      type: object
+      x-struct:
+      x-validate:
+    RunnerMacOSVersion:
+      properties:
+        default:
+          type: boolean
+          x-struct:
+          x-validate:
+        label:
+          type: string
+          x-struct:
+          x-validate:
+        os_version:
+          type: string
+          x-struct:
+          x-validate:
+        xcode_versions:
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - os_version
+        - label
+        - default
+        - xcode_versions
+      title: RunnerMacOSVersion
       type: object
       x-struct:
       x-validate:
@@ -13361,51 +13375,6 @@ components:
       type: object
       x-struct:
       x-validate:
-    AISubscriptions:
-      properties:
-        subscriptions:
-          items:
-            properties:
-              connected:
-                description: Whether credentials are saved for the provider.
-                type: boolean
-                x-struct:
-                x-validate:
-              login_available:
-                description: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                type: boolean
-                x-struct:
-                x-validate:
-              provider:
-                description: 'The provider. Known values: `claude`, `chatgpt`.'
-                type: string
-                x-struct:
-                x-validate:
-              updated_at:
-                description: When the connection last changed, or null if it was never connected.
-                format: date-time
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-            required:
-              - provider
-              - connected
-              - updated_at
-              - login_available
-            title: AISubscription
-            type: object
-            x-struct:
-            x-validate:
-          type: array
-          x-struct:
-          x-validate:
-      required:
-        - subscriptions
-      title: AISubscriptions
-      type: object
-      x-struct:
-      x-validate:
     GradleBuildsIndexPage:
       default: 1
       description: The page number to return.
@@ -13521,6 +13490,143 @@ components:
       title: ArtifactUploadID
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.ArtifactUploadId
+      x-validate:
+    RepositorySnapshotBuildDetails:
+      additionalProperties: false
+      properties:
+        account_id:
+          type: integer
+          x-struct:
+          x-validate:
+        agent_environment_id:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        environment_name:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        error_message:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        finished_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        inserted_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        logs_available:
+          type: boolean
+          x-struct:
+          x-validate:
+        logs_complete:
+          type: boolean
+          x-struct:
+          x-validate:
+        logs_truncated:
+          type: boolean
+          x-struct:
+          x-validate:
+        platform:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        repository:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        setup_sha256:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        snapshot_id:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        started_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        state:
+          description: building, ready, failed or cancelled
+          type: string
+          x-struct:
+          x-validate:
+        stderr:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        stdout:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        template:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        template_tag:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        updated_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        vcpus:
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - account_id
+        - agent_environment_id
+        - environment_name
+        - error_message
+        - finished_at
+        - id
+        - inserted_at
+        - logs_available
+        - logs_complete
+        - logs_truncated
+        - platform
+        - repository
+        - setup_sha256
+        - snapshot_id
+        - started_at
+        - state
+        - stderr
+        - stdout
+        - template
+        - template_tag
+        - updated_at
+        - vcpus
+      title: RepositorySnapshotBuildDetails
+      type: object
+      x-struct:
       x-validate:
     CrashReportParams:
       description: Parameters to upload a single crash report.
@@ -14077,6 +14183,17 @@ components:
           type: string
           x-struct:
           x-validate:
+        gradle:
+          description: 'Gradle only: the scope the invocation tests.'
+          properties:
+            scheme:
+              description: The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+              type: string
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
         mix:
           description: 'Mix only: the scope the invocation tests.'
           properties:
@@ -14108,7 +14225,7 @@ components:
           x-struct:
           x-validate:
         scope:
-          description: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+          description: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
           maxLength: 1024
           minLength: 1
           type: string
@@ -14139,6 +14256,183 @@ components:
         - build_system
         - commit_sha
       title: ResolveTestImpactBaselineParams
+      type: object
+      x-struct:
+      x-validate:
+    RepositorySnapshotBuilds:
+      additionalProperties: false
+      properties:
+        builds:
+          items:
+            additionalProperties: false
+            properties:
+              account_id:
+                type: integer
+                x-struct:
+                x-validate:
+              agent_environment_id:
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              environment_name:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              error_message:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              finished_at:
+                format: date-time
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              id:
+                format: uuid
+                type: string
+                x-struct:
+                x-validate:
+              inserted_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              logs_available:
+                type: boolean
+                x-struct:
+                x-validate:
+              logs_complete:
+                type: boolean
+                x-struct:
+                x-validate:
+              logs_truncated:
+                type: boolean
+                x-struct:
+                x-validate:
+              platform:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              repository:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              setup_sha256:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              snapshot_id:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              started_at:
+                format: date-time
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              state:
+                description: building, ready, failed or cancelled
+                type: string
+                x-struct:
+                x-validate:
+              template:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              template_tag:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              updated_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              vcpus:
+                type: integer
+                x-struct:
+                x-validate:
+            required:
+              - account_id
+              - agent_environment_id
+              - environment_name
+              - error_message
+              - finished_at
+              - id
+              - inserted_at
+              - logs_available
+              - logs_complete
+              - logs_truncated
+              - platform
+              - repository
+              - setup_sha256
+              - snapshot_id
+              - started_at
+              - state
+              - template
+              - template_tag
+              - updated_at
+              - vcpus
+            title: RepositorySnapshotBuild
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+        pagination_metadata:
+          additionalProperties: false
+          properties:
+            current_page:
+              type: integer
+              x-struct:
+              x-validate:
+            has_next_page:
+              type: boolean
+              x-struct:
+              x-validate:
+            has_previous_page:
+              type: boolean
+              x-struct:
+              x-validate:
+            page_size:
+              type: integer
+              x-struct:
+              x-validate:
+            total_count:
+              type: integer
+              x-struct:
+              x-validate:
+            total_pages:
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - current_page
+            - has_next_page
+            - has_previous_page
+            - page_size
+            - total_count
+            - total_pages
+          title: SandboxPagination
+          type: object
+          x-struct:
+          x-validate:
+      required:
+        - builds
+        - pagination_metadata
+      title: RepositorySnapshotBuilds
       type: object
       x-struct:
       x-validate:
@@ -14419,44 +14713,6 @@ components:
         - actions
         - tests
       title: OnceRunDetail
-      type: object
-      x-struct:
-      x-validate:
-    ChatGPTSubscriptionLogin:
-      properties:
-        expires_at:
-          description: When the sign-in expires.
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-        interval:
-          description: The minimum number of seconds between polls.
-          type: integer
-          x-struct:
-          x-validate:
-        login_id:
-          description: The opaque ID to poll and cancel the sign-in with.
-          type: string
-          x-struct:
-          x-validate:
-        user_code:
-          description: The code the user enters on the verification page.
-          type: string
-          x-struct:
-          x-validate:
-        verification_url:
-          description: The OpenAI page where the user enters the code.
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - login_id
-        - user_code
-        - verification_url
-        - interval
-        - expires_at
-      title: ChatGPTSubscriptionLogin
       type: object
       x-struct:
       x-validate:
@@ -14851,9 +15107,9 @@ components:
               x-struct:
               x-validate:
           required:
+            - page_size
             - page
             - end_at
-            - page_size
             - total_count
             - total_pages
             - has_next_page
@@ -15938,6 +16194,12 @@ components:
           enum:
             - linux
             - darwin
+          type: string
+          x-struct:
+          x-validate:
+        repository:
+          description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
+          pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
           type: string
           x-struct:
           x-validate:
@@ -17052,8 +17314,8 @@ components:
               - id
               - unit
               - value
-              - previous_value
               - points
+              - previous_value
             title: PulseWidget
             type: object
             x-struct:
@@ -18503,45 +18765,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - tool_version
-        - memory_gb
-        - execution_path
-        - status_message
-        - queued_at
-        - exit_code
-        - duration_ms
-        - queue_ms
-        - errors
-        - worker
-        - stderr_size_bytes
-        - cached_result
-        - stdout_truncated
-        - do_not_cache
-        - stderr
-        - mnemonic
-        - output_paths
-        - status_code
-        - platform
-        - stdout
-        - target
-        - arguments
-        - id
-        - environment
-        - action_digest
-        - invocation_id
-        - stdout_size_bytes
-        - input_fetch_ms
-        - stderr_truncated
-        - timeout_ms
-        - arguments_truncated
-        - tool_name
-        - output_count
-        - sandbox_id
-        - working_directory
         - timestamps
+        - errors
+        - working_directory
+        - output_count
+        - status_code
         - configuration_id
+        - stdout_size_bytes
+        - sandbox_id
+        - mnemonic
+        - tool_version
+        - cached_result
+        - stderr_truncated
+        - duration_ms
+        - environment
+        - queued_at
+        - execution_path
+        - stderr_size_bytes
+        - status_message
+        - stderr
+        - worker
+        - target
+        - tool_name
+        - memory_gb
+        - timeout_ms
+        - queue_ms
+        - stdout
+        - stdout_truncated
+        - action_digest
+        - id
         - execution_ms
         - output_upload_ms
+        - arguments_truncated
+        - platform
+        - output_paths
+        - arguments
+        - invocation_id
+        - do_not_cache
+        - exit_code
+        - input_fetch_ms
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -20281,7 +20543,7 @@ components:
           x-struct:
           x-validate:
         os_version:
-          description: The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+          description: 'The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.'
           nullable: true
           type: string
           x-struct:
@@ -21900,6 +22162,131 @@ components:
       type: string
       x-struct:
       x-validate:
+    RepositorySnapshotBuild:
+      additionalProperties: false
+      properties:
+        account_id:
+          type: integer
+          x-struct:
+          x-validate:
+        agent_environment_id:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        environment_name:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        error_message:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        finished_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        inserted_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        logs_available:
+          type: boolean
+          x-struct:
+          x-validate:
+        logs_complete:
+          type: boolean
+          x-struct:
+          x-validate:
+        logs_truncated:
+          type: boolean
+          x-struct:
+          x-validate:
+        platform:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        repository:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        setup_sha256:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        snapshot_id:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        started_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        state:
+          description: building, ready, failed or cancelled
+          type: string
+          x-struct:
+          x-validate:
+        template:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        template_tag:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        updated_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        vcpus:
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - account_id
+        - agent_environment_id
+        - environment_name
+        - error_message
+        - finished_at
+        - id
+        - inserted_at
+        - logs_available
+        - logs_complete
+        - logs_truncated
+        - platform
+        - repository
+        - setup_sha256
+        - snapshot_id
+        - started_at
+        - state
+        - template
+        - template_tag
+        - updated_at
+        - vcpus
+      title: RepositorySnapshotBuild
+      type: object
+      x-struct:
+      x-validate:
     SandboxResourceLimits:
       additionalProperties: false
       properties:
@@ -22183,6 +22570,17 @@ components:
           type: string
           x-struct:
           x-validate:
+        gradle:
+          description: 'Gradle only: the scope the invocation tests.'
+          properties:
+            scheme:
+              description: The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+              type: string
+              x-struct:
+              x-validate:
+          type: object
+          x-struct:
+          x-validate:
         head_sha:
           description: The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
           type: string
@@ -22241,7 +22639,7 @@ components:
           x-struct:
           x-validate:
         scope:
-          description: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+          description: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
           maxLength: 1024
           minLength: 1
           type: string
@@ -22322,6 +22720,42 @@ components:
       x-validate:
     RunnerCatalog:
       properties:
+        macos_os_versions:
+          description: The macOS releases macOS profiles can run on, each with the Xcode versions built for it.
+          items:
+            properties:
+              default:
+                type: boolean
+                x-struct:
+                x-validate:
+              label:
+                type: string
+                x-struct:
+                x-validate:
+              os_version:
+                type: string
+                x-struct:
+                x-validate:
+              xcode_versions:
+                items:
+                  type: string
+                  x-struct:
+                  x-validate:
+                type: array
+                x-struct:
+                x-validate:
+            required:
+              - os_version
+              - label
+              - default
+              - xcode_versions
+            title: RunnerMacOSVersion
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
         os_versions:
           items:
             properties:
@@ -24902,6 +25336,12 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                repository:
+                  description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+                  type: string
+                  x-struct:
+                  x-validate:
                 template:
                   description: Sandbox template name.
                   pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
@@ -25458,94 +25898,6 @@ paths:
       summary: Get a runner job.
       tags:
         - Runners
-  /api/me/ai-subscriptions/{provider}:
-    delete:
-      callbacks: {}
-      description: Deletes the provider's saved credentials and any pending sign-in. It does not revoke the authorization at the provider.
-      operationId: disconnectAISubscription
-      parameters:
-        - description: The provider to disconnect.
-          in: path
-          name: provider
-          required: true
-          schema:
-            enum:
-              - chatgpt
-              - claude
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  subscriptions:
-                    items:
-                      properties:
-                        connected:
-                          description: Whether credentials are saved for the provider.
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        login_available:
-                          description: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        provider:
-                          description: 'The provider. Known values: `claude`, `chatgpt`.'
-                          type: string
-                          x-struct:
-                          x-validate:
-                        updated_at:
-                          description: When the connection last changed, or null if it was never connected.
-                          format: date-time
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                      required:
-                        - provider
-                        - connected
-                        - updated_at
-                        - login_available
-                      title: AISubscription
-                      type: object
-                      x-struct:
-                      x-validate:
-                    type: array
-                    x-struct:
-                    x-validate:
-                required:
-                  - subscriptions
-                title: AISubscriptions
-                type: object
-                x-struct:
-                x-validate:
-          description: The user's AI subscriptions
-        '401':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You need to be authenticated to access this resource
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Only a signed-in user can manage AI subscriptions
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: AI subscriptions are not available to this user
-      summary: Disconnects one of the signed-in user's AI subscriptions
-      tags:
-        - AI subscriptions
   /api/cache:
     get:
       callbacks: {}
@@ -26218,112 +26570,6 @@ paths:
       summary: Returns a preview with a given id.
       tags:
         - Previews
-  /api/me/ai-subscriptions/claude:
-    put:
-      callbacks: {}
-      description: Saves the subscription token `claude setup-token` prints, replacing any saved one. Tuist validates its format only, not that the subscription can serve requests. The token is never returned.
-      operationId: connectClaudeSubscription
-      parameters: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              properties:
-                token:
-                  description: The token `claude setup-token` prints. Not an Anthropic API key.
-                  type: string
-                  x-struct:
-                  x-validate:
-              required:
-                - token
-              type: object
-              x-struct:
-              x-validate:
-        description: Claude subscription token
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  subscriptions:
-                    items:
-                      properties:
-                        connected:
-                          description: Whether credentials are saved for the provider.
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        login_available:
-                          description: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        provider:
-                          description: 'The provider. Known values: `claude`, `chatgpt`.'
-                          type: string
-                          x-struct:
-                          x-validate:
-                        updated_at:
-                          description: When the connection last changed, or null if it was never connected.
-                          format: date-time
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                      required:
-                        - provider
-                        - connected
-                        - updated_at
-                        - login_available
-                      title: AISubscription
-                      type: object
-                      x-struct:
-                      x-validate:
-                    type: array
-                    x-struct:
-                    x-validate:
-                required:
-                  - subscriptions
-                title: AISubscriptions
-                type: object
-                x-struct:
-                x-validate:
-          description: The user's AI subscriptions
-        '401':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You need to be authenticated to access this resource
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Only a signed-in user can manage AI subscriptions
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: AI subscriptions are not available to this user
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The token is not a Claude subscription token
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The token could not be saved
-      summary: Connects the signed-in user's Claude subscription
-      tags:
-        - AI subscriptions
   /api/projects/{account_handle}/{project_handle}/tests/test-cases/{test_case_id}:
     get:
       callbacks: {}
@@ -26970,7 +27216,7 @@ paths:
                           x-struct:
                           x-validate:
                         os_version:
-                          description: The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                          description: 'The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.'
                           nullable: true
                           type: string
                           x-struct:
@@ -27115,7 +27361,7 @@ paths:
                   x-struct:
                   x-validate:
                 os_version:
-                  description: An available Ubuntu release for Linux profiles, for example ubuntu-24.04. Defaults to the catalog default.
+                  description: "An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default."
                   type: string
                   x-struct:
                   x-validate:
@@ -27189,7 +27435,7 @@ paths:
                     x-struct:
                     x-validate:
                   os_version:
-                    description: The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                    description: 'The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.'
                     nullable: true
                     type: string
                     x-struct:
@@ -27894,7 +28140,7 @@ paths:
                             x-struct:
                             x-validate:
                           kind:
-                            description: "`test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed."
+                            description: "`test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored."
                             enum:
                               - test
                               - suite
@@ -27928,7 +28174,7 @@ paths:
                             x-struct:
                             x-validate:
                           suite:
-                            description: Empty for a target and for a test outside any suite.
+                            description: Empty for a test outside any suite.
                             type: string
                             x-struct:
                             x-validate:
@@ -31884,8 +32130,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - previous_value
                         - points
+                        - previous_value
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -40625,9 +40871,9 @@ paths:
                         x-struct:
                         x-validate:
                     required:
+                      - page_size
                       - page
                       - end_at
-                      - page_size
                       - total_count
                       - total_pages
                       - has_next_page
@@ -41427,131 +41673,6 @@ paths:
       summary: List the volumes mounted by a runner job.
       tags:
         - Runners
-  /api/me/ai-subscriptions/chatgpt/login:
-    delete:
-      callbacks: {}
-      description: Discards the pending sign-in. A ChatGPT subscription that is already connected stays connected.
-      operationId: cancelChatGPTSubscriptionLogin
-      parameters:
-        - description: The opaque sign-in ID that `startChatGPTSubscriptionLogin` returned.
-          in: query
-          name: login_id
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '204':
-          description: The sign-in was cancelled
-        '401':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You need to be authenticated to access this resource
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Only a signed-in user can manage AI subscriptions
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: No pending sign-in has that ID, or AI subscriptions are not available
-      summary: Cancels a pending ChatGPT sign-in
-      tags:
-        - AI subscriptions
-    post:
-      callbacks: {}
-      description: Starts an OpenAI device sign-in. Show the user the verification URL and code, then poll with the login ID no faster than `interval` seconds until it connects or `expires_at` passes. Saved credentials stay until the sign-in succeeds.
-      operationId: startChatGPTSubscriptionLogin
-      parameters: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  expires_at:
-                    description: When the sign-in expires.
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  interval:
-                    description: The minimum number of seconds between polls.
-                    type: integer
-                    x-struct:
-                    x-validate:
-                  login_id:
-                    description: The opaque ID to poll and cancel the sign-in with.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  user_code:
-                    description: The code the user enters on the verification page.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  verification_url:
-                    description: The OpenAI page where the user enters the code.
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - login_id
-                  - user_code
-                  - verification_url
-                  - interval
-                  - expires_at
-                title: ChatGPTSubscriptionLogin
-                type: object
-                x-struct:
-                x-validate:
-          description: The pending sign-in
-        '401':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You need to be authenticated to access this resource
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Only a signed-in user can manage AI subscriptions
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: AI subscriptions are not available to this user
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Too many sign-in attempts. Try again in a few minutes.
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: OpenAI could not start the sign-in
-        '503':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: ChatGPT sign-in is not configured on this server
-      summary: Starts connecting the signed-in user's ChatGPT subscription
-      tags:
-        - AI subscriptions
   /api/projects/{account_handle}/{project_handle}/cache/clean:
     put:
       callbacks: {}
@@ -43124,45 +43245,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - tool_version
-                  - memory_gb
-                  - execution_path
-                  - status_message
-                  - queued_at
-                  - exit_code
-                  - duration_ms
-                  - queue_ms
-                  - errors
-                  - worker
-                  - stderr_size_bytes
-                  - cached_result
-                  - stdout_truncated
-                  - do_not_cache
-                  - stderr
-                  - mnemonic
-                  - output_paths
-                  - status_code
-                  - platform
-                  - stdout
-                  - target
-                  - arguments
-                  - id
-                  - environment
-                  - action_digest
-                  - invocation_id
-                  - stdout_size_bytes
-                  - input_fetch_ms
-                  - stderr_truncated
-                  - timeout_ms
-                  - arguments_truncated
-                  - tool_name
-                  - output_count
-                  - sandbox_id
-                  - working_directory
                   - timestamps
+                  - errors
+                  - working_directory
+                  - output_count
+                  - status_code
                   - configuration_id
+                  - stdout_size_bytes
+                  - sandbox_id
+                  - mnemonic
+                  - tool_version
+                  - cached_result
+                  - stderr_truncated
+                  - duration_ms
+                  - environment
+                  - queued_at
+                  - execution_path
+                  - stderr_size_bytes
+                  - status_message
+                  - stderr
+                  - worker
+                  - target
+                  - tool_name
+                  - memory_gb
+                  - timeout_ms
+                  - queue_ms
+                  - stdout
+                  - stdout_truncated
+                  - action_digest
+                  - id
                   - execution_ms
                   - output_upload_ms
+                  - arguments_truncated
+                  - platform
+                  - output_paths
+                  - arguments
+                  - invocation_id
+                  - do_not_cache
+                  - exit_code
+                  - input_fetch_ms
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -47701,6 +47822,483 @@ paths:
       summary: List the project's remote actions running and queued right now.
       tags:
         - Remote execution
+  /api/accounts/{account_handle}/sandboxes/snapshot-builds:
+    get:
+      callbacks: {}
+      operationId: listRepositorySnapshotBuilds
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page
+          required: false
+          schema:
+            maximum: 100000
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page_size
+          required: false
+          schema:
+            maximum: 100
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  builds:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        account_id:
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        agent_environment_id:
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        environment_name:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        error_message:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        finished_at:
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        id:
+                          format: uuid
+                          type: string
+                          x-struct:
+                          x-validate:
+                        inserted_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        logs_available:
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        logs_complete:
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        logs_truncated:
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        platform:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        repository:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        setup_sha256:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        snapshot_id:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        started_at:
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        state:
+                          description: building, ready, failed or cancelled
+                          type: string
+                          x-struct:
+                          x-validate:
+                        template:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        template_tag:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        vcpus:
+                          type: integer
+                          x-struct:
+                          x-validate:
+                      required:
+                        - account_id
+                        - agent_environment_id
+                        - environment_name
+                        - error_message
+                        - finished_at
+                        - id
+                        - inserted_at
+                        - logs_available
+                        - logs_complete
+                        - logs_truncated
+                        - platform
+                        - repository
+                        - setup_sha256
+                        - snapshot_id
+                        - started_at
+                        - state
+                        - template
+                        - template_tag
+                        - updated_at
+                        - vcpus
+                      title: RepositorySnapshotBuild
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                  pagination_metadata:
+                    additionalProperties: false
+                    properties:
+                      current_page:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      has_next_page:
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      has_previous_page:
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      page_size:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      total_count:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      total_pages:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                    required:
+                      - current_page
+                      - has_next_page
+                      - has_previous_page
+                      - page_size
+                      - total_count
+                      - total_pages
+                    title: SandboxPagination
+                    type: object
+                    x-struct:
+                    x-validate:
+                required:
+                  - builds
+                  - pagination_metadata
+                title: RepositorySnapshotBuilds
+                type: object
+                x-struct:
+                x-validate:
+          description: Builds
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid pagination
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List repository snapshot setup builds (30-day history). Requires account administration.
+      tags:
+        - Sandboxes
+    post:
+      callbacks: {}
+      description: "Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one."
+      operationId: createRepositorySnapshotBuild
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                platform:
+                  description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
+                  enum:
+                    - darwin
+                    - linux
+                  type: string
+                  x-struct:
+                  x-validate:
+                repository:
+                  description: The github.com repository (`owner/name`), connected to one of the account's projects.
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+                  type: string
+                  x-struct:
+                  x-validate:
+                xcode_version:
+                  description: '`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.'
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - repository
+              title: CreateRepositorySnapshotBuild
+              type: object
+              x-struct:
+              x-validate:
+        description: Build params
+        required: false
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  account_id:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  agent_environment_id:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  environment_name:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  error_message:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  finished_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  inserted_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  logs_available:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  logs_complete:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  logs_truncated:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  platform:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  repository:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  setup_sha256:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  snapshot_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  started_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: building, ready, failed or cancelled
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template_tag:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  vcpus:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - account_id
+                  - agent_environment_id
+                  - environment_name
+                  - error_message
+                  - finished_at
+                  - id
+                  - inserted_at
+                  - logs_available
+                  - logs_complete
+                  - logs_truncated
+                  - platform
+                  - repository
+                  - setup_sha256
+                  - snapshot_id
+                  - started_at
+                  - state
+                  - template
+                  - template_tag
+                  - updated_at
+                  - vcpus
+                title: RepositorySnapshotBuild
+                type: object
+                x-struct:
+                x-validate:
+          description: Build
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: A build of the same snapshot is running
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Nothing prepares the repository's sandboxes
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Build a repository's snapshot now.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/builds/metrics/duration:
     get:
       callbacks: {}
@@ -50309,9 +50907,9 @@ paths:
                         x-struct:
                         x-validate:
                     required:
+                      - page_size
                       - page
                       - end_at
-                      - page_size
                       - total_count
                       - total_pages
                       - has_next_page
@@ -52149,6 +52747,17 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                gradle:
+                  description: 'Gradle only: the scope the invocation tests.'
+                  properties:
+                    scheme:
+                      description: The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                      type: string
+                      x-struct:
+                      x-validate:
+                  type: object
+                  x-struct:
+                  x-validate:
                 mix:
                   description: 'Mix only: the scope the invocation tests.'
                   properties:
@@ -52180,7 +52789,7 @@ paths:
                   x-struct:
                   x-validate:
                 scope:
-                  description: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+                  description: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                   maxLength: 1024
                   minLength: 1
                   type: string
@@ -55731,7 +56340,7 @@ paths:
   /api/projects/{account_handle}/{project_handle}/tests/coverage/runs:
     get:
       callbacks: {}
-      description: "One page of the runs with coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's."
+      description: "One page of the runs behind the coverage of a commit (`git_commit_sha`) or, otherwise, of those that named a branch, newest first. Runs set up to collect coverage that selective testing skipped whole are listed as `partial`, with no lines. Runs from a dirty checkout are listed as `discarded`: their coverage doesn't join the commit's."
       operationId: listCoverageRuns
       parameters:
         - description: The handle of the account.
@@ -55808,7 +56417,7 @@ paths:
           content:
             application/json:
               schema:
-                description: A page of the test runs with coverage behind a commit or a branch, newest first.
+                description: 'A page of the test runs behind the coverage of a commit or a branch, newest first: those that gathered coverage and those set up to collect it that selective testing skipped whole.'
                 properties:
                   pagination:
                     properties:
@@ -55874,7 +56483,7 @@ paths:
                           x-struct:
                           x-validate:
                         status:
-                          description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
+                          description: "`full`: the run measured everything it was asked to. `partial`: it skipped tests on purpose, such as through selective testing, so it measured only what it ran. A run selective testing skipped whole is `partial` with no lines and a `coverage` of 0. `discarded`: it ran from a dirty checkout, so its coverage doesn't join its commit's. More values can be added."
                           type: string
                           x-struct:
                           x-validate:
@@ -57641,6 +58250,207 @@ paths:
       summary: List a project's notification alert rules.
       tags:
         - Project Notification Alerts
+  /api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}:
+    get:
+      callbacks: {}
+      operationId: getRepositorySnapshotBuild
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: build_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  account_id:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  agent_environment_id:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  environment_name:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  error_message:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  finished_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  inserted_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  logs_available:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  logs_complete:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  logs_truncated:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  platform:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  repository:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  setup_sha256:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  snapshot_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  started_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: building, ready, failed or cancelled
+                    type: string
+                    x-struct:
+                    x-validate:
+                  stderr:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  stdout:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template_tag:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  vcpus:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - account_id
+                  - agent_environment_id
+                  - environment_name
+                  - error_message
+                  - finished_at
+                  - id
+                  - inserted_at
+                  - logs_available
+                  - logs_complete
+                  - logs_truncated
+                  - platform
+                  - repository
+                  - setup_sha256
+                  - snapshot_id
+                  - started_at
+                  - state
+                  - stderr
+                  - stdout
+                  - template
+                  - template_tag
+                  - updated_at
+                  - vcpus
+                title: RepositorySnapshotBuildDetails
+                type: object
+                x-struct:
+                x-validate:
+          description: Build
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Build not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Get a repository snapshot build and retained setup output. Requires account administration.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/cargo/builds/{build_id}:
     get:
       callbacks: {}
@@ -58723,7 +59533,7 @@ paths:
                   x-struct:
                   x-validate:
                 test_impact_run_id:
-                  description: "The impact run whose outcome was `selected`. The plan then holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and each shard read carries the run's whole `skipped_tests` list and its `test_impact_run_id`. Omit it on fallbacks and default selective testing."
+                  description: "The invocation's impact run, whatever its outcome; omit it only when there is none (default selective testing, or a failed selection request). For a run that selected tests, the plan holds only the suites with selected tests, balanced by those tests' durations, and each shard read carries its `skipped_tests` list; any other run plans as without one. For a build system whose plans distribute a selection by module (Mix), the plan balances the modules sent, which should leave out those with nothing selected, and keeps the run: each shard read carries its `test_impact_run_id`, and the run's whole `skipped_tests` list when it selected tests."
                   format: uuid
                   type: string
                   x-struct:
@@ -58919,83 +59729,6 @@ paths:
       summary: Upload a crash report for a test case run.
       tags:
         - Tests
-  /api/me/ai-subscriptions:
-    get:
-      callbacks: {}
-      description: Returns connection metadata for every supported provider. Credentials are never returned.
-      operationId: listAISubscriptions
-      parameters: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  subscriptions:
-                    items:
-                      properties:
-                        connected:
-                          description: Whether credentials are saved for the provider.
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        login_available:
-                          description: Whether the server can connect the provider. ChatGPT needs an OAuth client the operator configures.
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        provider:
-                          description: 'The provider. Known values: `claude`, `chatgpt`.'
-                          type: string
-                          x-struct:
-                          x-validate:
-                        updated_at:
-                          description: When the connection last changed, or null if it was never connected.
-                          format: date-time
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                      required:
-                        - provider
-                        - connected
-                        - updated_at
-                        - login_available
-                      title: AISubscription
-                      type: object
-                      x-struct:
-                      x-validate:
-                    type: array
-                    x-struct:
-                    x-validate:
-                required:
-                  - subscriptions
-                title: AISubscriptions
-                type: object
-                x-struct:
-                x-validate:
-          description: The user's AI subscriptions
-        '401':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You need to be authenticated to access this resource
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Only a signed-in user can manage AI subscriptions
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: AI subscriptions are not available to this user
-      summary: Lists the signed-in user's AI subscriptions
-      tags:
-        - AI subscriptions
   /api/projects/{account_handle}/{project_handle}/cargo/crates:
     get:
       callbacks: {}
@@ -59706,7 +60439,7 @@ paths:
                   x-struct:
                   x-validate:
                 os_version:
-                  description: An available Ubuntu release for Linux profiles, for example ubuntu-24.04. Defaults to the catalog default.
+                  description: "An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default."
                   type: string
                   x-struct:
                   x-validate:
@@ -59768,7 +60501,7 @@ paths:
                     x-struct:
                     x-validate:
                   os_version:
-                    description: The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS.
+                    description: 'The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26.'
                     nullable: true
                     type: string
                     x-struct:
@@ -61632,6 +62365,17 @@ paths:
                   type: string
                   x-struct:
                   x-validate:
+                gradle:
+                  description: 'Gradle only: the scope the invocation tests.'
+                  properties:
+                    scheme:
+                      description: The root project's name, which Gradle coverage runs record as their `scheme`. Only a baseline of the same scheme is picked; absent, any.
+                      type: string
+                      x-struct:
+                      x-validate:
+                  type: object
+                  x-struct:
+                  x-validate:
                 head_sha:
                   description: The pull request head, or the checked-out commit outside pull requests. Used for display and branch history.
                   type: string
@@ -61690,7 +62434,7 @@ paths:
                   x-struct:
                   x-validate:
                 scope:
-                  description: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme` and `mix.scheme`. Omitted for clients that use an unscoped baseline.
+                  description: The stable test invocation scope, matching `scheme` on its test reports. For example, a workspace test group. Takes precedence over the legacy `xcode.scheme`, `mix.scheme` and `gradle.scheme`. Omitted for clients that use an unscoped baseline.
                   maxLength: 1024
                   minLength: 1
                   type: string
@@ -62432,6 +63176,42 @@ paths:
             application/json:
               schema:
                 properties:
+                  macos_os_versions:
+                    description: The macOS releases macOS profiles can run on, each with the Xcode versions built for it.
+                    items:
+                      properties:
+                        default:
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        label:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        os_version:
+                          type: string
+                          x-struct:
+                          x-validate:
+                        xcode_versions:
+                          items:
+                            type: string
+                            x-struct:
+                            x-validate:
+                          type: array
+                          x-struct:
+                          x-validate:
+                      required:
+                        - os_version
+                        - label
+                        - default
+                        - xcode_versions
+                      title: RunnerMacOSVersion
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
                   os_versions:
                     items:
                       properties:
@@ -69417,80 +70197,6 @@ paths:
       summary: Get a Gradle build by ID.
       tags:
         - Gradle
-  /api/me/ai-subscriptions/chatgpt/login/poll:
-    post:
-      callbacks: {}
-      description: Returns `pending` until the user approves the code, then `connected`. Polls sooner than the sign-in's interval return `pending` without asking OpenAI.
-      operationId: pollChatGPTSubscriptionLogin
-      parameters: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              properties:
-                login_id:
-                  description: The opaque sign-in ID that `startChatGPTSubscriptionLogin` returned.
-                  type: string
-                  x-struct:
-                  x-validate:
-              required:
-                - login_id
-              type: object
-              x-struct:
-              x-validate:
-        description: Sign-in
-        required: true
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                properties:
-                  status:
-                    description: 'Known values: `pending`, `connected`.'
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - status
-                title: ChatGPTSubscriptionLoginStatus
-                type: object
-                x-struct:
-                x-validate:
-          description: The sign-in status
-        '401':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: You need to be authenticated to access this resource
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: Only a signed-in user can manage AI subscriptions
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: No pending sign-in has that ID, or AI subscriptions are not available
-        '410':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: The sign-in expired. Start a new one.
-        '502':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Error'
-          description: OpenAI rejected the sign-in. Start a new one.
-      summary: Polls a pending ChatGPT sign-in
-      tags:
-        - AI subscriptions
   /api/projects/{account_handle}/{project_handle}/snapshots/baseline:
     get:
       callbacks: {}

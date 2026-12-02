@@ -55,6 +55,9 @@ type Launcher struct {
 	ExecHook func(req map[string]any, out func(stream string, data []byte)) (exitCode int, handled bool)
 	// RefuseDetach makes Detach fail, as vmm does while its Pod stops.
 	RefuseDetach bool
+	// ConfigureError makes the agent of every instance launched after it is
+	// set answer configure with this error message.
+	ConfigureError string
 
 	starts atomic.Uint64
 }
@@ -78,7 +81,7 @@ func (l *Launcher) Launch(ctx context.Context, spec vm.Spec) (vm.Instance, error
 		spec:       spec,
 		root:       root,
 		done:       make(chan struct{}),
-		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook},
+		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook, ConfigureError: l.ConfigureError},
 		jailed:     spec.JailerEnabled,
 		bootedNow:  time.Now(),
 		sizedMem:   l.SizedMemory,
@@ -506,6 +509,8 @@ type Agent struct {
 	// ExecHook, when set, controls exec behaviour; return false to fall
 	// through to the default (echo cmd, exit 0).
 	ExecHook func(req map[string]any, out func(stream string, data []byte)) (exitCode int, handled bool)
+	// ConfigureError, when set, is the error configure answers.
+	ConfigureError string
 }
 
 type fakeExec struct {
@@ -593,7 +598,13 @@ func (a *Agent) handle(conn net.Conn) {
 	switch req["op"] {
 	case "ping":
 		write(map[string]any{"type": "pong", "uptime_s": time.Since(a.started).Seconds(), "agent_version": "fake"})
-	case "set_time", "configure", "write_file":
+	case "configure":
+		if a.ConfigureError != "" {
+			write(map[string]any{"type": "error", "message": a.ConfigureError})
+			return
+		}
+		write(map[string]any{"type": "ok"})
+	case "set_time", "write_file":
 		write(map[string]any{"type": "ok"})
 	case "kill":
 		target, _ := req["target"].(string)

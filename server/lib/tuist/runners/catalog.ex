@@ -412,8 +412,10 @@ defmodule Tuist.Runners.Catalog do
   # 65 characters, over the 63 a Kubernetes label value takes, so Helm
   # could not create the pool. Tahoe pools keep `-beta`, the names queued
   # rows already carry. `tuist.macosPoolTag` in the chart applies the same
-  # rule.
-  defp macos_release_xcode_tag(version), do: String.replace(xcode_version_tag(version), ~r/-beta$/, "-b")
+  # rule. A bundle shortens `bundle-` to `b` the same way (`b27-macos-27`).
+  defp macos_release_xcode_tag(version) do
+    version |> xcode_version_tag() |> String.replace(~r/-beta$/, "-b") |> String.replace(~r/^bundle-/, "b")
+  end
 
   # Same rule for the Linux OS dimension: the default OS version's pools
   # keep the shape-only names every Linux pool had before profiles could
@@ -437,19 +439,37 @@ defmodule Tuist.Runners.Catalog do
   end
 
   @doc """
-  The Xcode bundle (`Tuist.Environment.runner_macos_bundles/0`) holding a
-  Tahoe macOS profile's Xcode, as its name (`bundle-27`), or `nil`. Bundles are
-  Tahoe images, so a profile on another macOS release has none.
+  The Xcode bundle (`Tuist.Environment.runner_macos_bundles/0`) holding a macOS
+  profile's Xcode on the profile's macOS release, as
+  `%{name:, os_version:}` (`bundle-27` on `macos-26`, `bundle-27-macos-27` on
+  `macos-27`), or `nil`.
   """
   def macos_bundle(%{platform: :macos, xcode_version: xcode_version} = profile) when is_binary(xcode_version) do
-    if Map.get(profile, :os_version) in [nil, @macos_unsuffixed_os_version] do
-      Enum.find_value(Tuist.Environment.runner_macos_bundles(), fn bundle ->
-        if xcode_version in bundle.xcode_versions, do: bundle.name
-      end)
-    end
+    os_version = Map.get(profile, :os_version) || @macos_unsuffixed_os_version
+
+    Enum.find(Tuist.Environment.runner_macos_bundles(), fn bundle ->
+      bundle.os_version == os_version and xcode_version in bundle.xcode_versions
+    end)
   end
 
   def macos_bundle(_profile), do: nil
+
+  @doc """
+  Name of the rack `RunnerPool` of a macOS profile's bundle
+  (`macos_bundle/1`), or `nil` when the rack runs none: the bundle stands in
+  for the Xcode in `site_pool_name/1`. A bundle of a release other than Tahoe
+  is keyed `<bundle>-<release>`, and its pools are named like that release's
+  images (`…-b27-macos-27`, `macos_release_xcode_tag/1`).
+  """
+  def bundle_site_pool_name(%{platform: :macos} = profile) do
+    case macos_bundle(profile) do
+      %{name: name, os_version: os_version} ->
+        site_pool_name(%{profile | xcode_version: String.replace_suffix(name, "-" <> os_version, "")})
+
+      nil ->
+        nil
+    end
+  end
 
   @doc """
   Name of the rack `RunnerPool` that runs a macOS profile: the pool

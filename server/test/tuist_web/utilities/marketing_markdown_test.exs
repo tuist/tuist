@@ -541,6 +541,27 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert MarketingMarkdown.get("/previews") =~ "device builds must be correctly signed"
     assert MarketingMarkdown.get("/previews") =~ "not in a sandbox"
     assert MarketingMarkdown.get("/runners") =~ "/guides/features/runners"
-    assert MarketingMarkdown.get("/pricing") =~ "does not duplicate numeric rates"
+    assert MarketingMarkdown.get("/pricing") =~ "not an account-specific quote"
+  end
+
+  test "pricing includes public allowances, precise compute rates and billing qualifications in English" do
+    markdown = Gettext.with_locale(TuistWeb.Gettext, "es", fn -> MarketingMarkdown.get("/pricing") end)
+
+    assert markdown =~ "| Cache egress | 100 GB | 100 GB; + $0.10 per additional GB | Custom |"
+    assert markdown =~ "| Cache requests | 1M | 1M; + $0.01 per additional 1,000 | Custom |"
+
+    assert markdown =~
+             "| Test Insights | 5M passing test cases | 5M passing test cases; + $2 per additional million | Custom |"
+
+    assert markdown =~ "| macOS (Apple M5 Pro) | 8 | 24 GB | $0.05 |"
+    assert markdown =~ "| Linux (x86-64) | 2 | 4 GB | $0.002 |"
+    assert markdown =~ "| Linux (x86-64) | 2 | 8 GB | $0.0024 |"
+    assert markdown =~ "USD per minute"
+    assert markdown =~ "100 free macOS and 2,500 free Linux minutes every month"
+    assert markdown =~ "storage is $0.10 per GB-month"
+    assert markdown =~ "traffic from Tuist Runners counts at half"
+    assert markdown =~ "tests run on Tuist Runners, are free"
+    assert markdown =~ "legacy billing arrangements and discounts can differ"
+    refute markdown =~ "{{pricing_tables}}"
   end
 end

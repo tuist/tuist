@@ -188,6 +188,52 @@ struct CargoTestReportTests {
         #expect(report.modules[0]["name"] as? String == "store::doctest/store")
     }
 
+    @Test func readsFailuresWhoseCapturedOutputHoldsTheBinarysOwnChildRun() throws {
+        // A test that reruns its own binary as a child (`--exact`) and fails prints the child's libtest run in its
+        // captured output, before the binary's own summary.
+        let child = """
+        running 1 test
+        test tests::spawns ... FAILED
+
+        failures:
+
+        failures:
+            tests::spawns
+
+        test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+        """
+        let lib = """
+        running 2 tests
+        test tests::passes ... ok
+        test tests::spawns ... FAILED
+
+        failures:
+
+        ---- tests::spawns stdout ----
+        \(child)
+
+        failures:
+            tests::spawns
+
+        test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.50s
+
+        """
+        let headings = """
+        Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)
+        Running tests/api.rs (target/debug/deps/api-0123456789abcdef)
+        """
+        let report = try #require(read(lib + summary("test reads ... ok", passed: 1), headings))
+        #expect(report.modules.map { $0["name"] as? String } == ["store", "store::api"])
+        let cases = try #require(report.modules[0]["test_cases"] as? [[String: Any]])
+        #expect(cases.map { $0["name"] as? String } == ["passes", "spawns"])
+        #expect(cases.map { $0["status"] as? String } == ["success", "failure"])
+        #expect(report.duration == 750)
+        // Without the binary's own summary, the child's never stands in for it.
+        let ownTail = try #require(lib.range(of: "\nfailures:\n    tests::spawns\n\ntest result: FAILED. 1"))
+        let truncated = String(lib[..<ownTail.lowerBound])
+        #expect(read(truncated, headings) == nil)
+    }
+
     @Test func rejectsIncompleteMismatchedAndDuplicateResults() {
         let heading = "Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)"
         #expect(read("running 2 tests\ntest one ... ok\n", heading) == nil)

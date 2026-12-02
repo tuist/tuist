@@ -414,6 +414,20 @@ func (r *AutoscalerReconciler) allocate(
 		logger.Error(err, "read shape placement caps; allocating on the byte budget alone",
 			"fleetSelector", pool.Spec.FleetSelector)
 	}
+	if err == nil && pool.Spec.OS == "linux" {
+		loadCaps, loadGroups, err := r.emptyFleetSeats(ctx, pool, shapes)
+		if err != nil {
+			logger.Error(err, "read empty-fleet seats; capping load at the shape caps",
+				"fleetSelector", pool.Spec.FleetSelector)
+		}
+		for i := range demands {
+			key := demands[i].ShapeKey
+			if group, ok := loadGroups[key]; ok {
+				key = group
+			}
+			demands[i].LoadSeats = loadCaps[key]
+		}
+	}
 	for i := range demands {
 		if group, ok := hostGroups[demands[i].ShapeKey]; ok {
 			demands[i].ShapeKey = group
@@ -589,6 +603,43 @@ func (r *AutoscalerReconciler) shapePlacementCaps(
 		return available
 	}
 
+	caps, aliases := placementCaps(eligible, shapes, seatsOn)
+	return caps, aliases, nil
+}
+
+// emptyFleetSeats is shapePlacementCaps for a Linux fleet whose nodes held
+// no sandbox daemons: what queued load may ask for (PoolDemand.LoadSeats).
+// Sandbox carve-outs shrink and end, so a shape they crowd out of every
+// host is waiting for room, not unplaceable. Capping its queued jobs at the
+// sandbox-adjusted seats left them with no Pod at all, and with no Pending
+// Pod nothing reserved a host or showed the wait: production 2026-12-01,
+// when every RISE-L held more than the one CPU a 15-core runner leaves.
+func (r *AutoscalerReconciler) emptyFleetSeats(
+	ctx context.Context,
+	pool *tuistv1.RunnerPool,
+	shapes map[string]podShape,
+) (map[string]int32, map[string]string, error) {
+	if len(shapes) == 0 {
+		return nil, nil, nil
+	}
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes, fleetNodeSelector(pool)); err != nil {
+		return nil, nil, fmt.Errorf("list %s fleet nodes for empty-fleet seats: %w", pool.Spec.OS, err)
+	}
+	var eligible []*corev1.Node
+	for i := range nodes.Items {
+		if nodeFilterReason(&nodes.Items[i]) == "" {
+			eligible = append(eligible, &nodes.Items[i])
+		}
+	}
+	caps, aliases := placementCaps(eligible, shapes, nodeSeatsForShape)
+	return caps, aliases, nil
+}
+
+// placementCaps is shapePlacementCaps's arithmetic over a given node set and
+// per-node seat count: per shape, the seats summed over `eligible`, plus one
+// shared cap for each group of whole-host shapes.
+func placementCaps(eligible []*corev1.Node, shapes map[string]podShape, seatsOn func(*corev1.Node, podShape) int32) (map[string]int32, map[string]string) {
 	caps := make(map[string]int32, len(shapes))
 	var wholeHost []string
 	for key, shape := range shapes {
@@ -652,7 +703,7 @@ func (r *AutoscalerReconciler) shapePlacementCaps(
 			aliases[member] = group
 		}
 	}
-	return caps, aliases, nil
+	return caps, aliases
 }
 
 // shapesExcludeOnNodes reports whether no node can hold a Pod of each shape
@@ -839,6 +890,10 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 		if p.Status.LastDemandAt != nil {
 			lastDemandAt = p.Status.LastDemandAt.Time
 		}
+		var protectedFloor int32
+		if p.Spec.OS == "linux" && p.Spec.Autoscaling.ProtectFloorFromSandboxes {
+			protectedFloor = k.MinWarmPoolFloor
+		}
 		demands = append(demands, scaling.PoolDemand{
 			Name:             p.Name,
 			PerPodCost:       cost,
@@ -852,6 +907,7 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 			Load:             sig.Load(),
 			Target:           scaling.DesiredReplicas(sig, k),
 			ShapeKey:         shape.key(),
+			ProtectedFloor:   protectedFloor,
 		})
 		members[p.Name] = fleetMember{pool: p, cost: cost, queued: sig.Queued}
 	}

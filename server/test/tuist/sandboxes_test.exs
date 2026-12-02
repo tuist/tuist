@@ -320,12 +320,16 @@ defmodule Tuist.SandboxesTest do
 
     test "a create refused for room records no events and, with capacity_wait_ms, waits for room on the same row" do
       account = account_fixture()
+      refused_ref = TuistTestSupport.TelemetryCapture.attach_event_handlers([[:tuist, :sandboxes, :refused]])
       expect(Capacity, :place, 3, fn _ -> {:error, :no_capacity} end)
 
       assert {:error, :no_capacity} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 25)
 
       assert [%Sandbox{state: :error, node_name: nil} = refused] = Sandboxes.list_sandboxes(account)
       assert events(refused) == []
+      # One refusal for the create, however many placements it waited through.
+      assert_received {[:tuist, :sandboxes, :refused], ^refused_ref, %{count: 1}, %{operation: :create}}
+      refute_received {[:tuist, :sandboxes, :refused], ^refused_ref, _measurements, _metadata}
 
       expect(Capacity, :place, 2, fn _ -> {:error, :no_capacity} end)
       expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)
@@ -452,6 +456,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resume/1 restores a paused sandbox" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a", paused_at: DateTime.utc_now())
       sandbox_id = sandbox.id
 
@@ -464,6 +469,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resume/1 keeps the sandbox paused when its node is away" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:error, :not_connected} end)
 
@@ -472,6 +478,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resume/1 marks the sandbox as errored when the node fails the restore" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:error, "snapshot load failed"} end)
 
@@ -480,6 +487,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resume/1 holds the memory reservation through the restore and drops it on a transient failure" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
 
       expect(Nodes, :call, fn "node-a", "resume", %{sandbox_id: sandbox_id}, _opts ->
@@ -493,7 +501,7 @@ defmodule Tuist.SandboxesTest do
 
     test "resume/1 refuses without touching the node when the node has no room" do
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
-      expect(Capacity, :admit, fn %Sandbox{state: :paused} -> {:error, :no_capacity} end)
+      expect(Capacity, :admit, fn %Sandbox{state: :paused}, _opts -> {:error, :no_capacity} end)
       reject(&Nodes.call/4)
 
       assert {:error, :no_capacity} = Sandboxes.resume(sandbox)
@@ -501,6 +509,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "ensure_running/1 resumes only when paused" do
+      node_visible()
       running = sandbox_fixture(state: :running)
       assert {:ok, ^running} = Sandboxes.ensure_running(running)
 
@@ -509,6 +518,37 @@ defmodule Tuist.SandboxesTest do
       assert {:ok, %Sandbox{state: :running}} = Sandboxes.ensure_running(paused)
 
       assert {:error, {:invalid_state, :error}} = Sandboxes.ensure_running(sandbox_fixture(state: :error))
+    end
+
+    test "ensure_running/1 waits for a restore in flight instead of refusing the creating sandbox" do
+      archived = sandbox_fixture(state: :archived, archived_at: DateTime.utc_now(), node_name: nil)
+      test_pid = self()
+
+      # An earlier request's restore: it holds the lock while the row says creating.
+      restore =
+        Task.async(fn ->
+          Sandboxes.with_sandbox_lock(archived.id, fn ->
+            creating = archived |> Ecto.Changeset.change(state: :creating) |> Repo.update!()
+            send(test_pid, {:creating, creating})
+            assert_receive :boot_done, 5_000
+            creating |> Ecto.Changeset.change(state: :running, node_name: "node-b") |> Repo.update()
+          end)
+        end)
+
+      assert_receive {:creating, creating}, 5_000
+      waiting = Task.async(fn -> Sandboxes.ensure_running(creating) end)
+      refute Task.yield(waiting, 200)
+
+      send(restore.pid, :boot_done)
+      assert {:ok, %Sandbox{state: :running}} = Task.await(restore)
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b"}} = Task.await(waiting)
+    end
+
+    test "ensure_running/1 refuses a creating sandbox no request is booting" do
+      reject(&Nodes.call/4)
+
+      assert {:error, {:invalid_state, :creating}} =
+               Sandboxes.ensure_running(sandbox_fixture(state: :creating, node_name: nil))
     end
   end
 
@@ -642,6 +682,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "resumes a paused sandbox before running the command" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a")
 
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
@@ -652,6 +693,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "waits out a pause the command raced with, then resumes the sandbox and runs it" do
+      node_visible()
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
 
       # The idle pause reached the node first; by the time the exec retries,
@@ -796,6 +838,21 @@ defmodule Tuist.SandboxesTest do
         assert :ok = Sandboxes.reconcile_node_report("node-a", report)
         assert %Sandbox{paused_at: ^at, residency_epoch: 4} = Repo.reload!(sandbox)
       end
+    end
+
+    test "a report that a sandbox runs again stamps running_since, and one that it paused clears it" do
+      sandbox = [state: :paused, node_name: "node-a"] |> sandbox_fixture() |> backdate(60)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => [%{"id" => sandbox.id, "state" => "running"}]})
+
+      assert %Sandbox{state: :running, running_since: %DateTime{}} = running = Repo.reload!(sandbox)
+      backdate(running, 60)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => [%{"id" => sandbox.id, "state" => "paused"}]})
+
+      assert %Sandbox{state: :paused, running_since: nil} = Repo.reload!(sandbox)
     end
 
     test "a delayed paused report cannot end a freshly started turn" do
@@ -1438,7 +1495,7 @@ defmodule Tuist.SandboxesTest do
       expect(Capacity, :place, fn _sandbox -> {:error, :no_capacity} end)
       assert {:error, :no_capacity} = Sandboxes.create_sandbox(account, %{})
 
-      expect(Capacity, :admit, fn _sandbox -> {:error, :no_capacity} end)
+      expect(Capacity, :admit, fn _sandbox, _opts -> {:error, :no_capacity} end)
       assert {:error, :no_capacity} = Sandboxes.resume(paused)
     end
 
@@ -1477,6 +1534,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "a resume through the API schedules the idle pause" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a", residency_epoch: 3)
       sandbox_id = sandbox.id
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
@@ -1502,6 +1560,7 @@ defmodule Tuist.SandboxesTest do
     end
 
     test "a residency starting after the resume turns the scheduled idle pause into a no-op" do
+      node_visible()
       sandbox = sandbox_fixture(state: :paused, node_name: "node-a", residency_epoch: 3)
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
 
@@ -1808,6 +1867,55 @@ defmodule Tuist.SandboxesTest do
       assert {:ok, %{status: "cancelled", complete: true}} = Tuist.Sandboxes.Commands.read(paused, command_id)
     end
 
+    test "pause_long_running/0 pauses Orbs and agent sandboxes idle 12 h, and any after 24 h" do
+      account = account_fixture()
+      environment = agent_environment_fixture(account: account)
+
+      long_running = fn hours, attrs ->
+        account
+        |> then(&sandbox_fixture([account: &1, node_name: "node-a"] ++ attrs))
+        |> Ecto.Changeset.change(running_since: DateTime.truncate(ago(hours * 3600), :second))
+        |> Repo.update!()
+      end
+
+      idle_orb = long_running.(13, amp_orb_id: "orb-idle")
+      idle_agent = long_running.(13, agent_environment_id: environment.id, anthropic_session_id: "s1")
+      in_turn = long_running.(13, amp_orb_id: "orb-turn", residency_work_id: "amp:turn")
+      hard = long_running.(25, amp_orb_id: "orb-hard", residency_work_id: "amp:long-turn")
+      young = long_running.(11, amp_orb_id: "orb-young")
+      # API sandboxes end by their lifetime instead.
+      api = long_running.(25, [])
+
+      paused_ids = MapSet.new([idle_orb.id, idle_agent.id, hard.id])
+
+      expect(Nodes, :call, 3, fn "node-a", "pause", %{sandbox_id: id}, _opts ->
+        assert id in paused_ids
+        {:ok, %{}}
+      end)
+
+      Sandboxes.pause_long_running()
+
+      for sandbox <- [idle_orb, idle_agent, hard] do
+        assert %Sandbox{state: :paused, running_since: nil, residency_work_id: nil} = Repo.reload!(sandbox)
+      end
+
+      for sandbox <- [in_turn, young, api], do: assert(%Sandbox{state: :running} = Repo.reload!(sandbox))
+    end
+
+    test "running_since is stamped when a sandbox starts running and cleared when it stops" do
+      sandbox = sandbox_fixture(state: :creating, node_name: "node-a")
+      assert is_nil(sandbox.running_since)
+
+      running = sandbox |> Sandbox.update_changeset(%{state: :running}) |> Repo.update!()
+      assert %DateTime{} = running.running_since
+      # A write that keeps it running keeps the time.
+      assert running |> Sandbox.update_changeset(%{last_active_at: ago(0)}) |> Repo.update!() |> Map.get(:running_since) ==
+               running.running_since
+
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      assert {:ok, %Sandbox{state: :paused, running_since: nil}} = Sandboxes.pause(running)
+    end
+
     test "expire_sandboxes/0 archives an expired paused Mac once its host evicted it" do
       paused_at = ago(120)
 
@@ -1848,7 +1956,7 @@ defmodule Tuist.SandboxesTest do
           expires_at: ago(300)
         )
 
-      stub(Capacity, :admit, fn sandbox -> {:ok, sandbox} end)
+      stub(Capacity, :admit, fn sandbox, _opts -> {:ok, sandbox} end)
       expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
 
       assert {:ok, %Sandbox{state: :running, expires_at: expires_at}} = Sandboxes.resume(sandbox)
@@ -1887,4 +1995,8 @@ defmodule Tuist.SandboxesTest do
       assert DateTime.after?(active_at, quiet_since)
     end
   end
+
+  # Resume admission budgets only a node it can see, so these tests, which
+  # mock the node's commands, make it visible with nothing to budget against.
+  defp node_visible, do: stub(Nodes, :await_lookup, fn _node -> {:ok, self(), %{}} end)
 end

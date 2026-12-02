@@ -12,8 +12,12 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.RepositoryBoot
+  alias Tuist.Sandboxes.RepositorySetups
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Schemas
+  alias Tuist.Sandboxes.Xcode
 
   require Logger
 
@@ -22,6 +26,31 @@ defmodule Tuist.Sandboxes.Query do
   @create_fields ~w(platform template xcode_version vcpus memory_mb workspace_gb lifetime_seconds)
   @capacity_wait_ms 25_000
   @creates_per_minute 10
+
+  def run(:list_snapshot_builds, account, params) do
+    with {:ok, page, size} <- pagination(params) do
+      {builds, count} = RepositorySnapshotBuild.list(account, page, size)
+      {:ok, %{builds: builds, pagination_metadata: metadata(page, size, count)}}
+    end
+  end
+
+  def run(:show_snapshot_build, account, params), do: RepositorySnapshotBuild.get(account, params["build_id"])
+
+  # An explicit build of a repository's snapshot, such as a CI job on a cron:
+  # whatever the age of its snapshot, and after a failure.
+  def run(:create_snapshot_build, account, params) do
+    platform = snapshot_platform(params["platform"])
+
+    case ClaudeCodeSnapshots.start_snapshot_build(account, params["repository"], platform, snapshot_xcode(params)) do
+      {:ok, build} -> RepositorySnapshotBuild.get(account, build.id, logs: false)
+      {:error, :already_building} -> {:error, :snapshot_build_in_progress}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  # The repositories whose committed `[sandbox.macos]` setup the server has
+  # read, for the dashboard.
+  def run(:list_repository_setups, account, _params), do: {:ok, RepositorySetups.list(account)}
 
   def run(:list, %Account{} = account, params) do
     with {:ok, page, size} <- pagination(params),
@@ -69,7 +98,12 @@ defmodule Tuist.Sandboxes.Query do
            ) do
       ClaudeCodeSnapshots.request_mac_build(source)
       held = kept(created)
-      if source, do: boot_device_in_background(held)
+
+      if source do
+        start_repository_setup(account, held, source)
+        boot_device_in_background(held)
+      end
+
       {:ok, sandbox(held)}
     end
   end
@@ -79,7 +113,15 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   def run(:pause, account, params), do: transition(account, params, &Sandboxes.pause/1)
-  def run(:resume, account, params), do: transition(account, params, &resume_and_keep/1)
+  # A resume at the account's limit waits, like a create, for a sandbox to
+  # pause or end (`Concurrency.retry_at_limit/2`).
+  def run(:resume, account, params) do
+    deadline = System.monotonic_time(:millisecond) + capacity_wait_ms()
+
+    transition(account, params, fn found ->
+      Concurrency.retry_at_limit(deadline, fn -> resume_and_keep(found) end)
+    end)
+  end
 
   def run(:extend, account, params) do
     with {:ok, found} <- find(account, params),
@@ -141,7 +183,7 @@ defmodule Tuist.Sandboxes.Query do
     with {:ok, {start, finish}} <- period(params) do
       overview = Analytics.overview(account.id, start_datetime: start, end_datetime: finish)
       usage = Analytics.compute(account.id, start_datetime: start, end_datetime: finish)
-      in_use = Concurrency.usage(account.id)
+      in_use = Concurrency.usage(account.id, :linux)
       concurrency = overview.concurrency
 
       {:ok,
@@ -159,6 +201,9 @@ defmodule Tuist.Sandboxes.Query do
          setup: duration(overview.setup),
          time_to_start: duration(overview.time_to_start),
          concurrency: %{
+           # Linux sandboxes' limit, usage and peaks. Macs have a limit of
+           # their own, which this leaves out: released CLIs refuse a
+           # response with fields they do not know.
            limits: %{
              vcpus: account.sandbox_vcpus_limit,
              memory_gb: account.sandbox_memory_gb_limit * 1.0
@@ -208,6 +253,26 @@ defmodule Tuist.Sandboxes.Query do
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
 
+  defp describe(:repository_not_connected),
+    do:
+      {:unprocessable_entity, "repository_not_connected",
+       "No project of the account is connected to this github.com repository. Connect one of its projects to the repository first."}
+
+  defp describe(:no_repository_setup),
+    do:
+      {:unprocessable_entity, "no_repository_setup",
+       "Nothing prepares this repository's sandboxes on that platform: on macOS its tuist.toml at the root of the default branch names no [sandbox.macos] prebuild script (and no Claude Code environment has a macOS setup script), on Linux no Claude Code environment has a setup script, or it is not connected to one of the account's projects."}
+
+  defp describe(:snapshot_build_in_progress),
+    do:
+      {:conflict, "snapshot_build_in_progress",
+       "A build of this repository's snapshot is already running for that setup script and image. Follow it on the snapshot builds list."}
+
+  defp describe({:unserved_xcode_version, version}),
+    do:
+      {:bad_request, "invalid_request",
+       "Xcode #{version} is not served. Choose one of: #{Enum.join(Xcode.versions(), ", ")}."}
+
   defp describe(:integration_sandbox),
     do:
       {:forbidden, "forbidden",
@@ -226,7 +291,12 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:sandbox_concurrency_limit),
     do:
       {:too_many_requests, "account_limit",
-       "The account is using all of its sandbox CPU or memory. Pause or delete a sandbox it no longer needs, or ask an account admin to raise the limit; retrying does not help until then."}
+       "The account is using all of its Linux sandbox CPU or memory. Pause or delete a Linux sandbox it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Macs have a limit of their own."}
+
+  defp describe(:sandbox_macos_concurrency_limit),
+    do:
+      {:too_many_requests, "account_limit",
+       "The account is running all the Macs its macOS sandbox limit allows. Pause or delete a Mac it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Linux sandboxes have a limit of their own."}
 
   defp describe({:platform_not_enabled, platform}) do
     name = if platform == :darwin, do: "macOS", else: "Linux"
@@ -365,7 +435,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed repository_not_connected no_repository_setup snapshot_build_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)
@@ -450,9 +520,33 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # The repository's committed setup runs before the Mac's first command
+  # (`RepositoryBoot`), which waits for it. The create succeeds without it:
+  # the commands then run on a bare Mac.
+  defp snapshot_platform(platform) when platform in [nil, "darwin", "macos"], do: :darwin
+  defp snapshot_platform("linux"), do: :linux
+  defp snapshot_platform(_other), do: :invalid
+
+  # The dashboard's Rebuild names the template of the build it repeats.
+  defp snapshot_xcode(%{"xcode_version" => version}) when is_binary(version), do: version
+
+  defp snapshot_xcode(%{"template" => template}) when template not in [nil, "", "macos"], do: Xcode.version(template)
+
+  defp snapshot_xcode(_params), do: nil
+
+  defp start_repository_setup(account, sandbox, source) do
+    case RepositoryBoot.start(account, sandbox, source) do
+      {:error, reason} ->
+        Logger.warning("sandboxes: repository setup not started", sandbox_id: sandbox.id, reason: inspect(reason))
+
+      _started ->
+        :ok
+    end
+  end
+
   # A repository's Mac is a session's build machine, which tests on a
-  # simulator next: it boots one while the session syncs and builds. The
-  # create succeeds without it.
+  # simulator next: it boots one while the session syncs and builds, after
+  # starting the compilation cache proxy. The create succeeds without it.
   defp boot_device_in_background(sandbox) do
     case Devices.boot_in_background(sandbox) do
       {:ok, _command} ->

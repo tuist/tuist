@@ -20,6 +20,7 @@ defmodule TuistWeb.TestCaseLive do
   alias TuistWeb.Errors.UnauthorizedError
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @table_page_size 20

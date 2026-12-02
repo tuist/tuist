@@ -307,12 +307,25 @@ func memoryHeadroom(root, path string) (uint64, bool) {
 	if !ok {
 		return 0, false
 	}
-	current, ok := ReadCgroupValue(root, path, "memory.current", false)
+	held, ok := heldBytes(filepath.Join(root, path))
+	if !ok {
+		return 0, false
+	}
+	if held >= limit {
+		return 0, true
+	}
+	return limit - held, true
+}
+
+// heldBytes is what the cgroup at dir holds that reclaim cannot drop: its
+// memory.current less the page cache no process maps (memory.stat).
+func heldBytes(dir string) (uint64, bool) {
+	current, ok := ReadCgroupValue(dir, "", "memory.current", false)
 	if !ok {
 		return 0, false
 	}
 	var cache, mapped uint64
-	if data, err := os.ReadFile(filepath.Join(root, path, "memory.stat")); err == nil {
+	if data, err := os.ReadFile(filepath.Join(dir, "memory.stat")); err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			key, value, _ := strings.Cut(line, " ")
 			n, _ := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
@@ -325,11 +338,18 @@ func memoryHeadroom(root, path string) (uint64, bool) {
 		}
 	}
 	cache -= min(mapped, cache)
-	held := current - min(cache, current)
-	if held >= limit {
-		return 0, true
+	return current - min(cache, current), true
+}
+
+// MemoryHeld is what the VM's cgroup holds that reclaim cannot drop, as
+// MemoryHeadroom counts the container's: memory.current less the page cache
+// its disk I/O filled and no process maps. False without per-VM memory
+// accounting or a readable cgroup.
+func (c *VMCgroups) MemoryHeld(id string) (uint64, bool) {
+	if c == nil || !c.memory {
+		return 0, false
 	}
-	return limit - held, true
+	return heldBytes(filepath.Join(c.dir, vmCgroupPrefix+id))
 }
 
 // MemoryCurrent is everything charged to the VM's cgroup (memory.current):

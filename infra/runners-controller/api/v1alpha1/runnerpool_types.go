@@ -279,6 +279,15 @@ type RunnerPoolAutoscaling struct {
 	// +optional
 	MaxLearnedWarmPoolFloor int32 `json:"maxLearnedWarmPoolFloor,omitempty"`
 
+	// ProtectFloorFromSandboxes keeps the pool's MinWarmPoolFloor idle
+	// runners on Linux from being reclaimed by sandbox carve-outs: they are
+	// not reported as reclaimable CPU or memory and are never retired for a
+	// carve-out's growth. A runner that fills a whole host then holds that
+	// host whole, so the shape always has seats for its floor. Warm runners
+	// above the floor stay reclaimable.
+	// +optional
+	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
+
 	// MaxReplicas is the hard ceiling on the autoscaler-driven
 	// `spec.replicas` value. 0 disables autoscaling-driven scale
 	// changes (the static `spec.replicas` still applies).

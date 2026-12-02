@@ -347,6 +347,86 @@ defmodule Condukt.SessionTest do
     end
   end
 
+  describe "gateway stream failures" do
+    for {mode, attempts, recovered?} <- [
+          {:preoutput, 2, true},
+          {:text, 1, false},
+          {:thinking, 1, false},
+          {:disabled, 1, false},
+          {:exhausted, 3, false},
+          {:nontransient, 1, false}
+        ] do
+      @tag mode: mode, attempts: attempts, recovered?: recovered?
+      test "#{mode} preserves retry and output boundaries", %{mode: mode, attempts: attempts, recovered?: recovered?} do
+        test_pid = self()
+        reason = if mode == :nontransient, do: "invalid API key", else: "upstream_error: upstream SSE stream failed"
+
+        prefix =
+          case mode do
+            :text -> [%{"choices" => [%{"index" => 0, "delta" => %{"content" => "partial"}}]}]
+            :thinking -> [%{"choices" => [%{"index" => 0, "delta" => %{"reasoning" => "partial thought"}}]}]
+            _ -> []
+          end
+
+        # A failed response must not dispatch even a fully assembled tool delta.
+        tool_delta = %{
+          "choices" => [
+            %{
+              "index" => 0,
+              "delta" => %{
+                "tool_calls" => [
+                  %{
+                    "index" => 0,
+                    "id" => "call-1",
+                    "type" => "function",
+                    "function" => %{"name" => "effect", "arguments" => "{}"}
+                  }
+                ]
+              }
+            }
+          ]
+        }
+
+        failure = {:stream, prefix ++ [tool_delta, %{"error" => %{"message" => reason}}]}
+        failures = List.duplicate(failure, if(mode == :exhausted, do: 3, else: 1))
+        {model, model_id} = LLMProvider.model(failures ++ [LLMProvider.stream_response([{:text, "recovered"}])])
+
+        tool =
+          Condukt.tool(
+            name: "effect",
+            description: "effect",
+            parameters: %{type: "object", properties: %{}},
+            call: fn _, _ ->
+              send(test_pid, :unexpected_effect)
+              {:ok, "effect"}
+            end
+          )
+
+        retry = if mode == :disabled, do: false, else: [max_attempts: 3, base_delay_ms: 1, max_delay_ms: 1]
+
+        pid =
+          start_supervised!({ConfigAgent, model: model, tools: [tool], retry: retry, load_project_instructions: false})
+
+        events = Condukt.stream(pid, "go") |> Enum.to_list()
+        text = for {:text, chunk} <- events, into: "", do: chunk
+
+        if recovered? do
+          assert text == "recovered"
+          refute Enum.any?(events, &match?({:error, _}, &1))
+        else
+          assert {:error, reason} in events
+          assert text == if(mode == :text, do: "partial", else: "")
+        end
+
+        if mode == :thinking, do: assert({:thinking, "partial thought"} in events)
+
+        for _ <- 1..attempts, do: assert_receive({LLMProvider, :stream_request, ^model_id, _, _})
+        refute_receive {LLMProvider, :stream_request, ^model_id, _, _}, 20
+        refute_received :unexpected_effect
+      end
+    end
+  end
+
   describe "tool calls of one response" do
     test "read-only calls run together, and other calls one at a time in call order" do
       test_pid = self()
@@ -1653,14 +1733,18 @@ defmodule Condukt.SessionTest do
       @tag mode: mode
       test "#{mode} abort interrupts retry backoff without another provider request", %{mode: mode} do
         test_pid = self()
-        error = {:error, %ReqLLM.Error.API.Request{status: 503, reason: "overloaded"}}
+
+        error =
+          if mode == :stream,
+            do: {:error, "upstream_error: upstream SSE stream failed"},
+            else: {:error, %ReqLLM.Error.API.Request{status: 503, reason: "overloaded"}}
 
         retry = [
           base_delay_ms: 5_000,
           max_delay_ms: 5_000,
-          classify: fn _reason ->
+          classify: fn reason ->
             send(test_pid, {:backoff, self()})
-            :retry
+            Condukt.Retry.default_classify(reason)
           end
         ]
 

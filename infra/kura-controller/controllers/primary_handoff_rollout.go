@@ -40,11 +40,9 @@ const primaryHandoffRolloutAnnotation = "kura.tuist.dev/primary-handoff-rollout"
 const renderedTemplateDigestAnnotation = "kura.tuist.dev/rendered-template-digest"
 
 // primaryHandoffEligible reports whether a template change can roll behind a
-// primary handoff. A single replica has no successor to hand to, and fencing
-// and replica recovery own the update strategy themselves.
+// primary handoff. A single replica has no successor to hand to.
 func primaryHandoffEligible(instance *kurav1alpha1.KuraInstance) bool {
-	return replicas(instance) >= 2 && !fencedServing(instance) &&
-		instance.Spec.ReplicaRecovery == nil && instance.Status.ReplicaRecovery == nil
+	return replicas(instance) >= 2
 }
 
 func renderedTemplateDigest(template *corev1.PodTemplateSpec) string {
@@ -215,7 +213,7 @@ func (r *KuraInstanceReconciler) reconcilePrimaryHandoffRollout(ctx context.Cont
 	}
 	logger := log.FromContext(ctx)
 	if !primaryHandoffHeld(sts) || !primaryHandoffEligible(instance) {
-		// Another owner took the strategy (fencing, recovery, a resize); leave
+		// Another owner took the strategy (a recovery, a resize); leave
 		// its strategy and forget the marker.
 		before := sts.DeepCopy()
 		delete(sts.Annotations, primaryHandoffRolloutAnnotation)

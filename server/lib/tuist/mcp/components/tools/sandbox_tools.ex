@@ -8,12 +8,18 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # The device actions run fixed commands in the guest.
   @guest_actions [:devices, :boot_device, :launch_app, :open_url, :screenshot]
 
+  # Snapshot builds keep setup-script output, which can hold secrets: only
+  # account administrators read them, as in the HTTP API. Starting a build
+  # is a member action.
+  @admin_actions [:list_snapshot_builds, :show_snapshot_build]
+
   # The same rule as the HTTP API (`TuistWeb.API.SandboxesController`):
   # members (`:sandboxes_write`) use every sandbox in the account, and only
   # admins reach inside one that serves an integration.
   def execute(action, conn, args) do
     with {:ok, account} <- MCPTool.resolve_and_authorize_account(args, conn.assigns, :write, :sandboxes),
          {:enabled, true} <- {:enabled, FeatureFlags.sandboxes_enabled?(account)},
+         :ok <- admin_access(action, conn, account),
          :ok <- guest_access(action, conn, account, args) do
       case Query.run(action, account, args) do
         {:ok, data} -> {:ok, data}
@@ -24,6 +30,15 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
       {:error, _message} = error -> error
     end
   end
+
+  defp admin_access(action, conn, account) when action in @admin_actions do
+    case MCPTool.authorize_account(conn.assigns, account, :update, :account) do
+      {:ok, _} -> :ok
+      _ -> {:error, "Repository setups and their snapshot builds require an account administrator."}
+    end
+  end
+
+  defp admin_access(_action, _conn, _account), do: :ok
 
   # A guest action is logged like the API's exec, in the same format, before it
   # runs: nothing else records who reached inside which sandbox.
@@ -67,6 +82,60 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
     retry = if seconds = error[:retry_after], do: "\nretry_after_seconds: #{seconds}", else: ""
     "code: #{code}\n#{message}#{retry}"
   end
+end
+
+defmodule Tuist.MCP.Components.Tools.ListRepositorySnapshotBuilds do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_repository_snapshot_builds",
+    title: "List Repository Snapshot Builds",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:list_snapshot_builds)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:list_snapshot_builds))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List 30 days of Claude Code repository setup builds, newest first, including failed builds. Requires account administration."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:list_snapshot_builds, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetRepositorySnapshotBuild do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_repository_snapshot_build",
+    title: "Get Repository Snapshot Build",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:show_snapshot_build)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:show_snapshot_build))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Get a repository setup build's environment, image, script hash, timestamps, resulting snapshot and output. Output is retained up to 1 MiB per stream; logs_available and logs_truncated distinguish missing and capped output. Requires account administration."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:show_snapshot_build, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateRepositorySnapshotBuild do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_repository_snapshot_build",
+    title: "Build Repository Snapshot",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_snapshot_build)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_snapshot_build))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Start building the ready snapshot a repository's sandboxes boot from now, whatever the age of the current one and after a failed build. On `darwin` (default) it runs the `[sandbox.macos] prebuild` script the repository's root `tuist.toml` names, for `xcode_version` (default Xcode when omitted); on `linux`, the setup script of the account's Linux Claude Code environment. Returns the build; follow it with `get_repository_snapshot_build`. Builds hold an idle Mac for minutes to an hour, so start one only when the user asks. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_snapshot_build, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.ListSandboxes do

@@ -191,7 +191,12 @@ before any agent starts:
 there is left alone), about 25 ms on a rack guest and no `xcodebuild` on the
 claim path. It does not export `DEVELOPER_DIR`, which would override a
 workflow's own `xcode-select -s` (setup-xcode, fastlane). A version the image
-lacks logs `WARNING no Xcode` and keeps the image's selection. After the first
+lacks logs `WARNING no Xcode` and keeps the image's selection; the outcome
+(`selected`, `missing`, `failed`) goes to `xcode-selection` in the status share,
+which tart-kubelet counts per pool (`tart_kubelet_runner_xcode_selection_total`).
+After a deploy moves a catalog line to a new image, the production cascade runs
+`runner-image-line-probes.yml`, one job per moved line that selects each of its
+Xcodes the same way and builds with it. After the first
 idle poll, `select-xcode.sh warm` launches each Xcode once (`xcodebuild
 -version` and `-showsdks`, `xcrun --find swift`, `swift --version`, plus the boot's first
 `sudo`/`xcode-select`) and stops at the claim marker: every Xcode in an image
@@ -687,6 +692,13 @@ agent + dispatch loop + runner user / launchd wiring on top. A
 Layer 2 rebuild on every runner-image commit costs ~2 min instead
 of the ~30 min an all-in-one rebuild used to cost.
 
+A bundle may ship warmed simulators in admin's home ("Warmed
+simulators" in `infra/macos-xcode-image/AGENTS.md`). Right after
+creating the runner user, the build moves admin's CoreSimulator
+directory into runner's home when its devices hold more than 1 GB. The
+move is a rename on the same volume, so it adds under 1 GB to the
+stacked overlay (measured: 1.18 to 2.10 GB allocated).
+
 ### Stacked images
 
 Every release also publishes each profile as a Tart stacked image,
@@ -744,7 +756,7 @@ Active profiles are the single source of truth in
 
 ```json
 // infra/runner-image/profiles.json
-["27.3-beta", "bundle-27", "26.6", "26.5", "26.4.1", "26.3", "26.1.1", "26.0.1"]   // newest first, plus each `-macos-27` twin
+["27.3-beta", "bundle-27", "bundle-27-macos-27", "bundle-26", "bundle-prerelease", ...]   // newest first
 ```
 
 Beta entries follow the `<major>.<minor>-beta` shape (matching the
@@ -778,7 +790,16 @@ server routes every Tahoe profile whose Xcode a racked bundle holds there
 (`TUIST_RUNNER_MACOS_BUNDLES`, rendered once the bundle's digest
 resolved); the claim then selects that Xcode. Such an Xcode has no Tahoe
 profile of its own: the chart renders no catalog pool for it, and only its
-`-macos-<major>` twin stays in `profiles.json`. Other jobs on a bundle keep its
+`-macos-<major>` twin stays in `profiles.json`. A bundle marked `flagged`
+routes only accounts on the server's `runner_xcode_bundle_rollout` flag, so
+its Xcodes keep their own profiles and pools until the flag is dropped.
+Every Tahoe Xcode is in a bundle: bundle-27 (27.0-27.2), bundle-26 (26.0.1,
+26.1.1, 26.3, 26.5, 26.6; five Xcodes on a 330 GB disk) and
+bundle-prerelease (betas and RCs of any major). While bundle-prerelease
+holds one Xcode, `base-xcode-versions.json` builds it on that Xcode's own
+base (`27.3-beta`, whose channel tag moves with each beta, so a new beta
+rebuilds it with no repo edit); a second pre-release makes it a chained
+bundle on `macos-tahoe-xcode:bundle-prerelease`. Other jobs on a bundle keep its
 default Xcode (the last one it added). The rack image cache's `prewarm`
 accepts bundle names (`bundle-27`) as well as catalog Xcodes. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the

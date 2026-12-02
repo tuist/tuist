@@ -7,11 +7,61 @@ static CLIENT: OnceLock<Mutex<MobileClient>> = OnceLock::new();
 const FAILURE: &str = r#"{"view":{"profiles":[],"active_profile_id":null,"generation":0,"navigation":{"tab":"threads","thread_id":null,"path":"/threads","revision":0}},"data":null,"error":"Native bridge failed"}"#;
 
 fn serialized(input: &str, host: &mut dyn Host) -> String {
-    match CLIENT
-        .get_or_init(|| Mutex::new(MobileClient::new()))
-        .lock()
-    {
-        Ok(mut client) => client.call(input, host),
+    dispatch(
+        CLIENT.get_or_init(|| Mutex::new(MobileClient::new())),
+        input,
+        host,
+    )
+}
+
+pub(crate) fn dispatch(client: &Mutex<MobileClient>, input: &str, host: &mut dyn Host) -> String {
+    let batch = match client.lock() {
+        Ok(mut client) => client.prepare_prefetch(input, host),
+        Err(_) => return FAILURE.into(),
+    };
+    if let Some(batch) = batch {
+        let batch = match batch {
+            Ok(batch) => batch,
+            Err(error) => {
+                return client
+                    .lock()
+                    .map_or_else(|_| FAILURE.into(), |client| client.read_error(error));
+            }
+        };
+        let warmed = batch.job.run(|_, request| {
+            let read = match client.lock() {
+                Ok(mut client) => {
+                    client.prefetch_read(request, batch.generation, batch.revision, host)
+                }
+                Err(_) => return false,
+            };
+            let Some(Ok(read)) = read else { return false };
+            let result = read.execute(host);
+            let available = result.is_ok();
+            client
+                .lock()
+                .is_ok_and(|mut client| client.apply_read(read, result, host).is_ok() && available)
+        });
+        return client.lock().map_or_else(
+            |_| FAILURE.into(),
+            |client| client.prefetch_response(warmed),
+        );
+    }
+    let read = {
+        let Ok(mut client) = client.lock() else {
+            return FAILURE.into();
+        };
+        match client.prepare_read(input, host) {
+            Some(Ok(read)) => read,
+            Some(Err(error)) => return client.read_error(error),
+            None => return client.call(input, host),
+        }
+    };
+    // Only immutable, authenticated GETs leave the lock. Session changes and
+    // store writes are checked/serialized again when their responses arrive.
+    let result = read.execute(host);
+    match client.lock() {
+        Ok(mut client) => client.finish_read(read, result, host),
         Err(_) => FAILURE.into(),
     }
 }

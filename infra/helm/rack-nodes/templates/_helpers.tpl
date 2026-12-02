@@ -56,9 +56,10 @@ deploy, which resolves it) an Xcode without an override is skipped.
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- /* Xcode bundles (`runnersFleet.bundles`) are runner image profiles of their own name. */ -}}
+{{- /* Xcode bundles (`runnersFleet.bundles`) are runner image profiles of their own name, `<name>-<osVersion>` on a newer macOS, like the tuist chart's `tuist.macosBundles`. */ -}}
 {{- range $bundle := (.Values.runnersFleet.bundles | default list) -}}
-{{- $catalog = append $catalog ($bundle.name | toString) -}}
+{{- $osVersion := $bundle.osVersion | default "macos-26" | toString -}}
+{{- $catalog = append $catalog (ternary ($bundle.name | toString) (printf "%s-%s" $bundle.name $osVersion) (eq $osVersion "macos-26")) -}}
 {{- end -}}
 {{- $overrides := .Values.runnersFleet.xcodeOverrides | default dict -}}
 {{- $stacked := dig "stackedImages" false (.Values.rackFleet.runners | default dict) -}}

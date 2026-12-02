@@ -59,6 +59,9 @@ type CustomVolumes struct {
 	spareScope string
 	// images is the backend run() serves; nil until then.
 	images *cachevolumes.APFSImages
+	// Disks, when set, serves the volumes a guest asks for as block devices as
+	// ASIF images Tart hot-plugs into the VM (cachevolumes.FormatASIF).
+	Disks *USBDisks
 }
 
 func (c *CustomVolumes) Share(pod *corev1.Pod) (string, error) {
@@ -181,6 +184,9 @@ func (c *CustomVolumes) run(ctx context.Context) error {
 		Displace:         c.displaceSpare,
 		Log:              customCacheLog(),
 	}, Reserve: c.reserve, Create: createCustomImage, Verify: verifyCustomImage, Detach: detachCustomInspection, Grow: growCustomImage}
+	if c.Disks != nil {
+		backend.Disks, backend.CreateDisk, backend.VerifyDisk, backend.GrowDisk = c.Disks, createCustomDisk, verifyCustomDisk, growCustomDisk
+	}
 	if c.Checkouts != nil {
 		backend.Seed = c.Checkouts.Seed
 		c.Checkouts.Room = c.reserveCheckout
@@ -298,6 +304,9 @@ func (c *CustomVolumes) serve(ctx context.Context, requests, reports <-chan time
 			reconcile()
 		case <-requests:
 			c.notePressure(ctx)
+			if c.Disks != nil {
+				c.Disks.Settle()
+			}
 			listCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 			pods, err := c.Kube.CoreV1().Pods(c.Namespace).List(listCtx, metav1.ListOptions{FieldSelector: "spec.nodeName=" + c.Node})
 			stop()
@@ -409,7 +418,7 @@ func (c *CustomVolumes) report(slot cachevolumes.Slot, gone bool) (string, error
 		Action      string `json:"action"`
 		ColdPublish bool   `json:"cold_publish"`
 	}
-	_, err := c.request(ctx, "report", map[string]any{"id": slot.ID, "node_name": c.Node, "state": slot.State, "gone": gone, "warm": slot.Warm, "size_bytes": slot.SizeBytes, "capacity_bytes": slot.CapacityBytes, "attach_ms": nil, "mounted_generation": mountedGeneration(slot)}, &result)
+	_, err := c.request(ctx, "report", map[string]any{"id": slot.ID, "node_name": c.Node, "state": slot.State, "gone": gone, "warm": slot.Warm, "size_bytes": slot.SizeBytes, "capacity_bytes": slot.CapacityBytes, "attach_ms": nil, "mounted_generation": mountedGeneration(slot), "cold_reason": coldReason(slot)}, &result)
 	// Only an explicit server decision lets a branch that started empty replace
 	// the saved version; a plain seal keeps withholding it.
 	if result.Action == "seal" && result.ColdPublish {
@@ -440,6 +449,25 @@ func (c *CustomVolumes) reconcile(ctx context.Context) error {
 	})
 	if err != nil {
 		return err
+	}
+	if c.Disks != nil {
+		slots, err := c.Store.Snapshot()
+		if err != nil {
+			return err
+		}
+		// Before the owners below go: a pod whose owner record is already gone
+		// had its share cleaned, so it is gone.
+		if err := c.Disks.Clean(slots, func(uid string) (bool, error) {
+			name, err := os.ReadFile(filepath.Join(c.Root, "owners", uid))
+			if os.IsNotExist(err) {
+				return true, nil
+			} else if err != nil {
+				return false, err
+			}
+			return c.gone(string(name), uid)
+		}); err != nil {
+			return err
+		}
 	}
 	c.shareMu.Lock()
 	defer c.shareMu.Unlock()
@@ -499,6 +527,9 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 			UID       int                        `json:"uid"`
 			Checkout  bool                       `json:"checkout"`
 			Requested cachevolumes.RequestedSize `json:"requested_volume_bytes"`
+			// Block asks for a volume Tart hot-plugs as a USB disk, never an
+			// image in the share (macOS 27 guests; see BlockVolumes).
+			Block bool `json:"block"`
 			// ExecutionToken is the GitHub OIDC token the job-started hook
 			// minted, which the server verifies; the agent never reads it.
 			ExecutionToken string `json:"execution_token"`
@@ -533,7 +564,7 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 		if input.Checkout {
 			response := map[string]any{"error": "unavailable", "reason": "error"}
 			if c.Checkouts != nil {
-				response = c.checkout(acquireCtx, pod, input.UID, asked)
+				response = c.checkout(acquireCtx, pod, input.UID, input.Block, asked)
 			}
 			cancel()
 			if response == nil {
@@ -555,6 +586,19 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 		// RequestedSize drops an invalid size, so it never fails the request.
 		if input.Requested > 0 {
 			body["requested_volume_bytes"] = int64(input.Requested)
+		}
+		if input.Block {
+			if c.Disks == nil {
+				cancel()
+				data, _ := json.Marshal(map[string]any{"error": "unavailable", "reason": "denied"})
+				if published, err := publishResponse(root, name+".response", data); err != nil {
+					return err
+				} else if published {
+					log.FromContext(ctx).Info("block cache volume asked of a host that attaches no USB disks; job continues cold", "pod", pod.Name)
+				}
+				continue
+			}
+			body["format"] = cachevolumes.FormatASIF
 		}
 		status, err := c.request(acquireCtx, "authorize", body, &identity)
 		// 425 means GitHub has not yet reported which job this runner executes.
@@ -589,10 +633,19 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 			log.FromContext(ctx).Info("custom cache volume larger than this host holds; job continues cold", "pod", pod.Name)
 		} else if err != nil {
 			log.FromContext(ctx).Info("custom cache volume not authorized; job continues cold", "pod", pod.Name, "error", err.Error())
+		} else if input.Block != (identity.Format == cachevolumes.FormatASIF) {
+			// A server that ignored the format would hand an ASIF disk the
+			// lineage of share images, or the reverse: neither may publish into it.
+			c.endUse(ctx, identity.ID)
+			log.FromContext(ctx).Info("custom cache volume allocated in another format; job continues cold", "pod", pod.Name, "use", identity.ID, "format", identity.Format)
 		} else {
 			warm, err := c.Store.Acquire(acquireCtx, identity, pod.Name, string(pod.UID))
 			if err == nil {
 				response = map[string]any{"id": identity.ID, "directory": identity.Scope, "warm": warm}
+				if identity.Format == cachevolumes.FormatASIF {
+					// The guest finds the hot-plugged disk by its volume's name.
+					response["volume"] = cachevolumes.DiskVolumeName(identity.Scope)
+				}
 				// A job that mounted an older generation leaves its HEAD to the background.
 				c.prefetch.Load().start(identity, true)
 			} else {
@@ -680,6 +733,15 @@ func mountedGeneration(slot cachevolumes.Slot) any {
 		return nil
 	}
 	return slot.MountedGeneration
+}
+
+// coldReason is why a cold branch started empty, as the Linux agent reports
+// it, or nil when the host recorded none.
+func coldReason(slot cachevolumes.Slot) any {
+	if slot.ColdReason == "" {
+		return nil
+	}
+	return slot.ColdReason
 }
 
 // attachError reads the reason the guest recorded for a mount that failed.

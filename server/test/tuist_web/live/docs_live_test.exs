@@ -612,16 +612,19 @@ defmodule TuistWeb.DocsLiveTest do
       end
     end
 
-    test "Struo sidebar links retain available Once translations", %{conn: conn} do
+    test "Struo sidebar links prefer current translations while keeping Once pages accessible", %{conn: conn} do
       for locale <- ~w(ja es) do
         {:ok, view, _html} = live(conn, "/#{locale}/docs")
-        path = "/#{locale}/docs/guides/get-started/once-project"
+        path = "/#{locale}/docs/guides/get-started/struo-project"
+        legacy_path = "/#{locale}/docs/guides/get-started/once-project"
 
         assert has_element?(view, "#docs-sidebar a[href='#{path}']")
-        refute has_element?(view, "#docs-sidebar a[href='/#{locale}/docs/guides/get-started/struo-project']")
+        refute has_element?(view, "#docs-sidebar a[href='#{legacy_path}']")
 
-        {:ok, _view, html} = live(conn, path)
-        assert Floki.attribute(Floki.parse_document!(html), "html", "lang") == [locale]
+        for page_path <- [path, legacy_path] do
+          {:ok, _view, html} = live(conn, page_path)
+          assert Floki.attribute(Floki.parse_document!(html), "html", "lang") == [locale]
+        end
       end
     end
 

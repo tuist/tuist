@@ -5,6 +5,8 @@ own node: [`cache_volumes/AGENTS.md`](cache_volumes/AGENTS.md). GitLab
 acquisition: [`gitlab/AGENTS.md`](gitlab/AGENTS.md). Bitrise pools:
 [`bitrise/AGENTS.md`](bitrise/AGENTS.md).
 
+- Enable the global `:runner_payload_minimization` flag only after every dispatch and poll replica has the replay guards. Keep the guards when disabling cleanup or rolling back; discarded payloads cannot be restored. See `server/data-export.md` for the retention and rollout contract.
+
 ## Webhook account and spend boundaries
 
 - A github.com `workflow_job` delivery resolves its account only through the
@@ -55,11 +57,16 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   it through the claim site's gateway entrance (`Kura.runner_cache_endpoint_url/3`).
 - There is no fallback off the rack: a macOS job waits for the rack while every
   site is down.
-- Xcode bundles: a Tahoe profile whose Xcode a racked bundle holds
-  (`Environment.runner_macos_bundles/0`, `Catalog.macos_bundle/1`) queues on
-  that bundle's pool; the chart renders no Tahoe pool of its own for that
+- Xcode bundles: a profile whose Xcode a racked bundle of its macOS release
+  holds (`Environment.runner_macos_bundles/0`, `Catalog.macos_bundle/1`)
+  queues on that bundle's pool; the chart renders no pool of its own for that
   Xcode. Without a racked bundle pool it keeps its Xcode's pool. The profile's
-  Xcode still names the runner and is selected at claim.
+  Xcode still names the runner and is selected at claim. Golden Gate's bundle
+  is keyed `bundle-27-macos-27`, with pools `…-b27-macos-27`.
+  A bundle marked `flagged` in `runnersFleet.bundles` is in rollout: only
+  accounts on `runner_xcode_bundle_rollout` route to it, and its Xcodes keep
+  their own pools (and sandbox images) for everyone else. Dropping `flagged`
+  moves every account and retires those pools in the same deploy.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.
@@ -141,9 +148,10 @@ reports through the job-scoped report endpoints, and outcomes reach the caller
 as `runner_job.started` / `runner_job.completed` webhooks.
 
 - Jobs are untrusted: no cache signing grant, no shared cache volumes.
-- The encrypted payload (script, env, secrets, clone token) is cleared on
-  completion, cancellation, lost Pod, and by `ExpireAPIJobWorker` a day after
-  creation. Never log or return it.
+- With early cleanup enabled, the encrypted payload (script, env, secrets, clone token) is cleared once
+  dispatch commits the job to a VM, which is never minted again, or when a job
+  that never started is cancelled or expires a day after creation.
+  `ExpireAPIJobWorker` also runs hourly as a backstop. Never log or return it.
 - `idempotency_key` is unique per account; a reused key returns the existing
   job. Cancellation of a running job travels back on the executor's log-post
   response (`cancel_requested`), so the executor polls with empty batches.

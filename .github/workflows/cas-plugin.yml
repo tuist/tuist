@@ -48,15 +48,27 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mise
         with:
-          install_args: "rust tuist"
+          install_args: "rust tuist aqua:nextest-rs/nextest/cargo-nextest"
           working_directory: cas-plugin
           cache: "false"
       - name: Authenticate with Tuist
         run: tuist auth login
       - name: Build
         run: mise run --skip-tools build
-      - name: Test
+      # tuist.toml turns coverage and coverage-based selection on. Pull requests and the merge
+      # queue skip the tests a change can't affect; main runs every test, so each of its commits
+      # records the coverage baseline later runs select from.
+      - id: test
+        name: Test
+        env:
+          TUIST_TEST_SELECTIVE_TESTING: ${{ github.event_name == 'push' && '0' || '' }}
         run: mise run --skip-tools test
+      # Tells the server the commit's coverage is all in once the run reported, failing tests
+      # included. A failed signal leaves the commit in progress without turning the run red.
+      - name: Signal that the commit's coverage is complete
+        if: success() || steps.test.outcome == 'failure'
+        continue-on-error: true
+        run: tuist coverage complete
 
   build-and-test-fork:
     name: Build and test fork

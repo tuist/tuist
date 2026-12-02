@@ -6,12 +6,14 @@ struct MCPServer: Identifiable, Equatable {
     let name: String
     let url: String
     let connected: Bool
+    let requiresSignIn: Bool
 
     init(_ json: [String: Any]) {
         id = json["id"] as? String ?? ""
         name = json["name"] as? String ?? ""
         url = json["url"] as? String ?? ""
         connected = json["connected"] as? Bool ?? false
+        requiresSignIn = json["auth_method"] as? String != "none"
     }
 }
 
@@ -22,6 +24,7 @@ struct MCPServersSection: View {
     let client: AppClient
     let accountHandle: String?
     @Binding var sheet: SettingsSheet?
+    @State private var addedServer: MCPServer?
     @State private var servers: [MCPServer]?
     @State private var unavailable = false
     @State private var busy: String?
@@ -32,12 +35,7 @@ struct MCPServersSection: View {
                 ForEach(servers) { row($0) }
                 Button("Add Server") {
                     sheet = SettingsSheet {
-                        AddMCPServerSheet(client: client, accountHandle: accountHandle) { server in
-                            Task {
-                                await reload()
-                                await authorize(server)
-                            }
-                        }
+                        AddMCPServerSheet(client: client, accountHandle: accountHandle) { addedServer = $0 }
                     }
                 }
             } else if unavailable {
@@ -50,7 +48,7 @@ struct MCPServersSection: View {
             if let accountHandle {
                 Text("MCP Servers for \(accountHandle)")
             } else {
-                Text("Your MCP Servers")
+                Text("MCP Servers")
             }
         } footer: {
             if accountHandle == nil {
@@ -60,6 +58,15 @@ struct MCPServersSection: View {
             }
         }
         .task(id: accountHandle) { await reload() }
+        .onChange(of: sheet == nil) { _, dismissed in
+            guard dismissed else { return }
+            guard let server = addedServer else { return }
+            addedServer = nil
+            Task {
+                await reload()
+                if server.requiresSignIn, !server.connected { await authorize(server) }
+            }
+        }
     }
 
     private var arguments: [String: Any] {
@@ -67,22 +74,18 @@ struct MCPServersSection: View {
     }
 
     private func row(_ server: MCPServer) -> some View {
-        LabeledContent {
-            if busy == server.id {
-                ProgressView()
-            } else {
-                HStack {
-                    Button(server.connected ? "Sign In Again" : "Sign In") { Task { await authorize(server) } }
-                    Button("Remove", role: .destructive) { Task { await remove(server) } }
-                }
-            }
+        NavigationLink {
+            MCPServerDetails(
+                server: servers?.first(where: { $0.id == server.id }) ?? server,
+                busy: busy == server.id,
+                authorize: { await authorize(server) },
+                remove: { await remove(server) }
+            )
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: server.name)
-                Text(verbatim: server.url).font(.footnote).foregroundStyle(.secondary)
                 Text(server.connected ? "Connected" : "Not connected")
-                    .font(.footnote)
-                    .foregroundStyle(server.connected ? .green : .secondary)
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
         }
     }
@@ -108,14 +111,64 @@ struct MCPServersSection: View {
         }
     }
 
-    private func remove(_ server: MCPServer) async {
+    private func remove(_ server: MCPServer) async -> Bool {
         busy = server.id
         defer { busy = nil }
         do {
             _ = try await client.call("remove_mcp_server", arguments.merging(["id": server.id]) { $1 })
             await reload()
+            return true
         } catch {
             client.error = error.localizedDescription
+            return false
+        }
+    }
+}
+
+private struct MCPServerDetails: View {
+    let server: MCPServer
+    let busy: Bool
+    let authorize: () async -> Void
+    let remove: () async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var confirmingRemoval = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Server URL") {
+                    Text(verbatim: server.url).textSelection(.enabled)
+                }
+                LabeledContent("Status", value: String(localized: server.connected ? "Connected" : "Not connected"))
+            }
+            .listRowBackground(Noora.backgroundTertiary)
+            if server.requiresSignIn {
+                Section {
+                    Button(server.connected ? "Sign In Again" : "Sign In") { Task { await authorize() } }
+                        .disabled(busy)
+                }
+                .listRowBackground(Noora.backgroundTertiary)
+            }
+            Section {
+                Button("Remove Server", role: .destructive) { confirmingRemoval = true }
+                    .disabled(busy)
+            }
+            .listRowBackground(Noora.backgroundTertiary)
+        }
+        #if os(macOS)
+        .formStyle(.grouped)
+        #endif
+        .scrollContentBackground(.hidden)
+        .background(Noora.backgroundPrimary)
+        .navigationTitle(server.name)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .alert("Remove Server?", isPresented: $confirmingRemoval) {
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) {
+                Task { if await remove() { dismiss() } }
+            }
         }
     }
 }
@@ -127,7 +180,6 @@ private struct AddMCPServerSheet: View {
     let added: (MCPServer) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var url = ""
-    @State private var name = ""
     @State private var saving = false
     @State private var error: String?
 
@@ -141,9 +193,8 @@ private struct AddMCPServerSheet: View {
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
                     #endif
-                    TextField("Name (optional)", text: $name)
                 } footer: {
-                    Text("Luft signs in to the server in your browser and keeps the session on the server.")
+                    Text("Luft detects the server’s name and how to connect. If sign-in is needed, it opens in your browser.")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -171,12 +222,12 @@ private struct AddMCPServerSheet: View {
     private func save() async {
         saving = true
         defer { saving = false }
-        var arguments: [String: Any] = ["url": url, "name": name]
+        var arguments: [String: Any] = ["url": url]
         if let accountHandle { arguments["account_handle"] = accountHandle }
         do {
             let data = try await client.call("add_mcp_server", arguments)
-            dismiss()
             if let server = data["server"] as? [String: Any] { added(MCPServer(server)) }
+            dismiss()
         } catch {
             self.error = error.localizedDescription
         }

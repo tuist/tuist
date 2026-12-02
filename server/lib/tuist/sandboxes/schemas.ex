@@ -9,6 +9,37 @@ defmodule Tuist.Sandboxes.Schemas do
   def statuses, do: @statuses
   def sorts, do: @sorts
 
+  def snapshot_build(logs? \\ false) do
+    text = %Schema{type: :string, nullable: true}
+    date = %Schema{type: :string, format: "date-time", nullable: true}
+
+    fields = %{
+      id: %Schema{type: :string, format: "uuid"},
+      account_id: integer(),
+      agent_environment_id: %Schema{type: :integer, nullable: true},
+      environment_name: text,
+      repository: text,
+      setup_sha256: text,
+      platform: text,
+      template: text,
+      template_tag: text,
+      vcpus: integer(),
+      state: %Schema{type: :string, description: "building, ready, failed or cancelled"},
+      snapshot_id: text,
+      started_at: date,
+      finished_at: date,
+      error_message: text,
+      logs_available: boolean(),
+      logs_complete: boolean(),
+      logs_truncated: boolean(),
+      inserted_at: timestamp(),
+      updated_at: timestamp()
+    }
+
+    fields = if logs?, do: Map.merge(fields, %{stdout: text, stderr: text}), else: fields
+    object(if(logs?, do: "RepositorySnapshotBuildDetails", else: "RepositorySnapshotBuild"), fields)
+  end
+
   def sandbox do
     %Schema{
       title: "Sandbox",
@@ -100,7 +131,10 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
-  @doc "What a sandbox is created with: its shape, its lifetime and, on Linux, the CPU it is guaranteed."
+  @doc """
+  What a sandbox is created with: its shape, its lifetime, on Linux the CPU it
+  is guaranteed and, on macOS, the repository it boots ready for.
+  """
   def create do
     choices = Enum.map(Sandbox.guaranteed_cpu_choices(), &Sandbox.vcpus/1)
 
@@ -112,6 +146,12 @@ defmodule Tuist.Sandboxes.Schemas do
       maximum: List.last(choices),
       description:
         "Linux only: the vCPUs the sandbox is guaranteed while it runs, whatever the rest of its node does: #{Enum.join(choices, ", ")}. It is guaranteed a quarter vCPU per GiB of memory without one, and the larger of the two with one. It bursts into idle cores past its guarantee up to its 16 vCPUs, and is billed for at least its guarantee. A sandbox keeps its guarantee for life."
+    })
+    |> Map.put(:repository, %Schema{
+      type: :string,
+      pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
+      description:
+        "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
     })
   end
 
@@ -155,6 +195,12 @@ defmodule Tuist.Sandboxes.Schemas do
         width: integer(),
         height: integer()
       })
+
+  def response(:list_snapshot_builds),
+    do: object("RepositorySnapshotBuilds", %{builds: array(snapshot_build()), pagination_metadata: pagination()})
+
+  def response(:show_snapshot_build), do: snapshot_build(true)
+  def response(:create_snapshot_build), do: snapshot_build()
 
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
@@ -243,14 +289,7 @@ defmodule Tuist.Sandboxes.Schemas do
     %{start: timestamp(), end: timestamp()}
   end
 
-  defp fields(:create) do
-    Map.put(create(), :repository, %Schema{
-      type: :string,
-      pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
-      description:
-        "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox."
-    })
-  end
+  defp fields(:create), do: create()
 
   defp fields(:extend) do
     %{
@@ -308,11 +347,39 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  defp fields(:list_snapshot_builds) do
+    %{
+      page: %Schema{type: :integer, minimum: 1, maximum: 100_000},
+      page_size: %Schema{type: :integer, minimum: 1, maximum: 100}
+    }
+  end
+
+  defp fields(:show_snapshot_build), do: %{build_id: %Schema{type: :string, format: "uuid"}}
+
+  defp fields(:create_snapshot_build) do
+    %{
+      repository: repository_input(),
+      platform: %Schema{
+        type: :string,
+        enum: ["darwin", "linux"],
+        description:
+          "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
+      },
+      xcode_version: %Schema{
+        type: :string,
+        nullable: true,
+        description: "`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode."
+      }
+    }
+  end
+
   defp fields(_action) do
     %{sandbox_id: uuid()}
   end
 
-  defp required(action) when action in [:list, :analytics, :create], do: [:account_handle]
+  defp required(action) when action in [:list, :analytics, :create, :list_snapshot_builds], do: [:account_handle]
+  defp required(:show_snapshot_build), do: [:account_handle, :build_id]
+  defp required(:create_snapshot_build), do: [:account_handle, :repository]
   defp required(:boot_device), do: [:account_handle, :sandbox_id, :device]
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
   defp required(_action), do: [:account_handle, :sandbox_id]
@@ -323,7 +390,7 @@ defmodule Tuist.Sandboxes.Schemas do
     schema.properties
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
-      location = if key in [:account_handle, :sandbox_id], do: :path, else: :query
+      location = if key in [:account_handle, :sandbox_id, :build_id], do: :path, else: :query
       {key, [in: location, type: type, required: key in schema.required]}
     end)
   end
@@ -366,6 +433,14 @@ defmodule Tuist.Sandboxes.Schemas do
     }
 
   defp uuid, do: %Schema{type: :string, format: "uuid"}
+
+  defp repository_input,
+    do: %Schema{
+      type: :string,
+      pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
+      description: "The github.com repository (`owner/name`), connected to one of the account's projects."
+    }
+
   defp device_input(description), do: %Schema{type: :string, minLength: 1, maxLength: 200, description: description}
   defp array(items), do: %Schema{type: :array, items: items}
   defp integer, do: %Schema{type: :integer}

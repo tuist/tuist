@@ -131,7 +131,7 @@ func TestFencedReservationReleaseCompletesPodDeletion(t *testing.T) {
 	if err := k.Release(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+r.SandboxID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(r.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("fenced reservation remained Terminating: %v", err)
 	}
 }
@@ -178,7 +178,7 @@ func TestControlPreparationFailureDoesNotBlockIdleEviction(t *testing.T) {
 		t.Fatal("invalid replacement control configuration blocked idle eviction")
 	}
 	// A checkpoint in progress must still retain its capacity reservation.
-	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{}); err != nil {
+	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	close(runtime.saveRelease)
@@ -191,7 +191,7 @@ func TestControlPreparationFailureDoesNotBlockIdleEviction(t *testing.T) {
 	}
 	m.Gate.Lock()
 	m.Gate.Unlock()
-	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("evicted sandbox retained capacity: %v", err)
 	}
 }

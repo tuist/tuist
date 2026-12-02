@@ -455,6 +455,13 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 	if err := vm.HardLink(tmpl.Kernel(), filepath.Join(root, firecracker.KernelPath)); err != nil {
 		return res, err
 	}
+	// The snapshot opens the tools drive on restore, and a cold boot of the
+	// sandbox keeps booting through it.
+	if artifacts.Meta.ToolsDrive {
+		if err := template.LinkTools(tmpl, root); err != nil {
+			return res, err
+		}
+	}
 	if err := vm.HardLink(artifacts.Memfile, filepath.Join(root, firecracker.MemPath)); err != nil {
 		return res, err
 	}
@@ -661,7 +668,18 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	m.observePhase("agent_ready", started)
 	started = time.Now()
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
-		return fail(fmt.Errorf("configure: %w", err))
+		if formatWorkspace || !rootfsFull(err) {
+			return fail(fmt.Errorf("configure: %w", err))
+		}
+		// The guest filled its own root disk. An agent of an older rootfs
+		// stops configuring at /etc/hostname, which is only cosmetic:
+		// failing the resume cold booted the sandbox and every later
+		// resume failed the same way, so its user could never free the
+		// space (production, 2026-11-30). Finish what the agent skipped.
+		m.log.Warn("guest root filesystem is full; resuming without rewriting its name and resolver files", "sandbox", meta.ID, "error", err)
+		if err := finishConfigure(ctx, agent); err != nil {
+			return fail(fmt.Errorf("configure on a full root filesystem: %w", err))
+		}
 	}
 	m.observePhase("guest_configure", started)
 	if _, err := agent.Ping(ctx); err != nil {
@@ -742,6 +760,7 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 		return nil, nil, err
 	}
 	api := inst.API()
+	tools := hasTools(sb.root)
 	steps := []struct {
 		name string
 		fn   func() error
@@ -750,7 +769,11 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 			return api.PutMachineConfig(ctx, firecracker.MachineConfig{VCPUCount: meta.VCPUs, MemSizeMiB: meta.MemoryMB, SMT: false, TrackDirtyPages: false})
 		}},
 		{"boot-source", func() error {
-			return api.PutBootSource(ctx, firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(m.cfg.DNS, meta.Hostname)})
+			source := firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(m.cfg.DNS, meta.Hostname)}
+			if tools {
+				source.InitrdPath = inst.GuestPath(firecracker.InitrdPath)
+			}
+			return api.PutBootSource(ctx, source)
 		}},
 		{"rootfs drive", func() error {
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.RootDriveID, PathOnHost: inst.GuestPath(firecracker.RootfsPath), IsRootDevice: true})
@@ -764,6 +787,13 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 				return nil
 			}
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.CacheDriveID, PathOnHost: inst.GuestPath(firecracker.CachePath)})
+		}},
+		// So does the tools drive, after the cache so the cache stays /dev/vdc.
+		{"tools drive", func() error {
+			if !tools {
+				return nil
+			}
+			return api.PutDrive(ctx, firecracker.ToolsDrive(inst.GuestPath(firecracker.ToolsPath)))
 		}},
 		{"network-interface", func() error {
 			return api.PutNetworkInterface(ctx, firecracker.NetworkInterface{IfaceID: firecracker.IfaceID, GuestMAC: firecracker.GuestMAC, HostDevName: firecracker.TapName})
@@ -976,13 +1006,17 @@ const (
 	vmOverheadBytes      = 64 << 20
 )
 
-// burstCap is a cap of a bursting VM holding current bytes: its share of
-// the container's headroom past margin on top of what it holds, so the
-// bursts together never fill the carve-out, and never below floor, its
-// request and overhead, which the server has placed for it.
-func burstCap(current, headroom uint64, share int, floor, margin uint64) uint64 {
+// burstCap is a cap of a bursting VM holding held bytes that reclaim cannot
+// drop: its share of the container's headroom past margin on top of them,
+// so the bursts together never fill the carve-out, and never below floor,
+// its request and overhead, which the server has placed for it. held leaves
+// out the VM's droppable page cache because the headroom already counts it
+// as free: on top of memory.current, a VM's cache counted twice let its
+// guest's anonymous memory pass the container's limit, which OOM-killed the
+// vmm container with every VM in it (production, 2026-12-01).
+func burstCap(held, headroom uint64, share int, floor, margin uint64) uint64 {
 	room := headroom - min(headroom, margin)
-	return max(floor, current+room/uint64(max(share, 1))) //nolint:gosec // share is positive.
+	return max(floor, held+room/uint64(max(share, 1))) //nolint:gosec // share is positive.
 }
 
 // CapBursts keeps every running bursting guest's cgroup capped at its
@@ -1009,21 +1043,26 @@ func (m *Manager) CapBursts(ctx context.Context, pressed func()) {
 			continue
 		}
 		type burst struct {
-			id      string
-			floor   uint64
-			current uint64
+			id    string
+			floor uint64
+			held  uint64
 		}
 		var bursts []burst
 		m.mu.Lock()
 		for _, sb := range m.sandboxes {
 			sb.mu.Lock()
-			meta, running := sb.meta, sb.inst != nil && sb.meta.State == protocol.StateRunning
+			meta := sb.meta
 			sb.mu.Unlock()
-			if !running || meta.BalloonTargetMiB() <= 0 {
+			// Every bursting VM with a cgroup, not only running ones: a warm
+			// archive restore installs the whole stored memory image (15.5
+			// GiB of a guest with an 8 GiB request) before its agent answers
+			// and its balloon is held, and uncapped it OOM-killed the vmm
+			// container with every VM in it (production, 2026-12-01).
+			if meta.BalloonTargetMiB() <= 0 {
 				continue
 			}
-			if current, ok := m.cgroups.MemoryCurrent(meta.ID); ok {
-				bursts = append(bursts, burst{meta.ID, uint64(meta.RequestMB())<<20 + vmOverheadBytes, current}) //nolint:gosec // Shapes are positive.
+			if held, ok := m.cgroups.MemoryHeld(meta.ID); ok {
+				bursts = append(bursts, burst{meta.ID, uint64(meta.RequestMB())<<20 + vmOverheadBytes, held}) //nolint:gosec // Shapes are positive.
 			}
 		}
 		m.mu.Unlock()
@@ -1031,10 +1070,10 @@ func (m *Manager) CapBursts(ctx context.Context, pressed func()) {
 		seen := make(map[string]caps, len(bursts))
 		for _, b := range bursts {
 			want := caps{
-				high: burstCap(b.current, headroom, len(bursts), b.floor, burstHighMarginBytes),
-				max:  burstCap(b.current, headroom, len(bursts), b.floor, burstMaxMarginBytes),
+				high: burstCap(b.held, headroom, len(bursts), b.floor, burstHighMarginBytes),
+				max:  burstCap(b.held, headroom, len(bursts), b.floor, burstMaxMarginBytes),
 			}
-			if b.current > b.floor && b.current+burstHighMarginBytes/2 >= want.high {
+			if b.held > b.floor && b.held+burstHighMarginBytes/2 >= want.high {
 				capped = true
 			}
 			// Rewriting unchanged caps costs syscalls per VM four times a

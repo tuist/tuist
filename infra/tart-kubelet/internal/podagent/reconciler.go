@@ -403,6 +403,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 				logger.Info("runner log", "vm", entry.VMName, "runnerLog", tail)
 			}
 			logJobStart(ctx, entry)
+			recordXcodeSelection(pod.Labels["tuist.dev/runner-pool"], entry.StatusDir)
 			_ = r.deleteByKey(ctx, pod.Namespace, pod.Name)
 
 			status := &corev1.PodStatus{Reason: "TartRunExited"}
@@ -647,9 +648,15 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 	podProvisionDelaySeconds.WithLabelValues(pool).Observe(time.Since(pod.CreationTimestamp.Time).Seconds())
 
 	sharedDirs := []string{"env:" + envDir + ":ro"}
+	var usbDiskRequests string
 	if r.CustomVolumes != nil && pod.Labels[runnerPodLabel] == "true" {
 		if share, e := r.CustomVolumes.Share(pod); e == nil {
 			sharedDirs = append(sharedDirs, "custom-cache:"+share)
+		}
+		if r.CustomVolumes.Disks != nil {
+			if dir, e := r.CustomVolumes.Disks.RequestDir(pod); e == nil {
+				usbDiskRequests = dir
+			}
 		}
 	}
 	statusDir := StatusDirForPod(r.Tart, pod, vmName)
@@ -676,8 +683,9 @@ func (r *Reconciler) createPod(ctx context.Context, pod *corev1.Pod) error {
 	r.Store.Put(pod.Namespace, pod.Name, entry)
 
 	handle, err := r.Tart.RunWithOptions(ctx, vmName, tart.RunOptions{
-		SharedDirs: sharedDirs,
-		VNC:        vncCapableRunnerPod(pod),
+		SharedDirs:      sharedDirs,
+		VNC:             vncCapableRunnerPod(pod),
+		USBDiskRequests: usbDiskRequests,
 	})
 	if err != nil {
 		// Roll back the Store entry — the VM either never started
@@ -1593,6 +1601,7 @@ func (r *Reconciler) podStatus(ctx context.Context, pod *corev1.Pod) (*corev1.Po
 			log.FromContext(ctx).Info("runner log", "vm", entry.VMName, "runnerLog", tail)
 		}
 		logJobStart(ctx, entry)
+		recordXcodeSelection(pod.Labels["tuist.dev/runner-pool"], entry.StatusDir)
 		// Tear down the Tart clone + Store entry so the host state mirrors what
 		// the API server will see post-update, then mark the Pod Succeeded so
 		// the watcher refills the warm pool.

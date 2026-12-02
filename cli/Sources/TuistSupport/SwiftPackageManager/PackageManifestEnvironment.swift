@@ -69,6 +69,10 @@ public enum PackageManifestEnvironment {
             "SECURITYSESSIONID",
             "TMUX_PANE",
             "XPC_SERVICE_NAME",
+            // launchd gives the agent socket a new path at each macOS login or boot,
+            // so a machine restored from a disk snapshot never matched the manifests
+            // its snapshot cached. Native resolution keeps it for fetching.
+            "SSH_AUTH_SOCK",
             "__MISE_*",
             // mise sets these for the hooks and tasks it runs, such as a
             // postinstall hook running `tuist install`, and the shell lacks them.
@@ -115,7 +119,7 @@ public enum PackageManifestEnvironment {
         }
 
         if variables["GITHUB_ACTIONS"] == "true" {
-            patterns += ["ACTIONS_*", "GITHUB_*", "MISE_GITHUB_TOKEN", "RUNNER_*", "SSH_AUTH_SOCK"]
+            patterns += ["ACTIONS_*", "GITHUB_*", "MISE_GITHUB_TOKEN", "RUNNER_*"]
         }
 
         if variables["BITRISE_IO"] == "true" {

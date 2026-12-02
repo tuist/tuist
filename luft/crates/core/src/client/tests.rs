@@ -9,6 +9,665 @@ mod releases;
 mod resources;
 
 #[test]
+fn slow_thread_read_does_not_block_cached_navigation_or_cross_account_boundaries() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    struct Slow {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+        response: Value,
+    }
+    impl Host for Slow {
+        fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+            assert_eq!(action["type"], "http");
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(json!({"status":200,"body":self.response.to_string()}))
+        }
+    }
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let first = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let second = login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let switched = call(&mut c, &mut h, "switch_profile", json!({"id":first}));
+    assert!(switched.get("error").is_none(), "{switched}");
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    h.responses.push_back((
+        200,
+        json!({"id":id,"revision":1,"status":"idle","messages":[{"content":"Cached answer"}]}),
+    ));
+    call(&mut c, &mut h, "thread", json!({"id":id}));
+    let client = Arc::new(Mutex::new(c));
+    let (entered, waiting) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let reader = client.clone();
+    let request = std::thread::spawn(move || {
+        crate::bridge::dispatch(
+            &reader,
+            &json!({"operation":"thread","args":{"id":id}}).to_string(),
+            &mut Slow {
+                entered,
+                release: released,
+                response: json!({"id":id,"revision":2,"status":"idle","messages":[{"content":"Old account answer"}]}),
+            },
+        )
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (completed, completion) = mpsc::channel();
+    let controls = client.clone();
+    let control = std::thread::spawn(move || {
+        let cached: Value = serde_json::from_str(&crate::bridge::dispatch(
+            &controls,
+            &json!({"operation":"cached_thread","args":{"id":id}}).to_string(),
+            &mut h,
+        ))
+        .unwrap();
+        let navigated: Value = serde_json::from_str(&crate::bridge::dispatch(
+            &controls,
+            &json!({"operation":"navigate","args":{"url":format!("/threads/{id}")}}).to_string(),
+            &mut h,
+        ))
+        .unwrap();
+        let switched: Value = serde_json::from_str(&crate::bridge::dispatch(
+            &controls,
+            &json!({"operation":"switch_profile","args":{"id":second}}).to_string(),
+            &mut h,
+        ))
+        .unwrap();
+        assert!(switched.get("error").is_none(), "{switched}");
+        completed.send((cached, navigated)).unwrap();
+        h
+    });
+    let result = completion.recv_timeout(Duration::from_secs(2));
+    // Always release the HTTP thread, including on the serialized regression.
+    release.send(()).unwrap();
+    let response: Value = serde_json::from_str(&request.join().unwrap()).unwrap();
+    let mut h = control.join().unwrap();
+    let (cached, navigated) = result.expect("local cache and navigation waited for HTTP");
+    assert_eq!(cached["data"]["messages"][0]["content"], "Cached answer");
+    assert_eq!(navigated["view"]["navigation"]["thread_id"], id);
+    assert!(response["error"].is_string(), "{response}");
+    assert!(response["data"].is_null());
+    let cached = call(
+        &mut client.lock().unwrap(),
+        &mut h,
+        "cached_thread",
+        json!({"id":id}),
+    );
+    assert_eq!(cached["data"]["freshness"]["state"], "never_loaded");
+}
+
+#[test]
+fn inbox_response_from_before_boot_cannot_replace_the_reopened_store() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    struct Slow {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+    impl Host for Slow {
+        fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+            assert_eq!(action["type"], "http");
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(json!({"status":200,"body":json!({"threads":[{
+                "id":"6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53","title":"Old inbox","status":"idle"
+            }],"next_cursor":null}).to_string()}))
+        }
+    }
+
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let before = call(&mut c, &mut h, "boot", json!({}));
+    assert!(before.get("error").is_none(), "{before}");
+    let client = Arc::new(Mutex::new(c));
+    let (entered, waiting) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let reader = client.clone();
+    let request = std::thread::spawn(move || {
+        crate::bridge::dispatch(
+            &reader,
+            r#"{"operation":"threads","args":{}}"#,
+            &mut Slow {
+                entered,
+                release: released,
+            },
+        )
+    });
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+
+    let reopened = call(&mut client.lock().unwrap(), &mut h, "boot", json!({}));
+    h.responses.push_back((
+        200,
+        json!({"threads":[{
+        "id":"7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53","title":"New inbox","status":"idle"
+    }],"next_cursor":"new-cursor"}),
+    ));
+    let newer = call(&mut client.lock().unwrap(), &mut h, "threads", json!({}));
+    let saved = call(
+        &mut client.lock().unwrap(),
+        &mut h,
+        "cached_threads",
+        json!({}),
+    );
+    release.send(()).unwrap();
+    let late: Value = serde_json::from_str(&request.join().unwrap()).unwrap();
+    assert!(reopened.get("error").is_none(), "{reopened}");
+    assert_eq!(before["view"]["generation"], reopened["view"]["generation"]);
+    assert_eq!(newer["data"]["threads"][0]["title"], "New inbox");
+    assert_eq!(late["data"]["threads"], saved["data"]["threads"]);
+    let cached = call(
+        &mut client.lock().unwrap(),
+        &mut h,
+        "cached_threads",
+        json!({}),
+    );
+    assert_eq!(cached["data"], saved["data"]);
+    assert_eq!(cached["data"]["next_cursor"], "new-cursor");
+}
+
+#[test]
+fn late_inbox_response_preserves_successful_thread_mutations() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+
+    struct Slow {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+        body: Value,
+    }
+    impl Host for Slow {
+        fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+            assert_eq!(action["type"], "http");
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(json!({"status":200,"body":self.body.to_string()}))
+        }
+    }
+
+    for operation in [
+        "start_thread",
+        "archive_thread",
+        "snooze_thread",
+        "flush_outbox",
+    ] {
+        let (mut c, mut h) = (MobileClient::new(), Fake::default());
+        login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+        let old_id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+        let new_id = "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+        let old = json!({"threads":[{"id":old_id,"title":"Existing","status":"idle"}],"next_cursor":null});
+        h.responses.push_back((200, old.clone()));
+        call(&mut c, &mut h, "threads", json!({}));
+        if operation == "flush_outbox" {
+            h.offline = true;
+            call(
+                &mut c,
+                &mut h,
+                "start_thread",
+                json!({"content":"Created offline"}),
+            );
+            h.offline = false;
+        }
+        let client = Arc::new(Mutex::new(c));
+        let (entered, waiting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let reader = client.clone();
+        let request = std::thread::spawn(move || {
+            crate::bridge::dispatch(
+                &reader,
+                r#"{"operation":"threads","args":{}}"#,
+                &mut Slow {
+                    entered,
+                    release: released,
+                    body: old,
+                },
+            )
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        let created = matches!(operation, "start_thread" | "flush_outbox");
+        let thread = if created {
+            json!({"id":new_id,"title":"Created","status":"idle","messages":[]})
+        } else {
+            json!({"id":old_id,"title":"Updated","status":"idle","archive_status":if operation == "archive_thread" { "archived" } else { "active" },
+                "snoozed_until": if operation == "snooze_thread" { json!("2099-01-01T00:00:00Z") } else { Value::Null },"messages":[]})
+        };
+        if created {
+            h.responses
+                .push_back((200, json!({"models":[{"provider":"chatgpt","id":"gpt-a"}]})));
+        }
+        h.responses.push_back((200, thread));
+        let args = match operation {
+            "start_thread" => json!({"content":"Created"}),
+            "snooze_thread" => json!({"id":old_id,"snooze":"2099-01-01T00:00:00Z"}),
+            _ => json!({"id":old_id}),
+        };
+        let mutation = call(&mut client.lock().unwrap(), &mut h, operation, args);
+        release.send(()).unwrap();
+        let completed: Value = serde_json::from_str(&request.join().unwrap()).unwrap();
+        assert!(mutation.get("error").is_none(), "{operation}: {mutation}");
+        let cached = call(
+            &mut client.lock().unwrap(),
+            &mut h,
+            "cached_threads",
+            json!({}),
+        );
+        assert_eq!(completed["data"]["threads"], cached["data"]["threads"]);
+        let rows = cached["data"]["threads"].as_array().unwrap();
+        if created {
+            assert_eq!(rows.len(), 2, "{operation}: {cached}");
+            assert!(
+                rows.iter().any(|row| row["id"] == new_id),
+                "{operation}: {cached}"
+            );
+        } else {
+            assert_eq!(rows[0]["title"], "Updated", "{operation}: {cached}");
+            assert_eq!(
+                rows[0]["section"],
+                if operation == "archive_thread" {
+                    "archived"
+                } else {
+                    "snoozed"
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn inbox_recording_preserves_the_newer_response_when_http_finishes_out_of_order() {
+    let (mut store, _) = Store::open(":memory:").unwrap();
+    let old = store.begin_inbox_read();
+    let newer = store.begin_inbox_read();
+    let old_page =
+        json!({"threads":[{"id":"old","title":"Old list","status":"idle"}],"next_cursor":null});
+    let new_page = json!({"threads":[{"id":"new","title":"New list","status":"idle"}],"next_cursor":"new-cursor"});
+    let fresh = store::record(
+        &mut store,
+        "threads",
+        "ana",
+        &json!({}),
+        Ok(new_page),
+        20,
+        Some(newer),
+    )
+    .unwrap();
+    assert_eq!(fresh["freshness"]["state"], "live");
+    let late = store::record(
+        &mut store,
+        "threads",
+        "ana",
+        &json!({}),
+        Ok(old_page),
+        30,
+        Some(old),
+    )
+    .unwrap();
+    assert_eq!(late["threads"], fresh["threads"]);
+    let cached = store.inbox("ana").unwrap();
+    assert_eq!(cached["threads"][0]["id"], "new");
+    assert_eq!(cached["next_cursor"], "new-cursor");
+    assert_eq!(cached["freshness"]["as_of"], 20);
+
+    // A subsequent current refresh must still be able to replace the cache.
+    let latest = store.begin_inbox_read();
+    // Conversation reads and rejected writes must not supersede an inbox GET.
+    store::record(
+        &mut store,
+        "thread",
+        "ana",
+        &json!({"id":"new"}),
+        Ok(json!({"id":"new","status":"idle","messages":[]})),
+        35,
+        None,
+    )
+    .unwrap();
+    assert!(
+        store::record(
+            &mut store,
+            "archive_thread",
+            "ana",
+            &json!({"id":"new"}),
+            Err("Access denied"),
+            36,
+            None
+        )
+        .is_err()
+    );
+    let refreshed = store::record(
+        &mut store,
+        "threads",
+        "ana",
+        &json!({}),
+        Ok(json!({"threads":[{"id":"latest","status":"idle"}],"next_cursor":null})),
+        40,
+        Some(latest),
+    )
+    .unwrap();
+    assert_eq!(refreshed["threads"][0]["id"], "latest");
+    assert_eq!(store.inbox("ana").unwrap()["freshness"]["as_of"], 40);
+}
+
+#[test]
+fn prefetch_is_bounded_freshness_aware_and_reads_offline_without_navigating() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let ids = [
+        "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+        "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+        "8f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+        "9f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+    ];
+    h.responses.push_back((
+        200,
+        json!({"threads":ids.map(|id| json!({"id":id,"status":"idle"})),"next_cursor":null}),
+    ));
+    call(&mut c, &mut h, "navigate", json!({"url":"/threads"}));
+    let inbox = call(&mut c, &mut h, "threads", json!({}));
+    let generation = inbox["view"]["generation"].clone();
+    let navigation = inbox["view"]["navigation"].clone();
+    let args = json!({"if_generation":generation});
+    for id in &ids[..3] {
+        h.responses.push_back((200, json!({"id":id,"revision":7,"status":"idle","messages":[{"content":format!("Warm {id}")}]})));
+    }
+    let warmed = call(&mut c, &mut h, "prefetch_threads", args.clone());
+    assert_eq!(warmed["data"]["prefetched"], 3, "{warmed}");
+    assert_eq!(warmed["view"]["navigation"], navigation);
+    let requests = h.actions.len();
+    assert_eq!(
+        call(&mut c, &mut h, "prefetch_threads", args)["data"]["prefetched"],
+        0
+    );
+    assert_eq!(h.actions.len(), requests);
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":ids[3]}))["data"]["freshness"]["state"],
+        "never_loaded"
+    );
+    h.offline = true;
+    assert_eq!(
+        call(&mut c, &mut h, "thread", json!({"id":ids[0]}))["data"]["messages"][0]["content"],
+        format!("Warm {}", ids[0])
+    );
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "prefetch_threads",
+            json!({"if_generation":0})
+        )["error"]
+            .is_string()
+    );
+}
+
+#[test]
+fn registered_non_thread_feature_uses_the_bridge_cache_and_navigation_prefetch() {
+    use crate::sync::{Candidate, Context, Feature, Request};
+    use std::sync::{Arc, Mutex};
+
+    // A different API shape and cache implementation: neither the engine nor
+    // the bridge can assume a thread ID, messages, or a `freshness` field.
+    #[derive(Default)]
+    struct Catalog(Mutex<Option<Value>>);
+    impl Feature for Catalog {
+        fn operations(&self) -> &'static [&'static str] {
+            &["catalog"]
+        }
+        fn load(
+            &self,
+            server: &Url,
+            _: &str,
+            request: &Request,
+            _: i64,
+            transport: &mut dyn Transport,
+        ) -> Result<Value> {
+            successful(transport.send(
+                request.args["method"].as_str().unwrap_or("GET"),
+                endpoint(server, "api/catalog"),
+                None,
+            )?)
+        }
+        fn cached(&self, _: &mut Store, _: &str, _: &Request, _: i64) -> Result<Value> {
+            self.0.lock().unwrap().clone().ok_or("No catalog cached")
+        }
+        fn record(
+            &self,
+            _: &mut Store,
+            _: &str,
+            _: &Request,
+            result: Result<Value>,
+            _: i64,
+            _: Option<u64>,
+        ) -> Result<Value> {
+            match result {
+                Ok(data) => {
+                    *self.0.lock().unwrap() = Some(data.clone());
+                    Ok(data)
+                }
+                Err(OFFLINE) => self.0.lock().unwrap().clone().ok_or(OFFLINE),
+                Err(error) => Err(error),
+            }
+        }
+        fn candidates(&self, context: &mut Context<'_>) -> Result<Vec<Candidate>> {
+            Ok(if context.navigation.tab == "home" {
+                vec![Candidate {
+                    request: Request {
+                        operation: "catalog".into(),
+                        args: json!({}),
+                    },
+                    cached_at: None,
+                    max_age_seconds: 60,
+                }]
+            } else {
+                vec![]
+            })
+        }
+    }
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    c.register_sync_feature(Arc::new(Catalog::default()))
+        .unwrap();
+    let client = Mutex::new(c);
+    let navigate: Value = serde_json::from_str(&crate::bridge::dispatch(
+        &client,
+        r#"{"operation":"navigate","args":{"url":"/home"}}"#,
+        &mut h,
+    ))
+    .unwrap();
+    let request = json!({"operation":"prefetch","args":{"if_generation":navigate["view"]["generation"],"if_revision":navigate["view"]["navigation"]["revision"]}}).to_string();
+    h.responses
+        .push_back((200, json!({"entries":["design", "engineering"]})));
+    let warmed: Value =
+        serde_json::from_str(&crate::bridge::dispatch(&client, &request, &mut h)).unwrap();
+    assert_eq!(warmed["data"]["prefetched"], 1, "{warmed}");
+    assert_eq!(warmed["view"]["navigation"], navigate["view"]["navigation"]);
+    let actions = h.actions.len();
+    let cached: Value = serde_json::from_str(&crate::bridge::dispatch(
+        &client,
+        r#"{"operation":"cached","args":{"operation":"catalog","args":{}}}"#,
+        &mut h,
+    ))
+    .unwrap();
+    assert_eq!(cached["data"]["entries"], json!(["design", "engineering"]));
+    assert_eq!(h.actions.len(), actions, "cached read used the network");
+    h.offline = true;
+    let offline: Value = serde_json::from_str(&crate::bridge::dispatch(
+        &client,
+        r#"{"operation":"read","args":{"operation":"catalog","args":{}}}"#,
+        &mut h,
+    ))
+    .unwrap();
+    assert_eq!(offline["data"], cached["data"]);
+    let unavailable: Value =
+        serde_json::from_str(&crate::bridge::dispatch(&client, &request, &mut h)).unwrap();
+    assert_eq!(
+        unavailable["data"]["prefetched"], 0,
+        "offline cache is not a successful prefetch"
+    );
+    let actions = h.actions.len();
+    for operation in ["read", "cached"] {
+        let stale: Value = serde_json::from_str(&crate::bridge::dispatch(&client, &json!({"operation":operation,"args":{"operation":"catalog","args":{},"if_generation":0}}).to_string(), &mut h)).unwrap();
+        assert_eq!(stale["error"], "The account changed. Load again.");
+    }
+    let mutation: Value = serde_json::from_str(&crate::bridge::dispatch(
+        &client,
+        r#"{"operation":"read","args":{"operation":"catalog","args":{"method":"POST"}}}"#,
+        &mut h,
+    ))
+    .unwrap();
+    assert_eq!(mutation["error"], "Invalid background read");
+    let unregistered: Value = serde_json::from_str(&crate::bridge::dispatch(&client, r#"{"operation":"read","args":{"operation":"start_thread","args":{"content":"Do not send"}}}"#, &mut h)).unwrap();
+    assert!(unregistered["error"].is_string());
+    assert_eq!(h.actions.len(), actions, "rejected reads performed HTTP");
+}
+
+#[test]
+fn feature_read_reservations_are_independent_and_cannot_survive_store_replacement() {
+    let (mut store, _) = Store::open(":memory:").unwrap();
+    let notes = store.begin_read("notes/ana");
+    let tasks = store.begin_read("tasks/ana");
+    assert!(store.is_current_read("notes/ana", notes));
+    assert!(store.is_current_read("tasks/ana", tasks));
+    assert!(!store.is_current_read("tasks/ana", notes));
+    let newer = store.begin_read("notes/ana");
+    assert!(!store.is_current_read("notes/ana", notes));
+    assert!(store.is_current_read("notes/ana", newer));
+    assert!(store.is_current_read("tasks/ana", tasks));
+    drop(store);
+    let (mut reopened, _) = Store::open(":memory:").unwrap();
+    assert!(!reopened.is_current_read("notes/ana", newer));
+    let current = reopened.begin_read("notes/ana");
+    assert!(!reopened.is_current_read("notes/ana", newer));
+    assert!(reopened.is_current_read("notes/ana", current));
+}
+
+#[test]
+fn prefetch_stops_on_cancellation_or_navigation_without_waiting_for_http() {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::time::Duration;
+    struct Slow {
+        entered: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    }
+    impl Host for Slow {
+        fn perform(&mut self, action: Value) -> std::result::Result<Value, String> {
+            assert_eq!(action["type"], "http");
+            self.entered.send(()).unwrap();
+            self.release.recv().unwrap();
+            Ok(
+                json!({"status":200,"body":json!({"id":"6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53","revision":1,"status":"idle","messages":[]}).to_string()}),
+            )
+        }
+    }
+    for operation in ["cancel_prefetch", "navigate"] {
+        let (mut c, mut h) = (MobileClient::new(), Fake::default());
+        login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+        let ids = [
+            "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+            "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53",
+        ];
+        h.responses.push_back((
+            200,
+            json!({"threads":ids.map(|id| json!({"id":id,"status":"idle"})),"next_cursor":null}),
+        ));
+        let view = call(&mut c, &mut h, "navigate", json!({"url":"/threads"}));
+        call(&mut c, &mut h, "threads", json!({}));
+        let args = json!({"if_generation":view["view"]["generation"]});
+        let client = Arc::new(Mutex::new(c));
+        let (entered, waiting) = mpsc::channel();
+        let (release, released) = mpsc::channel();
+        let reader = client.clone();
+        let request = json!({"operation":"prefetch_threads","args":args}).to_string();
+        let worker = std::thread::spawn(move || {
+            crate::bridge::dispatch(
+                &reader,
+                &request,
+                &mut Slow {
+                    entered,
+                    release: released,
+                },
+            )
+        });
+        waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+        let controls = client.clone();
+        let (completed, completion) = mpsc::channel();
+        let control = std::thread::spawn(move || {
+            let duplicate: Value = serde_json::from_str(&crate::bridge::dispatch(
+                &controls,
+                &json!({"operation":"prefetch_threads","args":args}).to_string(),
+                &mut h,
+            ))
+            .unwrap();
+            assert_eq!(duplicate["error"], "Prefetch already running");
+            let stop_args = if operation == "navigate" {
+                json!({"url":"/threads/6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53"})
+            } else {
+                args
+            };
+            let stopped = crate::bridge::dispatch(
+                &controls,
+                &json!({"operation":operation,"args":stop_args}).to_string(),
+                &mut h,
+            );
+            completed.send(stopped).unwrap();
+        });
+        let cancelled = completion.recv_timeout(Duration::from_secs(2));
+        release.send(()).unwrap();
+        drop(release);
+        control.join().unwrap();
+        assert!(
+            serde_json::from_str::<Value>(&cancelled.expect("cancellation waited for HTTP"))
+                .unwrap()
+                .get("error")
+                .is_none()
+        );
+        let result: Value = serde_json::from_str(&worker.join().unwrap()).unwrap();
+        assert_eq!(result["data"]["prefetched"], 1);
+        assert!(
+            waiting.try_recv().is_err(),
+            "cancelled burst fetched another thread"
+        );
+    }
+}
+
+#[test]
+fn background_sync_warms_reads_without_navigating_and_rejects_stale_accounts() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let selected = call(
+        &mut c,
+        &mut h,
+        "navigate",
+        json!({"url":format!("/threads/{id}")}),
+    );
+    let generation = selected["view"]["generation"].clone();
+    let navigation = selected["view"]["navigation"].clone();
+    h.responses.extend([
+        (200, json!({"threads":[{"id":id,"title":"Fresh title","status":"idle","archive_status":"active"}],"next_cursor":null})),
+        (200, json!({"id":id,"status":"idle","archive_status":"active","messages":[{"id":"reply","role":"assistant","content":"Finished while away"}]})),
+    ]);
+    let synced = call(&mut c, &mut h, "sync", json!({"if_generation":generation}));
+    assert_eq!(synced["data"]["fresh"], true, "{synced}");
+    assert_eq!(synced["view"]["navigation"], navigation);
+    assert_eq!(
+        call(&mut c, &mut h, "cached_threads", json!({}))["data"]["threads"][0]["title"],
+        "Fresh title"
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["messages"][0]["content"],
+        "Finished while away"
+    );
+
+    h.offline = true;
+    let offline = call(&mut c, &mut h, "sync", json!({"if_generation":generation}));
+    assert_eq!(offline["data"]["fresh"], false, "{offline}");
+    assert_eq!(offline["view"]["navigation"], navigation);
+    let before = h.actions.len();
+    assert!(call(&mut c, &mut h, "sync", json!({"if_generation":0}))["error"].is_string());
+    assert_eq!(h.actions.len(), before);
+}
+
+#[test]
 fn home_uses_selected_scope_and_never_the_offline_thread_store() {
     let (mut client, mut host) = (MobileClient::new(), Fake::default());
     login(&mut client, &mut host, "https://one.test", 1, i64::MAX);
@@ -42,6 +701,43 @@ fn home_uses_selected_scope_and_never_the_offline_thread_store() {
     assert!(call(&mut client, &mut host, "home", json!({"if_generation":0}))["error"].is_string());
     assert_eq!(host.actions.len(), before);
     assert!(host.directory.is_none());
+}
+
+#[test]
+fn home_presents_a_refused_refresh_as_sign_in_required_on_the_first_read() {
+    for wrapped in [false, true] {
+        for status in [400, 401, 503] {
+            let (mut client, mut host) = (MobileClient::new(), Fake::default());
+            login(&mut client, &mut host, "https://one.test", 1, 1);
+            let generation =
+                call(&mut client, &mut host, "snapshot", json!({}))["view"]["generation"].clone();
+            host.responses
+                .push_back((status, json!({"error":"invalid_grant"})));
+            let args = json!({"if_generation":generation});
+            let request = if wrapped {
+                json!({"operation":"read","args":{"operation":"home","args":{},"if_generation":generation}})
+            } else {
+                json!({"operation":"home","args":args})
+            };
+            let response: Value = serde_json::from_str(&crate::bridge::dispatch(
+                &std::sync::Mutex::new(client),
+                &request.to_string(),
+                &mut host,
+            ))
+            .unwrap();
+            if status == 503 {
+                assert_eq!(response["error"], "Token service unavailable");
+                assert!(response["data"].is_null());
+                continue;
+            }
+            assert!(response.get("error").is_none(), "{response}");
+            assert_eq!(response["data"]["reason"], "sign_in_required");
+            assert!(response["data"]["snapshot"].is_null());
+            assert_eq!(response["view"]["generation"], generation);
+            assert!(host.directory.is_none(), "Home opened an offline store");
+            assert!(host.responses.is_empty());
+        }
+    }
 }
 
 #[test]
@@ -2319,6 +3015,25 @@ fn an_inbox_the_server_refuses_keeps_what_was_stored() {
     assert_eq!(refused["data"]["reason"], "sign_in_required");
     let cached = call(&mut c, &mut h, "cached_threads", json!({}));
     assert_eq!(cached["data"]["threads"][0]["title"], "Release plan");
+    call(&mut c, &mut h, "navigate", json!({"url":"/threads"}));
+    let args = json!({"if_generation":refused["view"]["generation"]});
+    let before = h.actions.len();
+    assert_eq!(
+        call(&mut c, &mut h, "prefetch", args.clone())["data"]["prefetched"],
+        0
+    );
+    assert_eq!(
+        h.actions.len(),
+        before,
+        "disabled Threads prefetched cached rows"
+    );
+    h.responses.push_back((200, json!({"threads":[{"id":SERVER_ID,"title":"Release plan","status":"idle","archive_status":"active"}],"next_cursor":null})));
+    call(&mut c, &mut h, "threads", json!({}));
+    h.responses.push_back((200, server_thread(json!([]))));
+    assert_eq!(
+        call(&mut c, &mut h, "prefetch", args)["data"]["prefetched"],
+        1
+    );
 }
 
 #[test]

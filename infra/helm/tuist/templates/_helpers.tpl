@@ -1636,7 +1636,9 @@ this list (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`).
 {{- end -}}
 {{- $bundled := list -}}
 {{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- if not .flagged -}}
 {{- $bundled = concat $bundled .xcodeVersions -}}
+{{- end -}}
 {{- end -}}
 {{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
 {{- range ($macos.xcodeVersions | default list) -}}
@@ -1684,6 +1686,9 @@ the golden budget, which has to hold them all.
 {{- end -}}
 {{- range $rendered -}}
 {{- if eq .name $name -}}
+{{- if .flagged -}}
+{{- fail (printf "sandboxes.macos.bundles: %s is still behind the runner_xcode_bundle_rollout flag; serve it to sandboxes once runnersFleet.bundles drops flagged" $name) -}}
+{{- end -}}
 {{- $bundles = append $bundles . -}}
 {{- end -}}
 {{- end -}}
@@ -1696,6 +1701,29 @@ the golden budget, which has to hold them all.
 {{- end -}}
 {{- end -}}
 {{- $bundles | toJson -}}
+{{- end -}}
+
+{{/*
+The image key a macOS sandbox of Xcode `xcodeVersion` boots: the name of the
+rendered, unflagged Tahoe bundle that holds it (`tuist.macosBundles`), since a
+bundled Xcode has no image of its own, or else the Xcode itself. A template
+of this key selects no Xcode in the guest, so the Xcode has to be the bundle's
+`xcode-select` default, its last (`infra/macos-xcode-image/AGENTS.md`); other
+Xcodes of a bundle boot its `macos-<bundle>-xcode-*` templates
+(`sandboxes.macos.bundles`).
+*/}}
+{{- define "tuist.macosSandboxImageKey" -}}
+{{- $xcodeVersion := .xcodeVersion | toString -}}
+{{- $key := $xcodeVersion -}}
+{{- range (include "tuist.macosBundles" .root | fromJsonArray) -}}
+{{- if and (not .flagged) (eq .osVersion "macos-26") (has $xcodeVersion .xcodeVersions) -}}
+{{- if ne $xcodeVersion (last .xcodeVersions) -}}
+{{- fail (printf "sandboxes.macos: Xcode %s is in %s but is not its default (%s), so a template booting %s's image would run the wrong Xcode; serve it through sandboxes.macos.bundles instead" $xcodeVersion .name (last .xcodeVersions) .name) -}}
+{{- end -}}
+{{- $key = .name -}}
+{{- end -}}
+{{- end -}}
+{{- $key -}}
 {{- end -}}
 
 {{/*
@@ -1806,10 +1834,11 @@ that a beta channel in front of a macOS release shortens to `-b`
 `tuist-tuist-runner-pool-macos-ber1-27-3-beta-macos-27-16vcpu-48gb` is 65
 characters, over the 63 a label value takes. Tahoe pools keep `-beta`, the
 names queued jobs already carry. The server's `Catalog.pool_name/1` applies the
-same rule.
+same rule. A bundle of a newer release shortens `bundle-` to `b`
+(`bundle-27-macos-27` → `b27-macos-27`) for the same reason.
 */}}
 {{- define "tuist.macosPoolTag" -}}
-{{- regexReplaceAll "-beta-(macos-[0-9]+)$" (replace "." "-" .) "-b-${1}" -}}
+{{- regexReplaceAll "^bundle-(.+-macos-[0-9]+)$" (regexReplaceAll "-beta-(macos-[0-9]+)$" (replace "." "-" .) "-b-${1}") "b${1}" -}}
 {{- end -}}
 
 {{/*
@@ -1830,7 +1859,9 @@ the bundle's pools, so it is left out here and renders no pool.
 {{- $releases := .Values.runnersFleet.macosVersions | default (list (dict "osVersion" "macos-26" "default" true)) -}}
 {{- $bundled := list -}}
 {{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- if not .flagged -}}
 {{- $bundled = concat $bundled .xcodeVersions -}}
+{{- end -}}
 {{- end -}}
 {{- $images := list -}}
 {{- range $release := $releases -}}
@@ -1840,7 +1871,8 @@ the bundle's pools, so it is left out here and renders no pool.
 {{- end -}}
 {{- range $xcode := ($.Values.runnersFleet.xcodeVersions | default list) -}}
 {{- $xcodeVersion := required "runnersFleet.xcodeVersions[].xcodeVersion required" $xcode.xcodeVersion | toString -}}
-{{- if or (not (hasKey $release "xcodeVersions")) (has $xcodeVersion (default list $release.xcodeVersions)) -}}
+{{- /* A release served by a bundle (`bundle`, `tuist.macosBundles`) has no per-Xcode images. */ -}}
+{{- if and (not $release.bundle) (or (not (hasKey $release "xcodeVersions")) (has $xcodeVersion (default list $release.xcodeVersions))) -}}
 {{- if eq $osVersion "macos-26" -}}
 {{- if not (has $xcodeVersion $bundled) -}}
 {{- $images = append $images (dict "xcodeVersion" $xcodeVersion "default" (dig "default" false $xcode)) -}}
@@ -1863,7 +1895,14 @@ catalog Xcodes, since profiles naming them will route to it. A bundle renders
 only once the deploy resolved its runner image (`runnersFleet
 .runnerImageDigests`), which a runner image release listing it publishes, so
 the chart can name a bundle before that release without a pool whose image
-does not exist.
+does not exist. A bundle of a release other than Tahoe names it (`osVersion:
+macos-27`) and is keyed like its images, `<name>-<osVersion>`
+(`bundle-27-macos-27`), built on that release's base
+(`.github/scripts/runner-image-base.sh`). Such a release names the bundle
+(`runnersFleet.macosVersions[].bundle`) and then has no per-Xcode images.
+A `flagged` bundle is in rollout: only accounts on the server's
+`runner_xcode_bundle_rollout` flag route to its pools, so its Xcodes keep
+their own images and pools for everyone else.
 */}}
 {{- define "tuist.macosBundles" -}}
 {{- $catalog := list -}}
@@ -1887,8 +1926,10 @@ does not exist.
 {{- if not $xcodes -}}
 {{- fail (printf "runnersFleet.bundles[%s].xcodeVersions required" $name) -}}
 {{- end -}}
-{{- if get $digests $name -}}
-{{- $bundles = append $bundles (dict "name" $name "xcodeVersions" $xcodes) -}}
+{{- $osVersion := $bundle.osVersion | default "macos-26" | toString -}}
+{{- $key := ternary $name (printf "%s-%s" $name $osVersion) (eq $osVersion "macos-26") -}}
+{{- if get $digests $key -}}
+{{- $bundles = append $bundles (dict "name" $key "osVersion" $osVersion "xcodeVersions" $xcodes "flagged" (dig "flagged" false $bundle)) -}}
 {{- end -}}
 {{- end -}}
 {{- $bundles | toJson -}}

@@ -101,9 +101,15 @@ path = "` + kataQemuWrapperPath + `"
 valid_hypervisor_paths = ["` + kataQemuPath + `", "` + kataQemuWrapperPath + `"]
 `
 
-// The pool takes a quarter of /data's free space at first boot, at most 400
+// The pool takes a quarter of /data's free space at first boot, at most 120
 // GiB, and refuses to come up with less than 60 GiB: the 2 GiB runner image
-// alone used about 6 GiB of the pool once unpacked. It has to leave room for
+// alone used about 6 GiB of the pool once unpacked. At 400 GiB a quarter of
+// an OVH box's /data, about 205 GiB, went to the pool, and with the 350 GB
+// runner cache and sandbox disks the boxes crossed the kubelet's 15%
+// eviction line (2026-11-30). Measured 2026-12-01 with `dmsetup status`, a
+// pool held about 4 GiB per running Kata VM (31 GiB with 8 VMs on dhlcx), and
+// boxes converted in place with 97 and 107 GiB pools ran a weekday without
+// filling. Existing pools keep their size until the box is reinstalled. It has to leave room for
 // the runner cache volume, which the cache-volumes agent preallocates on the
 // same disk after the box joins (200 GB plus 40 GB of headroom on staging):
 // half of /data's free space left a staging RISE-M with 168 GB, and the agent's
@@ -133,7 +139,7 @@ if [ ! -e "$dir/data" ] || [ ! -e "$dir/metadata" ]; then
   install -d -m 0700 "$dir" "$dir/containerd"
   avail=$(df --output=avail -B1 "$dir" | tail -1)
   size=$(( avail / 4 / 1073741824 ))
-  [ "$size" -le 400 ] || size=400
+  [ "$size" -le 120 ] || size=120
   if [ "$size" -lt 60 ]; then
     echo "tuist: $dir has room for a ${size} GiB pool; the Kata devmapper pool needs 60 GiB." >&2
     exit 1

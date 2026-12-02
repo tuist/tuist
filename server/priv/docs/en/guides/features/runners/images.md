@@ -34,6 +34,12 @@ Each image contains **exactly one Xcode**, which is selected with `xcode-select`
 - **Metal toolchain.** Since Xcode 26, the Metal compiler isn't bundled with Xcode and has to be downloaded separately. Every image includes the Metal toolchain matching its Xcode, installed for the user jobs run as, so `xcrun metal` and projects with `.metal` sources build without running `xcodebuild -downloadComponent MetalToolchain`.
 - **Betas.** Beta profiles (for example `27.3-beta`) track the latest beta of that release. When Apple ships a new beta, the image is rebuilt and the profile moves to it without a change on your side.
 
+### Pre-booted simulators {#pre-booted-simulators}
+
+The simulators jobs use most were booted once and shut down when the image was built, so booting one in your job skips the one-time setup a new simulator does on its first boot. They start shut down like every other simulator and use no CPU or memory unless your job boots them. A simulator your job creates itself, for example with `xcrun simctl create`, still does that setup on its first boot.
+
+{{runner_macos_prebooted_simulators}}
+
 ### Preinstalled software {#macos-software}
 
 - **Apple tooling:** Xcode (one per image), simulator runtimes, Metal toolchain, `xcodes`, `xcbeautify`

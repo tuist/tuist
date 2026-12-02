@@ -212,6 +212,11 @@ struct CargoTestReport {
         var tests: [Test] = []
         var total = 0
         for line in lines {
+            // Once a binary has listed all its tests, libtest prints only the captured output of its failures and its
+            // summary. That output can hold a whole libtest run of its own, from a test that runs its binary again as a
+            // child, so such lines are the output's until the summary that matches the binary's tests.
+            let listed = expected.map { tests.count == $0 } ?? false
+            if listed, captures(runningPattern, line) != nil || captures(testPattern, line) != nil { continue }
             if let values = captures(runningPattern, line) {
                 guard expected == nil, let count = Int(values[0]), count <= 100_000 else { return nil }
                 expected = count
@@ -232,14 +237,12 @@ struct CargoTestReport {
                 for test in tests {
                     counts[test.status, default: 0] += 1
                 }
-                guard let count = expected, tests.count == count,
-                      let passed = Int(values[1], radix: 10),
-                      let failed = Int(values[2], radix: 10),
-                      let ignored = Int(values[3], radix: 10),
-                      passed == counts["success", default: 0],
-                      failed == counts["failure", default: 0],
-                      ignored == counts["skipped", default: 0],
-                      (values[0] == "FAILED") == (counts["failure", default: 0] > 0),
+                let matches = Int(values[1], radix: 10) == counts["success", default: 0]
+                    && Int(values[2], radix: 10) == counts["failure", default: 0]
+                    && Int(values[3], radix: 10) == counts["skipped", default: 0]
+                    && (values[0] == "FAILED") == (counts["failure", default: 0] > 0)
+                if listed, !matches, counts["failure", default: 0] > 0 { continue }
+                guard let count = expected, tests.count == count, matches,
                       let seconds = Double(values[4]), seconds.isFinite, seconds <= Double(Int32.max) / 1000,
                       total + tests.count <= 100_000, sections.count < 1000 else { return nil }
                 total += tests.count
@@ -289,5 +292,12 @@ struct CargoTestReport {
         let attributions = Set(complete.map { $0.map { sections[$0].flatMap(\.tests).map(\.name) } })
         guard attributions.count == 1, let path = complete.first else { return nil }
         return path.map { Array(sections[$0]) }
+    }
+}
+
+extension CargoTestReport {
+    /// The scheme plain `cargo test` runs report, which their coverage-based selection is scoped to.
+    static func scheme(label: String?) -> String {
+        label.flatMap { $0.isEmpty ? nil : "cargo test · \($0)" } ?? "cargo test"
     }
 }

@@ -19,6 +19,7 @@ defmodule Tuist.Projects do
   alias Tuist.Projects.ProjectToken
   alias Tuist.Projects.VCSConnection
   alias Tuist.Repo
+  alias Tuist.ThreatIndicators
   alias Tuist.VCS.GitHubAppInstallation
 
   require Logger
@@ -376,6 +377,8 @@ defmodule Tuist.Projects do
     |> case do
       {:ok, %{project: project}} ->
         seed_kura_cache_demand(project, Keyword.get(opts, :origin))
+        # ARTEX names its apps after task numbers (i871-probe); flag, don't refuse.
+        ThreatIndicators.observed(ThreatIndicators.name_indicator(project.name), threat_subject: "project:#{project.id}")
         {:ok, project}
 
       {:error, _step, changeset, _changes} ->

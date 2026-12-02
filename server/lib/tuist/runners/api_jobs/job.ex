@@ -4,8 +4,8 @@ defmodule Tuist.Runners.APIJobs.Job do
   `workflow_job_id` in its own keyspace.
 
   `payload` holds what the executor needs and nothing else reads: the script,
-  environment, secrets and clone token. It is encrypted, and cleared once the
-  job settles.
+  environment, secrets and clone token. It is encrypted, and cleared once a
+  dispatch commits the job to a VM or the job settles without one.
   """
   use Ecto.Schema
 

@@ -1,6 +1,7 @@
 import SwiftUI
 import UserNotifications
 #if os(iOS)
+    import BackgroundTasks
     import UIKit
 #else
     import AppKit
@@ -201,6 +202,37 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
 }
 
 #if os(iOS)
+    @MainActor
+    enum BackgroundSync {
+        static let identifier = "dev.tuist.code.sync"
+
+        static func register() {
+            BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
+                let work = Task { @MainActor in
+                    schedule()
+                    await AppClient.shared.start()
+                    guard !Task.isCancelled, AppClient.shared.view.active != nil else {
+                        task.setTaskCompleted(success: false)
+                        return
+                    }
+                    let client = AppClient.shared
+                    let generation = client.view.generation
+                    let result = try? await client.call("sync", ["if_generation": generation])
+                    task.setTaskCompleted(success: !Task.isCancelled && generation == client.view.generation && result?["fresh"] as? Bool == true)
+                }
+                task.expirationHandler = { work.cancel() }
+            }
+        }
+
+        static func schedule() {
+            let request = BGAppRefreshTaskRequest(identifier: identifier)
+            request.earliestBeginDate = Date(timeIntervalSinceNow: 15 * 60)
+            // Replace the pending request rather than accumulating one on every scene change.
+            BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: identifier)
+            try? BGTaskScheduler.shared.submit(request)
+        }
+    }
+
     final class AppDelegate: NSObject, UIApplicationDelegate {
         func application(
             _: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -209,6 +241,7 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
                 if WorkspacePreview.requested { return true }
             #endif
             PushNotifications.shared.configure()
+            BackgroundSync.register()
             // A background launch has no scene to boot the core, and a Live
             // Activity the server started needs it to register its token.
             Task { @MainActor in await AppClient.shared.start() }

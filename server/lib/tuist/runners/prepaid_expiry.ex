@@ -144,17 +144,16 @@ defmodule Tuist.Runners.PrepaidExpiry do
        end) do
       {:ok, schedule}
     else
-      case schedule.phases do
-        [phase] ->
-          base =
-            phase
-            |> Map.take(@phase_fields)
-            |> Map.reject(fn {_key, value} -> is_nil(value) end)
-            |> Map.put(:items, Enum.map(phase.items, &item_params/1))
-            |> Map.put(:default_tax_rates, Enum.map(Map.get(phase, :default_tax_rates) || [], &object_id/1))
-            |> Map.put(:collection_method, "send_invoice")
-            |> Map.put(:invoice_settings, Map.put(Map.get(phase, :invoice_settings) || %{}, :days_until_due, 30))
-            |> Map.put(:proration_behavior, "none")
+      # Stripe imports a subscription whose first period is a stub (one
+      # recreated mid-cycle with its old period end) as two phases: the stub
+      # and the next period. Earlier phases are kept as imported; the last
+      # one runs until the cutoff and its settings continue after it.
+      case Enum.split(schedule.phases, -1) do
+        {earlier, [last]} when last.start_date < cutoff_unix ->
+          base = phase_params(last)
+
+          kept =
+            Enum.map(earlier, &Map.merge(phase_params(&1), %{start_date: &1.start_date, end_date: &1.end_date}))
 
           # The imported schedule's defaults preserve the subscription's tax
           # and payment configuration. Only the explicit order terms change.
@@ -164,14 +163,16 @@ defmodule Tuist.Runners.PrepaidExpiry do
               end_behavior: "release",
               proration_behavior: "none",
               metadata: %{"tuist_prepaid_activation_id" => activation_id},
-              phases: [
-                Map.merge(base, %{start_date: phase.start_date, end_date: cutoff_unix}),
-                Map.merge(base, %{
-                  start_date: cutoff_unix,
-                  end_date: cutoff |> DateTime.shift(month: 1) |> DateTime.to_unix(),
-                  billing_cycle_anchor: "phase_start"
-                })
-              ]
+              phases:
+                kept ++
+                  [
+                    Map.merge(base, %{start_date: last.start_date, end_date: cutoff_unix}),
+                    Map.merge(base, %{
+                      start_date: cutoff_unix,
+                      end_date: cutoff |> DateTime.shift(month: 1) |> DateTime.to_unix(),
+                      billing_cycle_anchor: "phase_start"
+                    })
+                  ]
             },
             headers: %{"Idempotency-Key" => "runner-pool-cutoff-#{activation_id}"}
           )
@@ -180,6 +181,17 @@ defmodule Tuist.Runners.PrepaidExpiry do
           {:error, :subscription_schedule_exists}
       end
     end
+  end
+
+  defp phase_params(phase) do
+    phase
+    |> Map.take(@phase_fields)
+    |> Map.reject(fn {_key, value} -> is_nil(value) end)
+    |> Map.put(:items, Enum.map(phase.items, &item_params/1))
+    |> Map.put(:default_tax_rates, Enum.map(Map.get(phase, :default_tax_rates) || [], &object_id/1))
+    |> Map.put(:collection_method, "send_invoice")
+    |> Map.put(:invoice_settings, Map.put(Map.get(phase, :invoice_settings) || %{}, :days_until_due, 30))
+    |> Map.put(:proration_behavior, "none")
   end
 
   defp item_params(item) do

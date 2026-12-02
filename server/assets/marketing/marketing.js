@@ -6,6 +6,7 @@ import { hooks as colocatedHooks } from "phoenix-colocated/tuist";
 import { Hooks } from "./js/hooks.js";
 import { initAnalytics } from "../shared/js/analytics.js";
 import { initCampaignLinks } from "../shared/js/campaign-links.mjs";
+import { initPageviews } from "../shared/js/pageviews.mjs";
 import { registerWebMCPTools } from "../shared/js/webmcp.mjs";
 import languageDropdown from "../shared/js/hooks/language-dropdown.js";
 import { mountStaticHooks } from "./js/lib/static-hooks.js";
@@ -109,6 +110,7 @@ mountStaticHooks(hooks, liveSocket);
 // Faro page views, including the ones LiveView navigation produces.
 initAnalytics();
 initCampaignLinks();
+if (globalThis.analytics?.pageviews) initPageviews();
 
 registerWebMCPTools();
 

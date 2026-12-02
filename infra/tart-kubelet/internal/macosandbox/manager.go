@@ -311,6 +311,11 @@ func (m *Manager) begin(r *Record, op string) error {
 	return m.persist(r)
 }
 func (m *Manager) finish(r *Record, err error) error {
+	if errors.Is(err, errGuestBusy) {
+		// The guest refused before anything changed: the VM still runs.
+		r.Operation = ""
+		return errors.Join(err, m.persist(r))
+	}
 	if err != nil {
 		r.State = "error"
 		r.Error = err.Error()
@@ -653,6 +658,11 @@ func (m *Manager) evict(ctx context.Context, r *Record) error {
 		return err
 	}
 	if err := m.Runtime.Save(ctx, r); err != nil {
+		if errors.Is(err, errGuestBusy) {
+			// Like a worker, a command the guest still runs keeps the VM
+			// resident; look again after another idle grace.
+			r.IdleAt = time.Now().UTC()
+		}
 		return m.finish(r, err)
 	}
 	m.collectCheckout(r)

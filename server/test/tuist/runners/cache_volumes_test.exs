@@ -270,10 +270,10 @@ defmodule Tuist.Runners.CacheVolumesTest do
              CacheVolumes.allocate_for_job(job, identity(), Map.put(attrs("xcode"), :key, "tuist-xcode"))
   end
 
-  test "Linux allocation remains idempotent with the platform conflict target", %{job: job} do
+  test "Linux allocation remains idempotent with the format conflict target", %{job: job} do
     {:ok, use} = CacheVolumes.allocate_for_job(job, identity(), attrs())
     volume = Repo.get!(Volume, Repo.get!(Usage, use.id).volume_id)
-    fields = [:account_id, :provider, :provider_instance, :scope_id, :key, :platform, :architecture, :uid]
+    fields = [:account_id, :provider, :provider_instance, :scope_id, :key, :platform, :format, :architecture, :uid]
 
     row =
       volume
@@ -377,6 +377,17 @@ defmodule Tuist.Runners.CacheVolumesTest do
     expect(Environment, :runner_cache_volumes_enabled?, fn :macos -> true end)
     assert {:ok, use} = CacheVolumes.allocate(params)
     assert Repo.get!(Volume, Repo.get!(Usage, use.id).volume_id).platform == "macos"
+    assert use.format == nil
+
+    # A macOS 27 guest's volume is an ASIF disk: its own lineage, never the
+    # share image's HEAD.
+    expect(Environment, :runner_cache_volumes_enabled?, 2, fn :macos -> true end)
+    assert {:ok, disk} = CacheVolumes.allocate(Map.put(params, "format", "asif"))
+    assert disk.format == "asif"
+    refute disk.scope == use.scope
+    assert Repo.get!(Volume, Repo.get!(Usage, disk.id).volume_id).format == "asif"
+    assert {:error, :unavailable} = CacheVolumes.allocate(Map.put(params, "format", "qcow2"))
+
     Repo.update!(Ecto.Changeset.change(session, ended_at: DateTime.utc_now()))
     assert {:error, :unavailable} = CacheVolumes.allocate(params)
   end
@@ -687,6 +698,15 @@ defmodule Tuist.Runners.CacheVolumesTest do
              {second, "recent"},
              {third, "recent"}
            ]
+  end
+
+  test "lists every volume a repository used in the last day, however many it attaches", %{job: job} do
+    now = DateTime.utc_now()
+    keys = for index <- 1..14, do: "volume-#{index}"
+    volumes = published_mac_volumes(job, keys)
+    volumes |> Enum.with_index(1) |> Enum.each(fn {volume, index} -> used_hours_ago(volume, now, [index]) end)
+
+    assert listed_volumes(["node"], now) == Enum.map(volumes, &{&1, "recent"})
   end
 
   @peers ~w(node mac-02 mac-03 mac-04 mac-05 mac-06)
@@ -2286,6 +2306,21 @@ defmodule Tuist.Runners.CacheVolumesTest do
       assert volume(account).platform == "macos"
     end
 
+    test "keeps a macOS 27 guest's ASIF checkout on a lineage of its own", %{params: params} do
+      {:ok, sparse} = CacheVolumes.allocate_checkout(params)
+
+      assert {:ok, disk} =
+               CacheVolumes.allocate_checkout(Map.merge(params, %{"pod_uid" => "mac-uid-2", "format" => "asif"}))
+
+      assert disk.format == "asif"
+      refute sparse.format
+      assert disk.scope != sparse.scope
+      assert disk.volume_key != sparse.volume_key
+      assert Repo.get!(Volume, Repo.get!(Usage, disk.id).volume_id).format == "asif"
+      assert Repo.get!(Volume, Repo.get!(Usage, sparse.id).volume_id).format == "sparse"
+      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(Map.put(params, "format", "raw"))
+    end
+
     test "allocates a Linux job's checkout volume on its own platform and architecture", %{
       account: account,
       job: job,
@@ -2458,7 +2493,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
       assert {:ok, %{generation: 1}} = CacheVolumes.image("mac-node", checkout.id, publish)
       assert {:ok, %{action: "delete"}} = CacheVolumes.report("mac-node", checkout.id, report())
-      custom = published_mac_volumes(job, for(n <- 1..9, do: "custom-#{n}"))
+      custom = published_mac_volumes(job, for(n <- 1..65, do: "custom-#{n}"))
 
       account_id = account.id
       checkout_id = checkout.id
@@ -2468,7 +2503,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
       heads = CacheVolumes.prefetch_heads("macos", ["node", "mac-node"], DateTime.utc_now())
 
       listed_custom = for %{kind: "custom"} = head <- heads, do: Repo.get!(Usage, head.id).volume_id
-      assert length(listed_custom) == 8
+      assert length(listed_custom) == 64
       assert MapSet.subset?(MapSet.new(listed_custom), MapSet.new(custom))
 
       assert [

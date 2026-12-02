@@ -52,6 +52,8 @@ func (f *fakeCheckoutHost) run(_ context.Context, dir string, env []string, name
 	switch {
 	case name == "hdiutil" && args[0] == "create":
 		return nil, os.WriteFile(args[len(args)-1], []byte("image"), 0600)
+	case name == "diskutil" && len(args) > 2 && args[0] == "image" && args[1] == "create":
+		return nil, os.WriteFile(args[len(args)-1], []byte("disk"), 0600)
 	case name == "cp":
 		data, err := os.ReadFile(args[1])
 		if err != nil {
@@ -289,7 +291,7 @@ func TestCheckoutTipOnlyMovesToCompleteDefaultBranchCommits(t *testing.T) {
 	next = exportFrom(t, c, "complete", checkoutTestOther, nil)
 	next.Commit = checkoutTestOther
 	c.Process(context.Background(), next)
-	if !host.ran("git", "checkout", "-q", "--detach", "--force", checkoutTestOther) || !host.ran("cp", "-c", c.masterPath(checkoutTestScope, 1)) {
+	if !host.ran("git", "checkout", "-q", "--detach", "--force", checkoutTestOther) || !host.ran("cp", "-c", c.masterPath(checkoutTestScope, 1, "")) {
 		t.Fatal("a complete default-branch commit becomes the tip of a clone of the master")
 	}
 }
@@ -732,6 +734,46 @@ func TestCheckoutSeedClonesTheMasterAndRefusesOthers(t *testing.T) {
 	slot.Kind = ""
 	if err := c.Seed(context.Background(), slot, dst+"3"); err == nil {
 		t.Fatal("seeded a custom volume")
+	}
+}
+
+func TestCheckoutASIFLineageBuildsAnASIFMasterAndSeedsOnlyASIFBranches(t *testing.T) {
+	c, host := newCheckouts(t)
+	c.Disks = &ASIFCheckoutImages{APFSCheckoutImages{Run: host.run}}
+	task := exportFrom(t, c, "first", checkoutTestCommit, nil)
+	task.Format = FormatASIF
+	c.Process(context.Background(), task)
+	master := c.Master(checkoutTestScope, 1)
+	if filepath.Base(master) != "master.asif" || host.ran("hdiutil", "create") {
+		t.Fatalf("built %q for an ASIF lineage", master)
+	}
+	if !host.ran("diskutil", "image", "create", "blank", "--fs", "APFS", "--format", "ASIF", "--size", "60G", "--volumeName", CheckoutDiskVolumeName, filepath.Join(c.dir(checkoutTestScope, 1), "next.asif")) {
+		t.Fatalf("ran %v", host.commands())
+	}
+	slot := Slot{Identity: Identity{Scope: checkoutTestScope, Kind: KindCheckout, Generation: 1, Format: FormatASIF}}
+	dst := filepath.Join(t.TempDir(), "branch")
+	if err := c.Seed(context.Background(), slot, dst); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(dst); string(data) != "disk" {
+		t.Fatal("seed did not clone the ASIF master")
+	}
+	// A share branch of the same scope would be an ASIF image on a Tahoe share.
+	slot.Format = ""
+	if err := c.Seed(context.Background(), slot, dst+"2"); err == nil {
+		t.Fatal("seeded a share branch from an ASIF master")
+	}
+	if masters := c.masters(); len(masters) != 1 || masters[0].path != master {
+		t.Fatalf("eviction sees %+v", masters)
+	}
+}
+
+func TestCheckoutRefusesASIFLineagesWithoutDisks(t *testing.T) {
+	c, _ := newCheckouts(t)
+	task := exportFrom(t, c, "first", checkoutTestCommit, nil)
+	task.Format = FormatASIF
+	if c.Enqueue(task) {
+		t.Fatal("queued an ASIF build on a host that attaches no USB disks")
 	}
 }
 

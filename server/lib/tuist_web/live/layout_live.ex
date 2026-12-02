@@ -280,8 +280,16 @@ defmodule TuistWeb.LayoutLive do
 
   defp assign_current_path(socket) do
     attach_hook(socket, :assign_current_path, :handle_params, fn _params, url, socket ->
-      %{path: current_path} = URI.parse(url)
-      {:cont, assign(socket, :current_path, current_path)}
+      %{path: current_path, query: query} = URI.parse(url)
+
+      # The page as it is shown, for links out of it to come back to
+      # (such as a test run's back button, `TestRunLive.href/5`).
+      current_path_and_query = if query in [nil, ""], do: current_path, else: current_path <> "?" <> query
+
+      {:cont,
+       socket
+       |> assign(:current_path, current_path)
+       |> assign(:current_path_and_query, current_path_and_query)}
     end)
   end
 

@@ -77,8 +77,12 @@ fi
 log() { printf '\n\033[1;34m==> %s\033[0m\n' "$*"; }
 err() { printf '\n\033[1;31mERROR: %s\033[0m\n' "$*" >&2; }
 
+# The admin kubeconfig is an x509 cluster-admin credential that cannot be
+# revoked without rotating the cluster CA, so it goes to a vault only people
+# read: not the env vault the in-cluster ESO token reads, and not one any CI
+# token reads (CI authenticates with GitHub OIDC; infra/k8s/ci-deployers.md).
 upload_workload_kubeconfig() {
-  local kubeconfig_vault="$VAULT_NAME"
+  local kubeconfig_vault="${ADMIN_VAULT_NAME:-${VAULT_NAME}-admin}"
 
   if op item get "$KUBECONFIG_ITEM" --account tuist.1password.com --vault "$kubeconfig_vault" >/dev/null 2>&1; then
     local existing_id
@@ -411,7 +415,14 @@ KUBECONFIG="$WL_KUBECONFIG" kubectl wait --for=condition=Established \
   crd/clustersecretstores.external-secrets.io --timeout=2m
 
 # Apply namespace + ClusterSecretStore (vault name templated).
-VAULT_NAME="$VAULT_NAME" envsubst < "$BOOTSTRAP_DIR/onepassword-secretstore.yaml" | \
+# The store only serves the namespaces listed in its conditions; see the
+# manifest. Production's app namespace has no -production suffix.
+case "$ENV" in
+  production) APP_NAMESPACE="tuist" ;;
+  *)          APP_NAMESPACE="tuist-${ENV}" ;;
+esac
+VAULT_NAME="$VAULT_NAME" APP_NAMESPACE="$APP_NAMESPACE" \
+  envsubst '${VAULT_NAME} ${APP_NAMESPACE}' < "$BOOTSTRAP_DIR/onepassword-secretstore.yaml" | \
   KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f -
 
 KUBECONFIG="$WL_KUBECONFIG" kubectl -n onepassword create secret generic onepassword-sa-token \
@@ -451,12 +462,7 @@ log "Step 11/13: pre-create the app namespace (CI deploys the app itself)"
 # We only pre-create the namespace + the ESO-synced server-master-key
 # Secret (already wired by the platform / common values) so CI's
 # first deploy doesn't have to bootstrap its own namespace.
-# Production's Cluster CR uses metadata.name=tuist (no -production
-# suffix); the namespace mirrors that.
-case "$ENV" in
-  production) APP_NAMESPACE="tuist" ;;
-  *)          APP_NAMESPACE="tuist-${ENV}" ;;
-esac
+# APP_NAMESPACE was set in step 9.
 KUBECONFIG="$WL_KUBECONFIG" kubectl create namespace "$APP_NAMESPACE" --dry-run=client -o yaml | \
   KUBECONFIG="$WL_KUBECONFIG" kubectl apply -f -
 
@@ -549,14 +555,11 @@ if [ "$SMOKE_HTTP" = "000" ]; then
 fi
 echo "ingress LB responded HTTP $SMOKE_HTTP. Routing is healthy."
 
-# Stash the freshly-minted workload kubeconfig in the per-env vault
-# so CI (server-deployment.yml) can read it via the per-env
-# OP_SERVICE_ACCOUNT_TOKEN. Only runs after the smoke above passes, so
-# a stale kubeconfig never overwrites a working one when bootstrap is
-# invoked against a half-built cluster.
-# By default, app cluster document names follow env, not cluster_name,
-# so the deploy workflow can look up `kubeconfig: tuist-${env}`
-# uniformly across all environments.
+# Stash the freshly-minted workload kubeconfig in the env's admin vault
+# for break-glass use by people. CI does not read it. Only runs after the
+# smoke above passes, so a stale kubeconfig never overwrites a working one
+# when bootstrap is invoked against a half-built cluster. Document names
+# follow env, not cluster_name (`kubeconfig: tuist-<env>`).
 upload_workload_kubeconfig
 
 echo

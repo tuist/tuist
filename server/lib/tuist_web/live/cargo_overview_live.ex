@@ -11,6 +11,7 @@ defmodule TuistWeb.CargoOverviewLive do
   alias Tuist.Tests.Analytics, as: TestsAnalytics
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Helpers.DatePicker
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   def assign_handle_params(socket, params, uri_path) do
@@ -113,7 +114,7 @@ defmodule TuistWeb.CargoOverviewLive do
             url:
               if(kind == :build,
                 do: ~p"/#{project.account.name}/#{project.name}/builds/cargo-builds/#{run.id}",
-                else: ~p"/#{project.account.name}/#{project.name}/tests/test-runs/#{run.id}"
+                else: TestRunLive.href(project.account, project, run.id, "/#{project.account.name}/#{project.name}")
               )
           }
         end)

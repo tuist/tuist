@@ -7,6 +7,8 @@ defmodule Tuist.Runners.GitLabTest do
   alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.Claim
+  alias Tuist.Runners.Claims
   alias Tuist.Runners.Concurrency
   alias Tuist.Runners.ConcurrencyLimit
   alias Tuist.Runners.Dispatch
@@ -486,6 +488,158 @@ defmodule Tuist.Runners.GitLabTest do
     assert {:ok, 0} = GitLab.poll(connection)
     assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "completed"
     assert is_nil(GitLab.get_job(job.workflow_job_id).payload)
+  end
+
+  test "a dispatched assignment keeps only what settlement and cache identity read", %{connection: connection} do
+    acquired = Map.put(payload(), "runner_info", %{"timeout" => 3600})
+    expect(Client, :request_job, fn _ -> {:ok, acquired} end)
+    assert {:ok, 1} = GitLab.poll(connection)
+    job = Repo.one!(Job)
+
+    assert :ok = GitLab.strip_dispatched_payload(job.workflow_job_id)
+
+    stripped = JSON.decode!(GitLab.get_job(job.workflow_job_id).payload)
+
+    assert stripped == %{
+             "tuist_dispatched" => true,
+             "id" => acquired["id"],
+             "token" => "job-secret",
+             "job_info" => %{"name" => "test", "project_id" => 123},
+             "runner_info" => %{"timeout" => 3600},
+             "git_info" => %{"sha" => "abc", "ref" => "main"}
+           }
+
+    expect(Client, :update_job, fn _, %{"id" => id, "token" => "job-secret"}, "failed", "runner_system_failure" ->
+      assert id == acquired["id"]
+      {:ok, %{}}
+    end)
+
+    assert {:ok, {"completed", "failure"}} = GitLab.orphan_status(job, :pod_stopped)
+    assert is_nil(GitLab.get_job(job.workflow_job_id).payload)
+    assert :ok = GitLab.strip_dispatched_payload(job.workflow_job_id)
+    assert is_nil(GitLab.get_job(job.workflow_job_id).payload)
+  end
+
+  test "a lost Pod's stripped assignment retries failure reporting, never execution", %{
+    account: account,
+    connection: connection
+  } do
+    expect(Client, :request_job, fn _ -> {:ok, payload()} end)
+    assert {:ok, 1} = GitLab.poll(connection)
+    job = Repo.one!(Job)
+    resources = %{platform: :macos, vcpus: 16, memory_gb: 48}
+    {:ok, claim} = Claims.attempt(job.workflow_job_id, account.id, "pool", "lost-pod", resources)
+    assert {:ok, acquisition} = GitLab.mint_acquisition(account.id, job.workflow_job_id)
+    assert acquisition.payload["variables"]
+    assert :ok = Claims.mark_running(job.workflow_job_id, "runner-lost", claim.claimed_at)
+    assert :ok = GitLab.strip_dispatched_payload(job.workflow_job_id)
+
+    missing_since = DateTime.utc_now()
+
+    Repo.update_all(from(c in Claim, where: c.workflow_job_id == ^job.workflow_job_id),
+      set: [pod_missing_since: missing_since]
+    )
+
+    assert :ok = Claims.release_pod_missing("lost-pod", missing_since)
+    assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "queued"
+
+    assert {:error, :not_found} = GitLab.mint_acquisition(account.id, job.workflow_job_id)
+    expect(Client, :update_job, fn _, _, "failed", "runner_system_failure" -> {:error, :unavailable} end)
+    stub(Client, :request_job, fn _ -> {:ok, nil} end)
+    assert {:ok, 0} = GitLab.poll(connection)
+    completed = Repo.get!(WorkflowJob, job.workflow_job_id)
+    assert completed.status == "completed"
+    pending = JSON.decode!(GitLab.get_job(job.workflow_job_id).payload)
+    assert pending["tuist_settlement_pending"] == true
+    refute Map.has_key?(pending, "variables")
+    assert {:error, :not_found} = GitLab.mint_acquisition(account.id, job.workflow_job_id)
+
+    expect(Client, :update_job, fn _, _, "failed", "runner_system_failure" -> {:ok, %{}} end)
+    assert {:ok, 0} = GitLab.poll(connection)
+    assert %{status: "completed", conclusion: "failure"} = Repo.get!(WorkflowJob, job.workflow_job_id)
+    assert Repo.get!(WorkflowJob, job.workflow_job_id).completed_at == completed.completed_at
+    assert is_nil(GitLab.get_job(job.workflow_job_id).payload)
+    assert {:error, :not_found} = GitLab.mint_acquisition(account.id, job.workflow_job_id)
+  end
+
+  test "a stale acquisition cannot settle a replacement Pod's dispatched assignment", %{
+    account: account,
+    connection: connection
+  } do
+    expect(Client, :request_job, fn _ -> {:ok, payload()} end)
+    assert {:ok, 1} = GitLab.poll(connection)
+    job = Repo.one!(Job)
+    resources = %{platform: :macos, vcpus: 16, memory_gb: 48}
+    {:ok, old_claim} = Claims.attempt(job.workflow_job_id, account.id, "pool", "old-pod", resources)
+    assert :ok = Claims.release(job.workflow_job_id, old_claim.claimed_at)
+    {:ok, replacement} = Claims.attempt(job.workflow_job_id, account.id, "pool", "replacement-pod", resources)
+    assert {:ok, _} = GitLab.mint_acquisition(account.id, job.workflow_job_id)
+    assert :ok = Claims.mark_running(job.workflow_job_id, "replacement-runner", replacement.claimed_at)
+    assert :ok = GitLab.strip_dispatched_payload(job.workflow_job_id)
+
+    # The old dispatcher resumes after the replacement has committed dispatch.
+    reject(&Client.update_job/4)
+    assert {:error, :not_found} = GitLab.mint_acquisition(account.id, job.workflow_job_id)
+    assert Repo.get!(Claim, "replacement-pod").lifecycle_state == "running"
+    assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "running"
+    assert GitLab.get_job(job.workflow_job_id).payload
+  end
+
+  test "a poll's stale waiting snapshot cannot fail a job that has started", %{account: account, connection: connection} do
+    expect(Client, :request_job, fn _ -> {:ok, payload()} end)
+    assert {:ok, 1} = GitLab.poll(connection)
+    job = Repo.one!(Job)
+    resources = %{platform: :macos, vcpus: 16, memory_gb: 48}
+    {:ok, claim} = Claims.attempt(job.workflow_job_id, account.id, "pool", "live-pod", resources)
+    parent = self()
+
+    stub(Repo, :all, fn query ->
+      result = Mimic.call_original(Repo, :all, [query])
+
+      if match?([{%Job{}, %WorkflowJob{}} | _], result) do
+        send(parent, {:waiting_snapshot, self()})
+        receive do: (:resume -> :ok)
+      end
+
+      result
+    end)
+
+    # Disconnect forces failure reporting even for a fresh, unstripped snapshot.
+    Repo.update_all(from(c in GitLab.Connection, where: c.id == ^connection.id), set: [enabled: false])
+    poll = Task.async(fn -> GitLab.poll(connection) end)
+    assert_receive {:waiting_snapshot, poll_pid}
+    assert :ok = Claims.mark_running(job.workflow_job_id, "live-runner", claim.claimed_at)
+    assert :ok = GitLab.strip_dispatched_payload(job.workflow_job_id)
+    reject(&Client.update_job/4)
+    send(poll_pid, :resume)
+    assert {:ok, 0} = Task.await(poll)
+    assert Repo.get!(Claim, "live-pod").lifecycle_state == "running"
+    assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "running"
+    assert GitLab.get_job(job.workflow_job_id).payload
+  end
+
+  test "a delayed keepalive cancellation cannot complete a job that has started", %{
+    account: account,
+    connection: connection
+  } do
+    expect(Client, :request_job, fn _ -> {:ok, payload()} end)
+    assert {:ok, 1} = GitLab.poll(connection)
+    job = Repo.one!(Job)
+    resources = %{platform: :macos, vcpus: 16, memory_gb: 48}
+    {:ok, claim} = Claims.attempt(job.workflow_job_id, account.id, "pool", "live-pod", resources)
+    stub(Client, :request_job, fn _ -> {:ok, nil} end)
+
+    expect(Client, :update_job, fn _, _, "running", nil ->
+      # Dispatch commits after the keepalive's waiting check, before its reply.
+      assert :ok = Claims.mark_running(job.workflow_job_id, "live-runner", claim.claimed_at)
+      assert :ok = GitLab.strip_dispatched_payload(job.workflow_job_id)
+      {:error, :cancelled}
+    end)
+
+    assert {:ok, 0} = GitLab.poll(connection)
+    assert Repo.get!(Claim, "live-pod").lifecycle_state == "running"
+    assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "running"
+    assert GitLab.get_job(job.workflow_job_id).payload
   end
 
   test "fails a lost machine through GitLab without requeueing its assignment", %{connection: connection} do

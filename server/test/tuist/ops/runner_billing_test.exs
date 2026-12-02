@@ -258,6 +258,35 @@ defmodule Tuist.Ops.RunnerBillingTest do
     assert replay["activation"]["status"] == "applied"
   end
 
+  test "a subscription recreated mid-cycle keeps its stub phase and gets the cutoff after it", context do
+    %{account: account, stripe: stripe, params: params} = context
+
+    # Stripe imports a subscription whose first period is a stub as two
+    # phases: the stub, then a full period.
+    Agent.update(stripe, fn state ->
+      items = Enum.map(state.subscription.items.data, &%{price: &1.price.id, quantity: &1.quantity})
+      stub_end = DateTime.to_unix(~U[2026-11-21 08:48:39Z])
+
+      phases = [
+        %{start_date: state.subscription.current_period_start, end_date: stub_end, items: items},
+        %{start_date: stub_end, end_date: DateTime.to_unix(~U[2026-12-21 08:48:39Z]), items: items}
+      ]
+
+      %{state | schedule: %{id: "sub_sched_order", metadata: %{}, phases: phases}}
+    end)
+
+    assert {:ok, result} = RunnerBilling.activate(account.id, params, %{name: "atlas"})
+    assert result.activation.status == "applied"
+
+    assert [stub, during, after_term] = Agent.get(stripe, & &1.schedule.phases)
+    cutoff = DateTime.to_unix(~U[2027-06-01 00:00:00Z])
+    assert stub.end_date == DateTime.to_unix(~U[2026-11-21 08:48:39Z])
+    assert during.start_date == stub.end_date
+    assert during.end_date == cutoff
+    assert after_term.start_date == cutoff
+    assert after_term.billing_cycle_anchor == "phase_start"
+  end
+
   test "a failure after the grant resumes a cache-covering pool without granting twice", context do
     %{account: account, stripe: stripe, params: params} = context
     params = Map.put(params, "covers_cache", true)

@@ -422,6 +422,18 @@ defmodule TuistWeb.AppLayoutComponents do
           }
         />
         <.sidebar_item
+          :if={TuistWeb.TestSelectionsLive.enabled?(@selected_account, @selected_project)}
+          label={dgettext("dashboard", "Test Selection")}
+          icon="filter"
+          navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-selection"}
+          selected={
+            String.starts_with?(
+              @current_path,
+              ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-selection"
+            )
+          }
+        />
+        <.sidebar_item
           label={dgettext("dashboard", "Flaky Tests")}
           icon="progress_x"
           navigate={~p"/#{@selected_account.name}/#{@selected_project.name}/tests/flaky-tests"}
@@ -547,8 +559,9 @@ defmodule TuistWeb.AppLayoutComponents do
               navigate={child.path}
               selected={
                 cond do
-                  item.id == "sidebar-sandboxes" ->
-                    String.starts_with?(@current_path, item.path <> "/")
+                  item.id == "sidebar-sandboxes" and child.path == item.path <> "/instances" ->
+                    String.starts_with?(@current_path, item.path <> "/") and
+                      not String.starts_with?(@current_path, item.path <> "/snapshot-builds")
 
                   item.id == "sidebar-pulse" ->
                     @current_path == child.path or

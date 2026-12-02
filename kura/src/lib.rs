@@ -11,8 +11,8 @@ use kura_core::{
 #[cfg(test)]
 use kura_node::test_support;
 use kura_node::{
-    analytics, analytics_forwarder, auth, backfill, bazel_test_artifacts, handover, http, peer_tls,
-    replication, runtime, serving_authority, state, sync, telemetry, usage,
+    analytics, analytics_forwarder, auth, backfill, bazel_test_artifacts, http, peer_tls,
+    replication, runtime, state, sync, telemetry, usage,
 };
 use kura_reapi as reapi;
 

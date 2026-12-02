@@ -160,6 +160,8 @@ class MainActivity : Activity() {
     // Lounges are only polled, and the person only shows online, while someone can see them.
     override fun onPause() {
         visible = false
+        AppCore.submit("cancel_prefetch", JSONObject().put("if_generation", view.optLong("generation", -1))
+            .put("if_revision", view.optJSONObject("navigation")?.optLong("revision", -1)), host) { }
         home = null
         homeTicket++
         homeLoading = false
@@ -303,7 +305,8 @@ class MainActivity : Activity() {
                 if (isDestroyed || (!navigationRequest && requestTicket != ticket)) return@runOnUiThread
                 if (!navigationRequest) busy = false
                 val next = result.optJSONObject("view")
-                if (next != null && next.optLong("generation", -1) < generation) return@runOnUiThread
+                if (next != null && (next.optLong("generation", -1) < generation ||
+                    next.optLong("generation", -1) < view.optLong("generation", -1))) return@runOnUiThread
                 if (next != null) {
                     val oldNavigation = view.optJSONObject("navigation")
                     val nextNavigation = next.optJSONObject("navigation")
@@ -476,14 +479,13 @@ class MainActivity : Activity() {
     }
 
     private fun selectTab(tab: String) {
-        if (busy) return
         when (tab) {
-            "previews" -> if (!browserPending) {
+            "previews" -> if (!busy && !browserPending) {
                 follow?.let(handler::removeCallbacks)
                 poll?.let(handler::removeCallbacks)
                 previewsSelected = true; render(); if (projects.isEmpty()) loadProjects()
             }
-            "profile" -> if (screen == "profile" && !browserPending) chooseProfile()
+            "profile" -> if (screen == "profile" && !browserPending) { if (!busy) chooseProfile() }
                 else navigate("select_tab", JSONObject().put("tab", "profile"))
             else -> if (!browserPending) navigate("select_tab", JSONObject().put("tab", tab))
         }
@@ -512,11 +514,11 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun button(label: Int, primary: Boolean = false, action: () -> Unit) = button(getString(label), primary, action)
-    private fun button(label: CharSequence, primary: Boolean = false, action: () -> Unit) {
+    private fun button(label: Int, primary: Boolean = false, navigation: Boolean = false, action: () -> Unit) = button(getString(label), primary, navigation, action)
+    private fun button(label: CharSequence, primary: Boolean = false, navigation: Boolean = false, action: () -> Unit) {
         content.addView(styled(Button(this).apply {
             text = label
-            setOnClickListener { if (!busy) action() }
+            setOnClickListener { if (navigation || !busy) action() }
         }, primary), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
     }
 
@@ -1040,7 +1042,25 @@ class MainActivity : Activity() {
 
     private fun loadThreads() {
         if (active() == null) return
-        call("threads") { data -> showThreads(data as? JSONObject) }
+        val generation = view.optLong("generation", -1)
+        fun refresh() {
+            call("threads", JSONObject().put("if_generation", generation)) { data ->
+                showThreads(data as? JSONObject)
+                if (threadsAvailable && !threadsSignInRequired) prefetchThreads(generation)
+            }
+        }
+        call("cached_threads", onFailure = { refresh() }) { data ->
+            val cached = data as? JSONObject
+            if (cached?.optJSONObject("freshness")?.optString("state") != "never_loaded") showThreads(cached)
+            refresh()
+        }
+    }
+
+    /** Rust chooses a bounded warm set; never tie speculative I/O to the busy UI ticket. */
+    private fun prefetchThreads(generation: Long) {
+        if (!visible) return
+        AppCore.submit("prefetch_threads", JSONObject().put("if_generation", generation)
+            .put("if_revision", view.optJSONObject("navigation")?.optLong("revision", -1)), host) { }
     }
 
     private fun showThreads(data: JSONObject?) {
@@ -1338,8 +1358,12 @@ class MainActivity : Activity() {
                 button("${server.optString("name")} · $state") {
                     AlertDialog.Builder(this).setTitle(server.optString("name"))
                         .setMessage(server.optString("url"))
-                        .setPositiveButton(R.string.mcp_sign_in) { _, _ ->
-                            authorizeMcpServer(args().put("id", server.optString("id")))
+                        .apply {
+                            if (server.optString("auth_method") != "none") {
+                                setPositiveButton(R.string.mcp_sign_in) { _, _ ->
+                                    authorizeMcpServer(args().put("id", server.optString("id")))
+                                }
+                            }
                         }
                         .setNeutralButton(R.string.mcp_remove) { _, _ ->
                             call("remove_mcp_server", args().put("id", server.optString("id"))) { refreshMcpServers() }
@@ -1369,8 +1393,11 @@ class MainActivity : Activity() {
                 if (url.text.isBlank()) return@setPositiveButton
                 call("add_mcp_server", args.put("url", url.text.toString()).put("name", name.text.toString())) { data ->
                     refreshMcpServers()
-                    val id = (data as? JSONObject)?.optJSONObject("server")?.optString("id").orEmpty()
-                    if (id.isNotBlank()) authorizeMcpServer(JSONObject(args.toString()).put("id", id))
+                    val server = (data as? JSONObject)?.optJSONObject("server")
+                    val id = server?.optString("id").orEmpty()
+                    if (id.isNotBlank() && server?.optString("auth_method") != "none") {
+                        authorizeMcpServer(JSONObject(args.toString()).put("id", id))
+                    }
                 }
             }.setNegativeButton(R.string.cancel, null).show()
     }
@@ -1603,7 +1630,7 @@ class MainActivity : Activity() {
                         textSize = 16f
                         minHeight = dp(48)
                         setPadding(dp(20), dp(8), dp(20), dp(8))
-                        setOnClickListener { if (!busy) openThread(row.getString("thread_id")) }
+                        setOnClickListener { openThread(row.getString("thread_id")) }
                     }, primary = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
                 }, LinearLayout.LayoutParams(0, -2, 1f))
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(8) })
@@ -1661,7 +1688,7 @@ class MainActivity : Activity() {
                 }
             }
             isFocusable = true
-            setOnClickListener { if (!busy) openThread(row.getString("thread_id")) }
+            setOnClickListener { openThread(row.getString("thread_id")) }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
     }
 
@@ -1669,7 +1696,7 @@ class MainActivity : Activity() {
     private fun threadsScreen() {
         if (active() == null) return
         if (threadId != null && conversation == null) {
-            button(R.string.back) { closeConversation() }
+            button(R.string.back, navigation = true) { closeConversation() }
             if (!busy) button(R.string.refresh) { load() }
             return
         }
@@ -1684,7 +1711,7 @@ class MainActivity : Activity() {
         } else if (threads.isEmpty() && !busy) text(getString(R.string.no_threads))
         threads.forEach { item ->
             button(listOf(item.string("title").ifBlank { item.string("goal") }, threadState(item.string("state")))
-                .filter { it.isNotBlank() }.joinToString(" · ")) { openThread(item.getString("id")) }
+                .filter { it.isNotBlank() }.joinToString(" · "), navigation = true) { openThread(item.getString("id")) }
         }
     }
 
@@ -1816,11 +1843,18 @@ class MainActivity : Activity() {
         val generation = view.optLong("generation", -1)
         val profile = view.optString("active_profile_id")
         val revision = view.optJSONObject("navigation")?.optLong("revision")
-        call("thread", JSONObject().put("id", id)) { data ->
+        fun present(data: Any?) {
             if (screen == "threads" && threadId == id && generation == view.optLong("generation", -1) &&
                 profile == view.optString("active_profile_id") && revision == view.optJSONObject("navigation")?.optLong("revision")) {
                 show(data as? JSONObject)
             }
+        }
+        fun refresh() { call("thread", JSONObject().put("id", id).put("if_generation", generation)) { present(it) } }
+        if (conversation?.optString("id") == id) { refresh(); return }
+        call("cached_thread", JSONObject().put("id", id), onFailure = { refresh() }) { data ->
+            val cached = data as? JSONObject
+            if (cached?.optJSONObject("freshness")?.optString("state") != "never_loaded") present(cached)
+            refresh()
         }
     }
 
@@ -1848,7 +1882,7 @@ class MainActivity : Activity() {
     }
 
     private fun conversationScreen(thread: JSONObject) {
-        button(R.string.back) { closeConversation() }
+        button(R.string.back, navigation = true) { closeConversation() }
         text(thread.string("title").ifBlank { thread.string("goal") }, 22f)
         thread.optJSONArray("messages").objects().forEach { message ->
             val body = message.string("content")

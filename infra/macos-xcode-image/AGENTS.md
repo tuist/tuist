@@ -287,6 +287,54 @@ major. `bundle-27` is a runner profile (see "Active profiles" in
 `infra/runner-image/AGENTS.md`) with its own rack pools, which no Runner
 Profile routes to yet.
 
+## Warmed simulators
+
+A bundle run with `warm_simulators` boots the iOS simulators customer
+jobs use most once, waits for the guest's first-boot work to settle,
+and shuts them down (`warm-simulators.sh`). They ship shut down, so an
+unused one costs only disk, and a job's first boot of one is a warm
+boot. It is opt-in: single-Xcode images, betas and the
+xcresult-processor base are not warmed.
+
+- **Set.** On each iOS runtime of the newest major, the highest
+  `iPhone <N> Pro` and `iPhone <N>`; a single-device runtime (iPhone
+  Duo) warms that one. On bundle-27 that is six devices, which are the
+  top six Xcode 27 CI destinations by account. `warm_simulator_devices`
+  replaces the rule. bundle-26 needs it: the rule would pick eight
+  devices on four runtimes, about 16 GB, which takes the runner's disk
+  budget (112 GiB) under its 100 GiB floor, while Xcode 26 CI runs
+  mostly test on iOS 26.5.
+- **Docs.** The runner images docs list the warmed devices ("Pre-booted
+  simulators"), generated: `infra/runner-image/agent-guide.sh prebooted`
+  records them in the image, the release in `build-manifest.json`,
+  `server-deployment.yml` in `runnersFleet.prebootedSimulators`, and the
+  server renders `{{runner_macos_prebooted_simulators}}` from it.
+- **Disk.** Each warmed device takes about 2 GB of the runner's disk
+  budget. Check the bundle's last "disk budget" line in
+  `runner-image-release.yml` before warming more.
+- **Cost.** About 12 GB (1.8 to 2.3 GB per device) and 23 to 24
+  minutes for six devices, one at a time on an 8 vCPU builder VM (the
+  workflow raises it from 4). Booting several at once was slower.
+- **Gain.** 12 to 22 s to `bootstatus` instead of 39 to 47 s on a
+  4 vCPU VM, and about half the simulator CPU in the minutes after.
+- **Hand-off.** The devices live in admin's home. `infra/runner-image`
+  moves them into runner's, where they still boot warm after the clone's
+  new serial (experiment branch `exp/simulator-warm-overlay`).
+
+Set `warm_simulators` on a bundle's last link, after which no Xcode
+joins it: warming covers only the runtimes installed so far. To warm a
+bundle that exists, rebuild it in one run with the flag:
+
+```
+gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-27 \
+  -f bundle_first=true -f xcode_version="27.0 27.1 27.2" \
+  -f warm_simulators=true
+gh workflow run macos-xcode-image.yml -f bundle_tag=bundle-26 \
+  -f bundle_first=true -f xcode_version="26.0.1 26.1.1 26.3 26.5 26.6" \
+  -f warm_simulators=true \
+  -f warm_simulator_devices='iOS-26-5|iPhone 17 Pro;iOS-26-5|iPhone 17;iOS-26-3|iPhone 17 Pro'
+```
+
 ## Promoting a new Xcode to customer runners
 
 This image is just the base layer — pushing `:26-5` doesn't

@@ -95,6 +95,22 @@ For tests that run on the JUnit Platform (JUnit 5, or JUnit 4 through JUnit Vint
 
 This works when each test JVM runs one test at a time, which is how Gradle runs tests unless you turn on JUnit's parallel execution. Running test classes in several JVMs with `maxParallelForks` is fine. Tests that run at the same time in one JVM still count in the coverage, but not one by one.
 
+### Tests that run Gradle builds {#testkit}
+
+Tests that run builds with Gradle TestKit's `GradleRunner`, as Gradle plugins test themselves, run the code under test in a separate Gradle daemon. With Gradle 9.7 or later, the plugin gives those daemons the JaCoCo agent too, so the code a test's builds run, including your plugin's classes from `withPluginClasspath()`, counts as that test's coverage. Nothing needs to be added to your tests.
+
+- **Gradle version.** TestKit builds run the Gradle that runs your tests unless a test picks another with `withGradleVersion`. Before 9.7, Gradle fails a TestKit build that has a Java agent and uses the configuration cache, so the plugin leaves TestKit builds out when the build that runs your tests uses an older Gradle. A test that picks a version older than 9.7 and passes `--configuration-cache` fails with the agent, so leave its test task out (see below).
+- **Daemon JVM arguments.** The plugin passes the agent through the test JVM's `org.gradle.jvmargs`, which Gradle reads instead of the one a TestKit build's own `gradle.properties` sets. So when your tests set `org.gradle.jvmargs` for their builds, the plugin leaves those builds without the agent, and logs a warning with the arguments it found. To record them, set those arguments on the test task instead, and the agent is added to them:
+
+  ```kotlin
+  tasks.withType<Test>().configureEach {
+      systemProperty("org.gradle.jvmargs", "-Xmx1g")
+  }
+  ```
+
+- **Memory.** Gradle normally reuses its TestKit daemons across test JVMs. With the agent, each test JVM starts daemons of its own, so `maxParallelForks` multiplies the daemons your tests keep running.
+- **Leaving TestKit builds out.** Turn it off for every test task with `coverage { testKit = false }` in `settings.gradle.kts`, or for one test task with `systemProperty("tuist.coverage.testkit", "false")`. The tests' own code still counts, but not what their builds run. With <.localized_link href="/guides/features/selective-testing/gradle">coverage-based test selection</.localized_link>, list your plugin's sources in `trackedFiles` then, so a change to them runs every test.
+
 ### The build cache {#build-cache}
 
 A test task Gradle restores from the build cache, or that is up to date, runs no tests, so its tests are left out of the run as if you had excluded the task with `-x`, and the run's coverage is partial. The JaCoCo data restored with the task isn't measured. Instead, the project's coverage is filled in from earlier runs as long as the code its tests ran is unchanged (see [Skipped tests](#skipped-tests)). A build whose test tasks were all restored still reports to Tuist, as a partial run that measured nothing.

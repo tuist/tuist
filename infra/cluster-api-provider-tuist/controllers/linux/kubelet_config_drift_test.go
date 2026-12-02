@@ -49,6 +49,25 @@ func TestDesiredKubeletConfigHash(t *testing.T) {
 	}
 }
 
+func TestDesiredKubeletConfigHashImageGCPolicy(t *testing.T) {
+	// Fingerprints from before runner-specific image GC, using the literal CA
+	// below. Existing Kata nodes must drift; non-Kata nodes must not restart.
+	for _, tc := range []struct {
+		kata, certificates bool
+		before             string
+	}{
+		{false, false, "f3e6984c5a664b48bdb8c058d83c4f7bade93ec634b6a0463c4189a981d57e69"},
+		{false, true, "1e8e9780af9c9364364183f44b9accd17a5af3706a8217581272828bdd31d62d"},
+		{true, false, "fd86d21b4eff7e325892d14c780ad4fa4d38c5c2051070f7a659814fa53e12c8"},
+		{true, true, "714b4648902e08777d8e28ecae3203ab89da8a79f88ff13f071da0f351ba8f86"},
+	} {
+		got := desiredKubeletConfigHash([]byte("image-gc-test-ca"), "v1.36", tc.kata, tc.certificates)
+		if (got != tc.before) != tc.kata {
+			t.Errorf("kata=%v certificates=%v: hash=%s before=%s; only Kata hosts should drift", tc.kata, tc.certificates, got, tc.before)
+		}
+	}
+}
+
 func TestRenderKubeletConfigRepushScript(t *testing.T) {
 	ca := "-----BEGIN CERTIFICATE-----\nMIIBrepushCAbytes\n-----END CERTIFICATE-----\n"
 	s := renderKubeletConfigRepushScript(linuxCloudInitOptions{

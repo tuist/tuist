@@ -106,6 +106,40 @@ defmodule Tuist.Sandboxes.CapacityTest do
       # The first holds 9000 MiB; the rest are charged their 4 GiB request.
       assert Capacity.reserved_bytes(node) == 9000 * @mib + 3 * (4096 + 64) * @mib
     end
+
+    test "a warm archive restore is charged its stored memory until its node reports it loaded", %{template: template} do
+      node = node_name()
+      memory = %{"tail_offset" => 1, "tail_sha256" => "x", "compat" => "c", "memory_bytes" => 15_000 * @mib}
+
+      restore = fn state, memory, used ->
+        sandbox_fixture(
+          template: template,
+          state: state,
+          node_name: node,
+          memory_mb: 8192,
+          memory_limit_mb: 16_384,
+          metered_memory_bytes: used,
+          archive_memory: memory
+        )
+      end
+
+      # Placed and booting, then running while the memory loads: the stored
+      # 15,000 MiB, not the 8 GiB request nor the 1 GiB it held at its pause.
+      creating = restore.(:creating, memory, 1024 * @mib)
+      loading = restore.(:running, Map.put(memory, "loading_since", "2026-12-01T09:22:00Z"), 1024 * @mib)
+      # Loaded: back to max(request, use).
+      loaded = restore.(:running, Map.put(memory, "loaded", true), 1024 * @mib)
+      # A restore of a memory smaller than the request keeps the request.
+      small = restore.(:creating, Map.put(memory, "memory_bytes", 1024 * @mib), nil)
+
+      assert Capacity.charge_bytes(creating) == (15_000 + 64) * @mib
+      assert Capacity.charge_bytes(loading) == (15_000 + 64) * @mib
+      assert Capacity.charge_bytes(loaded) == (8192 + 64) * @mib
+      assert Capacity.charge_bytes(small) == (8192 + 64) * @mib
+
+      assert Capacity.reserved_bytes(node) ==
+               Enum.sum(Enum.map([creating, loading, loaded, small], &Capacity.charge_bytes/1))
+    end
   end
 
   describe "place/1" do
@@ -292,6 +326,33 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.reserved_disk_bytes(info) == 3 * ceiling
 
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
+    end
+
+    test "reserves an errored jail the node measured at its measured bytes, with no growth", %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+
+      node =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: %{available_bytes: 500 * @gib, budget_bytes: 50 * @gib}
+        })
+
+      sandbox_fixture(template: template, state: :running, node_name: node, memory_mb: 4096, workspace_gb: 10)
+
+      errored =
+        sandbox_fixture(template: template, state: :error, node_name: node, memory_mb: 4096, workspace_gb: 10)
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+
+      info =
+        info
+        |> Map.put(:name, node)
+        |> Map.put(:sandboxes, [
+          %{id: errored.id, state: "error", disk_bytes: 3 * @gib, template: template, memory_mb: 4096, workspace_gb: 10}
+        ])
+
+      ceiling = 8 * @gib + 10 * @gib + 4 * @gib + 64 * @mib
+      assert Capacity.reserved_disk_bytes(info) == ceiling + 3 * @gib
     end
 
     test "reserves a bursting sandbox's memory image at its request or its VM's use, never at the guest's size",
@@ -482,10 +543,12 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(sandbox)
     end
 
-    test "marks the sandbox resuming without budgeting when its node is not connected", %{template: template} do
+    test "refuses a resume whose node is not connected and leaves it paused", %{template: template} do
       sandbox = sandbox_fixture(template: template, state: :paused, node_name: node_name(), memory_mb: 4096)
 
-      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(sandbox)
+      assert {:error, :not_connected} = Capacity.admit(sandbox)
+      assert Repo.reload!(sandbox).state == :paused
+      assert Capacity.reserved_bytes(sandbox.node_name) == 0
     end
   end
 

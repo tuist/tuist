@@ -40,7 +40,6 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.Tests.Coverage.Instrumentation
   alias Tuist.Tests.Coverage.Reported
   alias Tuist.Tests.Coverage.RunInputs
-  alias Tuist.Tests.Coverage.TargetSources
   alias Tuist.Tests.Coverage.Workers.CommitWorker
   alias Tuist.Tests.CoverageCommit
   alias Tuist.Tests.Test
@@ -119,8 +118,8 @@ defmodule Tuist.Tests.Coverage.Commits do
   state already published is kept. `incomplete: true` is for a fold that
   went ahead without some of its runs' data (`Tuist.Tests.Coverage.RunInputs`):
   its figure is published as a lower bound (`run_data_unavailable`), and
-  nothing is derived from the runs' tests, neither carry sources nor test
-  maps, which a later fold over all of it writes and no fold rewrites.
+  nothing is derived from the runs' tests: no test maps, which a later fold
+  over all of it writes and no fold rewrites.
 
   `gated_at:` is when the caller's gate saw every input of the commit's runs
   on every replica (`Tuist.Tests.Coverage.RunInputs.status/2`). A run whose
@@ -131,11 +130,11 @@ defmodule Tuist.Tests.Coverage.Commits do
   def recompute(%Project{} = project, sha, opts \\ []) do
     case fold_and_publish(project, sha, opts, @publish_attempts) do
       :wait -> :wait
-      {row, runs, carried_targets} -> derive(project, sha, row, runs, carried_targets, opts)
+      {row, runs} -> derive(project, sha, row, runs, opts)
     end
   end
 
-  defp derive(project, sha, row, runs, carried_targets, opts) do
+  defp derive(project, sha, row, runs, opts) do
     # Outside the commit's lock: advancing a ref takes the repository's.
     if row do
       advance_refs(project, sha, runs)
@@ -146,15 +145,10 @@ defmodule Tuist.Tests.Coverage.Commits do
       # than that one or finding the branch already holds it, moves nothing.
       if row.git_repository_id > 0, do: GitHistory.sync_coverage_places(row.git_repository_id, [sha])
 
-      # The targets the commit's runs executed whole become carry sources for
-      # the commits that skip them, and the test maps coverage-based test
-      # selection and coverage carry will read are written, for every project
-      # with coverage, copying into a selective run's checkpoint the targets
-      # the fold carried by hash. Neither from a fold that read part of a run.
-      if not Keyword.get(opts, :incomplete, false) do
-        TargetSources.record(project.id, runs)
-        Snapshots.record(project, runs, carried_targets)
-      end
+      # The test maps coverage-based test selection and coverage carry will
+      # read are written, for every project with coverage, but not from a
+      # fold that read part of a run.
+      if not Keyword.get(opts, :incomplete, false), do: Snapshots.record(project, runs)
 
       summary = summary(project.id, sha)
       if Deltas.complete?(summary), do: Deltas.enqueue(project.id, sha)
@@ -178,10 +172,10 @@ defmodule Tuist.Tests.Coverage.Commits do
   defp fold_and_publish(project, sha, opts, attempts) when attempts > 1 do
     previous = summary(project.id, sha)
 
-    with {row, runs, carried_targets} <- gated_fold(project, sha, previous, opts) do
+    with {row, runs} <- gated_fold(project, sha, previous, opts) do
       case publish_unless_changed(project, sha, previous && previous.version, row, opts) do
         :changed -> fold_and_publish(project, sha, opts, attempts - 1)
-        published -> {published, runs, carried_targets}
+        published -> {published, runs}
       end
     end
   end
@@ -191,8 +185,8 @@ defmodule Tuist.Tests.Coverage.Commits do
       project,
       sha,
       fn ->
-        with {row, runs, carried_targets} <- gated_fold(project, sha, summary(project.id, sha), opts),
-             do: {write(project, sha, row, opts), runs, carried_targets}
+        with {row, runs} <- gated_fold(project, sha, summary(project.id, sha), opts),
+             do: {write(project, sha, row, opts), runs}
       end,
       timeout: to_timeout(minute: 5)
     )
@@ -289,13 +283,12 @@ defmodule Tuist.Tests.Coverage.Commits do
   }
 
   # The row the commit's runs make, unwritten, or nil when there is none,
-  # with the runs that count and the targets their reported coverage carried
-  # by hash.
+  # with the runs that count.
   defp fold(project, sha, previous, opts) do
     runs = runs(project.id, sha)
     dirty = dirty_runs(project.id, sha)
     dirty_ci = Enum.filter(dirty, & &1.is_ci)
-    {reported, carried_targets} = project |> Reported.compute(sha, runs: runs) |> split_carried_targets()
+    reported = project |> Reported.compute(sha, runs: runs) |> without_files()
 
     cond do
       # Every scheme was skipped whole, so no run measured the commit, but
@@ -309,7 +302,7 @@ defmodule Tuist.Tests.Coverage.Commits do
         source = clean_source(project.id, sha, previous)
 
         {project |> carried_row(sha, previous, reported, clean, source, opts) |> lower_bound(project.id, sha, dirty_ci),
-         clean, []}
+         clean}
 
       # Only runs from a dirty checkout, local or CI, gathered coverage. None
       # of them counts, so the commit is what a scheme only they measured
@@ -317,14 +310,13 @@ defmodule Tuist.Tests.Coverage.Commits do
       # nothing, labelled with where those runs ran. Their runs are not the commit's,
       # so they move no ref and are no carry source.
       runs == [] and dirty != [] ->
-        {dirty_only_row(project, sha, previous, dirty, opts), [], []}
+        {dirty_only_row(project, sha, previous, dirty, opts), []}
 
       runs == [] ->
-        {nil, [], []}
+        {nil, []}
 
       true ->
-        {project |> measured_row(sha, runs, previous, reported, opts) |> lower_bound(project.id, sha, dirty_ci), runs,
-         carried_targets}
+        {project |> measured_row(sha, runs, previous, reported, opts) |> lower_bound(project.id, sha, dirty_ci), runs}
     end
   end
 
@@ -339,24 +331,18 @@ defmodule Tuist.Tests.Coverage.Commits do
   end
 
   # A figure folded without some of its runs' data is a lower bound.
-  defp unavailable({row, runs, carried_targets}, opts) do
+  defp unavailable({row, runs}, opts) do
     if row && Keyword.get(opts, :incomplete, false) do
       reasons = GapReasons.decode(row.gap_reasons) ++ [:run_data_unavailable]
-      {%{row | reported_kind: "partial", gap_reasons: GapReasons.encode(reasons)}, runs, carried_targets}
+      {%{row | reported_kind: "partial", gap_reasons: GapReasons.encode(reasons)}, runs}
     else
-      {row, runs, carried_targets}
+      {row, runs}
     end
   end
 
-  # The figure without its files and carry plan, and the targets it carried
-  # by hash, with the skipped targets that hold no tests (`empty: true`).
-  defp split_carried_targets(nil), do: {nil, []}
-
-  defp split_carried_targets(reported) do
-    carried = (reported.carry && reported.carry.targets) || []
-    empty = reported |> Map.get(:empty_targets, []) |> Enum.map(&Map.put(&1, :empty, true))
-    {Map.drop(reported, [:files, :carry, :empty_targets]), carried ++ empty}
-  end
+  # The figure without its files and carry plan.
+  defp without_files(nil), do: nil
+  defp without_files(reported), do: Map.drop(reported, [:files, :carry])
 
   # Where a carried commit's clean runs name its repository and build system.
   defp clean_source(project_id, sha, previous) do

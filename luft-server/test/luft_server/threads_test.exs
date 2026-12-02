@@ -418,6 +418,15 @@ defmodule LuftServer.ThreadsTest do
     assert Repo.get!(Thread, thread.id).agent_status == "queued"
   end
 
+  test "a failed run does not diagnose a connected account problem", ctx do
+    {run, thread, _} = claimed(ctx)
+    assert {:ok, _} = Threads.finish(run, {:error, :invalid_request})
+    assert Repo.get!(Run, run.id).status == "failed"
+
+    notice = Repo.one!(from m in Message, where: m.thread_id == ^thread.id and m.kind == "notice")
+    assert notice.body == "The run could not complete. Send a new message to retry."
+  end
+
   test "database-clock lifetime budget accounts for waited time and persists expiry", ctx do
     {:ok, thread} = create(ctx)
     [%{epoch: epoch}] = Lease.claim("host", 1)

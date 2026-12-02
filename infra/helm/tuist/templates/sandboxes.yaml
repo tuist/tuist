@@ -193,6 +193,11 @@ with new configuration (a Pod's environment cannot change).
 {{- end }}
 {{- $_ := set $config "BALLOON_FREE_PAGE_REPORTING" (.Values.sandboxes.balloonFreePageReporting | default false | toString) }}
 {{- $_ := set $config "DIFF_SNAPSHOTS" (.Values.sandboxes.diffSnapshots | default false | toString) }}
+{{- /* Only when on, so adding the setting leaves the config checksum and the
+running daemons alone. */}}
+{{- if .Values.sandboxes.toolsDrive }}
+{{- $_ := set $config "TOOLS_DRIVE" "true" }}
+{{- end }}
 {{- $configData := "" }}
 {{- range $key, $value := $config }}
 {{- $configData = printf "%s%s=%s\n" $configData $key $value }}
@@ -423,6 +428,10 @@ spec:
               value: {{ $config.BALLOON_FREE_PAGE_REPORTING | quote }}
             - name: DIFF_SNAPSHOTS
               value: {{ $config.DIFF_SNAPSHOTS | quote }}
+            {{- if $config.TOOLS_DRIVE }}
+            - name: TOOLS_DRIVE
+              value: {{ $config.TOOLS_DRIVE | quote }}
+            {{- end }}
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"
             {{- if .Values.sandboxes.admin.enabled }}

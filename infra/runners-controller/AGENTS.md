@@ -215,7 +215,11 @@ cancellable and leaves the reserve intact. See
     deterministically so each pool's reconcile marks only its own runners
     (`tuist.dev/preempted-for: sandboxes`, event
     `RunnerPodPreemptedForSandboxes`). Runners executing a job are never
-    chosen; the growth then waits for them to finish. Retired runners are
+    chosen; the growth then waits for them to finish. A Linux pool with
+    `autoscaling.protectFloorFromSandboxes` keeps its `minWarmPoolFloor`
+    longest-standing idle runners out of both the retirement and the grant's
+    reclaimable CPU and memory (`sandboxProtectedRunners`), so a shape that
+    fills a host (16 vCPU on 15 dedicated cores) keeps that many hosts whole. Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
     would otherwise retire another runner for it. While a growth waits, and
@@ -243,6 +247,11 @@ cancellable and leaves the reserve intact. See
     Per-node shape caps and reservation calculations subtract the same
     allocation plus the daemon's CPU request, including pending shrinks and
     terminating daemons. Never write the adjusted allocatable back to a Node.
+    Queued load, and a pool's protected floor, may exceed those caps, up to
+    the seats the hosts would have without sandboxes (`emptyFleetSeats`,
+    `PoolDemand.LoadSeats`): a queued job or floor runner then has a Pending
+    Pod, which starts a host reservation and shows its wait, instead of no
+    Pod at all.
     Remote execution workers on shared hosts (`tuist.dev/remote-execution-daemon`
     Pods in the same namespace) are a second daemon per node: they are
     subtracted the same way, and their grants and revocations are published as
@@ -783,6 +792,14 @@ cancellable and leaves the reserve intact. See
   them; it is distinct from the start-timeout counter because that means
   a sandbox failed to come up, while this means one failed to go down and
   may still be holding its node.
+
+  `tuist_runners_pool_runner_terminations_total{pool,outcome}` counts each
+  terminal runner Pod once, when the reap succeeds, by how its runner
+  ended (`runnerTerminationOutcome`): `clean` (exit 0), `error`, `signal`,
+  `oom_killed`, `tart_failed`, `logd_wedged`, or `unreported` when the
+  runtime gave no reason. A job's own failure still exits 0, so a rise in
+  the non-clean share on a pool that just moved to a new runner image
+  points at the image (Runners dashboard, "Runner image rollout" row).
 
   Alongside it, `tuist_runners_pool_oldest_pending_pod_age_seconds{pool}`
   is how long the pool's oldest un-`Running` Pod has been waiting (0 when

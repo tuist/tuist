@@ -27,6 +27,7 @@ defmodule Tuist.Sandboxes.Analytics do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
@@ -69,6 +70,24 @@ defmodule Tuist.Sandboxes.Analytics do
       time_to_start: durations.(&(&1.event == "started" and &1.boot_source != "")),
       concurrency: concurrency(clip(sessions, start_dt, end_dt), buckets)
     }
+  end
+
+  @doc """
+  The peak of what each platform's limit counts on each UTC day from
+  `start_date` to `end_date` included, as the dashboard's concurrency charts
+  show it: `vcpus` and `memory_gb` for Linux, `macos_vcpus` for Macs, one
+  value per day. `Tuist.Sandboxes.ConcurrencySizing` sizes limits from it.
+  """
+  def daily_peaks(account_id, %Date{} = start_date, %Date{} = end_date) when is_integer(account_id) do
+    start_dt = DateTime.new!(start_date, ~T[00:00:00], "Etc/UTC")
+    end_dt = end_date |> Date.add(1) |> DateTime.new!(~T[00:00:00], "Etc/UTC")
+
+    account_id
+    |> lifecycle_events(start_dt, end_dt)
+    |> Enum.chunk_by(& &1.sandbox_id)
+    |> sessions(end_dt)
+    |> clip(start_dt, end_dt)
+    |> concurrency(buckets(start_dt, DateTime.new!(end_date, ~T[00:00:00], "Etc/UTC"), :day))
   end
 
   @doc """
@@ -347,13 +366,17 @@ defmodule Tuist.Sandboxes.Analytics do
     duration_summary(current, previous, buckets, & &1.at, & &1.ms, nil)
   end
 
-  # Peak guaranteed vCPUs, what the account's limit counts, and memory in
-  # use within each bucket.
+  # Within each bucket, what each platform's limit counts at its peak: Linux
+  # sandboxes' guaranteed vCPUs and memory, and Macs' vCPUs as
+  # `Concurrency.macos_vcpus/1` counts them.
   defp concurrency(sessions, buckets) do
+    {macos, linux} = Enum.split_with(sessions, &(&1.platform == :darwin))
+
     %{
       dates: Enum.map(buckets, & &1.date),
-      vcpus: peaks(sessions, buckets, & &1.guaranteed_vcpus),
-      memory_gb: sessions |> peaks(buckets, & &1.memory_mb) |> Enum.map(&gigabytes/1)
+      vcpus: peaks(linux, buckets, & &1.guaranteed_vcpus),
+      memory_gb: linux |> peaks(buckets, & &1.memory_mb) |> Enum.map(&gigabytes/1),
+      macos_vcpus: peaks(macos, buckets, &Concurrency.macos_vcpus/1)
     }
   end
 

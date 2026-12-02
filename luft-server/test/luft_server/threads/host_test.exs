@@ -116,6 +116,19 @@ defmodule LuftServer.Threads.HostTest do
     assert request["model"] == "test-model"
     names = Enum.map(request["tools"], & &1["name"])
 
+    assert Enum.uniq(names) == names
+
+    for tool <- request["tools"] do
+      assert tool["name"] =~ ~r/\A[a-zA-Z0-9_-]{1,64}\z/
+      assert tool["strict"] == false
+      assert tool["parameters"]["type"] == "object"
+
+      assert {:ok, _} =
+               JSV.build(tool["parameters"],
+                 default_meta: "http://json-schema.org/draft-07/schema#"
+               )
+    end
+
     for name <-
           ~w(inspect_behaviors validate_behavior_release propose_behavior_release inspect_behavior_releases promote_behavior_release),
         do: assert(name in names)

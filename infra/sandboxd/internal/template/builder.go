@@ -35,6 +35,14 @@ const (
 	// MinBuildBytes is the smallest cap a build is started with; below it
 	// the build fails without booting.
 	MinBuildBytes = 256 << 20
+	// PrebuildGuestBytes is the most guest memory Prebuild asks room for. A
+	// build's guest touches a few hundred MiB before its snapshot (the rest
+	// of its memory file is punched), and its cap is lowered to the room
+	// anyway, so a 16 GiB shape builds under a 9 GiB cap as a 8 GiB one
+	// does. Asking room for the whole guest left the 16 GiB shape every
+	// Linux agent sandbox boots at to its first create, which waited for
+	// the build (17-37 s in production on Dec 1).
+	PrebuildGuestBytes = 8192 << 20
 )
 
 // BuildCgroups holds template builds to a memory cap below what the VMs'
@@ -78,6 +86,10 @@ type Builder struct {
 	// Balloon gives every shape snapshot firecracker.ReportingBalloon, so
 	// guests restored from it return their free memory to the host.
 	Balloon bool
+	// ToolsDrive boots every shape snapshot of a template that carries an
+	// initramfs and a tools drive (Template.HasTools) through them, so its
+	// guests run the binaries on the drive instead of the rootfs's.
+	ToolsDrive bool
 	// Cgroups, when set, spawns every build into its own capped cgroup and
 	// lets Prebuild skip a shape the container has no room for.
 	Cgroups BuildCgroups
@@ -135,14 +147,14 @@ func (b *Builder) Ensure(ctx context.Context, t Template, shape Shape) (Artifact
 
 // Prebuild is Ensure for a build nothing waits on (PREBUILD_SHAPES, a new
 // template tag): with Cgroups set it builds only when the VMs' container
-// has room for the shape's guest memory, the build overhead and the margin,
-// and otherwise answers false and leaves the shape to the first create that
-// needs it, for which the server grows the container first. Room is read
-// once; a sandbox placed meanwhile can still take it, and the cap then
-// fails the build rather than the container.
+// has room for the shape's guest memory (at most PrebuildGuestBytes), the
+// build overhead and the margin, and otherwise answers false and leaves the
+// shape to the first create that needs it, for which the server grows the
+// container first. Room is read once; a sandbox placed meanwhile can still
+// take it, and the cap then fails the build rather than the container.
 func (b *Builder) Prebuild(ctx context.Context, t Template, shape Shape) (bool, error) {
 	if b.Cgroups != nil && !t.ShapeReady(shape) {
-		need := shapeBytes(shape) + BuildOverheadBytes + BuildMarginBytes
+		need := min(shapeBytes(shape), PrebuildGuestBytes) + BuildOverheadBytes + BuildMarginBytes
 		if room, ok := b.Cgroups.MemoryRoom(); ok && room < need {
 			b.logger().Info("leaving a template shape for its first create; the VMs' container has no room to build it",
 				"template", t.Name, "tag", t.Tag, "shape", shape.String(), "room_bytes", room, "needed_bytes", need)
@@ -239,6 +251,12 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 	if err := vm.HardLink(t.Kernel(), filepath.Join(root, firecracker.KernelPath)); err != nil {
 		return err
 	}
+	tools := b.ToolsDrive && t.HasTools()
+	if tools {
+		if err := LinkTools(t, root); err != nil {
+			return err
+		}
+	}
 	rootfs := filepath.Join(root, firecracker.RootfsPath)
 	cloneFile := b.CloneFile
 	if cloneFile == nil {
@@ -322,7 +340,11 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 			return api.PutMachineConfig(ctx, firecracker.MachineConfig{VCPUCount: shape.VCPUs, MemSizeMiB: shape.MemoryMB, SMT: false, TrackDirtyPages: false})
 		}},
 		{"boot-source", func() error {
-			return api.PutBootSource(ctx, firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(b.DNS, TemplateHostname)})
+			source := firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(b.DNS, TemplateHostname)}
+			if tools {
+				source.InitrdPath = inst.GuestPath(firecracker.InitrdPath)
+			}
+			return api.PutBootSource(ctx, source)
 		}},
 		{"rootfs drive", func() error {
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.RootDriveID, PathOnHost: inst.GuestPath(firecracker.RootfsPath), IsRootDevice: true})
@@ -335,6 +357,12 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 				return nil
 			}
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.CacheDriveID, PathOnHost: inst.GuestPath(firecracker.CachePath)})
+		}},
+		{"tools drive", func() error {
+			if !tools {
+				return nil
+			}
+			return api.PutDrive(ctx, firecracker.ToolsDrive(inst.GuestPath(firecracker.ToolsPath)))
 		}},
 		{"network-interface", func() error {
 			return api.PutNetworkInterface(ctx, firecracker.NetworkInterface{IfaceID: firecracker.IfaceID, GuestMAC: firecracker.GuestMAC, HostDevName: firecracker.TapName})
@@ -447,7 +475,7 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 	meta := Metadata{
 		Name: t.Name, Tag: t.Tag, Kernel: t.seedKernel(), VCPUs: shape.VCPUs, MemoryMB: shape.MemoryMB,
 		WorkspaceGB: workspaceGB, FirecrackerVersion: b.FirecrackerVersion, BuiltAt: time.Now().UTC(),
-		WorkspacePrepared: preparedWorkspace, CacheDrive: b.CacheDrive, Balloon: b.Balloon,
+		WorkspacePrepared: preparedWorkspace, CacheDrive: b.CacheDrive, Balloon: b.Balloon, ToolsDrive: tools,
 	}
 	if err := writeJSON(filepath.Join(staging, MetadataFile), meta); err != nil {
 		return err
@@ -484,3 +512,13 @@ func writeJSON(path string, v any) error {
 }
 
 var ErrNoTemplates = errors.New("no templates found")
+
+// LinkTools hard links t's initramfs and tools drive into a jail root. Like
+// the kernel they are shared read-only: Firecracker opens the drive
+// read-only, so no guest can change the file other jails link.
+func LinkTools(t Template, root string) error {
+	if err := vm.HardLink(t.Initrd(), filepath.Join(root, firecracker.InitrdPath)); err != nil {
+		return err
+	}
+	return vm.HardLink(t.Tools(), filepath.Join(root, firecracker.ToolsPath))
+}

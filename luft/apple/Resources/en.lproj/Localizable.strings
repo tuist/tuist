@@ -59,6 +59,8 @@
 "Switch account" = "Switch account";
 "Add Profile…" = "Add Profile…";
 "Organization Settings…" = "Organization Settings…";
+"Settings" = "Settings";
+"MCP Servers" = "MCP Servers";
 "Organization settings" = "Organization settings";
 "Organization Settings" = "Organization Settings";
 "View Profile" = "View Profile";
@@ -600,3 +602,7 @@
 "General" = "General";
 "Company-wide conversations belong here, outside any one business space." = "Company-wide conversations belong here, outside any one business space.";
 "Illustrative conversation · No messages are sent to teammates." = "Illustrative conversation · No messages are sent to teammates.";
+"Home will update when you’re connected again." = "Home will update when you’re connected again.";
+"Luft detects the server’s name and how to connect. If sign-in is needed, it opens in your browser." = "Luft detects the server’s name and how to connect. If sign-in is needed, it opens in your browser.";
+"Remove Server" = "Remove Server";
+"Remove Server?" = "Remove Server?";

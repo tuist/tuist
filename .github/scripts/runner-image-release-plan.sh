@@ -73,9 +73,15 @@ while IFS= read -r xcode; do
     action=carry
     standalone_digest="$(jq -r --arg digest "$previous_digest" '.standalone_base_digest // $digest' <<< "$previous_entry")"
   fi
+  # A carried stacked image keeps the pre-booted simulators its release recorded;
+  # a rebuilt one gets the list its build reports (runner-image-release.yml).
+  prebooted="null"
+  if [ "$stacked_action" = carry ]; then
+    prebooted="$(jq -c '.prebooted_simulators // null' <<< "$previous_entry")"
+  fi
   manifest="$(jq -c --arg xcode "$xcode" --arg repository "$base_repository" --arg digest "$digest" --arg standalone_digest "$standalone_digest" \
-    --arg action "$action" --arg stacked_action "$stacked_action" \
-    '. + [{xcode: $xcode, base_repository: $repository, base_digest: $digest, standalone_base_digest: $standalone_digest, action: $action, stacked_action: $stacked_action}]' <<< "$manifest")"
+    --arg action "$action" --arg stacked_action "$stacked_action" --argjson prebooted "$prebooted" \
+    '. + [{xcode: $xcode, base_repository: $repository, base_digest: $digest, standalone_base_digest: $standalone_digest, action: $action, stacked_action: $stacked_action, prebooted: $prebooted}]' <<< "$manifest")"
 done < <(jq -r '.[]' "$profiles_file")
 
 build_count="$(jq '[.[] | select(.action == "build")] | length' <<< "$manifest")"
@@ -120,7 +126,7 @@ stacked_matrix="$(jq -c --argjson builders "$builders" '
         ([]; if index([$base]) then . else . + [$base] end) | join("\n"))
     }]}' <<< "$manifest")"
 stacked_carry="$(jq -c '[.[] | select(.stacked_action == "carry") | .xcode]' <<< "$manifest")"
-build_manifest="$(jq -c '[.[] | {xcode, base_digest, standalone_base_digest, stacked: true}]' <<< "$manifest")"
+build_manifest="$(jq -c '[.[] | {xcode, base_digest, standalone_base_digest, stacked: true} + (if .prebooted then {prebooted_simulators: .prebooted} else {} end)]' <<< "$manifest")"
 
 summary="$(
   echo "Runner image release: ${release} (${previous:-none} -> ${version})"

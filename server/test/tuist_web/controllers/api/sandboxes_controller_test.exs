@@ -3,6 +3,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   use Mimic
 
   import ExUnit.CaptureLog
+  import TuistTestSupport.Fixtures.ProjectsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Accounts.AuthenticatedAccount
@@ -10,6 +11,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
@@ -34,6 +37,72 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     build_conn()
     |> assign(:current_subject, %AuthenticatedAccount{account: account, scopes: scopes})
     |> put_req_header("content-type", "application/json")
+  end
+
+  test "snapshot history is paginated, excludes logs from lists and scopes detail to its account", %{
+    conn: conn,
+    account: account
+  } do
+    environment = agent_environment_fixture(account: account)
+    {:ok, build} = DiskSnapshots.start_build(environment, "acme/app", "hash")
+    Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed", stdout: "setup failed", logs_available: true)
+    {:ok, _second} = DiskSnapshots.start_build(environment, "acme/web", "hash")
+
+    response = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds?page_size=1") |> json_response(:ok)
+    assert length(response["builds"]) == 1
+    assert response["pagination_metadata"]["total_count"] == 2
+    refute Map.has_key?(hd(response["builds"]), "stdout")
+    detail = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds/#{build.id}") |> json_response(:ok)
+    assert detail["state"] == "failed"
+    assert detail["stdout"] == "setup failed"
+
+    foreign_environment = agent_environment_fixture()
+    {:ok, foreign} = DiskSnapshots.start_build(foreign_environment, "other/private", "hash")
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds/#{foreign.id}") |> json_response(:not_found)
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds?page_size=101") |> json_response(:bad_request)
+
+    account
+    |> token_conn([:sandboxes_write])
+    |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds")
+    |> json_response(:forbidden)
+  end
+
+  test "a CI token builds the snapshot of a repository whose tuist.toml names a prebuild", %{account: account} do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/plain"])
+    stub(Nodes, :connected_nodes, fn -> [] end)
+
+    installation = %{installation_id: "123", account_id: account.id}
+    stub(Tuist.VCS, :get_github_app_installation_for_account, fn _account_id -> {:ok, installation} end)
+    stub(Tuist.GitHub.App, :get_installation_token, fn ^installation -> {:ok, %{token: "ghs_read"}} end)
+
+    stub(Tuist.GitHub.Client, :get_repository_content, fn
+      %{repository_full_handle: "acme/app"}, _opts ->
+        {:ok, %{path: "tuist.toml", content: "[sandbox.macos]\nprebuild = \"bin/prebuild\"\n"}}
+
+      _repository, _opts ->
+        {:error, :not_found}
+    end)
+
+    ci = token_conn(account, ["account:sandboxes:write"])
+
+    assert %{"repository" => "acme/app", "platform" => "darwin", "state" => "building"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{repository: "acme/app"})
+             |> json_response(:created)
+
+    assert %{"code" => "snapshot_build_in_progress"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{repository: "acme/app"})
+             |> json_response(:conflict)
+
+    assert %{"code" => "no_repository_setup"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{
+               repository: "acme/plain",
+               platform: "darwin"
+             })
+             |> json_response(:unprocessable_entity)
   end
 
   describe "account flag" do
@@ -118,6 +187,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       for {reason, status, hint} <- [
             {:no_capacity, 503, ["admission"]},
             {{:host_busy, :ci}, 503, ["admission"]},
+            {:not_connected, 503, ["admission"]},
             {:sandbox_concurrency_limit, 429, ["admission"]},
             {:sandbox_account_busy, 409, ["admission"]},
             {:locked, 409, ["admission"]},
@@ -532,6 +602,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     test "creates, inspects, runs commands in, pauses, resumes and deletes a sandbox", %{conn: conn, account: account} do
       stub(Capacity, :place, fn %{template: "default"} -> {:ok, "node-a"} end)
+      # Resume admission budgets only a node it can see; this one reports nothing to budget.
+      stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
 
       expect(Nodes, :call, fn "node-a", "create", %{vcpus: 16, memory_mb: 16_384, memory_request_mb: 8192}, _opts ->
         {:ok, %{"template_tag" => "sha-1"}}
@@ -938,6 +1010,53 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       {_id, env} = command_env(conn, account, Repo.reload!(sandbox), %{command: "true", env: %{"TUIST_URL" => "x"}})
       assert env["TUIST_URL"] == "x"
       assert env["TUIST_OIDC_TOKEN"] != token
+    end
+
+    test "a repository Mac's background boot signs it in with the CI grant and starts the compilation cache proxy", %{
+      conn: conn
+    } do
+      {_conn, account} = member_conn(conn, :user)
+
+      sandbox =
+        sandbox_fixture(
+          account: account,
+          state: :running,
+          node_name: "node-a",
+          platform: :darwin,
+          repository: "tuist/tuist"
+        )
+
+      test = self()
+
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Sandboxes, :hold_host_residency, fn _sandbox, _residency -> :ok end)
+
+      stub(Sandboxes, :exec_running, fn _sandbox, _argv, opts ->
+        send(test, {:env, opts[:env]})
+        {:ok, %{exit_code: 0}}
+      end)
+
+      # The proxy's agent exited at login without a session, so the command
+      # stores one and then starts the agent. Its creator may hold only the
+      # `mcp` preset, so the Mac signs in with its snapshot build's CI grant.
+      assert {:ok, _command} = Devices.boot_in_background(sandbox)
+      assert_received {:env, env}
+      assert "tuist-sandbox-" <> _ = token = env["TUIST_OIDC_TOKEN"]
+      # It generates the project from source, as the snapshot's build did.
+      assert env["TUIST_GENERATE_CACHE_PROFILE"] == "none"
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(json_response(exchange(token), :ok)["access_token"])
+      assert claims["sub"] == to_string(account.id)
+      assert claims["scopes"] == ["ci"]
+
+      assert env["TUIST_COMMAND"] =~
+               ~r/"\$tuist" auth token .*launchctl kickstart "gui\/\$\(id -u\)\/tuist.cas-proxy".*xcrun simctl boot/s
+
+      # A Mac created for no repository gets no credential.
+      bare = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      assert {:ok, _command} = Devices.boot_in_background(bare)
+      assert_received {:env, env}
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+      refute Map.has_key?(env, "TUIST_GENERATE_CACHE_PROFILE")
     end
 
     test "a command's credential is never broader than its starter's cache access", %{conn: conn} do

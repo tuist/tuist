@@ -11671,7 +11671,8 @@ mod tests {
                 "cache_grants": { "project": { "write": ["test-tenant/ios"] } },
                 "exp": 4_102_444_800_u64,
             }),
-            &jsonwebtoken::EncodingKey::from_secret(NAMESPACE_POLICY_SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(NAMESPACE_POLICY_SECRET.as_bytes())
+                .expect("a usable secret"),
         )
         .expect("mint a policy token")
     }
@@ -11688,7 +11689,8 @@ mod tests {
                     request_timeout: Duration::from_millis(50),
                     verifier: Some(crate::auth::tuist::JwtVerifier {
                         algorithm: jsonwebtoken::Algorithm::HS256,
-                        keys: crate::auth::tuist::JwtVerifier::secret_keys(NAMESPACE_POLICY_SECRET),
+                        keys: crate::auth::tuist::JwtVerifier::secret_keys(NAMESPACE_POLICY_SECRET)
+                            .expect("a usable secret"),
                         issuer: None,
                         audiences: Vec::new(),
                     }),
@@ -11737,7 +11739,8 @@ mod tests {
                 "cache_origin": "US-IL",
                 "exp": 4_102_444_800_u64,
             }),
-            &jsonwebtoken::EncodingKey::from_secret(NAMESPACE_POLICY_SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(NAMESPACE_POLICY_SECRET.as_bytes())
+                .expect("a usable secret"),
         )
         .expect("mint a policy token");
 

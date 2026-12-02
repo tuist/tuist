@@ -66,6 +66,20 @@ and image preparation. `input_required` returns
 `{:error, :unsupported_input_required}` without dispatching a continuation.
 Unknown result types are rejected. Continuation handlers are not supported.
 
+Structured tool content can be any JSON value, including arrays, scalars and
+null. Condukt preserves it when a server omits text content. Tool argument
+validation uses JSON Schema 2020-12 by default through JSV; remote `$ref`
+fetching is not enabled.
+
+The optional Tasks, Skills, Server Cards and Events extensions are Beta, not
+requirements of the core revision. Condukt does not advertise them. Apps and
+the authorization extensions are Stable, but this headless tools client does
+not render Apps or implement enterprise-managed authorization. Hosts can use
+the client-credentials configuration below for machine-to-machine access.
+Experimental file transfers are not supported: they require host-controlled
+file selection, transfer approval and continuation handling beyond this
+client's tools-only contract.
+
 Tool calls are never retried automatically, including on header mismatch
 (`{:error, :stale_tool_headers}`), auth failure, timeout or disconnect. HTTP
 POST redirects are not followed. A timeout or a caller's death closes its
@@ -218,6 +232,11 @@ supported. Resolve such tokens out of band, for example through a
 separate one-time CLI login that writes the resulting refresh or
 access token into your secret store, and reference the resulting value
 through the bearer or client_credentials shapes above.
+
+Token endpoint requests retain same-origin `307`/`308` redirects, bounded to
+three hops. Cross-origin redirects, scheme changes and URL credentials return
+a token request error instead of forwarding the client secret. Configure the
+final token URL if your provider redirects to a different origin.
 
 For stdio servers `auth` is unused. Credentials flow into the
 subprocess as environment variables declared on the server's `env`

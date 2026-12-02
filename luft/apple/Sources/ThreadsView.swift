@@ -170,12 +170,18 @@ struct ThreadsView: View {
         )) {
             // Render what's on the device first, then bring it up to date. Coming back
             // to the tab or the app keeps what it showed and only refreshes it.
-            if !inbox.loaded { await inbox.fetch(client, operation: "cached_threads", cursor: nil) }
+            guard scenePhase == .active else { return }
+            // Background refresh may have updated the store while this view stayed alive.
+            await inbox.fetch(client, operation: "cached_threads", cursor: nil)
             await reload()
             // Then follow the inbox while the app is in front: a thread that starts working,
             // answers or finishes changes its row and section without a pull to refresh.
             // Where threads are off or need a new sign-in, there is nothing to follow.
             guard scenePhase == .active, available, !signInRequired else { return }
+            // This task is cancelled on leaving the inbox; an in-flight GET may
+            // finish warming SQLite, but never holds up navigation or local reads.
+            let prefetch = Task { await client.prefetchThreads() }
+            defer { prefetch.cancel() }
             // The server starts the Live Activity for work that begins meanwhile, so these
             // refreshes leave it alone: one the person dismissed stays dismissed.
             await client.live("inbox") { await inbox.reload(client, announce: false) }
@@ -322,13 +328,32 @@ struct ThreadsView: View {
 
     #endif
 
-    private var archivePicker: some View {
-        Picker("Threads", selection: $showingArchived) {
-            Text("Active").tag(false)
-            Text("Archived").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+    @ViewBuilder private var archivePicker: some View {
+        #if os(iOS)
+            Menu {
+                Picker("Threads", selection: $showingArchived) {
+                    Text("Active").tag(false)
+                    Text("Archived").tag(true)
+                }
+            } label: {
+                HStack {
+                    Text("Threads").font(.headline)
+                    Spacer()
+                    Text(showingArchived ? "Archived" : "Active")
+                    Image(systemName: "line.3.horizontal.decrease")
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("thread-filter")
+        #else
+            Picker("Threads", selection: $showingArchived) {
+                Text("Active").tag(false)
+                Text("Archived").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        #endif
     }
 
     private var visible: [AppThread] {
@@ -430,11 +455,19 @@ struct ThreadsView: View {
         let detail = [thread.repository, thread.snooze?.label ?? statusLabel(thread.state)]
             .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: thread.section == "archived" ? "archivebox"
-                : thread.section == "snoozed" ? "moon.zzz"
-                : thread.section == "in_progress" ? "circle.dotted" : "bubble.left")
-                .foregroundStyle(thread.section == "in_progress" ? Noora.primary : Noora.labelSecondary)
-                .frame(width: iconWidth)
+            Group {
+                if thread.working, thread.section == "in_progress" {
+                    WorkingIndicator()
+                        .scaleEffect(0.65)
+                        .frame(width: iconWidth, height: 22)
+                } else {
+                    Image(systemName: thread.section == "archived" ? "archivebox"
+                        : thread.section == "snoozed" ? "moon.zzz" : "bubble.left")
+                        .foregroundStyle(Noora.labelSecondary)
+                        .frame(width: iconWidth)
+                }
+            }
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: thread.title ?? thread.goal ?? "").font(.body.weight(.medium))
                     // One line per chat in the iPhone's sidebar, as in Claude's.

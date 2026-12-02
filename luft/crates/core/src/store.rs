@@ -18,6 +18,10 @@
 //! `live`, `cached` (with `as_of`), `never_loaded` or `queued`.
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use crate::client::{Result, segment};
 use crate::threads::new_request_id;
@@ -93,8 +97,15 @@ const READ: &str = "Could not read local data";
 const SAVE: &str = "Could not save local data";
 const MIGRATE: &str = "Could not update local data";
 
+// In-flight reads can outlive a Store (e.g. Android recreating its Activity).
+// Tokens must not repeat when that profile's database is reopened.
+static NEXT_READ_VERSION: AtomicU64 = AtomicU64::new(1);
+
 pub struct Store {
     db: Connection,
+    read_versions: HashMap<String, u64>,
+    /// Session-only feature eligibility; cached rows remain available offline.
+    pub(crate) unavailable_inboxes: HashSet<String>,
 }
 
 /// A profile's database file, last, after its `-wal` and `-shm` siblings.
@@ -131,7 +142,33 @@ impl Store {
             tx.commit().map_err(|_| MIGRATE)?;
             applied.push(*name);
         }
-        Ok((Self { db }, applied))
+        Ok((
+            Self {
+                db,
+                read_versions: HashMap::new(),
+                unavailable_inboxes: HashSet::new(),
+            },
+            applied,
+        ))
+    }
+
+    /// Reserve before starting HTTP, under the same lock used to record its answer.
+    /// A newer read or a successful mutation supersedes this inbox snapshot.
+    pub fn begin_inbox_read(&mut self) -> u64 {
+        self.begin_read("threads")
+    }
+
+    /// Shared reservation/invalidation for a feature-owned cache resource.
+    /// Namespace keys by feature and include the account/entity when appropriate.
+    /// Tokens cannot be reused by a reopened store or another resource.
+    pub fn begin_read(&mut self, key: &str) -> u64 {
+        let version = NEXT_READ_VERSION.fetch_add(1, Ordering::Relaxed);
+        self.read_versions.insert(key.to_owned(), version);
+        version
+    }
+
+    pub fn is_current_read(&self, key: &str, version: u64) -> bool {
+        self.read_versions.get(key) == Some(&version)
     }
 
     /// The account's inbox as last seen, with threads started offline first.
@@ -303,7 +340,7 @@ impl Store {
 
     /// A conversation and its messages as the server last said, without the
     /// outbox, and when that was.
-    fn cached(&self, id: &str) -> Result<Option<(Value, i64)>> {
+    pub(crate) fn cached(&self, id: &str) -> Result<Option<(Value, i64)>> {
         let cached: Option<(String, i64)> = self
             .db
             .query_row(
@@ -504,6 +541,8 @@ impl Store {
     /// offline, its local id becomes an alias of the server's, queued replies
     /// move to the server's id, and the thread joins the cached inbox.
     pub fn sent(&mut self, request_id: &str, thread: &Value, now: i64) -> Result<()> {
+        // Replayed creations also change inbox membership while GETs are in flight.
+        self.begin_inbox_read();
         let server_id = thread["id"].as_str().ok_or("Invalid thread")?;
         let entry: Option<(String, String, String)> = self
             .db
@@ -582,14 +621,27 @@ pub fn record(
     args: &Value,
     result: Result<Value>,
     now: i64,
+    inbox_read: Option<u64>,
 ) -> Result<Value> {
+    if operation == "threads" {
+        let version = inbox_read.ok_or(READ)?;
+        if !store.is_current_read("threads", version) {
+            return store.inbox(account);
+        }
+    } else if operation != "thread" && result.is_ok() {
+        // Invalidate before writing: even a partial local-save failure must not
+        // let an older GET undo a mutation the server already accepted.
+        store.begin_inbox_read();
+    }
     match (operation, result) {
         // Threads off or not allowed here: say so, and keep what was stored.
         ("threads", Ok(mut data)) if data["available"] == false => {
+            store.unavailable_inboxes.insert(account.to_owned());
             data["freshness"] = json!({"state": "live"});
             Ok(data)
         }
         ("threads", Ok(data)) => {
+            store.unavailable_inboxes.remove(account);
             let first = args.get("cursor").is_none();
             let cursor = data["next_cursor"].as_str();
             store.save_inbox(account, &data["threads"], cursor, first, now)?;

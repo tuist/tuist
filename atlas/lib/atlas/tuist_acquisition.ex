@@ -8,7 +8,7 @@ defmodule Atlas.TuistAcquisition do
   Postgres and ClickHouse proxies, like `Atlas.TuistOverview`:
 
     * Landings come from ClickHouse `marketing_landings`: one anonymous row per
-      visit that arrived on tuist.dev from a campaign link (`utm_*` or `ref`)
+      visit that arrived on tuist.dev (or struo.run, see `funnel/2`) from a campaign link (`utm_*` or `ref`)
       on another site or app, counted on the day it landed.
     * Signups are Tuist users created in the window who arrived on their own,
       grouped by the first-touch campaign or referring site stored in
@@ -80,6 +80,10 @@ defmodule Atlas.TuistAcquisition do
   @doc """
   Measures the funnel for the inclusive `{start_date, end_date}` window,
   optionally narrowed to one `:source` and one `:campaign` (`utm_campaign`).
+  `:site` picks whose landings count: `"tuist.dev"` (the default) or
+  `"struo.run"`, whose pages report landings through the Tuist server's
+  landing beacon. Signups and customers are Tuist accounts, so they are only
+  measured for tuist.dev; for struo.run they are zero.
 
   Returns `{:ok, %{totals: %{metric => count}, previous: %{metric => count},
   series: %{metric => [{date, count}]}, granularity: :day | :week | :month,
@@ -101,6 +105,7 @@ defmodule Atlas.TuistAcquisition do
     configured_fun = Keyword.get(opts, :configured?, &TuistServer.configured?/0)
     source = Keyword.get(opts, :source)
     campaign = Keyword.get(opts, :campaign)
+    site = Keyword.get(opts, :site, "tuist.dev")
 
     # One read covers the window and the equally long one before it, for trends.
     previous_start = Date.add(start_date, -(Date.diff(end_date, start_date) + 1))
@@ -108,9 +113,9 @@ defmodule Atlas.TuistAcquisition do
     data =
       cond do
         configured_fun.() ->
-          with {:ok, landings} <- landings(previous_start, start_date, end_date, ch_query),
-               {:ok, signups} <- signups(previous_start, end_date, pg_query),
-               {:ok, subscriptions} <- subscriptions(start_date, end_date, pg_query),
+          with {:ok, landings} <- landings(previous_start, start_date, end_date, site, ch_query),
+               {:ok, signups} <- site_signups(site, previous_start, end_date, pg_query),
+               {:ok, subscriptions} <- site_subscriptions(site, start_date, end_date, pg_query),
                do: {:ok, landings ++ signups, subscriptions}
 
         Environment.dev?() ->
@@ -227,7 +232,15 @@ defmodule Atlas.TuistAcquisition do
   # are bucketed by the chart's granularity, on the bucket's first day inside
   # the window, and the previous window, which only feeds totals, collapses
   # onto its first day.
-  defp landings(previous_start, start_date, end_date, ch_query) do
+  defp site_signups("tuist.dev", start_date, end_date, pg_query), do: signups(start_date, end_date, pg_query)
+  defp site_signups(_site, _start_date, _end_date, _pg_query), do: {:ok, []}
+
+  defp site_subscriptions("tuist.dev", start_date, end_date, pg_query),
+    do: subscriptions(start_date, end_date, pg_query)
+
+  defp site_subscriptions(_site, _start_date, _end_date, _pg_query), do: {:ok, []}
+
+  defp landings(previous_start, start_date, end_date, site, ch_query) do
     bucket =
       case TuistOverview.granularity(start_date, end_date) do
         :day -> "toDate(inserted_at)"
@@ -243,7 +256,7 @@ defmodule Atlas.TuistAcquisition do
     WITH (source, medium, campaign, content) IN (
       SELECT source, medium, campaign, content
       FROM marketing_landings
-      WHERE inserted_at >= {previous_ts:DateTime} AND inserted_at < {end_ts:DateTime}
+      WHERE inserted_at >= {previous_ts:DateTime} AND inserted_at < {end_ts:DateTime} AND site = {site:String}
       GROUP BY source, medium, campaign, content
       ORDER BY count() DESC, source, medium, campaign, content
       LIMIT #{@max_landing_channels}
@@ -258,7 +271,7 @@ defmodule Atlas.TuistAcquisition do
              if(kept, content, '') AS channel_content,
              count() AS c
       FROM marketing_landings
-      WHERE inserted_at >= {previous_ts:DateTime} AND inserted_at < {end_ts:DateTime}
+      WHERE inserted_at >= {previous_ts:DateTime} AND inserted_at < {end_ts:DateTime} AND site = {site:String}
       GROUP BY day, channel_source, channel_medium, channel_campaign, channel_content
     )
     """
@@ -266,7 +279,8 @@ defmodule Atlas.TuistAcquisition do
     params = %{
       "previous_ts" => "#{Date.to_iso8601(previous_start)} 00:00:00",
       "start_ts" => "#{Date.to_iso8601(start_date)} 00:00:00",
-      "end_ts" => "#{Date.to_iso8601(Date.add(end_date, 1))} 00:00:00"
+      "end_ts" => "#{Date.to_iso8601(Date.add(end_date, 1))} 00:00:00",
+      "site" => site
     }
 
     case ch_query.(sql, params: params, limit: 1) do

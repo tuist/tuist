@@ -193,6 +193,43 @@ func nodeByName(t *testing.T, r *RunnerPoolReconciler, name string) *corev1.Node
 	return node
 }
 
+// A rack Node changes every few seconds (tart-kubelet status, cache-volume
+// labels), while the reconcile spends seconds between reading the target and
+// tainting it (pod lists, the sandbox revocation). Production failed 92% of its
+// reservations on 2026-12-01 with "the object has been modified", leaving 16
+// vCPU jobs waiting for a host. A reservation taken from a stale read must
+// still land, and must keep a taint another actor added since that read.
+func TestReservation_ReservesANodeThatChangedSinceItWasRead(t *testing.T) {
+	r := reservationReconciler(ax162Node("node-a"))
+	stale := nodeByName(t, r, "node-a")
+
+	current := stale.DeepCopy()
+	current.Labels["tuist.dev/heartbeat"] = "1"
+	current.Spec.Taints = append(current.Spec.Taints, corev1.Taint{
+		Key: "node.kubernetes.io/memory-pressure", Effect: corev1.TaintEffectNoSchedule,
+	})
+	if err := r.Update(context.Background(), current); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.reserveNode(context.Background(), stale, "pool-a", reservationNow); err != nil {
+		t.Fatalf("reserve from a stale read: %v", err)
+	}
+	got := nodeByName(t, r, "node-a")
+	if !isReserved(got) {
+		t.Fatal("node was not reserved")
+	}
+	keptPressure := false
+	for _, taint := range got.Spec.Taints {
+		if taint.Key == "node.kubernetes.io/memory-pressure" {
+			keptPressure = true
+		}
+	}
+	if !keptPressure {
+		t.Fatalf("taints = %v, dropped the taint added since the read", got.Spec.Taints)
+	}
+}
+
 // The scenario the reservation exists for: both M4 guest slots are held
 // by 6 vCPU jobs, a 12 vCPU Pod has waited past the grace period, and no
 // coincidence of two simultaneously-free slots is going to arrive on its
@@ -1233,6 +1270,56 @@ func TestReservation_FirstInLineTakesTheReservation(t *testing.T) {
 	}
 }
 
+// A queued job does not wait behind a sibling whose unplaced Pods are only
+// warm spares. On 2026-12-02 a 16 vCPU warm floor short since 08:25 held the
+// fleet's one reservation ahead of a queued job on the other 16 vCPU shape.
+// A sibling with a queued job of its own still goes first.
+func TestReservation_AQueuedJobDoesNotYieldToAWarmFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		siblingQueued int32
+		want          bool
+	}{
+		{name: "sibling only short of warm spares", siblingQueued: 0, want: true},
+		{name: "sibling has a queued job", siblingQueued: 1, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			small := starvedSince(linuxSmallPool(), 90*time.Minute)
+			small.Spec.Replicas = 1
+			large := starvedSince(linuxLargePool(), 45*time.Minute)
+			large.Spec.Replicas = 1
+			starved := pendingPod("large-0", large.Name, 45*time.Minute)
+
+			r := reservationReconciler(large, small, ax162Node("ax-0"), ax162Node("ax-1"), starved,
+				pendingPod("small-warm", small.Name, 90*time.Minute),
+				placedPod("small-0", small.Name, "ax-0", "acme"),
+			)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				queued := int32(1)
+				if req.URL.Query().Get("fleet") == small.Name {
+					queued = tc.siblingQueued
+				}
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: queued})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+			if err := r.reconcileReservation(context.Background(), large, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+
+			got := isReserved(nodeByName(t, r, "ax-0")) || isReserved(nodeByName(t, r, "ax-1"))
+			if got != tc.want {
+				t.Fatalf("reserved = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Yielding must not become its own starvation. A shape no host can seat
 // even empty never stops being starved, so a pool must step over it
 // rather than queue behind it forever.
@@ -1632,6 +1719,45 @@ func TestReservation_AFreshCacheVolumeAgentDoesNotHoldBackTheEarlyPath(t *testin
 
 	if !isReserved(nodeByName(t, r, "rl-0")) {
 		t.Error("a host holding only an idle runner and the cache-volume agent should be reserved before reservationGrace")
+	}
+}
+
+// A 15-core shape needs 30.25 of a RISE-L's 31 CPUs, so the Pods outside the
+// runners namespace decide whether a host can be cleared at all: on
+// 2026-12-01 a host holding only DaemonSets and one remote-execution gateway
+// replica was reserved and its starved Pod never fit.
+func TestReservation_CountsPodsOutsideTheRunnersNamespace(t *testing.T) {
+	pool := linuxMidPool()
+	pool.Spec.PodCPUMilli = 30000
+	starved := kataPod(pendingPod("mid-0", pool.Name, 5*time.Minute), 30000, 32768)
+	other := func(namespace, name, node string, cpuMilli int64) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{
+				Name: "main",
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+					corev1.ResourceCPU: *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
+				}},
+			}}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+	}
+
+	r := reservationReconciler(pool, linuxSmallPool(), riseLNode("rl-0"), riseLNode("rl-1"), starved,
+		other("kube-system", "daemons-rl-0", "rl-0", 700),
+		other("tuist-sandboxes", "remote-execution-gateway-0", "rl-0", 100),
+		other("kube-system", "daemons-rl-1", "rl-1", 700),
+		kataPod(placedPod("rl-1-warm", linuxSmallPoolName, "rl-1", ""), 2000, 8192),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if isReserved(nodeByName(t, r, "rl-0")) {
+		t.Error("rl-0 was reserved although its DaemonSets and gateway leave 30.2 CPUs for a 30.25 CPU Pod")
+	}
+	if !isReserved(nodeByName(t, r, "rl-1")) {
+		t.Error("rl-1 seats the shape once its idle runner is retired and should be reserved")
 	}
 }
 

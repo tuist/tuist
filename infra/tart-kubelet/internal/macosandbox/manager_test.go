@@ -80,7 +80,7 @@ func (f *fakeRuntime) Resume(_ context.Context, r *Record) error {
 }
 func (f *fakeRuntime) Pause(_ context.Context, r *Record) error {
 	if f.busy {
-		return errors.New("busy")
+		return errGuestBusy
 	}
 	r.DisksSynced = !f.unflushed
 	f.states[r.SandboxID] = "paused"
@@ -97,6 +97,9 @@ func (f *fakeRuntime) Save(ctx context.Context, r *Record) error {
 	}
 	if f.saveErr != nil {
 		return f.saveErr
+	}
+	if f.busy && r.State == "running" {
+		return errGuestBusy
 	}
 	if r.State == "running" {
 		r.DisksSynced = !f.unflushed
@@ -461,6 +464,34 @@ func TestIdleEvictionSparesWorkAndRetainsFailedFence(t *testing.T) {
 	}
 	if err := m.Resume(ctx, a.SandboxID); !errors.Is(err, ErrCapacity) {
 		t.Fatalf("resume admitted while CI holds the grant: %v", err)
+	}
+}
+
+// A guest still running a command refuses idle eviction and pause without
+// changing anything, so the sandbox must stay running, not turn to error.
+func TestBusyGuestStaysRunningThroughIdleEvictionAndPause(t *testing.T) {
+	m, r, c, a := harness(t)
+	m.Grace = time.Nanosecond
+	ctx := context.Background()
+	if err := m.Create(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	r.busy = true
+	if err := m.Reconcile(ctx); !errors.Is(err, errGuestBusy) {
+		t.Fatalf("idle eviction of a busy guest: %v", err)
+	}
+	if err := m.Pause(ctx, a.SandboxID); !errors.Is(err, errGuestBusy) {
+		t.Fatalf("pause of a busy guest: %v", err)
+	}
+	if s := m.Snapshot()[0]; s.State != "running" || !s.Resident || !c.held[a.SandboxID] {
+		t.Fatalf("a busy guest's refusal changed the sandbox: %+v", s)
+	}
+	r.busy = false
+	if err := m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := m.Snapshot()[0]; s.State != "paused" || s.Resident || c.held[a.SandboxID] {
+		t.Fatalf("eviction after the guest went idle: %+v", s)
 	}
 }
 

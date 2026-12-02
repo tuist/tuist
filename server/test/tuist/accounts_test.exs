@@ -2567,6 +2567,27 @@ defmodule Tuist.AccountsTest do
   end
 
   describe "create_user/1" do
+    test "flags ARTEX-style probe sign-ups for review without refusing them" do
+      handle = "i#{10_000 + rem(TuistTestSupport.Utilities.unique_integer(), 90_000)}canary"
+
+      log =
+        capture_log([level: :warning], fn ->
+          assert {:ok, user} = Accounts.create_user(unique_user_email(), handle: handle)
+          send(self(), {:account_id, user.account.id})
+        end)
+
+      assert_received {:account_id, account_id}
+      assert log =~ "threat indicator observed"
+      assert log =~ "threat_indicator=name:intent_id"
+      assert log =~ "threat_subject=account:#{account_id}"
+    end
+
+    test "does not flag an ordinary sign-up" do
+      log = capture_log([level: :warning], fn -> user_fixture() end)
+
+      refute log =~ "threat indicator observed"
+    end
+
     test "suffixes reserved email-derived handles and retries collisions" do
       stub(Environment, :tuist_hosted?, fn -> false end)
 

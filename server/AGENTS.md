@@ -15,6 +15,7 @@ PostgreSQL is the primary database; ClickHouse analytics writes use `IngestRepo`
 ## Validation
 
 - Prefer focused ExUnit runs: `mix test test/path/to/specific_test.exs`, `mix test test/path/to/test_file.exs:line_number`, or `mix test --only tag_name`.
+- Consider formal laws in `laws/` for high-consequence pure invariants, such as billing arithmetic, allowance thresholds, and resource bounds. Verify production implementations, state input assumptions explicitly, and justify cutoffs as unreachable. Keep ordinary tests for database, integration, and concurrent behavior outside the proofs. See [laws/README.md](laws/README.md) for setup and limitations.
 - Tests compile only English and exclude `:locale` tests by default. Use `TUIST_DEV_ALL_LOCALES=1 mix test` (optionally with a focused path) to compile all locales and include those tests, as CI does.
 - Dev compiles skip Boundary validation. Run `MIX_ENV=test mix compile` to check boundaries before pushing.
 - Format with `mise run format`; lint with `mix credo`; security checks: `mix sobelow` or `mise run security`.
@@ -47,10 +48,10 @@ PostgreSQL is the primary database; ClickHouse analytics writes use `IngestRepo`
 
 ## Translations
 
-- Use `dgettext/2` for translatable text. Run `mise run gettext:extract` (it force-recompiles in its own build path, away from a running dev server) after adding/changing or moving translated calls (CI checks source-line references) and commit only `.pot` templates alongside code; the Glossia GitHub App manages translations.
+- Use `dgettext/2` for translatable text. Run `mise run gettext:extract` (it force-recompiles in its own build path, away from a running dev server) after adding/changing or moving translated calls (CI checks source-line references) and commit only `.pot` templates alongside code; the l10n workflow manages translations.
 - Never run `mix gettext.extract --merge` or edit `.po` files.
 - Currency symbols and monetary amounts are not translatable; surrounding descriptions such as "and up" or "per unit" are. Example: `"0€ " <> dgettext("marketing", "and up")`.
-- Improve translation quality through inherited `L10N.md` context and `L10N/<locale>.md` guidance. Declare shared glossary terms as a list in `L10N.md` and locale translations as a map in the locale file's frontmatter. Follow the [Glossia configuration](https://glossia.ai/docs/reference/l10n-md) and [glossary](https://glossia.ai/docs/reference/glossary) schemas; the CLI does not translate or validate.
+- Improve translation quality through inherited `L10N.md` context and `L10N/<locale>.md` guidance. Declare shared glossary terms as a list in `L10N.md` and locale translations as a map in the locale file's frontmatter. The [l10n CLI](https://github.com/tuist/l10n) reads this configuration; operational setup is in [Translations](../.github/TRANSLATIONS.md).
 - Validate changed frontmatter and glossary shapes, preserve source/output mappings and target coverage unless deliberately changing scope, and review the hosted translation results separately from configuration checks.
 
 ## Dependency caching, build and test insights

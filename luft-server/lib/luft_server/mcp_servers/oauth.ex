@@ -14,11 +14,51 @@ defmodule LuftServer.MCPServers.OAuth do
   """
 
   alias LuftServer.MCPServers.HTTP
+  alias LuftServer.MCPServers.Transport
 
   @protocol_version "2025-06-18"
   @max_token_bytes 65_536
   @max_response_bytes 262_144
   @request_deadline_ms 15_000
+
+  @doc "Discovers an endpoint's display name and whether it requires OAuth."
+  def discover_endpoint(url) do
+    with {:ok, endpoint} <- https_uri(url),
+         {:ok, response} <- Transport.probe(url) do
+      case response do
+        %{
+          status: 200,
+          result: %{
+            "protocolVersion" => version,
+            "capabilities" => %{},
+            "serverInfo" => %{} = info
+          }
+        }
+        when version in ["2025-06-18", "2025-03-26"] ->
+          {:ok,
+           %{
+             auth_method: "none",
+             name: display_name(info["title"]) || display_name(info["name"]) || endpoint.host
+           }}
+
+        %{status: 401, headers: headers} ->
+          with {:ok, discovery} <- discover_protected(endpoint, normalize_headers(headers)) do
+            {:ok,
+             Map.merge(discovery, %{auth_method: "oauth", name: discovery.name || endpoint.host})}
+          end
+
+        _ ->
+          {:error, :invalid_provider_response}
+      end
+    end
+  end
+
+  defp display_name(value) when is_binary(value) do
+    value = String.trim(value)
+    if String.length(value) in 1..64 and not Regex.match?(~r/[\x00-\x1F\x7F]/, value), do: value
+  end
+
+  defp display_name(_value), do: nil
 
   @doc """
   Discovers how to authorize against the MCP server at `url`. Probes the
@@ -27,13 +67,23 @@ defmodule LuftServer.MCPServers.OAuth do
   """
   def discover(url) do
     with {:ok, endpoint} <- https_uri(url),
-         {:ok, metadata_urls, challenge_scope} <- resource_metadata_urls(endpoint),
+         {:ok, 401, headers} <- probe(endpoint) do
+      discover_protected(endpoint, headers)
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :oauth_not_supported}
+    end
+  end
+
+  defp discover_protected(endpoint, headers) do
+    with {:ok, metadata_urls, challenge_scope} <- resource_metadata_urls(endpoint, headers),
          {:ok, resource} <- first_ok(metadata_urls, &fetch_resource_metadata(&1, endpoint)),
          {:ok, issuer} <- authorization_server(resource),
          {:ok, server} <- fetch_authorization_server_metadata(issuer) do
       {:ok,
        Map.merge(server, %{
          resource: resource["resource"],
+         name: display_name(resource["resource_name"]),
          scope: challenge_scope || scopes(resource["scopes_supported"])
        })}
     end
@@ -163,26 +213,17 @@ defmodule LuftServer.MCPServers.OAuth do
   # The MCP authorization specification signals a protected server with a 401
   # whose challenge names its resource metadata. Servers that omit it publish
   # the metadata at the well-known locations derived from the endpoint.
-  defp resource_metadata_urls(endpoint) do
+  defp resource_metadata_urls(endpoint, headers) do
     well_known = [
       origin(endpoint) <> "/.well-known/oauth-protected-resource" <> path(endpoint),
       origin(endpoint) <> "/.well-known/oauth-protected-resource"
     ]
 
-    case probe(endpoint) do
-      {:ok, 401, headers} ->
-        challenge = headers |> Map.get("www-authenticate", []) |> Enum.join(", ")
+    challenge = headers |> Map.get("www-authenticate", []) |> Enum.join(", ")
 
-        case Regex.run(~r/resource_metadata="([^"]+)"/, challenge) do
-          [_, url] -> {:ok, Enum.uniq([url | well_known]), challenge_param(challenge, "scope")}
-          nil -> {:ok, Enum.uniq(well_known), challenge_param(challenge, "scope")}
-        end
-
-      {:ok, _status, _headers} ->
-        {:ok, Enum.uniq(well_known), nil}
-
-      {:error, reason} ->
-        {:error, reason}
+    case Regex.run(~r/resource_metadata="([^"]+)"/, challenge) do
+      [_, url] -> {:ok, Enum.uniq([url | well_known]), challenge_param(challenge, "scope")}
+      nil -> {:ok, Enum.uniq(well_known), challenge_param(challenge, "scope")}
     end
   end
 

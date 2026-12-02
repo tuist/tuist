@@ -1,8 +1,5 @@
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     Context, Div, Entity, Focusable, FontWeight, IntoElement, Render, ScrollHandle, SharedString,
@@ -10,7 +7,10 @@ use gpui::{
 };
 use serde_json::{Value, json};
 use tuist_app_core::navigation::Destination;
-use tuist_app_core::{INBOX, Threads, Transport};
+use tuist_app_core::{
+    INBOX, Threads, Transport,
+    store::{self, Store},
+};
 use tuist_navigation::{Navigation, Route};
 use tuist_session::Session;
 use url::Url;
@@ -18,6 +18,7 @@ use url::Url;
 use super::{
     lounges::Scope,
     prompts::{Guarded, PromptEvent, PromptsPanel},
+    sync::ReadSync,
 };
 use crate::components::{Button, Variant, composer, message};
 use crate::input::{Submitted, TextInput};
@@ -92,7 +93,7 @@ pub struct ThreadsPanel {
     picker: Option<Entity<PromptsPanel>>,
     picked: Option<Subscription>,
     focus_composer: bool,
-    account_active: Arc<AtomicBool>,
+    sync: Entity<ReadSync>,
     navigation: Entity<Navigation>,
     route_id: Option<String>,
     _navigation: Subscription,
@@ -119,17 +120,12 @@ pub struct ThreadsPanel {
     _submitted: [Subscription; 3],
 }
 
-impl Drop for ThreadsPanel {
-    fn drop(&mut self) {
-        self.account_active.store(false, Ordering::SeqCst);
-    }
-}
-
 impl ThreadsPanel {
     pub fn new(
         session: Arc<Session>,
         handle: Option<String>,
         navigation: Entity<Navigation>,
+        sync: Entity<ReadSync>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -149,7 +145,7 @@ impl ThreadsPanel {
             picker: None,
             picked: None,
             focus_composer: false,
-            account_active: Arc::new(AtomicBool::new(true)),
+            sync,
             _navigation: cx.observe(&navigation, |this, _, cx| this.sync_navigation(cx)),
             navigation,
             route_id: None,
@@ -205,8 +201,8 @@ impl ThreadsPanel {
     }
 
     fn choose_account(&mut self, handle: Option<String>, cx: &mut Context<Self>) {
-        self.account_active.store(false, Ordering::SeqCst);
-        self.account_active = Arc::new(AtomicBool::new(true));
+        self.sync
+            .update(cx, |sync, cx| sync.set_account(handle.clone(), cx));
         self.task = None;
         self.follow = None;
         self.inbox = None;
@@ -355,10 +351,51 @@ impl ThreadsPanel {
         let session = self.session.clone();
         let threads = self.threads.clone();
         let navigation_revision = self.navigation.read(cx).luft.revision;
-        let authorized = self.account_active.clone();
+        let authorized = self.sync.read(cx).authorized.clone();
+        let cache = self.sync.read(cx).cache.clone();
+        // Reserve in request order, before spawning: canceled UI tasks can leave
+        // their blocking HTTP work running, but cannot replace a newer inbox.
+        let inbox_read = if operation == "threads" {
+            cache.lock().ok().and_then(|mut cache| {
+                if cache.is_none() {
+                    *cache = Store::open(":memory:").ok().map(|(store, _)| store);
+                }
+                cache.as_mut().map(Store::begin_inbox_read)
+            })
+        } else {
+            None
+        };
+        let cached_handle = handle.clone();
+        let cached_args = args.clone();
+        let cached_store = cache.clone();
+        let cached = cx.background_executor().spawn(async move {
+            if !matches!(operation, "threads" | "thread") {
+                return None;
+            }
+            let mut cache = cached_store.lock().ok()?;
+            if cache.is_none() {
+                *cache = Store::open(":memory:").ok().map(|(store, _)| store);
+            }
+            let store = cache.as_mut()?;
+            let data = if operation == "threads" {
+                store.inbox(&cached_handle)
+            } else {
+                store.conversation(cached_args["id"].as_str()?)
+            }
+            .ok()?;
+            (data["freshness"]["state"] != "never_loaded").then_some(data)
+        });
         let work = cx.background_executor().spawn(async move {
-            let mut threads = threads.lock().map_err(|_| "Threads are unavailable")?;
-            threads.call(
+            // GETs carry no retry identity and must not queue behind each other.
+            let mut reader = Threads::new();
+            let mut writer;
+            let threads = if matches!(operation, "threads" | "thread") {
+                &mut reader
+            } else {
+                writer = threads.lock().map_err(|_| "Threads are unavailable")?;
+                &mut *writer
+            };
+            let result = threads.call(
                 session.server(),
                 &handle,
                 operation,
@@ -367,9 +404,42 @@ impl ThreadsPanel {
                     session: &session,
                     authorized: &authorized,
                 },
-            )
+            );
+            if !authorized.load(Ordering::SeqCst) {
+                return Err("The account changed. Load again.");
+            }
+            let mut cache = cache.lock().map_err(|_| "Local cache is unavailable")?;
+            if cache.is_none() {
+                *cache = Store::open(":memory:").ok().map(|(store, _)| store);
+            }
+            if let Some(store) = cache.as_mut() {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                if let Ok(data) = store::record(
+                    store,
+                    operation,
+                    &handle,
+                    &args,
+                    result.clone(),
+                    now,
+                    inbox_read,
+                ) {
+                    return Ok(data);
+                }
+            }
+            result
         });
         self.task = Some(cx.spawn(async move |this, cx| {
+            if let Some(data) = cached.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.navigation.read(cx).luft.revision == navigation_revision {
+                        this.finish(operation, Ok(data), navigation_revision, cx);
+                        cx.notify();
+                    }
+                });
+            }
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = false;
@@ -410,6 +480,9 @@ impl ThreadsPanel {
                     })
                     .unwrap_or_default();
                 self.sync_inbox(cx);
+                if data["freshness"]["state"] != "cached" {
+                    self.sync.update(cx, |sync, cx| sync.refresh(cx));
+                }
             }
             _ => {
                 if operation == "start_thread" {
@@ -526,7 +599,6 @@ impl ThreadsPanel {
                     title,
                     Variant::Ghost,
                 )
-                .enabled(!self.busy)
                 .render(Some(&self.scroll), window, cx, move |this, _, cx| {
                     this.navigate(Destination::Conversation("threads", id.clone()), cx)
                 })
@@ -893,6 +965,172 @@ mod tests {
     }
 
     #[gpui::test]
+    fn registered_feature_prefetches_on_navigation_when_threads_are_disabled(
+        cx: &mut TestAppContext,
+    ) {
+        struct Catalog(Arc<Mutex<Vec<Value>>>);
+        impl tuist_app_core::sync::Feature for Catalog {
+            fn operations(&self) -> &'static [&'static str] {
+                &["catalog"]
+            }
+            fn load(
+                &self,
+                _: &Url,
+                account: &str,
+                _: &tuist_app_core::sync::Request,
+                _: i64,
+                _: &mut dyn Transport,
+            ) -> Result<Value, &'static str> {
+                Ok(json!({"account":account,"entries":["design", "engineering"]}))
+            }
+            fn record(
+                &self,
+                _: &mut Store,
+                _: &str,
+                _: &tuist_app_core::sync::Request,
+                result: Result<Value, &'static str>,
+                _: i64,
+                _: Option<u64>,
+            ) -> Result<Value, &'static str> {
+                let data = result?;
+                self.0.lock().unwrap().push(data.clone());
+                Ok(data)
+            }
+            fn candidates(
+                &self,
+                context: &mut tuist_app_core::sync::Context<'_>,
+            ) -> Result<Vec<tuist_app_core::sync::Candidate>, &'static str> {
+                Ok(if context.navigation.tab == "home" {
+                    vec![tuist_app_core::sync::Candidate {
+                        request: tuist_app_core::sync::Request {
+                            operation: "catalog".into(),
+                            args: json!({}),
+                        },
+                        cached_at: None,
+                        max_age_seconds: 60,
+                    }]
+                } else {
+                    vec![]
+                })
+            }
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let accounts = Accounts::new(Directories {
+            config: directory.path().join("config"),
+            state: directory.path().join("state"),
+            data: directory.path().join("data"),
+        });
+        let session = Arc::new(
+            accounts
+                .current_session(Url::parse("https://example.test").unwrap())
+                .unwrap(),
+        );
+        let navigation = cx.new(|_| {
+            let mut navigation = Navigation::default();
+            navigation.select(tuist_app_core::Tab::Threads);
+            navigation
+        });
+        let selected = navigation.clone();
+        let recorded = Arc::new(Mutex::new(Vec::new()));
+        let output = recorded.clone();
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let sync = cx.new(|cx| {
+                ReadSync::new(
+                    session.clone(),
+                    Some("ana".into()),
+                    navigation.clone(),
+                    window,
+                    cx,
+                )
+            });
+            sync.update(cx, |sync, _| {
+                sync.engine
+                    .lock()
+                    .unwrap()
+                    .register(Arc::new(Catalog(output)))
+                    .unwrap()
+            });
+            let mut panel =
+                ThreadsPanel::new(session, Some("ana".into()), navigation, sync, window, cx);
+            panel.task = None;
+            panel.available = false;
+            panel.sign_in_required = true;
+            panel
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(recorded.lock().unwrap().is_empty());
+        selected.update(cx, |navigation, cx| {
+            navigation.select(tuist_app_core::Tab::Home);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            *recorded.lock().unwrap(),
+            [json!({"account":"ana","entries":["design", "engineering"]})]
+        );
+        selected.read_with(cx, |navigation, _| {
+            assert_eq!(navigation.tab, tuist_app_core::Tab::Home)
+        });
+        let sync = panel.read_with(cx, |panel, _| panel.sync.clone());
+        sync.update(cx, |sync, cx| {
+            sync.set_account(Some("discarded".into()), cx);
+            sync.set_account(Some("ben".into()), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            *recorded.lock().unwrap(),
+            [
+                json!({"account":"ana","entries":["design", "engineering"]}),
+                json!({"account":"ben","entries":["design", "engineering"]}),
+            ]
+        );
+    }
+
+    #[gpui::test]
+    fn cached_inbox_stays_keyboard_navigable_while_refreshing(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            crate::keyboard::init(cx);
+            crate::input::init(cx);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let accounts = Accounts::new(Directories {
+            config: directory.path().join("config"),
+            state: directory.path().join("state"),
+            data: directory.path().join("data"),
+        });
+        let session = Arc::new(
+            accounts
+                .current_session(Url::parse("https://example.test").unwrap())
+                .unwrap(),
+        );
+        let navigation = cx.new(|_| Navigation::default());
+        let selected = navigation.clone();
+        let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let sync =
+                cx.new(|cx| ReadSync::new(session.clone(), None, navigation.clone(), window, cx));
+            let mut panel = ThreadsPanel::new(session, None, navigation, sync, window, cx);
+            panel.task = None;
+            panel.busy = true;
+            panel.loaded = true;
+            panel.list = vec![json!({"id":id,"title":"Cached conversation","state":"completed"})];
+            panel
+        });
+        cx.update(|window, _| window.activate_window());
+        draw(cx);
+        cx.update(|window, cx| window.focus_next(cx));
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+        });
+        draw(cx);
+        selected.read_with(cx, |navigation, _| {
+            assert_eq!(navigation.luft.thread_id.as_deref(), Some(id))
+        });
+    }
+
+    #[gpui::test]
     fn dormant_history_renders_owner_consent_without_sending_the_draft(cx: &mut TestAppContext) {
         cx.update(|cx| {
             crate::keyboard::init(cx);
@@ -911,7 +1149,9 @@ mod tests {
         );
         let navigation = cx.new(|_| Navigation::default());
         let (panel, cx) = cx.add_window_view(|window, cx| {
-            let mut panel = ThreadsPanel::new(session, None, navigation, window, cx);
+            let sync =
+                cx.new(|cx| ReadSync::new(session.clone(), None, navigation.clone(), window, cx));
+            let mut panel = ThreadsPanel::new(session, None, navigation, sync, window, cx);
             panel.task = None;
             panel.open = Some(json!({"id":"example", "working":false, "messages":[],
                 "reauthorization_required":true,"can_reauthorize":true}));
@@ -960,7 +1200,8 @@ mod tests {
         );
         let navigation = cx.new(|_| Navigation::default());
         let (panel, cx) = cx.add_window_view(|window, cx| {
-            let mut panel = ThreadsPanel::new(session, None, navigation, window, cx);
+            let sync = cx.new(|cx| ReadSync::new(session.clone(), None, navigation.clone(), window, cx));
+            let mut panel = ThreadsPanel::new(session, None, navigation, sync, window, cx);
             panel.task = None;
             panel.open = Some(json!({"id":"example", "working":false, "messages":[],
                 "suggestions":["Explain how temporary network failures affect queued messages without duplicating requests", "x".repeat(120), "Run tests"]}));

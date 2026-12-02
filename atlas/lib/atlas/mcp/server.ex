@@ -195,6 +195,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTuistKuraRollout
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
   alias Atlas.MCP.Tools.GetTuistRunnerConcurrencyLimits
+  alias Atlas.MCP.Tools.GetWebTraffic
   alias Atlas.MCP.Tools.IgnoreErrorIssue
   alias Atlas.MCP.Tools.ImportFinancingSchedule
   alias Atlas.MCP.Tools.ImportPublicHolidays
@@ -311,6 +312,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.RequestSpecReview
   alias Atlas.MCP.Tools.RequestTaxCertificateLetter
   alias Atlas.MCP.Tools.ResolveErrorIssue
+  alias Atlas.MCP.Tools.ResumeTuistKuraRollout
   alias Atlas.MCP.Tools.RetireAsset
   alias Atlas.MCP.Tools.ReturnAsset
   alias Atlas.MCP.Tools.ReturnFinancing
@@ -632,7 +634,9 @@ defmodule Atlas.MCP.Server do
     TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
-    GetTuistAcquisitionFunnel
+    ResumeTuistKuraRollout,
+    GetTuistAcquisitionFunnel,
+    GetWebTraffic
   ]
   # Tuist account tools (runner limits, plans) share the flag tools' scopes and Slack/interface rules.
   @feature_flag_read_tools [
@@ -650,7 +654,8 @@ defmodule Atlas.MCP.Server do
     UpdateTuistAccountPlan,
     ActivateTuistRunnerPrepaidPool,
     TopUpTuistRunnerPrepaidPool,
-    UpdateTuistRunnerTrial
+    UpdateTuistRunnerTrial,
+    ResumeTuistKuraRollout
   ]
   @error_alert_read_tools [ListErrorAlertRules, PreviewErrorAlertRule]
   @error_alert_write_tools [SaveErrorAlertRule, DeleteErrorAlertRule]
@@ -949,7 +954,9 @@ defmodule Atlas.MCP.Server do
     TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
+    ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
+    GetWebTraffic,
     ListAssets,
     GetAsset,
     ListAssetFinancings,

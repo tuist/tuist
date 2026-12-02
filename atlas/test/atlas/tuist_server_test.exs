@@ -302,6 +302,40 @@ defmodule Atlas.TuistServerTest do
     end
   end
 
+  describe "resume_kura_rollout/3" do
+    test "POSTs the resume once, without automatic retries, and surfaces a conflict" do
+      id = Ecto.UUID.generate()
+      attrs = %{"expected_paused_at" => "2026-11-30T19:02:11Z", "reason" => "hold lifted"}
+      body = %{"rollout" => %{"status" => "running"}}
+
+      request = fn req ->
+        assert req.method == :post
+        assert req.url.path == "/api/internal/atlas/kura/rollout/#{id}/resume"
+        assert req.options[:json] == attrs
+        assert req.options[:retry] == false
+        {:ok, %Req.Response{status: 200, body: body}}
+      end
+
+      assert {:ok, ^body} =
+               TuistServer.resume_kura_rollout(id, attrs,
+                 token: "tok",
+                 base_url: "https://tuist.test",
+                 request: request
+               )
+
+      conflict = fn _req -> {:ok, %Req.Response{status: 409, body: %{"error" => "stale_revision"}}} end
+
+      assert {:error, message} =
+               TuistServer.resume_kura_rollout(id, attrs,
+                 token: "tok",
+                 base_url: "https://tuist.test",
+                 request: conflict
+               )
+
+      assert message =~ "stale_revision"
+    end
+  end
+
   describe "runner billing" do
     test "GETs billing through the workload-identity endpoint and preserves the response" do
       body = %{"revision" => "billing-1", "activation" => nil}

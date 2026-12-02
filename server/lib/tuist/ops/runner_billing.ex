@@ -76,6 +76,13 @@ defmodule Tuist.Ops.RunnerBilling do
   unless the request sets `confirm_air_limits`, so moving an account off its
   trial before it subscribes is a deliberate choice rather than a slip.
 
+  `start` takes an optional `ends_at` (ISO 8601, in the future) that ends the
+  trial on its own at that instant, and `schedule_end` sets or, with `nil`,
+  clears the end of a running trial (`Trials.schedule_end/2`); the hourly
+  `EndDueRunnerTrialsWorker` then cancels it as `cancel` would. Scheduling the
+  end of an Air account's trial needs `confirm_air_limits`, as cancelling does,
+  because the end drops it back to Air's caps.
+
   `add_runner_items` adds the runner items to a Pro or Enterprise subscription
   that lacks them on an account that is not on a trial, through
   `Trials.start_billing/1`, so its runner usage is billable from then on. It is
@@ -135,17 +142,24 @@ defmodule Tuist.Ops.RunnerBilling do
 
   # Restarting a running trial would move its start to now and make the usage
   # it already covered read as billable.
-  defp transition_trial("start", account, _params) do
+  defp transition_trial("start", account, params) do
     if Trials.on_trial?(account), do: Repo.rollback(:already_on_trial)
-    account |> Trials.start() |> trial_result()
+    ends_at = trial_ends_at(params)
+    if ends_at, do: require_air_confirmation(account, params)
+    account |> Trials.start(ends_at) |> trial_result()
+  end
+
+  defp transition_trial("schedule_end", account, params) do
+    if not Trials.on_trial?(account), do: Repo.rollback(:not_on_trial)
+    ends_at = trial_ends_at(params)
+    if ends_at, do: require_air_confirmation(account, params)
+    {:ok, account} = Trials.schedule_end(account, ends_at)
+    account
   end
 
   defp transition_trial("cancel", account, params) do
     if not Trials.on_trial?(account), do: Repo.rollback(:not_on_trial)
-
-    if Billing.effective_plan(account) == :air and params["confirm_air_limits"] != true,
-      do: Repo.rollback(:paid_plan_required)
-
+    require_air_confirmation(account, params)
     account |> Trials.cancel() |> trial_result()
   end
 
@@ -160,6 +174,20 @@ defmodule Tuist.Ops.RunnerBilling do
       {:error, _reason} -> Repo.rollback(:stripe_request_failed)
     end
   end
+
+  # Ending an Air account's trial, now or on a date, drops it back to Air's
+  # caps with no subscription to bill its runner usage on.
+  defp require_air_confirmation(account, params) do
+    if Billing.effective_plan(account) == :air and params["confirm_air_limits"] != true,
+      do: Repo.rollback(:paid_plan_required)
+  end
+
+  defp trial_ends_at(%{"ends_at" => ends_at}) when is_binary(ends_at) do
+    {:ok, ends_at, _offset} = DateTime.from_iso8601(ends_at)
+    DateTime.truncate(ends_at, :second)
+  end
+
+  defp trial_ends_at(_params), do: nil
 
   # With the trial state checked above, a transition only fails in Stripe.
   defp trial_result({:ok, account}), do: account
@@ -713,7 +741,8 @@ defmodule Tuist.Ops.RunnerBilling do
       runner_trial: %{
         active: Trials.on_trial?(account),
         started_at: account.runner_trial_started_at,
-        ended_at: account.runner_trial_ended_at
+        ended_at: account.runner_trial_ended_at,
+        ends_at: account.runner_trial_ends_at
       },
       prepaid_grants: grants,
       activation: activation && activation_json(activation)
@@ -847,13 +876,24 @@ defmodule Tuist.Ops.RunnerBilling do
     end
   end
 
-  # `confirm_air_limits` is optional and only means anything to a cancel.
+  # `confirm_air_limits` is optional and only means anything to a request that
+  # ends the trial: a cancel, or one that sets `ends_at`.
   defp validate_trial(params) when is_map(params) do
-    with true <- Enum.sort(Map.keys(params) -- ["confirm_air_limits"]) == Enum.sort(@trial_fields),
-         true <- params["operation"] in ~w(start cancel add_runner_items),
+    operation = params["operation"]
+
+    with true <- Enum.sort(Map.keys(params) -- ["confirm_air_limits", "ends_at"]) == Enum.sort(@trial_fields),
+         true <- operation in ~w(start cancel add_runner_items schedule_end),
+         # `schedule_end` always names the end, `nil` clearing it; `start` may.
+         true <-
+           if(operation == "schedule_end",
+             do: Map.has_key?(params, "ends_at"),
+             else: operation == "start" or not Map.has_key?(params, "ends_at")
+           ),
+         true <- is_nil(params["ends_at"]) or future_datetime?(params["ends_at"]),
          true <-
            not Map.has_key?(params, "confirm_air_limits") or
-             (params["operation"] == "cancel" and is_boolean(params["confirm_air_limits"])),
+             (is_boolean(params["confirm_air_limits"]) and
+                (operation == "cancel" or is_binary(params["ends_at"]))),
          true <- change?(params) do
       :ok
     else
@@ -863,6 +903,16 @@ defmodule Tuist.Ops.RunnerBilling do
 
   defp validate_trial(_), do: {:error, :invalid_request}
   defp text?(value, max), do: is_binary(value) and byte_size(value) <= max and String.trim(value) != ""
+
+  defp future_datetime?(value) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, datetime, _offset} -> DateTime.after?(datetime, DateTime.utc_now())
+      _ -> false
+    end
+  end
+
+  defp future_datetime?(_value), do: false
+
   defp expiry(params), do: Date.from_iso8601!(params["expires_on"])
   defp object_id(%{id: id}), do: id
   defp object_id(id), do: id

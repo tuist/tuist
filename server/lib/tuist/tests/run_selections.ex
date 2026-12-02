@@ -38,6 +38,11 @@ defmodule Tuist.Tests.RunSelections do
   module, or `xcode_targets` for a hash, reads too much for the projects that
   test the most.
 
+  A run whose impact run confirmed a baseline also stores the estimated
+  duration of its avoided tests per reason (`avoided_duration_by`, in
+  milliseconds), as `Tuist.Tests.Selections.skipped_durations/1` times them
+  from the baseline; the others store none.
+
   A run narrowed with `only_test_identifiers` counts only the skipped modules
   it named whole. Several shards can share one impact run; reads count its
   avoided tests once (`test_impact_run_id`).
@@ -55,6 +60,7 @@ defmodule Tuist.Tests.RunSelections do
   alias Tuist.IngestRepo
   alias Tuist.TestImpactAnalysis.Run, as: ImpactRun
   alias Tuist.Tests.RunSelection
+  alias Tuist.Tests.Selections
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCase
   alias Tuist.Tests.TestCaseRunByTestRun
@@ -152,11 +158,17 @@ defmodule Tuist.Tests.RunSelections do
     counts = hit_counts(project_id, hits)
     now = NaiveDateTime.utc_now()
 
+    durations =
+      coverage
+      |> Enum.map(fn {_run, impact, _event} -> impact end)
+      |> Enum.uniq_by(& &1.id)
+      |> Map.new(&{&1.id, Selections.skipped_durations(&1)})
+
     coverage_rows =
       Enum.map(coverage, fn {run, impact, _event} ->
         by_hash = impact.skipped_modules |> Map.values() |> Enum.sum() |> min(impact.skipped_count)
         avoided_by = %{@module_hash => by_hash, @coverage => impact.skipped_count - by_hash}
-        row(run, impact.strategy, executed, avoided_by, by_hash, now)
+        row(run, impact.strategy, executed, avoided_by, Map.fetch!(durations, impact.id), by_hash, now)
       end)
 
     hashed_rows =
@@ -165,13 +177,13 @@ defmodule Tuist.Tests.RunSelections do
         avoided = run_counts |> Enum.map(&elem(&1, 0)) |> Enum.sum()
         estimated = for {tests, :estimated} <- run_counts, reduce: 0, do: (sum -> sum + tests)
         strategy = if impact, do: impact.strategy, else: @module_hash
-        row(run, strategy, executed, %{@module_hash => avoided}, estimated, now)
+        row(run, strategy, executed, %{@module_hash => avoided}, %{}, estimated, now)
       end)
 
     coverage_rows ++ hashed_rows
   end
 
-  defp row(run, strategy, executed, avoided_by, estimated, now) do
+  defp row(run, strategy, executed, avoided_by, avoided_duration_by, estimated, now) do
     avoided_by = avoided_by |> Enum.reject(fn {_reason, tests} -> tests == 0 end) |> Map.new()
     avoided = avoided_by |> Map.values() |> Enum.sum()
 
@@ -189,6 +201,7 @@ defmodule Tuist.Tests.RunSelections do
       avoided_tests: avoided,
       estimated_tests: estimated,
       avoided_by: avoided_by,
+      avoided_duration_by: avoided_duration_by |> Enum.reject(fn {_reason, ms} -> ms == 0 end) |> Map.new(),
       inserted_at: now
     }
   end
@@ -903,8 +916,10 @@ defmodule Tuist.Tests.RunSelections do
 
   @doc """
   A query of the effectiveness of each of the project's impact runs,
-  `%{test_impact_run_id, scope_tests, avoided_tests}`, read from the rows of
-  their test runs that ran from `since` on: the impact run's avoided tests
+  `%{test_impact_run_id, scope_tests, avoided_tests, module_hash_avoided,
+  coverage_avoided, module_hash_duration, coverage_duration}`, read from the
+  rows of their test runs that ran from `since` on: the impact run's avoided
+  tests and their estimated duration in milliseconds, in all and per reason,
   once, its runs' executed tests summed.
   """
   def by_impact_run(project_id, since) do
@@ -915,7 +930,11 @@ defmodule Tuist.Tests.RunSelections do
       select: %{
         test_impact_run_id: fragment("assumeNotNull(?)", s.test_impact_run_id),
         scope_tests: fragment("sum(? - ?) + max(?)", s.scope_tests, s.avoided_tests, s.avoided_tests),
-        avoided_tests: max(s.avoided_tests)
+        avoided_tests: max(s.avoided_tests),
+        module_hash_avoided: fragment("max(?['module_hash'])", s.avoided_by),
+        coverage_avoided: fragment("max(?['coverage'])", s.avoided_by),
+        module_hash_duration: fragment("max(?['module_hash'])", s.avoided_duration_by),
+        coverage_duration: fragment("max(?['coverage'])", s.avoided_duration_by)
       }
     )
   end

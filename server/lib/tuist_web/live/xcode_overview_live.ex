@@ -15,6 +15,7 @@ defmodule TuistWeb.XcodeOverviewLive do
   alias Tuist.Tests
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.PublicOverviewCache
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   def assign_mount(socket) do
@@ -129,7 +130,7 @@ defmodule TuistWeb.XcodeOverviewLive do
           value: value,
           itemStyle: %{color: color},
           date: run.ran_at,
-          url: ~p"/#{project.account.name}/#{project.name}/tests/test-runs/#{run.id}"
+          url: TestRunLive.href(project.account, project, run.id, "/#{project.account.name}/#{project.name}")
         }
       end)
 

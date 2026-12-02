@@ -37,6 +37,10 @@ defmodule TuistWeb.Endpoint do
 
   plug TuistWeb.Plugs.DrainingPlug
 
+  # Static responses halt the pipeline too, so detect before serving assets.
+  plug Plug.RequestId
+  plug TuistWeb.Plugs.ThreatIndicatorPlug
+
   # Serve at "/" the static files from "priv/static" directory.
   #
   # You should set gzip to true if you are running phx.digest
@@ -69,7 +73,6 @@ defmodule TuistWeb.Endpoint do
     param_key: "request_logger",
     cookie_key: "request_logger"
 
-  plug Plug.RequestId
   plug TuistCommon.OtelRequestIdPlug
   plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint], log: false
   plug TuistCommon.RequestLoggerPlug

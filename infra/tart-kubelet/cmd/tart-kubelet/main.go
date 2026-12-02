@@ -84,6 +84,7 @@ func main() {
 		customCacheNamespace string
 		customCacheSA        string
 		customCacheMaxGB     int
+		blockCacheVolumes    bool
 		runnerCacheBudgetGiB int
 		imageMirrors         imageMirrorList
 		imageMirrorSync      time.Duration
@@ -153,6 +154,7 @@ func main() {
 	flag.StringVar(&customCacheURL, "custom-cache-url", envOr("TART_KUBELET_CUSTOM_CACHE_URL", ""), "Opt-in server /api/internal/runners/cache-volumes URL")
 	flag.StringVar(&actionsCacheStore, "actions-cache-store", envOr("TART_KUBELET_ACTIONS_CACHE_STORE", ""),
 		"Endpoint of the store holding this site's GitHub Actions cache entries. Set, with --custom-cache-url, it serves the Actions cache to this host's runner VMs on "+podagent.ActionsCacheGuestURL)
+	flag.BoolVar(&blockCacheVolumes, "block-cache-volumes", false, "Serve the custom cache volumes guests ask for as USB disks Tart hot-plugs (needs a Tart built from infra/tart-build)")
 	flag.StringVar(&customCacheNamespace, "custom-cache-namespace", "tuist-runners", "Runner namespace")
 	flag.StringVar(&customCacheSA, "custom-cache-service-account", "tuist-runner-cache-volumes", "Trusted cache agent service account")
 	flag.IntVar(&customCacheMaxGB, "custom-cache-max-volume-gb", envIntOr("TART_KUBELET_CUSTOM_CACHE_MAX_VOLUME_GB", 100),
@@ -436,6 +438,29 @@ func main() {
 		customVolumes = &podagent.CustomVolumes{Root: filepath.Join(runnerCacheRoot, "custom"), URL: strings.TrimRight(customCacheURL, "/"), Node: nodeName, Namespace: customCacheNamespace, ServiceAccount: customCacheSA, Kube: typedClient, Tart: tartClient, Space: space, MaxVolumeBytes: int64(customCacheMaxGB) * 1_000_000_000,
 			// Checkout masters share the custom volumes' filesystem, admission and agent.
 			Checkouts: &cachevolumes.Checkouts{Root: checkoutsRoot, Images: &cachevolumes.APFSCheckoutImages{}, Tools: podagent.GitLFS(checkoutsRoot, nil)}}
+		if blockCacheVolumes {
+			// The switch is fleet-wide but only our Tart builds accept
+			// --usb-disk-requests; upstream Tart would refuse every runner VM.
+			// A host on upstream Tart keeps share-backed volumes, which macOS 27
+			// guests decline, so their jobs run cold.
+			// The patched Tart hot-plugs only on a macOS 27 host and otherwise
+			// stops the VM, whatever its guest, so older hosts keep them off.
+			versionCtx, cancelVersion := context.WithTimeout(context.Background(), 30*time.Second)
+			version, err := tartClient.Version(versionCtx)
+			hostOS, hostErr := exec.CommandContext(versionCtx, "sw_vers", "-productVersion").Output()
+			cancelVersion()
+			hostMajor, _ := strconv.Atoi(strings.SplitN(strings.TrimSpace(string(hostOS)), ".", 2)[0])
+			switch {
+			case err != nil || !strings.Contains(version, "-tuist."):
+				setupLog.Info("block cache volumes need a Tart built from infra/tart-build; leaving them off", "tart", version, "error", err)
+			case hostErr != nil || hostMajor < 27:
+				setupLog.Info("block cache volumes need a macOS 27 host; leaving them off", "host", strings.TrimSpace(string(hostOS)), "error", hostErr)
+			default:
+				customVolumes.Disks = &podagent.USBDisks{Root: filepath.Join(runnerCacheRoot, "block"), Shares: customVolumes.Root}
+				// macOS 27 guests' checkouts come from ASIF masters beside the sparse ones.
+				customVolumes.Checkouts.Disks = &cachevolumes.ASIFCheckoutImages{}
+			}
+		}
 		if err := mgr.Add(customVolumes); err != nil {
 			setupLog.Error(err, "add custom volumes")
 			os.Exit(1)

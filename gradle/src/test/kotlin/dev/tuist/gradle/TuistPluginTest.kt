@@ -583,7 +583,7 @@ class TuistPluginTest {
         )
         val runner = GradleRunner.create()
             .withProjectDir(testProjectDir)
-            .withGradleVersion(gradleVersion)
+            .withTestedGradleVersion(gradleVersion)
             .withEnvironment(System.getenv() - listOf(
                 "GITHUB_ACTIONS", "GITLAB_CI", "CIRCLECI", "BUILDKITE", "CM_BUILD_ID", "BITRISE_IO"
             ) + mapOf(

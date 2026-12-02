@@ -432,6 +432,7 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 		}
 		free(node, max(gone.memory, 0), max(gone.cpuMilli, 0))
 	}
+	protected := sandboxProtectedRunners(pods.Items, pools)
 	candidates := map[string][]sandboxCandidate{}
 	for i := range pods.Items {
 		pod := &pods.Items[i]
@@ -455,7 +456,7 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 			continue
 		}
 		owner, ok := pools[pod.Labels["tuist.dev/runner-pool"]]
-		if !ok || !isIdle(pod) || isStaleRunner(pod, owner) || !isWarmCapacity(pod, owner) {
+		if !ok || !isIdle(pod) || isStaleRunner(pod, owner) || !isWarmCapacity(pod, owner) || protected[pod.UID] {
 			continue
 		}
 		since, ok := warmSince(pod)
@@ -482,6 +483,9 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 			}
 		}
 		plan = planNativeSandboxPreemption(nodes.Items, allPods.Items, memory, candidates, now)
+		if r.reportsSandboxAllocations(pool, fleet) {
+			logWaitingNativeReservations(logger, memory, candidates, plan)
+		}
 	}
 	var mine []*corev1.Pod
 	for _, c := range plan {
@@ -525,6 +529,35 @@ func (r *AutoscalerReconciler) preemptForSandboxGrowth(
 	logger.Info("retiring idle runners for a sandbox carve-out's growth",
 		"from", current, "to", target, "pods", len(mine), "nodes", len(deficits))
 	return true, nil
+}
+
+// logWaitingNativeReservations records which macOS hosts the planner sees a
+// sandbox reservation waiting on, and why it retires nothing on a host. On
+// 2026-12-02 a create on larch a03 waited two minutes for CI while both of
+// the host's runners sat idle and warm, and no log said whether the planner
+// saw the host waiting at all. Only the fleet's reporting pool logs it, so a
+// waiting reservation is one line per tick, not one per pool.
+func logWaitingNativeReservations(logger logr.Logger, waiting map[string]int64, candidates map[string][]sandboxCandidate, plan []sandboxCandidate) {
+	planned := map[string]int{}
+	for _, c := range plan {
+		planned[c.pod.Spec.NodeName]++
+	}
+	nodes := make([]string, 0, len(waiting))
+	for node := range waiting {
+		nodes = append(nodes, node)
+	}
+	sort.Strings(nodes)
+	var unplanned []string
+	for _, node := range nodes {
+		switch {
+		case planned[node] > 0:
+		case len(candidates[node]) == 0:
+			unplanned = append(unplanned, node+"=no_idle_warm_runner")
+		default:
+			unplanned = append(unplanned, node+"=would_not_fit")
+		}
+	}
+	logger.Info("macOS sandbox reservations waiting for CI", "nodes", nodes, "retiring", len(plan), "unplanned", unplanned)
 }
 
 // retiredRunner is a runner retired for a sandbox growth, remembered after

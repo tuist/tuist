@@ -58,7 +58,7 @@ defmodule TuistWeb.AmpOrbsController do
     |> send_resp(:forbidden, "The account has used its free runner minutes for this month")
   end
 
-  defp respond(conn, {:error, :sandbox_concurrency_limit}) do
+  defp respond(conn, {:error, reason}) when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit] do
     conn
     |> put_resp_header("x-tuist-orb-retry", "admission")
     |> send_resp(:too_many_requests, "Account sandbox CPU or memory limit reached")

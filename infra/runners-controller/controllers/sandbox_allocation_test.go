@@ -119,6 +119,46 @@ func TestSandboxAllocationReportsUnrequestedCPU(t *testing.T) {
 	}
 }
 
+// A pool that protects its floor from sandboxes keeps exactly its
+// minWarmPoolFloor idle runners out of the grant: the longest-standing ones,
+// while warm runners above the floor and other pools' runners stay
+// reclaimable. A 16 vCPU runner that holds a whole host keeps it whole.
+func TestSandboxAllocationWithholdsProtectedFloor(t *testing.T) {
+	node := linuxNodeWithResources("node-a", "runners-linux", 32, 128*1024)
+	big := linuxFleetPool("big", 2, 32768, 1, 10)
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	small := linuxFleetPool("small", 1, 8192, 1, 10)
+	fleet := &fleetAllocation{members: map[string]fleetMember{big.Name: {pool: big}, small.Name: {pool: small}}}
+	cpu := func(r *corev1.Pod, cores string) *corev1.Pod {
+		r.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse(cores)
+		return r
+	}
+	older := cpu(idleLinuxRunner("big-older", big.Name, node.Name, 32, time.Hour), "8")
+	older.CreationTimestamp = metav1.NewTime(preemptionNow.Add(-2 * time.Hour))
+	newer := cpu(idleLinuxRunner("big-newer", big.Name, node.Name, 16, time.Hour), "4")
+	newer.CreationTimestamp = metav1.NewTime(preemptionNow.Add(-time.Hour))
+	other := cpu(idleLinuxRunner("small-warm", small.Name, node.Name, 8, time.Hour), "2")
+	older.UID, newer.UID, other.UID = "older", "newer", "other"
+	daemon := sandboxDaemonPod("daemon", node.Name, 1, 1, false)
+	pods := []corev1.Pod{*newer, *older, *other, *daemon}
+
+	allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, pods, fleet)
+	if allocation.CPUReclaimableMilli != 6000 {
+		t.Fatalf("cpu reclaimable = %d, want 6000m: the newer big runner and the small one, not the protected older one", allocation.CPUReclaimableMilli)
+	}
+	// 128 GiB less 57 GiB of runners and daemon, plus the daemon's own 1 GiB
+	// and the 24 GiB the two reclaimable runners hold.
+	if want := int64(128-57+1+24) * gib; allocation.MemoryBytes != want {
+		t.Fatalf("memory = %d GiB, want %d GiB", allocation.MemoryBytes/gib, want/gib)
+	}
+
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = false
+	allocation = planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, pods, fleet)
+	if allocation.CPUReclaimableMilli != 14000 {
+		t.Fatalf("without protection every idle runner is reclaimable, got %dm", allocation.CPUReclaimableMilli)
+	}
+}
+
 func TestSandboxAllocationAllowsQueuedCIButProtectsReservations(t *testing.T) {
 	node := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
 	daemon := sandboxDaemon{name: "daemon", node: node.Name, memory: gib}
@@ -307,5 +347,23 @@ func TestSandboxAllocationsCountTheHostsOtherCarveOut(t *testing.T) {
 	}
 	if got := sibling("node-b"); got != -1 {
 		t.Fatalf("a host with one carve-out sent sibling memory %d", got)
+	}
+}
+
+// A host the cache-volumes agent holds for low disk takes no runners and has
+// its sandboxes reclaimed, so the server archives its paused ones while
+// sandboxd still runs, instead of after the kubelet evicted it.
+func TestDiskGuardedHostIsNoCapacityAndReclaimsItsSandboxes(t *testing.T) {
+	node := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: diskGuardTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule})
+	pool := linuxFleetPool("small", 1, 8192, 1, 10)
+	fleet := &fleetAllocation{members: map[string]fleetMember{pool.Name: {pool: pool}}}
+	daemon := sandboxDaemonPod("daemon", node.Name, 1, 1, false)
+
+	if reason := nodeFilterReason(node); reason != nodeFilteredDiskGuard {
+		t.Fatalf("nodeFilterReason = %q, want %q", reason, nodeFilteredDiskGuard)
+	}
+	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim {
+		t.Fatalf("a disk-guarded host must be reclaimed: %+v", allocation)
 	}
 }

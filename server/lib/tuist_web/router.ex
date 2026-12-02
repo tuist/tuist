@@ -583,6 +583,12 @@ defmodule TuistWeb.Router do
     get "/blog/bazel/timeline.json", BazelShowcaseController, :timeline, metadata: %{type: :marketing, robots_txt: false}
   end
 
+  # The pageview beacon of tuist.dev and struo.run. No pipeline: it reads no
+  # session or cookie, and its `text/plain` body is read by the controller.
+  scope "/", TuistWeb.Marketing do
+    post "/api/marketing/pageviews", PageviewController, :create, metadata: %{robots_txt: false}
+  end
+
   scope "/", TuistWeb do
     pipe_through [:non_authenticated_api]
 
@@ -1082,6 +1088,9 @@ defmodule TuistWeb.Router do
         post "/agent-sessions/:agent_session_id/messages", AgentSessionsController, :create_message
         get "/agent-sessions/:agent_session_id/events", AgentSessionsController, :index_events
         post "/agent-sessions/:agent_session_id/archive", AgentSessionsController, :archive
+        get "/snapshot-builds", SandboxesController, :list_snapshot_builds
+        post "/snapshot-builds", SandboxesController, :create_snapshot_build
+        get "/snapshot-builds/:build_id", SandboxesController, :show_snapshot_build
         get "/analytics", SandboxesController, :analytics
         get "/", SandboxesController, :index
         post "/", SandboxesController, :create
@@ -1573,6 +1582,7 @@ defmodule TuistWeb.Router do
     put "/atlas/accounts/:account_id/runner-trial", AtlasAccountsController, :update_runner_trial
 
     get "/atlas/kura/rollout", AtlasKuraRolloutsController, :show
+    post "/atlas/kura/rollout/:id/resume", AtlasKuraRolloutsController, :resume
 
     post "/atlas/db/query", AtlasDatabaseController, :query
     get "/atlas/db/tables", AtlasDatabaseController, :tables
@@ -2044,6 +2054,8 @@ defmodule TuistWeb.Router do
       live "/runners/volumes/:id", RunnerVolumesLive
       live "/sandboxes", SandboxesLive
       live "/sandboxes/instances", SandboxInstancesLive
+      live "/sandboxes/snapshot-builds", RepositorySnapshotBuildsLive
+      live "/sandboxes/snapshot-builds/:build_id", RepositorySnapshotBuildsLive
       live "/sandboxes/:sandbox_id", SandboxLive
       live "/members", MembersLive
       live "/webhooks", WebhooksLive

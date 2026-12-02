@@ -100,8 +100,7 @@ func (r *KuraInstanceReconciler) reconcileCPUResizeHold(ctx context.Context, ins
 	if !held || sts.DeletionTimestamp != nil {
 		return nil
 	}
-	if sts.Spec.UpdateStrategy.Type != appsv1.OnDeleteStatefulSetStrategyType ||
-		fencedServing(instance) || instance.Spec.ReplicaRecovery != nil || instance.Status.ReplicaRecovery != nil {
+	if sts.Spec.UpdateStrategy.Type != appsv1.OnDeleteStatefulSetStrategyType {
 		return r.dropCPUResizeHold(ctx, sts)
 	}
 	if since, err := time.Parse(time.RFC3339, stamp); err != nil || now.Sub(since) >= cpuResizeStallTimeout {

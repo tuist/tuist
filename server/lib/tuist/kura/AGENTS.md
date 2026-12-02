@@ -10,11 +10,6 @@
   write-through calls; sorted account key-share locks alone do not order the
   subsequent rollup/lifecycle writes.
 
-- `kura_positive_fence` is default off and changes both `servingMode` and the
-  manifest revision. Controller activation is sticky: disabling the account
-  flag cannot remove the serving rollback floor or restore legacy selection.
-  See [serving authority](../../../../../infra/kura-controller/serving-authority.md).
-
 - `kura_replica_spread` is default off. In a region with no
   `replica_spread_topology_key` it renders `replicaSpreadTopologyKey:
   kubernetes.io/hostname` with a `+host-spread` revision (`Regions.host_spread?/2`),

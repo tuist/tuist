@@ -89,15 +89,6 @@ defmodule Tuist.FeatureFlags do
   defp immutable_shard_reports_disabled(account),
     do: Observability.feature_flag_evaluated(:immutable_shard_reports, account, false)
 
-  @doc "Default-off account opt-in to managed positive-fence serving authority."
-  def kura_positive_fence_enabled?(account, flags \\ nil) do
-    Observability.feature_flag_evaluated(
-      :kura_positive_fence,
-      account,
-      flag_enabled?(:kura_positive_fence, account, flags)
-    )
-  end
-
   @doc """
   Default-off account opt-in to one Kura replica per host in regions that
   otherwise co-locate an account's replicas, so the cache survives a host loss.
@@ -107,6 +98,20 @@ defmodule Tuist.FeatureFlags do
       :kura_replica_spread,
       account,
       flag_enabled?(:kura_replica_spread, account, flags)
+    )
+  end
+
+  @doc """
+  Default-off opt-in, per account or global, that hands CLIs and Gradle plugins
+  still routed to the legacy cache nodes the account's stable Kura hostname
+  instead, the one newer clients derive themselves. Off, those clients keep
+  their routing.
+  """
+  def legacy_cache_clients_on_kura_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :legacy_cache_clients_on_kura,
+      account,
+      flag_enabled?(:legacy_cache_clients_on_kura, account, flags)
     )
   end
 
@@ -227,6 +232,15 @@ defmodule Tuist.FeatureFlags do
     for {name, true} <- [{"luft", luft_enabled?(user)}], do: name
   end
 
+  @doc "Default-off opt-in to automatic sandbox concurrency growth (`Tuist.Sandboxes.ConcurrencySizing`)."
+  def sandbox_concurrency_growth_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_concurrency_growth,
+      account,
+      flag_enabled?(:sandbox_concurrency_growth, account, flags)
+    )
+  end
+
   @doc "Enabling the pause flag holds current runner limits, globally or for one account."
   def runner_concurrency_growth_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
@@ -235,6 +249,13 @@ defmodule Tuist.FeatureFlags do
       not flag_enabled?(:runner_concurrency_growth_paused, account, flags)
     )
   end
+
+  @doc """
+  Default-off rollout gate for discarding runner execution secrets before
+  completion. Enable globally only after every dispatch/poller replica has the
+  replay guards; old replicas must not receive stripped GitLab assignments.
+  """
+  def runner_payload_minimization_enabled?, do: FunWithFlags.enabled?(:runner_payload_minimization)
 
   @doc """
   Whether the account's Linux jobs get a persistent Docker data root per
@@ -270,6 +291,20 @@ defmodule Tuist.FeatureFlags do
       :runner_actions_cache,
       account,
       Environment.env() != :prod or flag_enabled?(:runner_actions_cache, account, flags)
+    )
+  end
+
+  @doc """
+  Whether the account's Tahoe macOS profiles run on the rack pool of an Xcode
+  bundle in rollout (`flagged` in `runnersFleet.bundles`) that holds their
+  Xcode, instead of the Xcode's own pool. Unflagged bundles take every account.
+  The claim still selects the profile's Xcode.
+  """
+  def runner_xcode_bundle_rollout_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_xcode_bundle_rollout,
+      account,
+      flag_enabled?(:runner_xcode_bundle_rollout, account, flags)
     )
   end
 
@@ -348,6 +383,19 @@ defmodule Tuist.FeatureFlags do
   """
   def test_impact_analysis_enabled?(account, project, flags \\ nil) do
     Coverage.supported?(project) and test_impact_analysis_account_enabled?(account, flags)
+  end
+
+  @doc """
+  Default-off account enrollment in the rack's snapshot store
+  (`Tuist.Snapshots.RackStorage`): rack Macs upload and download snapshot
+  images there, and the comparison reads it first.
+  """
+  def snapshots_rack_storage_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :snapshots_rack_storage,
+      account,
+      flag_enabled?(:snapshots_rack_storage, account, flags)
+    )
   end
 
   @doc """

@@ -126,6 +126,9 @@ on:
       macos_runner_images:
         description: JSON array of the macOS catalog runner images this deploy targets
         value: ${{ jobs.deploy.outputs.macos_runner_images }}
+      macos_line_probes:
+        description: JSON array of the macOS catalog lines this deploy moved to an image a host holds, for runner-image-line-probes.yml
+        value: ${{ jobs.deploy.outputs.macos_line_probes }}
     inputs:
       build_only:
         description: Build and publish only the server image, without deployment or cluster credentials
@@ -1006,6 +1009,7 @@ jobs:
     outputs:
       linux_runner_image: ${{ steps.deploy-chart.outputs.linux_runner_image }}
       macos_runner_images: ${{ steps.macos-images.outputs.macos_runner_images }}
+      macos_line_probes: ${{ steps.line-probes.outputs.macos_line_probes }}
     name: Deploy to ${{ inputs.environment == 'production' && 'tuist' || format('tuist-{0}', inputs.environment) }}
     needs: [build, build-images, build-sandbox-template, build-sandboxd, build-kura-runtime, build-xcresult-processor-release, guard_production_source, observability-install, tailscale-operator-install, platform-install]
     # `build` may be skipped when image_tag is passed in - keep running.
@@ -1203,6 +1207,19 @@ jobs:
               runner_image_stacked_digests="$(jq -c --arg xcode "$xcode" --arg digest "$digest" '. + {($xcode): $digest}' <<< "$runner_image_stacked_digests")"
             done
             echo "RUNNER_IMAGE_STACKED_DIGESTS=$runner_image_stacked_digests" >> "$GITHUB_ENV"
+
+            # The simulators each profile's image ships pre-booted, which the
+            # release recorded in its build-manifest.json, for the docs
+            # ("Pre-booted simulators"). A release without the manifest or the
+            # field leaves the chart's empty default, and the docs say so.
+            runner_image_prebooted_simulators="$(
+              gh release download "runner-image@${runner_image_semver}" --repo "$GITHUB_REPOSITORY" \
+                --pattern build-manifest.json --output - 2>/dev/null \
+                | jq -c 'map(select(.prebooted_simulators | length > 0) | {key: .xcode, value: .prebooted_simulators}) | from_entries' \
+                || echo '{}'
+            )"
+            echo "Pre-booted simulators: $runner_image_prebooted_simulators"
+            echo "RUNNER_IMAGE_PREBOOTED_SIMULATORS=$runner_image_prebooted_simulators" >> "$GITHUB_ENV"
           fi
       - uses: ./.github/actions/mise
         with:
@@ -1546,6 +1563,12 @@ jobs:
           # so dependent pods (Pending or otherwise) go with the Job.
           echo "$stale_jobs" | xargs -r kubectl -n "$NAMESPACE" delete job \
             --ignore-not-found --cascade=foreground --timeout=2m
+      - name: Record runner pools before the upgrade
+        # For the line probes planned after the upgrade: which macOS pools
+        # this deploy moves to a new image. Without the list nothing is
+        # probed; it never blocks the deploy.
+        continue-on-error: true
+        run: kubectl get runnerpools.tuist.dev -A -o json > "$RUNNER_TEMP/runnerpools-before.json" || rm -f "$RUNNER_TEMP/runnerpools-before.json"
       - name: helm upgrade --install
         id: deploy-chart
         # App secrets never pass through --set: the chart runs in
@@ -1632,6 +1655,10 @@ jobs:
               image_sets+=(--set-string "runnersFleet.runnerImageStackedDigests.${xcode//./\\.}=$digest")
               echo "Pinning runnersFleet.runnerImageStackedDigests.$xcode=$digest"
             done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$RUNNER_IMAGE_STACKED_DIGESTS")
+          fi
+          if [ -n "${RUNNER_IMAGE_PREBOOTED_SIMULATORS:-}" ] && [ "$RUNNER_IMAGE_PREBOOTED_SIMULATORS" != '{}' ]; then
+            image_sets+=(--set-json "runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS")
+            echo "Setting runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS"
           fi
           # The explicit macos_runner_image_tag input wins over the
           # resolved runner-image@ semver for the default 26.5 pool. Used
@@ -2366,6 +2393,29 @@ jobs:
               --wait=hookOnly
           fi
           clear_runner_nodes_keep
+      - name: Plan runner image line probes
+        # The macOS catalog lines this deploy moved to an image some host
+        # already holds, one probe job each (runner-image-line-probes.yml,
+        # which the production cascade dispatches). Reports only.
+        id: line-probes
+        continue-on-error: true
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          plan=.github/scripts/runner-image-line-probes-plan.sh
+          [ -x "$plan" ] && [ -s "$RUNNER_TEMP/runnerpools-before.json" ] || exit 0
+          kubectl get runnerpools.tuist.dev -A -o json > "$RUNNER_TEMP/runnerpools-after.json"
+          kubectl get nodes -o json > "$RUNNER_TEMP/nodes.json"
+          # Bundle pools are labelled with the bundle's key, named as
+          # tuist.macosBundles names it.
+          yq ea '. as $i ireduce ({}; . * $i) | .runnersFleet.bundles // []' \
+            "$HELM_CHART_PATH/values.yaml" "$HELM_CHART_PATH/values-managed-common.yaml" "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml" -o=json |
+            jq -c 'map({key: (if (.osVersion // "macos-26") == "macos-26" then .name else "\(.name)-\(.osVersion)" end), value: (.xcodeVersions | map(tostring))}) | from_entries' \
+            > "$RUNNER_TEMP/bundles.json"
+          lines="$("$plan" "$RUNNER_TEMP/runnerpools-before.json" "$RUNNER_TEMP/runnerpools-after.json" "$RUNNER_TEMP/nodes.json" "$RUNNER_TEMP/bundles.json")"
+          echo "Lines to probe: $lines"
+          echo "macos_line_probes=$lines" >> "$GITHUB_OUTPUT"
       - name: Diagnostics on failure
         # `--atomic` rolls back the release on timeout, so `helm history` and
         # most cluster state reflect the rolled-back revision rather than the

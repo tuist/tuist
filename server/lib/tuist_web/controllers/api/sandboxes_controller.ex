@@ -43,7 +43,8 @@ defmodule TuistWeb.API.SandboxesController do
     :resume,
     :extend,
     :delete,
-    :archive
+    :archive,
+    :create_snapshot_build
   ]
 
   # The actions that run code in the guest, read what ran there or hand it files.
@@ -65,9 +66,14 @@ defmodule TuistWeb.API.SandboxesController do
 
   tags ["Sandboxes"]
 
+  # `:not_connected` is the Orb's node away (its daemon restarting): the
+  # resume never reached it, so the spawn is safe to retry, as on the
+  # managed endpoint (`TuistWeb.AmpOrbsController`).
   @orb_admission_refusals [
     :no_capacity,
+    :not_connected,
     :sandbox_concurrency_limit,
+    :sandbox_macos_concurrency_limit,
     :sandbox_account_busy,
     :locked
   ]
@@ -488,6 +494,61 @@ defmodule TuistWeb.API.SandboxesController do
     else
       {:error, :not_found} -> not_found(conn, "Agent environment not found.")
       {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  operation(:list_snapshot_builds,
+    summary: "List repository snapshot setup builds (30-day history). Requires account administration.",
+    operation_id: "listRepositorySnapshotBuilds",
+    parameters: SandboxSchemas.parameters(:list_snapshot_builds),
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Builds", "application/json", SandboxSchemas.response(:list_snapshot_builds)},
+        bad_request: {"Invalid pagination", "application/json", Error}
+      })
+  )
+
+  def list_snapshot_builds(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:list_snapshot_builds, account, string_keys(params)))
+
+  operation(:show_snapshot_build,
+    summary: "Get a repository snapshot build and retained setup output. Requires account administration.",
+    operation_id: "getRepositorySnapshotBuild",
+    parameters: SandboxSchemas.parameters(:show_snapshot_build),
+    responses:
+      Map.merge(@error_responses, %{
+        ok: {"Build", "application/json", SandboxSchemas.response(:show_snapshot_build)},
+        not_found: {"Build not found", "application/json", Error}
+      })
+  )
+
+  def show_snapshot_build(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:show_snapshot_build, account, string_keys(params)))
+
+  operation(:create_snapshot_build,
+    summary: "Build a repository's snapshot now.",
+    description:
+      "Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.",
+    operation_id: "createRepositorySnapshotBuild",
+    parameters: [account_handle: [in: :path, type: :string, required: true]],
+    request_body:
+      {"Build params", "application/json",
+       %{SandboxSchemas.inputs(:create_snapshot_build) | title: "CreateRepositorySnapshotBuild"}
+       |> Map.update!(:properties, &Map.delete(&1, :account_handle))
+       |> Map.update!(:required, &List.delete(&1, :account_handle))},
+    responses:
+      Map.merge(@error_responses, %{
+        created: {"Build", "application/json", SandboxSchemas.response(:create_snapshot_build)},
+        bad_request: {"Invalid params", "application/json", Error},
+        conflict: {"A build of the same snapshot is running", "application/json", Error},
+        unprocessable_entity: {"Nothing prepares the repository's sandboxes", "application/json", Error}
+      })
+  )
+
+  def create_snapshot_build(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
+    case Query.run(:create_snapshot_build, account, string_keys(body)) do
+      {:ok, build} -> conn |> put_status(:created) |> json(build)
+      error -> respond(conn, error)
     end
   end
 

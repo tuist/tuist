@@ -234,6 +234,12 @@ struct CargoCoverageTests {
             "cov_fixture::apply"
         ),
         (
+            // A closure in a closure: their empty names are `0` and `0`, not `00`.
+            "_RNCNCNvMNtCseUI5hNHE9vl_16tuist_cas_plugin8endpointNtB6_16ResolvedEndpoint5lists00B8_",
+            "<tuist_cas_plugin::endpoint::ResolvedEndpoint>::lists::{closure#0}::{closure#0}",
+            "<tuist_cas_plugin::endpoint::ResolvedEndpoint>::lists::{closure#0}::{closure#0}"
+        ),
+        (
             "_RNvNtNtCshnd9XvarvH6_11cov_fixture6shapes5testss_4area",
             "cov_fixture::shapes::tests::area",
             "cov_fixture::shapes::tests::area"
@@ -468,7 +474,7 @@ struct CargoCoverageTests {
             executables: ["tool", "cov-fixture"]
         )]
 
-        // Plain `cargo test`: a binary's tests share its process, so each binary gets target evidence only.
+        // Plain `cargo test` without Tuist's test runner: a binary's tests share its process, so none gets evidence.
         let session = root.appendingPathComponent("session")
         let prepared = await CargoCoverage.prepare(
             invocation: CargoInvocation(["test"]), environment: environment, directory: directory, root: session,

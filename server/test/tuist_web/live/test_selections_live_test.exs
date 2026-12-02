@@ -107,9 +107,11 @@ defmodule TuistWeb.TestSelectionsLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
       render_async(lv)
 
-      assert has_element?(lv, "#widget-selected", "1")
-      assert has_element?(lv, "#widget-skipped", "3")
+      refute has_element?(lv, "#widget-selected")
+      refute has_element?(lv, "#widget-skipped")
       assert has_element?(lv, "#widget-skip-rate", "75.0%")
+      # Hashing skipped modules too, so the description splits the rate.
+      assert render(lv) =~ "Skipped by coverage: 25.0%. Skipped by module hash: 50.0%."
       assert has_element?(lv, "#test-selection-runs-table", "1 / 4")
       assert has_element?(lv, "#test-selection-runs-table", "a1b2c3d")
       assert has_element?(lv, "#test-selection-runs-table", "feature/search")
@@ -156,12 +158,15 @@ defmodule TuistWeb.TestSelectionsLiveTest do
     } do
       %{test_run: test_run} = selection(project)
 
-      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/test-selection")
+      path = ~p"/#{organization.account.name}/#{project.name}/tests/test-selection"
+      {:ok, lv, _html} = live(conn, path)
 
-      assert has_element?(
-               lv,
-               "#test-selection-runs-table a[href$='/tests/test-runs/#{test_run.id}?tab=test-optimizations']"
-             )
+      # The test run's back button returns to this page.
+      run_href =
+        ~p"/#{organization.account.name}/#{project.name}/tests/test-runs/#{test_run.id}" <>
+          "?tab=test-optimizations&from=" <> URI.encode_www_form(path)
+
+      assert has_element?(lv, "#test-selection-runs-table a[href='#{run_href}']")
     end
 
     test "counts modules for a fallback to selective testing that found no baseline", %{
@@ -215,7 +220,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
 
       assert has_element?(
                lv,
-               "#test-selection-runs-table a[href$='/tests/test-runs/#{test_run.id}?tab=test-optimizations']"
+               "#test-selection-runs-table a[href*='/tests/test-runs/#{test_run.id}?tab=test-optimizations&from=']"
              )
     end
 
@@ -234,7 +239,7 @@ defmodule TuistWeb.TestSelectionsLiveTest do
 
       assert has_element?(
                lv,
-               "#test-selection-runs-table a[href$='/tests/test-runs/#{test_run.id}?tab=test-optimizations']"
+               "#test-selection-runs-table a[href*='/tests/test-runs/#{test_run.id}?tab=test-optimizations&from=']"
              )
     end
 
@@ -292,11 +297,14 @@ defmodule TuistWeb.TestSelectionsLiveTest do
 
       assert has_element?(
                lv,
-               "#selection-tests-table a[href$='/tests/test-cases/runs/#{load_run.id}?tab=selective-testing']"
+               "#selection-tests-table a[href*='/tests/test-cases/runs/#{load_run.id}?tab=selective-testing&from=']"
              )
 
       # A skipped test never ran in the test run, and opens its part in it.
-      assert has_element?(lv, "#selection-tests-table a[href$='/tests/test-runs/#{test_run.id}/test-cases/#{refresh}']")
+      assert has_element?(
+               lv,
+               "#selection-tests-table a[href*='/tests/test-runs/#{test_run.id}/test-cases/#{refresh}?from=']"
+             )
     end
 
     test "searches the selection's tests", %{conn: conn, organization: organization, project: project} do

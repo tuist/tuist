@@ -241,13 +241,21 @@ func bundlePool(name, image, bundle, variant string, replicas, floor int64) unst
 
 // A bundle's image holds several Xcodes and is about 105 GB in the registry,
 // so staging sizes its pull to that: at 21% free one Xcode's image fits above
-// the 15% floor and the bundle does not.
+// the 15% floor and the bundle does not. A bundle whose pool names a bigger
+// bound needs more: at 25% free bundle-27's 140 GiB fits on a 1858 GiB disk
+// and 220 GiB does not.
 func TestStageSizesBundlePullsToTheBundle(t *testing.T) {
 	const bundleNext = "ghcr.io/tuist/tuist-runner@sha256:bundle27next"
-	stage := func(free float64) []string {
+	stageWith := func(free float64, pullGiB string) []string {
+		bundle := bundlePool("macos-ber1-bundle-27", "ghcr.io/tuist/tuist-runner@sha256:bundle27", "bundle-27", "standalone", 0, 0)
+		if pullGiB != "" {
+			labels := bundle.GetLabels()
+			labels[goldenPullGiBLabel] = pullGiB
+			bundle.SetLabels(labels)
+		}
 		pools := &poolLister{
 			pools: []unstructured.Unstructured{
-				bundlePool("macos-ber1-bundle-27", "ghcr.io/tuist/tuist-runner@sha256:bundle27", "bundle-27", "standalone", 0, 0),
+				bundle,
 				catalogPool("macos-ber1-26-6-6vcpu", img266, "26.6", "standalone", 0, 0),
 			},
 			upcoming: map[string]string{"bundle-27.standalone": bundleNext, "26.6.standalone": img266Next},
@@ -259,10 +267,19 @@ func TestStageSizesBundlePullsToTheBundle(t *testing.T) {
 		return goldens.pulled
 	}
 
-	if got, want := stage(21), []string{img266Next}; !reflect.DeepEqual(got, want) {
+	if got, want := stageWith(21, ""), []string{img266Next}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("at 21%% free staged %v, want only %v", got, want)
 	}
-	if got := stage(30); len(got) != 2 {
+	if got := stageWith(30, ""); len(got) != 2 {
 		t.Fatalf("at 30%% free staged %v, want the bundle too", got)
+	}
+	if got := stageWith(25, ""); len(got) != 2 {
+		t.Fatalf("at 25%% free staged %v, want the 140 GiB bundle too", got)
+	}
+	if got, want := stageWith(25, "220"), []string{img266Next}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("at 25%% free staged %v with a 220 GiB bundle, want only %v", got, want)
+	}
+	if got := stageWith(30, "220"); len(got) != 2 {
+		t.Fatalf("at 30%% free staged %v, want the 220 GiB bundle too", got)
 	}
 }

@@ -16,6 +16,7 @@ defmodule LuftServer.MCPServers.Server do
     field :owner, :string
     field :name, :string
     field :url, :string
+    field :auth_method, :string, default: "oauth"
     # The protected resource the tokens are bound to (RFC 8707 `resource`).
     field :resource, :string
     field :issuer, :string
@@ -42,6 +43,7 @@ defmodule LuftServer.MCPServers.Server do
     |> cast(attrs, [
       :name,
       :url,
+      :auth_method,
       :resource,
       :issuer,
       :authorization_endpoint,
@@ -58,6 +60,7 @@ defmodule LuftServer.MCPServers.Server do
       :pending_expires_at
     ])
     |> validate_required([:owner, :name, :url])
+    |> validate_inclusion(:auth_method, ["none", "oauth"])
     |> validate_length(:name, min: 1, max: 64)
     |> validate_length(:url, max: 2048)
     |> unique_constraint([:owner, :url])

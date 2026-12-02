@@ -3,7 +3,9 @@
 //! in, or an organization's at `/api/accounts/{account_handle}/mcp-servers`,
 //! offered in its threads, which every member sees and only admins change.
 //!
-//! Signing in to a server is OAuth in the browser: `authorize_mcp_server`
+//! Add/list responses include `auth_method` (`none` or `oauth`). A `none`
+//! server is already connected and needs no browser. Signing in to an OAuth
+//! server is OAuth in the browser: `authorize_mcp_server`
 //! returns the URL to open, the server's callback hands the answer to
 //! `luft://mcp-callback`, and the edge passes that URL to
 //! `complete_mcp_server`. The core remembers which list the sign-in belongs
@@ -131,9 +133,102 @@ fn refusal(data: &Value) -> &'static str {
         Some("too_many_servers") => "You can add up to 25 servers.",
         Some("rate_limited") => "Too many sign-ins to this server. Try again in a few minutes.",
         Some("access_denied") => CANCELLED,
+        Some("authorization_not_required") => "This server does not require sign-in.",
+        Some("invalid_provider_response") => {
+            "This endpoint did not return a valid MCP initialize response."
+        }
         Some("oauth_not_supported" | "registration_not_supported") => {
             "This server doesn't support signing in from Luft."
         }
         _ => "The server refused the request",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake {
+        answer: (u64, Value),
+        requests: Vec<(String, Url, Option<Value>)>,
+    }
+
+    impl Transport for Fake {
+        fn send(&mut self, method: &str, url: Url, body: Option<Value>) -> Result<(u64, Value)> {
+            self.requests.push((method.into(), url, body));
+            Ok(self.answer.clone())
+        }
+    }
+
+    #[test]
+    fn discovered_auth_state_is_exposed_without_starting_browser_auth() {
+        let url = Url::parse("https://luft.example").unwrap();
+        for (method, connected) in [("none", true), ("oauth", false)] {
+            let server = json!({"id":"0192f0a0-0000-7000-8000-000000000001", "name":"Discovered", "url":"https://mcp.example", "auth_method":method, "connected":connected});
+            let mut transport = Fake {
+                answer: (200, json!({"server":server})),
+                requests: vec![],
+            };
+            let mut pending = None;
+            let added = call(
+                &url,
+                "add_mcp_server",
+                &json!({"url":" https://mcp.example "}),
+                &mut pending,
+                &mut transport,
+            )
+            .unwrap();
+            assert_eq!(added["server"], server);
+            assert_eq!(transport.requests.len(), 1);
+            assert_eq!(
+                transport.requests[0].2,
+                Some(json!({"url":"https://mcp.example", "name":""}))
+            );
+            assert!(pending.is_none());
+            transport.answer = (200, json!({"servers":[server]}));
+            let listed = call(
+                &url,
+                "mcp_servers",
+                &json!({}),
+                &mut pending,
+                &mut transport,
+            )
+            .unwrap();
+            assert_eq!(listed["servers"][0], server);
+        }
+    }
+
+    #[test]
+    fn explicit_names_are_preserved_and_public_auth_refusals_do_not_start_sign_in() {
+        let url = Url::parse("https://luft.example").unwrap();
+        let mut transport = Fake {
+            answer: (200, json!({"server":{}})),
+            requests: vec![],
+        };
+        let mut pending = None;
+        call(
+            &url,
+            "add_mcp_server",
+            &json!({"url":"https://mcp.example", "name":" My tools "}),
+            &mut pending,
+            &mut transport,
+        )
+        .unwrap();
+        assert_eq!(
+            transport.requests[0].2.as_ref().unwrap()["name"],
+            "My tools"
+        );
+        transport.answer = (422, json!({"code":"authorization_not_required"}));
+        assert_eq!(
+            call(
+                &url,
+                "authorize_mcp_server",
+                &json!({"id":"0192f0a0-0000-7000-8000-000000000001"}),
+                &mut pending,
+                &mut transport
+            ),
+            Err("This server does not require sign-in.")
+        );
+        assert!(pending.is_none());
     }
 }

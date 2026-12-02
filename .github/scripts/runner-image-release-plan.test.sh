@@ -48,8 +48,8 @@ chmod +x "$scratch/bin/"*
 previous_release() {
   echo "runner-image@0.50.0" > "$scratch/tags"
   jq -cn --arg a "$1" --arg b "$2" '[
-    {xcode: "26.6", base_digest: $a, stacked: true},
-    {xcode: "27.1", base_digest: $b, standalone_base_digest: $b, stacked: true}
+    {xcode: "26.6", base_digest: $a, stacked: true, prebooted_simulators: [{runtime: "iOS 26.5", name: "iPhone 17"}]},
+    {xcode: "27.1", base_digest: $b, standalone_base_digest: $b, stacked: true, prebooted_simulators: [{runtime: "iOS 27.1", name: "iPhone Duo"}]}
   ]' > "$scratch/previous-manifest.json"
   printf '%s\n' "${@:3}" > "$scratch/published"
 }
@@ -105,6 +105,10 @@ expect version 0.50.1 "a moved base"
 expect stacked-matrix "{\"include\":[{\"xcode\":\"26.6\",\"base\":\"ghcr.io/tuist/macos-tahoe-xcode@$new\",\"builder\":\"builder-a\",\"keep\":\"ghcr.io/tuist/macos-tahoe-xcode@$new\\nghcr.io/tuist/macos-tahoe-xcode@$old\"}]}" \
   "a moved base, keeping the carried profile's base"
 expect stacked-carry '["27.1"]' "a moved base"
+# The carried stacked image keeps its pre-booted simulators; the rebuilt one
+# gets its build's list in runner-image-release.yml.
+expect manifest "[{\"xcode\":\"26.6\",\"base_digest\":\"$new\",\"standalone_base_digest\":\"$old\",\"stacked\":true},{\"xcode\":\"27.1\",\"base_digest\":\"$old\",\"standalone_base_digest\":\"$old\",\"stacked\":true,\"prebooted_simulators\":[{\"runtime\":\"iOS 27.1\",\"name\":\"iPhone Duo\"}]}]" \
+  "pre-booted simulators carried with their image"
 expect build-count 0 "a moved base"
 
 previous_release "$new" "$old" "${both_published[@]}"

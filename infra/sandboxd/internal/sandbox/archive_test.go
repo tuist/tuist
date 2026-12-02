@@ -1004,3 +1004,90 @@ func TestArchiveOfTemplateCacheDrives(t *testing.T) {
 		t.Fatalf("a warm restore must recreate the placeholder, got %d bytes", size)
 	}
 }
+
+// A sandbox keeps the initramfs and tools drive it was created with, like its
+// kernel: through its disk snapshots and archives, onto a node without
+// TOOLS_DRIVE, and into every cold boot, where the drive goes read-only after
+// the cache drive so the cache stays /dev/vdc.
+func TestToolsDriveTravelsWithTheSandbox(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	h.m.builder.ToolsDrive = true
+	for name, data := range map[string]string{template.InitrdFile: "initramfs", template.ToolsFile: "guest binaries"} {
+		if err := os.WriteFile(filepath.Join(h.tmplDir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.create(t, "source", 1)
+	build := h.launcher.Instances()[0]
+	checkBoot := func(inst *fakevm.Instance, what string) {
+		t.Helper()
+		var initrd any
+		var drives []string
+		for _, call := range inst.Calls() {
+			if call.Method == http.MethodPut && call.Path == "/boot-source" {
+				initrd = call.Body["initrd_path"]
+			}
+			if call.Method == http.MethodPut && strings.HasPrefix(call.Path, "/drives/") {
+				drives = append(drives, strings.TrimPrefix(call.Path, "/drives/"))
+				if call.Path == "/drives/tools" && call.Body["is_read_only"] != true {
+					t.Errorf("%s: the tools drive must be read-only: %v", what, call.Body)
+				}
+			}
+		}
+		if initrd != "/initrd" || len(drives) == 0 || drives[len(drives)-1] != "tools" {
+			t.Errorf("%s: initrd %v, drives %v", what, initrd, drives)
+		}
+	}
+	checkBoot(build, "template build")
+	hasBootFiles := func(dir, what string) {
+		t.Helper()
+		for name, data := range map[string]string{"initrd": "initramfs", "tools.ext4": "guest binaries"} {
+			if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != data {
+				t.Errorf("%s: %s = %q, %v", what, name, got, err)
+			}
+		}
+	}
+	hasBootFiles(vm.RootDir(h.jailBase, "source"), "created sandbox")
+
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(filepath.Join(h.m.cfg.SnapshotDir, "snap1"), "disk snapshot")
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromDiskSnapshot: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(vm.RootDir(h.jailBase, "clone"), "clone")
+	checkBoot(h.launcher.Last(), "clone's cold boot")
+
+	_, server := newObjectStore(t)
+	res, err := h.m.Archive(ctx, archiveArgs(server, "source"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newHarness(t)
+	restore := protocol.CreateArgs{SandboxID: "restored", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1,
+		FromArchive: &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256}}
+	if _, err := other.m.Create(ctx, restore); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(vm.RootDir(other.jailBase, "restored"), "archive restore")
+	checkBoot(other.launcher.Last(), "archive restore's cold boot")
+
+	// A sandbox created without the drive keeps booting its rootfs's binaries.
+	other.create(t, "plain", 1)
+	if vm.Exists(filepath.Join(vm.RootDir(other.jailBase, "plain"), "tools.ext4")) {
+		t.Error("a node without TOOLS_DRIVE must not give new sandboxes the drive")
+	}
+	for _, call := range other.launcher.Last().Calls() {
+		if call.Path == "/drives/tools" {
+			t.Error("a sandbox without the drive must not attach one")
+		}
+	}
+}

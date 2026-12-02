@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -35,6 +36,8 @@ import (
 const (
 	restoreAttempts  = 3
 	maxKernelBytes   = 512 << 20
+	maxInitrdBytes   = 64 << 20
+	maxToolsBytes    = 512 << 20
 	maxRootfsBytes   = 256 << 30
 	maxSnapshotBytes = 64 << 20
 
@@ -55,6 +58,38 @@ var (
 )
 
 var archivedFiles = []string{firecracker.KernelPath, firecracker.RootfsPath, firecracker.WorkspacePath}
+
+// bootFiles are the initramfs and the tools drive of a sandbox that boots
+// with them (template.Builder.ToolsDrive). They go wherever its kernel goes,
+// when it has them: snapshots, archives and clones.
+var bootFiles = map[string]int64{firecracker.InitrdPath: maxInitrdBytes, firecracker.ToolsPath: maxToolsBytes}
+
+// presentBootFiles lists the boot files dir holds.
+func presentBootFiles(dir string) []string {
+	var names []string
+	for _, name := range []string{firecracker.InitrdPath, firecracker.ToolsPath} {
+		if vm.Exists(filepath.Join(dir, name)) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// hasTools reports whether a jail boots through an initramfs with a tools
+// drive; a cold boot of one without them runs its rootfs's own binaries.
+func hasTools(root string) bool {
+	return len(presentBootFiles(root)) == len(bootFiles)
+}
+
+// linkKernel hard links the kernel and the boot files in src into dst.
+func linkKernel(src, dst string) error {
+	for _, name := range append([]string{firecracker.KernelPath}, presentBootFiles(src)...) {
+		if err := vm.HardLink(filepath.Join(src, name), filepath.Join(dst, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 func defaultHTTPClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
@@ -201,7 +236,7 @@ func openArchivedFiles(dir string) ([]archive.Source, func(), error) {
 			source.File.Close()
 		}
 	}
-	for _, name := range archivedFiles {
+	for _, name := range slices.Concat(archivedFiles, presentBootFiles(dir)) {
 		file, err := os.OpenFile(filepath.Join(dir, name), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 		if err != nil {
 			closeAll()
@@ -386,8 +421,8 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 	if err != nil {
 		return res, err
 	}
-	for _, name := range archivedFiles {
-		if src.LazyDisks && name != firecracker.KernelPath {
+	for _, name := range slices.Concat(archivedFiles, presentBootFiles(sb.root)) {
+		if src.LazyDisks && (name == firecracker.RootfsPath || name == firecracker.WorkspacePath) {
 			continue
 		}
 		if err := vm.Chown(filepath.Join(sb.root, name), uid, uid); err != nil {
@@ -512,13 +547,16 @@ func (m *Manager) downloadArchive(ctx context.Context, src *protocol.ArchiveSour
 		for name := range limits {
 			_ = os.Remove(filepath.Join(dir, name))
 		}
+		for name := range bootFiles {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
 	}
 	start := time.Now()
 	var header archive.Header
 	for attempt := 1; ; attempt++ {
 		err := archive.DownloadRange(ctx, m.http, src.URL, offset, size, sum, func(r io.Reader) error {
 			var extractErr error
-			header, extractErr = archive.Extract(r, dir, limits)
+			header, extractErr = archive.ExtractOptional(r, dir, limits, bootFiles)
 			return extractErr
 		})
 		if err == nil {
@@ -659,9 +697,10 @@ func (m *Manager) releaseDownload(d *sharedDownload) {
 // cloneArchivedFiles fills dst with clones of the archived files in src,
 // leaving none of them in dst on error.
 func (m *Manager) cloneArchivedFiles(src, dst string) error {
-	for _, name := range archivedFiles {
+	names := slices.Concat(archivedFiles, presentBootFiles(src))
+	for _, name := range names {
 		if err := m.cloneFile(filepath.Join(src, name), filepath.Join(dst, name)); err != nil {
-			for _, name := range archivedFiles {
+			for _, name := range names {
 				_ = os.Remove(filepath.Join(dst, name))
 			}
 			return err

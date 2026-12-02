@@ -98,7 +98,6 @@ pub struct RuntimeState {
     retiring_connections: AtomicBool,
     public_connections: Mutex<PublicConnections>,
 
-    pub authority: Arc<crate::serving_authority::ServingAuthority>,
     draining: AtomicBool,
     drain_requested: Notify,
     serving: AtomicBool,
@@ -137,12 +136,7 @@ impl kura_core::bandwidth::PublicLoad for RuntimeState {
 
 impl RuntimeState {
     pub fn new() -> Arc<Self> {
-        Self::with_authority(crate::serving_authority::ServingAuthority::legacy())
-    }
-
-    pub fn with_authority(authority: Arc<crate::serving_authority::ServingAuthority>) -> Arc<Self> {
         Arc::new(Self {
-            authority,
             migration: crate::migration::MigrationState::default(),
             connection_incarnation: uuid::Uuid::new_v4().to_string(),
             retiring_connections: AtomicBool::new(false),

@@ -204,9 +204,11 @@ defmodule TuistWeb.API.SnapshotsController do
 
     case Snapshots.create_build(project, attrs, images) do
       {:ok, build, missing} ->
+        urls = Snapshots.upload_urls(project, missing, runner_grant(conn))
+
         json(conn, %{
           build: build_json(project, build),
-          uploads: Enum.map(missing, &%{content_hash: &1, url: Snapshots.upload_url(project, &1)})
+          uploads: Enum.map(missing, &%{content_hash: &1, url: urls[&1]})
         })
 
       {:error, %Ecto.Changeset{}} ->
@@ -317,12 +319,21 @@ defmodule TuistWeb.API.SnapshotsController do
 
       build ->
         images = Snapshots.build_images(build)
-        urls = images |> Enum.map(& &1.content_hash) |> Enum.uniq() |> Map.new(&{&1, Snapshots.download_url(project, &1)})
+        urls = Snapshots.download_urls(project, images |> Enum.map(& &1.content_hash) |> Enum.uniq(), runner_grant(conn))
 
         json(conn, %{
           build: build_json(project, build),
           images: Enum.map(images, &%{name: &1.name, content_hash: &1.content_hash, url: urls[&1.content_hash]})
         })
+    end
+  end
+
+  # A rack Mac's runner grant, which signs its URLs for the rack store
+  # (`Tuist.Snapshots.RackStorage`).
+  defp runner_grant(conn) do
+    case get_req_header(conn, "x-tuist-runner-grant") do
+      [grant] -> grant
+      _ -> nil
     end
   end
 

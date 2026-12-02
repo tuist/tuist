@@ -111,7 +111,13 @@ defmodule LuftServerWeb.MCPServersController do
       id: server.id,
       name: server.name,
       url: server.url,
-      connected: Map.get(server, :connected, not is_nil(Map.get(server, :access_token))),
+      auth_method: server.auth_method,
+      connected:
+        Map.get(
+          server,
+          :connected,
+          server.auth_method == "none" or not is_nil(Map.get(server, :access_token))
+        ),
       updated_at: server.updated_at
     }
   end
@@ -140,6 +146,15 @@ defmodule LuftServerWeb.MCPServersController do
     do: {:too_many_requests, "Too many sign-ins to this server. Try again in a few minutes."}
 
   defp error_response(:access_denied), do: {:unprocessable_entity, "The sign-in was cancelled."}
+
+  defp error_response(:authorization_not_required),
+    do: {:unprocessable_entity, "This server does not require sign-in."}
+
+  defp error_response(:invalid_provider_response),
+    do: {:unprocessable_entity, "This endpoint did not return a valid MCP initialize response."}
+
+  defp error_response(:provider_unavailable),
+    do: {:bad_gateway, "The MCP server could not be reached. Try again."}
 
   defp error_response(reason) when reason in [:oauth_not_supported, :registration_not_supported],
     do: {:unprocessable_entity, "This server doesn't support signing in from Luft."}

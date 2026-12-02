@@ -14,6 +14,7 @@ mod palette;
 mod presence;
 pub mod prompts;
 pub mod store;
+pub mod sync;
 pub mod theme;
 mod threads;
 mod updates;

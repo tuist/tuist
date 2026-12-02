@@ -65,7 +65,17 @@ struct AppClientError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-final class NativeHost: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+private final class HTTPRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    func urlSession(
+        _: URLSession, task _: URLSessionTask,
+        willPerformHTTPRedirection _: HTTPURLResponse,
+        newRequest _: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+final class NativeHost: NSObject, @unchecked Sendable {
     private var response: UnsafeMutablePointer<CChar>?
     private let httpOnly: Bool
 
@@ -80,18 +90,12 @@ final class NativeHost: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         kSecAttrAccount as String: "profiles-v1",
         kSecAttrSynchronizable as String: false,
     ]
-    private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
-    private lazy var socket = PresenceSocket(session: session)
+    // URLSession is thread safe. Share its connection pool across read hosts,
+    // while keeping each callback's response buffer and presence socket separate.
+    private static let session = URLSession(configuration: .ephemeral, delegate: HTTPRedirects(), delegateQueue: nil)
+    private lazy var socket = PresenceSocket(session: Self.session)
 
     deinit { free(response) }
-
-    func urlSession(
-        _: URLSession, task _: URLSessionTask,
-        willPerformHTTPRedirection _: HTTPURLResponse,
-        newRequest _: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
-    ) {
-        completionHandler(nil)
-    }
 
     func perform(_ input: String) -> UnsafeMutablePointer<CChar>? {
         let result: [String: Any]
@@ -194,7 +198,7 @@ final class NativeHost: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         request.httpBody = (action["body"] as? String).map { Data($0.utf8) }
         let completed = DispatchSemaphore(value: 0)
         let box = HTTPResult()
-        let task = session.dataTask(with: request) { data, response, error in
+        let task = Self.session.dataTask(with: request) { data, response, error in
             box.result = if let error {
                 .failure(error)
             } else if (data?.count ?? 0) > 8 * 1024 * 1024 {
@@ -327,6 +331,7 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     @ObservationIgnored private let homeMonitor = NWPathMonitor()
     @ObservationIgnored private let host = NativeHost()
     @ObservationIgnored private let queue = DispatchQueue(label: "dev.tuist.code.core", qos: .userInitiated)
+    @ObservationIgnored private let reads = DispatchQueue(label: "dev.tuist.code.reads", qos: .userInitiated, attributes: .concurrent)
     @ObservationIgnored private var browser: ASWebAuthenticationSession?
     @ObservationIgnored private var mcpBrowser: ASWebAuthenticationSession?
     @ObservationIgnored private var browserAttempt: UUID?
@@ -394,8 +399,13 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
                 throw AppClientError(message: "Production identity is unavailable in workspace preview")
             }
         #endif
+        // These GETs release the Rust client lock during HTTP. Each gets its own
+        // host: NativeHost's callback buffer must not be shared between calls.
+        let parallel = ["read", "cached", "prefetch", "threads", "thread", "home", "prefetch_threads"].contains(operation)
+        if parallel, args["if_generation"] == nil { args["if_generation"] = view.generation }
         let request = try JSONSerialization.data(withJSONObject: ["operation": operation, "args": args])
-        let host = host
+        let host = parallel ? NativeHost() : host
+        let queue = parallel ? reads : queue
         let data: Data = try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 let text = String(decoding: request, as: UTF8.self)
@@ -437,6 +447,20 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     func perform(_ operation: String, _ args: [String: Any] = [:]) async {
         do { _ = try await call(operation, args) }
         catch { self.error = error.localizedDescription }
+    }
+
+    /// Forward the inbox lifecycle; Rust owns selection, sequencing and stop policy.
+    func prefetchThreads() async {
+        let generation = view.generation
+        let revision = view.navigation.revision
+        await withTaskCancellationHandler {
+            guard !Task.isCancelled else { return }
+            _ = try? await call("prefetch_threads", ["if_generation": generation, "if_revision": revision])
+        } onCancel: {
+            Task { @MainActor in
+                _ = try? await self.call("cancel_prefetch", ["if_generation": generation, "if_revision": revision])
+            }
+        }
     }
 
     /// The workspace follows Home even while another destination is visible.
@@ -510,6 +534,9 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         var arguments: [String: Any] = ["id": id]
         if let accountHandle { arguments["account_handle"] = accountHandle }
         let data = try await call("authorize_mcp_server", arguments)
+        #if os(iOS) && targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested { return }
+        #endif
         guard let text = data["url"] as? String, let url = URL(string: text) else {
             throw AppClientError(message: String(localized: "Sign-in could not be started."))
         }

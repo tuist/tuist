@@ -48,6 +48,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"*/10 * * * *", Tuist.Sandboxes.Workers.RefreshMacSnapshotsWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ArchiveSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ExpireSandboxesWorker},
+    {"*/5 * * * *", Tuist.Sandboxes.Workers.PauseLongRunningSandboxesWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ShrinkCarveOutsWorker},
     {"* * * * *", Tuist.Sandboxes.Workers.ReleaseRemovedNodesWorker},
     {"10 5 * * *", Tuist.Tests.Coverage.Workers.RetentionWorker},
@@ -61,6 +62,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"@hourly", Tuist.Shards.Workers.PruneRecentShardPlansWorker},
     {"*/5 * * * *", Tuist.IdempotentRequests.Workers.PruneWorker},
     {"* * * * *", Tuist.Snapshots.Workers.RecoverStalledBuildsWorker},
+    {"50 3 * * *", Tuist.Snapshots.Workers.EvictRackWorker},
     {"30 4 * * *", Tuist.Push.Workers.PruneWorker}
   ]
 
@@ -87,6 +89,8 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Runners.Workers.BuildkitePollWorker},
     {"* * * * *", Tuist.Runners.Workers.BitrisePollWorker},
     {"* * * * *", Tuist.Runners.Workers.GitLabPollWorker},
+    {"@hourly", Tuist.Runners.Workers.ExpireAPIJobWorker},
+    {"5 * * * *", Tuist.Runners.Workers.EndDueRunnerTrialsWorker},
     {"* * * * *", Tuist.Runners.Workers.StaleClaimsWorker},
     {"* * * * *", Tuist.Runners.Workers.OrphanedRunnersWorker},
     {"* * * * *", Tuist.Runners.Workers.PodReconciliationWorker},
@@ -94,6 +98,8 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Runners.Workers.UnstartedExecutionsWorker},
     {"*/5 * * * *", ConcurrencySizingWorker},
     {"30 * * * *", ConcurrencySizingWorker, args: %{"mode" => "daily"}},
+    {"*/5 * * * *", Tuist.Sandboxes.Workers.ConcurrencySizingWorker},
+    {"50 * * * *", Tuist.Sandboxes.Workers.ConcurrencySizingWorker, args: %{"mode" => "daily"}},
     {"* * * * *", Tuist.Runners.Workers.ExpireInteractiveSessionsWorker},
     {"*/5 * * * *", Tuist.Runners.Workers.WebhookRedeliveryWorker},
     {"*/5 * * * *", Tuist.Runners.Workers.StaleQueuedJobsWorker},

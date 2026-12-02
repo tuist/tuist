@@ -1860,3 +1860,65 @@ func TestDeflateBudget(t *testing.T) {
 		t.Fatalf("budget without a reading = %d", got)
 	}
 }
+
+func TestResumeSucceedsOnAGuestWhoseRootFilesystemIsFull(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.create(t, testID, 10)
+	root := vm.RootDir(h.jailBase, testID)
+	finished := func(inst *fakevm.Instance) bool {
+		for _, req := range inst.Agent.RequestsOf("exec") {
+			if cmd, _ := req["cmd"].([]any); len(cmd) == 3 && cmd[2] == finishConfigureScript {
+				return true
+			}
+		}
+		return false
+	}
+	const full = "configure: hostname file: write /etc/hostname: no space left on device"
+
+	// A full root disk keeps the memory image: the resume restores warm
+	// and finishes what the agent's configure skipped.
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	h.launcher.ConfigureError = full
+	before := len(h.launcher.Instances())
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatalf("resume on a full root filesystem: %v", err)
+	}
+	launched := h.launcher.Instances()[before:]
+	if len(launched) != 1 || !strings.Contains(strings.Join(callPaths(launched[0]), ","), "PUT /snapshot/load") {
+		t.Fatalf("want one warm restore, launched %d", len(launched))
+	}
+	if !finished(launched[0]) {
+		t.Fatal("the skipped configure steps were not run")
+	}
+	if meta, _ := LoadMetadata(root); meta.ColdBoot || meta.State != protocol.StateRunning {
+		t.Fatalf("after the resume: %+v", meta)
+	}
+
+	// Another configure failure still fails the resume, and leaves the
+	// sandbox to cold boot, as the full disk did before.
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	h.launcher.ConfigureError = "configure: mount /dev/vdb on /workspace: invalid argument"
+	if _, err := h.m.Resume(ctx, testID); err == nil {
+		t.Fatal("a failed configure resumed")
+	}
+	if meta, _ := LoadMetadata(root); !meta.ColdBoot || meta.State != protocol.StatePaused {
+		t.Fatalf("after the failed resume: %+v", meta)
+	}
+
+	// A sandbox left to cold boot on a full root disk boots and runs.
+	h.launcher.ConfigureError = full
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatalf("cold boot on a full root filesystem: %v", err)
+	}
+	if paths := strings.Join(callPaths(h.launcher.Last()), ","); strings.Contains(paths, "/snapshot/load") || !finished(h.launcher.Last()) {
+		t.Fatalf("want a cold boot that finished configuring: %v", paths)
+	}
+	if meta, _ := LoadMetadata(root); meta.ColdBoot || meta.State != protocol.StateRunning {
+		t.Fatalf("after the cold boot: %+v", meta)
+	}
+}

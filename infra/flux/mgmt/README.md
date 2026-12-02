@@ -102,7 +102,7 @@ kubeconfig and confirm you are on mgmt before anything else; only the mgmt
 cluster serves the CAPI CRDs:
 
 ```bash
-op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt \
+op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin \
   --output ./mgmt.kubeconfig && chmod 600 ./mgmt.kubeconfig
 export KUBECONFIG=./mgmt.kubeconfig
 kubectl get clusters.cluster.x-k8s.io -A   # errors on a workload cluster

@@ -1,10 +1,10 @@
 <div id="test-run-detail" phx-hook="PageFavicon" data-favicon-status={@run.status}>
   <.button
-    label={dgettext("dashboard_tests", "Test Runs")}
+    label={@back.label}
     data-part="back-button"
     variant="secondary"
     size="medium"
-    navigate={~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs"}
+    navigate={@back.href}
   >
     <:icon_left>
       <.icon name="arrow_left" />
@@ -1115,7 +1115,12 @@
                         <.link
                           :if={run.test_run_id != @run.id}
                           navigate={
-                            ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{run.test_run_id}"
+                            href(
+                              @selected_account,
+                              @selected_project,
+                              run.test_run_id,
+                              @current_path_and_query
+                            )
                           }
                           data-part="test-run-link"
                         >
@@ -1257,7 +1262,7 @@
           row_navigate={
             fn test_case ->
               url(
-                ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-cases/runs/#{test_case.id}"
+                ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-cases/runs/#{test_case.id}?#{[from: @current_path_and_query]}"
               )
             end
           }
@@ -2262,7 +2267,12 @@
                     <.link
                       :if={run.test_run_id != @run.id}
                       navigate={
-                        ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{run.test_run_id}"
+                        href(
+                          @selected_account,
+                          @selected_project,
+                          run.test_run_id,
+                          @current_path_and_query
+                        )
                       }
                       data-part="test-run-link"
                     >

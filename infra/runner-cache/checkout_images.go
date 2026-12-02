@@ -78,6 +78,35 @@ func (a *APFSCheckoutImages) Repository(mount string) string { return mount }
 // Own does nothing: guests attach APFS images with owners ignored.
 func (a *APFSCheckoutImages) Own(context.Context, string, int) error { return nil }
 
+// CheckoutDiskVolumeName is the APFS volume an ASIF checkout master holds, by
+// which a macOS 27 guest finds its hot-plugged clone. A VM gets one checkout.
+const CheckoutDiskVolumeName = "TuistCheckout"
+
+// ASIFCheckoutImages keeps checkout masters in ASIF images, which the host
+// hot-plugs into macOS 27 guests as USB disks (APFSImages.Disks): those guests
+// lose writes to an image on their share. hdiutil cannot open ASIF, so the
+// host attaches it with diskutil; hdiutil still detaches it.
+type ASIFCheckoutImages struct {
+	APFSCheckoutImages
+}
+
+func (a *ASIFCheckoutImages) MasterName() string { return "master.asif" }
+
+func (a *ASIFCheckoutImages) Create(ctx context.Context, path string, bytes int64) error {
+	size := strconv.FormatInt((bytes+999_999_999)/1_000_000_000, 10) + "G"
+	_, err := checkoutRunner(a.Run).run(ctx, filepath.Dir(path), "diskutil", "image", "create", "blank", "--fs", "APFS", "--format", "ASIF", "--size", size, "--volumeName", CheckoutDiskVolumeName, path)
+	return err
+}
+
+func (a *ASIFCheckoutImages) Attach(ctx context.Context, image, mount string, readOnly bool) error {
+	args := []string{"image", "attach", "--nobrowse", "--mountPoint", mount}
+	if readOnly {
+		args = append(args, "--readOnly")
+	}
+	_, err := checkoutRunner(a.Run).run(ctx, filepath.Dir(image), "diskutil", append(args, image)...)
+	return err
+}
+
 // Ext4CheckoutImages keeps checkout masters in ext4 images on the host's reflink
 // filesystem. The host loop-mounts a job's clone, so the working tree sits in a
 // directory beside the volume's own files, owned by the job's user.

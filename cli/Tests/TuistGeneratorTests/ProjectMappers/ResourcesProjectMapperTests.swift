@@ -450,6 +450,18 @@ struct ResourcesProjectMapperTests {
         #expect(bundleExclusions.contains("*.m"))
         #expect(bundleExclusions.contains("*.h"))
         #expect(!bundleExclusions.contains("*.metal"))
+        // Resources added to the shared folder after generation must not be copied into the static target, but the
+        // catalogs it generates symbols from must stay.
+        guard case let .array(targetExclusions)? = gotTarget.settings?.base["EXCLUDED_SOURCE_FILE_NAMES"] else {
+            Issue.record("The static target doesn't exclude resource file names")
+            return
+        }
+        #expect(targetExclusions.first == "$(inherited)")
+        #expect(targetExclusions.contains("*.strings"))
+        #expect(targetExclusions.contains("*.png"))
+        #expect(!targetExclusions.contains("*.xcassets"))
+        #expect(!targetExclusions.contains("*.xcstrings"))
+        #expect(!targetExclusions.contains("*.swift"))
 
         // The TuistBundle+ swift accessor is generated so user code can call `Bundle.module`.
         #expect(gotSideEffects.count == 1)

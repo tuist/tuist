@@ -1,5 +1,103 @@
 # Mobile core contract
 
+## Local-first thread navigation
+
+Render `cached_threads` or `cached_thread` before requesting the online version.
+The C/JNI bridge prepares `threads`, `thread`, `home` and each prefetch GET under
+the client lock, runs their authenticated GET outside it, and reacquires it to
+validate the session and record the response. Native edges must dispatch those
+calls independently of their serial command queue. Each concurrent C caller
+needs its own host callback buffer; HTTP connection pools may be shared.
+Token refresh, vault persistence, live-diff application and SQLite writes remain
+serialized. A response from a replaced account cannot populate its successor's
+store. Each inbox GET reserves a version in its Store before HTTP starts, under
+the same lock used to record responses. Newer GETs and successful mutations
+(including outbox replay) supersede older snapshots. Versions are process-wide,
+so reopening the database during an in-flight GET cannot reuse its token.
+Both mobile and GPUI return the current cached inbox for a superseded response
+without rewriting its rows,
+cursor or freshness timestamp. Thread snapshots retain the store's revision guard
+against older responses.
+
+Once an inbox is visible, call `prefetch_threads` with its `if_generation` and
+navigation `if_revision`. Rust owns the entire burst and returns `{prefetched:N}`;
+edges do not receive or iterate candidate IDs. The core considers only its first
+three rows, skips archived, snoozed and locally queued threads, and omits
+conversations cached less than 60 seconds ago. Its shared Rust scheduler fetches
+sequentially, suppresses duplicate bursts and stops on navigation, session changes
+or a failed/offline answer. Forward suspension/task cancellation as `cancel_prefetch`
+with the same generation and revision. An in-flight GET may still warm its original
+account's store; it never holds up local navigation or starts another GET after
+cancellation. These are read-only operations: they do not navigate, send messages
+or flush the outbox. Opening a prefetched conversation still
+revalidates it and connects its existing revision-based live stream.
+
+Apple and Android use their durable profile stores for this path. GPUI uses
+the same SQLite storage and prefetch policy in memory for the current account;
+its warm conversations do not survive quitting or changing accounts. A durable
+desktop store needs profile-bound paths and sign-out deletion before it can
+replace that session-local cache.
+
+## Registering sync features
+
+`sync::Feature` is the Rust extension point for read synchronization. Register a
+feature once in `sync::Engine::default` for all frontends, or with
+`MobileClient::register_sync_feature` / `Engine::register` during Rust startup.
+Registration rejects overlapping read operation names atomically.
+
+Each feature supplies:
+
+- `operations` and `load`: its read-only API and response validation.
+- `cached`: local-only presentation, without HTTP.
+- `prepare`: request normalization and optional cache-version reservation before
+  HTTP, under the cache lock. Use `Store::begin_read` with a feature-namespaced
+  resource key; `Store::is_current_read` rejects stale or replaced-store tokens.
+- `present`: feature-specific presentation of preparation/transport failures,
+  after session identity validation. Home maps authentication refusal to its
+  sign-in-required state, but leaves transient network/server failures as errors.
+- `record`: reconciliation, offline fallback and stale-response protection under
+  the same lock. Successful writes/live events must invalidate the feature's
+  outstanding reservations. Versions must remain unique across store reopen.
+- `candidates`: navigation-aware requests in priority order, each with its cached
+  timestamp and freshness lifetime. Do not fetch while planning candidates.
+
+The shared engine filters fresh candidates, deduplicates operation/argument
+pairs, and allows at most three requests **across all features**, in registration
+order. It runs one GET at a time and stops on cancellation or a failed request,
+even if that failure can be presented from offline cache. Future-dated cache
+timestamps are revalidated. A canceled job cannot cancel its replacement.
+The shared `ReadOnly` transport refuses mutations on mobile and GPUI.
+
+Native edges use stable envelopes for new features; they never need to add a
+feature's operation to the platform executor allowlist:
+
+| Operation | Arguments |
+| --- | --- |
+| `cached` | `{operation: "feature_read", args: {...}, if_generation: G}` |
+| `read` | `{operation: "feature_read", args: {...}, if_generation: G}` |
+| `prefetch` | `{if_generation: G, if_revision: R}` |
+| `cancel_prefetch` | `{if_generation: G, if_revision: R}` |
+
+Render `cached`, then call `read`; forward visible-screen and suspension
+lifecycle events to `prefetch` / `cancel_prefetch`. Existing direct thread
+operations and `prefetch_threads` remain compatible. The bridge validates the
+account before invoking `record`, independent of feature-specific policy.
+
+GPUI's workspace owns a session-scoped `ReadSync` coordinator. Navigation and
+window activation evaluate registered policies independently of Threads loading
+or availability; inbox updates also trigger reevaluation. Account changes cancel
+old work and replace its authorization guard and cache. Local planning runs on
+the background executor. Threads eligibility stays in its own candidate policy.
+On Android, generic `cached` calls have a local executor separate from blocking
+HTTP workers; mutation/platform commands keep their existing serial ordering.
+
+Threads owns its first-three-rows policy, 60-second lifetime, revision checks and
+offline outbox. Home registers reads but opts out of store access and prefetch.
+The registry does not invent storage schemas, write replay, conflict resolution,
+or a replacement server sync protocol: those semantics belong to each feature.
+Production feature objects should be stateless policies; persist customer data
+only in the profile-bound store, not in shared registry objects.
+
 ## Native release review
 
 Profile → Releases → Release review uses the shell's existing native stack.
@@ -329,6 +427,7 @@ when an operation reports an error.
 | `threads` | optional nonempty `cursor` | `{available,reason,freshness,threads:[{…,state,section},…],next_cursor}`. `threads` is the whole stored inbox with threads started offline first (`pending: true`), and `freshness.state` is `live`, or `cached` (with `as_of`) or `never_loaded` when the network is unreachable. `thread`, `start_thread` and `send_message` answer from the store the same way offline; the two writes queue and return the conversation with `freshness.state` `queued`. Results come from `/api/accounts/{account}/threads`, where the account is the selected organization or, when none is selected, the personal account (as are `start_thread`, `thread` and `send_message`); `state` is `queued`, `running` (also `compacting` and `shipping`), `completed` (the server's `idle`), `failed` (also `interrupted`), `outcome_unknown` or null for statuses the core doesn't know, and `section` is `in_progress`, `recent` or `archived`; a repeated cursor ends paging; a first page without a cursor keeps the threads loaded after it and returns the stored `next_cursor` that continues after them (a thread that changed moves into the first page), unless the first page is the whole inbox, which replaces it; a 404 returns `available:false`, `reason:"disabled"` and no threads, and a 401/403 returns `available:false`, `reason:"sign_in_required"` (sign in again for expired/rejected credentials or newly required upstream scopes); neither replaces the stored inbox |
 | `cached_threads` | none | the selected account's inbox from the local store, without the network, shaped like `threads` |
 | `cached_thread` | `id` | a conversation from the local store, shaped like `thread`, with `freshness.state` `live` while its live socket keeps it in sync. A reply queued offline shows at the end with `send_state` `offline`, or `failed` once the server refused it, until the server's copy arrives (matched by `request_id`) |
+| `sync` | required `if_generation` | `{fresh}`; refreshes the selected account's inbox and open thread into the local store without changing navigation or sending queued writes. Rejects a changed account; `fresh` is false when either read falls back to cached data. Safe for OS-scheduled background refresh. Home is never persisted by this operation. |
 | `flush_outbox` | none | `{sent}`; sends writes queued offline in order with their original `request_id`, stops at the first failure that may clear up (offline, 5xx, a busy thread, credentials) and keeps the rest, and marks writes the server refuses (400, 404, 422) as `failed`. A queued `start_thread` that is sent moves its replies to the server's thread id; the local id keeps working as an alias for `thread`, `cached_thread` and `send_message` |
 | `start_thread` | `content` (at most 16,000 bytes), optional `attachments`, optional `runner_id` | the created thread, as `thread` returns it; starts a server-side conversation with no repository (its agent checks one out in the thread's workspace when the conversation needs it), or on the runner when `runner_id` is set (the server's 409 `runner_offline` reports the runner offline; with no network it fails rather than queueing), using the first model from `/threads/models`. A 404 reports threads unavailable; no available model asks to connect a ChatGPT subscription in Profile. A retry of the same text and attachments after a failure reuses its `request_id`, so it never creates two threads |
 | `ai_subscriptions` | none | `{subscriptions:[{provider,connected,updated_at,login_available,runs_threads},…]}` from `/api/me/ai-subscriptions`, which the Luft server keeps. `provider` is `claude` or `chatgpt` (open: show unknown ones by name); `runs_threads` says whether threads can run on it (only ChatGPT: Claude refuses third-party use of its subscriptions). A 404 is "not available for this account". Keep it live with `live_connect` and `id` `ai_subscriptions` |
@@ -342,8 +441,8 @@ when an operation reports an error.
 | `prompt` | `account_handle`, `name`, optional `if_generation` | `{prompt:{name,title,body,standard,updated_at}}` |
 | `save_prompt` | `account_handle`, `name`, `title`, `body`, optional `if_generation` | Creates or updates a prompt in Luft. Name: 1–64 lowercase letters/digits/hyphens, starting with a letter. Title: 1–80 characters. Body: 1–12000 bytes. Returns `{prompt:…}`; mutations are online-only |
 | `delete_prompt` | `account_handle`, `name`, optional `if_generation` | `null`; removes a custom prompt, resets a standard prompt. Invoke a prompt by sending `/name` followed by optional additional text through ordinary `start_thread`/`send_message`; the server snapshots expansion and preserves request retry identity. `/ship` never grants publication consent |
-| `mcp_servers` | optional `account_handle` | `{servers:[{id,name,url,connected,updated_at},…]}`: the person's own MCP servers from `/api/me/mcp-servers`, offered in every thread they write in, or with `account_handle` the organization's from `/api/accounts/{account_handle}/mcp-servers`, offered in its threads. Every member sees an organization's servers; only admins change them, and a 403 says so. A 404 is "not available for this account" |
-| `add_mcp_server` | `url` (HTTPS), optional `name`, optional `account_handle` | `{server}`, not signed in yet; adding a URL again returns the existing server. Refusals name the problem (URL, name, at most 25 servers) |
+| `mcp_servers` | optional `account_handle` | `{servers:[{id,name,url,auth_method,connected,updated_at},…]}`: `auth_method` is `none` (usable without sign-in, `connected:true`) or `oauth` (browser sign-in required when `connected:false`). The person's own MCP servers from `/api/me/mcp-servers`, offered in every thread they write in, or with `account_handle` the organization's from `/api/accounts/{account_handle}/mcp-servers`, offered in its threads. Every member sees an organization's servers; only admins change them, and a 403 says so. A 404 is "not available for this account" |
+| `add_mcp_server` | `url` (HTTPS), optional `name`, optional `account_handle` | `{server}` with the same fields as the list. Discovers name and authentication automatically; only call `authorize_mcp_server` for `auth_method:oauth` with `connected:false`. An explicit nonempty name overrides discovery. Adding a URL again returns the existing server unchanged. Refusals name the problem (URL, name, invalid MCP response, unsupported OAuth, at most 25 servers) |
 | `remove_mcp_server` | `id`, optional `account_handle` | null; removes the server and the session Luft holds for it |
 | `authorize_mcp_server` | `id`, optional `account_handle` | `{url,callback_scheme}`: open `url` in the browser like a sign-in; the server's authorization server returns to Luft, which hands the answer to `luft://mcp-callback`. The core remembers the profile and list until `complete_mcp_server` |
 | `complete_mcp_server` | `url`: the `luft://mcp-callback` URL | `{server}`, connected. A sign-in completes once and only in the profile that started it; a cancelled one fails with "The sign-in was cancelled." without a request |

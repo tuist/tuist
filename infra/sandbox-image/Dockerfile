@@ -10,6 +10,7 @@
 # Stages:
 #   builder  compiles the guest binaries (native arch, cross-compiled to amd64)
 #   guest    the filesystem the guest boots, assembled with apt
+#   tools    the read-only tools drive and the initramfs that mounts it
 #   kernel   fetches the guest kernel
 #   rootfs   turns the guest stage into rootfs.ext4 by running the image
 #   imagebuild  sbx-imagebuild, which does the same without running the image
@@ -39,8 +40,8 @@ ARG CLAUDE_CODE_SHA256=86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be
 # The first release that signs in with the sandbox's workload identity (#15541)
 # without `tuist auth login`; SHA-256 of tuist-linux-x86_64.tar.gz from the
 # release's SHASUMS256.txt.
-ARG TUIST_VERSION=4.220.0-canary.42
-ARG TUIST_SHA256=55cd4bbc0d0b18a0ebb201529aae98480b56ea9411ff9d0d77ea205a8c064c89
+ARG TUIST_VERSION=4.220.0-canary.55
+ARG TUIST_SHA256=77c71d8d99c52440c5052de73472566fe03f8d3cd4cb2a50cfe61b8faad7b7e7
 # Struo, which thread agents build and test with first; SHA-256 of
 # struo-<version>-x86_64-unknown-linux-gnu.tar.gz from the release's .sha256.
 ARG STRUO_VERSION=1.0.0
@@ -105,8 +106,9 @@ RUN set -eu; \
     rm -rf /tmp/otp.tar.gz /tmp/elixir.zip /tmp/hex.ez /tmp/hex.tar.gz /tmp/hex /tmp/rebar.tar.gz /tmp/rebar
 
 FROM --platform=$BUILDPLATFORM golang:1.26.10-alpine3.23 AS builder
-# sbx-worker's checkout tests build and export real repositories.
-RUN apk add --no-cache git
+# sbx-worker's checkout tests build and export real repositories, and its
+# session setup tests run scripts with the guest's /bin/bash.
+RUN apk add --no-cache git bash
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
@@ -120,6 +122,30 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ ./cmd/...
+
+# The read-only tools drive (tools.ext4, labelled sbx-tools) carrying the
+# guest binaries at their guest paths, and the initramfs whose /init,
+# sbx-boot, binds them over the rootfs (internal/toolsdrive). sandboxd attaches
+# both with TOOLS_DRIVE; the rootfs keeps its own copies until every daemon
+# boots this way. bsdtar reads the initramfs back as a check of its format.
+FROM alpine:3.21 AS tools
+RUN apk add --no-cache e2fsprogs libarchive-tools
+COPY --from=builder /out/sbx-boot /out/sbx-initrd /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /tmp/bin/
+COPY scripts/template-prepare.sh /tmp/bin/sbx-template-prepare
+RUN set -eu; \
+    mkdir -p /tools/sbin /tools/usr/local/bin /out; \
+    install -m 0755 /tmp/bin/sbx-init /tools/sbin/sbx-init; \
+    for bin in sbx-agent sbx-worker sbx-executor sbx-template-prepare; do \
+        install -m 0755 "/tmp/bin/$bin" "/tools/usr/local/bin/$bin"; \
+    done; \
+    used_mib="$(du -sm /tools | cut -f1)"; \
+    truncate -s "$((used_mib + used_mib / 4 + 16))M" /out/tools.ext4; \
+    mkfs.ext4 -q -F -L sbx-tools -O ^has_journal -E root_owner=0:0 -d /tools /out/tools.ext4; \
+    /tmp/bin/sbx-initrd -init /tmp/bin/sbx-boot -out /out/initrd; \
+    bsdtar -tvf /out/initrd; \
+    bsdtar -tvf /out/initrd | grep -Eq '^-rwxr-xr-x .* init$'; \
+    bsdtar -tvf /out/initrd | grep -Eq '^crw------- .* dev/console$'; \
+    ls -l /out
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS amp-wayland
 RUN apk add --no-cache curl jq tar
@@ -373,6 +399,7 @@ FROM ${TEMPLATE_SOURCE} AS template
 FROM alpine:3.21
 RUN apk add --no-cache coreutils e2fsprogs e2fsprogs-extra
 COPY --from=kernel /out /template
+COPY --from=tools /out /template
 COPY --from=template /rootfs.ext4 /metadata.json /template/
 COPY install-template.sh /install-template.sh
 ENTRYPOINT ["/install-template.sh"]

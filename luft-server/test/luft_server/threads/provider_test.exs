@@ -5,6 +5,7 @@ defmodule LuftServer.Threads.ProviderTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias LuftServer.Agents.Lease
+  alias LuftServer.AISubscriptions.Inference
   alias LuftServer.FakeOpenAI
   alias LuftServer.Repo
   alias LuftServer.Sessions
@@ -19,6 +20,230 @@ defmodule LuftServer.Threads.ProviderTest do
     owner = Sandbox.start_owner!(Repo, shared: false)
     on_exit(fn -> Sandbox.stop_owner(owner) end)
     :ok
+  end
+
+  test "ReqLLM executes text-part instructions through the delegated transport" do
+    {thread, run} = running()
+    stub_scope()
+    FakeOpenAI.connect(11)
+    test = self()
+
+    FakeOpenAI.stub(
+      respond: fn request ->
+        assert request["instructions"] ==
+                 "First instruction.\nSecond instruction.\nDeveloper instruction."
+
+        assert request["input"] == [
+                 %{
+                   "role" => "user",
+                   "content" => [%{"type" => "input_text", "text" => "hi again"}]
+                 }
+               ]
+
+        send(test, :inferred)
+        "hello again"
+      end
+    )
+
+    context =
+      ReqLLM.Context.new([
+        ReqLLM.Context.system([
+          ReqLLM.Message.ContentPart.text("First instruction."),
+          ReqLLM.Message.ContentPart.text("Second instruction.")
+        ]),
+        %ReqLLM.Message{
+          role: :developer,
+          content: [
+            ReqLLM.Message.ContentPart.text("Developer instruction.",
+              metadata: %{cache_control: %{type: "ephemeral"}}
+            )
+          ]
+        },
+        ReqLLM.Context.user("hi again")
+      ])
+
+    {:ok, opts} = Provider.client_opts(thread)
+    opts = ModelFence.wrap(opts, run, self())
+    {model, opts} = Keyword.pop!(opts, :model)
+    opts = Keyword.take(opts, [:api_key, :base_url]) ++ opts[:llm_request_options]
+
+    assert {:ok, response} = ReqLLM.generate_text(model, context, opts)
+    assert ReqLLM.Response.text(response) == "hello again"
+    assert_received :inferred
+  end
+
+  test "Condukt tool schemas retain optional fields through ReqLLM and the Responses adapter" do
+    {thread, run} = running()
+    stub_scope()
+    FakeOpenAI.connect(11)
+    test = self()
+
+    schema = %{
+      type: "object",
+      properties: %{
+        base: %{type: "string", enum: ["noora", "nord"]},
+        colors: %{
+          type: "object",
+          properties: %{
+            "surface-background-primary" => %{type: "string", pattern: "^#[0-9a-fA-F]{6}$"}
+          },
+          additionalProperties: false
+        }
+      },
+      additionalProperties: false
+    }
+
+    inline =
+      Condukt.tool(
+        name: "client_set_theme",
+        description: "Theme",
+        parameters: schema,
+        call: fn _, _ -> {:ok, "ok"} end
+      )
+
+    spec = Condukt.Tool.to_spec(inline)
+
+    tool =
+      ReqLLM.tool(
+        name: spec.name,
+        description: spec.description,
+        parameter_schema: Condukt.Session.Translate.normalize_json_schema(spec.parameters),
+        callback: fn _ -> "ok" end
+      )
+
+    FakeOpenAI.stub(
+      respond: fn request ->
+        assert [emitted] = request["tools"]
+        assert emitted["name"] == "client_set_theme"
+        assert emitted["strict"] == false
+        assert emitted["parameters"] == Jason.decode!(Jason.encode!(schema))
+        refute Map.has_key?(emitted["parameters"], "required")
+        refute Map.has_key?(emitted, "function")
+        send(test, :tool_contract_preserved)
+        "ok"
+      end
+    )
+
+    {:ok, opts} = Provider.client_opts(thread)
+    opts = ModelFence.wrap(opts, run, self())
+    {model, opts} = Keyword.pop!(opts, :model)
+    opts = Keyword.take(opts, [:api_key, :base_url]) ++ opts[:llm_request_options]
+
+    assert {:ok, _} =
+             ReqLLM.generate_text(
+               model,
+               ReqLLM.Context.new([ReqLLM.Context.user("hola")]),
+               Keyword.put(opts, :tools, [tool])
+             )
+
+    assert_received :tool_contract_preserved
+  end
+
+  test "invalid tool contracts fail locally with only an index and safe category" do
+    valid = %{
+      "type" => "function",
+      "function" => %{"name" => "valid", "parameters" => %{"type" => "object"}}
+    }
+
+    for {field, value, category} <- [
+          {"name", "private.invalid.name", "name"},
+          {"name", String.duplicate("x", 65), "name"},
+          {"description", %{"private" => "content"}, "description"},
+          {"strict", "private", "strict"},
+          {"strict", nil, "strict"},
+          {"parameters", nil, "parameters"},
+          {"parameters", %{"type" => "array"}, "parameters"},
+          {"parameters", %{"type" => "object", "properties" => []}, "properties"},
+          {"parameters", %{"type" => "object", "required" => "private"}, "required"},
+          {"parameters", %{"type" => "object", "required" => [42]}, "required"},
+          {"parameters", %{"type" => "object", "required" => ["x", "x"]}, "required"}
+        ] do
+      invalid =
+        valid |> put_in(["function", "name"], "other") |> put_in(["function", field], value)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:error, 400, :invalid_request} =
+                   Inference.personal_completion(
+                     "11",
+                     %{
+                       "model" => "test-model",
+                       "messages" => [%{"role" => "user", "content" => "hola"}],
+                       "tools" => [valid, invalid]
+                     },
+                     fn -> flunk("invalid tool must not reach credentials or authorization") end
+                   )
+        end)
+
+      assert log =~ "tool_index: 1, schema_category: #{category}"
+      refute log =~ "private"
+    end
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, 400, :invalid_request} =
+                 Inference.validate_request(%{
+                   "model" => "test-model",
+                   "messages" => [%{"role" => "user", "content" => "hola"}],
+                   "tools" => [valid, valid]
+                 })
+      end)
+
+    assert log =~ "tool_index: 1, schema_category: duplicate_name"
+
+    assert :ok =
+             Inference.validate_request(%{
+               "model" => "test-model",
+               "messages" => [%{"role" => "user", "content" => "hola"}],
+               "tools" => [
+                 valid,
+                 %{"type" => "function", "function" => %{"name" => String.duplicate("x", 64)}}
+               ]
+             })
+  end
+
+  test "instruction parts stay text-only and bounded before upstream dispatch" do
+    for role <- ["system", "developer"],
+        content <- [
+          [%{"type" => "text", "text" => 42}],
+          [%{"type" => "image_url", "image_url" => %{"url" => "https://example.test/image"}}],
+          [%{"type" => "unknown"}],
+          List.duplicate(%{"type" => "text", "text" => "instruction"}, 33)
+        ] do
+      assert {:error, 400, :invalid_request} =
+               LuftServer.AISubscriptions.Inference.personal_completion(
+                 "11",
+                 %{
+                   "model" => "test-model",
+                   "messages" => [%{"role" => role, "content" => content}]
+                 },
+                 fn ->
+                   flunk("invalid instructions must fail before authorization or dispatch")
+                 end
+               )
+    end
+  end
+
+  test "provider authentication failures retain their HTTP status and safe diagnostic" do
+    {thread, run} = running()
+    stub_scope()
+    FakeOpenAI.connect(11)
+
+    FakeOpenAI.stub(
+      respond: fn _request, conn ->
+        conn |> put_status(401) |> Req.Test.json(%{error: %{message: "private auth detail"}})
+      end
+    )
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn = completion_conn(thread, run)
+        assert conn.status == 401
+        refute conn.resp_body =~ "private auth detail"
+      end)
+
+    assert log =~ "inference failed: http_error (HTTP 401)"
+    refute log =~ "private auth detail"
   end
 
   test "accepted images cross the buffered provider boundary and inference validation" do
@@ -253,6 +478,108 @@ defmodule LuftServer.Threads.ProviderTest do
     assert log =~ "thread #{thread.id} inference failed: context_length (HTTP 400)"
     refute log =~ "private upstream content"
     refute log =~ LuftServer.FakeOpenAI.token()
+  end
+
+  test "invalid requests distinguish local validation from upstream rejection without private details" do
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        assert {:error, 400, :invalid_request} =
+                 LuftServer.AISubscriptions.Inference.personal_completion(
+                   "11",
+                   %{"messages" => "private request content"},
+                   fn -> flunk("invalid requests must not reach authorization") end
+                 )
+      end)
+
+    assert log =~ "source: local_validation"
+    refute log =~ "private request content"
+
+    {thread, run} = running()
+    stub_scope()
+    FakeOpenAI.connect(11)
+
+    for {event_type, error, parameter} <- [
+          {"error", %{code: "invalid_prompt", param: "private parameter"}, "unknown"},
+          {"response.failed",
+           %{type: "invalid_request_error", param: "tools[0].private_parameter"}, "tools"},
+          {"error", %{type: "invalid_request_error", param: "input[0].private_parameter"},
+           "input"}
+        ] do
+      FakeOpenAI.stub(
+        respond: fn _request, conn ->
+          error = Map.put(error, :message, "private upstream content")
+
+          event =
+            if event_type == "response.failed",
+              do: %{type: event_type, response: %{error: error}},
+              else: %{type: event_type, error: error}
+
+          send_resp(conn, 200, "data: " <> Jason.encode!(event) <> "\n\n")
+        end
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          conn = completion_conn(thread, run)
+          assert conn.status == 400
+          refute conn.resp_body =~ "private"
+        end)
+
+      assert log =~ "source: upstream_stream, parameter: #{parameter}"
+      assert log =~ "thread #{thread.id} inference failed: invalid_request (HTTP 400)"
+      refute log =~ "source: local_validation"
+      refute log =~ "private"
+      refute log =~ FakeOpenAI.token()
+    end
+  end
+
+  test "upstream tool diagnostics retain bounded indices but never private schema paths" do
+    {thread, run} = running()
+    stub_scope()
+    FakeOpenAI.connect(11)
+
+    for transport <- [:stream, :http],
+        {parameter, diagnostic} <- [
+          {"tools[0].parameters.properties.private_field",
+           "tool_index: 0, schema_category: parameters"},
+          {"tools[63].function.name", "tool_index: 63, schema_category: name"},
+          {"tools[1].private_field", "tool_index: 1, schema_category: unknown"},
+          {"tools[64].parameters.private_field", nil},
+          {"tools[999999].private_field", nil}
+        ] do
+      FakeOpenAI.stub(
+        respond: fn _request, conn ->
+          event = %{
+            type: "error",
+            error: %{
+              type: "invalid_request_error",
+              param: parameter,
+              message: "private upstream content"
+            }
+          }
+
+          if transport == :stream,
+            do: send_resp(conn, 200, "data: " <> Jason.encode!(event) <> "\n\n"),
+            else: conn |> put_status(400) |> Req.Test.json(%{error: event.error})
+        end
+      )
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert completion_conn(thread, run).status == 400
+        end)
+
+      if diagnostic, do: assert(log =~ diagnostic), else: refute(log =~ "tool_index:")
+
+      assert log =~
+               if(transport == :stream,
+                 do: "source: upstream_stream",
+                 else: "source: upstream_http"
+               )
+
+      refute log =~ "private"
+      refute log =~ FakeOpenAI.token()
+    end
   end
 
   test "model process dies with its worker rather than inferring as an orphan" do

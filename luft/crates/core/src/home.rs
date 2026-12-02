@@ -8,6 +8,33 @@ use serde_json::{Value, json};
 use tuist_oauth::endpoint;
 use url::Url;
 
+/// Attention data deliberately opts out of persistence and speculative loading.
+pub(crate) struct Sync;
+
+impl crate::sync::Feature for Sync {
+    fn operations(&self) -> &'static [&'static str] {
+        &["home"]
+    }
+    fn uses_store(&self) -> bool {
+        false
+    }
+
+    fn present(&self, result: Result<Value>) -> Result<Value> {
+        result.or_else(read_error)
+    }
+
+    fn load(
+        &self,
+        server: &Url,
+        account: &str,
+        _request: &crate::sync::Request,
+        now: i64,
+        transport: &mut dyn Transport,
+    ) -> Result<Value> {
+        call(server, account, false, now, transport)
+    }
+}
+
 pub fn call(
     server: &Url,
     handle: &str,
@@ -24,12 +51,7 @@ pub fn call(
         None,
     );
     let (status, data) = match response {
-        Err(
-            "Credentials rejected"
-            | "Sign in required"
-            | "Access denied"
-            | "Sign in again to continue",
-        ) => return Ok(sign_in_required()),
+        Err(error) => return read_error(error),
         other => other?,
     };
     match status {
@@ -46,6 +68,16 @@ pub fn unavailable() -> Value {
 
 pub fn sign_in_required() -> Value {
     json!({"status":"unavailable", "reason":"sign_in_required", "snapshot":null,"refresh_after_seconds":60})
+}
+
+fn read_error(error: &'static str) -> Result<Value> {
+    match error {
+        "Credentials rejected"
+        | "Sign in required"
+        | "Access denied"
+        | "Sign in again to continue" => Ok(sign_in_required()),
+        _ => Err(error),
+    }
 }
 
 fn timestamp(value: &str) -> Option<i64> {

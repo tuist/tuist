@@ -53,61 +53,31 @@
       <div data-part="analytics-content">
         <div data-part="widgets">
           <.widget
-            id="widget-selected"
-            loading={!ready?}
-            title={dgettext("dashboard_tests", "Selected")}
-            description={
-              dgettext(
-                "dashboard_tests",
-                "Requested tests the period's selection runs had to execute: their evidence executed a changed file, their target changed, they failed at the baseline or they had no evidence."
-              )
-            }
-            value={if ready?, do: format_number(@analytics.result.totals.selected)}
-            legend_color="primary"
-            trend_value={if ready?, do: @analytics.result.trends.selected}
-            trend_type={:neutral}
-            trend_label={@analytics_trend_label}
-            phx_click="select_widget"
-            phx_value_widget="selected"
-            selected={@selected_widget in ["selected", "skipped"]}
-            empty={ready? and @analytics.result.totals.runs == 0}
-          />
-          <.widget
-            id="widget-skipped"
-            loading={!ready?}
-            title={dgettext("dashboard_tests", "Skipped")}
-            description={
-              dgettext(
-                "dashboard_tests",
-                "Tests the period's selection runs skipped: those in modules selective testing found not changed, and those the changes since the baseline don't reach."
-              )
-            }
-            value={if ready?, do: format_number(@analytics.result.totals.skipped)}
-            legend_color="secondary"
-            trend_value={if ready?, do: @analytics.result.trends.skipped}
-            trend_label={@analytics_trend_label}
-            phx_click="select_widget"
-            phx_value_widget="skipped"
-            selected={@selected_widget in ["selected", "skipped"]}
-            empty={ready? and @analytics.result.totals.runs == 0}
-          />
-          <.widget
             id="widget-skip-rate"
             loading={!ready?}
             title={dgettext("dashboard_tests", "Skip rate")}
-            description={
-              dgettext(
-                "dashboard_tests",
-                "The average of the period's runs' skip rates. A run without a baseline counts the share of modules selective testing skipped."
-              )
-            }
+            description={skip_rate_description(ready? && @analytics.result)}
             value={if ready?, do: "#{@analytics.result.totals.skip_rate}%"}
-            legend_color="tertiary"
+            legend_color="primary"
             trend_value={if ready?, do: @analytics.result.trends.skip_rate}
             trend_label={@analytics_trend_label}
             phx_click="select_widget"
             phx_value_widget="skip_rate"
             selected={@selected_widget == "skip_rate"}
+            empty={ready? and @analytics.result.totals.runs == 0}
+          />
+          <.widget
+            id="widget-time-saved"
+            loading={!ready?}
+            title={dgettext("dashboard_tests", "Est. time saved")}
+            description={time_saved_description(ready? && @analytics.result)}
+            value={if ready?, do: format_duration(@analytics.result.totals.time_saved)}
+            legend_color="primary"
+            trend_value={if ready?, do: @analytics.result.trends.time_saved}
+            trend_label={@analytics_trend_label}
+            phx_click="select_widget"
+            phx_value_widget="time_saved"
+            selected={@selected_widget == "time_saved"}
             empty={ready? and @analytics.result.totals.runs == 0}
           />
           <.widget
@@ -131,22 +101,22 @@
             empty={ready? and @analytics.result.totals.runs == 0}
           />
         </div>
-        <.card_section :if={!ready?} data-chart-frame="standard">
+        <.card_section :if={!ready?} data-chart-frame="cache">
           <div data-part="analytics-chart"><.skeleton_chart /></div>
         </.card_section>
         <.card_section
           :if={ready? and not empty_chart?(@analytics.result)}
-          data-chart-frame="standard"
+          data-chart-frame="cache"
         >
           <div data-part="analytics-chart">
             <.chart
               id="test-selections-analytics-chart"
-              type={if @selected_widget in ["selected", "skipped"], do: "bar", else: "line"}
+              type={if @selected_widget == "runs", do: "line", else: "bar"}
               extra_options={
                 %{
-                  grid: %{width: "93%", left: "0.4%", right: "7%", height: "88%", top: "5%"},
+                  grid: %{left: "0.4%", right: "1%", top: "5%", bottom: 24, containLabel: true},
                   xAxis: %{
-                    boundaryGap: @selected_widget in ["selected", "skipped"],
+                    boundaryGap: @selected_widget != "runs",
                     type: "category",
                     axisLabel: %{
                       color: "var:noora-surface-label-secondary",
@@ -164,12 +134,26 @@
                     axisLabel: %{
                       color: "var:noora-surface-label-secondary",
                       formatter:
-                        if(@selected_widget == "skip_rate", do: "{value}%", else: "{value}")
+                        case @selected_widget do
+                          "skip_rate" -> "{value}%"
+                          "time_saved" -> "fn:formatMilliseconds"
+                          _ -> "{value}"
+                        end
                     }
                   },
                   legend: %{show: false},
                   tooltip:
-                    if(@analytics_preset == "last-24-hours", do: %{dateFormat: "hour"}, else: %{})
+                    Map.merge(
+                      if(@analytics_preset == "last-24-hours",
+                        do: %{dateFormat: "hour"},
+                        else: %{}
+                      ),
+                      case @selected_widget do
+                        "time_saved" -> %{valueFormat: "fn:formatMilliseconds"}
+                        "skip_rate" -> %{valueFormat: "{value}%"}
+                        _ -> %{}
+                      end
+                    )
                 }
               }
               series={chart_series(@selected_widget, @analytics.result)}
@@ -180,7 +164,7 @@
         <.empty_card_section
           :if={ready? and empty_chart?(@analytics.result)}
           title={dgettext("dashboard_tests", "No selection runs in this period")}
-          data-chart-frame="standard"
+          data-chart-frame="cache"
         >
           <:image>
             <img

@@ -17,8 +17,16 @@ defmodule LuftServerWeb.PromptsControllerTest do
         }
       })
 
-    stub_scope()
-    %{token: token}
+    # Sandbox transactions hold seeded rows until the test ends. Do not share
+    # organization IDs with async tests that visit organizations in another order.
+    ctx = %{
+      token: token,
+      organization_id: System.unique_integer([:positive]) + 1_000_000,
+      other_organization_id: System.unique_integer([:positive]) + 1_000_000
+    }
+
+    stub_scope(ctx)
+    ctx
   end
 
   test "standards are persisted, editable, resettable and shared by organization ID", ctx do
@@ -38,17 +46,17 @@ defmodule LuftServerWeb.PromptsControllerTest do
              |> json_response(200)
 
     # A renamed account in the same organization sees the same persisted prompt.
-    stub_scope(handle: "renamed", account: 101)
+    stub_scope(ctx, handle: "renamed", account: 101)
 
     assert %{"prompt" => %{"title" => "Ship safely"}} =
              ctx.token |> request(:get, "/ship", %{}, "renamed") |> json_response(200)
 
-    stub_scope(organization: 20)
+    stub_scope(ctx, organization: ctx.other_organization_id)
 
     assert %{"prompt" => %{"body" => ^original}} =
              ctx.token |> request(:get, "/ship") |> json_response(200)
 
-    stub_scope()
+    stub_scope(ctx)
     assert ctx.token |> request(:delete, "/ship") |> response(204)
 
     assert %{"prompt" => %{"body" => ^original, "title" => "Ship"}} =
@@ -65,11 +73,11 @@ defmodule LuftServerWeb.PromptsControllerTest do
            |> request(:put, "/test-linux", %{title: "Linux", body: "Run all Linux checks."})
            |> json_response(200)
 
-    stub_scope(organization: 20)
+    stub_scope(ctx, organization: ctx.other_organization_id)
     assert ctx.token |> request(:get, "/test-linux") |> json_response(404)
     assert ctx.token |> request(:delete, "/test-linux") |> response(204)
 
-    stub_scope()
+    stub_scope(ctx)
 
     assert %{"prompt" => %{"body" => "Run all Linux checks."}} =
              ctx.token |> request(:get, "/test-linux") |> json_response(200)
@@ -79,16 +87,16 @@ defmodule LuftServerWeb.PromptsControllerTest do
   end
 
   test "members can read, but only admins may change prompts; current authorization wins", ctx do
-    stub_scope(admin: false)
+    stub_scope(ctx, admin: false)
     assert %{"can_edit" => false} = ctx.token |> request(:get) |> json_response(200)
     assert ctx.token |> request(:put, "/ship", %{body: "Bypass review"}) |> json_response(403)
     assert ctx.token |> request(:delete, "/ship") |> json_response(403)
 
-    stub_scope(organization: nil)
+    stub_scope(ctx, organization: nil)
     assert ctx.token |> request(:get) |> json_response(404)
-    stub_scope(status: 403)
+    stub_scope(ctx, status: 403)
     assert ctx.token |> request(:get) |> json_response(404)
-    stub_scope(status: 503)
+    stub_scope(ctx, status: 503)
     assert ctx.token |> request(:get) |> json_response(503)
     assert get(build_conn(), "/api/accounts/team/prompts") |> json_response(401)
   end
@@ -126,7 +134,7 @@ defmodule LuftServerWeb.PromptsControllerTest do
     |> dispatch(@endpoint, method, "/api/accounts/#{handle}/prompts#{suffix}", body)
   end
 
-  defp stub_scope(opts \\ []) do
+  defp stub_scope(ctx, opts \\ []) do
     Req.Test.stub(LuftServer.Tuist, fn conn ->
       assert conn.method == "GET"
 
@@ -138,7 +146,7 @@ defmodule LuftServerWeb.PromptsControllerTest do
       |> Req.Test.json(%{
         user_id: 1,
         account_id: Keyword.get(opts, :account, 100),
-        organization_id: Keyword.get(opts, :organization, 10),
+        organization_id: Keyword.get(opts, :organization, ctx.organization_id),
         can_create_threads: Keyword.get(opts, :admin, true),
         people: []
       })

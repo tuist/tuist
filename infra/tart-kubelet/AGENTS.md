@@ -9,6 +9,11 @@ workflow code runs in the guest. Never expose host credentials or masters.
   API connection (shared `connrotation` dialer) so the next one redials. Keep
   slow work (guest probes, label scans) in the Node status refresh, never in the
   lease path.
+- CI pulls run with `TART_NO_AUTO_PRUNE=1` (`tart.New`), as the sandbox store
+  does. Tart's auto-prune sizes a pull by the image's virtual disk, which for a
+  sparse bundle image is 240 to 290 GB, and deletes cached images, oldest
+  first, until that fits, including those the GC keeps as rollback targets.
+  The GC and staging's `roomToPull` own the host's image space.
 - Golden bases pull through `--image-mirror` (`internal/podagent/image_mirror.go`)
   when the host has one: the rack's VM image cache (see "The rack's VM image
   cache" in `infra/rack-nodes/AGENTS.md`). Tart has no mirror support, so the
@@ -51,7 +56,7 @@ workflow code runs in the guest. Never expose host credentials or masters.
   images, rendered from `rackFleet.runners.goldenBudget`) keeps the same images
   on every host. The catalog pools' images (pools with a
   `tuist.dev/xcode-version` or `tuist.dev/xcode-bundle` label, so not the smoke
-  pool or a pinned image; staging sizes a bundle's whole-image pull to 140 GiB) are
+  pool or a pinned image; staging sizes a bundle's whole-image pull to its pools' `tuist.dev/golden-pull-gib`, or 140 GiB) are
   ranked by warm floor, then by the pools' `status.lastDemandAt` (stamped by the
   runners-controller's autoscaler) to the day, then whether the host holds
   them. Staging pulls what the top `budget` lines run next that the host lacks;
@@ -347,6 +352,14 @@ workflow code runs in the guest. Never expose host credentials or masters.
   its job hangs until the job's timeout and the VM keeps its host after that. Find them in
   production Pulse's `opentelemetry_logs` with
   `json_get_string(resource_attributes, 'job') = 'tuist-macos-tart-kubelet' AND body LIKE '%wedged logd%'`.
+
+- A runner guest writes how its claim's `select-xcode.sh select` went
+  (`selected`, `missing` or `failed`) to `xcode-selection` in its status
+  share. When the VM exits, before the share is deleted, the host counts it as
+  `tart_kubelet_runner_xcode_selection_total{pool,result}`
+  (`recordXcodeSelection`); any other content, or a symlink, FIFO or directory,
+  is ignored like the other guest status files. `missing` or `failed` after a
+  runner image release means the image lacks an Xcode its pool promises.
 
 - A GitHub runner's start after its claim is logged at teardown as `runner job
   start` (`boot_timing.go`): `claimedToListener`, `listenerToJobMessage` (the

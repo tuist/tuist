@@ -305,7 +305,7 @@
             concurrency_charts(
               if(ready?,
                 do: @analytics.result.concurrency,
-                else: %{vcpus: [], memory_gb: []}
+                else: %{vcpus: [], memory_gb: [], macos_vcpus: []}
               ),
               @usage,
               @selected_account

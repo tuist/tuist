@@ -70,15 +70,15 @@ Helm-installed resource; publishing it is a separate rollout step.
   under 10 s, and a pool without one starts every job cold (scale-up plus VM
   boot, 10 to 75 s), while a floor on an image without jobs holds a slot
   other images' bursts wait for. Images with a job in most weekday working
-  hours keep one: on the alder rack 27.0 keeps two and 26.6, 26.3 and 26.0.1
-  one (`rackFleet.runners.xcodeOverrides`, default 0). The catalog
-  default is 27.2, but it only seeds new accounts' protected `macos`
-  profile; existing accounts' `tuist-macos` stays on 26.6, so 26.6 keeps
-  its floors and the rack also keeps one 27.2 runner for new accounts.
+  hours keep one: every Tahoe Xcode runs on a bundle, and bundle-27 and
+  bundle-26 keep one each (`rackFleet.runners.xcodeOverrides`, default 0).
+  The catalog default is 27.2, but it only seeds new accounts' protected
+  `macos` profile; existing accounts' `tuist-macos` stays on 26.6, which
+  bundle-26 holds.
   Re-measure from `tuist.runner_jobs` before changing them.
   The 12 vCPU shape pools stay at 0, because an idle one holds a whole host.
   Staging and canary run one lent rack host with two slots: staging warms
-  26.6 and 27.1, and canary keeps its slots free for the runners acceptance
+  bundle-26 and bundle-27, and canary keeps its slots free for the runners acceptance
   probe. How warm runners give way to queued jobs is in
   `../runners-controller/AGENTS.md` ("Fleet-capacity awareness").
 
@@ -93,11 +93,6 @@ Helm-installed resource; publishing it is a separate rollout step.
   entries) keep their Pod name as the runner name.
 
 - `server.config.originAppKey.enabled` adds the registered Origin App ID and Ed25519 private PEM to the managed server-config ExternalSecret. Trim only the App ID, never the private PEM or log key material. It defaults off and is enabled in production, canary, and staging after each environment's own `ORIGIN_APP/app_id` and `ORIGIN_APP/private_key` fields exist in its `tuist-k8s-<env>` vault. The App ID field is configurable with `appIdField`. Each environment uses an independent app and signing key.
-
-- Production enables the Kura authority controller independently of instance
-  activation. Keep it enabled once any instance has a serving rollback floor;
-  disabling it expires live grants. See
-  [serving authority](../kura-controller/serving-authority.md).
 
 - `capi.vultrPrivateNetwork` declares regional networks; the CAPI controller owns
   provider IDs and creation intent in a retained `-state` ConfigMap. Keep that
@@ -230,11 +225,6 @@ Helm-installed resource; publishing it is a separate rollout step.
   Receiving Bazel build events alone does not enable analytics delivery.
 
 ## Related Context
-- Experimental Kura serving-authority flag defaults off. The additive CRD,
-  per-instance ConfigMap-read role, sticky runtime/controller rollback floor and
-  quarantined-volume reaper exclusion belong together; see
-  [`../kura-controller/serving-authority.md`](../kura-controller/serving-authority.md).
-
 - Runner Kura uses `platform`'s per-site `kura-<site>-runners` ingress-nginx DaemonSets with the shared streaming config. Keep direct-source enforcement (forwarded headers, real IP and PROXY protocol disabled), HTTP/gRPC source allowlists, and disabled ingress status publication together. Private DNS comes from the controller DNSEndpoint. Managed Tuist values enable the namespace-scoped gateway readiness read role. The catalog configures the process replicas per account. See `infra/kura-controller/private-runner-rollouts.md`.
 
 - The Once events listener (`once.events.v1`, gRPC on the server's port 4001) is served by `platform`'s `grpc-ingress-nginx` controller (`nginx-grpc` class), and its hosts are DNS-only with a cert-manager certificate. Do not move it to the main `nginx` class or turn Cloudflare proxying back on. The main controller keeps upstream keepalive off for the Bandit backends, which makes ingress-nginx send `Connection: close` upstream. HTTP/2 forbids that header, and Cowboy resets the stream with PROTOCOL_ERROR (nginx logs `upstream rejected request with error 1`). Cloudflare answers gRPC to a proxied host with a 403. To check a change, send a gRPC-shaped request (`content-type: application/grpc`) to the host: a healthy listener answers HTTP 200 with a `grpc-status` header.

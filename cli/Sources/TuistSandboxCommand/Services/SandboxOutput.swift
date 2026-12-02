@@ -59,6 +59,41 @@ enum SandboxOutput {
         ].joined(separator: "\n")
     }
 
+    static func buildRow(_ build: RepositorySnapshotBuildsPage.buildsPayloadPayload) -> [String] {
+        [
+            build.id, build.repository ?? "-", platform(build.platform), build.state.capitalized,
+            build.started_at.map(Formatters.formatDate) ?? "-", build.finished_at.map(Formatters.formatDate) ?? "-",
+        ]
+    }
+
+    /// The build's details, then its setup script's output, which the server keeps up to its last MiB of each stream.
+    static func build(_ build: ServerRepositorySnapshotBuildDetails) -> String {
+        var lines = [
+            "Snapshot build".bold(),
+            "ID: \(build.id)",
+            "Repository: \(build.repository ?? "-")",
+            "Platform: \(platform(build.platform))",
+            "State: \(build.state.capitalized)",
+        ]
+        if let template = build.template { lines.append("Template: \(template)") }
+        if let startedAt = build.started_at { lines.append("Started: \(Formatters.formatDate(startedAt))") }
+        if let finishedAt = build.finished_at { lines.append("Finished: \(Formatters.formatDate(finishedAt))") }
+        if let snapshotID = build.snapshot_id { lines.append("Snapshot: \(snapshotID)") }
+        if let error = build.error_message { lines.append("Error: \(error)") }
+        guard build.logs_available else {
+            lines.append("Output: not available")
+            return lines.joined(separator: "\n")
+        }
+        let truncated = build.logs_truncated ? " (truncated to the last MiB)" : ""
+        for (name, log) in [("stdout", build.stdout), ("stderr", build.stderr)] {
+            guard let log, !log.isEmpty else { continue }
+            lines.append("")
+            lines.append("\(name)\(truncated):".bold())
+            lines.append(log.trimmingCharacters(in: .newlines))
+        }
+        return lines.joined(separator: "\n")
+    }
+
     /// The status the dashboard shows, which servers before it was added do not send.
     static func status(_ status: String?, state: String) -> String {
         (status ?? state).capitalized

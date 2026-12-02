@@ -11,7 +11,7 @@ node only covers what is inside the VM and how the template reaches a node.
 |---|---|
 | `cmd/sbx-init` | PID 1. Mounts proc, sysfs, devtmpfs, devpts, /dev/shm, /run, /tmp and cgroup2; names the guest from the kernel command line; configures `lo` and `eth0` (`10.0.0.2/30`, default route `10.0.0.1`, MAC left to the VMM) with netlink; writes `/etc/resolv.conf`, `/etc/hostname` and `/etc/hosts`; creates `/workspace` and `/mnt/memory`; supervises `sbx-agent` with 1s to 30s backoff; reaps orphans; powers off on SIGTERM (and on SIGINT, which is what Firecracker's ctrl-alt-del becomes). Logs to the console and `/dev/kmsg`. Linux-only; the non-Linux build is a stub. |
 | `cmd/sbx-agent` | vsock server on port 5000. `-listen tcp://127.0.0.1:5000` runs it on a TCP socket for development. When the guest has a virtio balloon (sandboxd's `BALLOON_FREE_PAGE_REPORTING`), it also checks every 30 s and, after two intervals with the guest's CPU under 5% busy, writes the page cache above 64 MiB to the root cgroup's `memory.reclaim` (`internal/guest/reclaim.go`); free page reporting then hands those pages back to the host. Without a balloon it never reclaims. |
-| `cmd/sbx-worker` | Runs one already-claimed Managed Agents work item with the Anthropic Go SDK's `EnvironmentWorker.HandleItem`, or, with `SBX_CLAUDE_CODE_WORK_ORDER`, one Claude Code session's `claude self-hosted-runner` (see `infra/claude-code-runners/README.md`). Started by that runner with `CLAUDE_RUNNER_CLAUDE_BIN`, it is the session wrapper: it adds `TUIST_OIDC_TOKEN` and execs Claude Code, keeping stdin and fd 3. It must stay root-owned in the guest so sessions cannot change it. With `SBX_CHECKOUT_PATH` and `SBX_CHECKOUT_COMMIT` (`checkout.go`), it copies the host's checkout master to the runner's clone before the runner starts (macOS: the image in `SBX_CHECKOUT_SHARE`; Linux: a tar over vsock port `SBX_CHECKOUT_VSOCK`, accepted only with its end-of-archive blocks) and exports that commit's objects in CI's export format after the runner exits. A repository already at the path that holds `.git/sbx-checkout-prepared.json` came from the host's prepared workspace: the worker moves that marker to its export state instead of seeding. A failed checkout only costs the clone; it never stops the session. |
+| `cmd/sbx-worker` | Runs one already-claimed Managed Agents work item with the Anthropic Go SDK's `EnvironmentWorker.HandleItem`, or, with `SBX_CLAUDE_CODE_WORK_ORDER`, one Claude Code session's `claude self-hosted-runner` (see `infra/claude-code-runners/README.md`). Started by that runner with `CLAUDE_RUNNER_CLAUDE_BIN`, it is the session wrapper: it runs `SBX_CLAUDE_CODE_SETUP_SCRIPT` once (`session_setup.go`: in the checkout, output only in `~/.claude-code-setup.log`, without session credentials, 10 minutes at most), adds `TUIST_OIDC_TOKEN` and execs Claude Code, keeping stdin and fd 3. It must stay root-owned in the guest so sessions cannot change it. With `SBX_CHECKOUT_PATH` and `SBX_CHECKOUT_COMMIT` (`checkout.go`), it copies the host's checkout master to the runner's clone before the runner starts (macOS: the image in `SBX_CHECKOUT_SHARE`; Linux: a tar over vsock port `SBX_CHECKOUT_VSOCK`, accepted only with its end-of-archive blocks) and exports that commit's objects in CI's export format after the runner exits. A repository already at the path that holds `.git/sbx-checkout-prepared.json` came from the host's prepared workspace: the worker moves that marker to its export state instead of seeding. A failed checkout only costs the clone; it never stops the session. |
 | `cmd/sbx-macos` | Darwin-only stdin bridge for Tart guest execution and managed workers. Process-group fencing tests must run on macOS; the provider image workflow gates publication on that suite. |
 | `internal/protocol` | Request and response frames, newline-delimited JSON. |
 | `internal/exec` | Command registry: process groups, streamed stdout/stderr, timeouts (exit 124), kill by exec id. |
@@ -61,6 +61,8 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   rootfstype=ext4 init=/sbin/sbx-init sbx.dns=<ip,ip> sbx.hostname=<name>`.
   `sbx.dns` is comma separated and falls back to `1.1.1.1`; `sbx.hostname`
   falls back to `sandbox`.
+- With `TOOLS_DRIVE` the kernel also gets `initrd` and the read-only tools
+  drive (see "Tools drive"); `root=` and `init=` then pass through `sbx-boot`.
 - `/dev/vda` is the rootfs. `/dev/vdb` is the workspace disk: attached but not
   mounted when the template snapshot is taken. `sbx-init` never touches it.
 - `configure` over vsock owns `/dev/vdb`. With `format_workspace: true` it
@@ -70,6 +72,9 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   it alone. The flush is there because the block layer may still hold zero
   sectors it cached from the empty template disk before the sandbox's own disk
   file was substituted under the same device.
+- `configure` logs a failure to write `/etc/hostname`, `/etc/hosts` or
+  `/etc/resolv.conf` (a guest can fill its root disk) and goes on to the
+  neighbours and the workspace, so a full root disk never stops a resume.
 - `/dev/vdc`, when sandboxd attaches one, is a private clone of a runner-cache
   volume (or, in a template snapshot built with `CACHE_DRIVE_IN_TEMPLATE`, a
   blank 1 MiB placeholder). After the workspace, `configure` runs `BLKFLSBUF`
@@ -146,6 +151,24 @@ budget for each sandbox, and 30 fit one `ci` sandbox per canary node). Like
 any size change, a new one reaches nodes with the next template tag. `validate-ci-template.sh` in
 sandboxd boots the same pin on KVM (`sandbox-orbs-validation.yml`,
 `ci_template` input).
+
+## Tools drive
+
+The `tools` stage writes `tools.ext4`, a read-only ext4 drive labelled
+`sbx-tools` holding the guest binaries at their guest paths
+(`internal/toolsdrive.Files`), and `initrd`, a newc initramfs whose `/init` is
+`cmd/sbx-boot`. The template image carries both and the installer copies them
+beside `rootfs.ext4`. With sandboxd's `TOOLS_DRIVE`, the kernel runs `sbx-boot`
+first: it mounts the root from the command line, finds the drive by its label
+(only `vd*` disks; the cache drive shifts device numbers), binds each file
+read-only, `nosuid` and `nodev` over its rootfs path (creating a missing
+target), unmounts the drive, switches root and execs the command line's
+`init`. Without a drive, or when a step fails, it boots the rootfs's own init
+and says so on the console (`sbx-boot:` lines in `firecracker.log`).
+`configure` never mounts a disk labelled `sbx-tools` as the cache.
+The rootfs keeps its own copies of the binaries until every node boots this
+way; sbx-imagebuild still writes them. `validate-tools-drive.sh` in sandboxd
+deletes them from the rootfs and boots on KVM.
 
 ## Image builder
 
