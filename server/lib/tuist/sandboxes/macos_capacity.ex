@@ -131,9 +131,19 @@ defmodule Tuist.Sandboxes.MacosCapacity do
         node = Map.put(info, :name, sandbox.node_name)
 
         case grant_status(node) do
-          :ok -> sandbox |> reserve(node, :resuming) |> host_full()
-          :grant_denied -> {:error, {:host_busy, :ci}}
-          _stale_or_missing -> {:error, {:host_busy, :no_grant}}
+          # The refusal rolled back the reservation's transaction, so it is
+          # recorded here.
+          :ok ->
+            sandbox
+            |> reserve(node, :resuming)
+            |> Concurrency.recorded(sandbox.account_id, sandbox)
+            |> host_full()
+
+          :grant_denied ->
+            {:error, {:host_busy, :ci}}
+
+          _stale_or_missing ->
+            {:error, {:host_busy, :no_grant}}
         end
 
       {:ok, _pid, _info} ->

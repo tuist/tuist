@@ -701,6 +701,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `:sandbox_concurrency_limit`) or macOS vCPUs, each Mac at least half a
   16-vCPU host (`sandbox_macos_vcpus_limit`, `:sandbox_macos_concurrency_limit`;
   16 on Air, 48 on paid plans, raised by `Tuist.Billing` like runner limits).
+  Paid accounts with the `sandbox_concurrency_growth` flag grow both, never
+  shrink them (`Tuist.Sandboxes.ConcurrencySizing`, `ConcurrencySizingWorker`):
+  hourly from the second-highest of fourteen days' peaks
+  (`Analytics.daily_peaks/3`) and every five minutes from refusals at the
+  limit, which admission records per request (`Concurrency.recorded/3`,
+  `sandbox_limit_refusals`: a sandbox id, which `create_sandbox/3` sets before
+  admission, an Amp Orb id, or an agent environment) and marks admitted when
+  it passes. A refusal inside a transaction rolls back its record, so the
+  caller records it after (`MacosCapacity.admit/1`). Operator edits hold
+  growth for a day (`sandbox_concurrency_history`, a trigger on `accounts`).
   Both are checked on create, restore and resume, and are retryable. Refreshing
   a paused checkpoint before archiving (`Sandboxes.sync_paused_disks/1`) skips
   them: it pauses again at once, and an account at its limit must still archive. The admission locks the account row with `SKIP LOCKED`, so any

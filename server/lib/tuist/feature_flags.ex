@@ -232,6 +232,15 @@ defmodule Tuist.FeatureFlags do
     for {name, true} <- [{"luft", luft_enabled?(user)}], do: name
   end
 
+  @doc "Default-off opt-in to automatic sandbox concurrency growth (`Tuist.Sandboxes.ConcurrencySizing`)."
+  def sandbox_concurrency_growth_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_concurrency_growth,
+      account,
+      flag_enabled?(:sandbox_concurrency_growth, account, flags)
+    )
+  end
+
   @doc "Enabling the pause flag holds current runner limits, globally or for one account."
   def runner_concurrency_growth_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(

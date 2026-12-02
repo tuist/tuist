@@ -96,6 +96,8 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"* * * * *", Tuist.Runners.Workers.UnstartedExecutionsWorker},
     {"*/5 * * * *", ConcurrencySizingWorker},
     {"30 * * * *", ConcurrencySizingWorker, args: %{"mode" => "daily"}},
+    {"*/5 * * * *", Tuist.Sandboxes.Workers.ConcurrencySizingWorker},
+    {"50 * * * *", Tuist.Sandboxes.Workers.ConcurrencySizingWorker, args: %{"mode" => "daily"}},
     {"* * * * *", Tuist.Runners.Workers.ExpireInteractiveSessionsWorker},
     {"*/5 * * * *", Tuist.Runners.Workers.WebhookRedeliveryWorker},
     {"*/5 * * * *", Tuist.Runners.Workers.StaleQueuedJobsWorker},

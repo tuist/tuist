@@ -73,6 +73,24 @@ defmodule Tuist.Sandboxes.Analytics do
   end
 
   @doc """
+  The peak of what each platform's limit counts on each UTC day from
+  `start_date` to `end_date` included, as the dashboard's concurrency charts
+  show it: `vcpus` and `memory_gb` for Linux, `macos_vcpus` for Macs, one
+  value per day. `Tuist.Sandboxes.ConcurrencySizing` sizes limits from it.
+  """
+  def daily_peaks(account_id, %Date{} = start_date, %Date{} = end_date) when is_integer(account_id) do
+    start_dt = DateTime.new!(start_date, ~T[00:00:00], "Etc/UTC")
+    end_dt = end_date |> Date.add(1) |> DateTime.new!(~T[00:00:00], "Etc/UTC")
+
+    account_id
+    |> lifecycle_events(start_dt, end_dt)
+    |> Enum.chunk_by(& &1.sandbox_id)
+    |> sessions(end_dt)
+    |> clip(start_dt, end_dt)
+    |> concurrency(buckets(start_dt, DateTime.new!(end_date, ~T[00:00:00], "Etc/UTC"), :day))
+  end
+
+  @doc """
   The vCPU-hours and memory GiB-hours the account's sandboxes were billed
   for between `start_datetime` and `end_datetime`, in total and per day.
   """

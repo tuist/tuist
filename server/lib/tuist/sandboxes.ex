@@ -711,7 +711,9 @@ defmodule Tuist.Sandboxes do
         do: attrs,
         else: Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
 
-    changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id)}, attrs)
+    # The id is set before admission so the request keeps one identity
+    # across the limit's retries (`Concurrency.recorded/3`).
+    changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id) || Ecto.UUID.generate()}, attrs)
 
     with {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
          true <-

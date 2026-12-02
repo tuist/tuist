@@ -28,6 +28,7 @@ defmodule Tuist.Sandboxes.Concurrency do
 
   alias Tuist.Accounts.Account
   alias Tuist.Repo
+  alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Sandbox
 
   @fields [:sandbox_vcpus_limit, :sandbox_memory_gb_limit, :sandbox_macos_vcpus_limit]
@@ -117,7 +118,80 @@ defmodule Tuist.Sandboxes.Concurrency do
 
   # An inexpensive preflight for pollers and before reclaim/resize. The locked
   # admission below remains authoritative when concurrent starts race it.
-  def check(account_id, requested), do: check_limits(Repo.get!(Account, account_id), requested)
+  def check(account_id, requested) do
+    Account |> Repo.get!(account_id) |> check_limits(requested) |> recorded(account_id, requested)
+  end
+
+  @doc """
+  Records `result` in `sandbox_limit_refusals` when it is a refusal at the
+  account's limit, and returns it: the demand `Tuist.Sandboxes.ConcurrencySizing`
+  grows limits for. One row per request (`request_key/1`), so a request
+  retried while it waits counts once. Inside a transaction the refusal rolls
+  it back, so callers of an admission inside one record it after.
+  """
+  def recorded({:error, reason} = result, account_id, requested) when reason in @limit_reasons do
+    with false <- Repo.in_transaction?(),
+         key when is_binary(key) <- request_key(requested) do
+      now = DateTime.utc_now()
+      platform = if Map.get(requested, :platform) == :darwin, do: :darwin, else: :linux
+
+      {cpu_milli, memory_mb} =
+        if platform == :darwin,
+          do: {macos_vcpus(requested) * 1000, 0},
+          else: {Sandbox.guaranteed_cpu_milli(requested), requested.memory_mb}
+
+      Repo.insert_all(
+        "sandbox_limit_refusals",
+        [
+          %{
+            account_id: account_id,
+            platform: Atom.to_string(platform),
+            request_key: key,
+            cpu_milli: cpu_milli,
+            memory_mb: memory_mb,
+            first_refused_at: now,
+            refused_at: now
+          }
+        ],
+        on_conflict: [inc: [refusals: 1], set: [refused_at: now, cpu_milli: cpu_milli, memory_mb: memory_mb]],
+        conflict_target: [:account_id, :request_key]
+      )
+    end
+
+    result
+  end
+
+  def recorded(result, _account_id, _requested), do: result
+
+  # What identifies one request across its retries: an Amp Orb by its id
+  # (each of Amp's retries creates a new sandbox row), a sandbox by its id
+  # (`create_sandbox/3` sets it before admission), and an agent
+  # environment's new sessions by the environment, which counts them as one.
+  defp request_key(%{amp_orb_id: orb_id}) when is_binary(orb_id), do: "amp_orb:" <> orb_id
+  defp request_key(%Sandbox{id: id}) when is_binary(id), do: id
+  defp request_key(%AgentEnvironment{id: id}) when not is_nil(id), do: "agent_environment:#{id}"
+  defp request_key(_requested), do: nil
+
+  # An admitted request no longer waits: sizing stops counting it, unless
+  # it is refused again later (`admitted_at` before `refused_at`).
+  defp mark_admitted(account_id, requested) do
+    environment_key =
+      case Map.get(requested, :agent_environment_id) do
+        nil -> nil
+        id -> "agent_environment:#{id}"
+      end
+
+    keys = Enum.reject([request_key(requested), environment_key], &is_nil/1)
+
+    if keys != [] do
+      Repo.update_all(
+        from(r in "sandbox_limit_refusals",
+          where: r.account_id == ^account_id and r.request_key in type(^keys, {:array, :string}) and is_nil(r.admitted_at)
+        ),
+        set: [admitted_at: DateTime.utc_now()]
+      )
+    end
+  end
 
   defp check_limits(account, %{platform: :darwin} = requested) do
     used = usage(account.id, :darwin)
@@ -151,7 +225,7 @@ defmodule Tuist.Sandboxes.Concurrency do
       admit_locked(account_id, requested, reserve)
     else
       deadline = System.monotonic_time(:millisecond) + busy_wait_ms()
-      admit_waiting(account_id, requested, reserve, deadline)
+      account_id |> admit_waiting(requested, reserve, deadline) |> recorded(account_id, requested)
     end
   end
 
@@ -206,8 +280,12 @@ defmodule Tuist.Sandboxes.Concurrency do
       end
 
       case reserve.() do
-        {:ok, value} -> value
-        {:error, reason} -> Repo.rollback(reason)
+        {:ok, value} ->
+          mark_admitted(account_id, requested)
+          value
+
+        {:error, reason} ->
+          Repo.rollback(reason)
       end
     end)
   end
