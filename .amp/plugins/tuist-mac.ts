@@ -6,11 +6,12 @@
 // Setup, including how to install this file as a workspace, personal or project plugin:
 // https://tuist.dev/en/docs/guides/features/sandboxes/amp#remote-mac
 //
-// - Needs a Tuist CLI with `tuist sandbox sync` (4.218.0 or later) where Amp runs.
+// - Needs the Tuist CLI where Amp runs.
 // - Authentication is the CLI's: in an orb of an Amp workspace connected to the Tuist account it
 //   signs in on its own; otherwise `tuist auth login` or `TUIST_TOKEN`. TUIST_MAC_TOKEN, an account
 //   token with the `account:sandboxes:write` scope, takes precedence over TUIST_TOKEN for these
-//   tools only.
+//   tools only. Commands on the Mac get their own short-lived Tuist sign-in from the server, no
+//   broader than this credential's cache access; never pass credentials to the Mac.
 // - The account comes from tuist.toml's `project`, the start tool's `account` input,
 //   TUIST_MAC_ACCOUNT or TUIST_OIDC_ACCOUNT. On Linux the CLI cannot read Tuist.swift.
 // - TUIST_MAC_CLI runs another CLI binary, such as a preview build.
@@ -31,8 +32,13 @@ export const description =
 
 const DOCS = 'https://tuist.dev/en/docs/guides/features/sandboxes/amp#remote-mac'
 const CLI = process.env.TUIST_MAC_CLI ?? 'tuist'
-const PATH_PREFIX = 'export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH" PAGER=cat GIT_PAGER=cat\n'
+// mise's shims first, so `tuist` and other tools the repository pins resolve to its versions; the
+// image's own Tuist last, for a repository that pins none.
+const PATH_PREFIX =
+	'export PATH="$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH:/opt/tuist/cli/bin" PAGER=cat GIT_PAGER=cat\n'
 const MAX_OUTPUT = 30_000
+// How long tuist_mac_start waits for a Mac when every one is busy, well inside a tool call.
+const HOST_WAIT_MINUTES = 5
 
 const SKILL = `---
 name: remote-mac
@@ -52,10 +58,11 @@ These tools give this thread a Tuist macOS sandbox: a Mac with Xcode, iOS simula
 ## Workflow
 
 1. \`tuist_mac_start\` once per thread. It creates the Mac (or reuses the thread's), mirrors the worktree and reports the macOS and Xcode versions.
-2. \`tuist_mac_shell\` for every command. It runs bash in the repository root on the Mac (or \`cwd\`, relative to it) and streams output however long the command takes. Sync is one way: never edit tracked files on the Mac, because the next sync overwrites them. Ignored files the Mac creates, such as \`DerivedData\`, survive, so builds stay incremental.
-3. \`tuist_mac_screenshot\` returns the booted simulator (or \`target: "screen"\`) as an image.
-4. \`tuist_mac_download\` copies a file or directory, such as a built \`.app\` or an \`.xcresult\`, back here.
-5. \`tuist_mac_stop\` when the task is done, so the Mac does not hold capacity. Tuist pauses an idle Mac and the next command resumes it, so stop only when the work is finished.
+2. The Mac has \`tuist\`: the version the repository pins through mise (installed on first use), else the image's own. Read its guide once with \`tuist_mac_shell\` and \`cat /opt/tuist/agent-guide.md\`: its Xcode and simulators, and what a ready snapshot holds. When \`tuist_mac_start\` says the Mac has no Tuist CLI (an older image), run \`mise install\` in the repository root first. Each command on the Mac is signed in to the account's Tuist cache: Tuist 4.218.0 or later does it on its own (every command gets \`TUIST_OIDC_TOKEN\`, \`TUIST_URL\` and, where available, the in-rack \`TUIST_CACHE_ENDPOINT\`); with 4.215.0 to 4.217.x, start the command with \`tuist auth login &&\`. Don't pass Tuist credentials to the Mac yourself.
+3. \`tuist_mac_shell\` for every command. It runs bash in the repository root on the Mac (or \`cwd\`, relative to it) and streams output however long the command takes. Sync is one way: never edit tracked files on the Mac, because the next sync overwrites them. Ignored files the Mac creates, such as \`DerivedData\`, survive, so builds stay incremental.
+4. \`tuist_mac_screenshot\` returns the booted simulator (or \`target: "screen"\`) as an image.
+5. \`tuist_mac_download\` copies a file or directory, such as a built \`.app\` or an \`.xcresult\`, back here.
+6. \`tuist_mac_stop\` when the task is done, so the Mac does not hold capacity. Tuist pauses an idle Mac and the next command resumes it, so stop only when the work is finished.
 
 ## Simulator tips
 
@@ -68,13 +75,15 @@ These tools give this thread a Tuist macOS sandbox: a Mac with Xcode, iOS simula
 The tools' errors say what is missing. Setup is described at ${DOCS}.
 
 - **Account**: when the repository has no \`tuist.toml\` with \`project = "<account>/<project>"\`, call \`tuist_mac_start\` with \`account\`: the account part of \`fullHandle\` in \`Tuist.swift\`, or ask the user for their Tuist account handle.
-- **CLI missing or too old**: install a Tuist CLI that has \`tuist sandbox sync\` (4.218.0 or later), for example \`mise use -g tuist@<version>\`, and tell the user to add it to the environment's setup script.
-- **Authentication**: in an Amp orb, a workspace admin connects the Amp workspace to the Tuist account (Tuist dashboard, Settings, Integrations, Amp). Elsewhere, \`tuist auth login\`, or a \`TUIST_MAC_TOKEN\` secret with an account token that has the \`account:sandboxes:write\` scope. Ask the user; don't work around it.
+- **CLI missing or too old here** (where Amp runs, not on the Mac): install the latest Tuist CLI, for example \`mise use -g tuist@latest\`, and tell the user to add it to the environment's setup script.
+- **Authentication**: in an Amp orb, a workspace admin connects the Amp workspace to the Tuist account (Tuist dashboard, Settings, Integrations, Amp). Elsewhere, \`tuist auth login\`, or a \`TUIST_MAC_TOKEN\` secret with an account token that has the \`account:sandboxes:write\` scope (plus \`ci\` for builds on the Mac to use the cache). Ask the user; don't work around it.
 `
 
 interface SessionRecord {
 	sandboxId: string
 	account?: string
+	// The Xcode version asked for at start; absent is the server's default.
+	xcode?: string
 	// The repository's path on the Mac, from the last sync.
 	root?: string
 }
@@ -157,7 +166,9 @@ export default async function (amp: PluginAPI) {
 			"Start a macOS Tuist sandbox (Xcode, simulators, Homebrew) for this thread, or reuse the thread's existing one. " +
 			'Use it when the task needs macOS: Xcode builds, Apple-platform tests, or the iOS Simulator. ' +
 			'It mirrors the worktree onto the Mac, including unpushed commits, uncommitted and untracked (non-ignored) changes, and tuist_mac_shell mirrors it again before each command. ' +
-			'Tuist pauses an idle Mac and resumes it on the next command; tuist_mac_stop deletes it.',
+			'Tuist pauses an idle Mac and resumes it on the next command; tuist_mac_stop deletes it. ' +
+			`When every Mac is busy, it waits up to ${HOST_WAIT_MINUTES} minutes for one; if it then fails with fleet_busy, tell the user rather than calling it again right away. ` +
+			'Pass `xcode` with the exact Xcode version the project pins (.xcode-version, mise.toml, CI config) so the Mac boots it; without it the Mac boots the default Xcode.',
 		inputSchema: {
 			type: 'object',
 			properties: {
@@ -166,7 +177,17 @@ export default async function (amp: PluginAPI) {
 					description:
 						'Tuist account handle that owns the Mac. Needed when the repository has no tuist.toml with `project = "<account>/<project>"`, for example one configured with Tuist.swift: use the account part of its `fullHandle`.',
 				},
-				memory_gb: { type: 'number', enum: [8, 16, 24], description: 'Memory with 8 vCPUs. Default 16.' },
+				xcode: {
+					type: 'string',
+					description:
+						"Exact Xcode version, such as 26.1.1, from the versions Tuist's macOS sandboxes serve; an unserved one fails with the list. Read the project's pin to choose it. Default: the server's default Xcode. A Mac keeps its Xcode: stop it to switch.",
+				},
+				memory_gb: {
+					type: 'number',
+					enum: [8, 16, 24],
+					description:
+						'Memory with 8 vCPUs. Default 8, which claims a pre-booted Mac in about a second; 16 and 24 boot a new one, which takes about 20 seconds, so ask for them only when a build needs the memory.',
+				},
 				workspace_gb: { type: 'number', description: 'Workspace disk, 1-100 GB. Default 30.' },
 			},
 		},
@@ -174,7 +195,11 @@ export default async function (amp: PluginAPI) {
 			await loaded
 			const thread = ctx.thread.id
 			const cwd = requireRoot()
+			const xcode = typeof input.xcode === 'string' && input.xcode.trim() ? input.xcode.trim() : undefined
 			const existing = sessions.get(thread)
+			if (existing && xcode && existing.xcode !== xcode) {
+				return `The thread's Mac (sandbox ${existing.sandboxId}) was started with ${existing.xcode ? `Xcode ${existing.xcode}` : 'the default Xcode'}, and a Mac keeps its Xcode. Call tuist_mac_stop, then tuist_mac_start with xcode ${xcode}.`
+			}
 			if (existing) {
 				const shown = await run(existing, ['show', existing.sandboxId, '--json'])
 				const state = shown.exitCode === 0 ? (JSON.parse(shown.stdout) as Sandbox) : null
@@ -185,24 +210,57 @@ export default async function (amp: PluginAPI) {
 				await persist()
 			}
 			const account = typeof input.account === 'string' && input.account.trim() ? input.account.trim() : defaultAccount()
-			const memoryGB = input.memory_gb === 8 || input.memory_gb === 24 ? input.memory_gb : 16
+			const memoryGB = input.memory_gb === 16 || input.memory_gb === 24 ? input.memory_gb : 8
 			const workspaceGB = typeof input.workspace_gb === 'number' ? Math.min(100, Math.max(1, Math.round(input.workspace_gb))) : 30
 			return withKeepAlive(async () => {
 				const started = Date.now()
-				const created = await sandboxJSON<Sandbox>(
-					['create', '--platform', 'macos', '--vcpus', '8', '--memory-gb', String(memoryGB), '--workspace-gb', String(workspaceGB)],
-					{ cwd, account, signal: ctx.signal },
-				)
-				const record: SessionRecord = { sandboxId: created.id, account }
+				const create = [
+					'create',
+					'--platform',
+					'macos',
+					...(xcode ? ['--xcode', xcode] : []),
+					'--vcpus',
+					'8',
+					'--memory-gb',
+					String(memoryGB),
+					'--workspace-gb',
+					String(workspaceGB),
+				]
+				// A Mac for the worktree's github.com repository boots from its ready snapshot when the
+				// repository's tuist.toml names a `[sandbox.macos]` prebuild, and bare otherwise. When every
+				// Mac is busy (they are shared with CI), wait a few minutes for one instead of failing after
+				// the server's 25 seconds. CLIs before --repository or --wait-timeout create without them.
+				const repository = await githubRepository(cwd)
+				const optional = [
+					...(repository ? [['--repository', repository]] : []),
+					['--wait-timeout', `${HOST_WAIT_MINUTES}m`],
+				]
+				const created = await (async () => {
+					for (;;) {
+						try {
+							return await sandboxJSON<Sandbox>([...create, ...optional.flat()], { cwd, account, signal: ctx.signal })
+						} catch (error) {
+							const unknown = /Unknown option '(--[a-z-]+)'/.exec((error as Error).message)?.[1]
+							const index = optional.findIndex(([flag]) => flag === unknown)
+							if (index < 0) throw error
+							optional.splice(index, 1)
+						}
+					}
+				})()
+				const record: SessionRecord = { sandboxId: created.id, account, xcode }
 				sessions.set(thread, record)
 				await persist()
 				try {
 					const booted = Date.now()
 					const synced = await sync(record, ctx.signal)
-					const info = await run(record, ['exec', record.sandboxId, '--', `${PATH_PREFIX}sw_vers -productVersion; xcodebuild -version | head -1`], ctx.signal)
+					const info = await run(record, ['exec', record.sandboxId, '--', `${PATH_PREFIX}sw_vers -productVersion; xcodebuild -version | head -1; [ -f /opt/tuist/agent-guide.md ] && echo tuist-agent-guide || true`], ctx.signal)
+					const guide = info.stdout.includes('tuist-agent-guide')
 					return (
 						`Mac ready (sandbox ${created.id} on ${created.node_name ?? 'a Tuist host'}): booted in ${Math.round((booted - started) / 1000)}s, ` +
-						`synced ${synced} in ${Math.round((Date.now() - booted) / 1000)}s.\n${info.stdout.trim()}\nRepository: ${record.root}`
+						`synced ${synced} in ${Math.round((Date.now() - booted) / 1000)}s.\n${info.stdout.replace('tuist-agent-guide', '').trim()}\nRepository: ${record.root}\n` +
+						(guide
+							? 'The Mac has `tuist` (the repository\'s pinned version, else the image\'s). Read /opt/tuist/agent-guide.md with tuist_mac_shell once.'
+							: 'The Mac has no Tuist CLI: run `mise install` with tuist_mac_shell next to install the versions the repository pins.')
 					)
 				} catch (error) {
 					await stop(thread).catch(() => {})
@@ -342,6 +400,21 @@ export default async function (amp: PluginAPI) {
 	}
 }
 
+// The worktree's `origin` as a github.com `owner/name`, or none for another host or no remote.
+function githubRepository(cwd: string): Promise<string | undefined> {
+	return new Promise((resolve) => {
+		const child = spawn('git', ['remote', 'get-url', 'origin'], { cwd, stdio: ['ignore', 'pipe', 'ignore'] })
+		let url = ''
+		child.stdout.on('data', (chunk: Buffer) => (url += chunk.toString()))
+		child.on('error', () => resolve(undefined))
+		child.on('close', () => {
+			const match = /github\.com[:/]([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(url.trim())
+			const repository = match ? `${match[1]}/${match[2]}` : undefined
+			resolve(repository && /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/.test(repository) ? repository : undefined)
+		})
+	})
+}
+
 function defaultAccount(): string | undefined {
 	return process.env.TUIST_MAC_ACCOUNT || process.env.TUIST_OIDC_ACCOUNT || undefined
 }
@@ -374,11 +447,11 @@ function checkCLI(cwd: string): Promise<void> {
 		cliChecked = runCLI(['sandbox', '--help'], { cwd }).then(
 			(help) => {
 				if (!/^\s+sync\s/m.test(help.output)) {
-					throw new Error(`This Tuist CLI (${CLI}) has no \`tuist sandbox sync\`. Install Tuist 4.218.0 or later; see ${DOCS}.`)
+					throw new Error(`This Tuist CLI (${CLI}) has no \`tuist sandbox sync\`. Install the latest Tuist release; see ${DOCS}.`)
 				}
 			},
 			(error: NodeJS.ErrnoException) => {
-				throw error.code === 'ENOENT' ? new Error(`The Tuist CLI (${CLI}) is not installed. Install Tuist 4.218.0 or later; see ${DOCS}.`) : error
+				throw error.code === 'ENOENT' ? new Error(`The Tuist CLI (${CLI}) is not installed. Install the latest Tuist release; see ${DOCS}.`) : error
 			},
 		)
 		cliChecked.catch(() => {

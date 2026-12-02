@@ -35,6 +35,7 @@ defmodule Tuist.AccountsTest do
   alias Tuist.Kura.Server
   alias Tuist.Kura.UsageEvent
   alias Tuist.Kura.Workers.ProvisionOnDemandWorker
+  alias Tuist.Marketing.Attribution.SignupAttribution
   alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Runners.Profiles, as: RunnerProfiles
@@ -76,8 +77,8 @@ defmodule Tuist.AccountsTest do
       AccountsFixtures.user_fixture(created_at: DateTime.add(start_at, -1, :second))
       at_end = AccountsFixtures.user_fixture(created_at: end_at)
 
-      assert Accounts.new_users_in_period(start_at, end_at) == [first, later]
-      assert Accounts.new_users_in_period(end_at, DateTime.add(end_at, 1, :hour)) == [at_end]
+      assert Enum.map(Accounts.new_users_in_period(start_at, end_at), & &1.id) == [first.id, later.id]
+      assert Enum.map(Accounts.new_users_in_period(end_at, DateTime.add(end_at, 1, :hour)), & &1.id) == [at_end.id]
     end
 
     test "returns an empty list when no users were created in the period" do
@@ -1030,6 +1031,115 @@ defmodule Tuist.AccountsTest do
       assert reloaded_org.oauth2_encrypted_client_secret == plain_secret
     end
 
+    test "switching to private_key_jwt keeps the stored client secret as a fallback until the key first works" do
+      stub(Environment, :sso_client_assertion_private_keys, fn -> rsa_private_key_pem() end)
+      user = AccountsFixtures.user_fixture()
+
+      organization =
+        AccountsFixtures.organization_fixture(
+          creator: user,
+          sso_provider: :okta,
+          sso_organization_id: "test.okta.com",
+          oauth2_client_id: "test_client_id",
+          oauth2_client_secret: "old_secret"
+        )
+
+      assert {:ok, updated_org} =
+               Accounts.update_sso_configuration(organization.id, :okta, %{
+                 "oauth2_client_authentication_method" => "private_key_jwt"
+               })
+
+      {:ok, reloaded_org} = Accounts.get_organization_by_id(updated_org.id)
+      assert reloaded_org.oauth2_client_authentication_method == :private_key_jwt
+
+      assert {:ok, %{client_authentication: :private_key_jwt, fallback_client_secret: "old_secret"}} =
+               Accounts.oauth2_config_for_organization(reloaded_org)
+
+      assert Accounts.delete_oauth2_client_secret_after_key_sign_in(reloaded_org) == 1
+      {:ok, reloaded_org} = Accounts.get_organization_by_id(updated_org.id)
+      assert is_nil(reloaded_org.oauth2_encrypted_client_secret)
+
+      assert {:ok, %{client_authentication: :private_key_jwt, fallback_client_secret: nil}} =
+               Accounts.oauth2_config_for_organization(reloaded_org)
+    end
+
+    test "keeps the client secret of an organization that switched back before its key first worked" do
+      stub(Environment, :sso_client_assertion_private_keys, fn -> rsa_private_key_pem() end)
+      user = AccountsFixtures.user_fixture()
+
+      organization =
+        AccountsFixtures.organization_fixture(
+          creator: user,
+          sso_provider: :okta,
+          sso_organization_id: "test.okta.com",
+          oauth2_client_id: "test_client_id",
+          oauth2_client_secret: "old_secret"
+        )
+
+      {:ok, switched} =
+        Accounts.update_sso_configuration(organization.id, :okta, %{oauth2_client_authentication_method: :private_key_jwt})
+
+      {:ok, _} =
+        Accounts.update_sso_configuration(organization.id, :okta, %{
+          oauth2_client_authentication_method: :client_secret_basic
+        })
+
+      # A sign-in that started before the admin switched back must not delete the secret.
+      assert Accounts.delete_oauth2_client_secret_after_key_sign_in(switched) == 0
+      {:ok, reloaded_org} = Accounts.get_organization_by_id(organization.id)
+
+      assert {:ok, %{client_authentication: {:client_secret_basic, "old_secret"}, fallback_client_secret: nil}} =
+               Accounts.oauth2_config_for_organization(reloaded_org)
+    end
+
+    test "configures private_key_jwt without a client secret" do
+      stub(Environment, :sso_client_assertion_private_keys, fn -> rsa_private_key_pem() end)
+      organization = AccountsFixtures.organization_fixture(creator: AccountsFixtures.user_fixture())
+
+      assert {:ok, updated_org} =
+               Accounts.update_sso_configuration(organization.id, :okta, %{
+                 oauth2_client_id: "test_client_id",
+                 oauth2_client_authentication_method: :private_key_jwt,
+                 sso_organization_id: "test.okta.com"
+               })
+
+      assert updated_org.oauth2_client_authentication_method == :private_key_jwt
+      assert is_nil(updated_org.oauth2_encrypted_client_secret)
+    end
+
+    test "rejects private_key_jwt when the server has no signing keys" do
+      stub(Environment, :sso_client_assertion_private_keys, fn -> nil end)
+      organization = AccountsFixtures.organization_fixture(creator: AccountsFixtures.user_fixture())
+
+      assert {:error, changeset} =
+               Accounts.update_sso_configuration(organization.id, :okta, %{
+                 oauth2_client_id: "test_client_id",
+                 oauth2_client_authentication_method: :private_key_jwt,
+                 sso_organization_id: "test.okta.com"
+               })
+
+      assert %{oauth2_client_authentication_method: [_]} = errors_on(changeset)
+    end
+
+    test "switching back to a client secret requires one" do
+      stub(Environment, :sso_client_assertion_private_keys, fn -> rsa_private_key_pem() end)
+      organization = AccountsFixtures.organization_fixture(creator: AccountsFixtures.user_fixture())
+
+      {:ok, organization} =
+        Accounts.update_sso_configuration(organization.id, :okta, %{
+          oauth2_client_id: "test_client_id",
+          oauth2_client_authentication_method: :private_key_jwt,
+          sso_organization_id: "test.okta.com"
+        })
+
+      assert {:error, changeset} =
+               Accounts.update_sso_configuration(organization.id, :okta, %{
+                 oauth2_client_authentication_method: :client_secret_basic
+               })
+
+      assert %{oauth2_encrypted_client_secret: ["can't be blank"]} = errors_on(changeset)
+    end
+
     test "returns error when organization doesn't exist" do
       result =
         Accounts.update_sso_configuration(999_999, :okta, %{
@@ -1146,7 +1256,7 @@ defmodule Tuist.AccountsTest do
       assert config.site == "https://auth.example.com"
       assert config.provider_organization_id == "https://auth.example.com"
       assert config.client_id == "test_client_id"
-      assert config.client_secret == "test_client_secret"
+      assert config.client_authentication == {:client_secret_basic, "test_client_secret"}
       assert config.authorize_url == "https://auth.example.com/oauth2/authorize"
       assert config.token_url == "https://auth.example.com/oauth2/token"
       assert config.user_info_url == "https://auth.example.com/oauth2/userinfo"
@@ -1168,10 +1278,24 @@ defmodule Tuist.AccountsTest do
       assert config.site == "https://dev-example.okta.com"
       assert config.provider_organization_id == "dev-example.okta.com"
       assert config.client_id == "test_client_id"
-      assert config.client_secret == "test_client_secret"
+      assert config.client_authentication == {:client_secret_basic, "test_client_secret"}
       assert config.authorize_url == "https://dev-example.okta.com/oauth2/v1/authorize"
       assert config.token_url == "https://dev-example.okta.com/oauth2/v1/token"
       assert config.user_info_url == "https://dev-example.okta.com/oauth2/v1/userinfo"
+    end
+
+    test "returns error for a client-secret organization without a secret" do
+      organization = %Organization{
+        sso_provider: :oauth2,
+        sso_organization_id: "https://auth.example.com",
+        oauth2_client_id: "test_client_id",
+        oauth2_client_authentication_method: :client_secret_basic,
+        oauth2_authorize_url: "https://auth.example.com/oauth2/authorize",
+        oauth2_token_url: "https://auth.example.com/oauth2/token",
+        oauth2_user_info_url: "https://auth.example.com/oauth2/userinfo"
+      }
+
+      assert {:error, :oauth2_not_configured} = Accounts.oauth2_config_for_organization(organization)
     end
 
     test "returns error for a non-OAuth2 organization" do
@@ -2351,7 +2475,7 @@ defmodule Tuist.AccountsTest do
         :ok
       end)
 
-      expect(Tuist.Storage, :delete_all_objects, 3, fn prefix, _actor ->
+      expect(Tuist.Storage, :delete_all_objects, 4, fn prefix, _actor ->
         send(test_pid, {:purged, prefix})
         {:ok, 0}
       end)
@@ -2363,6 +2487,7 @@ defmodule Tuist.AccountsTest do
       assert_receive {:kura_teardown, account_id, {:ok, _account}}
       assert account_id == account.id
       assert_receive {:purged, "runner-volume-masters/" <> _}
+      assert_receive {:purged, "runner-actions-cache/" <> _}
       assert_receive {:purged, "runner-gitlab-cache/" <> _}
       assert_receive {:purged, "sandbox-archives/" <> _}
     end
@@ -2442,6 +2567,27 @@ defmodule Tuist.AccountsTest do
   end
 
   describe "create_user/1" do
+    test "flags ARTEX-style probe sign-ups for review without refusing them" do
+      handle = "i#{10_000 + rem(TuistTestSupport.Utilities.unique_integer(), 90_000)}canary"
+
+      log =
+        capture_log([level: :warning], fn ->
+          assert {:ok, user} = Accounts.create_user(unique_user_email(), handle: handle)
+          send(self(), {:account_id, user.account.id})
+        end)
+
+      assert_received {:account_id, account_id}
+      assert log =~ "threat indicator observed"
+      assert log =~ "threat_indicator=name:intent_id"
+      assert log =~ "threat_subject=account:#{account_id}"
+    end
+
+    test "does not flag an ordinary sign-up" do
+      log = capture_log([level: :warning], fn -> user_fixture() end)
+
+      refute log =~ "threat indicator observed"
+    end
+
     test "suffixes reserved email-derived handles and retries collisions" do
       stub(Environment, :tuist_hosted?, fn -> false end)
 
@@ -2455,6 +2601,25 @@ defmodule Tuist.AccountsTest do
         assert {:ok, second} = Accounts.create_user("#{local}@second.example.com", password: valid_user_password())
         assert second.account.name == handle <> "2"
       end
+    end
+
+    test "stores a campaign of many-code-point characters, cut to fit its column" do
+      # Each "é" here is two code points: 200 graphemes overflow varchar(255).
+      campaign = String.duplicate("e\u0301", 300)
+      attribution = Tuist.Marketing.Attribution.from_params(%{"utm_source" => "chatgpt.com", "utm_campaign" => campaign})
+
+      assert {:ok, user} = Accounts.create_user(unique_user_email(), attribution: attribution)
+
+      stored = Repo.get!(SignupAttribution, user.id)
+      assert stored.source == "chatgpt.com"
+      assert length(String.codepoints(stored.campaign)) == 200
+    end
+
+    test "signs the user up without an attribution that does not fit its columns" do
+      attribution = %{source: "chatgpt.com", campaign: String.duplicate("a", 256)}
+
+      assert {:ok, user} = Accounts.create_user(unique_user_email(), attribution: attribution)
+      assert Repo.get(SignupAttribution, user.id) == nil
     end
 
     test "still rejects an explicitly requested reserved handle" do
@@ -3166,7 +3331,6 @@ defmodule Tuist.AccountsTest do
       refute Accounts.get_user_by_session_token(squatter_session)
       assert_receive %Broadcast{event: "disconnect"}
       refute Accounts.get_device_code(device_code)
-      refute Accounts.get_user_by_token(squatted.token)
       assert {:error, _} = Tuist.Guardian.resource_from_token(squatter_refresh, %{"typ" => "refresh"})
     end
 
@@ -3242,7 +3406,6 @@ defmodule Tuist.AccountsTest do
       Repo.insert!(user_token)
 
       {:ok, _} = Accounts.reset_user_password(token, %{"password" => "reset StrongP@ss 2038"})
-      refute Accounts.get_user_by_token(squatted.token)
       assert {:error, _} = Tuist.Guardian.resource_from_token(squatter_refresh, %{"typ" => "refresh"})
     end
 
@@ -4701,13 +4864,13 @@ defmodule Tuist.AccountsTest do
       assert {:ok, _organization} = Accounts.get_organization_by_id(organization.id)
     end
 
-    test "purges the account's runner cache-volume masters, GitLab caches and sandbox archives from object storage" do
+    test "purges the account's runner cache-volume masters, Actions and GitLab caches and sandbox archives from object storage" do
       # Given
       user = AccountsFixtures.user_fixture()
       account = Accounts.get_account_from_user(user)
       test_pid = self()
 
-      expect(Tuist.Storage, :delete_all_objects, 3, fn prefix, _actor ->
+      expect(Tuist.Storage, :delete_all_objects, 4, fn prefix, _actor ->
         send(test_pid, {:purged, prefix})
         {:ok, 0}
       end)
@@ -4717,6 +4880,8 @@ defmodule Tuist.AccountsTest do
 
       # Then
       assert_receive {:purged, "runner-volume-masters/" <> rest}
+      assert rest == "#{account.id}/"
+      assert_receive {:purged, "runner-actions-cache/" <> rest}
       assert rest == "#{account.id}/"
       assert_receive {:purged, gitlab_cache_prefix}
       assert gitlab_cache_prefix == "runner-gitlab-cache/#{account.id}/"
@@ -6982,6 +7147,63 @@ defmodule Tuist.AccountsTest do
     end
   end
 
+  describe "mfa_requirement/2" do
+    setup do
+      %{user: AccountsFixtures.user_fixture()}
+    end
+
+    test "is satisfied when no organization requires a second factor yet", %{user: user} do
+      later = DateTime.add(Tuist.Time.utc_now(), 7, :day)
+      member_of(user, mfa_required_at: DateTime.truncate(later, :second))
+
+      # The grace period has not ended, so even a sign-in without one passes.
+      assert Accounts.mfa_requirement(user, nil) == :ok
+      assert Accounts.mfa_requirement(user, session(user, %{auth_method: :password})) == :ok
+    end
+
+    test "names the organization whose requirement the session doesn't meet", %{user: user} do
+      earlier = DateTime.truncate(DateTime.add(Tuist.Time.utc_now(), -1, :day), :second)
+      organization = member_of(user, mfa_required_at: earlier)
+      organization_id = organization.id
+
+      assert {:mfa_required, %{id: ^organization_id}} =
+               Accounts.mfa_requirement(user, session(user, %{auth_method: :password}))
+
+      # Password API sign-ins prove no factor at all.
+      assert {:mfa_required, %{id: ^organization_id}} = Accounts.mfa_requirement(user, nil)
+
+      # A passkey sign-in or a passed challenge does.
+      verified = %{auth_method: :passkey, mfa_verified_at: DateTime.truncate(Tuist.Time.utc_now(), :second)}
+      assert Accounts.mfa_requirement(user, session(user, verified)) == :ok
+    end
+
+    test "accepts a sign-in through the provider of an organization enforcing SSO", %{user: user} do
+      earlier = DateTime.truncate(DateTime.add(Tuist.Time.utc_now(), -1, :day), :second)
+
+      organization =
+        member_of(user,
+          mfa_required_at: earlier,
+          sso_enforced: true,
+          sso_provider: :google,
+          sso_organization_id: "example.com"
+        )
+
+      assert Accounts.mfa_requirement(user, session(user, sso_auth(organization))) == :ok
+
+      # The same provider sign-in without enforcement leaves the second factor
+      # to Tuist, so it doesn't count.
+      Repo.update!(Ecto.Changeset.change(organization, sso_enforced: false))
+      assert {:mfa_required, _} = Accounts.mfa_requirement(user, session(user, sso_auth(organization)))
+    end
+
+    test "ignores organizations the user does not belong to", %{user: user} do
+      earlier = DateTime.truncate(DateTime.add(Tuist.Time.utc_now(), -1, :day), :second)
+      member_of(AccountsFixtures.user_fixture(), mfa_required_at: earlier)
+
+      assert Accounts.mfa_requirement(user, nil) == :ok
+    end
+  end
+
   describe "sso_enforced_for_email?/1" do
     test "returns true when the existing user belongs to an SSO-enforced organization" do
       email = AccountsFixtures.unique_user_email()
@@ -7165,5 +7387,9 @@ defmodule Tuist.AccountsTest do
       assert Accounts.get_account_ids_by_handles([account.name, downcased, "no-such-account-#{account.id}"]) ==
                %{account.name => account.id, downcased => account.id}
     end
+  end
+
+  defp rsa_private_key_pem do
+    2048 |> X509.PrivateKey.new_rsa() |> X509.PrivateKey.to_pem()
   end
 end

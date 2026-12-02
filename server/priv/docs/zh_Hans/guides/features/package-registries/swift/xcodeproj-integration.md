@@ -1,8 +1,8 @@
 ---
 {
-  "title": "使用基于 XcodeProj 的包集成的生成项目",
-  "titleTemplate": ":title · Swift · Package Registries · Features · Guides · Tuist",
-  "description": "在生成的项目中使用带有基于 XcodeProj 的包集成的 Tuist Registry。"
+  "title": "使用基于 XcodeProj 的包集成生成项目",
+  "titleTemplate": ":title · Swift · 包注册表 · 功能 · 指南 · Tuist",
+  "description": "在生成的项目中使用 Tuist Registry 与基于 XcodeProj 的包集成。"
 }
 ---
 # 使用基于 XcodeProj 的包集成生成的项目 {#generated-project-with-xcodeproj-based-integration}

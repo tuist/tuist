@@ -22,7 +22,7 @@ defmodule TuistWeb.Marketing.ComparisonControllerTest do
 
         links = Floki.attribute(content, "a", "href")
 
-        for link <- ["/cache", "/tests", "/compute", "/pricing", "/compare", "/en/docs/guides/get-started"] do
+        for link <- ["/cache", "/tests", "/runners", "/pricing", "/compare", "/en/docs/guides/get-started"] do
           assert link in links
         end
 
@@ -63,7 +63,7 @@ defmodule TuistWeb.Marketing.ComparisonControllerTest do
     end
 
     for slug <-
-          ~w(appcircle bitrise blacksmith buildbuddy buildjet circleci cirun codemagic depot runs-on ubicloud warpbuild) do
+          ~w(appcircle bitrise blacksmith buildbuddy buildjet circleci cirun codemagic depot engflow runs-on ubicloud warpbuild xcode-cloud) do
       assert ("/compare/" <> slug) in links
     end
   end
@@ -72,18 +72,23 @@ defmodule TuistWeb.Marketing.ComparisonControllerTest do
     hub_links = conn |> get("/compare") |> html_response(200) |> Floki.parse_document!() |> Floki.attribute("a", "href")
     xml = conn |> get("/sitemap.xml") |> response(200)
 
-    for {slug, title, migration_link} <- [
-          {"xcodegen", "XcodeGen vs Tuist: keep XcodeGen, add build infrastructure",
-           "/en/docs/guides/features/projects/adoption/migrate/xcodegen-project"},
+    for {slug, title, migration_link, reviewed_on} <- [
+          {"xcodegen", "XcodeGen vs Tuist: install, project.yml, and faster Xcode builds",
+           "/en/docs/guides/features/projects/adoption/migrate/xcodegen-project", "2026-11-25"},
           {"nx", "Nx vs Tuist: monorepo task runner and build infrastructure",
-           "/en/docs/guides/features/cache/gradle-cache"}
+           "/en/docs/guides/features/cache/gradle-cache", "2026-11-12"},
+          {"swift-package-manager", "Swift Package Manager vs Tuist: modularize with SPM or a Tuist project",
+           "/en/docs/guides/features/projects/adoption/migrate/swift-package", "2026-11-15"}
         ] do
       path = "/compare/" <> slug
       document = conn |> get(path) |> html_response(200) |> Floki.parse_document!()
       content = Floki.find(document, "#marketing-comparison [data-part=content]")
 
       assert path in hub_links
-      assert xml =~ ~r|<loc>#{Regex.escape(Tuist.Environment.app_url(path: path))}</loc>\s*<lastmod>2026-11-12</lastmod>|
+
+      assert xml =~
+               ~r|<loc>#{Regex.escape(Tuist.Environment.app_url(path: path))}</loc>\s*<lastmod>#{reviewed_on}</lastmod>|
+
       assert document |> Floki.find("h1") |> Floki.text() == title
       assert Floki.text(content) =~ String.trim_trailing(@definition, ".")
       assert migration_link in Floki.attribute(content, "a", "href")

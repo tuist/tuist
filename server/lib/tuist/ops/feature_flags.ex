@@ -26,25 +26,38 @@ defmodule Tuist.Ops.FeatureFlags do
     {:bazel_remote_execution, "account",
      "Opt-in Linux Bazel execution; configured capacity and project grants still apply."},
     {:immutable_shard_reports, "account",
-     "Opt-in immutable shard plans; Mix projects and coverage-enabled accounts remain excluded."},
+     "Disabled in code until immutable shard plans support coverage and test selection; the toggle has no effect."},
     {:runner_shard_storage, "account",
-     "Opt-in Linux Mix/Cargo plans to runner-local storage; existing plans keep their store."},
-    {:kura_positive_fence, "account",
-     "Opt-in managed positive-fence serving authority. Activation is sticky; disabling cannot restore legacy serving."},
+     "Opt-in Linux Mix/Cargo plans and rack Mac plans to their runner site's store; existing plans keep their store."},
+    {:public_shard_storage, "account",
+     "Opt-in Xcode/Mix/Cargo plans to public shard storage; custom S3 and eligible private stores take priority. Existing plans keep their store."},
+    {:kura_replica_spread, "account",
+     "Opt-in one Kura replica per host in co-locating regions; existing pairs move their standby once a host can take it."},
     {:kura_placement_served_signal, "account", "Opt-in placement using served-region signals."},
     {:kura_thin_volumes, "account",
      "Opt-in thin encrypted Kura volumes in regions listed in TUIST_KURA_THIN_REGIONS; other regions ignore it."},
     {:kura_stable_hostname, "account", "Stable cache hostname opt-in; canary enables automatically."},
-    {:runners, "account", "Managed runners opt-in on canary/production; enabled elsewhere."},
+    {:legacy_cache_clients_on_kura, "account",
+     "Hands clients still routed to the legacy cache nodes the account's stable Kura hostname instead."},
+    {:runner_concurrency_growth_paused, "account",
+     "Enabling pauses automatic runner concurrency growth, globally or for one account; existing limits are preserved."},
+    {:sandbox_concurrency_growth, "account",
+     "Opt-in automatic growth of a paid account's Linux and macOS sandbox limits; existing limits are never reduced."},
     {:runner_site_cache, "account", "Opt-in site-local runner caches."},
+    {:runner_xcode_bundle_rollout, "account",
+     "Routes the account's Tahoe macOS profiles to the rack pool of an Xcode bundle in rollout holding their Xcode."},
     {:runner_site_cache_pinned, "account",
      "Gives a site account its site-local runner cache without site cache traffic; capacity still applies."},
     {:runner_site_cache_excluded, "account",
      "Tears down an account's site-local runner caches; its jobs still run at the site."},
-    {:runner_site, "account", "Opt-in site runners; staging/canary enable automatically."},
-    {:xcode_coverage, "account", "Coverage opt-in on canary/production; enabled elsewhere."},
+    {:runner_site, "account", "Site-local runner cache for site runners; staging/canary enable automatically."},
+    {:runner_actions_cache, "account",
+     "GitHub Actions cache served by Linux runner hosts; opt-in on production, enabled elsewhere."},
     {:test_impact_analysis, "account",
      "Coverage-based test selection opt-in on canary/production; enabled elsewhere. Needs coverage."},
+    {:snapshots, "account", "Hosted snapshot testing opt-in on canary/production; enabled elsewhere."},
+    {:snapshots_rack_storage, "account",
+     "Opt-in rack Mac snapshot uploads, downloads and comparison reads to the rack's snapshot store; images are still copied to the account's storage after each verdict."},
     {:kura_account_endpoint_migration, "account",
      "Opt-in account endpoint migration. Disabling freezes deployed routing, rather than reverting it."},
     {:kura_account_rename, "account",
@@ -59,6 +72,12 @@ defmodule Tuist.Ops.FeatureFlags do
     {:runner_pod_reconciliation_paused, "global", "Enabling pauses runner pod reconciliation."}
   ]
 
+  # Flags outside the catalog, including ones a write creates, have no known
+  # actor type or feature helper: their gates may target accounts or projects,
+  # and evaluation reports only catalog flags. Names follow the legacy ops UI.
+  @uncataloged_name ~r/\A\w{1,255}\z/
+  @uncataloged_description "Not in the operator catalog: its gates are applied as written, by name, and it is not evaluated."
+
   @fields ~w(operation scope account_id project_id percentage expected_revision reason change_id actor interface)
 
   @evaluators %{
@@ -66,17 +85,23 @@ defmodule Tuist.Ops.FeatureFlags do
     bazel_remote_execution: {FeatureFlags, :bazel_remote_execution_enabled?},
     immutable_shard_reports: {FeatureFlags, :immutable_shard_reports_enabled?},
     runner_shard_storage: {FeatureFlags, :runner_shard_storage_enabled?},
-    kura_positive_fence: {FeatureFlags, :kura_positive_fence_enabled?},
+    public_shard_storage: {FeatureFlags, :public_shard_storage_enabled?},
+    kura_replica_spread: {FeatureFlags, :kura_replica_spread_enabled?},
     kura_placement_served_signal: {FeatureFlags, :kura_placement_served_signal_enabled?},
     kura_thin_volumes: {FeatureFlags, :kura_thin_volumes_enabled?},
     kura_stable_hostname: {FeatureFlags, :kura_stable_hostname_enabled?},
-    runners: {FeatureFlags, :runners_enabled?},
+    legacy_cache_clients_on_kura: {FeatureFlags, :legacy_cache_clients_on_kura_enabled?},
+    runner_concurrency_growth_paused: {FeatureFlags, :runner_concurrency_growth_enabled?},
+    sandbox_concurrency_growth: {FeatureFlags, :sandbox_concurrency_growth_enabled?},
     runner_site_cache: {FeatureFlags, :runner_site_cache_enabled?},
+    runner_xcode_bundle_rollout: {FeatureFlags, :runner_xcode_bundle_rollout_enabled?},
     runner_site_cache_pinned: {FeatureFlags, :runner_site_cache_pinned?},
     runner_site_cache_excluded: {FeatureFlags, :runner_site_cache_excluded?},
     runner_site: {FeatureFlags, :runner_site_enabled?},
-    xcode_coverage: {FeatureFlags, :xcode_coverage_enabled?},
+    runner_actions_cache: {FeatureFlags, :runner_actions_cache_enabled?},
     test_impact_analysis: {FeatureFlags, :test_impact_analysis_account_enabled?},
+    snapshots: {FeatureFlags, :snapshots_enabled?},
+    snapshots_rack_storage: {FeatureFlags, :snapshots_rack_storage_enabled?},
     kura_account_endpoint_migration: {Identity, :endpoint_migration_enabled?},
     kura_account_rename: {Identity, :rename_allowed?},
     build_entities: {FeatureFlags, :build_entities_enabled?},
@@ -85,13 +110,28 @@ defmodule Tuist.Ops.FeatureFlags do
     public_page_challenge_kill_switch: {FeatureFlags, :public_page_challenge_enabled?}
   }
   @effective_names %{
+    runner_concurrency_growth_paused: :runner_concurrency_growth,
     kura_rollout_orchestration_kill_switch: :kura_rollout_orchestration,
     turnstile_kill_switch: :turnstile,
     public_page_challenge_kill_switch: :public_page_challenge
   }
 
   def list do
-    {:ok, %{flags: snapshots(@catalog)}}
+    cataloged = Enum.map(@catalog, fn {name, _, _} -> Atom.to_string(name) end)
+
+    names =
+      Repo.all(
+        from(r in Record,
+          where: r.flag_name not in ^cataloged,
+          distinct: true,
+          order_by: r.flag_name,
+          select: r.flag_name
+        )
+      )
+
+    uncataloged = for name <- names, {:ok, entry} <- [entry(name)], do: entry
+
+    {:ok, %{flags: snapshots(@catalog ++ uncataloged)}}
   end
 
   def get(name) do
@@ -343,12 +383,17 @@ defmodule Tuist.Ops.FeatureFlags do
 
   defp entry(name) when is_binary(name) do
     case Enum.find(@catalog, fn {atom, _, _} -> Atom.to_string(atom) == name end) do
-      nil -> {:error, :unknown_flag}
-      entry -> {:ok, entry}
+      nil ->
+        if Regex.match?(@uncataloged_name, name),
+          do: {:ok, {String.to_atom(name), "any", @uncataloged_description}},
+          else: {:error, :invalid_flag_name}
+
+      entry ->
+        {:ok, entry}
     end
   end
 
-  defp entry(_), do: {:error, :unknown_flag}
+  defp entry(_), do: {:error, :invalid_flag_name}
 
   defp validate_request(params) when is_map(params) do
     with true <- Enum.all?(Map.keys(params), &(&1 in @fields)),
@@ -379,22 +424,22 @@ defmodule Tuist.Ops.FeatureFlags do
       else: {:error, :invalid_target}
   end
 
-  defp gate({_, "account", _}, %{"scope" => "account", "account_id" => id} = params)
-       when is_integer(id) and id > 0 and id <= 9_223_372_036_854_775_807 do
+  defp gate({_, actor_type, _}, %{"scope" => "account", "account_id" => id} = params)
+       when actor_type in ["account", "any"] and is_integer(id) and id > 0 and id <= 9_223_372_036_854_775_807 do
     if target_fields(params) == %{"account_id" => id} and Repo.exists?(from(a in Account, where: a.id == ^id)),
       do: {:ok, Gate.new(:actor, %Account{id: id}, params["operation"] == "enable")},
       else: {:error, :invalid_target}
   end
 
-  defp gate({_, "project", _}, %{"scope" => "project", "project_id" => id} = params)
-       when is_integer(id) and id > 0 and id <= 9_223_372_036_854_775_807 do
+  defp gate({_, actor_type, _}, %{"scope" => "project", "project_id" => id} = params)
+       when actor_type in ["project", "any"] and is_integer(id) and id > 0 and id <= 9_223_372_036_854_775_807 do
     if target_fields(params) == %{"project_id" => id} and Repo.exists?(from(p in Project, where: p.id == ^id)),
       do: {:ok, Gate.new(:actor, %Project{id: id}, params["operation"] == "enable")},
       else: {:error, :invalid_target}
   end
 
   defp gate({_, actor_type, _}, %{"scope" => "percentage", "operation" => "enable", "percentage" => percentage} = params)
-       when actor_type in ["account", "project"] and is_number(percentage) and percentage > 0 and percentage < 100 and
+       when actor_type != "global" and is_number(percentage) and percentage > 0 and percentage < 100 and
               percentage / 100 > 0 and percentage / 100 < 1 do
     if target_fields(params) == %{"percentage" => percentage},
       do: {:ok, Gate.new(:percentage_of_actors, percentage / 100)},
@@ -402,7 +447,7 @@ defmodule Tuist.Ops.FeatureFlags do
   end
 
   defp gate({_, actor_type, _}, %{"scope" => "percentage", "operation" => "clear"} = params)
-       when actor_type in ["account", "project"] do
+       when actor_type != "global" do
     if target_fields(params) == %{},
       do: {:ok, Gate.new(:percentage_of_actors, 0.5)},
       else: {:error, :invalid_target}

@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""SSH from an Amp orb to one of Tuist's macOS or OVH Linux hosts, after a person
+approves it.
+
+Orbs are not on the tailnet, which the macOS hosts accept :22 only from. This helper
+makes a throwaway key, stores the certificate tuist-ops signs for it, and
+tunnels ssh through the kube-impersonator's `/orb-ssh/<machine>` route on
+`kube-orb-<env>.tuist.dev`, authenticated by the thread's own Amp workload
+identity token (see kube-impersonator/orb_ssh.go).
+
+    infra/k8s/orb-host-ssh key
+        Print this thread's public key (made once, kept in the orb).
+    Atlas request_host_ssh(env, machine, thread_id, intent, duration_minutes, public_key)
+        First call returns an approval link for the person; after they approve,
+        the identical call returns `certificate`.
+    infra/k8s/orb-host-ssh cert <machine> <<<"$certificate"
+        Store the certificate.
+    infra/k8s/orb-host-ssh ssh <env> <machine> [command ...]
+        Log in as tuist-diag, or run one command.
+
+`proxy <env> <machine>` is the ProxyCommand ssh runs; never run it by hand.
+The private key never leaves the orb and is never printed.
+"""
+
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+
+GATEWAYS = {
+    "staging": "kube-orb-staging.tuist.dev",
+    "canary": "kube-orb-canary.tuist.dev",
+    "production": "kube-orb-prod.tuist.dev",
+}
+HOST_USER = "tuist-diag"
+
+
+def state_dir():
+    thread = os.environ.get("AMP_CURRENT_THREAD_ID") or "default"
+    path = os.path.join(os.path.expanduser("~"), ".cache", "orb-host-ssh", thread)
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
+
+
+def key_path():
+    return os.path.join(state_dir(), "id_ed25519")
+
+
+def cert_path(machine):
+    return os.path.join(state_dir(), machine + "-cert.pub")
+
+
+def check_machine(machine):
+    if not machine or len(machine) > 63 or not all(c.isdigit() or ("a" <= c <= "z") or c == "-" for c in machine):
+        sys.exit(f"orb-host-ssh: {machine!r} is not a Machine name")
+    return machine
+
+
+def gateway(env):
+    if env not in GATEWAYS:
+        sys.exit(f"orb-host-ssh: env must be one of {', '.join(GATEWAYS)}")
+    return GATEWAYS[env]
+
+
+def cmd_key():
+    path = key_path()
+    if not os.path.exists(path):
+        subprocess.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "orb-host-ssh", "-f", path],
+            check=True,
+        )
+    with open(path + ".pub") as f:
+        print(f.read().strip())
+
+
+def cmd_cert(machine):
+    check_machine(machine)
+    cert = sys.stdin.read().strip()
+    if not cert.startswith("ssh-ed25519-cert-v01@openssh.com "):
+        sys.exit("orb-host-ssh: pipe in the `certificate` request_host_ssh returned")
+    with open(cert_path(machine), "w") as f:
+        f.write(cert + "\n")
+    subprocess.run(["ssh-keygen", "-L", "-f", cert_path(machine)], check=True)
+
+
+def cmd_ssh(env, machine, command):
+    gateway(env)
+    check_machine(machine)
+    if not os.path.exists(cert_path(machine)):
+        sys.exit(f"orb-host-ssh: no certificate for {machine}; request one with Atlas' request_host_ssh first")
+    self_path = os.path.abspath(__file__)
+    args = [
+        "ssh",
+        "-i", key_path(),
+        "-o", f"CertificateFile={cert_path(machine)}",
+        "-o", "IdentitiesOnly=yes",
+        "-o", "IdentityAgent=none",
+        "-o", "ForwardAgent=no",
+        "-o", "ClearAllForwardings=yes",
+        "-o", f"ProxyCommand={self_path} proxy {env} {machine}",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", f"UserKnownHostsFile={os.path.join(state_dir(), 'known_hosts')}",
+        "-o", "ServerAliveInterval=30",
+        f"{HOST_USER}@{machine}",
+    ] + command
+    os.execvp("ssh", args)
+
+
+def cmd_proxy(env, machine):
+    host = gateway(env)
+    check_machine(machine)
+    # ORB_HOST_SSH_GATEWAY (host:port, plain HTTP) is for local tests only.
+    override = os.environ.get("ORB_HOST_SSH_GATEWAY")
+    token = subprocess.run(
+        ["amp", "orb", "id-token", "--audience", f"https://{host}", "--ttl-seconds", "600"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+    if override:
+        addr, port = override.rsplit(":", 1)
+        sock = socket.create_connection((addr, int(port)), timeout=20)
+    else:
+        raw = socket.create_connection((host, 443), timeout=20)
+        sock = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
+    sock.settimeout(None)
+    sock.sendall(
+        (
+            f"GET /orb-ssh/{machine} HTTP/1.1\r\n"
+            f"Host: {host}\r\n"
+            f"Authorization: Bearer {token}\r\n"
+            "Connection: Upgrade\r\n"
+            "Upgrade: tuist-orb-ssh\r\n\r\n"
+        ).encode()
+    )
+
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(4096)
+        if not chunk:
+            sys.exit("orb-host-ssh: the gateway closed the connection")
+        buf += chunk
+        if len(buf) > 65536:
+            sys.exit("orb-host-ssh: oversized gateway response")
+    head, rest = buf.split(b"\r\n\r\n", 1)
+    status = head.split(b"\r\n", 1)[0].decode(errors="replace")
+    if " 101 " not in status + " ":
+        sys.exit(f"orb-host-ssh: {status}: {rest[:300].decode(errors='replace').strip()}")
+
+    if rest:
+        os.write(1, rest)
+
+    def to_host():
+        try:
+            while True:
+                data = os.read(0, 65536)
+                if not data:
+                    break
+                sock.sendall(data)
+        except OSError:
+            pass
+
+    threading.Thread(target=to_host, daemon=True).start()
+    try:
+        while True:
+            data = sock.recv(65536)
+            if not data:
+                break
+            os.write(1, data)
+    except OSError:
+        pass
+
+
+def main(argv):
+    match argv:
+        case ["key"]:
+            cmd_key()
+        case ["cert", machine]:
+            cmd_cert(machine)
+        case ["ssh", env, machine, *command]:
+            cmd_ssh(env, machine, command)
+        case ["proxy", env, machine]:
+            cmd_proxy(env, machine)
+        case _:
+            sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

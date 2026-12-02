@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -15,9 +16,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/tuist/tuist/infra/sandboxd/pkg/archive"
+	"github.com/tuist/tuist/infra/sandboxd/internal/fakevm"
+	"github.com/tuist/tuist/infra/sandboxd/internal/template"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
+	"github.com/tuist/tuist/infra/sandboxd/internal/vsock"
 )
 
 // objectStore stands in for presigned multipart uploads and downloads.
@@ -26,6 +32,13 @@ type objectStore struct {
 	parts map[int][]byte
 	// gate, when set, holds every part upload until it is closed.
 	gate chan struct{}
+	// gets records each download's Range header.
+	gets []string
+	// slowRanges, when set, delays every ranged download that does not
+	// reach the object's end: the memory and disk chunks, not the tail.
+	slowRanges time.Duration
+	// getGate, when set, holds every download until it is closed.
+	getGate chan struct{}
 }
 
 func newObjectStore(t *testing.T) (*objectStore, *httptest.Server) {
@@ -47,7 +60,26 @@ func newObjectStore(t *testing.T) (*objectStore, *httptest.Server) {
 			store.mu.Unlock()
 			w.Header().Set("ETag", fmt.Sprintf(`"etag-%d"`, number))
 		case http.MethodGet:
-			w.Write(store.object())
+			store.mu.Lock()
+			store.gets = append(store.gets, r.Header.Get("Range"))
+			slow, getGate := store.slowRanges, store.getGate
+			store.mu.Unlock()
+			if getGate != nil {
+				select {
+				case <-getGate:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			end := fmt.Sprintf("-%d", len(store.object())-1)
+			if rng := r.Header.Get("Range"); slow > 0 && rng != "" && !strings.HasSuffix(rng, end) {
+				select {
+				case <-time.After(slow):
+				case <-r.Context().Done():
+					return
+				}
+			}
+			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(store.object()))
 		}
 	}))
 	t.Cleanup(server.Close)
@@ -259,6 +291,9 @@ func TestArchiveDisksRestoresOnAnotherNode(t *testing.T) {
 	}
 
 	other := newHarness(t)
+	// The shared download clones the 1 GiB workspace into each jail, and
+	// fakevm.CopyFile reads whole files.
+	other.m.cloneFile = sparseCopy
 	if err := os.RemoveAll(other.tmplDir); err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +313,143 @@ func TestArchiveDisksRestoresOnAnotherNode(t *testing.T) {
 	}
 	if vm.FileSize(restored) != 1<<30 || string(got) != "project set up" {
 		t.Fatalf("a sandbox created from the archive must hold the snapshot's disks, not the source's later writes; got %q", got)
+	}
+
+	// The archive holds no memory, so it cold boots and can take a cache
+	// drive like a disk-snapshot clone; one with a memory image cannot.
+	other.m.cfg.CacheImageDir = filepath.Join(other.dataDir, "cache-images")
+	if err := os.MkdirAll(other.m.cfg.CacheImageDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other.m.cfg.CacheImageDir, "go-cache"), []byte("warm cache"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	withMemory := *source
+	withMemory.TailOffset, withMemory.TailSHA256 = 1, "00"
+	if _, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: "warm-cached", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: &withMemory, CacheImage: "go-cache"}); !errors.Is(err, ErrCacheImage) {
+		t.Fatalf("an archive with memory must refuse a cache drive, got %v", err)
+	}
+	if _, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: "cached", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: source, CacheImage: "go-cache"}); err != nil {
+		t.Fatalf("create from the disk snapshot archive with a cache drive: %v", err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(vm.RootDir(other.jailBase, "cached"), "cache.ext4")); string(data) != "warm cache" {
+		t.Fatalf("the restored sandbox must get a clone of the cache image, got %q", data)
+	}
+	cacheDrive := false
+	for _, call := range other.launcher.Last().Calls() {
+		cacheDrive = cacheDrive || call.Path == "/drives/cache"
+	}
+	if !cacheDrive {
+		t.Fatal("the cold boot from the archive must attach the cache drive")
+	}
+	if err := other.m.Delete(ctx, "cached"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A copy on the other node: an archive of another workspace size is
+	// refused and leaves nothing behind, a matching one becomes a disk
+	// snapshot the node clones like one it saved itself.
+	other.m.cloneFile = sparseCopy
+	mismatch := protocol.CopyDisksArgs{SnapshotID: "snap1", Template: "default", WorkspaceGB: 2, FromArchive: source}
+	if _, err := other.m.CopyDisks(ctx, mismatch); !errors.Is(err, ErrArchiveMismatch) {
+		t.Fatalf("copying an archive of another workspace size must fail with a mismatch, got %v", err)
+	}
+	if infos := other.m.DiskSnapshots(); len(infos) != 0 {
+		t.Fatalf("a refused copy must leave no disk snapshot, got %+v", infos)
+	}
+	copyArgs := protocol.CopyDisksArgs{SnapshotID: "snap1", Template: "default", WorkspaceGB: 1, FromArchive: source}
+	if _, err := other.m.CopyDisks(ctx, copyArgs); err != nil {
+		t.Fatalf("copy disks: %v", err)
+	}
+	if infos := other.m.DiskSnapshots(); len(infos) != 1 || infos[0].ID != "snap1" || infos[0].WorkspaceGB != 1 {
+		t.Fatalf("the copy must be listed as the disk snapshot, got %+v", infos)
+	}
+	// A repeated copy keeps the one already there without downloading.
+	if _, err := other.m.CopyDisks(ctx, protocol.CopyDisksArgs{SnapshotID: "snap1", Template: "default", WorkspaceGB: 1, FromArchive: &protocol.ArchiveSource{URL: server.URL + "/gone", Bytes: 1, SHA256: "00"}}); err != nil {
+		t.Fatalf("copying a snapshot the node holds must succeed, got %v", err)
+	}
+	if _, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: "cloned", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromDiskSnapshot: "snap1"}); err != nil {
+		t.Fatalf("create from the copied disk snapshot: %v", err)
+	}
+	cloned, err := os.Open(filepath.Join(vm.RootDir(other.jailBase, "cloned"), "workspace.ext4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cloned.Close()
+	if _, err := cloned.ReadAt(got, 300<<20); err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "project set up" {
+		t.Fatalf("a sandbox cloned from the copy must hold the snapshot's disks, got %q", got)
+	}
+
+	// A burst of creates from the archive on one node downloads it once
+	// and clones each sandbox's disks from that download.
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	store.mu.Lock()
+	store.gets = nil
+	store.getGate = gate
+	store.mu.Unlock()
+	const burst = 3
+	errs := make(chan error, burst)
+	for i := range burst {
+		go func() {
+			_, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: fmt.Sprintf("burst-%d", i), Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: source})
+			errs <- err
+		}()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		other.m.downloadsMu.Lock()
+		waiting := 0
+		for _, d := range other.m.downloads {
+			waiting += d.users
+		}
+		other.m.downloadsMu.Unlock()
+		if waiting == burst {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d creates wait on a shared download", waiting, burst)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	release()
+	for range burst {
+		if err := <-errs; err != nil {
+			t.Fatalf("create in a burst from the archive: %v", err)
+		}
+	}
+	store.mu.Lock()
+	gets := len(store.gets)
+	store.mu.Unlock()
+	if gets != 1 {
+		t.Fatalf("a burst of %d creates must download the archive once, got %d downloads", burst, gets)
+	}
+	for i := range burst {
+		file, err := os.Open(filepath.Join(vm.RootDir(other.jailBase, fmt.Sprintf("burst-%d", i)), "workspace.ext4"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = file.ReadAt(got, 300<<20)
+		file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "project set up" {
+			t.Fatalf("sandbox burst-%d must hold the snapshot's disks, got %q", i, got)
+		}
+	}
+	entries, err := os.ReadDir(other.m.cfg.SnapshotDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), diskSnapshotTmpPrefix) {
+			t.Fatalf("the shared download must leave nothing behind, found %s", entry.Name())
+		}
 	}
 }
 
@@ -311,4 +483,611 @@ func sparseCopy(src, dst string) error {
 		}
 	}
 	return out.Truncate(info.Size())
+}
+
+func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	ctx := context.Background()
+	node := func(compat string) *harness {
+		h := newHarness(t)
+		h.m.cfg.SnapshotCompat = compat
+		h.launcher.SizedMemory = true
+		return h
+	}
+	h := node("zen5")
+	store, server := newObjectStore(t)
+	args := protocol.CreateArgs{SandboxID: "src", Template: "default", VCPUs: 2, MemoryMB: 128, WorkspaceGB: 1}
+	if _, err := h.m.Create(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "src", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	// What the guest had in memory, which the restore must hand back.
+	memPath := filepath.Join(vm.RootDir(h.jailBase, "src"), "mem")
+	mem, err := os.OpenFile(memPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []int64{5 << 20, 33<<20 + 123, 128<<20 - 8192} {
+		if _, err := mem.WriteAt(bytes.Repeat([]byte(fmt.Sprintf("page@%d ", at)), 300), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.Close()
+	want, _ := os.ReadFile(memPath)
+
+	archiveArgs := archiveArgs(server, "src")
+	if res, err := h.m.Archive(ctx, archiveArgs); err != nil || res.TailOffset != 0 {
+		t.Fatalf("an archive the server did not ask memory of answered %+v, %v", res, err)
+	}
+	store.mu.Lock()
+	store.parts = map[int][]byte{}
+	store.mu.Unlock()
+	archiveArgs.Memory = true
+	res, err := h.m.Archive(ctx, archiveArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.TailOffset <= 0 || res.TailOffset >= res.Bytes || res.Compat != "zen5" || res.MemoryBytes != 4*archive.MemoryChunkSize {
+		t.Fatalf("archive result %+v does not describe its memory", res)
+	}
+	if err := h.m.Delete(ctx, "src"); err != nil {
+		t.Fatal(err)
+	}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256}
+
+	other := node("zen5")
+	other.m.cfg.DiffSnapshots = true
+	restore := args
+	restore.SandboxID, restore.FromArchive = "dst", source
+	created, err := other.m.Create(ctx, restore)
+	if err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if !created.MemoryPending {
+		t.Fatal("a warm restore must report its memory as pending")
+	}
+	store.mu.Lock()
+	firstGet := store.gets[0]
+	store.mu.Unlock()
+	if firstGet != fmt.Sprintf("bytes=%d-%d", res.TailOffset, res.Bytes-1) {
+		t.Fatalf("the restore read %q first, not the disk stream", firstGet)
+	}
+	inst := other.launcher.Last()
+	var backend any
+	for _, call := range inst.Calls() {
+		if call.Path == "/actions" {
+			t.Fatal("a warm restore must not boot the kernel")
+		}
+		if call.Path == "/snapshot/load" {
+			backend = call.Body["mem_backend"].(map[string]any)["backend_type"]
+		}
+	}
+	if backend != "Uffd" {
+		t.Fatalf("snapshot loaded with %v memory", backend)
+	}
+	if loaded := other.events.wait(t, protocol.EventMemoryLoaded, 10*time.Second); loaded.SandboxID != "dst" {
+		t.Fatalf("memory_loaded for %q", loaded.SandboxID)
+	}
+	if !bytes.Equal(inst.Memory(), want) {
+		t.Fatal("the restored guest memory differs from the archived image")
+	}
+	// Loaded, the memory is released: the VM no longer depends on this
+	// daemon, so an in-place upgrade keeps it running.
+	if lazy, served := other.m.HandoverBlocked(); lazy != 0 || served != 0 {
+		t.Fatalf("after its memory loaded, a warm restore still blocks a handover: %d lazy, %d served", lazy, served)
+	}
+	// With Diff snapshots, the restore wrote the archived memory to the
+	// jail's memory file and loaded the VM with dirty-page tracking, so its
+	// first pause is a Diff onto that file.
+	if base, err := os.ReadFile(filepath.Join(vm.RootDir(other.jailBase, "dst"), "mem")); err != nil || !bytes.Equal(base, want) {
+		t.Fatalf("the restore's memory base differs from the archived image (%v)", err)
+	}
+	var tracked, snapshotType any
+	if _, err := other.m.Pause(ctx, "dst"); err != nil {
+		t.Fatalf("pause after a warm restore: %v", err)
+	}
+	for _, call := range inst.Calls() {
+		switch call.Path {
+		case "/snapshot/load":
+			tracked = call.Body["track_dirty_pages"]
+		case "/snapshot/create":
+			snapshotType = call.Body["snapshot_type"]
+		}
+	}
+	if tracked != true || snapshotType != "Diff" {
+		t.Fatalf("a warm restore loaded with track_dirty_pages %v and paused with a %v snapshot, want true and Diff", tracked, snapshotType)
+	}
+
+	// A guest whose memory takes longer to fault in from the archive than
+	// BootTimeout, and that answers only once it is all on the node, gets
+	// its BootTimeout after the load instead of a cold boot.
+	slow := node("zen5")
+	slow.m.cfg.BootTimeout = 400 * time.Millisecond
+	store.mu.Lock()
+	store.slowRanges = 800 * time.Millisecond
+	store.mu.Unlock()
+	agent := slow.m.agent
+	slow.m.agent = func(path string) vsock.Agent {
+		return lateAgent{Agent: agent(path), from: time.Now().Add(time.Second)}
+	}
+	restore.SandboxID = "slow"
+	created, err = slow.m.Create(ctx, restore)
+	store.mu.Lock()
+	store.slowRanges = 0
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatalf("restore whose memory loaded slower than BootTimeout: %v", err)
+	}
+	if !created.MemoryPending {
+		t.Fatal("a guest that answered after its memory loaded must resume warm, not cold boot")
+	}
+	if launched := slow.launcher.Instances(); len(launched) != 1 {
+		t.Fatalf("want only the warm restore, launched %d instances", len(launched))
+	}
+
+	// A node that cannot load the VM state cold boots the disks.
+	third := node("zen4")
+	restore.SandboxID = "cold"
+	created, err = third.m.Create(ctx, restore)
+	if err != nil {
+		t.Fatalf("cold restore: %v", err)
+	}
+	if created.MemoryPending {
+		t.Fatal("a cold restore has no memory pending")
+	}
+	for _, call := range third.launcher.Last().Calls() {
+		if call.Path == "/snapshot/load" {
+			t.Fatal("an incompatible node must not load the VM state")
+		}
+	}
+
+	// A node with the same key whose KVM refuses the VM state (as 6.8.0-149
+	// refused 6.8.0-151's MSRs) cold boots the synced disks instead of
+	// failing every restore.
+	refusing := node("zen5")
+	refusing.launcher.RefuseSnapshotLoads = true
+	restore.SandboxID = "refused"
+	created, err = refusing.m.Create(ctx, restore)
+	if err != nil {
+		t.Fatalf("restore on a node that refuses the VM state: %v", err)
+	}
+	if created.MemoryPending {
+		t.Fatal("a cold boot after a refused load has no memory pending")
+	}
+	if launched := refusing.launcher.Instances(); len(launched) != 2 {
+		t.Fatalf("want the refused load and a cold boot, launched %d instances", len(launched))
+	}
+	booted := false
+	for _, call := range refusing.launcher.Last().Calls() {
+		booted = booted || call.Path == "/actions"
+	}
+	if !booted {
+		t.Fatal("the disks were not cold booted after the refused load")
+	}
+
+	// A guest that never answers is not cold booted while its Firecracker,
+	// which did not die, may still write the disks.
+	hung := node("zen5")
+	hung.m.cfg.BootTimeout = 300 * time.Millisecond
+	hung.launcher.HungRestores = true
+	hung.launcher.FailKill = true
+	t.Cleanup(func() {
+		for _, inst := range hung.launcher.Instances() {
+			inst.Crash()
+		}
+	})
+	restore.SandboxID = "hung"
+	if _, err := hung.m.Create(ctx, restore); !errors.Is(err, ErrVMNotKilled) {
+		t.Fatalf("restore of a hung guest that did not die: %v, want %v", err, ErrVMNotKilled)
+	}
+	if launched := hung.launcher.Instances(); len(launched) != 1 {
+		t.Fatalf("want only the warm restore, launched %d instances", len(launched))
+	}
+	for _, call := range hung.launcher.Last().Calls() {
+		if call.Path == "/actions" {
+			t.Fatal("the disks of a VM that did not die were cold booted")
+		}
+	}
+	if vm.Exists(vm.JailDir(hung.jailBase, "hung")) {
+		t.Fatal("a failed restore must remove its jail")
+	}
+	if len(store.object()) == 0 {
+		t.Fatal("a failed restore must leave the archive")
+	}
+}
+
+func TestUnsyncedPauseArchivesOnlyWithItsMemory(t *testing.T) {
+	ctx := context.Background()
+	node := func(compat string) *harness {
+		h := newHarness(t)
+		h.m.cfg.SnapshotCompat = compat
+		h.launcher.SizedMemory = true
+		return h
+	}
+	h := node("zen5")
+	store, server := newObjectStore(t)
+	args := protocol.CreateArgs{SandboxID: "src", Template: "default", VCPUs: 2, MemoryMB: 128, WorkspaceGB: 1}
+	if _, err := h.m.Create(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Pause(ctx, "src"); err != nil {
+		t.Fatal(err)
+	}
+	archiveArgs := archiveArgs(server, "src")
+	if _, err := h.m.Archive(ctx, archiveArgs); !errors.Is(err, ErrDisksNotSynced) {
+		t.Fatalf("an unsynced pause archived without its memory: %v", err)
+	}
+	archiveArgs.Memory = true
+	res, err := h.m.Archive(ctx, archiveArgs)
+	if err != nil {
+		t.Fatalf("an unsynced pause must archive with its memory: %v", err)
+	}
+	if res.DisksSynced || res.TailOffset <= 0 || res.Compat != "zen5" {
+		t.Fatalf("archive result %+v must carry the memory and say the disks are unsynced", res)
+	}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256}
+
+	// A node that cannot load the memory must not cold boot the disks.
+	other := node("zen4")
+	restore := args
+	restore.SandboxID, restore.FromArchive = "cold", source
+	if _, err := other.m.Create(ctx, restore); !errors.Is(err, ErrArchiveNeedsWarmRestore) {
+		t.Fatalf("an unsynced archive cold booted on an incompatible node: %v", err)
+	}
+	if vm.Exists(vm.JailDir(other.jailBase, "cold")) {
+		t.Fatal("a refused restore must remove its jail")
+	}
+	if len(store.object()) == 0 {
+		t.Fatal("a refused restore must leave the archive")
+	}
+
+	// Its memory image, taken while the guest hung, never answers once
+	// loaded, so a compatible node cold boots the disks instead of failing
+	// every restore.
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	hung := node("zen5")
+	hung.m.cfg.BootTimeout = 300 * time.Millisecond
+	hung.launcher.HungRestores = true
+	restore.SandboxID = "hung"
+	created, err := hung.m.Create(ctx, restore)
+	if err != nil {
+		t.Fatalf("restore of an unsynced archive whose guest hung: %v", err)
+	}
+	if created.MemoryPending {
+		t.Fatal("a cold boot has no memory pending")
+	}
+	launched := hung.launcher.Instances()
+	if len(launched) != 2 {
+		t.Fatalf("want the warm restore, then a cold boot; launched %d instances", len(launched))
+	}
+	booted := false
+	for _, call := range launched[1].Calls() {
+		booted = booted || call.Path == "/actions"
+	}
+	if !booted {
+		t.Fatal("the second instance did not boot the kernel")
+	}
+	if st, err := hung.m.Status(ctx, "hung"); err != nil || st.State != protocol.StateRunning {
+		t.Fatalf("after the cold boot: %+v, %v", st, err)
+	}
+}
+
+func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	ctx := context.Background()
+	node := func(compat string) *harness {
+		h := newHarness(t)
+		h.m.cfg.SnapshotCompat = compat
+		h.launcher.SizedMemory = true
+		return h
+	}
+	h := node("zen5")
+	store, server := newObjectStore(t)
+	args := protocol.CreateArgs{SandboxID: "src", Template: "default", VCPUs: 2, MemoryMB: 128, WorkspaceGB: 1}
+	if _, err := h.m.Create(ctx, args); err != nil {
+		t.Fatal(err)
+	}
+	root := vm.RootDir(h.jailBase, "src")
+	// Writes in three chunks of the sparse workspace, one straddling two.
+	workspace, err := os.OpenFile(filepath.Join(root, "workspace.ext4"), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []int64{0, 300<<20 + 7, 4<<20 - 3} {
+		if _, err := workspace.WriteAt(bytes.Repeat([]byte(fmt.Sprintf("disk@%d ", at)), 100), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	workspace.Close()
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "src", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantWorkspace, _ := os.ReadFile(filepath.Join(root, "workspace.ext4"))
+	wantRootfs, _ := os.ReadFile(filepath.Join(root, "rootfs.ext4"))
+
+	archiveArgs := archiveArgs(server, "src")
+	archiveArgs.Memory, archiveArgs.LazyDisks = true, true
+	res, err := h.m.Archive(ctx, archiveArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.LazyDisks || res.TailOffset <= 0 {
+		t.Fatalf("archive result %+v does not describe lazy disks", res)
+	}
+	// The disk stream holds the kernel, the VM state and the indexes, not
+	// the disks.
+	if tail := res.Bytes - res.TailOffset; tail > 64<<10 {
+		t.Fatalf("the disk stream is %d bytes; it must not hold the disks", tail)
+	}
+	if err := h.m.Delete(ctx, "src"); err != nil {
+		t.Fatal(err)
+	}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256, LazyDisks: true}
+
+	// "stuck" is a guest that never answers once its memory loaded: its
+	// synced disks cold boot instead.
+	for _, tc := range []struct{ id, compat string }{{"warm", "zen5"}, {"cold", "zen4"}, {"stuck", "zen5"}} {
+		other := node(tc.compat)
+		if tc.id == "stuck" {
+			other.m.cfg.BootTimeout = 300 * time.Millisecond
+			agent, calls := other.m.agent, 0
+			other.m.agent = func(path string) vsock.Agent {
+				if calls++; calls == 1 {
+					return silentAgent{}
+				}
+				return agent(path)
+			}
+		}
+		restore := args
+		restore.SandboxID, restore.FromArchive = tc.id, source
+		created, err := other.m.Create(ctx, restore)
+		if err != nil {
+			t.Fatalf("%s restore: %v", tc.id, err)
+		}
+		if tc.id == "warm" {
+			if !created.MemoryPending {
+				t.Fatal("a warm restore must report its memory as pending")
+			}
+			other.events.wait(t, protocol.EventMemoryLoaded, 10*time.Second)
+		}
+		if tc.id == "stuck" {
+			booted := false
+			for _, call := range other.launcher.Last().Calls() {
+				booted = booted || call.Path == "/actions"
+			}
+			if !booted {
+				t.Fatal("a guest that never answered must cold boot its disks")
+			}
+		}
+		restored := vm.RootDir(other.jailBase, tc.id)
+		gotWorkspace, _ := os.ReadFile(filepath.Join(restored, "workspace.ext4"))
+		gotRootfs, _ := os.ReadFile(filepath.Join(restored, "rootfs.ext4"))
+		if !bytes.Equal(gotWorkspace, wantWorkspace) || !bytes.Equal(gotRootfs, wantRootfs) {
+			t.Fatalf("%s: the restored disks differ from the archived ones", tc.id)
+		}
+		for _, name := range []string{"workspace.ext4.fill", "rootfs.ext4.fill", "workspace.ext4.index", "rootfs.ext4.index"} {
+			if vm.Exists(filepath.Join(restored, name)) {
+				t.Fatalf("%s: %s left in the jail", tc.id, name)
+			}
+		}
+		if _, err := other.m.Pause(ctx, tc.id); err != nil {
+			t.Fatalf("%s: pause after the restore: %v", tc.id, err)
+		}
+	}
+
+	// A daemon that does not know the archive has lazy disks finds no disks
+	// in its stream and refuses it.
+	old := node("zen5")
+	stale := *source
+	stale.LazyDisks = false
+	restore := args
+	restore.SandboxID, restore.FromArchive = "stale", &stale
+	if _, err := old.m.Create(ctx, restore); err == nil {
+		t.Fatal("an archive with lazy disks must not restore as one without")
+	}
+	_ = store
+}
+
+// lateAgent is a guest agent that answers only from a given time on.
+type lateAgent struct {
+	vsock.Agent
+	from time.Time
+}
+
+func (a lateAgent) Ping(ctx context.Context) (vsock.Pong, error) {
+	if time.Now().Before(a.from) {
+		return vsock.Pong{}, errors.New("no answer yet")
+	}
+	return a.Agent.Ping(ctx)
+}
+
+// silentAgent is a guest agent that never answers.
+type silentAgent struct{ vsock.Agent }
+
+func (silentAgent) Ping(context.Context) (vsock.Pong, error) {
+	return vsock.Pong{}, errors.New("no answer")
+}
+
+// A cache clone never travels in an archive. The template's empty
+// placeholder is recreated by a warm restore; a sandbox with a real cache
+// mounted archives without its memory and cold boots elsewhere.
+func TestArchiveOfTemplateCacheDrives(t *testing.T) {
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	ctx := context.Background()
+	node := func() *harness {
+		h := newHarness(t)
+		h.m.cfg.SnapshotCompat = "zen5"
+		h.launcher.SizedMemory = true
+		h.m.builder.CacheDrive = true
+		h.m.cfg.CacheImageDir = filepath.Join(h.dataDir, "cache-images")
+		if err := os.MkdirAll(h.m.cfg.CacheImageDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(h.m.cfg.CacheImageDir, "go-cache"), []byte("warm cache"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	h := node()
+	_, server := newObjectStore(t)
+	plain := protocol.CreateArgs{SandboxID: "plain", Template: "default", VCPUs: 2, MemoryMB: 128, WorkspaceGB: 1}
+	cached := plain
+	cached.SandboxID, cached.CacheImage = "cached", "go-cache"
+	for _, args := range []protocol.CreateArgs{plain, cached} {
+		if _, err := h.m.Create(ctx, args); err != nil {
+			t.Fatalf("create %s: %v", args.SandboxID, err)
+		}
+	}
+	if size := vm.FileSize(filepath.Join(vm.RootDir(h.jailBase, "plain"), "cache.ext4")); size != template.CachePlaceholderBytes {
+		t.Fatalf("a template create must provide the snapshot's placeholder, got %d bytes", size)
+	}
+	if data, _ := os.ReadFile(filepath.Join(vm.RootDir(h.jailBase, "cached"), "cache.ext4")); string(data) != "warm cache" {
+		t.Fatalf("the cache image must replace the placeholder, got %q", data)
+	}
+	var patched bool
+	for _, call := range h.launcher.Last().Calls() {
+		patched = patched || (call.Method == http.MethodPatch && call.Path == "/drives/cache")
+	}
+	if !patched {
+		t.Fatal("the restore must patch the cache drive so the guest sees the image's size")
+	}
+
+	if _, err := h.m.Pause(ctx, "cached"); err != nil {
+		t.Fatal(err)
+	}
+	withMemory := archiveArgs(server, "cached")
+	withMemory.Memory = true
+	if _, err := h.m.Archive(ctx, withMemory); !errors.Is(err, ErrDisksNotSynced) {
+		t.Fatalf("an unsynced sandbox with a cache mounted has nothing it can archive, got %v", err)
+	}
+	if _, err := h.m.Resume(ctx, "cached"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "cached", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := h.m.Archive(ctx, withMemory); err != nil || res.TailOffset != 0 {
+		t.Fatalf("a sandbox with a cache mounted must archive without its memory: %+v, %v", res, err)
+	}
+
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "plain", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	withMemory.SandboxID = "plain"
+	res, err := h.m.Archive(ctx, withMemory)
+	if err != nil || res.TailOffset <= 0 {
+		t.Fatalf("the placeholder must not keep the memory home: %+v, %v", res, err)
+	}
+	// The restoring node runs without the flag: the archive alone says the
+	// VM state needs a placeholder.
+	other := newHarness(t)
+	other.m.cfg.SnapshotCompat = "zen5"
+	other.launcher.SizedMemory = true
+	restore := plain
+	restore.SandboxID = "dst"
+	restore.FromArchive = &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256}
+	created, err := other.m.Create(ctx, restore)
+	if err != nil || !created.MemoryPending {
+		t.Fatalf("warm restore: %+v, %v", created, err)
+	}
+	if size := vm.FileSize(filepath.Join(vm.RootDir(other.jailBase, "dst"), "cache.ext4")); size != template.CachePlaceholderBytes {
+		t.Fatalf("a warm restore must recreate the placeholder, got %d bytes", size)
+	}
+}
+
+// A sandbox keeps the initramfs and tools drive it was created with, like its
+// kernel: through its disk snapshots and archives, onto a node without
+// TOOLS_DRIVE, and into every cold boot, where the drive goes read-only after
+// the cache drive so the cache stays /dev/vdc.
+func TestToolsDriveTravelsWithTheSandbox(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	h.m.builder.ToolsDrive = true
+	for name, data := range map[string]string{template.InitrdFile: "initramfs", template.ToolsFile: "guest binaries"} {
+		if err := os.WriteFile(filepath.Join(h.tmplDir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.create(t, "source", 1)
+	build := h.launcher.Instances()[0]
+	checkBoot := func(inst *fakevm.Instance, what string) {
+		t.Helper()
+		var initrd any
+		var drives []string
+		for _, call := range inst.Calls() {
+			if call.Method == http.MethodPut && call.Path == "/boot-source" {
+				initrd = call.Body["initrd_path"]
+			}
+			if call.Method == http.MethodPut && strings.HasPrefix(call.Path, "/drives/") {
+				drives = append(drives, strings.TrimPrefix(call.Path, "/drives/"))
+				if call.Path == "/drives/tools" && call.Body["is_read_only"] != true {
+					t.Errorf("%s: the tools drive must be read-only: %v", what, call.Body)
+				}
+			}
+		}
+		if initrd != "/initrd" || len(drives) == 0 || drives[len(drives)-1] != "tools" {
+			t.Errorf("%s: initrd %v, drives %v", what, initrd, drives)
+		}
+	}
+	checkBoot(build, "template build")
+	hasBootFiles := func(dir, what string) {
+		t.Helper()
+		for name, data := range map[string]string{"initrd": "initramfs", "tools.ext4": "guest binaries"} {
+			if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != data {
+				t.Errorf("%s: %s = %q, %v", what, name, got, err)
+			}
+		}
+	}
+	hasBootFiles(vm.RootDir(h.jailBase, "source"), "created sandbox")
+
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(filepath.Join(h.m.cfg.SnapshotDir, "snap1"), "disk snapshot")
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromDiskSnapshot: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(vm.RootDir(h.jailBase, "clone"), "clone")
+	checkBoot(h.launcher.Last(), "clone's cold boot")
+
+	_, server := newObjectStore(t)
+	res, err := h.m.Archive(ctx, archiveArgs(server, "source"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newHarness(t)
+	restore := protocol.CreateArgs{SandboxID: "restored", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1,
+		FromArchive: &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256}}
+	if _, err := other.m.Create(ctx, restore); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(vm.RootDir(other.jailBase, "restored"), "archive restore")
+	checkBoot(other.launcher.Last(), "archive restore's cold boot")
+
+	// A sandbox created without the drive keeps booting its rootfs's binaries.
+	other.create(t, "plain", 1)
+	if vm.Exists(filepath.Join(vm.RootDir(other.jailBase, "plain"), "tools.ext4")) {
+		t.Error("a node without TOOLS_DRIVE must not give new sandboxes the drive")
+	}
+	for _, call := range other.launcher.Last().Calls() {
+		if call.Path == "/drives/tools" {
+			t.Error("a sandbox without the drive must not attach one")
+		}
+	}
 }

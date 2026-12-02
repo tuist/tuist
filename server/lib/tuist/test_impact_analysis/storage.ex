@@ -1,7 +1,8 @@
 defmodule Tuist.TestImpactAnalysis.Storage do
   @moduledoc """
-  Writes and reads coverage-based test selection's diffs, impact runs and
-  selected tests. Like shard plans, they are written to and read back from
+  Writes and reads coverage-based test selection's diffs and impact runs.
+  What a run decided per test is stored as bitmaps
+  (`Tuist.TestImpactAnalysis.Decision`). Like shard plans, they are written to and read back from
   `IngestRepo`, with its retries: the client creates an impact run and asks for
   a shard plan pointing to it seconds apart, and `IngestRepo` is the
   deployment that took the write.
@@ -9,14 +10,12 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   import Ecto.Query
 
   alias Tuist.IngestRepo
+  alias Tuist.TestImpactAnalysis.BuildSystem
   alias Tuist.TestImpactAnalysis.Diff
   alias Tuist.TestImpactAnalysis.Run
-  alias Tuist.TestImpactAnalysis.RunTest
 
   @changed_files_limit 5_000
-  @build_context_keys ~w(scheme test_plan destination)
   @build_context_value_limit 1_024
-  @insert_chunk_size 10_000
 
   @doc """
   Stores the diff between a baseline and the checked-out commit. `changed_files`
@@ -82,46 +81,46 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   end
 
   @doc """
-  Records an impact run and the tests it selected. `rule_trace` entries are
-  maps with `rule`, `selected`, `skipped` and `verdict`; `build_context` keeps
-  only the keys the server knows, each value capped in length. Each selected
-  test is a map with `test_case_id`, `module_name`, `suite_name`, `name`,
-  `reason` and optionally `matched_path`. Fallbacks are recorded without tests.
+  Records an impact run. `rule_trace` entries are maps with `rule`,
+  `selected`, `skipped` and `verdict`; `build_context` keeps only the keys
+  the server knows, each value capped in length.
   """
-  def create_run(attrs, selected_tests \\ []) do
-    now = NaiveDateTime.utc_now()
-
+  def create_run(attrs) do
     attrs =
       attrs
       |> Map.put_new_lazy(:id, &UUIDv7.generate/0)
-      |> Map.put(:inserted_at, now)
+      |> Map.put(:inserted_at, NaiveDateTime.utc_now())
       |> Map.update(:build_context, %{}, &build_context/1)
       |> Map.update(:rule_trace, [], fn trace ->
         Enum.map(trace, &{&1.rule, &1.selected, &1.skipped, &1.verdict})
       end)
+      |> Map.update(:dirty_files, [], fn files ->
+        files |> Enum.take(@changed_files_limit) |> Enum.map(&{&1.path, &1.status, Map.get(&1, :blob) || ""})
+      end)
 
     with {:ok, run} <- attrs |> Run.create_changeset() |> Ecto.Changeset.apply_action(:insert) do
       {:ok, _} = IngestRepo.insert(run)
-
-      selected_tests
-      |> Stream.map(fn test ->
-        %{
-          test_impact_run_id: run.id,
-          project_id: run.project_id,
-          test_case_id: test.test_case_id,
-          module_name: test.module_name,
-          suite_name: Map.get(test, :suite_name) || "",
-          name: test.name,
-          reason: test.reason,
-          matched_path: Map.get(test, :matched_path) || "",
-          inserted_at: now
-        }
-      end)
-      |> Stream.chunk_every(@insert_chunk_size)
-      |> Enum.each(&IngestRepo.insert_all(RunTest, &1))
-
-      {:ok, with_rule_trace_maps(run)}
+      # Like a run read back, which doesn't load the files.
+      {:ok, run |> with_rule_trace_maps() |> Map.put(:dirty_files, [])}
     end
+  end
+
+  @doc """
+  The uncommitted changes a run from a dirty checkout stored (`Run.dirty_files`),
+  as `%{path, status, blob}` maps: empty for any other run, for a client that
+  didn't mark them, and once they expired.
+  """
+  def dirty_files(project_id, id) do
+    query =
+      from(r in Run,
+        where: r.project_id == ^project_id and r.id == ^id,
+        select: r.dirty_files,
+        limit: 1
+      )
+
+    Enum.map(IngestRepo.with_retry(fn -> IngestRepo.one(query) end) || [], fn {path, status, blob} ->
+      %{path: path, status: status, blob: blob}
+    end)
   end
 
   @doc """
@@ -137,22 +136,52 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   end
 
   @doc """
-  The tests an impact run selected, ordered by module, suite and name.
+  The tracked-file patterns the project configured at a commit, as the
+  newest of its runs' impact runs `ids` sent them from that checkout; empty
+  when there are none.
   """
-  def list_run_tests(project_id, test_impact_run_id) do
+  def tracked_files(_project_id, []), do: []
+
+  def tracked_files(project_id, ids) do
     query =
-      from(t in RunTest,
-        where: t.project_id == ^project_id and t.test_impact_run_id == ^test_impact_run_id,
-        order_by: [asc: t.module_name, asc: t.suite_name, asc: t.name]
+      from(r in Run,
+        where: r.project_id == ^project_id and r.id in ^ids,
+        order_by: [desc: r.inserted_at],
+        limit: 1,
+        select: r.tracked_files
       )
 
-    IngestRepo.with_retry(fn -> IngestRepo.all(query) end)
+    IngestRepo.with_retry(fn -> IngestRepo.one(query) end) || []
+  end
+
+  @doc """
+  What the project's impact runs among `ids` skipped, for those that skipped
+  anything: `:tests` when their decision skipped single tests, `:modules`
+  when only modules hashing found unchanged were skipped. Read off the run's
+  counts rather than its stored decision, which can be incomplete: its
+  `skipped_count` holds the tests of `skipped_modules` and those the
+  decision skipped.
+  """
+  def skips(_project_id, []), do: %{}
+
+  def skips(project_id, ids) do
+    query =
+      from(r in Run,
+        where: r.project_id == ^project_id and r.id in ^ids,
+        group_by: r.id,
+        having: max(r.skipped_count) > 0,
+        select: {r.id, fragment("max(?) > max(arraySum(mapValues(?)))", r.skipped_count, r.skipped_modules)}
+      )
+
+    fn -> IngestRepo.all(query) end
+    |> IngestRepo.with_retry()
+    |> Map.new(fn {id, tests?} -> {id, if(tests? in [true, 1], do: :tests, else: :modules)} end)
   end
 
   defp build_context(context) do
     for {key, value} <- context,
         key = to_string(key),
-        key in @build_context_keys,
+        key in BuildSystem.context_keys(),
         is_binary(value),
         into: %{},
         do: {key, String.slice(value, 0, @build_context_value_limit)}

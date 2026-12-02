@@ -131,13 +131,14 @@ func TestFencedReservationReleaseCompletesPodDeletion(t *testing.T) {
 	if err := k.Release(ctx, r); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+r.SandboxID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(r.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("fenced reservation remained Terminating: %v", err)
 	}
 }
 
-func TestControlPreparationFailureDoesNotBlockCIEviction(t *testing.T) {
+func TestControlPreparationFailureDoesNotBlockIdleEviction(t *testing.T) {
 	m, runtime, _, args := harness(t)
+	m.Grace = time.Nanosecond
 	capacity, node, _ := capacityFixture()
 	m.Capacity = capacity
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -148,7 +149,7 @@ func TestControlPreparationFailureDoesNotBlockCIEviction(t *testing.T) {
 	if err := m.Pause(ctx, args.SandboxID); err != nil {
 		t.Fatal(err)
 	}
-	// A replacement control Pod cannot connect, while CI has revoked the grant.
+	// A replacement control Pod cannot connect while the VM's idle grace is up.
 	control := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 		Name: "control", Namespace: Namespace, UID: "replacement",
 		Labels:      map[string]string{RoleLabel: "control"},
@@ -174,10 +175,10 @@ func TestControlPreparationFailureDoesNotBlockCIEviction(t *testing.T) {
 	select {
 	case <-runtime.saveStarted:
 	case <-ctx.Done():
-		t.Fatal("invalid replacement control configuration blocked CI eviction")
+		t.Fatal("invalid replacement control configuration blocked idle eviction")
 	}
 	// A checkpoint in progress must still retain its capacity reservation.
-	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{}); err != nil {
+	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	close(runtime.saveRelease)
@@ -190,7 +191,7 @@ func TestControlPreparationFailureDoesNotBlockCIEviction(t *testing.T) {
 	}
 	m.Gate.Lock()
 	m.Gate.Unlock()
-	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+args.SandboxID, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+	if _, err := capacity.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(args.SandboxID, "mac-1"), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
 		t.Fatalf("evicted sandbox retained capacity: %v", err)
 	}
 }
@@ -239,5 +240,27 @@ func TestControlPodReadyBeforeTemplatePreparation(t *testing.T) {
 	}
 	if pod.Status.Phase != corev1.PodRunning || len(pod.Status.Conditions) != 1 || pod.Status.Conditions[0].Status != corev1.ConditionTrue {
 		t.Fatalf("control Pod stayed NotReady after the node recovered: %+v", pod.Status)
+	}
+}
+
+func TestConfigServesTemplatesWithTheDefaultFirst(t *testing.T) {
+	const def, other = "ghcr.io/tuist/tuist-runner@sha256:default", "ghcr.io/tuist/tuist-runner:xcode-27.0-abc"
+	base := Config{URL: "https://tuist.dev", Image: def, Template: "macos"}
+	for name, c := range map[string]struct {
+		templates []TemplateConfig
+		valid     bool
+	}{
+		"default alone":           {nil, true},
+		"default then another":    {[]TemplateConfig{{"macos", def}, {"macos-xcode-27-0", other}}, true},
+		"another first":           {[]TemplateConfig{{"macos-xcode-27-0", other}, {"macos", def}}, false},
+		"duplicate name":          {[]TemplateConfig{{"macos", def}, {"macos", other}}, false},
+		"unversioned other image": {[]TemplateConfig{{"macos", def}, {"macos-xcode-27-0", "ghcr.io/tuist/tuist-runner:latest"}}, false},
+		"unnamed other template":  {[]TemplateConfig{{"macos", def}, {"", other}}, false},
+	} {
+		cfg := base
+		cfg.Templates = c.templates
+		if err := validateConfig(cfg); (err == nil) != c.valid {
+			t.Errorf("%s: valid=%v, error=%v", name, c.valid, err)
+		}
 	}
 }

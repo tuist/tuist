@@ -34,7 +34,9 @@ defmodule Tuist.GitHistory.FileChanges do
   left at the old one. Only rows that would move up their own ref (a rebuild
   placed a commit below them) are not copied but retired: every commit above
   would be copied onto the rows of the next, so those commits' files are
-  unknown until they are listed again.
+  unknown until they are listed again. The listing is kept for days
+  (`Tuist.GitHistory.listing_retention_days/0`): a commit not written by
+  then is listed again by its next run.
 
   The rows of a ref that forks from none are kept. Any other ref's rows
   expire together, since a commit's files read every row below it:
@@ -66,7 +68,15 @@ defmodule Tuist.GitHistory.FileChanges do
   # replica it reaches, so each statement returns once the replicas have its
   # rows: `auto` is a majority, which is all of them up to two replicas. With
   # one of them away the statement fails and the job comes back.
-  @replicated [insert_quorum: "auto", insert_quorum_timeout: 10_000, select_sequential_consistency: 1]
+  #
+  # A statement also reads the listing twice, its files and their count
+  # (`@complete`), and the count only vouches for the files when both read
+  # the same parts. A server whose `compatibility` is older than 25.12 takes a
+  # snapshot per subquery, so a listing part landing between the two (a
+  # replica still fetching the last part of an upload) passed the count while
+  # the files lacked it, and the write recorded a partial listing as whole.
+  @one_snapshot [enable_shared_storage_snapshot_in_query: 1]
+  @replicated [insert_quorum: "auto", insert_quorum_timeout: 10_000, select_sequential_consistency: 1] ++ @one_snapshot
   @changed "(l.git_blob_id != s.git_blob_id OR l.mode != s.mode)"
   @complete """
   (
@@ -403,7 +413,7 @@ defmodule Tuist.GitHistory.FileChanges do
   defp staged?(listing), do: listing.staged and DateTime.after?(listing.inserted_at, staged_since(DateTime.utc_now()))
 
   # A day early: the listing's files expire on their own, part by part.
-  defp staged_since(now), do: DateTime.add(now, -(Environment.coverage_retention_days().files - 1), :day)
+  defp staged_since(now), do: DateTime.add(now, -(GitHistory.listing_retention_days() - 1), :day)
 
   defp write_listing(listing, commit, written) do
     if listed_files(listing) == listing.files_count do
@@ -622,7 +632,8 @@ defmodule Tuist.GitHistory.FileChanges do
     %{rows: [[unchanged]]} =
       ClickHouseRepo.query!(
         "SELECT countIf(#{@changed}) = 0 AND #{files.complete} #{compared_sql(commit, files)}",
-        Map.merge(files.params, %{repository_id: listing.repository_id, sha: listing.sha})
+        Map.merge(files.params, %{repository_id: listing.repository_id, sha: listing.sha}),
+        settings: @one_snapshot
       )
 
     unchanged == 1

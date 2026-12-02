@@ -557,7 +557,7 @@ func TestAutoscaler_FleetReclaimsIdleHeadroomForRealLoad(t *testing.T) {
 		t.Errorf("busy Replicas = %d, want 7 (real load plus the last free slot)", gotBusy.Spec.Replicas)
 	}
 	// idle is held at floor 1. Per-pool it would scale to 6 (p95 5 +
-	// floor 1); the fleet allocator denies the speculative warm buffer.
+	// floor 1); the compute allocator denies the speculative warm buffer.
 	if gotIdle.Spec.Replicas != 1 {
 		t.Errorf("idle Replicas = %d, want 1 (speculative headroom reclaimed)", gotIdle.Spec.Replicas)
 	}
@@ -786,7 +786,9 @@ func TestAutoscaler_MacosFleetSqueezesIdleHeadroomAgainstHostBudget(t *testing.T
 
 	signalsByFleet := map[string]scaling.Signals{
 		"macos-busy": {Fleet: "macos-busy", Claimed: 1, Queued: 1, P95ConcurrentLastHour: 2},
-		"macos-idle": {Fleet: "macos-idle", Claimed: 0, Queued: 0, P95ConcurrentLastHour: 4},
+		// The more frequently used pool keeps its baseline when only one
+		// of the two baselines fits after real load.
+		"macos-idle": {Fleet: "macos-idle", P95ConcurrentLastHour: 4, HoursWithJobs: 100},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -854,7 +856,7 @@ func TestAutoscaler_LearnedSpareOutranksSiblingHeadroom(t *testing.T) {
 		Build()
 
 	signalsByFleet := map[string]scaling.Signals{
-		"macos-learned": {Fleet: "macos-learned", LearnedWarmFloor: 3},
+		"macos-learned": {Fleet: "macos-learned", P95ConcurrentLastHour: 1, LearnedWarmFloor: 3},
 		"macos-peak":    {Fleet: "macos-peak", P95ConcurrentLastHour: 4},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -891,18 +893,17 @@ func TestAutoscaler_LearnedSpareOutranksSiblingHeadroom(t *testing.T) {
 	}
 }
 
-// TestAutoscaler_FullRackKeepsTheFloorOfThePoolInUse: on a rack short of
-// seats, a pool whose jobs are arriving keeps its learned spare, and a pool
-// with no job in the last hour gives up its floor for it.
-func TestAutoscaler_FullRackKeepsTheFloorOfThePoolInUse(t *testing.T) {
+// A pool receiving work keeps its learned burst above load; a sibling that
+// ran earlier in the hour keeps a baseline, not an equal share of the burst.
+func TestAutoscaler_FullRackKeepsTheActivePoolsBurst(t *testing.T) {
 	const fleet = "runners-macos"
 	inUse := macosFleetPool("macos-in-use", fleet, 0, 0, 9)
 	inUse.Spec.Autoscaling.MaxLearnedWarmPoolFloor = 3
 	idle := macosFleetPool("macos-idle", fleet, 0, 0, 9)
 	idle.Spec.Autoscaling.MaxLearnedWarmPoolFloor = 3
-	// 4 single-guest hosts = 4 slots: the running job and its spare of 3.
+	// Five slots: the running job, its spare of three, and one recent baseline.
 	var nodes []client.Object
-	for i := 1; i <= 4; i++ {
+	for i := 1; i <= 5; i++ {
 		nodes = append(nodes, macosNode(fmt.Sprintf("mac-%d", i), fleet))
 	}
 
@@ -919,7 +920,7 @@ func TestAutoscaler_FullRackKeepsTheFloorOfThePoolInUse(t *testing.T) {
 
 	signalsByFleet := map[string]scaling.Signals{
 		"macos-in-use": {Fleet: "macos-in-use", Claimed: 1, Occupied: 1, P95ConcurrentLastHour: 1, LearnedWarmFloor: 3},
-		"macos-idle":   {Fleet: "macos-idle", LearnedWarmFloor: 3},
+		"macos-idle":   {Fleet: "macos-idle", P95ConcurrentLastHour: 3, LearnedWarmFloor: 3},
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -950,8 +951,8 @@ func TestAutoscaler_FullRackKeepsTheFloorOfThePoolInUse(t *testing.T) {
 	if gotInUse.Spec.Replicas != 4 {
 		t.Errorf("in-use Replicas = %d, want 4 (its job and its whole spare)", gotInUse.Spec.Replicas)
 	}
-	if gotIdle.Spec.Replicas != 0 {
-		t.Errorf("idle Replicas = %d, want 0 (no seat left for a floor nobody is using)", gotIdle.Spec.Replicas)
+	if gotIdle.Spec.Replicas != 1 {
+		t.Errorf("idle Replicas = %d, want 1 (baseline for a pool used earlier in the hour)", gotIdle.Spec.Replicas)
 	}
 }
 
@@ -1149,7 +1150,7 @@ func TestAutoscaler_ShapePlacementCapsCountSeatsPerNode(t *testing.T) {
 	large := podShape{cpuMilli: 12000, memoryMB: 28672}
 	pool := &tuistv1.RunnerPool{Spec: tuistv1.RunnerPoolSpec{OS: "darwin", FleetSelector: fleet}}
 
-	caps, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{
+	caps, _, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{
 		small.key(): small,
 		large.key(): large,
 	})
@@ -1180,7 +1181,7 @@ func TestAutoscaler_ShapePlacementCapsBindOnCPUNotOnlyMemory(t *testing.T) {
 	shape := podShape{cpuMilli: 6000, memoryMB: 14336}
 	pool := &tuistv1.RunnerPool{Spec: tuistv1.RunnerPoolSpec{OS: "darwin", FleetSelector: fleet}}
 
-	caps, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{shape.key(): shape})
+	caps, _, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{shape.key(): shape})
 	if err != nil {
 		t.Fatalf("shapePlacementCaps: %v", err)
 	}
@@ -1218,7 +1219,7 @@ func TestAutoscaler_ShapePlacementCapsCountLinuxSeats(t *testing.T) {
 	ceiling := podShape{cpuMilli: 16250, memoryMB: 32*1024 + 2560}
 	pool := &tuistv1.RunnerPool{Spec: tuistv1.RunnerPoolSpec{OS: "linux", FleetSelector: fleet}}
 
-	caps, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{
+	caps, _, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{
 		small.key(): small, big.key(): big, ceiling.key(): ceiling,
 	})
 	if err != nil {
@@ -1240,6 +1241,58 @@ func TestAutoscaler_ShapePlacementCapsCountLinuxSeats(t *testing.T) {
 	}
 }
 
+// 16vcpu-32gb and 16vcpu-64gb each take a whole RISE-L, so together they
+// seat once per host. Capped apart they read 10 + 10 on ten hosts, and on
+// 2026-11-23 the excess sat Pending until reaped as unschedulable. The
+// 8vcpu-32gb shape seats more than once per host and keeps its own cap.
+func TestAutoscaler_ShapePlacementCapsShareWholeHostSeats(t *testing.T) {
+	const fleet = "runners-linux"
+
+	objects := []client.Object{}
+	for i := 0; i < 10; i++ {
+		objects = append(objects, linuxNodeWithResources(fmt.Sprintf("rise-l-%d", i), fleet, 30, 117*1024))
+	}
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).Build()
+	r := &AutoscalerReconciler{Client: fakeClient, Scheme: scheme}
+
+	medium := podShape{cpuMilli: 8250, memoryMB: 32*1024 + 5120}
+	large := podShape{cpuMilli: 16250, memoryMB: 32*1024 + 5120}
+	ceiling := podShape{cpuMilli: 16250, memoryMB: 64*1024 + 6400}
+	pool := &tuistv1.RunnerPool{Spec: tuistv1.RunnerPoolSpec{OS: "linux", FleetSelector: fleet}}
+
+	caps, groups, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{
+		medium.key(): medium, large.key(): large, ceiling.key(): ceiling,
+	})
+	if err != nil {
+		t.Fatalf("shapePlacementCaps: %v", err)
+	}
+
+	group, ok := groups[large.key()]
+	if !ok || groups[ceiling.key()] != group {
+		t.Fatalf("groups = %v, want both 16 vCPU shapes in one group", groups)
+	}
+	if got := caps[group]; got != 10 {
+		t.Fatalf("shared 16 vCPU seats = %d, want 10 (one per host)", got)
+	}
+	if _, grouped := groups[medium.key()]; grouped {
+		t.Fatalf("8vcpu-32gb grouped as whole-host: %v", groups)
+	}
+
+	demands := []scaling.PoolDemand{
+		{Name: "large", PerPodCost: 1, Load: 8, Target: 10, ShapeKey: group},
+		{Name: "ceiling", PerPodCost: 1, Load: 3, Target: 4, ShapeKey: group},
+	}
+	alloc := scaling.AllocateCompute(demands, 1000, caps)
+	if sum := alloc["large"] + alloc["ceiling"]; sum != 10 {
+		t.Fatalf("allocation = %v, want 10 Pods across both shapes", alloc)
+	}
+	if alloc["large"] < 7 || alloc["ceiling"] < 2 {
+		t.Fatalf("allocation = %v, want real load (8 + 3) funded before warm spare", alloc)
+	}
+}
+
 // An unrecognised OS is left uncapped rather than capped against the
 // wrong node set: fleetNodeSelector falls through to darwin, which
 // matches no node in a Linux fleet, and a zero cap would freeze the pool
@@ -1253,7 +1306,7 @@ func TestAutoscaler_ShapePlacementCapsNoNodesLeavesZero(t *testing.T) {
 	shape := podShape{cpuMilli: 2250, memoryMB: 10752}
 	pool := &tuistv1.RunnerPool{Spec: tuistv1.RunnerPoolSpec{OS: "linux", FleetSelector: "runners-linux"}}
 
-	caps, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{shape.key(): shape})
+	caps, _, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{shape.key(): shape})
 	if err != nil {
 		t.Fatalf("shapePlacementCaps: %v", err)
 	}

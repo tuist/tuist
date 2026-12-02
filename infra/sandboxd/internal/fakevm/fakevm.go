@@ -37,6 +37,29 @@ type Launcher struct {
 	// AgentBootDelay delays the first successful ping after a boot or
 	// restore.
 	AgentBootDelay time.Duration
+	// SizedMemory makes snapshots write a mem file as long as the guest's
+	// memory (sparse) rather than a short marker, as Uffd loads need.
+	SizedMemory bool
+	// HungRestores makes the guest of every snapshot load that resumes it
+	// never answer, as one snapshotted while it hung does. Cold boots
+	// answer as usual.
+	HungRestores bool
+	// FailKill makes Kill on instances launched after it is set return an
+	// error and leave them running, as a Firecracker that does not die.
+	FailKill bool
+	// RefuseSnapshotLoads makes PUT /snapshot/load answer 400 before the
+	// guest runs, as a KVM that cannot set the snapshot's MSRs does.
+	RefuseSnapshotLoads bool
+	// ExecHook becomes the Agent.ExecHook of every instance launched after
+	// it is set.
+	ExecHook func(req map[string]any, out func(stream string, data []byte)) (exitCode int, handled bool)
+	// RefuseDetach makes Detach fail, as vmm does while its Pod stops.
+	RefuseDetach bool
+	// ConfigureError makes the agent of every instance launched after it is
+	// set answer configure with this error message.
+	ConfigureError string
+
+	starts atomic.Uint64
 }
 
 func (l *Launcher) Launch(ctx context.Context, spec vm.Spec) (vm.Instance, error) {
@@ -55,18 +78,57 @@ func (l *Launcher) Launch(ctx context.Context, spec vm.Spec) (vm.Instance, error
 		return nil, err
 	}
 	inst := &Instance{
-		spec:      spec,
-		root:      root,
-		done:      make(chan struct{}),
-		Agent:     &Agent{delay: l.AgentBootDelay, started: time.Now()},
-		jailed:    spec.JailerEnabled,
-		bootedNow: time.Now(),
+		spec:       spec,
+		root:       root,
+		done:       make(chan struct{}),
+		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook, ConfigureError: l.ConfigureError},
+		jailed:     spec.JailerEnabled,
+		bootedNow:  time.Now(),
+		sizedMem:   l.SizedMemory,
+		launcher:   l,
+		startedAt:  l.starts.Add(1),
+		hung:       l.HungRestores,
+		failKill:   l.FailKill,
+		refuseLoad: l.RefuseSnapshotLoads,
 	}
 	if err := inst.start(); err != nil {
 		return nil, err
 	}
 	l.instances = append(l.instances, inst)
 	return inst, nil
+}
+
+// List is vm.Attacher's: the detached instances, as vmm lists them.
+func (l *Launcher) List(context.Context) ([]vm.VMMVM, error) {
+	var vms []vm.VMMVM
+	for _, inst := range l.Instances() {
+		if !inst.detached.Load() {
+			continue
+		}
+		vms = append(vms, vm.VMMVM{ID: inst.spec.ID, PID: inst.PID(), Start: inst.startedAt, Exited: inst.exited(), Detached: true})
+	}
+	return vms, nil
+}
+
+// Attach is vm.Attacher's: the next daemon takes a detached instance back.
+func (l *Launcher) Attach(_ context.Context, spec vm.Spec, pid int) (vm.Instance, error) {
+	all := l.Instances()
+	for j := len(all) - 1; j >= 0; j-- {
+		inst := all[j]
+		if inst.spec.ID != spec.ID || !inst.detached.Load() {
+			continue
+		}
+		if pid != inst.PID() {
+			return nil, fmt.Errorf("vm %s is pid %d, not %d", spec.ID, inst.PID(), pid)
+		}
+		inst.detached.Store(false)
+		if inst.exited() {
+			return nil, vm.ErrExited
+		}
+		inst.Attaches.Add(1)
+		return inst, nil
+	}
+	return nil, fmt.Errorf("vmm holds no vm %s", spec.ID)
 }
 
 func (l *Launcher) Instances() []*Instance {
@@ -103,15 +165,44 @@ type Instance struct {
 	client      *firecracker.Client
 	Agent       *Agent
 
-	mu     sync.Mutex
-	calls  []Call
-	state  string
-	killed atomic.Bool
-	cpu    atomic.Int64
-	done   chan struct{}
-	once   sync.Once
+	mu       sync.Mutex
+	calls    []Call
+	state    string
+	killed   atomic.Bool
+	cpu      atomic.Int64
+	resident vm.Memory
+	done     chan struct{}
+	once     sync.Once
 	// FailSnapshotCreate makes PUT /snapshot/create answer 400.
 	FailSnapshotCreate bool
+	balloonStats       firecracker.BalloonStatistics
+
+	launcher  *Launcher
+	startedAt uint64
+	detached  atomic.Bool
+	// Attaches counts the daemons that attached it after a detach.
+	Attaches atomic.Int64
+
+	// memBytes is the guest's memory size, from its machine config or the
+	// snapshot it loaded. A snapshot's mem file is that long (sparse).
+	memBytes   int64
+	sizedMem   bool
+	hung       bool
+	failKill   bool
+	refuseLoad bool
+	// memory is the guest memory a Uffd load mapped and registered with a
+	// userfaultfd, as Firecracker does; release unmaps it.
+	memory  []byte
+	release func()
+}
+
+// Memory is what a Uffd snapshot load mapped as the guest's memory. Read it
+// only once the memory server installed every page: a missing page would
+// stop the reading thread until it does.
+func (i *Instance) Memory() []byte {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.memory
 }
 
 // start binds the fake API and agent sockets. They live in a short
@@ -165,8 +256,20 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 		state := i.state
 		i.mu.Unlock()
 		fmt.Fprintf(w, `{"app_name":"Firecracker","id":%q,"state":%q,"vmm_version":"1.16.1"}`, i.spec.ID, state)
+	case r.Method == http.MethodGet && r.URL.Path == "/balloon/statistics":
+		i.mu.Lock()
+		stats := i.balloonStats
+		i.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(stats)
 	case r.Method == http.MethodGet && r.URL.Path == "/version":
 		_, _ = w.Write([]byte(`{"firecracker_version":"v1.16.1"}`))
+	case r.Method == http.MethodPut && r.URL.Path == "/machine-config":
+		if mib, ok := call.Body["mem_size_mib"].(float64); ok {
+			i.mu.Lock()
+			i.memBytes = int64(mib) << 20
+			i.mu.Unlock()
+		}
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPut && r.URL.Path == "/actions":
 		i.setState("Running")
 		i.Agent.boot()
@@ -187,15 +290,40 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 			fault(400, "vm must be paused")
 			return
 		}
+		i.mu.Lock()
+		memBytes := i.memBytes
+		i.mu.Unlock()
 		for _, key := range []string{"snapshot_path", "mem_file_path"} {
 			p, _ := call.Body[key].(string)
-			if err := os.WriteFile(i.HostPath(p), []byte(key+" "+i.spec.ID+" "+strconv.FormatInt(time.Now().UnixNano(), 10)), 0o644); err != nil {
+			content := key + " " + i.spec.ID + " " + strconv.FormatInt(time.Now().UnixNano(), 10)
+			if key == "snapshot_path" {
+				content += " mem_bytes=" + strconv.FormatInt(memBytes, 10)
+			}
+			// A Diff merges into a memory file that already exists, as
+			// Firecracker does when its size matches: the base stays and
+			// the diff's line follows it.
+			if key == "mem_file_path" && call.Body["snapshot_type"] == "Diff" {
+				if base, err := os.ReadFile(i.HostPath(p)); err == nil {
+					content = strings.TrimRight(string(base), "\x00") + "\ndiff " + content
+				}
+			}
+			if err := os.WriteFile(i.HostPath(p), []byte(content), 0o644); err != nil {
 				fault(500, err.Error())
 				return
+			}
+			if key == "mem_file_path" && i.sizedMem && memBytes > int64(len(content)) {
+				if err := os.Truncate(i.HostPath(p), memBytes); err != nil {
+					fault(500, err.Error())
+					return
+				}
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodPut && r.URL.Path == "/snapshot/load":
+		if i.refuseLoad {
+			fault(400, "Load snapshot error: Failed to restore from snapshot: Failed to build microVM from snapshot: Failed to restore vCPUs: Failed to run action on vcpu: Failed to set all KVM MSRs for this vCPU. Only a partial write was done.")
+			return
+		}
 		snap, _ := call.Body["snapshot_path"].(string)
 		backend, _ := call.Body["mem_backend"].(map[string]any)
 		mem, _ := backend["backend_path"].(string)
@@ -203,9 +331,27 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 			fault(400, "Load snapshot error: missing snapshot or memory file")
 			return
 		}
+		state, _ := os.ReadFile(i.HostPath(snap))
+		_, size, _ := strings.Cut(string(state), " mem_bytes=")
+		memBytes, _ := strconv.ParseInt(size, 10, 64)
+		i.mu.Lock()
+		i.memBytes = memBytes
+		i.mu.Unlock()
+		if backend["backend_type"] == "Uffd" {
+			memory, release, err := guestMemory(i.HostPath(mem), memBytes)
+			if err != nil {
+				fault(400, "Load snapshot error: "+err.Error())
+				return
+			}
+			i.mu.Lock()
+			i.memory, i.release = memory, release
+			i.mu.Unlock()
+		}
 		if resume, _ := call.Body["resume_vm"].(bool); resume {
 			i.setState("Running")
-			i.Agent.boot()
+			if !i.hung {
+				i.Agent.boot()
+			}
 		} else {
 			i.setState("Paused")
 		}
@@ -255,6 +401,26 @@ func (i *Instance) CPUTime() (time.Duration, bool) { return time.Duration(i.cpu.
 
 func (i *Instance) SetCPUTime(d time.Duration) { i.cpu.Store(int64(d)) }
 
+// ResidentMemory reports what SetResidentMemory last set.
+func (i *Instance) ResidentMemory() (vm.Memory, bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.resident, true
+}
+
+// SetBalloonStatistics sets what GET /balloon/statistics answers.
+func (i *Instance) SetBalloonStatistics(stats firecracker.BalloonStatistics) {
+	i.mu.Lock()
+	i.balloonStats = stats
+	i.mu.Unlock()
+}
+
+func (i *Instance) SetResidentMemory(mem vm.Memory) {
+	i.mu.Lock()
+	i.resident = mem
+	i.mu.Unlock()
+}
+
 func (i *Instance) GuestPath(inJail string) string {
 	if i.jailed {
 		return inJail
@@ -276,8 +442,38 @@ func (i *Instance) ExitError() error {
 
 func (i *Instance) Kill(ctx context.Context) error {
 	i.killed.Store(true)
+	if i.failKill {
+		return errors.New("firecracker did not die (test)")
+	}
 	i.stop()
 	return nil
+}
+
+// Detach is vm.Handoff's: the instance keeps running for the next daemon.
+func (i *Instance) Detach(context.Context) error {
+	if i.exited() {
+		return errors.New("the vm already exited (test)")
+	}
+	if i.launcher != nil && i.launcher.RefuseDetach {
+		return errors.New("vmm refuses the detach (test)")
+	}
+	i.detached.Store(true)
+	return nil
+}
+
+// Start is vm.Handoff's process start time, unique per instance.
+func (i *Instance) Start() uint64 { return i.startedAt }
+
+// Detached reports whether the last daemon handed the instance over.
+func (i *Instance) Detached() bool { return i.detached.Load() }
+
+func (i *Instance) exited() bool {
+	select {
+	case <-i.done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Crash simulates Firecracker dying on its own.
@@ -289,6 +485,12 @@ func (i *Instance) stop() {
 		_ = i.agentLn.Close()
 		i.Agent.stop()
 		_ = os.RemoveAll(i.sockDir)
+		i.mu.Lock()
+		if i.release != nil {
+			i.release()
+			i.memory, i.release = nil, nil
+		}
+		i.mu.Unlock()
 		close(i.done)
 	})
 }
@@ -307,6 +509,8 @@ type Agent struct {
 	// ExecHook, when set, controls exec behaviour; return false to fall
 	// through to the default (echo cmd, exit 0).
 	ExecHook func(req map[string]any, out func(stream string, data []byte)) (exitCode int, handled bool)
+	// ConfigureError, when set, is the error configure answers.
+	ConfigureError string
 }
 
 type fakeExec struct {
@@ -394,7 +598,13 @@ func (a *Agent) handle(conn net.Conn) {
 	switch req["op"] {
 	case "ping":
 		write(map[string]any{"type": "pong", "uptime_s": time.Since(a.started).Seconds(), "agent_version": "fake"})
-	case "set_time", "configure", "write_file":
+	case "configure":
+		if a.ConfigureError != "" {
+			write(map[string]any{"type": "error", "message": a.ConfigureError})
+			return
+		}
+		write(map[string]any{"type": "ok"})
+	case "set_time", "write_file":
 		write(map[string]any{"type": "ok"})
 	case "kill":
 		target, _ := req["target"].(string)

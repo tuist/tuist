@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -133,6 +134,32 @@ func TestSandboxDaemonsReadWhatTheSchedulerCountsAndWhatAGrowthWaitsFor(t *testi
 	}
 }
 
+// With a vmm container the server grows that one; the daemon's own stays
+// fixed. Both hold node memory.
+func TestSandboxDaemonsCountTheVMMContainer(t *testing.T) {
+	pod := sandboxDaemonPod("sandboxd-a", "node-a", 16, 8, true)
+	pod.Spec.Containers[0].Name = "vmm"
+	pod.Status.ContainerStatuses[0].Name = "vmm"
+	half := *resource.NewQuantity(gib/2, resource.BinarySI)
+	pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{
+		Name:      sandboxdContainer,
+		Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceMemory: half}},
+	})
+	pod.Status.ContainerStatuses = append(pod.Status.ContainerStatuses, corev1.ContainerStatus{
+		Name:               sandboxdContainer,
+		AllocatedResources: corev1.ResourceList{corev1.ResourceMemory: half},
+	})
+	r, _ := sandboxFixture(t, pod)
+
+	daemons, err := r.sandboxDaemons(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(daemons) != 1 || daemons[0].memory != 16*gib+gib/2 || daemons[0].deferred != 8*gib {
+		t.Fatalf("daemons = %+v, want 16.5 GiB counted and vmm's 8 GiB growth waiting", daemons)
+	}
+}
+
 func TestSandboxDaemonsAreOffWithoutANamespace(t *testing.T) {
 	r, _ := sandboxFixture(t, sandboxDaemonPod("sandboxd-a", "node-a", 16, 8, true))
 	r.SandboxesNamespace = ""
@@ -181,7 +208,7 @@ func TestPlanSandboxPreemptionTakesTheOldestWarmRunnersUntilTheGrowthIsCovered(t
 		},
 	}
 
-	got := planSandboxPreemption(map[string]int64{"node-a": 10 * gib}, nil, candidates)
+	got := planSandboxPreemption(map[string]sandboxRoom{"node-a": {memory: 10 * gib}}, nil, candidates)
 	var names []string
 	for _, c := range got {
 		names = append(names, c.pod.Name)
@@ -190,8 +217,55 @@ func TestPlanSandboxPreemptionTakesTheOldestWarmRunnersUntilTheGrowthIsCovered(t
 		t.Fatalf("chosen = %v, want the oldest runners until 10 GiB is covered", names)
 	}
 
-	if got := planSandboxPreemption(map[string]int64{"node-a": 10 * gib}, map[string]int64{"node-a": 10 * gib}, candidates); len(got) != 0 {
+	if got := planSandboxPreemption(map[string]sandboxRoom{"node-a": {memory: 10 * gib}}, map[string]sandboxRoom{"node-a": {memory: 10 * gib}}, candidates); len(got) != 0 {
 		t.Fatalf("chosen = %d runners, want none once retiring runners already cover the growth", len(got))
+	}
+
+	// A CPU growth is covered by the runners' CPU, Pod-level budget and
+	// overhead included, whatever memory they hold: 5000m takes two 4250m
+	// runners, and 1000m already leaving takes only one.
+	exclusive := func(name string, since time.Duration) sandboxCandidate {
+		pod := pod(name, 16)
+		pod.Spec.Resources = &corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4")}}
+		pod.Spec.Overhead = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("250m")}
+		return sandboxCandidate{pod: pod, pool: "linux-4vcpu", since: preemptionNow.Add(-since)}
+	}
+	cpuCandidates := map[string][]sandboxCandidate{"node-a": {exclusive("a", time.Minute), exclusive("b", time.Hour), exclusive("c", 2*time.Hour)}}
+	names = nil
+	for _, c := range planSandboxPreemption(map[string]sandboxRoom{"node-a": {cpuMilli: 5000}}, nil, cpuCandidates) {
+		names = append(names, c.pod.Name)
+	}
+	if fmt.Sprint(names) != "[c b]" {
+		t.Fatalf("chosen = %v, want the two oldest runners for 5000m", names)
+	}
+	if got := planSandboxPreemption(map[string]sandboxRoom{"node-a": {cpuMilli: 5000}}, map[string]sandboxRoom{"node-a": {cpuMilli: 1000}}, cpuCandidates); len(got) != 1 {
+		t.Fatalf("chosen = %d runners, want one once 1000m is already leaving", len(got))
+	}
+}
+
+func TestAutoscaler_RetiresIdleRunnersForADeferredCPUGrowth(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 3, 8192, 0, 10)
+	withCPU := func(pod *corev1.Pod) *corev1.Pod {
+		pod.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("4")
+		return pod
+	}
+	// The memory carve-out is steady; the CPU request waits for 2 cores.
+	daemon := sandboxDaemonPod("sandboxd-a", "node-a", 8, 8, true)
+	daemon.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("2250m")
+	daemon.Status.ContainerStatuses[0].AllocatedResources[corev1.ResourceCPU] = resource.MustParse("250m")
+	r, c := sandboxFixture(t,
+		pool,
+		linuxNode("node-a", 64),
+		daemon,
+		withCPU(busyLinuxRunner("busy-a", pool.Name, "node-a", 8)),
+		withCPU(idleLinuxRunner("idle-a-old", pool.Name, "node-a", 8, time.Hour)),
+		withCPU(idleLinuxRunner("idle-a-young", pool.Name, "node-a", 8, 10*time.Minute)),
+	)
+
+	reconcileOnce(t, r, pool.Name)
+
+	if marked := markedPods(t, c, pool.Name); fmt.Sprint(marked) != "[idle-a-old=sandboxes]" {
+		t.Fatalf("marked = %v, want only the oldest idle runner for the CPU growth", marked)
 	}
 }
 
@@ -292,7 +366,7 @@ func TestSandboxShapeCapsUsePerNodeAllocations(t *testing.T) {
 				sandboxDaemonPod("sandboxd", a.Name, tc.asked, tc.allocated, tc.asked > tc.allocated),
 			).Build()
 			shape := podShape{cpuMilli: 8000, memoryMB: 32 * 1024}
-			caps, err := r.shapePlacementCaps(context.Background(), linuxFleetPool("large", 1, 32768, 0, 4), map[string]podShape{shape.key(): shape})
+			caps, _, err := r.shapePlacementCaps(context.Background(), linuxFleetPool("large", 1, 32768, 0, 4), map[string]podShape{shape.key(): shape})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -427,7 +501,7 @@ func TestSandboxShapeCapsIncludeDaemonCPURequest(t *testing.T) {
 	pod.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("250m")
 	r, _ := sandboxFixture(t, node, pod)
 	shape := podShape{cpuMilli: 8000, memoryMB: 8192}
-	caps, err := r.shapePlacementCaps(context.Background(), linuxFleetPool("small", 1, 8192, 0, 4), map[string]podShape{shape.key(): shape})
+	caps, _, err := r.shapePlacementCaps(context.Background(), linuxFleetPool("small", 1, 8192, 0, 4), map[string]podShape{shape.key(): shape})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -441,7 +515,7 @@ func TestSandboxAccountingPropagatesReadFailures(t *testing.T) {
 	r.APIReader = sandboxReadFailure{Reader: r.Client}
 	pool := linuxFleetPool("small", 1, 8192, 0, 4)
 	shape := podShape{cpuMilli: 8000, memoryMB: 8192}
-	if _, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{shape.key(): shape}); err == nil {
+	if _, _, err := r.shapePlacementCaps(context.Background(), pool, map[string]podShape{shape.key(): shape}); err == nil {
 		t.Fatal("want unknown sandbox allocation to fail shape calculation")
 	}
 	if _, err := r.fleetAllocatableMemory(context.Background(), "runners-linux"); err == nil {
@@ -462,4 +536,144 @@ func TestSandboxMemoryKeepsAppliedResourcesDuringShrink(t *testing.T) {
 	if len(daemons) != 1 || daemons[0].memory != 40*gib {
 		t.Fatalf("daemons = %+v, want the still-applied 40 GiB", daemons)
 	}
+}
+
+// growingSince gives the node the growth taint the reporter adds at `at`.
+func growingSince(node *corev1.Node, at time.Time) *corev1.Node {
+	node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule})
+	node.Annotations = map[string]string{sandboxGrowthSinceAnnotation: at.UTC().Format(time.RFC3339)}
+	return node
+}
+
+// scheduledAt sets when the runner was bound to its node.
+func scheduledAt(pod *corev1.Pod, at time.Time) *corev1.Pod {
+	pod.Status.Conditions = append(pod.Status.Conditions, corev1.PodCondition{
+		Type: corev1.PodScheduled, Status: corev1.ConditionTrue, LastTransitionTime: metav1.NewTime(at),
+	})
+	return pod
+}
+
+func TestAutoscaler_RetiresARunnerThatLandedOnAWaitingGrowthWithoutTheGrace(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 4, 8192, 0, 10)
+	deferred := preemptionNow.Add(-time.Minute)
+	r, c := sandboxFixture(t,
+		pool,
+		growingSince(linuxNode("node-a", 64), deferred),
+		// Waits for 16 GiB: every eligible runner below would be taken.
+		sandboxDaemonPod("sandboxd-a", "node-a", 24, 8, true),
+		// On the node before the growth was deferred: keeps the grace.
+		scheduledAt(idleLinuxRunner("was-here", pool.Name, "node-a", 8, 90*time.Second), deferred.Add(-2*time.Minute)),
+		// A refill that took the memory the growth was waiting for.
+		scheduledAt(idleLinuxRunner("refill", pool.Name, "node-a", 8, 20*time.Second), deferred.Add(30*time.Second)),
+		// A refill that may still claim the job it was created for.
+		scheduledAt(idleLinuxRunner("refill-just-warm", pool.Name, "node-a", 8, 5*time.Second), deferred.Add(50*time.Second)),
+	)
+
+	reconcileOnce(t, r, pool.Name)
+
+	if marked := markedPods(t, c, pool.Name); fmt.Sprint(marked) != "[refill=sandboxes]" {
+		t.Fatalf("marked = %v, want only the refill that has stayed unclaimed past arrivalGrace", marked)
+	}
+}
+
+func TestAutoscaler_TaintsNodesWhileASandboxGrowthWaits(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 0, 8192, 0, 10)
+	tier := corev1.Taint{Key: "tuist.dev/runner-tier", Value: "bare-metal", Effect: corev1.TaintEffectNoSchedule}
+	nodeA := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	nodeA.Spec.Taints = []corev1.Taint{tier}
+	// node-b still carries a taint from before a controller restart.
+	nodeB := linuxNodeWithResources("node-b", "runners-linux", 32, 64*1024)
+	nodeB.Spec.Taints = []corev1.Taint{tier, {Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule}}
+	daemon := sandboxDaemonPod("sandboxd-a", "node-a", 16, 8, true)
+	r, c := sandboxFixture(t, pool, nodeA, nodeB, daemon, sandboxDaemonPod("sandboxd-b", "node-b", 8, 8, false))
+	now := preemptionNow
+	r.Now = func() time.Time { return now }
+
+	taints := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, name := range []string{"node-a", "node-b"} {
+			var node corev1.Node
+			if err := c.Get(context.Background(), client.ObjectKey{Name: name}, &node); err != nil {
+				t.Fatal(err)
+			}
+			out[name] = fmt.Sprint(node.Spec.Taints)
+		}
+		return out
+	}
+	growth := fmt.Sprint([]corev1.Taint{tier, {Key: sandboxGrowthTaintKey, Value: "true", Effect: corev1.TaintEffectPreferNoSchedule}})
+	plain := fmt.Sprint([]corev1.Taint{tier})
+
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != growth || got["node-b"] != plain {
+		t.Fatalf("taints = %v, want the growth taint only on node-a, beside its other taints", got)
+	}
+	var tainted corev1.Node
+	_ = c.Get(context.Background(), client.ObjectKey{Name: "node-a"}, &tainted)
+	if since, ok := sandboxGrowthSince(&tainted); !ok || !since.Equal(preemptionNow) {
+		t.Fatalf("growth since = %v, %v, want the time node-a was tainted", since, ok)
+	}
+
+	// The growth goes through; the next step usually follows within seconds.
+	var pod corev1.Pod
+	_ = c.Get(context.Background(), client.ObjectKeyFromObject(daemon), &pod)
+	pod.Status.Conditions = nil
+	pod.Status.ContainerStatuses[0].AllocatedResources[corev1.ResourceMemory] = *resource.NewQuantity(16*gib, resource.BinarySI)
+	if err := c.Status().Update(context.Background(), &pod); err != nil {
+		t.Fatal(err)
+	}
+	now = preemptionNow.Add(sandboxGrowthTaintLinger - time.Second)
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != growth {
+		t.Fatalf("node-a taints = %s during the linger, want the growth taint kept", got["node-a"])
+	}
+
+	now = preemptionNow.Add(sandboxGrowthTaintLinger)
+	reconcileOnce(t, r, pool.Name)
+	if got := taints(); got["node-a"] != plain {
+		t.Fatalf("node-a taints = %s after the linger, want the growth taint lifted", got["node-a"])
+	}
+	_ = c.Get(context.Background(), client.ObjectKey{Name: "node-a"}, &tainted)
+	if _, ok := tainted.Annotations[sandboxGrowthSinceAnnotation]; ok {
+		t.Fatal("growth since annotation kept after the taint was lifted")
+	}
+}
+
+func TestAutoscaler_ARefillTakesBackTheMemoryARetiredRunnerFreed(t *testing.T) {
+	pool := linuxFleetPool("linux-8gb", 2, 8192, 0, 10)
+	r, c := sandboxFixture(t,
+		pool,
+		growingSince(linuxNode("node-a", 64), preemptionNow.Add(-time.Minute)),
+		sandboxDaemonPod("sandboxd-a", "node-a", 9, 8, true),
+		withUID(idleLinuxRunner("idle-old", pool.Name, "node-a", 8, time.Hour)),
+	)
+	now := preemptionNow
+	r.Now = func() time.Time { return now }
+
+	reconcileOnce(t, r, pool.Name)
+	gone := &corev1.Pod{}
+	_ = c.Get(context.Background(), client.ObjectKey{Namespace: "tuist-runners", Name: "idle-old"}, gone)
+	if err := c.Delete(context.Background(), gone); err != nil {
+		t.Fatal(err)
+	}
+
+	// The pool's replacement lands on the node and takes the memory back
+	// before the kubelet applies the growth, which still waits.
+	refill := withUID(scheduledAt(idleLinuxRunner("refill", pool.Name, "node-a", 8, -15*time.Second), preemptionNow.Add(5*time.Second)))
+	if err := c.Create(context.Background(), refill); err != nil {
+		t.Fatal(err)
+	}
+	now = preemptionNow.Add(30 * time.Second)
+	reconcileOnce(t, r, pool.Name)
+
+	if marked := markedPods(t, c, pool.Name); fmt.Sprint(marked) != "[refill=sandboxes]" {
+		t.Fatalf("marked = %v, want the refill retired: the retired runner's memory is no longer on its way back", marked)
+	}
+}
+
+// withUID gives the Pod a UID of its own, which the fake client leaves
+// empty and the retired-runner memory is keyed by.
+func withUID(pod *corev1.Pod) *corev1.Pod {
+	pod.UID = types.UID(pod.Name)
+	return pod
 }

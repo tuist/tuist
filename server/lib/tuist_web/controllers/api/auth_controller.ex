@@ -11,6 +11,9 @@ defmodule TuistWeb.API.AuthController do
   alias Tuist.Environment
   alias Tuist.OAuth.Apple
   alias TuistWeb.API.Schemas.AuthenticationTokens
+  alias TuistWeb.RemoteIp
+
+  require Logger
 
   plug(TuistWeb.Plugs.CastAndValidate,
     json_render_error_v2: true,
@@ -153,10 +156,9 @@ defmodule TuistWeb.API.AuthController do
     # Refreshing carries the claims over, so the tokens keep the SSO
     # sign-in that approved the code for `ensure_refresh_satisfies_sso/1`.
     claims =
-      Map.merge(
-        %{"email" => user.email, "preferred_username" => user.account.name},
-        UserToken.sso_claims(device_code)
-      )
+      %{"email" => user.email, "preferred_username" => user.account.name}
+      |> Map.merge(UserToken.sso_claims(device_code))
+      |> Map.merge(Authentication.origin_claims(RemoteIp.origin(conn)))
 
     case Accounts.issue_user_credential(user, fn -> consume_and_sign(device_code, user, claims) end) do
       {:ok, tokens} ->
@@ -177,7 +179,7 @@ defmodule TuistWeb.API.AuthController do
       {:ok, refresh_token, _opts} =
         Authentication.encode_and_sign(user, claims, token_type: :refresh, ttl: @refresh_token_ttl)
 
-      {:ok, %{token: user.token, access_token: access_token, refresh_token: refresh_token}}
+      {:ok, %{access_token: access_token, refresh_token: refresh_token}}
     end
   end
 
@@ -273,7 +275,11 @@ defmodule TuistWeb.API.AuthController do
   end
 
   defp rotate_refresh_token(conn, refresh_token, sso_claims) do
-    case Authentication.refresh(refresh_token, ttl: @refresh_token_ttl, sso_claims: sso_claims) do
+    case Authentication.refresh(refresh_token,
+           ttl: @refresh_token_ttl,
+           sso_claims: sso_claims,
+           origin: RemoteIp.origin(conn)
+         ) do
       {:error, _} ->
         {:error, :invalid_refresh_token}
 
@@ -379,7 +385,18 @@ defmodule TuistWeb.API.AuthController do
   end
 
   defp authenticate_with_password(conn, email, password) do
-    case Accounts.get_user_by_email_and_password(email, password) do
+    result = Accounts.get_user_by_email_and_password(email, password)
+
+    # Same record as the browser sign-in, so a username spray split across
+    # the CLI and the web form is counted together per client_address.
+    Logger.info("authentication attempt",
+      auth_outcome: password_outcome(result),
+      auth_principal: Tuist.ThreatIndicators.principal(email),
+      # This pipeline has no observability context, so attach the source here.
+      client_address: conn |> RemoteIp.get() |> Tuist.ThreatIndicators.client_address()
+    )
+
+    case result do
       {:error, :not_confirmed} ->
         conn
         |> put_status(:unauthorized)
@@ -394,6 +411,10 @@ defmodule TuistWeb.API.AuthController do
         issue_user_tokens(conn, user)
     end
   end
+
+  defp password_outcome({:ok, _user}), do: "success"
+  defp password_outcome({:error, :not_confirmed}), do: "unconfirmed"
+  defp password_outcome({:error, _reason}), do: "invalid_credentials"
 
   defp issue_user_tokens(conn, user) do
     # Direct credential endpoints cannot silently skip an enrolled factor.
@@ -413,11 +434,24 @@ defmodule TuistWeb.API.AuthController do
         |> put_status(:unauthorized)
         |> json(%{message: "Your organization requires single sign-on. Sign in through your identity provider instead."})
 
+      # A password exchange proves no second factor, so it can't satisfy an
+      # organization that requires one.
+      Accounts.mfa_requirement(user, nil) != :ok ->
+        conn
+        |> put_status(:unauthorized)
+        |> json(%{message: "Your organization requires two-factor authentication. Use browser sign-in."})
+
       true ->
+        claims =
+          Map.merge(
+            %{"email" => user.email, "preferred_username" => user.account.name},
+            Authentication.origin_claims(RemoteIp.origin(conn))
+          )
+
         {:ok, access_token, _opts} =
           Authentication.encode_and_sign(
             user,
-            %{email: user.email, preferred_username: user.account.name},
+            claims,
             token_type: :access,
             ttl: @access_token_ttl
           )
@@ -425,7 +459,7 @@ defmodule TuistWeb.API.AuthController do
         {:ok, refresh_token, _opts} =
           Authentication.encode_and_sign(
             user,
-            %{email: user.email, preferred_username: user.account.name},
+            claims,
             token_type: :refresh,
             ttl: @refresh_token_ttl
           )

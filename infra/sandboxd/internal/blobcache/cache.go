@@ -15,18 +15,24 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	repb "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
+	"github.com/klauspost/compress/zstd"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/tuist/tuist/infra/sandboxd/internal/diskusage"
 	bs "google.golang.org/genproto/googleapis/bytestream"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 )
 
 // MaxBlob matches the executor's per-blob bound.
@@ -36,10 +42,25 @@ const MaxBlob = 1 << 30
 // action, whose cancellation must not fail the other actions waiting on it.
 const fillTimeout = 5 * time.Minute
 
+// stallTimeout fails a download that receives nothing for this long, so the
+// actions waiting on it read the blob from the CAS themselves instead of
+// waiting out fillTimeout behind a stalled stream.
+const stallTimeout = 30 * time.Second
+
+var errStalled = errors.New("CAS download stalled")
+
+// keepaliveParams ping a CAS connection while downloads run on it, so one
+// that died silently fails its downloads within seconds and reconnects,
+// instead of hanging every download on the node until TCP gives up.
+var keepaliveParams = keepalive.ClientParameters{Time: 15 * time.Second, Timeout: 10 * time.Second}
+
 // minFreeFraction is the share of the data filesystem the cache leaves free.
 // It shares the filesystem with runner cache volumes, containerd and kubelet,
-// and kubelet evicts Pods below 15% free, so the cache steps aside first.
-const minFreeFraction = 0.20
+// and kubelet evicts Pods below 15% free, so the cache steps aside just
+// before that. Its own bytes already come out of the workers' disk budget, so
+// a higher floor only turns the cache off on busy runner hosts, which sends
+// every VM there to read its inputs from Kura.
+const minFreeFraction = 0.16
 
 var (
 	ErrInvalid = errors.New("invalid blob request")
@@ -59,7 +80,8 @@ type Scope struct {
 	Token    string
 }
 
-func (s Scope) key() string {
+// Key names the scope's directory in the cache, and identifies it in logs.
+func (s Scope) Key() string {
 	h := sha256.Sum256([]byte(s.Endpoint + "\n" + s.Account + "\n" + s.Instance))
 	return hex.EncodeToString(h[:16])
 }
@@ -71,6 +93,8 @@ type entry struct {
 	ready chan struct{}
 	err   error
 	elem  *list.Element // in lru once ready
+	// hits counts the requests that found or waited for it; see Image.
+	hits int
 }
 
 type Metrics struct {
@@ -107,6 +131,7 @@ type Cache struct {
 	// Filesystem reports the data filesystem's size and free bytes; tests
 	// replace it.
 	Filesystem func(path string) (total, available uint64, err error)
+	stall      time.Duration // stallTimeout; tests shorten it
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -115,21 +140,139 @@ type Cache struct {
 	pending int64     // reserved bytes not yet on disk
 	conns   map[string]*grpc.ClientConn
 	tmp     int
+	images  map[string]*imageState // by scope key; see Image
+	// Mkfs formats an inputs image around a tree; tests replace it.
+	Mkfs func(ctx context.Context, image, root string) error
+	// restored closes once restore indexed what a previous daemon left.
+	restored chan struct{}
 }
 
-// New empties dir and returns a cache bounded to budget bytes. Nothing in it
-// survives a restart: the index of what each scope may read is in memory.
+// New returns a cache bounded to budget bytes in dir, and restores the blobs a
+// previous daemon left there (see restore): workers restart at every deploy,
+// and an empty cache sends every node's inputs back to the CAS at once.
+// Downloads in flight and inputs images are removed; images are rebuilt from
+// the blobs.
 func New(dir string, budget int64, log *slog.Logger, metrics *Metrics) (*Cache, error) {
-	if err := os.RemoveAll(dir); err != nil {
-		return nil, err
-	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}}, nil
+	found, err := leftBlobs(dir)
+	if err != nil {
+		return nil, err
+	}
+	c := &Cache{dir: dir, budget: budget, log: log, metrics: metrics, Dial: Dial, Filesystem: diskusage.Filesystem, stall: stallTimeout, entries: map[string]*entry{}, conns: map[string]*grpc.ClientConn{}, restored: make(chan struct{})}
+	go c.restore(found)
+	return c, nil
+}
+
+type leftBlob struct {
+	key, path, hash string
+	size            int64
+	modified        time.Time
+}
+
+// leftBlobs lists the blobs a previous daemon kept, newest first, and removes
+// everything else: downloads it did not finish (a blob takes its name only
+// once its digest matched), inputs images and their staging trees, and files
+// whose size differs from their name.
+func leftBlobs(dir string) ([]leftBlob, error) {
+	top, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var found []leftBlob
+	for _, ns := range top {
+		nsPath := filepath.Join(dir, ns.Name())
+		if !ns.IsDir() || !validScopeKey(ns.Name()) {
+			os.RemoveAll(nsPath)
+			continue
+		}
+		files, err := os.ReadDir(nsPath)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			path := filepath.Join(nsPath, file.Name())
+			hash, sizeText, _ := strings.Cut(file.Name(), "-")
+			size, sizeErr := strconv.ParseInt(sizeText, 10, 64)
+			info, infoErr := file.Info()
+			if !validHash(hash) || sizeErr != nil || infoErr != nil || !info.Mode().IsRegular() || info.Size() != size || size <= 0 {
+				os.RemoveAll(path)
+				continue
+			}
+			found = append(found, leftBlob{key: ns.Name() + "/" + file.Name(), path: path, hash: hash, size: size, modified: info.ModTime()})
+		}
+	}
+	slices.SortFunc(found, func(a, b leftBlob) int { return b.modified.Compare(a.modified) })
+	return found, nil
+}
+
+// restore indexes the blobs a previous daemon kept, newest first, each only
+// once its content hashes to its name again: the daemon never synced a
+// download to disk, so a crash can leave a blob with its size and the wrong
+// bytes. A request meanwhile downloads as on a miss. Blobs past the budget
+// are removed, oldest first, and the restored order is least recently
+// written first.
+func (c *Cache) restore(found []leftBlob) {
+	defer close(c.restored)
+	if len(found) == 0 {
+		return
+	}
+	start := time.Now()
+	var restored, dropped int
+	var bytes int64
+	// The request counts that put a blob in its scope's inputs image are
+	// not kept, so restored blobs count as hot, newest first up to the
+	// image's bound: the first builds after a restart read the inputs the
+	// last ones did, and would otherwise read them over vsock until each
+	// was requested again and the image rebuilt, minutes into the build.
+	hotBytes := map[string]int64{}
+	for _, b := range found {
+		ok := fileHashes(b.path, b.hash)
+		c.mu.Lock()
+		switch {
+		case c.entries[b.key] != nil:
+			// Downloaded again meanwhile, to the same path.
+		case !ok || c.used+b.size > c.budget:
+			os.Remove(b.path)
+			dropped++
+		default:
+			e := &entry{key: b.key, path: b.path, size: b.size, ready: make(chan struct{})}
+			close(e.ready)
+			if ns, _, _ := strings.Cut(b.key, "/"); hotBytes[ns]+b.size <= maxImageBlobBytes {
+				hotBytes[ns] += b.size
+				e.hits = hotRequests
+			}
+			e.elem = c.lru.PushFront(e)
+			c.entries[b.key] = e
+			c.used += b.size
+			restored++
+			bytes += b.size
+		}
+		c.gauge()
+		c.mu.Unlock()
+	}
+	c.log.Info("restored blob cache", "blobs", restored, "bytes", bytes, "dropped", dropped, "duration", time.Since(start))
+}
+
+func fileHashes(path, hash string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return false
+	}
+	return hex.EncodeToString(h.Sum(nil)) == hash
+}
+
+func validScopeKey(name string) bool {
+	return len(name) == 32 && validHash(name+strings.Repeat("0", 32))
 }
 
 // Dir is where the cache keeps its files, for disk accounting.
@@ -146,7 +289,7 @@ func (c *Cache) Open(ctx context.Context, s Scope, hash string, size int64) (*os
 		c.count("full")
 		return nil, ErrFull
 	}
-	ns := s.key()
+	ns := s.Key()
 	name := hash + "-" + strconv.FormatInt(size, 10)
 	key := ns + "/" + name
 	result := "hit"
@@ -186,6 +329,7 @@ func (c *Cache) Open(ctx context.Context, s Scope, hash string, size int64) (*os
 			continue
 		}
 		c.lru.MoveToBack(e.elem)
+		e.hits++
 		f, err := os.Open(e.path)
 		c.mu.Unlock()
 		if err != nil {
@@ -210,6 +354,11 @@ func (c *Cache) reserve(key, path string, size int64) (*entry, error) {
 	for c.used+size > c.budget || c.shortOfDisk(size) {
 		oldest := c.lru.Front()
 		if oldest == nil {
+			// Inputs images count in the budget too; blobs come first.
+			if st := c.oldestImage(nil); st != nil {
+				c.dropImage(st)
+				continue
+			}
 			c.gauge()
 			return nil, ErrFull
 		}
@@ -289,29 +438,55 @@ func (c *Cache) download(ctx context.Context, e *entry, s Scope, hash string) (e
 			os.Remove(tmp)
 		}
 	}()
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	defer func() {
+		if err != nil && errors.Is(context.Cause(ctx), errStalled) {
+			err = errStalled
+		}
+	}()
+	stall := time.AfterFunc(c.stall, func() { cancel(errStalled) })
+	defer stall.Stop()
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("authorization", "Bearer "+s.Token, "x-tuist-account-handle", s.Account))
-	stream, err := bs.NewByteStreamClient(conn).Read(ctx, &bs.ReadRequest{ResourceName: fmt.Sprintf("%s/blobs/%s/%d", s.Instance, hash, e.size)})
+	// Negotiate for this instance with this credential. Older CAS servers may
+	// not implement capabilities; they keep the identity read path. Do not
+	// cache an auth failure or a capability across project scopes or rollouts.
+	caps, err := repb.NewCapabilitiesClient(conn).GetCapabilities(ctx, &repb.GetCapabilitiesRequest{InstanceName: s.Instance})
+	if err != nil && status.Code(err) != codes.Unimplemented {
+		return err
+	}
+	compressed := false
+	for _, compressor := range caps.GetCacheCapabilities().GetSupportedCompressors() {
+		compressed = compressed || compressor == repb.Compressor_ZSTD
+	}
+	resource := "blobs"
+	if compressed {
+		resource = "compressed-blobs/zstd"
+	}
+	stall.Reset(c.stall)
+	stream, err := bs.NewByteStreamClient(conn).Read(ctx, &bs.ReadRequest{ResourceName: fmt.Sprintf("%s/%s/%s/%d", s.Instance, resource, hash, e.size)})
 	if err != nil {
 		return err
 	}
-	h := sha256.New()
-	var n int64
-	for {
-		part, err := stream.Recv()
-		if err == io.EOF {
-			break
-		}
+	var reader io.Reader = &blobReader{stream: stream, stall: stall, timeout: c.stall}
+	if compressed {
+		// Stream to disk, never allocate the advertised blob size. Bound the
+		// decoder's history as well as its concurrency; an oversized frame fails
+		// this fill and leaves the guest's ordinary CAS fallback available.
+		decoder, err := zstd.NewReader(reader, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(8<<20), zstd.WithDecoderMaxWindow(8<<20))
 		if err != nil {
 			return err
 		}
-		n += int64(len(part.Data))
-		if n > e.size {
-			return errors.New("CAS blob exceeds digest size")
-		}
-		h.Write(part.Data)
-		if _, err := f.Write(part.Data); err != nil {
-			return err
-		}
+		defer decoder.Close()
+		reader = decoder
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(reader, e.size+1))
+	if err != nil {
+		return err
+	}
+	if n > e.size {
+		return errors.New("CAS blob exceeds digest size")
 	}
 	if n != e.size || hex.EncodeToString(h.Sum(nil)) != hash {
 		return errors.New("CAS digest mismatch")
@@ -325,6 +500,31 @@ func (c *Cache) download(ctx context.Context, e *entry, s Scope, hash string) (e
 		return err
 	}
 	return os.Rename(tmp, e.path)
+}
+
+// blobReader resets the stall timer on wire progress, not decoded output:
+// a frame may span many responses before the decoder can emit any bytes.
+type blobReader struct {
+	stream  bs.ByteStream_ReadClient
+	stall   *time.Timer
+	timeout time.Duration
+	pending []byte
+}
+
+func (r *blobReader) Read(p []byte) (int, error) {
+	for len(r.pending) == 0 {
+		part, err := r.stream.Recv()
+		if err != nil {
+			return 0, err
+		}
+		if len(part.Data) > 0 {
+			r.stall.Reset(r.timeout)
+		}
+		r.pending = part.Data
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
 }
 
 func (c *Cache) conn(endpoint string) (*grpc.ClientConn, error) {
@@ -358,7 +558,7 @@ func Dial(endpoint string) (*grpc.ClientConn, error) {
 	default:
 		return nil, ErrInvalid
 	}
-	return grpc.NewClient(endpoint, grpc.WithTransportCredentials(transport))
+	return grpc.NewClient(endpoint, grpc.WithTransportCredentials(transport), grpc.WithKeepaliveParams(keepaliveParams))
 }
 
 func validHash(h string) bool {

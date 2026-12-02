@@ -54,6 +54,8 @@ struct CargoTestResult {
     var ordinaryTestFailure = false
     var shardID: String?
     var shardIndex: Int?
+    /// The coverage-based selection the run applied, whose impact run its report names.
+    var selection = CargoTestImpact.Decision.none
 }
 
 final class CargoTestOutput: Sendable {
@@ -105,8 +107,110 @@ final class CargoTestOutput: Sendable {
     }
 }
 
+/// One of the two Cargo runs of `CargoTestService.executeInPasses`, between Cargo and what the user and the report
+/// read: the first pass shows the build, up to the first test binary's heading, and the second everything from it on.
+final class CargoTestPass: Sendable {
+    let first: Bool
+    let output: CargoTestOutput
+    private let state = Mutex((pending: Data(), held: Data(), reachedTests: false))
+
+    init(first: Bool, output: CargoTestOutput) {
+        self.first = first
+        self.output = output
+    }
+
+    var reachedTests: Bool { state.withLock { $0.reachedTests } }
+
+    func receive(_ event: ProcessEvent) {
+        switch event {
+        case .standardOutput:
+            // The first pass runs no test; anything it prints before the tests comes from the build.
+            if !first || !reachedTests { output.receive(event) }
+        case let .standardError(bytes):
+            let lines: [Data] = state.withLock { state in
+                state.pending.append(contentsOf: bytes)
+                var lines: [Data] = []
+                while let newline = state.pending.firstIndex(of: 10) {
+                    lines.append(Data(state.pending[state.pending.startIndex ... newline]))
+                    state.pending.removeSubrange(state.pending.startIndex ... newline)
+                }
+                return lines
+            }
+            lines.forEach(line)
+        }
+    }
+
+    /// The end of the pass: a line Cargo left unterminated, and what the second pass held back when it never reached
+    /// a test, such as an error.
+    func finish() {
+        let (pending, held) = state.withLock { state in
+            defer { state.pending = Data(); state.held = Data() }
+            return (state.pending, state.reachedTests ? Data() : state.held)
+        }
+        if !pending.isEmpty { line(pending) }
+        if !first, !held.isEmpty, !reachedTests { output.receive(.standardError(Array(held))) }
+    }
+
+    private func line(_ data: Data) {
+        let text = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let heading = text.hasPrefix("Running ") || text.hasPrefix("Doc-tests ")
+        let forward: Bool = state.withLock { state in
+            if heading { state.reachedTests = true }
+            if first { return !state.reachedTests }
+            if !state.reachedTests { state.held.append(data) }
+            return state.reachedTests
+        }
+        if forward { output.receive(.standardError(Array(data))) }
+    }
+}
+
 struct CargoTestService {
     let runner: CommandRunning
+
+    /// Runs Cargo twice through Tuist's test runner (`CargoTestRunner`). The first pass builds and registers every
+    /// test binary and every crate's doctests, which the scheduler runs at once; the
+    /// second prints the results as Cargo would, in its order, stopping where it would stop and exiting as it would.
+    /// A build failure ends the first pass, and with it the run.
+    func executeInPasses(_ context: CargoExecutionContext, session: URL, output: CargoTestOutput) async -> Error? {
+        let plan = context.environment[CargoTestRunner.planVariable].flatMap { FileManager.default.contents(atPath: $0) }
+            .flatMap { try? JSONDecoder().decode(CargoTestRunner.Plan.self, from: $0) }
+        let failFast = !context.arguments.prefix(while: { $0 != "--" }).contains("--no-fail-fast")
+        let server = CargoTestScheduler.Server(session: session, plan: plan, failFast: failFast)
+        defer { server.stop() }
+        func pass(_ name: String, _ gate: CargoTestPass) async -> Error? {
+            var environment = context.environment
+            environment[CargoTestRunner.passVariable] = name
+            defer { gate.finish() }
+            do {
+                try await runner.runWithOutputHandler(
+                    arguments: ["/usr/bin/env", context.executable] + context.arguments,
+                    environment: environment, workingDirectory: context.directory,
+                    onIncompleteOutput: { output.discard() },
+                    onOutput: { gate.receive($0) }
+                )
+                return nil
+            } catch let CommandError.terminated(code, _, command) {
+                return CommandError.terminated(code, stderr: "", command: command)
+            } catch {
+                return error
+            }
+        }
+        let first = CargoTestPass(first: true, output: output)
+        let error = await pass("register", first)
+        server.closeIntake()
+        #if canImport(Musl)
+            // musl's posix_spawn holds its abort lock while it clones, and swift-subprocess (`CommandRunner`) forks
+            // with a raw clone that doesn't wait for it: a child forked meanwhile inherits the lock held and hangs
+            // in `signal`, which takes it. So the second pass starts once the scheduler has spawned its last test.
+            server.waitUntilFinished()
+        #endif
+        // A quiet Cargo prints no heading before the tests, so the first pass's runner leaves word too.
+        let registered = FileManager.default.fileExists(atPath: session.appendingPathComponent("reached").path)
+        guard first.reachedTests || (error == nil && registered), !Task.isCancelled else { return error }
+        return await pass("replay", CargoTestPass(first: false, output: output))
+    }
 
     static func observes(_ invocation: CargoInvocation, environment: [String: String]) -> Bool {
         guard ["test", "t"].contains(invocation.command ?? ""), invocation.observesBuild,
@@ -133,16 +237,20 @@ struct CargoTestService {
     func execute(_ context: CargoExecutionContext, completed: (CargoTestResult) -> Void) async throws {
         let output = CargoTestOutput()
         var executionError: Error?
-        do {
-            try await runner.runWithOutputHandler(
-                arguments: ["/usr/bin/env", context.executable] + context.arguments,
-                environment: context.environment, workingDirectory: context.directory,
-                onIncompleteOutput: { output.discard() },
-                onOutput: { output.receive($0) }
-            )
-        } catch let CommandError.terminated(code, _, command) {
-            executionError = CommandError.terminated(code, stderr: "", command: command)
-        } catch { executionError = error }
+        if let session = context.environment[CargoTestRunner.sessionVariable] {
+            executionError = await executeInPasses(context, session: URL(fileURLWithPath: session), output: output)
+        } else {
+            do {
+                try await runner.runWithOutputHandler(
+                    arguments: ["/usr/bin/env", context.executable] + context.arguments,
+                    environment: context.environment, workingDirectory: context.directory,
+                    onIncompleteOutput: { output.discard() },
+                    onOutput: { output.receive($0) }
+                )
+            } catch let CommandError.terminated(code, _, command) {
+                executionError = CommandError.terminated(code, stderr: "", command: command)
+            } catch { executionError = error }
+        }
         let finished = Date()
         let captured = output.state.withLock { $0 }
         var report: CargoTestReport?

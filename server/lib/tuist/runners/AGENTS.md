@@ -5,6 +5,30 @@ own node: [`cache_volumes/AGENTS.md`](cache_volumes/AGENTS.md). GitLab
 acquisition: [`gitlab/AGENTS.md`](gitlab/AGENTS.md). Bitrise pools:
 [`bitrise/AGENTS.md`](bitrise/AGENTS.md).
 
+- Enable the global `:runner_payload_minimization` flag only after every dispatch and poll replica has the replay guards. Keep the guards when disabling cleanup or rolling back; discarded payloads cannot be restored. See `server/data-export.md` for the retention and rollout contract.
+
+## Webhook account and spend boundaries
+
+- A github.com `workflow_job` delivery resolves its account only through the
+  installation row for its `installation.id` (`Dispatch.resolve_account/1`).
+  Never fall back to the repository owner's login: the App is public, so an
+  organization named like a Tuist handle (handles are citext) could otherwise
+  queue work, bind runners and record billable windows for that account.
+- A session binds one executed job and one job window. `RunnerSessions`
+  ignores a later report naming another job or a second window.
+- `Allowance.exhausted?/1` is checked at enqueue and again at claim, and
+  `minutes_used/1` counts open sessions whose window is not recorded yet.
+
+## Air fleet share
+
+`AirShare` caps what Air accounts (no live paid or open source subscription, no
+runner trial) hold together at `:runner_air_fleet_share_percent` (default 15,
+`TUIST_RUNNER_AIR_FLEET_SHARE_PERCENT`) of each platform's Ready, schedulable
+RunnerPool Nodes. `Claims.attempt/6` reads the budget before its transaction,
+never the cluster under locks, and serialises Air admission per platform with
+a non-blocking advisory lock. The scaling signals withhold Air jobs past the
+share. An unreadable cluster leaves the share unenforced (fail open).
+
 ## Rack sites
 
 The design and the alternatives considered are in [`sites.md`](sites.md).
@@ -25,15 +49,24 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   Pod, including jobs GitHub places on the runner; cleared on requeue).
   `Kura.RunnerCache` attributes jobs to a site by that column, falling back to
   the pool's site for rows claimed before it existed.
-- Cache affinity is a bounded claim preference only
-  (`Sites.prefer_cache_site/3`): a runner passes over a job whose account's
-  runner cache is warm at another site, and none at its own, for the job's
-  first 60 seconds in the queue. Never let it hold a job longer; it must not
-  stall work when the warm site is busy or dark. It reads nothing while no
-  available private region is at another site, so one site costs no query.
-- `SiteSpilloverWorker` is only the rented-fleet fallback, for an env that
-  rents macOS hosts. The rack pool is down (`Sites.status/1`) only when no Node
-  at any site fits or nothing claims.
+- No cache-site preference at claim: a runner takes the oldest job it can,
+  whichever site holds the account's runner cache. A 60-second preference was
+  removed on 2026-11-23: an account with a cache at one site only (`tuist`, at
+  larch) had most of its jobs wait out the full grace while idle runners at the
+  other site sat by. A job claimed away from its account's cache node reaches
+  it through the claim site's gateway entrance (`Kura.runner_cache_endpoint_url/3`).
+- There is no fallback off the rack: a macOS job waits for the rack while every
+  site is down.
+- Xcode bundles: a profile whose Xcode a racked bundle of its macOS release
+  holds (`Environment.runner_macos_bundles/0`, `Catalog.macos_bundle/1`)
+  queues on that bundle's pool; the chart renders no pool of its own for that
+  Xcode. Without a racked bundle pool it keeps its Xcode's pool. The profile's
+  Xcode still names the runner and is selected at claim. Golden Gate's bundle
+  is keyed `bundle-27-macos-27`, with pools `…-b27-macos-27`.
+  A bundle marked `flagged` in `runnersFleet.bundles` is in rollout: only
+  accounts on `runner_xcode_bundle_rollout` route to it, and its Xcodes keep
+  their own pools (and sandbox images) for everyone else. Dropping `flagged`
+  moves every account and retires those pools in the same deploy.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.
@@ -49,6 +82,44 @@ Linux profiles share one runner pool per shape and Ubuntu release
 the existing regional Kura Service directly; vRack enrollment changes transport
 at the host level. Keep profile sizing, fleet accounting and macOS site selection
 independent. Old internal cohort labels remain hidden during rolling upgrades.
+
+## GitHub Actions cache
+
+`ActionsCache` is the index of the GitHub Actions cache Linux hosts and rack
+Macs serve (see `infra/runner-cache/AGENTS.md`); only the Linux storage agent
+and tart-kubelet call it.
+
+- Scope comes from `Identity.github_run/1` for the Pod's executed job, cached
+  per workflow run attempt. It reads the run the App's `workflow_run`
+  `requested` webhook stored (`WorkflowRuns`, kept three days) and asks
+  GitHub's API (two requests, about 750 ms) only for runs it lacks; both are
+  GitHub's word, never the job's. A same-repository pull request saves under
+  `refs/pull/<n>/merge` and reads its base branch; other runs of the repository
+  save under `refs/heads/<head_branch>`; a run from a fork saves under
+  `fork/<head repository ID>/<branch>`. Every job also reads the default branch.
+  Never take a ref from the job.
+- Matching follows GitHub per ref in read order: exact key, key prefix, then
+  each restore key as a prefix, newest first. Escape LIKE wildcards.
+- A save of an existing key and version in the job's ref is refused (409),
+  except a reservation abandoned for an hour. Reservations are idempotent by
+  the agent's entry ID, and commits by ID and node.
+- A reservation is placed in the account's own storage, otherwise in a shard
+  store (`actions_cache_bucket`) the node reaches (`Sites.actions_cache_location/1`):
+  for a Linux node, its own site's store on the private network; for a rack Mac,
+  a store whose `runner_endpoints` name its site, its own site's first, with
+  the Mac's upload and download URLs signed for that entrance. Without one the save is refused and the job uses GitHub's
+  cache. Lookups only match entries the node's site can read. An entry commits
+  only once its store holds the object.
+- Production serves an account only with `:runner_actions_cache`
+  (`FeatureFlags.runner_actions_cache_enabled?/1`). `enabled/1` answers the
+  host's health check per job, so a job without it keeps GitHub's cache; lookup
+  and reserve refuse it too. Gate there, never in lookup alone: a job sent to
+  the mirror and refused would miss instead of restoring from GitHub.
+- `sweep/1` (hourly) deletes abandoned reservations, entries unused for seven
+  days, a repository's least recently used entries beyond 200 GB, and a store's
+  beyond 90% of its `actions_cache_bytes`, so the Garage quota stays a backstop.
+  An entry's row goes only after its object was deleted, except in a store that
+  is no longer configured.
 
 ## Linux OS versions
 
@@ -77,9 +148,10 @@ reports through the job-scoped report endpoints, and outcomes reach the caller
 as `runner_job.started` / `runner_job.completed` webhooks.
 
 - Jobs are untrusted: no cache signing grant, no shared cache volumes.
-- The encrypted payload (script, env, secrets, clone token) is cleared on
-  completion, cancellation, lost Pod, and by `ExpireAPIJobWorker` a day after
-  creation. Never log or return it.
+- With early cleanup enabled, the encrypted payload (script, env, secrets, clone token) is cleared once
+  dispatch commits the job to a VM, which is never minted again, or when a job
+  that never started is cancelled or expires a day after creation.
+  `ExpireAPIJobWorker` also runs hourly as a backstop. Never log or return it.
 - `idempotency_key` is unique per account; a reused key returns the existing
   job. Cancellation of a running job travels back on the executor's log-post
   response (`cancel_requested`), so the executor polls with empty batches.

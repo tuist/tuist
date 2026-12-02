@@ -127,6 +127,14 @@ defmodule Tuist.Kura.Regions do
   # from, from the floor, so Pro keeps the floor that pool was sized on.
   @pro_memory_floor_mib 512
   @paid_memory_ceiling_mib 4096
+  # How far the kura-controller may raise a paid plan's floor when the
+  # instance's reads queue on the admission pool Kura sizes from it and shed
+  # (`memory_autosize.go`). Replaying production's demand through it, the one
+  # enterprise account that sheds needed 3072 MiB; the rest stayed on the plan
+  # floor. Each MiB of raise also raises the ceiling by four, since Kura's pool
+  # cannot exceed a quarter of it. Air keeps a fixed floor.
+  @enterprise_memory_floor_max_mib 4096
+  @pro_memory_floor_max_mib 2048
   # Air, and the fallback for any plan without its own profile.
   @standard_memory_floor_mib 256
   @standard_memory_ceiling_mib 768
@@ -145,7 +153,7 @@ defmodule Tuist.Kura.Regions do
   # shares it with the upload staging directory and the RocksDB index, and the
   # provisioner reserves those before deriving the ring budget it hands the pod
   # (see `cas_capacity_bytes/1` in the Kubernetes controller provisioner). The
-  # rings these leave are 13.1 GiB for enterprise and 5.3 GiB for the rest.
+  # rings these leave are 13.1 GiB for enterprise and pro and 3.4 GiB for air.
   #
   # These are where an account starts, not what it ends up with:
   # `Tuist.Kura.ClaimSizing` grows the claim from measured shedding, and it
@@ -155,24 +163,28 @@ defmodule Tuist.Kura.Regions do
   # `ephemeral-storage`, so an oversized quota does not waste disk, it refuses
   # to place instances that would have fitted.
   #
-  # Air and Pro therefore start in the same place: what a paid plan buys is not
-  # a bigger cache on day one, it is room to grow. An account that needs more
-  # disk gets it by proving so, and `Tuist.Kura.ClaimSizing` lets a paid account
-  # that proves it grow four times past where Air stops. Enterprise starts a step higher only because it is
-  # the plan whose accounts predictably arrive with a working set already.
+  # Pro starts with Enterprise rather than Air because a paid account's first
+  # module cache warm is the working set it arrives with: a Pro account's switch
+  # off the legacy module cache on 2026-11-25 overran a 3.4 GiB ring in one
+  # warm, and every resize that followed rebuilt the cache it was growing. A paid
+  # plan still buys room to grow past that: `Tuist.Kura.ClaimSizing` lets a
+  # paid account that proves it grow four times past where Air stops.
   #
-  # They are also powers of two so that growth lands squarely. Sizing clamps a
-  # step at twice the current claim, so a ladder of doubles reaches each plan's
-  # ceiling exactly, where an off-ladder constant spends most of a step being
-  # clamped short of it.
+  # Enterprise's and Pro's are a power of two so that growth lands squarely.
+  # Past `fast_growth_until` sizing clamps a step at twice the current claim,
+  # so a ladder of doubles reaches each plan's ceiling exactly, where an
+  # off-ladder constant spends most of a step being clamped short of it. Air's
+  # is not (6, then straight to its projection up to the 64Gi ceiling): it is the smallest
+  # claim that keeps the full reserve below, and three quarters of the volumes
+  # at the floor never evict off it.
   #
   # Measured on 2026-08-20 rather than projected, and the measurement is why
   # they came down. Every provisioned Kura instance was enterprise then, and
   # six of the ten held under 2.4 GiB against a 40 GiB ring: the reserve those
   # instances stood on was refusing neighbours it never used. Air's own volume
   # comes from the legacy lane, where 55 air accounts uploaded anything at all
-  # in 30 days: the median moves 0.17 GiB a day, which a 5.3 GiB ring holds for
-  # a month.
+  # in 30 days: the median moves 0.17 GiB a day, which a 3.4 GiB ring holds for
+  # three weeks.
   #
   # The tier is long-tailed, and the tail is no longer left where it lands. Its
   # p90 moves 2.5 GiB a day and its heaviest account 21.7 GiB, which this ring
@@ -180,13 +192,21 @@ defmodule Tuist.Kura.Regions do
   # starting value instead, up to the ceiling their plan funds. What the
   # constant has to serve is the account the tier is actually full of.
   #
-  # Air is the floor as well as the default. It is this small because the
-  # staging budget scales with the claim rather than staying at Kura's flat
-  # 8 GiB default (see `staging_bytes/1` in the Kubernetes controller
-  # provisioner); held flat, 8 GiB of reserve would leave an 8Gi claim no ring
-  # at all.
+  # Air is the floor as well as the default, and it came down from 8Gi on
+  # 2026-11-17 because the small volumes were most of the gap between reserved
+  # and used disk: of the 226 production volumes at 8Gi, 169 evicted nothing in
+  # 30 days and 158 peaked under 60% of a 6Gi claim. It stops at 6Gi rather
+  # than lower because of the reserve, not the cache. Staging keeps a 2 GiB
+  # floor so a max-size module upload still fits (`staging_bytes/1` in the
+  # Kubernetes controller provisioner), one rotation segment takes another
+  # 512 MiB, and Kura will not run a ring under five segments (2.5 GiB): a 6Gi
+  # claim leaves a 3.4 GiB ring with all three intact, and a 4Gi claim would
+  # leave under 1.5 GiB, short of the floor. Instances already built keep the
+  # claim pinned on them; only new and returning instances start here, and
+  # sizing shrinks the rest on its usual occupancy evidence.
   @enterprise_storage_claim "16Gi"
-  @air_storage_claim "8Gi"
+  @pro_storage_claim "16Gi"
+  @air_storage_claim "6Gi"
 
   # Which countries `accounts.region == :europe` accepts a datacenter in. The
   # European Economic Area plus Switzerland and the United Kingdom, because
@@ -480,42 +500,54 @@ defmodule Tuist.Kura.Regions do
   # `runner_platforms` declares which runner fleets a region's nodes are
   # provisioned for and routed to — the cluster-locality boundary from
   # the runner's side. A region only serves fleets whose runtime is
-  # network-adjacent to its node pool:
-  #
-  #   * `scw-fr-par-runners` is pinned to Scaleway fr-par capacity next
-  #     to the Apple-Silicon Mac mini fleet, so it serves `:macos` only —
-  #     handing its URL to a Linux runner would route cache traffic
-  #     across the WAN, which is worse than the public ingress it's
-  #     meant to replace.
+  # network-adjacent to its node pool: the rack sites' regions sit beside
+  # their Mac minis, so they serve `:macos` only — handing their URL to a
+  # Linux runner would route cache traffic across the WAN, which is worse
+  # than the public ingress it's meant to replace.
   #
   # Linux runners have no private cache region. `hetzner-staging-runners`
   # was one, on the staging cluster's Hetzner node pool, but that pool is
-  # gone: the Kura fleet is bare metal (Dedibox/OVH/Scaleway Elastic
-  # Metal) and staging's Linux runners moved to the `runners-linux` pool.
-  # The spec outlived the pool and kept minting instances that could
-  # never schedule, so it was removed rather than repointed — staging's
-  # Mac minis already exercise the co-located topology through
-  # `scw-fr-par-runners`, the same spec production uses.
+  # gone and its spec is now a retired tombstone. `scw-fr-par-runners`, on
+  # Scaleway Elastic Metal beside the rented Apple-Silicon fleet, retired
+  # the same way once every macOS job moved to a rack site.
   #
   # Each rack site's cache, on its storage node beside the site's minis, one
   # region per site named after it (`<site>-runners`, on node pool
   # `rack-storage-<site>`). Only the site's runner pools take it
   # (`Tuist.Runners.Catalog.fleet_site/1`) and only accounts on the
-  # `runner_site` or `runner_site_cache` flag get a node, so a site that racks
-  # no pool yet holds none. The display name and the site ID reach customers,
+  # `runner_site` or `runner_site_cache` flag get a node, at every available
+  # site once their cache traffic comes from any rack
+  # (`Tuist.Kura.RunnerCache`). The display name and the site ID reach customers,
   # so neither names the facility, the city or the provider.
   #
   # The storage node is an ordinary cluster node: it runs Cilium, and the
   # rack edge forwards the cluster's tunnel, health and kubelet ports to it
   # on the site's public address (`rackLinuxFleet` in the tuist chart). So
   # the cache joins the account mesh pod to pod like any other region's and
-  # reaches the server and the trace collector through their Services. One
-  # replica per site: the sites' nodes pair through the account mesh.
+  # reaches the server and the trace collector through their Services.
+  #
+  # The first site's region spans every site: `ber1-runners` keeps its id,
+  # cluster id and private host (so its instances keep their names, their
+  # volumes and the URLs running jobs hold) and runs two replicas, one per
+  # site's storage node (`replica_spread_topology_key`), on the nodes labelled
+  # `tuist.dev/kura-runner-region`. Only the controller's selected primary
+  # serves (the Service and the gateways point at that one pod), so each
+  # site's Macs reach it through their own site's gateway: the first site's
+  # through the private host, every other site's through an entrance on its
+  # gateway (`entrance_sites`). Until the sites have a private link, one rack's
+  # traffic crosses both sites' internet ports to the other's primary, and a
+  # rollout can move which rack that is. The other sites' own regions
+  # (`larch-runners`) are retired tombstones: their nodes are gone, but usage
+  # billing still reads their ids as private (`UsageMeters`), and the reconciler
+  # resolves stored rows through them; see
+  # infra/kura-controller/rack-runner-region.md.
   @rack_sites [
     # The machines segment of each site, where its minis sit
     # (infra/rack-switch-fleet/sites/<site>.json).
-    %{site: "ber1", display_name: "BER1 rack (runner cache)", client_cidr: "10.10.0.0/24"},
-    %{site: "larch", display_name: "Larch rack (runner cache)", client_cidr: "10.20.0.0/24"}
+    %{site: "ber1", display_name: "Alder rack (runner cache)", client_cidr: "10.10.0.0/24"},
+    # Retired: larch-store-a holds ber1-runners' second replicas, and larch's
+    # jobs reach them through ber1-runners' entrance on larch's gateway.
+    %{site: "larch", display_name: "Larch rack (runner cache)", client_cidr: "10.20.0.0/24", retired: true}
   ]
 
   rack_site_region_specs =
@@ -539,9 +571,24 @@ defmodule Tuist.Kura.Regions do
         # the account's other regions.
         storage_size: "50Gi",
         storage_governed: true,
+        # Sized per plan like the public bare-metal regions: the merged region
+        # puts a replica of every rack account on each site's storage node, so
+        # a flat 2Gi floor fills 16 GB larch-store-a with five accounts. The
+        # nodes advertise no tuist.dev/memory-ceiling-mib budget, so ceilings
+        # are not bin-packed.
+        memory_governed: true,
         runner_platforms: [:macos],
         data_plane: :private_gateway,
         client_cidrs: [rack.client_cidr],
+        # The other sites' gateways publish this site's nodes as a fallback
+        # for jobs there (`Tuist.Kura.runner_cache_endpoint_url/3`). Until the
+        # sites have a private link that traffic crosses both sites' internet
+        # ports, so each response is capped (~52 Mbit/s). There is no
+        # connection limit: ingress-nginx counts each concurrent HTTP/2
+        # request as a connection, so 16 refused a build's parallel cache
+        # lookups with HTML 503s past the sixteenth (measured, 2026-11).
+        entrance_rate_limit_kbps: 6400,
+        retired: Map.get(rack, :retired, false),
         tolerations: [
           %{"key" => "tuist.dev/rack-storage", "operator" => "Exists", "effect" => "NoSchedule"}
         ],
@@ -550,11 +597,50 @@ defmodule Tuist.Kura.Regions do
       }
     end
 
+  [%{site: home_site} | other_racks] = @rack_sites
+
+  rack_site_region_specs =
+    Enum.map(rack_site_region_specs, fn
+      %{site: ^home_site} = spec ->
+        Map.merge(spec, %{
+          display_name: "Rack sites (runner cache)",
+          # A standby at the other site, so a rollout fails over rather than
+          # going dark, and a dark site leaves the other serving.
+          replicas: 2,
+          node_selector: %{"tuist.dev/kura-runner-region" => "#{home_site}-runners"},
+          replica_spread_topology_key: "tuist.dev/rack-storage",
+          # The gateway that serves the private host runs on this site's node
+          # alone, whichever site the primary is at.
+          gateway_node_selector: %{@managed_region_node_pool_label => "rack-storage-#{home_site}"},
+          entrance_sites:
+            for rack <- other_racks do
+              %{
+                site: rack.site,
+                ingress_class_name: "kura-#{rack.site}-runners",
+                client_cidrs: [rack.client_cidr],
+                node_selector: %{@managed_region_node_pool_label => "rack-storage-#{rack.site}"}
+              }
+            end,
+          # An entrance here is its site's own front door rather than a
+          # fallback, so it carries the site's traffic unthrottled.
+          entrance_rate_limit_kbps: nil,
+          entrance_connection_limit: nil
+        })
+
+      spec ->
+        spec
+    end)
+
   @rack_site_region_specs rack_site_region_specs
 
   @private_region_specs [
+                          # A catalog tombstone. The rented Mac fleet it sat beside is gone (every
+                          # macOS job runs on a rack site), so the region is retired: it is never
+                          # offered for provisioning, and the reconciler destroys the servers left
+                          # in it while its node pool still exists to run their teardown.
                           %{
                             id: "scw-fr-par-runners",
+                            retired: true,
                             replicas: 2,
                             ingress_class_name: "kura-runners",
                             display_name: "Scaleway fr-par (runner cache)",
@@ -683,7 +769,9 @@ defmodule Tuist.Kura.Regions do
   def mesh?(_), do: false
 
   @doc """
-  The `%{floor_mib:, ceiling_mib:}` memory profile for a billing plan.
+  The `%{floor_mib:, ceiling_mib:, floor_max_mib:}` memory profile for a
+  billing plan. `floor_max_mib` bounds the floor the kura-controller learns from
+  the instance's demand; a value equal to the floor keeps it fixed.
 
   Every plan gets a profile, so this is a sizing decision rather than a feature
   grant. The paid plans share the larger ceiling, which sets how large a burst
@@ -691,11 +779,26 @@ defmodule Tuist.Kura.Regions do
   than `:enterprise` and `:pro`, `:air` included, takes the smallest profile.
   Unknown plans fall there too, which is the safe side on a shared box.
   """
-  def memory_profile(:enterprise), do: %{floor_mib: @enterprise_memory_floor_mib, ceiling_mib: @paid_memory_ceiling_mib}
+  def memory_profile(:enterprise),
+    do: %{
+      floor_mib: @enterprise_memory_floor_mib,
+      ceiling_mib: @paid_memory_ceiling_mib,
+      floor_max_mib: @enterprise_memory_floor_max_mib
+    }
 
-  def memory_profile(:pro), do: %{floor_mib: @pro_memory_floor_mib, ceiling_mib: @paid_memory_ceiling_mib}
+  def memory_profile(:pro),
+    do: %{
+      floor_mib: @pro_memory_floor_mib,
+      ceiling_mib: @paid_memory_ceiling_mib,
+      floor_max_mib: @pro_memory_floor_max_mib
+    }
 
-  def memory_profile(_plan), do: %{floor_mib: @standard_memory_floor_mib, ceiling_mib: @standard_memory_ceiling_mib}
+  def memory_profile(_plan),
+    do: %{
+      floor_mib: @standard_memory_floor_mib,
+      ceiling_mib: @standard_memory_ceiling_mib,
+      floor_max_mib: @standard_memory_floor_mib
+    }
 
   @doc """
   The `limits.cpu` in millicores for a billing plan.
@@ -724,12 +827,14 @@ defmodule Tuist.Kura.Regions do
   The `%{claim_size:}` storage profile for a billing plan: the filesystem quota
   each replica of that plan's cache instance reserves.
 
-  Every plan gets a profile, the same way memory does. `:enterprise` has its own;
-  every other plan, `:pro` included, takes air's, which is also the floor no
+  Every plan gets a profile, the same way memory does. `:enterprise` and `:pro`
+  have their own; every other plan takes air's, which is also the floor no
   instance is sized below. Unknown plans land there too, which is the side that
   admits rather than the side that refuses.
   """
   def storage_profile(:enterprise), do: %{claim_size: @enterprise_storage_claim}
+
+  def storage_profile(:pro), do: %{claim_size: @pro_storage_claim}
 
   def storage_profile(_plan), do: %{claim_size: @air_storage_claim}
 
@@ -747,10 +852,11 @@ defmodule Tuist.Kura.Regions do
   Kura clamps its ring up to five segments; a claim too small to clear that
   leaves `cas_capacity_bytes/1` emitting no `KURA_CAS_CAPACITY_BYTES` at all and
   the runtime sizes its ring from the whole box instead, which is the failure
-  that derivation exists to prevent. Now that staging scales with the claim
-  (`staging_bytes/1` in the Kubernetes controller provisioner) the cliff sits
-  below air rather than above it, so air clears it with margin; `regions_test`
-  asserts that against the derivation rather than against a number.
+  that derivation exists to prevent. Staging scales with the claim above a
+  2 GiB floor (`staging_bytes/1` in the Kubernetes controller provisioner), so
+  the cliff sits at about 5.1Gi and air's 6Gi clears it by nearly two
+  segments; `regions_test` asserts that against the derivation rather than
+  against a number.
   """
   def minimum_storage_claim, do: @air_storage_claim
 
@@ -988,10 +1094,95 @@ defmodule Tuist.Kura.Regions do
 
   @doc """
   The site a private region's nodes are racked at, beside that site's runner
-  pools, or `nil` for a region that serves fleets at no particular site.
+  pools. `nil` for public regions and the retired private tombstones.
   """
   def site(%__MODULE__{site: site}), do: site
   def site(_), do: nil
+
+  @doc """
+  Every site whose runners a private region serves: its own site first, then
+  the sites it reaches through an entrance on their gateway. `[]` for public
+  regions.
+  """
+  def sites(%__MODULE__{site: site, provisioner_config: config}) when is_binary(site) do
+    [site | Enum.map(config[:entrance_sites] || [], & &1.site)]
+  end
+
+  def sites(_), do: []
+
+  @doc """
+  The sites that publish the region's instances on their own gateway, as
+  `%{site:, ingress_class_name:, client_cidrs:, node_selector:}`. A region
+  that declares none is published on every other available rack site's
+  region's gateway, which is the cross-site fallback.
+  """
+  def entrance_sites(%__MODULE__{provisioner_config: config} = region) do
+    case config[:entrance_sites] do
+      [_ | _] = sites ->
+        sites
+
+      _ ->
+        site = site(region)
+
+        if is_binary(site) do
+          available()
+          |> Enum.filter(fn other ->
+            private?(other) and observed_private_endpoint?(other) and site(other) not in [nil, site] and
+              is_binary(other.provisioner_config[:ingress_class_name]) and
+              (other.provisioner_config[:client_cidrs] || []) != []
+          end)
+          |> Enum.sort_by(&site/1)
+          |> Enum.map(fn other ->
+            %{
+              site: site(other),
+              ingress_class_name: other.provisioner_config[:ingress_class_name],
+              client_cidrs: other.provisioner_config[:client_cidrs],
+              node_selector: gateway_node_selector(other)
+            }
+          end)
+        else
+          []
+        end
+    end
+  end
+
+  @doc """
+  The nodes the region's own gateway runs on, which is where its private host
+  resolves: its node selector unless its instances span more than that site.
+  """
+  def gateway_node_selector(%__MODULE__{provisioner_config: config}) do
+    config[:gateway_node_selector] || config[:node_selector]
+  end
+
+  @doc """
+  The node label an instance's replicas must each hold a different value of,
+  or `nil` for a region that co-locates them.
+  """
+  def replica_spread_topology_key(%__MODULE__{provisioner_config: config}), do: config[:replica_spread_topology_key]
+  def replica_spread_topology_key(_), do: nil
+
+  @doc """
+  The node label `account`'s replicas in the region must each hold a different
+  value of: the region's own, or the hostname for an account on the
+  `kura_replica_spread` flag in a region that co-locates, so one host loss
+  leaves a copy. `nil` when they co-locate.
+  """
+  def replica_spread_topology_key(region, account) do
+    cond do
+      key = replica_spread_topology_key(region) -> key
+      host_spread?(region, account) -> "kubernetes.io/hostname"
+      true -> nil
+    end
+  end
+
+  @doc """
+  Whether `account` spreads its replicas one per host only because of the
+  `kura_replica_spread` flag, in a region that would otherwise co-locate them.
+  """
+  def host_spread?(region, account) do
+    is_nil(replica_spread_topology_key(region)) and not is_nil(account) and
+      Tuist.FeatureFlags.kura_replica_spread_enabled?(account)
+  end
 
   @doc "The region with the given ID in the current runtime, or `nil` if unavailable."
   def available_region(id) when is_binary(id), do: Enum.find(available(), &(&1.id == id))
@@ -1204,12 +1395,23 @@ defmodule Tuist.Kura.Regions do
           if(spec[:data_plane] == :private_gateway,
             do: "{account_handle}-{cluster_id}-runners#{managed_region_host_suffix()}.kura.tuist.dev"
           ),
+        # A rack site's node published on another site's gateway: one more
+        # label of the wildcard zone, so the shared certificate covers it.
+        entrance_host_template:
+          if(spec[:data_plane] == :private_gateway and is_binary(spec[:site]),
+            do: "{account_handle}-{cluster_id}-runners-via-{site}#{managed_region_host_suffix()}.kura.tuist.dev"
+          ),
+        entrance_rate_limit_kbps: Map.get(spec, :entrance_rate_limit_kbps),
+        entrance_connection_limit: Map.get(spec, :entrance_connection_limit),
         ingress_class_name: Map.get(spec, :ingress_class_name),
         client_cidrs: Map.get(spec, :client_cidrs, []),
         pod_annotations: egress_bandwidth_pod_annotations(spec),
         egress_burst_mbps: Map.get(spec, :egress_burst_mbps),
         tolerations: Map.get(spec, :tolerations, []),
-        node_selector: %{@managed_region_node_pool_label => spec.node_pool},
+        node_selector: Map.get(spec, :node_selector, %{@managed_region_node_pool_label => spec.node_pool}),
+        gateway_node_selector: Map.get(spec, :gateway_node_selector),
+        replica_spread_topology_key: Map.get(spec, :replica_spread_topology_key),
+        entrance_sites: Map.get(spec, :entrance_sites),
         country: Map.get(spec, :country),
         subdivision: Map.get(spec, :subdivision),
         storage_class: spec.storage_class,

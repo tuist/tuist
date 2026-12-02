@@ -51,7 +51,6 @@ defmodule Atlas.Engineering.Errors do
   alias Atlas.Engineering.Errors.IssueCoalescer
   alias Atlas.Engineering.Errors.KeyTouches
   alias Atlas.Engineering.Errors.ProjectKey
-  alias Atlas.Engineering.Errors.PulseMirror
   alias Atlas.Engineering.Errors.SentryEvent
   alias Atlas.Engineering.Projects.Project
   alias Atlas.Repo
@@ -148,12 +147,11 @@ defmodule Atlas.Engineering.Errors do
       row = build_event_row(project, issue_id, event, fingerprint, domain_id)
       {:ok, _} = Event.Buffer.insert(row)
 
-      # Secondary admission follows primary event acceptance, before optional
-      # issue/account processing. It never waits for Pulse or propagates errors.
-      PulseMirror.offer(row)
-
       :ok =
-        IssueCoalescer.observe(IssueCoalescer, project, fingerprint, event, domain_id: domain_id)
+        IssueCoalescer.observe(IssueCoalescer, project, fingerprint, event,
+          domain_id: domain_id,
+          legacy_fingerprint: Fingerprint.compute_legacy(event)
+        )
 
       :ok = observe_impacted_account(issue_id, event)
 
@@ -1291,46 +1289,6 @@ defmodule Atlas.Engineering.Errors do
       }
     )
     |> Repo.all()
-  end
-
-  @doc """
-  Batched top-N impacted accounts per issue for a set of issue ids.
-  Returns `%{issue_id => [rows]}` with the same row shape as
-  `impacted_accounts_for_issue/2`. Used by the Slack summary to enrich
-  multiple attention items with one query.
-  """
-  def impacted_accounts_by_issue_ids(issue_ids, opts \\ []) when is_list(issue_ids) do
-    limit_per_issue = Keyword.get(opts, :limit_per_issue, 3)
-
-    if issue_ids == [] do
-      %{}
-    else
-      from(ia in IssueAccount,
-        join: a in Account,
-        on: a.id == ia.account_id,
-        where: ia.issue_id in ^issue_ids,
-        select: %{
-          issue_id: ia.issue_id,
-          account: a,
-          event_count: ia.event_count,
-          first_seen: ia.first_seen,
-          last_seen: ia.last_seen
-        }
-      )
-      |> Repo.all()
-      |> Enum.group_by(& &1.issue_id)
-      |> Map.new(fn {issue_id, rows} ->
-        top =
-          rows
-          |> Enum.sort_by(
-            &{if(&1.account.plan_tier == "enterprise", do: 0, else: 1), -&1.event_count},
-            :asc
-          )
-          |> Enum.take(limit_per_issue)
-
-        {issue_id, top}
-      end)
-    end
   end
 
   @doc """

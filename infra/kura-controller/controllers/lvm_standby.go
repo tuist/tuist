@@ -25,7 +25,7 @@ const lvmMigrationStandbyAnnotation = "kura.tuist.dev/lvm-migration-standby"
 // declared one, or a copy with the standby counted. Only the copy's replica
 // count differs, and it is never written back to the spec.
 func (r *KuraInstanceReconciler) lvmMigrationServed(ctx context.Context, instance *kurav1.KuraInstance) (*kurav1.KuraInstance, error) {
-	if fencedServing(instance) || diskResource(instance) != kuraDiskResource || replicas(instance) != 1 {
+	if diskResource(instance) != kuraDiskResource || replicas(instance) != 1 {
 		return instance, nil
 	}
 	claim := &corev1.PersistentVolumeClaim{}

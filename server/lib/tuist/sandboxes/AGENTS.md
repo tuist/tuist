@@ -13,7 +13,10 @@ resource reservations survive errors until acknowledged VM deletion. An executor
 on a shared runner host connects as `<node>.remote-execution` with its own
 carve-out: execution placement uses memory its Pod holds without a grant and may
 grow past the grant's bytes, but never past a revoked or expired grant. Agent
-admission keeps requiring the grant.
+admission keeps requiring the grant. Both daemons on a host take the host's
+lock, and each grant loses what the other carve-out was asked to grow by since
+the controller counted it (`allocation_sibling_memory_bytes`), so they cannot
+both grow into the same free memory.
 See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-execution.md).
 
 ## Pieces
@@ -51,15 +54,29 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `admit/1` reserves the paused sandbox's own node by moving the row to
   `resuming`. When nothing fits, idle running sandboxes (no residency)
   are paused, longest idle first. Disk is reserved at each sandbox's
-  ceiling (the template's `rootfs_bytes`, `workspace_gb` and the memory
+  ceiling (the template's `rootfs_bytes`, the largest of its tags on the
+  node, which is also what sandboxd grows an older sandbox's rootfs to;
+  `workspace_gb` and the memory
   image, all fixed-size files, plus 64 MiB): a new sandbox only goes to a
   node whose disk budget holds its ceiling on top of the ceilings of the
-  rows placed there (creating, running, resuming, paused) and of errored
-  rows whose jail the node still reports, checked under the node's lock.
-  Rows decide rather than the report, which lags: a delete frees its
-  reservation at once. A paused sandbox's disk is already
-  reserved, so a resume only needs room for its next pause on the
-  filesystem. `admission/2` is the check the poller runs on a work
+  rows placed there (creating, running, resuming) and of errored rows
+  whose jail the node still reports, checked under the node's lock. An
+  errored row the node reports with `disk_bytes` holds that measured use
+  (its VM is gone, so it cannot grow) instead of its ceiling. A
+  paused row the node reports paused with `disk_bytes` (its jail's
+  exclusive bytes, measured after the pause) reserves that use instead,
+  and the node keeps the largest growth one of its paused rows could make
+  back to its ceiling, so one resume always fits; an unmeasured one
+  reserves its ceiling. A resume takes the ceiling back under the lock and
+  fails with `:no_capacity` (and moves off like a memory refusal) when the
+  budget cannot take it; the disk-pressure sweep restores the reserve by
+  archiving the oldest paused Orb. Production archives (2026-11-18) stored
+  17 GiB at p50 and 21.5 GiB at p90 of rootfs, workspace and memory against a
+  38 GiB ceiling for 4 vCPU / 8 GiB, template blocks a jail shares by reflink
+  included, so the exclusive use a node reserves is lower still.
+  Rows decide the state rather than the report, which lags: a delete frees
+  its reservation at once. A resume also needs room for its next pause on
+  the filesystem. `admission/2` is the check the poller runs on a work
   item: it dispatches an admissible item at once and otherwise
   acknowledges it and enqueues
   `Tuist.Sandboxes.Workers.DispatchWorkItemWorker` (secret Vault-encrypted
@@ -69,8 +86,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   reason (quota, or per node, with each macOS host's first failing check)
   is logged when the item is held, once a minute while it waits and at
   the deadline. When no node has disk for a new sandbox, `place/2` and the
-  admission check ask `Archives.make_node_room/1` to archive the oldest
-  paused Orb on those nodes, any account's, and the refusal stays
+  admission check ask `Archives.make_node_room/1` for room on those nodes
+  (a snapshot copy, then an archived snapshot's node copy, then the archive
+  of the oldest paused Orb or Claude Code sandbox, any account's), and the
+  refusal stays
   `:no_capacity`, which callers retry. Never leave an item
   unacknowledged to wait for room: Anthropic offers it three times, 5 s
   apart, then stops; it stays `queued`, can no longer be acknowledged, and
@@ -87,16 +106,90 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   reported limit, so a growth is only used once the daemon reports it and a
   shrink stops placements first. A growth the kubelet defers (read from the
   Pod's `PodResizePending` condition) is given back and the next node tried;
-  only the last deferral stays asked for. `admissible?/2` asks for a growth
+  only the last deferral stays asked for. Remote execution placements keep
+  every deferral instead, so the runners controller frees room on all those
+  nodes at once; a node's batch then leaves out the waiting VMs that other
+  execution daemons' unapplied growths already cover. A resume, which runs only on its own node and whose refusal archives the
+  sandbox, instead waits out its node's deferral (up to 60 s) for as long as
+  the grant still offers the memory, since the runners controller retires
+  idle runners on a deferral; a revoked or shrunk grant ends the wait. `admissible?/2` asks for a growth
   and admits the item once the kubelet has applied it, within 2.5 s, which
   keeps the poller inside the queue's 5 s acknowledgement; otherwise the item
   stays queued. The chart's floor is 1 GiB, so every node's first sandbox
   grows its carve-out. `Tuist.Sandboxes.Workers.ShrinkCarveOutsWorker` (every
   minute) shrinks carve-outs back toward what their running sandboxes hold,
-  never below the floor, retaining an in-flight growth for at most 15 seconds,
-  sending the daemon `reclaim` before the resize because the kubelet refuses
+  never below the floor. It keeps a growth, and the room (memory and CPU
+  guarantee) of an agent sandbox paused on the node, for five minutes, since
+  each deferred growth retires an idle warm runner and each shrink lets a new
+  one take the room; CI pressure or reclaim shrinks at once. It sends the daemon `reclaim` before the resize because the kubelet refuses
   to lower a limit below current usage; it also retries a shrink the kubelet
   has not applied and cancels a deferred growth no longer needed.
+- Daemon CPU requests (`Capacity.sync_cpu/1`): a daemon that reports a CPU
+  floor (`elastic.cpu_floor_milli`), under a ceiling above it, has its Pod's
+  CPU request moved, without a limit, to the floor plus
+  `Sandbox.guaranteed_cpu_milli/1` (a quarter vCPU per GiB of memory, or the creator's pick if more) of each
+  creating, resuming or running agent sandbox on it, up to the ceiling
+  (`Environment.sandbox_cpu_ceiling_milli/0`, the chart's `sandboxes.maxCpu`,
+  else the one the daemon reports: the server reads it so that changing it
+  restarts no daemon, since a restart pauses every sandbox on its node),
+  through `Tuist.Kubernetes.Client.resize_sandbox_daemon_cpu/4` under the
+  node lock. A growth goes, from the CPU the kubelet allocated, into the fresh
+  grant's `cpu_free_milli` plus `cpu_reclaimable_milli` (idle warm runners'
+  CPU, which the runners-controller retires when the kubelet defers the
+  growth); a request the grant stops funding is lowered, since a deferred
+  resize holds up memory growths. A shrink always goes, after the five-minute hold above for a paused sandbox's guarantee. Run on every
+  `reconcile_allocation/1` and by `ShrinkCarveOutsWorker`; the last request
+  the kubelet applied is cached per node and Pod for five minutes so an
+  unchanged guarantee reads nothing. Placement holds
+  it: `Capacity.cpu_room?/2`. See `infra/sandboxd/fleet-sharing.md` ("Disk and CPU").
+- Placement packs Linux agent sandboxes (`Capacity.place/3`): after nodes in
+  `prefer:`, the node with room that already runs the most sandbox memory
+  wins, ties going to the most CPU the grant reports free. Sandboxes burst
+  into each other's idle cores, and nodes left whole take runners. Remote
+  execution VMs still go to the node with the most free memory.
+- macOS placement (`MacosCapacity.place/3`) spreads instead: after warm VMs,
+  the host with the most granted slots free wins, ties at random. Don't
+  rely on `Nodes.connected_nodes/0`'s order: it is by name, so it fills one
+  site's hosts (ber1) before another's (larch).
+- Bursting and metering: a Linux agent sandbox boots with
+  `Sandbox.burst_vcpus/0` (16) vCPUs whatever shape it asks for; the shape
+  picks its memory. Each node report bills a running one the larger of its
+  guarantee over the time since the previous report (at most 60 s) and the
+  CPU its VM used (`cpu_ms`), as a `Tuist.Sandboxes.UsageEvent` row; the
+  sandbox's `metered_cpu_ms`/`metered_at` hold the last reading and are
+  cleared with `guest_cpu_ms` on pause. A pause bills the time since the
+  last report from the `cpu_ms` the node returns with it, and a pause the
+  server adopts from a report bills it from the `cpu_ms` the paused sandbox
+  reports (once: the row is no longer running afterwards). A pause from an
+  older daemon, a VM the daemon lost, or one `settle_running` adopts from a
+  failed exec leaves it unbilled. `cpu_ms` counts the vCPU threads only. Memory is billed max(request, use): each running session's request
+  from its lifecycle events, plus `excess_memory_mib_ms` on each usage row,
+  what the VM's process held (`memory_anon_bytes` + `memory_file_bytes`,
+  its Pss) past `Capacity.charge_bytes/1` over the interval; a pause bills
+  its last interval from the readings in the pause result. Never meter
+  `memory_current_bytes`: on staging most of it was the clean page cache of
+  the template's or the VM's own memory file. `Analytics.compute/2` sums those rows
+  for bursting sessions and counts other sessions' vCPUs (macOS, and Linux
+  runs from before metering, up to their first metered report).
+  `Concurrency` counts guarantees.
+  Memory bursting: every new Linux agent sandbox's guest boots at 16 GiB
+  (`memory_limit_mb`, set by `Sandbox.create_changeset/2`, never by the
+  caller; NULL for a request of 16 GiB or more), held at its request by the
+  balloon. The ceiling is ours, as Modal's machine is: callers pick only the
+  request. Placement charges a bursting sandbox
+  max(request, its last reported Pss, `metered_memory_bytes`), and a warm
+  archive restore, while `creating` or `loading_since`, at least the
+  archive's stored memory (`archive_memory.memory_bytes`), which the restore
+  installs before the balloon holds the guest again, and a report
+  showing a burst calls `Capacity.grow_for_bursts/1`, which grows the
+  carve-out a step. When the grant or ceiling refuses, it pauses idle
+  sandboxes, those most above their request first; never one with a
+  residency or running commands. A burst with no room left waits in its
+  guest, whose balloon sandboxd deflates only into the carve-out's headroom. Disk reserves a bursting sandbox's memory image at the same
+  max(request, `metered_memory_bytes`), capped at the guest's size
+  (`Capacity.disk_ceiling_bytes/2`): the image is sparse, and reserving the
+  16 GiB guest left a 100 GiB budget room for two 4 GiB sandboxes. The API's analytics report guaranteed
+  vCPUs rounded up, since released CLIs decode them as integers.
 - `Tuist.Sandboxes.Nodes`: cluster-wide view of the connected nodes
   (`connected_nodes/0`) read from
   `Tuist.Sandboxes.NodePresence`, a `Phoenix.Presence` on `Tuist.PubSub`
@@ -156,22 +249,44 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `{:global, {Poller, agent_environment_id}}`), kept in sync with the
   table by `Manager` every 30s. Started on web pods outside tests
   (`sandboxes_children/0` in `Tuist.Application`).
-- `Router.session_environment/2` decides the OS a session runs on, for
-  the poller's admission and the router alike: an existing sandbox keeps
-  its platform; a new one takes the `AgentSession` row's `platform`, else
-  the `tuist_platform` session metadata key (`linux`, `darwin`, `macos`),
-  else the environment's. Work items carry only the session id, so that
-  key is read with `ControlPlane.get_session/2` and the environment's
-  `anthropic_api_key`; a failed read falls back to the environment's. A
-  platform other than the environment's runs that platform's default
-  template and shape (`Sandboxes.platform_defaults/1`).
+- `Router.session_environment/2` decides the OS and Xcode a session runs
+  on, for the poller's admission (`Router.admission/2`) and the router
+  alike: an existing sandbox keeps its platform and template; a new one
+  takes the `AgentSession` row's `platform` and `xcode_version`, else the
+  `tuist_platform` (`linux`, `darwin`, `macos`) and `tuist_xcode_version`
+  session metadata keys, else the environment's. An Xcode without a
+  platform means macOS, and the environment's Xcode applies only on its own
+  platform. Work items carry only the session id, so the keys are read with
+  `ControlPlane.get_session/2` and the environment's credential. A failed
+  read falls back to the environment's platform, except on a macOS
+  environment, where it would boot the environment's Xcode in place of one
+  the session may have asked for: the item is held
+  (`:session_metadata_unavailable`) like an item without capacity. An
+  unserved Xcode is admitted so `dispatch/2` logs the served list and stops
+  the item without a sandbox. A platform other than the environment's runs
+  that platform's default template and shape
+  (`Sandboxes.platform_defaults/1`).
+- `Tuist.Sandboxes.Xcode`: the Xcodes macOS sandboxes serve
+  (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`, the default first, then the Xcodes
+  of `TUIST_MACOS_SANDBOX_BUNDLES`) and the template each boots
+  (`macos-xcode-<xcode-dashes>`; `macos` is the default). Create, agent
+  environments, agent sessions and `create_sandbox` take an exact
+  `xcode_version`, validated like a runner profile's; the template is what a
+  sandbox keeps, so `Sandbox.xcode_version` is virtual. Amp orb types
+  `macos-xcode-*` map to the same templates. An Xcode a served bundle holds
+  has no image of its own: `create_sandbox` boots it from the bundle's
+  template, `macos-<bundle>-xcode-<xcode-dashes>`, once a connected host
+  reports it ready (`Xcode.bundle_template_for/2`); restores from a disk
+  snapshot and the default `macos` keep their template. See
+  `infra/tart-kubelet/macos-sandboxes.md#xcode-templates`.
 - `Tuist.Sandboxes.Router`: finds or creates the session's sandbox,
   resumes it and records the residency in one step
   (`Sandboxes.prepare_residency/2`), then starts `sbx-worker` with the
   session credentials; force-stops the work item on any failure so
-  Anthropic re-queues it. Like an Amp Orb's spawn, a turn that just
-  created a macOS sandbox records its residency without a fresh CI grant
-  (`created: true`): the VM already holds its slot. Inside the residency
+  Anthropic re-queues it. A turn on a running macOS sandbox records
+  its residency without a fresh CI grant (`MacosCapacity.admit_turn/2`):
+  the VM already holds its slot, and CI and sandboxes are served first
+  come, first served. Only a resume asks for the grant. Inside the residency
   that created the sandbox, the router binds it to the `AgentSession` row
   (looked up by `anthropic_session_id`) and clones the requested
   repository into `<workspace>/<name>` (`/workspace` on Linux,
@@ -206,8 +321,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `TUIST_OIDC_TOKEN`, which `Tuist.OIDC` accepts (`sk-ant-cc-` prefix,
   ES256 against Anthropic's JWKS, `ccr:role` `session_worker`, `aud`
   containing `ccr:pool_id`) for an enabled `claude_code` environment of an
-  account with sandboxes, as a CI token that never outlives the session
-  token. For the spawn hook's `repository_url`, each worker start allocates
+  account with sandboxes, as a CI token with `account:sandboxes:write` (so a
+  Linux session can drive a Tuist Mac with the image's Tuist CLI) that never
+  outlives the session token. For the spawn hook's `repository_url`, each worker start allocates
   the repository's CI checkout volume
   (`Runners.CacheVolumes.allocate_sandbox_checkout/3`, one use per work id)
   and sends it as `start_worker`'s `checkout` with the guest path
@@ -216,7 +332,17 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   master only to it; anything else only adds objects. The node seeds the
   guest from its master and takes the export behind the VM's fence
   (`infra/tart-kubelet/internal/macosandbox/checkout.go`, sandboxd's
-  "Guest to host: checkout").
+  "Guest to host: checkout"). A new Linux sandbox of such a session goes
+  first to the nodes where the account's sandboxes used that checkout in the
+  last 6 hours (`CacheVolumes.recent_sandbox_checkout_nodes/4`
+  into `Capacity.place/3`'s `prefer:`): they hold its master and, for
+  sandboxd's `CHECKOUT_WORKSPACES_TTL`, the workspace prepared from that seed.
+  The spawn admission's growth, the plain reservation and a carve-out growth
+  prefer them, and placement grows one (waiting at most the admission's
+  2.5 s) before taking another node's room; pausing idle sandboxes for room
+  does not, since a pause costs about what they save. Placement logs
+  `sandboxes: placed a sandbox with checkout nodes` with the nodes and the
+  path it took (`room`, `grown`, `reclaimed`, `none`).
 - `Tuist.Sandboxes.Workers.PauseSandboxWorker`: Oban job scheduled by
   `end_residency/1`; `Sandboxes.pause_idle/2` pauses only when the
   sandbox is still running, has no residency and the epoch it was
@@ -233,7 +359,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   fails, an archived snapshot is created `from_archive` on any node with room
   (boot source `disk_snapshot_archive`), else the template boots. A copy the
   node loses keeps an archived row with `node_name` nil; a delete removes the
-  object too. Each snapshot with a node reserves its
+  row at once and the object two hours later (`DeleteArchiveCopyWorker`), so
+  a restore or `copy_disks` that signed its URL before a newer save
+  superseded the snapshot still finishes (2026-11-30: deleting it at once
+  404'd a restore that then booted the template). Each snapshot with a node reserves its
   rootfs and workspace ceiling in `Capacity.reserved_disk_bytes/1`, and the
   save itself is admitted under the node's lock
   (`Capacity.reserve_disk_snapshot/3`). A newer save replaces older copies
@@ -243,18 +372,283 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   places on the node are deleted from it, rows whose copy the node no longer
   lists lose it after a two-minute grace (dropped unless archived). A daemon that reports no
   `disk_snapshots` key is left alone.
+  A macOS Orb's snapshot (`platform: :darwin`) is saved by its host as a
+  stopped Tart VM after an eviction, which `save` records by clearing the
+  row's `resident`; it reserves no server-side ceiling (the host reports its
+  `bytes` in `disk.snapshots_bytes`, which `MacosCapacity.disk_room?` counts),
+  records the host-measured `disk_bytes`, and a create from it goes only to
+  hosts holding it (`MacosCapacity.place/2`); else an archived one is
+  restored like an archived macOS session (`place_macos_restore/3`, `from_archive`
+  with the snapshot's `template_tag`), and without an archive, or when that
+  fails, the template boots on any host at once. Misses queue copies. It is
+  archived and copied like a Linux snapshot, sized by `disk_bytes`, onto
+  hosts serving its template that restore archives
+  (`MacosCapacity.snapshot_hosts/1`, which clone the image it was saved
+  from, pulled if their template moved on), admitted by
+  `MacosCapacity.reserve_snapshot_copy/3`. Snapshot commands, which have no
+  sandbox row, carry the host's current `node_uid` (`Nodes.command_args/2`).
   `Tuist.Sandboxes.Workers.DiskSnapshotRetentionWorker` (hourly) deletes
-  snapshots unused for 72 hours and saves stuck for 15 minutes.
-- `Tuist.Sandboxes.Archives`: the archive tier of paused Amp Orbs. An Orb
+  snapshots unused for 72 hours and saves stuck for 15 minutes. One archived
+  in account storage (`archive_store` nil, Tigris by default) only loses its
+  node copy then and keeps its row and archive for 14 days unused, so a
+  project spawning after a longer break restores it instead of booting the
+  template; in-rack stores, which share a budget, keep the 72 hours.
+  An archived snapshot of a popular lineage (two Orbs spawned in its
+  `lineage_id`, recorded on each Orb as `sandboxes.amp_snapshot_lineage_id`,
+  in 24 hours) also gets extra node copies
+  (`sandbox_disk_snapshot_copies`, `DiskSnapshots.copy/1`,
+  `CopyDiskSnapshotWorker` on its own `sandbox_snapshot_copies` queue): the
+  node downloads the archive (`copy_disks`) into its snapshot directory, under
+  the snapshot's id. They are queued after a spawn that missed every node
+  holding the snapshot and once a snapshot finishes archiving, so a refreshed
+  snapshot of a busy project is copied out before its first miss. Count the
+  lineage, not the Amp ids: Amp refreshes the snapshot at nearly every spawn
+  and deletes the old row, so a fresh snapshot's own ids have at most one
+  spawn when it is archived, and its copies came only after the next spawn
+  had missed. A Claude Code environment's macOS repository snapshot is
+  copied onto its most hosts (four copies) without counting spawns: deleting
+  a Mac deletes the row popularity counts, so its snapshot never looked
+  popular and a Mac that found its one host full restored the archive
+  (2026-12-01: 103 s against 15 s from a host copy). Spawns
+  place on any node holding a ready copy (`Capacity.place_on_node/2` takes the
+  list). Copies are placed as runner cache volumes are
+  (`Tuist.Runners.VolumePlacement`): by the snapshot's `lineage_id`, which a
+  save inherits from the snapshot it refreshes (else the id its Orb was
+  spawned from, else its own), so every snapshot of a project goes to the
+  same nodes; on half again as many nodes as the lineage's Orbs held memory
+  at once in the 24 hours (at least two, the snapshot's own node counting
+  when it is one of them, and at most four copies), picked by weighted rendezvous hashing over the
+  ready nodes at the archive's site, weighted by disk budget. Keep the key
+  stable across refreshes: hashing the Amp id itself would move a project's
+  copies at every refresh. A copy reserves the snapshot's ceiling on its
+  node, is admitted only while that node's reserved disk stays under the
+  archive high-water mark with it (so it never makes an Orb get archived;
+  a node that cannot take it passes it to the next in rendezvous order), and
+  is the first thing `Archives.make_node_room/2` gives up (the proactive
+  `disk_pressure` sweep only gives up a copy unused for an hour: an Orb spawned
+  on a copy pushes its node over the high-water mark, and dropping that copy
+  re-downloaded a popular snapshot every hour). Once a node holds no copy to
+  give up, an archived snapshot's own node copy goes next, least recently
+  used first and under the same one-hour rule for the sweep
+  (`drop_archived_node_copy/2`): the row keeps its archive with `node_name`
+  nil, so the next spawn from it boots from the archive. Archived snapshots
+  otherwise stay on their node until they expire, each holding a snapshot
+  ceiling: in production (2026-11) 24 of them held about 720 GiB of the
+  Linux fleet's 2.2 TiB budget while no node had room for a new sandbox.
+  Copies go with their snapshot
+  (expiry, supersede), after 24 hours unused, after 45 minutes stuck
+  copying, and when their node stops listing them. A Claude Code repository
+  snapshot is popular through its environment's sessions (builders, which
+  have no session, do not count; sandboxes do not record their repository,
+  so an environment's sessions count for each repository's snapshot), is
+  placed by its environment and repository, and its copies may fill the
+  node's whole disk budget instead of stopping at the high-water mark:
+  Linux nodes run at the mark, which would refuse them all. A copy in use
+  above the mark makes the disk-pressure sweep archive an idle Orb sooner.
+  A Claude Code repository snapshot has no Amp id: it is keyed by
+  `agent_environment_id`, `repository`, `setup_sha256` and `template`
+  (a Linux environment's Macs keep one per Xcode template, which never
+  supersede its sessions' snapshots), saved from a
+  paused builder sandbox (`save_build/2`), and replaces the environment's
+  older ready snapshots of the repository. `find_ready_for_repository/3`
+  only returns one whose `template_tag` a connected node creates new
+  sandboxes with, so a template rollout (which ships `sbx-worker`) is not
+  held back by snapshots. A build is a row of the key in state `building`
+  (no node, so it reserves no disk), `failed` once it failed; a partial
+  unique index keeps one of either per key, so concurrent sessions start
+  one build and a failed script waits an hour. `delete_expired/0` drops
+  builds older than 90 minutes with their builder and failed rows after an
+  hour.
+- `Tuist.Sandboxes.ClaudeCodeSnapshots`: a `claude_code` environment's
+  optional `setup_script`, on Linux and macOS. A macOS builder runs the
+  script without `runuser` (guest commands already run as `runner`) and is
+  placed only on a host where it leaves a granted slot free
+  (`MacosCapacity`'s `slots/1`): it holds a slot for up to an hour and
+  serves no session, so it waits for an idle host instead of taking one CI
+  could use. A new Mac's idle pause can beat the builder's first command,
+  and CI can take the slot it freed: that resume's `{:host_busy, _}`
+  deletes the builder and a later step places a new one, rather than
+  failing the build for an hour. A Linux environment's `macos_setup_script`
+  prepares the Macs its sessions create through `Query.run(:create)` (the
+  `create_sandbox` tool's `repository`, a github.com `owner/name` one of the
+  account's projects is connected to; `mac_source/3`): the Mac boots from the
+  repository's darwin snapshot of its Xcode template and workspace size, else
+  bare with a build requested (`request_mac_build/1`, the default macOS shape).
+  The template is resolved through `Xcode.bundle_template_for/2` first, so the
+  lookup, the build and its builder all use the bundle's template that the
+  Mac boots.
+  A Mac that boots from a snapshot older than six hours requests a build too:
+  `tuist generate` takes more targets from the binary cache as it fills in
+  after a push, which changes their dependents' build settings, and a
+  session's first build recompiled 302 files of the Tuist app a few hours
+  after its snapshot (measured, 2026-11). A build records the default
+  branch's head it cloned (`commit_sha`, from GitHub through the account's
+  installation), and `RefreshMacSnapshotsWorker` (every ten minutes,
+  `refresh_mac_snapshots/0`) rebuilds a snapshot of the current script that
+  is at least half an hour old once the head moved, while Macs were created
+  for its repository on its template in the last day, so sessions boot from
+  a recent head instead of waiting out the six hours. A builder whose create
+  or command failed for the infrastructure (no room, a host that
+  disconnected or timed out, CI taking the slot) is replaced on the next
+  step; only a script that exits non-zero, or a builder that dies after its
+  command started, fails the build and holds the key for an hour.
+  Such a Mac records the repository (`sandboxes.repository`): the Macs
+  created for it on the snapshot's template in 24 hours, except creates that
+  failed (`error`), are the snapshot's spawns, which make it popular and so copied out like an Orb snapshot (the
+  environment's Linux sessions count only for its Linux snapshots).
+  Such a build clones to `$HOME/work/<name>`, `tuist sandbox sync`'s default
+  (the name in the worktree's `origin` URL, so a local directory of another
+  name lands there too):
+  Xcode keys DerivedData by the workspace's path, so another path rebuilds
+  from scratch. After the script it resets tracked files and records the
+  clone as sync does (`$HOME/.tuist-sync/<cksum of path>/{id,paths}`, plus
+  `commit`). The CLI's probe returns that commit, rebuilds its manifest from
+  local Git objects and uses it only when its hash equals the recorded id, so
+  the first sync is a delta and leaves unchanged files' modification times,
+  which Xcode compares, alone (a full sync rewrites every file and rebuilt
+  459 Swift files of the Tuist app in a measurement). A delta drops
+  `commit`. Every boot mounts the Metal toolchain cryptex under a new random
+  path. On Xcode 27.0 it reached the link line of host macro plugins built
+  from source, so they relinked and their dependents rebuilt after any cold
+  boot; with the macros taken from the binary cache (Xcode 27.2, 2026-11) it
+  reaches only `ExtractAppIntentsMetadata` of targets that rebuild anyway. A Mac build's command starts as `:snapshot_build`, so its
+  script gets a `TUIST_OIDC_TOKEN` with the CI preset on the account's cache
+  that exchanges only while the build runs (`CommandCredentials`): an
+  unauthenticated `tuist generate` skips the cache setup and writes other
+  build settings than a session's, and the session's first build then
+  recompiled everything (measured, 2026-11). Write access, not read, because
+  the compilation cache's associations name objects a restored Mac can only
+  fetch from the remote: a read-only builder left its publications in the
+  spool, and a snapshot that also lacked one locally failed every session
+  build with `CAS error: missing object` (2026-11). After the script the
+  build drains the publications (`tuist-cas-proxy --drain`, as CI's
+  `drain_cas_publications`) and fails when a record remains. The script runs without the
+  clone's `GIT_TERMINAL_PROMPT`, since Tuist keys its package-manifest cache
+  on the environment and a session's commands lack it. The script and every
+  command on a Mac created for a repository generate without binaries
+  (`TUIST_GENERATE_CACHE_PROFILE=none`, the build script and
+  `Sandboxes.tuist_env/2`): binary replacement follows what the remote cache
+  holds at that moment, so a session's project drifted from the snapshot's
+  without any source change, and an edited module moved all its dependents
+  from binary to source. Keep the two in step. After the script the build
+  deletes the CLI's stored session (`~/.config/tuist/credentials`) and the
+  simulator devices the script created, shuts the image's down and stops the
+  simulator services, since runtimes mount at new paths on each boot and a
+  Mac restored with the builder's devices and simulator state lost its iOS
+  runtime; one restored with the image's devices kept them and its runtimes
+  (measured, 2026-11). `Query.run(:create)` starts booting the image's newest
+  Pro iPhone on a prepared Mac as a sandbox command
+  (`Devices.boot_in_background/1`), so it is ready by the time the session's
+  first build ends instead of booting cold after it. That command first
+  signs the CLI in (`tuist auth token`) as `:repository_mac`, the CI grant
+  the snapshot's build had, and starts
+  the `tuist.cas-proxy` launch agent. The creator's identity cannot sign it
+  in: MCP and Claude Code session credentials hold only the `mcp` preset,
+  which grants no account cache access. The agent ran at login without the
+  session the build removed, and `tuist cache-proxy` exits cleanly when
+  signed out, so without it the session's builds reached no compilation
+  cache (166 s and 2,231 Swift compiles for TuistApp against 14 s and 13,
+  measured 2026-12-01). Before that the build stops
+  every `tuist.*` launch agent and the build service and waits for each to
+  exit (`launchctl bootout` returns first, as CI's `stop_tuist_launch_agents`
+  notes), ends whatever `lsof` still finds in `CompilationCache.noindex`,
+  and flushes every file in DerivedData with `F_FULLFSYNC`. The build ends
+  with `sync`, and the save shuts the builder's guest down cleanly
+  (`save_disks` with `shutdown`) instead of checkpointing it, so the
+  snapshot holds unmounted file systems; nothing resumes a builder.
+  Disks a running guest had only synced and flushed were not enough:
+  restored Macs read `data.v1` with a zeroed header or missing objects
+  ("not a IncludeFileList node kind", "specified header offset (16) does
+  not match existing config (0)"), or an index whose trie crashed
+  `tuist-cas-proxy` in `OnDiskTrieRawHashMap::insertLazy` on the session's
+  first cache writes, so every later build failed with "The Xcode build
+  system has crashed" (measured, 2026-11). A host that predates `shutdown`
+  ignores it and evicts the builder as before. The snapshot's key hashes the build script with the macOS setup script, so changing either rebuilds it.
+  `ClaudeCodeRunners` creates a session's sandbox
+  from the repository's snapshot; a new session without one starts on the
+  template and, after its worker started, requests a build. That session's
+  worker gets the script as `SBX_CLAUDE_CODE_SETUP_SCRIPT`, and `sbx-worker`'s
+  session wrapper runs it once in the checkout before Claude Code starts
+  (logged to `~/.claude-code-setup.log`, which a snapshot already holds, so
+  it never runs twice; at most 10 minutes, under the runner's 15-minute
+  startup timeout; a failure only costs the session what it did not finish).
+  The spawn lease never limits it: the runner is already registered. `BuildRepositorySnapshotWorker` snoozes through the build:
+  a builder sandbox with the build's id (`create_sandbox/3`'s `id:`) runs
+  one `Commands` command with the build's id too (an hour at most) that
+  clones as `user` with a contents-read token in its environment, unsets
+  it and runs the script as `user` in a login shell with
+  `Sandboxes.tuist_env/2`. On a Mac that is the command's own login shell,
+  never a nested one: a second login reruns `path_helper`, which reorders
+  PATH, and SwifterPM's manifest cache (keyed on PATH) would then miss in
+  every session. Exit 0 pauses the builder (syncing its disks),
+  saves and deletes it. The snapshot takes over the builder's disk
+  reservation (`Capacity.reserve_disk_snapshot/4`'s `releases:`): nodes run
+  near their budget, and a second ceiling on top of the builder's would be
+  refused. A save the node still refuses (its filesystem) keeps the paused
+  builder, asks `Archives.make_node_room/1` for room and retries every
+  minute until the build expires. Anything else logs the output's tail, deletes the
+  builder and fails the build. Never save a sandbox a session used: every
+  later session of the environment boots from the snapshot.
+- `Tuist.Sandboxes.RepositorySetups`: a repository's committed sandbox
+  setup, the `[sandbox.macos]` table (`prebuild`, `boot`: executable paths
+  relative to the root) of the `tuist.toml` at the root of its default
+  branch, read through the account's GitHub App installation (`config/2`,
+  cached a minute; errors are not cached). Never add a server-stored script
+  again: the setup lives in the repository (Marek's decision, 2026-12).
+  `sync/3` keeps an agent environment of kind `:repository_setup`
+  (`repository`, `macos_setup_script` = `prebuild_command/1`, the command
+  that runs the committed `prebuild` with `TUIST_SANDBOX_SNAPSHOT=1`; one per
+  account and repository, partial unique index) in line with it, and deletes
+  it with its snapshots once the file drops `prebuild`. Nothing that runs
+  Claude Code or Managed Agents reads it: `Sandboxes.list_agent_environments/1`
+  and `get_agent_environment/2` leave it out and `create_changeset/2` refuses
+  the kind. `ClaudeCodeSnapshots.mac_source/3` takes a repository's committed
+  setup first and then only it (an environment's snapshots of that
+  repository are not used); when GitHub cannot be read the last row stands
+  in, without `boot`. The snapshot pipeline, `RepositorySnapshotBuild`
+  history and `refresh_mac_snapshots/0` serve the row like a Linux
+  environment's `macos_setup_script` (`mac_build?/2`). The snapshot key
+  hashes the command, i.e. the path, not the script's contents: an edited
+  script is picked up by the next refresh (default branch moved) or an
+  explicit build. Members and `account:sandboxes:write` tokens start
+  explicit builds (`POST .../snapshot-builds`,
+  `ClaudeCodeSnapshots.start_snapshot_build/4`), which delete the key's
+  `failed` row first, so an explicit request retries at once, and answer
+  `snapshot_build_in_progress` (409) while one runs.
+- `Tuist.Sandboxes.RepositoryBoot`: what a Mac created for a repository with
+  a committed setup runs. `Query.run(:create)` starts its setup command as
+  `:repository_mac` (like `Devices.boot_in_background/1`; MCP callers hold no
+  cache access) with the sandbox's own ID: it writes `boot` to
+  `~/.tuist-sandbox/boot` and, on a Mac that missed the snapshot, clones the
+  default branch to `~/work/<name>` with a scoped read token (unset before
+  the script), runs `prebuild` and records the clone like a snapshot build
+  (`ClaudeCodeSnapshots.record_clone_script/0`). `Commands.launch/4`
+  prepends `wait_script/1` to every other Mac command (not to the setup
+  command, nor to `await_setup: false` ones such as
+  `Devices.boot_in_background/1`): it waits on the setup command's directory,
+  tails its output to stderr, then runs `boot` once per `kern.boottime`
+  under a `mkdir` lock with a two-minute alarm. Pauses keep memory, so only
+  cold boots (archive restores) run `boot` again.
+- `Tuist.Sandboxes.Archives`: the archive tier of paused Amp Orbs,
+  Claude Code sessions' sandboxes, legacy Tuist threads' sandboxes (provider
+  environment `threads/<id>`, retained for offline conversation export)
+  and, on macOS, every evicted paused
+  sandbox, whose disk the Mac shares with CI (other Linux sandboxes are
+  archived only off a node CI takes or that refused their resume; their next
+  spawn restores them too, since `Router.find_or_create_sandbox/3` keeps an
+  archived row and `prepare_residency/3` restores it). Before Claude Code
+  sandboxes were archived, paused ones held their ceilings for the 14-day
+  retention (in production, 2026-11, 16 of them held about 544 GiB). An Orb
   paused longer than `Environment.sandbox_archive_after_hours/0` (off when
   unset), or the least recently paused one on nodes whose disk refused a new sandbox (`make_node_room/1`, at most
   one upload from them at a time), is uploaded by its node (`archive` command with presigned multipart
   part URLs; the daemon holds no storage credentials) as kernel, rootfs and
-  workspace without the memory image, to `sandbox-archives/<account_id>/`
+  workspace, with the memory image and VM state ahead of them when the
+  server asks (`memory: true`) and the image is current, to `sandbox-archives/<account_id>/`
   in the archive bucket of the in-rack store at the node's site (a shard
   storage target with an `archive_bucket`, recorded in `archive_store`), or
   in the account's storage when there is none available, the store's shared
-  `archive_budget_bytes` is reached (100 GiB by default, production 500 GiB,
+  `archive_budget_bytes` is reached (100 GiB by default, production Gravelines 1,250 GiB,
   canary 100 GiB), or the account has its own
   S3 storage. The sandboxd NetworkPolicy lets the daemon reach the store
   and the daemon drops guest traffic to its port. The row
@@ -268,9 +662,38 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `Capacity.place/1`, or by `place/2` among the nodes at its store's site,
   created
   with `from_archive` and cold boots; a failed restore reverts the row to
-  `archived`, never to `error`, because the object is the only copy. The
+  `archived`, never to `error`, because the object is the only copy. An
+  archive with memory (`archive_memory`: the disk stream's `tail_offset`
+  and `tail_sha256`, and the writing node's `compat`, its hello's
+  `snapshot_compat`: CPU model and flags (not microcode), full host kernel
+  release and Firecracker version) is placed only on nodes with the same
+  `snapshot_compat`, waiting for room on them, and on the node it was
+  archived from (`archive_memory.node`), or on a node still loading another
+  warm restore's memory (`Archives.restoring_nodes/0`: restores on one node
+  share its bandwidth to the store, and three at once hit the guest agent's
+  60 s timeout in production), only when no other of them can take
+  it (`Capacity.place/3`'s `avoid:`), and resumes warm: the node
+  downloads only the disk stream, loads the VM state with a Uffd memory
+  backend and serves memory chunks by ranged GETs as the guest touches
+  them while a fill fetches the rest (sandboxd `internal/uffd`). It cold
+  boots elsewhere when no such node is connected or none has room (a kernel
+  or microcode rollout splits the fleet into kinds of two or three nodes,
+  and waiting on full ones refused Orbs for hours on 2026-11-27); an
+  unsynced archive (`warm_only`) still waits. A node whose hello
+  sets `lazy_disks` is asked to archive with `lazy_disks` too: the disks
+  are chunked like the memory and served by range on restore, so the guest
+  runs before they arrive; such an archive (`archive_memory.lazy_disks`)
+  is placed, warm or cold, only on nodes that set `lazy_disks`. The
   object is deleted once the restored sandbox runs (`delete_restored/1`),
-  with the sandbox, or with the account. `archived` rows are outside every
+  after a warm restore only once its node reports `memory_loaded` (or two
+  hours later), with the sandbox, or with the account. A warm restore's row
+  becomes `running` and `loading_since` in one transaction: `run/0` deletes
+  the archive of any running row without it, and in production
+  (2026-11-25) one between two separate updates deleted a lazy-disk
+  restore's only copy. A node report that makes a `creating` restore
+  `running` before its create answer arrives sets `loading_since` in the
+  same update, for the same reason (production, 2026-11-28, a create
+  answer lost to a web pod's shutdown). `archived` rows are outside every
   node reservation and the CPU and memory quota. Each store's archive budget counts Orb
   and disk snapshot archives across all accounts, including restored objects
   awaiting deletion, leaving room for shard artifacts; uploads can cross it.
@@ -281,12 +704,71 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `Environment.sandbox_archive_disk_high_water_percent/0` (default 85% of
   the reserved disk budget, snapshot copies included), rechecking pressure
   before uploading. Real failures back off for five minutes from the attempt; a newer `paused_at` bypasses an older attempt without bypassing pause age or upload/residency guards. Node transport interruptions and abandoned uploads clear backoff. Each Orb upload atomically queues `RecoverArchiveUploadWorker` for five minutes later. A separate cluster-wide upload lock spans the caller's transfer, without a pooled connection or blocking resume/delete; recovery retries in a minute while that caller is alive, otherwise discards only that upload and requeues a still-paused Orb. Process/replica death releases the lock regardless of Oban state. Releasing the upload claim and requeueing commit together. Keep the 45-minute abandoned-upload sweep as fallback for pre-rollout Orb uploads and snapshot uploads. Restores stuck for 15 minutes are reverted.
-- Account limits (`Tuist.Sandboxes.Concurrency`), never a count: running
-  sandboxes (creating, running or resuming) charge the CPU and memory quota
-  (`:sandbox_concurrency_limit`, checked on create, restore and resume,
-  retryable). Disk is not an account limit: each node's disk budget bounds
+  Moving off a node CI takes: a paused Linux sandbox resumes only on its own
+  node, so while the runners-controller's allocation for a node asks for a
+  reclaim (`Capacity.ci_reclaim?/1`, a host reservation or unhealthy node,
+  not an expired grant), `ReclaimCapacityWorker` calls
+  `Archives.move_off_node/1` after pausing the idle ones: two minutes later,
+  if CI still reclaims the node (most Linux host reservations end within
+  that, and a moved session waits for a restore instead of a resume), it
+  archives the
+  least recently paused sandbox there of any source (not remote execution),
+  whatever its pause age, one upload from the node at a time, each
+  allocation observation queuing the next, and rechecks the reclaim before
+  uploading. A resume the node refuses for room (`:no_capacity`, not quota)
+  queues that sandbox's archive too (`Archives.move_off/1`). CI waits on none
+  of it. A resume the node admits during an upload cancels it and resumes
+  warm; one still refused keeps answering `:no_capacity` until the archive
+  completes, after which it restores on any node and cold boots (files kept,
+  processes and memory lost). Off with the tier. Archived non-Orb rows keep
+  the 14-day retention of their pause.
+  macOS sessions move the same way once evicted (`resident` false; a
+  resident pause still holds its VM and is never archived), from hosts
+  whose hello sets `archives`: a darwin report whose fresh grant is denied
+  (`MacosCapacity.ci_reserved?/1`, CI's host reservation) calls
+  `move_off_node/1`, and a refused resume (`:no_capacity` or
+  `{:host_busy, _}`) calls `move_off/1`. The host uploads the stacked
+  clone's disk delta (`overlay.asif`, `config.json`, `nvram.bin`) with no
+  memory: its checkpoint is encrypted for that Mac, so a moved session
+  always cold boots. A restore goes to a Mac with `archives` and the
+  template (`MacosCapacity.restores?/2`), one already running the archived
+  `template_tag` first (`runs_image?/2`), then Macs without a warm VM (a
+  restore cannot claim one, and it holds one of the host's two slots); a Mac
+  that refuses it passes it to the next, as a new create does. It passes that tag in the create,
+  so a host on a newer release pulls the archived digest, and waits up to
+  31 minutes (not reverted as stuck before 35). Hosts without `archives` back
+  their sessions off like a failed upload. Disk pressure is Linux-only.
+  Before a cordoned box's Machine is deleted, operators run
+  `Tuist.Release.sandbox_node_drain/1` (`Archives.node_drain/1`): it lists
+  the agent sandboxes still on the node, queues the next archive, and
+  raises until only errored rows are left (the runbook is
+  `infra/runners-controller/AGENTS.md`, "Replacing a runner box").
+- Account limits (`Tuist.Sandboxes.Concurrency`), never a count, one budget
+  per platform so a burst of one never locks the other out: running
+  sandboxes (creating, running or resuming) charge Linux CPU and memory
+  (`sandbox_vcpus_limit`, `sandbox_memory_gb_limit`,
+  `:sandbox_concurrency_limit`) or macOS vCPUs, each Mac at least half a
+  16-vCPU host (`sandbox_macos_vcpus_limit`, `:sandbox_macos_concurrency_limit`;
+  16 on Air, 48 on paid plans, raised by `Tuist.Billing` like runner limits).
+  Paid accounts with the `sandbox_concurrency_growth` flag grow both, never
+  shrink them (`Tuist.Sandboxes.ConcurrencySizing`, `ConcurrencySizingWorker`):
+  hourly from the second-highest of fourteen days' peaks
+  (`Analytics.daily_peaks/3`) and every five minutes from refusals at the
+  limit, which admission records per request (`Concurrency.recorded/3`,
+  `sandbox_limit_refusals`: a sandbox id, which `create_sandbox/3` sets before
+  admission, an Amp Orb id, or an agent environment) and marks admitted when
+  it passes. A refusal inside a transaction rolls back its record, so the
+  caller records it after (`MacosCapacity.admit/1`). Operator edits hold
+  growth for a day (`sandbox_concurrency_history`, a trigger on `accounts`).
+  Both are checked on create, restore and resume, and are retryable. Refreshing
+  a paused checkpoint before archiving (`Sandboxes.sync_paused_disks/1`) skips
+  them: it pauses again at once, and an account at its limit must still archive. The admission locks the account row with `SKIP LOCKED`, so any
+  transaction holding that row answers `:sandbox_account_busy`; outside a
+  transaction `Concurrency.admit/3` tries again for 3 s first. Legacy Tuist threads' sandboxes are hidden from the account and use
+  none of it (`Sandboxes.not_thread/0`). Disk is not an account limit: each node's disk budget bounds
   it, and archiving frees it, so concurrency analytics chart no disk.
-- Idle Orbs: node reports carry each running VM's `cpu_ms`. A reading more
+- Idle Orbs: node reports carry each running VM's `cpu_ms` (on macOS the server reads
+  it only for Orbs). A reading more
   than 20 ms per second above `guest_cpu_ms` since `last_active_at`, or
   below it (a new VM process), records activity. A running Orb quiet for
   ten minutes enqueues `Tuist.Sandboxes.Workers.PauseIdleOrbWorker`, which
@@ -294,16 +776,58 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   only if `last_active_at` is unchanged, the same way Amp's pause does.
   Without `cpu_ms` (an older daemon), `guest_cpu_ms` stays nil and nothing
   is paused.
+  Amp does not repeat a pause the node refused while a warm restore's disks
+  load (`:restoring`), and an Orb whose services keep its CPU busy never
+  looks idle, so the refusal queues `PauseRestoredOrbWorker`, which pauses
+  the Orb once the disks are whole unless a later spawn moved its
+  `residency_epoch`. Without it, restored Orbs of archived threads held 8 of
+  the Linux fleet's ~45 slots for up to three days (2026-11-26).
+- Lifetimes: a sandbox `Query.run(:create)` creates (the account API, MCP
+  `create_sandbox`, `tuist sandbox create`) has `lifetime_seconds` (two hours
+  by default, five minutes to a day) and `expires_at`, set at create and
+  started again by every resume or restore (`running_or_resume/1`) and by
+  `extend/2` (`POST .../extend`, MCP `extend_sandbox`). Every minute
+  `ExpireSandboxesWorker` (`expire_sandboxes/0`) ends an expired running one
+  hard: `Commands.cancel_expired/2` kills its commands without resuming it,
+  appends a note to each one's stderr (written before the kill marker, so a
+  reader sees it with the end) and records them `cancelled`, then it pauses;
+  agents extend first (the `create_sandbox` description says so). It queues
+  the archive of an expired paused one once archivable (a Mac after its host's
+  eviction, about 30 s later). `Commands.read/3` answers an ended command of
+  an expired, paused sandbox from its row: resuming to read output would
+  start a new lifetime. Archive, not delete: the files survive, a
+  resume restores them, and the 14-day retention deletes the rest. Sandboxes
+  of Amp Orbs and agent environments (Claude) have no lifetime and are never
+  expired: their integrations own them. They have a maximum run time instead,
+  by `running_since` (stamped by `Sandbox.update_changeset/2` and node
+  reports on entering `running`, cleared on leaving it): every five minutes
+  `PauseLongRunningSandboxesWorker` (`pause_long_running/0`) pauses one
+  running 12 hours with no residency or command (`pause_idle/2`), and any
+  running 24 hours, cancelling its commands with a note. The next turn
+  resumes it.
+  Guest CPU never records activity on a non-Orb Mac: there `last_active_at`
+  is the session lease, and a guest busy on its own (indexing, a simulator)
+  kept a forgotten Mac and its CI slot running for as long as nobody used it.
 - `Tuist.Sandboxes.Workers.RetentionWorker`: daily cron (shared crons in
   `Tuist.Oban.RuntimeConfig`) that deletes sandboxes paused, or errored,
-  for longer than 14 days (both still hold their disk), falling back to
+  for longer than 14 days (both may still hold their disk; a failed macOS
+  create no longer does, see Invariants), falling back to
   the row's last update when the node paused the sandbox without the
   server recording `paused_at`.
 - Idle pauses: a create, a resume or an exec that leaves a sandbox
   running without a residency (re)schedules `PauseSandboxWorker` after
   the grace period with the current epoch, so API-driven sandboxes are
   paused once idle like agent ones; a residency starting meanwhile bumps
-  the epoch and the pending job does nothing.
+  the epoch and the pending job does nothing. A node refuses to pause a
+  warm restore whose lazy disks still load, which can outlast the job's
+  retries, so its `memory_loaded` event schedules the idle pause again.
+  A node also refuses while an exec runs, so the job snoozes 15 s on that
+  refusal instead of spending its retries. The server waits for an exec
+  20 s past its `timeout_ms`, longer than the node keeps it (sandboxd's
+  10 s deadline slack plus up to 5 s to kill the guest process; 5 s on
+  macOS): when the server gave up first, an Orb's timed-out
+  bootstrap ended its turn while the exec was still in flight, and the
+  immediate pause of a shared node was refused (2026-11).
 
 Shared-fleet admission requires a fresh controller allocation on `sandbox_nodes`.
 CI reservation revocation, zero extra warm memory, timestamp ordering and resize
@@ -311,8 +835,10 @@ serialization are specified in [`fleet-sharing.md`](../../../../infra/sandboxd/f
 `ReclaimCapacityWorker` applies pressure after the allocation is committed.
 Shared-node idle pauses (all macOS hosts too) have zero grace and enqueue
 shrink work, except 20 s after the last command ends on Linux (`Commands`
-residency), so a command run such as a sync then a build does not wait out a
-pause and a resume; CI pressure still pauses that idle sandbox at once. On
+residency) or after an exec outside a residency (such as a read of an ended
+command's logs), so a command run such as a sync then a build, and its
+client's reads, do not wait out a pause and a resume; CI pressure still pauses that idle sandbox at once. CI demand never pauses or evicts a running macOS VM: there the grant
+gates only creates and resumes. On
 macOS the `Commands` residency itself outlives the last command as the
 session's ten-minute lease (see `Commands` below). Active residencies and
 daemon worker/exec guards remain authoritative.
@@ -388,7 +914,50 @@ socket, the poller and the caller share a replica:
   stopped mid-operation) is settled by the node's next report once it
   has been stuck for 150 s: a `resuming` row takes the state the node
   reports, a `creating` row the node does not list becomes `error`. A
-  node reporting a sandbox in `error` errors the row with its reason.
+  node reporting a sandbox in `error` errors the row with its reason,
+  except a warm restore still loading lazy disks
+  (`Archives.loading_disks?/1`, until `memory_loaded`), which reverts to
+  `archived`, even from `error`, as do the other paths that would error
+  it. sandboxd errors such a jail when it restarts, and a placed `error`
+  row is never restored, so it would strand its Orb. A revert records
+  `failed` for a row that had started running and drops its
+  `loading_since`. An error report from a node the row is not on is a
+  stale copy: only that node's jail is deleted, never the row changed.
+- A macOS create whose host connection dropped (`:node_disconnected`,
+  `:not_connected`, as every server rollout causes) is not failed: the host
+  keeps creating and holds the sandbox's execution reservation, so
+  `macos_create_call/4` waits up to 20 s for the host to reconnect and
+  sends the same create again, up to three times. The host runs creates one
+  at a time and answers one it already ran with the same arguments as done.
+  On 2026-11-30, 3 of the 9 macOS create failures since 11-26 were rollout
+  disconnects.
+- A failed macOS create holds nothing. It never ran (`last_active_at` is
+  nil), so `boot/5` deletes it from its host at once and the row keeps
+  `error` and its `error_message` with no node, `node_uid` or `resident`:
+  the form a create refused for room has, which Amp Orbs, Claude Code
+  sessions, Managed Agents sessions (`Router.find_or_create_sandbox/3`,
+  `MacosCapacity.admission/2`) replace with a fresh create, while a placed
+  errored Mac still answers `:sandbox_recovery_required`. A host that
+  cannot delete it then does when it next reports it in `error`. A report
+  that no longer lists an errored macOS row clears its `resident` (only an
+  error report did, and a host lists none for a VM it deleted, so the row
+  held CPU, memory and a slot for the 14-day retention) and releases a
+  failed create's node. In production (2026-11-21) such rows, resident
+  ones and ones on the disk budget of hosts that still listed them,
+  refused every macOS create on a whole rack. We kept
+  the row rather than deleting it: it is the failure's record, the API,
+  the dashboard and `Tuist.Runners.MacosSandboxWarmPools` (refused and
+  failed creates are demand) read it, and the retention removes it like
+  any errored row, counting from the failure. Every `failed` event keeps
+  the error, node and template (`Events.record/3`), so the failure
+  outlives the row when a retry, a delete or the retention removes it.
+- A node that left the cluster never reports again. Every minute
+  `ReleaseRemovedNodesWorker` (`Sandboxes.release_removed_nodes/0`) errors
+  the Linux agent rows of a node that is not connected and whose Kubernetes
+  Node answers 404, with `node_name` nil, so spawns and routers start them
+  afresh; an interrupted restore reverts to `archived`. Any other answer
+  leaves them alone. macOS rows are left to recovery: tart hosts are virtual
+  Nodes that can deregister and return with their VMs.
 - `environment_key` is `Tuist.Vault.Binary` encrypted and never
   serialized by the API. It travels only inside `start_worker` args.
 - `anthropic_api_key` is `Tuist.Vault.Binary` encrypted, never
@@ -416,7 +985,28 @@ socket, the poller and the caller share a replica:
   start (`:no_capacity`, `{:host_busy, _}`) is retried inside the request
   every second for 25 s, so a command starts within a second of its host
   freeing.
-  `pause_idle/2` skips a sandbox with running commands. `CommandWatchWorker`
+  Every command gets `STRUO_PROGRESS` (unless its env sets one) naming
+  `struo-progress.jsonl` in that directory, and `read/3` returns the file's last
+  line as `progress`, so callers can show a Struo build's progress without an
+  extra exec; the guest writes it, so validate it before use. Legacy clients get
+  `ONCE_PROGRESS` pointing at the same default file; reads also accept the old
+  `once-progress.jsonl` for commands started before the rename.
+  A caller that already holds a residency passes it as `:residency`: the command joins it
+  instead of `commands`, and `release_if_idle/2` leaves it to its holder.
+  `pause_idle/2` skips a sandbox with running commands.
+  A command the API starts (`:started_by`, the caller) in a member sandbox
+  gets `Sandboxes.tuist_env/2` and, as `TUIST_OIDC_TOKEN`, an identity token
+  from `CommandCredentials`, minted at each launch: signed with the token
+  secret under its own salt (not a JWT any API accepts), bound to the
+  command, its sandbox and account, expiring at the command's deadline, and
+  exchanged by `Tuist.OIDC`/`OIDCController` only while that command's row is
+  `running` in a member sandbox of a flagged account. Its grant is computed at
+  mint and never exceeds the starter's own cache access (`ci` when they may
+  write the account cache, the CI preset scopes an account token holds and its
+  projects; cache read when they may only read; no token otherwise), and
+  never includes `account:sandboxes:write`. The caller's `env` overrides
+  these variables. Keep it out of rows, logs and responses; nothing is cached,
+  so any replica verifies it. `CommandWatchWorker`
   kills each command at its deadline and records commands no client reads.
   The logs endpoint streams ND-JSON by looping `read/3` with 25 s waits,
   under proxy idle timeouts. Starting a command and writing stdin are
@@ -439,26 +1029,42 @@ socket, the poller and the caller share a replica:
   to, WebSocket upgrade to `TuistWeb.SandboxNodeWebSock` with a 120 s
   idle timeout (nodes report every 30 s).
 - `TuistWeb.Plugs.RequireSandboxesPlug` gates both account APIs on
-  `FeatureFlags.sandboxes_enabled?/1` (an explicit `:sandboxes` flag on
-  canary and production), and the poller manager only runs pollers for
-  flagged accounts. Accounts get the shapes in `Sandbox.shapes/0` and
-  workspaces up to 100 GB.
+  `FeatureFlags.sandboxes_enabled?/1` (on canary and production, any of
+  `:sandboxes`, `:linux_sandboxes` or `:macos_sandboxes`), and the poller
+  manager only runs pollers for flagged accounts. Platforms open separately:
+  `Sandboxes.create_sandbox/3` refuses a platform the account lacks
+  (`FeatureFlags.sandbox_platform_enabled?/2`: `:sandboxes` covers both, the
+  others one each) with `platform_not_enabled` (403) before admission, and
+  Amp gets a final 403 for that Orb type. Turning a platform flag's boolean
+  gate on opens that platform to every account. Accounts get the shapes in
+  `Sandbox.shapes/0` and workspaces up to 100 GB.
 - `TuistWeb.API.SandboxesController`: API under
   `/api/accounts/:account_handle/sandboxes` (agent environments,
   including `PATCH agent-environments/:id` for the API key, the federation
   ids, model and system prompt; agent environments are serialized with
   `federation_issuer_url` and `federation_subject`; sandboxes, exec,
   commands, pause/resume/delete). Members and account tokens with
-  `account:sandboxes:write` (`:sandboxes_write`) reach sandboxes, exec and
-  commands, but only on
-  sandboxes without an agent environment, Amp integration, provider
-  environment or remote-execution purpose (`Sandboxes.member_sandbox?/1`);
-  everything else is admin-only. The MCP sandbox tools apply the same rule.
+  `account:sandboxes:write` (`:sandboxes_write`) reach every sandbox action
+  (list, show, analytics, create, exec, commands, uploads, pause, resume,
+  archive, delete) on every plain sandbox in the account
+  (`Sandboxes.member_sandbox?/1`), and manage (show, pause, resume, extend,
+  archive, delete) the ones that serve an agent environment, an Amp Orb, a
+  provider environment or remote execution. Reaching inside those (exec,
+  commands, uploads) stays admin-only (`require_guest_access/2`): their guest
+  holds someone's checkout and the integration's credentials, such as a
+  Claude Code session's work order, which `exec` (root in the guest) reads,
+  and a Claude Code session or an Orb exchanges its own token for
+  `account:sandboxes:write`, so a prompt-injected session would otherwise
+  read everyone else's. An account token is never an administrator. Agent
+  environments, which hold Anthropic credentials, and Orb dispatch stay
+  admin-only. The MCP sandbox tools expose no guest access and apply the
+  same rule. Exec and command starts log their caller (never the command),
+  which no row stores.
 - Dashboard: `TuistWeb.SandboxesLive` (`/:account_handle/sandboxes`),
   `SandboxInstancesLive` (`/sandboxes/instances`) and `SandboxLive`
   (`/sandboxes/:sandbox_id`) raise `NotFoundError` unless the flag is on and
   `:sandboxes_read` allows the user; the sidebar entry uses the same gate.
-  Pause, resume, archive and delete require `:sandboxes_update` (admins), are
+  Pause, resume, archive and delete require `:sandboxes_update` (members), are
   rechecked per event and run in `start_async`, since node commands block.
   Pause goes through `pause_idle/2`, so it never interrupts an agent turn,
   and Amp Orbs are not resumed or restored from the dashboard (Amp does it).
@@ -477,10 +1083,27 @@ socket, the poller and the caller share a replica:
   neither resumes nor counts as activity) and records a `setup` event dated
   when setup finished; a log older than the row came with a disk snapshot
   and is ignored. The Setup and Time to start widgets chart those
-  durations; vCPU-hours (`Analytics.compute/2`) are on the Usage page,
-  priced by `Sandboxes.Pricing` at one rate per vCPU-hour, memory and disk
-  included. There is no Stripe meter yet: early access covers the whole
-  charge and Billed stays $0 until one exists.
+  durations. The Usage page prices each platform like its runners
+  (`Sandboxes.Pricing`, over `Analytics.billable_usage/3`, which splits
+  sessions by the `platform` each event records; rows from before it are
+  told apart by shape): a Mac per running minute at the macOS runner rate,
+  whatever its shape (a host runs two VMs, so a smaller Mac takes the same
+  share), a Linux sandbox per vCPU-hour and per GiB-hour of memory, disk
+  included. Sandboxes have no Stripe meter of their own: their usage rides
+  the runner meters as compute units (`Pricing.metered_units/3`, added in
+  `RemoteExecution.Usage.metered_units_by_platform/3`), a Mac's milliseconds
+  as macOS units and a Linux sandbox's value as Linux baseline milliseconds
+  (a vCPU-ms is a third of one, a GiB-ms a twenty-fourth). So they share the
+  runners' free minutes as one pool, their trials and prepaid credit, and
+  `Allowance.exhausted?/1` counts them: `create_sandbox/3` refuses an
+  account without a paid plan that spent the pool (`allowance_exhausted`,
+  403). Runners and remote execution spend the pool first
+  (`Allowance.sandbox_charges/3`). Usage before
+  `TUIST_SANDBOXES_BILLING_STARTS_AT` (Helm `sandboxes.billingStartsAt`),
+  and all of it while that is unset, is early access: never reported,
+  spends no free minutes, and refuses no create. Setting it is what turns
+  billing on; the nightly meter sync reports the previous UTC day, so set
+  it no earlier than the deploy.
 - `TuistWeb.API.AgentSessionsController`: account-admin API under
   `/api/accounts/:account_handle/sandboxes/agent-sessions` (create,
   list, show with live status and usage, `messages`,
@@ -490,13 +1113,36 @@ socket, the poller and the caller share a replica:
   resume, archive, delete), the MCP sandbox tools and `tuist sandbox` share,
   with contracts in `Sandboxes.Schemas`; keep both exported from `Tuist`.
   It account-scopes every lookup, serializes the dashboard status, and maps
-  errors to one HTTP status and message (`Query.error/1`). The API sends
-  every 503 with a `retry-after` longer than the CLI's retry budget: the
-  server has already waited for the node, so replays only repeat the wait.
+  errors to one HTTP status, a stable `code` and a message (`Query.error/1`);
+  the API sends `{message, code}` and MCP tools lead their error text with
+  `code: <code>`. Codes are a contract: never change one's meaning, add new
+  ones to `Query.error_codes/0`. The API sends every 503 with a
+  `retry-after` (300 s) longer than the CLI's retry budget: the server has
+  already waited for the node, so replays only repeat the wait. A create
+  is limited per account (10 a minute, `rate_limited` with its own
+  `retry-after`) and, when every host refuses it for room, places the same
+  row again every 2 s for 25 s (`create_sandbox/3`'s `capacity_wait_ms:`)
+  before it answers `fleet_busy`, which tells agents not to loop. The account's
+  limits are a separate 429 (`account_limit`); API creates and resumes at a
+  limit are admitted again every 2 s (`Concurrency.retry_at_limit/2`) before
+  answering it. A create's two waits share one 25 s deadline, holding
+  nothing while it waits for the limit. A create refused
+  for room records no `created` or `failed` event (its row stays `error`,
+  which callers replace and the warm-pool signals count as demand). We
+  considered accepting such a create as `queued` and placing it later: it
+  needs a new state every node report, quota and retention path handles,
+  while the wait reuses the commands path's own wait and fits a Mac boot
+  inside MCP clients' 60 s tool timeout.
   Every caller
   requires an account administrator and the sandboxes flag, read-only
   calls included, because sandboxes run arbitrary commands. MCP does not
-  expose `exec` or create.
+  expose `exec`. Its device tools (`Tuist.Sandboxes.Devices`) run fixed
+  scripts through `exec` with user values only in environment variables; keep
+  it that way. Script exit codes 3–6 map to `devices_unsupported`,
+  `device_not_booted`, `device_not_found` and `app_not_found`. They are named
+  for devices, not simulators, so Android emulators can join as another
+  `platform`; a Linux sandbox answers `devices_unsupported` before any exec. The
+  screenshot is a scaled JPEG because synchronous exec caps stdout at 1 MiB.
 
 ## Related Context
 

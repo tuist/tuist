@@ -3,8 +3,11 @@ defmodule Tuist.Runners.AllowanceTest do
   use Mimic
 
   alias Tuist.Billing
+  alias Tuist.IngestRepo
+  alias Tuist.RemoteExecution.UsageEvent, as: RemoteExecutionUsageEvent
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
+  alias Tuist.Runners.Billing, as: RunnerBilling
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.RunnerSession
   alias Tuist.Runners.Trials
@@ -31,6 +34,24 @@ defmodule Tuist.Runners.AllowanceTest do
       started_at: started,
       job_started_at: started,
       job_ended_at: DateTime.add(started, minutes * 60, :second),
+      inserted_at: DateTime.truncate(DateTime.utc_now(), :second),
+      updated_at: DateTime.truncate(DateTime.utc_now(), :second)
+    })
+  end
+
+  # An open session whose job has not reported its window yet.
+  defp running_since(account, started) do
+    Repo.insert!(%RunnerSession{
+      account_id: account.id,
+      workflow_job_id: System.unique_integer([:positive]),
+      fleet_name: "tuist-macos",
+      pod_name: "pod-#{System.unique_integer([:positive])}",
+      runner_name: "",
+      platform: :macos,
+      vcpus: 6,
+      memory_gb: 14,
+      billing_multiplier: 10_000,
+      started_at: started,
       inserted_at: DateTime.truncate(DateTime.utc_now(), :second),
       updated_at: DateTime.truncate(DateTime.utc_now(), :second)
     })
@@ -95,6 +116,57 @@ defmodule Tuist.Runners.AllowanceTest do
     |> Repo.update!()
   end
 
+  describe "remote_execution_billed/3" do
+    setup %{account: account} do
+      now = DateTime.utc_now()
+
+      # 1,000 minutes on 8 vCPU / 16 GB, $8.00 at $0.008 a minute.
+      IngestRepo.insert_all(RemoteExecutionUsageEvent, [
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          project_id: 1,
+          sandbox_id: UUIDv7.generate(),
+          mode: "scheduled",
+          vcpus: 8,
+          memory_mb: 16_384,
+          duration_ms: 1_000 * 60_000,
+          inserted_at: now |> DateTime.add(-1, :hour) |> DateTime.to_naive()
+        }
+      ])
+
+      %{period: {DateTime.add(now, -1, :day), now}}
+    end
+
+    defp runner_linux_minutes(minutes) do
+      stub(RunnerBilling, :compute_units_by_platform, fn _account_id, _from, _to ->
+        [%{platform: :linux, total_units: minutes * 60_000}]
+      end)
+    end
+
+    test "draws on the free Linux minutes runner usage left over", %{account: account, period: {from, to}} do
+      # 2,000 of the 2,500 free baseline minutes went on runners, worth $1.20
+      # of the $6.00 allowance; remote execution's $8.00 leaves $6.80, less the
+      # cent the 8 vCPU / 16 GB multiplier's whole basis points round away.
+      runner_linux_minutes(2_000)
+
+      assert Allowance.remote_execution_billed(account, from, to) == Money.new(679, :USD)
+    end
+
+    test "is billed in full once runners spent the free minutes", %{account: account, period: {from, to}} do
+      runner_linux_minutes(3_000)
+
+      assert Allowance.remote_execution_billed(account, from, to) == Money.new(799, :USD)
+    end
+
+    test "costs nothing while a runner trial covers it", %{account: account, period: {from, to}} do
+      runner_linux_minutes(3_000)
+      account = on_trial_since(account, DateTime.add(from, -1, :day))
+
+      assert Allowance.remote_execution_billed(account, from, to) == Money.new(0, :USD)
+    end
+  end
+
   describe "exhausted?/1" do
     # Usage is back-dated a couple of hours and counted per calendar month,
     # so against the real clock it falls in the previous month during the
@@ -111,6 +183,29 @@ defmodule Tuist.Runners.AllowanceTest do
 
       refute Allowance.exhausted?(account)
       assert Allowance.minutes_remaining(account) == 60
+    end
+
+    test "remote execution spends the same free minutes", %{account: account} do
+      stub(Billing, :effective_plan, fn _account -> :air end)
+      stub(Billing, :current_billing_period, fn _account -> nil end)
+
+      # 1,000 minutes on 8 vCPU / 16 GB are about 3,333 Linux baseline
+      # minutes, past the 2,500 free ones.
+      IngestRepo.insert_all(RemoteExecutionUsageEvent, [
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          project_id: 1,
+          sandbox_id: UUIDv7.generate(),
+          mode: "leased",
+          vcpus: 8,
+          memory_mb: 16_384,
+          duration_ms: 1_000 * 60_000,
+          inserted_at: ~N[2024-01-17 10:00:00.000000]
+        }
+      ])
+
+      assert Allowance.exhausted?(account)
     end
 
     test "a free account is cut off once the allowance is spent", %{account: account} do
@@ -143,6 +238,30 @@ defmodule Tuist.Runners.AllowanceTest do
       used_minutes(account, 49)
 
       assert Allowance.exhausted?(account)
+    end
+
+    test "a free account's jobs still running spend the allowance", %{account: account} do
+      # Finished jobs alone leave 60 minutes, but three jobs have been
+      # running for 30 minutes each. Counting only finished jobs lets a free
+      # account start as many as its concurrency allows and run far past the
+      # allowance before any of them is counted.
+      stub(Billing, :effective_plan, fn _account -> :air end)
+      stub(Billing, :current_billing_period, fn _account -> nil end)
+      used_minutes(account, 40)
+
+      for _ <- 1..3, do: running_since(account, DateTime.add(DateTime.utc_now(), -30, :minute))
+
+      assert Allowance.exhausted?(account)
+    end
+
+    test "a running job whose window is already recorded is counted once", %{account: account} do
+      # The completion recorded 60 minutes and the Pod is still tearing down.
+      # Counted again from the job's start, it would read as 180.
+      stub(Billing, :effective_plan, fn _account -> :air end)
+      stub(Billing, :current_billing_period, fn _account -> nil end)
+      used_minutes(account, 60)
+
+      refute Allowance.exhausted?(account)
     end
 
     test "a paid account is never cut off, because the excess is what it pays for", %{account: account} do

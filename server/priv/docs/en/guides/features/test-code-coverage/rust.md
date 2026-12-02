@@ -13,19 +13,21 @@ Code coverage tells you which lines of your code your tests executed. Tuist meas
 > **Requirements**
 >
 > - Follow the <.localized_link href="/guides/get-started/rust-project">Rust project setup</.localized_link>
-> - The LLVM tools of your Rust toolchain: `rustup component add llvm-tools`
+> - The LLVM tools of your Rust toolchain (`llvm-tools`). Tuist installs them on a toolchain rustup manages.
 > - Your project in a Git repository
 
 ## Setup {#setup}
 
 ### Turn coverage on {#turn-coverage-on}
 
-Add this to the `tuist.toml` at your repository root:
+Add this to the workspace's root `Cargo.toml`:
 
 ```toml
-[test_insights.coverage]
+[workspace.metadata.tuist.test_insights.coverage]
 upload = true
 ```
+
+If you configure Tuist in a `tuist.toml` instead, add `[test_insights.coverage]` with `upload = true` there.
 
 Then run your tests as usual:
 
@@ -33,9 +35,9 @@ Then run your tests as usual:
 tuist cargo test --workspace
 ```
 
-Tuist builds the tests with `-C instrument-coverage`, runs them, and uploads their coverage along with the run's test results. Your tests' output and exit code don't change. To override the setting for a single run, set `TUIST_COVERAGE_UPLOAD=1` or `TUIST_COVERAGE_UPLOAD=0`.
+Tuist builds your repository's crates with `-C instrument-coverage`, runs the tests, and uploads their coverage along with the run's test results. Your tests' output and exit code don't change. To override the setting for a single run, set `TUIST_COVERAGE_UPLOAD=1` or `TUIST_COVERAGE_UPLOAD=0`.
 
-Coverage relies on the Git history Tuist uploads with each run that collects it, which places the commit on its branch. A run outside a Git repository uploads its test results but no coverage.
+Coverage relies on the Git history Tuist uploads with each run that collects it, which places the commit on its branch. A run outside a Git repository uploads its test results but no coverage. A run from a checkout of a commit rather than a branch has no branch and doesn't place its commit on one; on a CI system Tuist doesn't recognize, name the branch with `TUIST_GIT_BRANCH`, as <.localized_link href="/guides/features/test-insights/rust#continuous-integration">continuous integration</.localized_link> describes.
 
 ### Sharded runs {#sharded-runs}
 
@@ -46,10 +48,10 @@ When you <.localized_link href="/guides/features/test-sharding/rust">shard your 
 A commit's coverage often comes from several jobs: one per shard or per feature set. Tuist can't tell when the last of them has reported, so tell it. Once every test job for a commit has finished, run this in a job that depends on all of them:
 
 ```sh
-tuist cargo coverage-complete
+tuist coverage complete
 ```
 
-The command reads the commit from the checkout, or the one your CI provider reports on a pull request; pass `--commit <sha>` to name another one. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend.
+The command reads the commit from the checkout's `HEAD`, the commit your tests ran on; pass `--commit <sha>` to name another one. Until a commit is complete, its coverage shows as **In progress** and stays out of its branch's trend.
 
 ## How it works {#how-it-works}
 
@@ -72,13 +74,17 @@ Some tests are left out on purpose and don't make a commit incomplete:
 - **The other shards' targets**, when you shard your tests.
 - **Ignored tests** (`#[ignore]`), which don't run by default.
 
+### Uncommitted changes {#uncommitted-changes}
+
+A run from a checkout whose tracked files have uncommitted changes measured code that isn't the commit's, so its coverage doesn't count toward the commit. The run warns and lists the changed files. Files your CI job writes next to the sources, such as build outputs or coverage reports, don't count as changes as long as Git doesn't track them. When only such runs measured a commit, its coverage is **Incomplete**, and `tuist coverage complete` says why.
+
 ### Complete and incomplete commits {#commit-status}
 
 Each commit on the dashboard has a status:
 
 | Status | Meaning |
 | --- | --- |
-| In progress | Runs have reported coverage, but `tuist cargo coverage-complete` hasn't run for the commit yet. |
+| In progress | Runs have reported coverage, but `tuist coverage complete` hasn't run for the commit yet. |
 | Complete | Every test of the commit's runs ran, or was left out on purpose. |
 | Incomplete | Some coverage couldn't be determined, so the figure is a lower bound. |
 | Not measured | No run reported coverage for the commit. |
@@ -87,11 +93,11 @@ A branch's trend only includes complete commits.
 
 ## Performance impact {#performance-impact}
 
-Instrumented code runs a bit slower, and Cargo compiles it separately from your regular builds, so the first run with coverage rebuilds your crates. The Rust compilation cache doesn't reuse instrumented compilations, so runs with coverage compile every crate locally.
+Instrumented code runs a bit slower. Tuist instruments only your repository's crates: dependencies build exactly as in your regular builds and keep coming from the cache. Tuist keeps both variants of your own crates in the target directory, so switching between runs with and without coverage doesn't rebuild them unless their code changed.
 
 ## Limitations {#limitations}
 
-- **Target-specific `rustflags`.** Tuist adds `-C instrument-coverage` to Cargo's `build.rustflags`. A `target.<triple>.rustflags` entry in a Cargo configuration file replaces them, so add the flag there yourself. A run whose tests wrote no coverage says so.
+- **Custom `rustc-wrapper` with target-specific `rustflags`.** When your project sets its own `rustc-wrapper`, Tuist adds `-C instrument-coverage` to Cargo's `build.rustflags` instead. A `target.<triple>.rustflags` entry in a Cargo configuration file replaces them, so add the flag there yourself. A run whose tests wrote no coverage says so.
 - **Configured target runners.** Tuist starts the test binaries through a runner of its own. A `target.<triple>.runner` in a Cargo configuration file takes its place: the run's coverage is still uploaded, but Tuist can't tell which test binary executed what. A runner set through the `CARGO_TARGET_<TRIPLE>_RUNNER` environment variable keeps working.
 - **No coverage from pull requests from forks.** Coverage is uploaded only by runs that authenticate with Tuist, and CI usually withholds secrets and identity tokens from pull requests opened from forks.
 

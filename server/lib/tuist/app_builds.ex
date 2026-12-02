@@ -9,8 +9,14 @@ defmodule Tuist.AppBuilds do
   alias Tuist.Projects.Project
   alias Tuist.Repo
 
+  # Longer than a `tuist share` upload of the largest preview takes.
+  @abandoned_upload_seconds 3600
+
   @preview_install_salt "preview_install"
   @preview_install_token_ttl_seconds 24 * 60 * 60
+  @preview_icon_salt "preview_icon"
+  @preview_icon_token_period_seconds 24 * 60 * 60
+  @latest_preview_dimensions [:bundle_identifier, :platform, :artifact_type]
 
   def create_preview(attrs) do
     %Preview{}
@@ -134,7 +140,7 @@ defmodule Tuist.AppBuilds do
             where: p.bundle_identifier == ^bundle_identifier,
             where: ^git_branch_filter,
             where: p.track == ^normalized_track,
-            where: ab.type in ^supported_types,
+            where: ab.type in ^supported_types and ab.upload_completed,
             where: fragment("? && ?", ab.supported_platforms, ^supported_platforms_as_integers),
             order_by: [desc: p.inserted_at],
             limit: 1,
@@ -171,29 +177,108 @@ defmodule Tuist.AppBuilds do
     |> Repo.insert()
   end
 
+  @doc """
+  Inserts the app build a `tuist share` upload starts, not completed until
+  `mark_upload_completed/1`. When an earlier upload of the same binary
+  (`binary_id` and `build_version`) in the same project never completed, the
+  upload takes over that build instead of conflicting with it, so a share that
+  failed or was cancelled midway can be retried: at once when it is the same
+  share again (same preview and type, so the same artifact under the same
+  key), otherwise once nothing has started it for
+  `#{div(@abandoned_upload_seconds, 60)}` minutes. An upload that may still be
+  running for another preview keeps its build, and the start conflicts.
+  """
+  def start_app_build(attrs) do
+    attrs = Map.put(attrs, :upload_completed, false)
+
+    case create_app_build(attrs) do
+      {:error, %Ecto.Changeset{errors: errors}} = error ->
+        if Keyword.has_key?(errors, :binary_id), do: take_over_unfinished_app_build(attrs, error), else: error
+
+      result ->
+        result
+    end
+  end
+
+  # The row is locked, so a complete or another takeover that commits first
+  # is seen: PostgreSQL rechecks the conditions on the locked row.
+  defp take_over_unfinished_app_build(attrs, conflict) do
+    now = DateTime.utc_now(:second)
+    abandoned_before = DateTime.add(now, -@abandoned_upload_seconds, :second)
+    project_previews = from(p in Preview, where: p.project_id == ^attrs.project_id, select: p.id)
+
+    Repo.transaction(fn ->
+      unfinished =
+        Repo.one(
+          from(ab in AppBuild,
+            where: ab.binary_id == ^attrs.binary_id and ab.build_version == ^attrs.build_version,
+            where: ab.type != :apk and not ab.upload_completed and ab.preview_id in subquery(project_previews),
+            where: (ab.preview_id == ^attrs.preview_id and ab.type == ^attrs.type) or ab.updated_at < ^abandoned_before,
+            lock: "FOR UPDATE"
+          )
+        )
+
+      with %AppBuild{} = app_build <- unfinished,
+           # A new upload starts its own retention window, which retention
+           # reads from `inserted_at`.
+           {:ok, app_build} <-
+             app_build
+             |> AppBuild.create_changeset(
+               attrs
+               |> Map.take([:preview_id, :type, :supported_platforms, :supported_architectures])
+               |> Map.put(:inserted_at, now)
+             )
+             |> Repo.update(force: true) do
+        app_build
+      else
+        nil -> conflict |> elem(1) |> Repo.rollback()
+        {:error, changeset} -> Repo.rollback(changeset)
+      end
+    end)
+  end
+
+  def mark_upload_completed(%AppBuild{upload_completed: true} = app_build), do: {:ok, app_build}
+
+  def mark_upload_completed(%AppBuild{} = app_build) do
+    app_build |> Ecto.Changeset.change(upload_completed: true) |> Repo.update()
+  end
+
   def update_preview_with_app_build(preview_id, app_build) do
-    preview = Repo.get!(Preview, preview_id)
+    {:ok, preview} =
+      Repo.transaction(fn ->
+        preview = Repo.one!(from(p in Preview, where: p.id == ^preview_id, lock: "FOR UPDATE"))
+
+        preview
+        |> Preview.create_changeset(%{
+          supported_platforms: Enum.uniq(preview.supported_platforms ++ app_build.supported_platforms)
+        })
+        |> Repo.update!()
+      end)
 
     preview
-    |> Preview.create_changeset(%{
-      supported_platforms: Enum.uniq(preview.supported_platforms ++ app_build.supported_platforms)
-    })
-    |> Repo.update!()
   end
 
   def has_previews?(%Project{id: project_id}) do
     Repo.exists?(from(p in Preview, where: p.project_id == ^project_id))
   end
 
+  def project_ids_with_previews(projects) do
+    ids = Enum.map(projects, & &1.id)
+    Repo.all(from(p in Preview, where: p.project_id in ^ids, select: p.project_id, distinct: true))
+  end
+
   def list_preview_tracks(%Project{id: project_id}) do
     tracks =
-      Repo.all(
-        from p in Preview,
-          where: p.project_id == ^project_id and not is_nil(p.bundle_identifier) and p.bundle_identifier != "",
-          group_by: p.track,
-          order_by: p.track,
-          select: %{name: min(fragment("?::text", p.track)), count: count(p.id)}
+      from(p in Preview,
+        as: :preview,
+        where: p.project_id == ^project_id and not is_nil(p.bundle_identifier) and p.bundle_identifier != "",
+        group_by: p.track,
+        order_by: p.track,
+        select: %{name: min(fragment("?::text", p.track)), count: count(p.id)}
       )
+      # Counts only previews `list_previews/2` lists.
+      |> query_hiding_previews_without_uploaded_builds()
+      |> Repo.all()
 
     %{
       total_count: Enum.sum(Enum.map(tracks, & &1.count)),
@@ -204,16 +289,32 @@ defmodule Tuist.AppBuilds do
   def list_previews(attrs, opts \\ []) do
     preload = Keyword.get(opts, :preload, [])
 
-    Preview
+    from(p in Preview, as: :preview)
     |> preload(^preload)
     |> query_with_search_when_needed(opts)
     |> query_with_supported_platforms_when_needed(opts)
-    |> query_with_distinct_bundle_identifier_when_needed(attrs, opts)
+    |> query_hiding_previews_without_uploaded_builds()
+    |> query_with_distinct_when_needed(attrs, opts)
+    |> query_hiding_unfinished_uploads_when_needed(opts)
     |> Flop.validate_and_run!(attrs, for: Preview)
   end
 
   @doc """
-  Gets the latest previews with distinct bundle identifiers for a given project.
+  Gets the latest preview of each app variant for a given project.
+
+  A variant is a bundle identifier, one platform, and the artifact type of the
+  finished build for that platform. A preview covering several platforms
+  belongs to several variants, so a newer preview that adds a platform replaces
+  the older ones, and Once's one-preview-per-platform publications each keep
+  their own card. Only platforms recorded on the preview count, and the server
+  records them when an upload completes, so a build whose upload is still
+  running or was abandoned does not create a variant.
+
+  A preview without platforms is either an upload that never finished or a
+  preview created before platforms were recorded. It is left out only when the
+  same app has a preview with platforms on the same branch, so apps that only
+  have older previews keep their card. Variants come from columns every client
+  and server version writes, so they need no migration.
   """
   def latest_previews_with_distinct_bundle_ids(%Project{} = project) do
     filters = [
@@ -235,7 +336,8 @@ defmodule Tuist.AppBuilds do
           order_by: [:inserted_at],
           order_directions: [:desc]
         },
-        distinct: [:bundle_identifier],
+        distinct: @latest_preview_dimensions,
+        hide_unfinished_uploads: true,
         preload: [:app_builds, project: :account]
       )
 
@@ -257,32 +359,105 @@ defmodule Tuist.AppBuilds do
     end)
   end
 
-  defp query_with_distinct_bundle_identifier_when_needed(query, attrs, opts) do
-    distinct_bundle_identifier =
-      opts
-      |> Keyword.get(:distinct, [])
-      |> Enum.member?(:bundle_identifier)
-
-    order_by =
-      attrs |> Map.get(:order_by, [:inserted_at]) |> hd()
-
-    order_direction = attrs |> Map.get(:order_directions, [:desc]) |> hd()
-
-    filters =
-      attrs
-      |> Map.get(:filters, [])
-      |> Enum.map(&%Flop.Filter{field: &1.field, op: &1.op, value: &1.value})
-
-    if distinct_bundle_identifier do
-      preview_ids =
+  defp query_with_distinct_when_needed(query, attrs, opts) do
+    case Keyword.get(opts, :distinct, []) do
+      [] ->
         query
-        |> exclude(:preload)
-        |> Flop.query(%Flop{filters: filters}, for: Preview)
-        |> order_by({^order_direction, ^order_by})
-        |> distinct([p], p.bundle_identifier)
-        |> select([p], p.id)
 
-      where(query, [p], p.id in subquery(preview_ids))
+      distinct_fields ->
+        order_by = attrs |> Map.get(:order_by, [:inserted_at]) |> hd()
+        order_direction = attrs |> Map.get(:order_directions, [:desc]) |> hd()
+
+        filters =
+          attrs
+          |> Map.get(:filters, [])
+          |> Enum.map(&%Flop.Filter{field: &1.field, op: &1.op, value: &1.value})
+
+        preview_ids =
+          query
+          |> exclude(:preload)
+          |> Flop.query(%Flop{filters: filters}, for: Preview)
+          |> join_variants_when_needed(distinct_fields)
+          |> order_by([p], {^order_direction, field(p, ^order_by)})
+          |> distinct(^Enum.map(distinct_fields, &distinct_expression/1))
+          |> select([p], p.id)
+
+        where(query, [p], p.id in subquery(preview_ids))
+    end
+  end
+
+  # One row per platform recorded on the preview (a single NULL row when it has
+  # none), paired with the type of each build covering that platform. The
+  # server records a build's platforms on the preview only when its upload
+  # completes, so unfinished builds cannot add a variant.
+  defp join_variants_when_needed(query, distinct_fields) do
+    if Enum.any?(distinct_fields, &(&1 in [:platform, :artifact_type])) do
+      join(
+        query,
+        :inner_lateral,
+        [p],
+        v in fragment(
+          """
+          SELECT platform.value AS platform, build.type AS artifact_type
+          FROM unnest(CASE WHEN cardinality(?) > 0 THEN ? ELSE ARRAY[NULL::integer] END) AS platform(value)
+          LEFT JOIN (
+            SELECT app_build.type, app_build.supported_platforms
+            FROM app_builds AS app_build
+            WHERE app_build.preview_id = ?
+          ) AS build ON platform.value = ANY(build.supported_platforms)
+          """,
+          p.supported_platforms,
+          p.supported_platforms,
+          p.id
+        ),
+        on: true,
+        as: :variant
+      )
+    else
+      query
+    end
+  end
+
+  # A preview whose builds all belong to uploads that never completed has
+  # nothing to show or download. It goes before the distinct step, so the
+  # previous preview of the same app stands in for it, and before pagination.
+  # Previews without any build keep their listing.
+  defp query_hiding_previews_without_uploaded_builds(query) do
+    where(
+      query,
+      [p],
+      exists(from(ab in AppBuild, where: ab.preview_id == parent_as(:preview).id and ab.upload_completed)) or
+        not exists(from(ab in AppBuild, where: ab.preview_id == parent_as(:preview).id))
+    )
+  end
+
+  defp distinct_expression(:platform), do: dynamic([variant: v], v.platform)
+  defp distinct_expression(:artifact_type), do: dynamic([variant: v], v.artifact_type)
+  defp distinct_expression(field), do: dynamic([p], field(p, ^field))
+
+  # Runs after the distinct step so the check only applies to the latest
+  # preview of each variant instead of every preview in the project.
+  defp query_hiding_unfinished_uploads_when_needed(query, opts) do
+    if Keyword.get(opts, :hide_unfinished_uploads, false) do
+      where(
+        query,
+        [p],
+        fragment(
+          """
+          cardinality(?) > 0 OR NOT EXISTS (
+            SELECT 1 FROM previews AS other
+            WHERE other.project_id = ?
+              AND other.bundle_identifier IS NOT DISTINCT FROM ?
+              AND other.git_branch IS NOT DISTINCT FROM ?
+              AND cardinality(other.supported_platforms) > 0
+          )
+          """,
+          p.supported_platforms,
+          p.project_id,
+          p.bundle_identifier,
+          p.git_branch
+        )
+      )
     else
       query
     end
@@ -379,6 +554,30 @@ defmodule Tuist.AppBuilds do
 
   def verify_preview_install_token(_preview, _token), do: {:error, :invalid_preview_install_token}
 
+  @doc """
+  Signs a token that grants access to a preview's icon, and nothing else.
+
+  Native clients cache icons by URL, so the token is signed at the start of the
+  current UTC day and stays the same for the whole day. It is accepted for two
+  days from then, so a token is valid for at least one day after it is handed out.
+  """
+  def preview_icon_token(%Preview{id: preview_id}, now \\ System.system_time(:second)) do
+    signed_at = now - rem(now, @preview_icon_token_period_seconds)
+
+    Phoenix.Token.sign(Tuist.Web.endpoint(), @preview_icon_salt, preview_id, signed_at: signed_at)
+  end
+
+  def verify_preview_icon_token(%Preview{id: preview_id}, token) when is_binary(token) do
+    case Phoenix.Token.verify(Tuist.Web.endpoint(), @preview_icon_salt, token,
+           max_age: 2 * @preview_icon_token_period_seconds
+         ) do
+      {:ok, ^preview_id} -> :ok
+      _ -> {:error, :invalid_preview_icon_token}
+    end
+  end
+
+  def verify_preview_icon_token(_preview, _token), do: {:error, :invalid_preview_icon_token}
+
   def desktop_preview?(%Preview{supported_platforms: [_ | _] = platforms}) do
     Enum.all?(platforms, &(&1 in [:macos, :linux]))
   end
@@ -436,7 +635,7 @@ defmodule Tuist.AppBuilds do
     app_build_query =
       from ab in AppBuild,
         where:
-          ab.preview_id == parent_as(:p).id and
+          ab.preview_id == parent_as(:p).id and ab.upload_completed and
             (is_nil(type(^supported_platform, ^enum_el_type)) or
                fragment(
                  "? = ANY(?)",

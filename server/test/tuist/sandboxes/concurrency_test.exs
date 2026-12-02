@@ -11,20 +11,105 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.ProviderEnvironment
+  alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Sandbox
 
   test "CPU and RAM independently reject starts before placement and do not insert failed rows" do
-    for limits <- [
-          %{sandbox_vcpus_limit: 2, sandbox_memory_gb_limit: 64},
-          %{sandbox_vcpus_limit: 32, sandbox_memory_gb_limit: 4}
+    # CPU counts guarantees: a quarter vCPU per GiB of a Linux sandbox's
+    # memory, whatever its vCPUs.
+    for {limits, running} <- [
+          {%{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 64}, List.duplicate([vcpus: 16], 4)},
+          # A picked guarantee counts in full.
+          {%{sandbox_vcpus_limit: 4, sandbox_memory_gb_limit: 64}, [[vcpus: 16, guaranteed_cpu_milli: 4000]]},
+          {%{sandbox_vcpus_limit: 32, sandbox_memory_gb_limit: 4}, [[]]}
         ] do
       account = account_fixture()
       {:ok, _} = Concurrency.update_limits(account, limits)
-      sandbox_fixture(account: account)
+      for attrs <- running, do: sandbox_fixture([account: account] ++ attrs)
       reject(Capacity, :place, 1)
       assert {:error, :sandbox_concurrency_limit} = Sandboxes.create_sandbox(account)
-      assert length(Sandboxes.list_sandboxes(account)) == 1
+      assert length(Sandboxes.list_sandboxes(account)) == length(running)
     end
+  end
+
+  test "Linux and macOS draw on separate budgets" do
+    account = account_fixture()
+
+    {:ok, _} =
+      Concurrency.update_limits(account, %{
+        sandbox_vcpus_limit: 64,
+        sandbox_memory_gb_limit: 8,
+        sandbox_macos_vcpus_limit: 16
+      })
+
+    linux = %Sandbox{platform: :linux, vcpus: 2, memory_mb: 4096}
+    mac = %Sandbox{platform: :darwin, vcpus: 8, memory_mb: 8192}
+
+    # Linux memory is full: another Linux sandbox is refused, a Mac is not.
+    for _ <- 1..2, do: sandbox_fixture(account: account, vcpus: 2, memory_mb: 4096)
+    assert {:error, :sandbox_concurrency_limit} = Concurrency.check(account.id, linux)
+    assert :ok = Concurrency.check(account.id, mac)
+
+    # Both Mac slots are taken: another Mac is refused, and Linux still
+    # answers only for its own budget.
+    for _ <- 1..2, do: sandbox_fixture(account: account, platform: :darwin, vcpus: 8, memory_mb: 8192)
+    assert {:error, :sandbox_macos_concurrency_limit} = Concurrency.check(account.id, mac)
+    assert {:error, :sandbox_macos_concurrency_limit} = Sandboxes.create_sandbox(account, %{platform: :darwin})
+    assert Concurrency.usage(account.id, :linux) == %{vcpus: 2.0, memory_mb: 8192}
+    assert Concurrency.usage(account.id, :darwin) == %{vcpus: 16}
+  end
+
+  test "each Mac counts its vCPUs but at least half a host, and paused Macs count nothing" do
+    account = account_fixture()
+    # The paid default: six half-host Macs.
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_macos_vcpus_limit: 48})
+    small = sandbox_fixture(account: account, platform: :darwin, vcpus: 4, memory_mb: 8192)
+    sandbox_fixture(account: account, platform: :darwin, vcpus: 16, memory_mb: 16_384)
+    assert Concurrency.usage(account.id, :darwin) == %{vcpus: 8 + 16}
+
+    for _ <- 1..3, do: sandbox_fixture(account: account, platform: :darwin, vcpus: 8, memory_mb: 8192)
+    # 48 used: a 4-vCPU Mac still needs half a host.
+    assert {:error, :sandbox_macos_concurrency_limit} =
+             Concurrency.check(account.id, %Sandbox{platform: :darwin, vcpus: 4, memory_mb: 8192})
+
+    Repo.update!(Sandbox.update_changeset(small, %{state: :paused}))
+    assert Concurrency.usage(account.id, :darwin) == %{vcpus: 40}
+    assert :ok = Concurrency.check(account.id, %Sandbox{platform: :darwin, vcpus: 8, memory_mb: 8192})
+  end
+
+  test "a create with a wait is admitted once a sandbox pauses during it, and without one is refused at once" do
+    account = account_fixture()
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 4})
+    running = sandbox_fixture(account: account)
+    assert {:error, :sandbox_concurrency_limit} = Sandboxes.create_sandbox(account)
+
+    # Refused for the whole wait: still no row.
+    assert {:error, :sandbox_concurrency_limit} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 50)
+    assert [_running] = Sandboxes.list_sandboxes(account)
+
+    pause = Task.async(fn -> Process.sleep(50) && Repo.update!(Sandbox.update_changeset(running, %{state: :paused})) end)
+    expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)
+    expect(Nodes, :call, fn "node-a", "create", _args, _opts -> {:ok, %{}} end)
+
+    assert {:ok, %Sandbox{state: :running}} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 5_000)
+    Task.await(pause)
+  end
+
+  test "an API resume at the limit waits for a sandbox to pause" do
+    account = account_fixture()
+    {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 1, sandbox_memory_gb_limit: 4})
+    running = sandbox_fixture(account: account)
+    paused = sandbox_fixture(account: account, state: :paused, node_name: "node-a")
+    stub(Nodes, :await_lookup, fn _ -> {:ok, self(), %{}} end)
+    stub(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+
+    # The test configures Query's wait to 100 ms.
+    assert {:error, :sandbox_concurrency_limit} = Query.run(:resume, account, %{"sandbox_id" => paused.id})
+
+    pause = Task.async(fn -> Process.sleep(30) && Repo.update!(Sandbox.update_changeset(running, %{state: :paused})) end)
+    assert {:ok, %{state: :running}} = Query.run(:resume, account, %{"sandbox_id" => paused.id})
+    Task.await(pause)
   end
 
   test "execution VMs count against the account's execution concurrency, not its sandbox limits" do
@@ -37,7 +122,23 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
     |> Ecto.Changeset.change(purpose: :remote_execution)
     |> Repo.update!()
 
-    assert Concurrency.usage(account.id) == %{vcpus: agent.vcpus, memory_mb: 4096}
+    assert agent.vcpus == 2
+    assert Concurrency.usage(account.id, :linux) == %{vcpus: 1.0, memory_mb: 4096}
+  end
+
+  test "Tuist threads' sandboxes, hidden from the account, do not use its limits" do
+    account = account_fixture()
+    sandbox_fixture(account: account, state: :running, vcpus: 2, memory_mb: 4096)
+    other = Repo.insert!(%ProviderEnvironment{account_id: account.id, external_key: "orb-environment"})
+    sandbox_fixture(account: account, state: :running, vcpus: 4, memory_mb: 8192, provider_environment_id: other.id)
+
+    for _ <- 1..2 do
+      thread = Repo.insert!(%ProviderEnvironment{account_id: account.id, external_key: "threads/#{Ecto.UUID.generate()}"})
+      sandbox_fixture(account: account, state: :running, vcpus: 8, memory_mb: 16_384, provider_environment_id: thread.id)
+    end
+
+    # Guaranteed vCPUs: a quarter vCPU per GiB of the two account sandboxes.
+    assert Concurrency.usage(account.id, :linux) == %{vcpus: 1.0 + 2.0, memory_mb: 4096 + 8192}
   end
 
   test "in-flight starts reserve quota on different nodes; paused and failed starts release it" do
@@ -47,18 +148,18 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
     resuming = sandbox_fixture(account: account, state: :resuming)
     assert {:error, :sandbox_concurrency_limit} = Sandboxes.create_sandbox(account)
     Repo.update!(Sandbox.update_changeset(creating, %{state: :paused}))
-    assert Concurrency.usage(account.id) == %{vcpus: 2, memory_mb: 4096}
+    assert Concurrency.usage(account.id, :linux) == %{vcpus: 1.0, memory_mb: 4096}
 
     expect(Capacity, :place, fn sandbox ->
-      assert Concurrency.usage(account.id) == %{vcpus: 4, memory_mb: 8192}
+      assert Concurrency.usage(account.id, :linux) == %{vcpus: 2.0, memory_mb: 8192}
       assert sandbox.state == :creating
       {:error, :no_capacity}
     end)
 
     assert {:error, :no_capacity} = Sandboxes.create_sandbox(account)
-    assert Concurrency.usage(account.id) == %{vcpus: 2, memory_mb: 4096}
+    assert Concurrency.usage(account.id, :linux) == %{vcpus: 1.0, memory_mb: 4096}
     Repo.update!(Sandbox.update_changeset(resuming, %{state: :running}))
-    assert Concurrency.usage(account.id) == %{vcpus: 2, memory_mb: 4096}
+    assert Concurrency.usage(account.id, :linux) == %{vcpus: 1.0, memory_mb: 4096}
   end
 
   test "resume checks quota and reserves it before issuing a node command" do
@@ -66,21 +167,29 @@ defmodule Tuist.Sandboxes.ConcurrencyTest do
     {:ok, _} = Concurrency.update_limits(account, %{sandbox_vcpus_limit: 2, sandbox_memory_gb_limit: 4})
     running = sandbox_fixture(account: account)
     paused = sandbox_fixture(account: account, state: :paused)
-    stub(Nodes, :await_lookup, fn _ -> {:error, :not_connected} end)
+    stub(Nodes, :await_lookup, fn _ -> {:ok, self(), %{}} end)
     assert {:error, :sandbox_concurrency_limit} = Capacity.admit(paused)
     assert Repo.reload!(paused).state == :paused
     Repo.update!(Sandbox.update_changeset(running, %{state: :paused}))
     assert {:ok, %{state: :resuming}} = Capacity.admit(paused)
-    assert Concurrency.usage(account.id) == %{vcpus: 2, memory_mb: 4096}
+    assert Concurrency.usage(account.id, :linux) == %{vcpus: 1.0, memory_mb: 4096}
   end
 
   test "limits are independent of other accounts and cannot be changed in account settings" do
     account = account_fixture()
     sandbox_fixture(account: account_fixture(), vcpus: 8, memory_mb: 16_384)
-    assert Concurrency.usage(account.id) == %{vcpus: 0, memory_mb: 0}
-    changeset = Account.update_changeset(account, %{sandbox_vcpus_limit: 999, sandbox_memory_gb_limit: 999})
+    assert Concurrency.usage(account.id, :linux) == %{vcpus: 0.0, memory_mb: 0}
+
+    changeset =
+      Account.update_changeset(account, %{
+        sandbox_vcpus_limit: 999,
+        sandbox_memory_gb_limit: 999,
+        sandbox_macos_vcpus_limit: 999
+      })
+
     refute Map.has_key?(changeset.changes, :sandbox_vcpus_limit)
     refute Map.has_key?(changeset.changes, :sandbox_memory_gb_limit)
+    refute Map.has_key?(changeset.changes, :sandbox_macos_vcpus_limit)
   end
 
   test "poller leaves new and paused work queued when the account has no compute budget" do

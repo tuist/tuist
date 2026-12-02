@@ -1,26 +1,33 @@
 #if canImport(Compression)
     import Compression
 #endif
+#if canImport(Darwin)
+    import Darwin
+#elseif canImport(Glibc)
+    import Glibc
+#elseif canImport(Musl)
+    import Musl
+#endif
 import Foundation
 import Path
 import TuistAlert
-import TuistConfigLoader
-import TuistGit
-import TuistServer
 
 /// Code coverage of a `tuist cargo` test run, reported as the server's build-system-neutral `coverage` block and,
 /// where the run's processes say which test executed what, `coverage_evidence`.
 ///
 /// The build is instrumented with `-C instrument-coverage`. Every test process is started through a target runner
-/// (`runnerScript`) that records its arguments and points `LLVM_PROFILE_FILE` at a profile of its own, so each
-/// profile is known to belong to one test binary and, under nextest, which runs each test in its own process, to one
-/// test. Plain `cargo test` runs a binary's tests together in one process, so its processes give `target` evidence
-/// only. Once the tests ran, `llvm-profdata` and `llvm-cov` (the `llvm-tools` rustup component) read the profiles
-/// against the test binaries: all of them for the run, a binary's for its `target` scope, a test's for its `test`.
+/// (`record`) that records its arguments and points `LLVM_PROFILE_FILE` at a profile of its own, so each
+/// profile is known to belong to one test binary and, under nextest or Tuist's test runner (`CargoTestRunner`), which
+/// run each test in its own process, to one test. Plain `cargo test` without the runner runs a binary's tests together
+/// in one process, so its tests are overlapped and give no evidence. Once the tests ran, `llvm-profdata` and `llvm-cov`
+/// (the `llvm-tools` rustup component) read the profiles against the test binaries: all of them for the run, a test's
+/// for its `test` scope.
 struct CargoCoverage {
     static let uploadVariable = "TUIST_COVERAGE_UPLOAD"
     static let directoryVariable = "TUIST_CARGO_COVERAGE_DIR"
     static let nextRunnerVariable = "TUIST_CARGO_COVERAGE_NEXT"
+    static let runnerName = "tuist-coverage-runner-v2"
+    static let recordHook = "__coverage-record"
     static let flag = ["-C", "instrument-coverage"]
 
     let directory: URL
@@ -31,7 +38,8 @@ struct CargoCoverage {
     /// Whether each test process is recorded, which is what attributes profiles to binaries and tests.
     let attributes: Bool
 
-    /// `tuist.toml`'s `[test_insights.coverage] upload`, unless `TUIST_COVERAGE_UPLOAD` says otherwise.
+    /// The configuration's `[test_insights.coverage] upload` (`tuist.toml` or `Cargo.toml`'s `metadata.tuist`), unless
+    /// `TUIST_COVERAGE_UPLOAD` says otherwise.
     static func requested(upload: Bool, environment: [String: String]) -> Bool {
         guard let value = environment[uploadVariable] else { return upload }
         return ["1", "true", "yes"].contains(value.lowercased())
@@ -44,13 +52,16 @@ struct CargoCoverage {
     }
 
     /// Instruments the build and, for a command that runs tests, prepares their recording. Without the LLVM tools
-    /// the run warns and goes on without coverage.
+    /// the run warns and goes on without coverage. `hooked` says Tuist's compiler hook sees every compilation, so it
+    /// instruments only the repository's crates (`instruments(_:environment:)`); otherwise `RUSTFLAGS` instrument
+    /// them all.
     static func prepare(
         invocation: CargoInvocation,
         environment: [String: String],
         directory: AbsolutePath,
         root: URL,
         cacheDirectory: URL?,
+        hooked: Bool,
         process: CargoProcess
     ) async -> (coverage: CargoCoverage?, environment: [String: String]) {
         let rustc = environment["RUSTC"] ?? "rustc"
@@ -73,13 +84,30 @@ struct CargoCoverage {
         let bin = URL(fileURLWithPath: sysroot).appendingPathComponent("lib/rustlib/\(host)/bin")
         let profdata = bin.appendingPathComponent("llvm-profdata").path
         let cov = bin.appendingPathComponent("llvm-cov").path
-        guard FileManager.default.isExecutableFile(atPath: profdata), FileManager.default.isExecutableFile(atPath: cov) else {
+        func present() -> Bool {
+            FileManager.default.isExecutableFile(atPath: profdata) && FileManager.default.isExecutableFile(atPath: cov)
+        }
+        // A rustup toolchain gets the component it lacks, as `cargo llvm-cov` offers to.
+        if !present(), sysroot.contains("/toolchains/") {
+            _ = try? await process.capture(
+                "rustup", arguments: ["component", "add", "llvm-tools"], environment: environment, directory: directory
+            )
+        }
+        guard present() else {
             AlertController.current.warning(.alert(
                 "Code coverage is off for this run: it needs the LLVM tools of the Rust toolchain. Install them with 'rustup component add llvm-tools'."
             ))
             return (nil, environment)
         }
-        var environment = instrumented(environment)
+        var environment = environment
+        if hooked {
+            let repository = try? await process.capture(
+                "git", arguments: ["rev-parse", "--show-toplevel"], environment: environment, directory: directory
+            ).trimmingCharacters(in: .whitespacesAndNewlines)
+            environment[rootVariable] = repository.flatMap { $0.isEmpty ? nil : $0 } ?? directory.pathString
+        } else {
+            environment = instrumented(environment)
+        }
         let coverageDirectory = root.appendingPathComponent("coverage")
         do {
             // `extract` holds a shard's archive, which nextest only extracts into an existing directory.
@@ -151,7 +179,7 @@ struct CargoCoverage {
         return environment
     }
 
-    private static func target(_ arguments: [String]) -> String? {
+    static func target(_ arguments: [String]) -> String? {
         let options = Array(arguments.prefix { $0 != "--" })
         let targets = options.enumerated().compactMap { index, option -> String? in
             if option == "--target", index + 1 < options.count { return options[index + 1] }
@@ -161,11 +189,50 @@ struct CargoCoverage {
     }
 
     /// Records each test process's arguments in `$TUIST_CARGO_COVERAGE_DIR/processes/<id>` and writes its profile
-    /// beside it. The script has a stable path, so the runner Cargo sees, and keys compilations with, stays the
-    /// same from one run to the next.
-    static let runnerScript = """
+    /// beside it, then runs it through the runner the environment set before (`TUIST_CARGO_COVERAGE_NEXT`, split on
+    /// whitespace as Cargo splits a runner). Cargo starts it as the target runner through a link to Tuist
+    /// (`runnerName`), not a shell, so the process gets every variable Cargo sets (`CARGO_BIN_EXE_<bin-name>`).
+    static func record(
+        _ arguments: [String], environment inherited: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Never {
+        var environment = inherited
+        if let directory = inherited[directoryVariable], !directory.isEmpty {
+            var template = Array("\(directory)/processes/XXXXXXXX".utf8CString)
+            let descriptor = mkstemp(&template)
+            if descriptor >= 0 {
+                let record = String(cString: template)
+                let data = Data(arguments.map { $0 + "\u{0}" }.joined().utf8)
+                FileHandle(fileDescriptor: descriptor, closeOnDealloc: true).write(data)
+                environment["LLVM_PROFILE_FILE"] = "\(record)-%p-%m.profraw"
+            }
+        }
+        let next = (inherited[nextRunnerVariable] ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !(next + arguments).isEmpty else {
+            FileHandle.standardError.write(Data("error: Tuist's coverage runner needs a program to run.\n".utf8))
+            exit(1)
+        }
+        CargoTestRunner.execute(next + arguments, environment: environment)
+    }
+
+    /// The target runner (`record`): a link to Tuist at a stable path, so the runner Cargo sees, and keys compilations
+    /// with, stays the same from one run to the next. A host that isn't Tuist's executable, such as a unit test, gets
+    /// the same recorder as a script, which `/bin/sh` runs without the variables it drops.
+    static func installRunner(in directory: URL) throws -> URL {
+        let runner = directory.appendingPathComponent(runnerName)
+        if CargoProcess.startsLinks { return try CargoProcess.installLink(at: runner) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let staging = directory.appendingPathComponent(".\(runnerName)-\(UUID().uuidString)")
+        try runnerScript.write(to: staging, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
+        guard rename(staging.path, runner.path) == 0 else {
+            try? FileManager.default.removeItem(at: staging)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return runner
+    }
+
+    private static let runnerScript = """
     #!/bin/sh
-    # Tuist: records each test process for code coverage, then runs it.
     dir="${TUIST_CARGO_COVERAGE_DIR:-}"
     if [ -n "$dir" ] && record=$(mktemp "$dir/processes/XXXXXXXX" 2>/dev/null); then
         printf '%s\\000' "$@" > "$record"
@@ -178,58 +245,6 @@ struct CargoCoverage {
     exec "$@"
 
     """
-
-    static func installRunner(in directory: URL) throws -> URL {
-        let script = directory.appendingPathComponent("tuist-coverage-runner-v1")
-        if (try? String(contentsOf: script, encoding: .utf8)) != runnerScript {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let staging = directory.appendingPathComponent(".tuist-coverage-runner-\(UUID().uuidString)")
-            try runnerScript.write(to: staging, atomically: false, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
-            if rename(staging.path, script.path) != 0 {
-                try? FileManager.default.removeItem(at: staging)
-                throw CocoaError(.fileWriteUnknown)
-            }
-        }
-        return script
-    }
-}
-
-// MARK: - Completion
-
-extension CargoCoverage {
-    /// `tuist cargo coverage-complete [--commit <sha>]`: tells the server that every run gathering coverage for the
-    /// commit has reported, as `tuist coverage complete` does, which the Linux CLI doesn't have. The commit defaults
-    /// to the checkout's, or the one the CI provider reports.
-    static func complete(arguments: [String], environment: [String: String], directory: AbsolutePath) async throws {
-        let config = try? await ConfigLoader().loadCargoConfig(path: directory)
-        guard let handle = environment["TUIST_PROJECT"] ?? config?.fullHandle else {
-            throw CargoReportError(message: "Configure a project in tuist.toml or TUIST_PROJECT to complete a commit's coverage.")
-        }
-        guard let serverURL = URL(string: environment["TUIST_URL"] ?? config?.url.absoluteString ?? "https://tuist.dev"),
-              ["https", "http"].contains(serverURL.scheme ?? "")
-        else { throw CargoReportError(message: "Invalid Tuist server URL.") }
-        let option = arguments.firstIndex(of: "--commit").flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-            ?? arguments.first { $0.hasPrefix("--commit=") }.map { String($0.dropFirst(9)) }
-        var commit = option
-        if commit == nil { commit = try? await GitController().gitInfo(workingDirectory: directory).sha }
-        guard let commit, !commit.isEmpty else {
-            throw CargoReportError(
-                message: "Pass --commit, or run it from a Git checkout, to name the commit whose coverage is complete."
-            )
-        }
-        let completion = try await CompleteCommitCoverageService().completeCommitCoverage(
-            fullHandle: handle, serverURL: serverURL, gitCommitSHA: commit
-        )
-        let message = switch completion {
-        case let .complete(coverage):
-            "Coverage of commit \(coverage.gitCommitSHA.prefix(7)) is complete: \(coverage.coverage)%."
-                + (coverage.incomplete ? " The figure is incomplete, so the actual coverage may be higher." : "")
-        case .pending:
-            "No run of commit \(commit.prefix(7)) has reported coverage yet. Its coverage is marked complete once one does."
-        }
-        FileHandle.standardOutput.write(Data((message + "\n").utf8))
-    }
 }
 
 // MARK: - What the run left out
@@ -323,6 +338,8 @@ extension CargoCoverage {
         let name: String
         let directory: String
         let testSources: Set<String>
+        /// The names of its `bin` targets, which its tests can run as child processes (`CARGO_BIN_EXE_<name>`).
+        var executables: [String] = []
     }
 
     /// What the collector hands the report: the `coverage` block's fields and, when processes were recorded,
@@ -404,9 +421,11 @@ extension CargoCoverage {
 
     /// Reads the run's coverage. `binaries` are the test binaries the run reported, by path, to their module;
     /// `tests` the tests it reported, as `(module, suite, name)`, which plain `cargo test` reports as overlapping
-    /// each other in their binary's process.
+    /// each other in their binary's process. `executables` are the packages' executables the tests can run, which
+    /// nextest lists; without them they are looked for beside the test binaries.
     func collect(
         binaries: [String: String],
+        executables listed: [String]? = nil,
         tests: [(module: String, suite: String, name: String)],
         packages: [Package],
         workspaceRoot: String,
@@ -420,10 +439,13 @@ extension CargoCoverage {
         try? FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
 
         // Without recorded processes, the run's profiles are all there is; the binaries are the ones it reported.
-        let objects = attributes ? Array(Set(processes.map(\.binary))).sorted()
+        let testBinaries = attributes ? Array(Set(processes.map(\.binary))).sorted()
             : binaries.keys.filter { FileManager.default.fileExists(atPath: $0) }.sorted()
         let runProfiles = attributes ? processes.flatMap(\.profiles) : Self
             .profiles(in: directory.appendingPathComponent("other"))
+        let executables = (listed ?? Self.executables(beside: testBinaries, packages: packages))
+            .filter(Self.isExecutableFile)
+        let objects = testBinaries + (processes.contains { Self.spawned($0.profiles) } ? executables : [])
         guard !objects.isEmpty, !runProfiles.isEmpty else {
             if !binaries.isEmpty {
                 AlertController.current.warning(.alert(
@@ -447,7 +469,9 @@ extension CargoCoverage {
         }
 
         guard attributes else { return Result(files: files, partial: partial, evidence: nil) }
-        let evidence = await evidence(processes: processes, tests: tests, resolver: resolver, work: work)
+        let evidence = await evidence(
+            processes: processes, tests: tests, executables: executables, resolver: resolver, work: work
+        )
         return Result(files: files, partial: partial, evidence: evidence)
     }
 
@@ -456,11 +480,49 @@ extension CargoCoverage {
             .filter { $0.hasSuffix(".profraw") }.sorted().map { directory.appendingPathComponent($0) }
     }
 
-    /// The `target` scope of each binary and, for processes that ran one test, the `test` scope of each test,
-    /// the lines of each read on their own. A test retried in several processes gets the union of its attempts.
+    /// The packages' executables Cargo built for the test binaries: `<profile>/<name>`, the profile directory being
+    /// the nearest ancestor of a test binary that holds one (`<profile>/deps/<test>` before Cargo 1.100,
+    /// `<profile>/build/<package>/<hash>/out/<test>` since). Only files count: since Cargo 1.100 the walk passes
+    /// `<profile>/build`, where `<package>` is a directory, usually named like the package's binary.
+    static func executables(beside binaries: [String], packages: [Package]) -> [String] {
+        let names = Set(packages.flatMap(\.executables))
+        guard !names.isEmpty else { return [] }
+        var found = Set<String>()
+        for binary in binaries {
+            var directory = URL(fileURLWithPath: binary).deletingLastPathComponent()
+            for _ in 0 ..< 5 {
+                let here = names.map { directory.appendingPathComponent($0).path }.filter(isExecutableFile)
+                if !here.isEmpty {
+                    found.formUnion(here)
+                    break
+                }
+                directory = directory.deletingLastPathComponent()
+            }
+        }
+        return found.sorted()
+    }
+
+    /// An executable regular file: `llvm-cov` fails on a directory, which `access(X_OK)` also accepts.
+    static func isExecutableFile(_ path: String) -> Bool {
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && !isDirectory.boolValue
+            && FileManager.default.isExecutableFile(atPath: path)
+    }
+
+    /// Whether another instrumented binary wrote some of a process's profiles: a child it ran, such as an integration
+    /// test running the package's executable, inherits the runner's `…-%p-%m.profraw`, and `%m` names each binary.
+    /// Only that binary's coverage map reads its counters, so the export needs it as an object too.
+    static func spawned(_ profiles: [URL]) -> Bool {
+        Set(profiles.map { $0.deletingPathExtension().lastPathComponent.split(separator: "-").last ?? "" }).count > 1
+    }
+
+    /// For processes that ran one test, the `test` scope of each test, the lines of each read on their own. A
+    /// test retried in several processes gets the union of its attempts. A binary whose tests shared one process
+    /// gets no scope: nothing in it can be attributed to any one test, so its tests are overlapped.
     private func evidence(
         processes: [Process],
         tests: [(module: String, suite: String, name: String)],
+        executables: [String],
         resolver: Resolver,
         work: URL
     ) async -> [String: Any] {
@@ -470,11 +532,8 @@ extension CargoCoverage {
         }
         var units: [Unit: (binary: String, profiles: [URL])] = [:]
         for process in processes where !process.profiles.isEmpty {
-            for unit in [Unit(module: process.module, test: nil)] +
-                (process.test.map { [Unit(module: process.module, test: $0)] } ?? [])
-            {
-                units[unit, default: (process.binary, [])].profiles += process.profiles
-            }
+            guard let test = process.test else { continue }
+            units[Unit(module: process.module, test: test), default: (process.binary, [])].profiles += process.profiles
         }
         let ordered = units.keys.sorted { ($0.module, $0.test ?? "") < ($1.module, $1.test ?? "") }
         var reports: [Unit: [String: [Int: Int]]] = [:]
@@ -486,8 +545,9 @@ extension CargoCoverage {
                 let unit = item.element
                 let name = "unit-\(item.offset)"
                 group.addTask {
+                    let objects = [entry.binary] + (Self.spawned(entry.profiles) ? executables : [])
                     let report = await self.export(
-                        profiles: entry.profiles, objects: [entry.binary], functions: false, name: name, work: work
+                        profiles: entry.profiles, objects: objects, functions: false, name: name, work: work
                     )
                     return (unit, report.map { $0.mapValues(\.lines) })
                 }
@@ -520,9 +580,10 @@ extension CargoCoverage {
                 lines.append(Self.ranges(executed))
             }
             guard !files.isEmpty else { continue }
-            let identity = unit.test.map(NextestReport.identity) ?? (suite: "", name: "")
+            guard let test = unit.test else { continue }
+            let identity = NextestReport.identity(test)
             scopes.append([
-                "kind": unit.test == nil ? "target" : "test", "module": unit.module, "suite": identity.suite,
+                "kind": "test", "module": unit.module, "suite": identity.suite,
                 "name": identity.name, "files": files, "lines": lines,
             ])
         }
@@ -797,5 +858,307 @@ extension CargoCoverage {
             offset += length
         } while offset < data.count
         return output
+    }
+}
+
+// MARK: - Variants
+
+/// A run that collects coverage through Tuist's compiler hook instruments only the repository's own libraries,
+/// binaries and test harnesses. Dependencies, build scripts and proc macros compile with the arguments they have without
+/// coverage, so they share their outputs and every cache entry with ordinary builds. The flag the hook adds is
+/// invisible to Cargo's fingerprints, so each instrumented crate's outputs carry a marker
+/// (`<crate><suffix>.tuist-coverage` in their directory) and, before Cargo starts, `reconcile` swaps the repository's
+/// crates built as the other variant for the ones kept aside, fingerprints included, for Cargo to judge.
+extension CargoCoverage {
+    /// The repository root whose crates the hook instruments, set by a run that collects coverage.
+    static let rootVariable = "TUIST_CARGO_COVERAGE_ROOT"
+    static let markerExtension = "tuist-coverage"
+
+    /// Whether the hook instruments this rustc invocation, in a run collecting coverage: a library, binary or test
+    /// harness of a crate in the repository and outside Cargo's home (registry and git checkouts). Build scripts and
+    /// proc macros run during the build, not in the tests, so they compile as without coverage, like doctests, which
+    /// link instrumented libraries too.
+    static func instruments(_ arguments: [String], environment: [String: String]) -> Bool {
+        guard let root = environment[rootVariable], let manifest = environment["CARGO_MANIFEST_DIR"],
+              !arguments.contains(where: { $0.hasPrefix("--print") }),
+              let name = CargoCacheInputs.values("--crate-name", in: arguments).first, !name.hasPrefix("build_script_"),
+              CargoCacheInputs.values("--emit", in: arguments).first.map({ $0.split(separator: ",").contains("link") }) ?? true,
+              arguments.contains("--test") || CargoCacheInputs.values("--crate-type", in: arguments)
+              .allSatisfy({ ["lib", "rlib", "bin"].contains($0) })
+        else { return false }
+        return isRepository(manifest, root: root, cargoHome: cargoHome(environment))
+    }
+
+    /// `<out-dir>/<crate><extra-filename>.tuist-coverage`, beside the compilation's dep-info file.
+    static func marker(_ arguments: [String]) -> URL? {
+        guard let name = CargoCacheInputs.values("--crate-name", in: arguments).first,
+              let output = CargoCacheInputs.values("--out-dir", in: arguments).first else { return nil }
+        let suffix = CargoCacheInputs.values("-C", in: arguments).first { $0.hasPrefix("extra-filename=") }
+            .map { String($0.dropFirst("extra-filename=".count)) } ?? ""
+        return URL(fileURLWithPath: output).appendingPathComponent("\(name)\(suffix).\(markerExtension)")
+    }
+
+    /// The profile directory (`<target-dir>/[<triple>/]<profile>`) a command builds into. Cargo's metadata says where
+    /// the target directory is, unless the caller already knows.
+    static func profile(
+        executable: String, arguments: [String], environment: [String: String], directory: AbsolutePath,
+        targetDirectory: URL?, process: CargoProcess
+    ) async -> URL? {
+        var target = targetDirectory
+        if target == nil {
+            let options = Array(arguments.prefix { $0 != "--" })
+            var metadata = ["metadata", "--format-version", "1", "--no-deps", "--offline"]
+            for option in ["--manifest-path", "--target-dir"] {
+                if let value = CargoCacheInputs.values(option, in: options).last { metadata += [option, value] }
+            }
+            target = (try? await process.capture(executable, arguments: metadata, environment: environment, directory: directory))
+                .flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+                .flatMap { $0["target_directory"] as? String }.map { URL(fileURLWithPath: $0) }
+        }
+        guard var profile = target else { return nil }
+        if let triple = triple(arguments, environment: environment, directory: directory) {
+            profile.appendPathComponent(triple)
+        }
+        return profile.appendingPathComponent(profileName(arguments))
+    }
+
+    /// Before Cargo starts, swaps the repository's crates that are not this run's variant (`swap`). A run collecting
+    /// coverage (`rootVariable` set) swaps those built without it; a linking command without coverage swaps the
+    /// instrumented ones of the profiles earlier coverage runs of this repository used, whose binaries would otherwise
+    /// write profiles wherever they run. Metadata-only units (`cargo check`, rust-analyzer) are never
+    /// touched, and nothing waits for another Cargo holding a profile it would only clean.
+    static func reconcile(
+        arguments: [String], environment: [String: String], profile: URL?, cacheDirectory: URL?, directory: AbsolutePath
+    ) {
+        let registry = (cacheDirectory ?? FileManager.default.temporaryDirectory.appendingPathComponent("tuist-cargo"))
+            .appendingPathComponent("coverage-profiles")
+        let cargoHome = cargoHome(environment)
+        let triple = triple(arguments, environment: environment, directory: directory) ?? ""
+        if let root = environment[rootVariable] {
+            guard let profile else { return }
+            if let entry = try? JSONEncoder().encode(["profile": profile.path, "root": root, "triple": triple]) {
+                try? FileManager.default.createDirectory(at: registry, withIntermediateDirectories: true)
+                try? entry.write(to: registry.appendingPathComponent(fingerprint(profile.path)), options: .atomic)
+            }
+            swap(profile: profile, instrumented: true, root: root, cargoHome: cargoHome, wait: true)
+            return
+        }
+        guard ["build", "b", "run", "r", "test", "t", "bench", "nextest", "test-build", "install"]
+            .contains(CargoInvocation(arguments).command ?? ""),
+            let entries = try? FileManager.default.contentsOfDirectory(atPath: registry.path)
+        else { return }
+        let here = canonical(directory.pathString)
+        let name = profileName(arguments)
+        for file in entries {
+            let entry = registry.appendingPathComponent(file)
+            guard let data = try? Data(contentsOf: entry),
+                  let fields = try? JSONDecoder().decode([String: String].self, from: data),
+                  let path = fields["profile"], let root = fields["root"]
+            else { try? FileManager.default.removeItem(at: entry); continue }
+            let profile = URL(fileURLWithPath: path)
+            let repository = canonical(root)
+            guard here == repository || here.hasPrefix(repository + "/"), profile.lastPathComponent == name,
+                  fields["triple"] ?? "" == triple
+            else { continue }
+            if swap(profile: profile, instrumented: false, root: root, cargoHome: cargoHome, wait: false) == 0 {
+                try? FileManager.default.removeItem(at: entry)
+            }
+        }
+    }
+
+    /// Swaps the profile's units that are not the `instrumented` variant for the variant kept aside earlier, and
+    /// returns how many instrumented units remain. A unit moves with its Cargo fingerprint, so Cargo judges the variant
+    /// moved back as it judged it when it was built: a source edited or a dependency rebuilt since makes it rebuild it.
+    /// Units are read from their dep-info files: in `deps` and `examples`, with their fingerprint in
+    /// `.fingerprint/<package>-<hash>`, or, in Cargo's build-directory layout since 1.100, the whole of
+    /// `build/<package>/<hash>`, whose `out` holds `<crate>-<hash>.d` (which leaves out what build scripts write to their
+    /// `OUT_DIR`). Building with coverage, a unit is the plain variant of a repository crate when it links code, is no
+    /// build script, has no marker, and its first source is the repository's (Cargo names workspace members' sources
+    /// relative to the workspace); building without it, every unit with a marker is the instrumented variant. A unit
+    /// whose fingerprint is not found is deleted instead, so Cargo rebuilds it.
+    @discardableResult
+    static func swap(profile: URL, instrumented: Bool, root: String, cargoHome: String, wait: Bool) -> Int {
+        let fileManager = FileManager.default
+        var directories: [(URL, hash: String?)] = ["deps", "examples"].map { (profile.appendingPathComponent($0), nil) }
+        let build = profile.appendingPathComponent("build")
+        for package in (try? fileManager.contentsOfDirectory(atPath: build.path)) ?? [] {
+            for hash in (try? fileManager.contentsOfDirectory(atPath: build.appendingPathComponent(package).path)) ?? [] {
+                directories.append((build.appendingPathComponent("\(package)/\(hash)/out"), hash))
+            }
+        }
+        let listings = directories.compactMap { directory, hash in
+            (try? fileManager.contentsOfDirectory(atPath: directory.path)).map { (directory, hash, $0) }
+        }.filter { !$0.2.isEmpty }
+        let stash = profile.appendingPathComponent(".tuist-coverage")
+        let away = stash.appendingPathComponent(instrumented ? "plain" : "coverage")
+        let back = stash.appendingPathComponent(instrumented ? "coverage" : "plain")
+        guard !listings.isEmpty || fileManager.fileExists(atPath: back.path) else { return 0 }
+        // Cargo 1.99 and later hold `.cargo-build-lock` while they build; earlier versions `.cargo-lock`.
+        let held = [".cargo-build-lock", ".cargo-lock"].map { profile.appendingPathComponent($0).path }
+            .first { fileManager.fileExists(atPath: $0) } ?? profile.appendingPathComponent(".cargo-lock").path
+        let lock = open(held, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard lock >= 0 else { return 1 }
+        defer { close(lock) }
+        guard flock(lock, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else { return 1 }
+        let fingerprints = Dictionary(
+            ((try? fileManager.contentsOfDirectory(atPath: profile.appendingPathComponent(".fingerprint").path)) ?? [])
+                .map { (String($0.split(separator: "-").last ?? ""), ".fingerprint/\($0)") },
+            uniquingKeysWith: { first, _ in first }
+        )
+        var remaining = 0
+        for (directory, hash, names) in listings {
+            let markers = Set(names.filter { $0.hasSuffix(".\(markerExtension)") })
+            remaining += markers.count
+            for name in names where name.hasSuffix(".d") {
+                let stem = String(name.dropLast(2))
+                let marker = "\(stem).\(markerExtension)"
+                guard markers.contains(marker) != instrumented, !stem.hasPrefix("build_script_"),
+                      hash.map({ stem.hasSuffix("-" + $0) }) ?? true,
+                      let text = try? String(contentsOf: directory.appendingPathComponent(name), encoding: .utf8)
+                else { continue }
+                let (outputs, sources) = depInfo(text)
+                if instrumented {
+                    let extensions = outputs.map { URL(fileURLWithPath: $0).pathExtension }
+                    guard extensions.contains(where: { ["rlib", ""].contains($0) }),
+                          !extensions.contains(where: { ["dylib", "so", "dll", "a", "lib"].contains($0) }),
+                          let source = sources.first,
+                          !source.hasPrefix("/") || isRepository(source, root: root, cargoHome: cargoHome)
+                    else { continue }
+                }
+                if markers.contains(marker) { remaining -= 1 }
+                let unit = hash == nil ? directory.lastPathComponent + "/" + stem
+                    : String(directory.deletingLastPathComponent().path.dropFirst(profile.path.count + 1))
+                // A fingerprint moves only with every output it vouches for, or Cargo would take the other variant's.
+                let base = canonical(profile.path) + "/"
+                let relative = (outputs + [directory.appendingPathComponent(marker).path]).map { path -> String? in
+                    let path = canonical(path)
+                    return path.hasPrefix(base) ? String(path.dropFirst(base.count)) : nil
+                }
+                let paths: [String]? = if hash != nil {
+                    [unit]
+                } else if let fingerprint = fingerprints[String(stem.split(separator: "-").last ?? "")],
+                          relative.allSatisfy({ $0 != nil })
+                {
+                    relative.compactMap { $0 } + [fingerprint]
+                } else {
+                    nil
+                }
+                guard let paths, move(paths, from: profile, to: away.appendingPathComponent(unit), record: true) else {
+                    for output in outputs where !output.hasSuffix(".d") {
+                        unlink(output)
+                    }
+                    unlink(directory.appendingPathComponent(marker).path)
+                    continue
+                }
+            }
+        }
+        // The variant this build wants goes back where its slot is free; one Cargo rebuilt meanwhile is outdated.
+        let kept = fileManager.enumerator(at: back, includingPropertiesForKeys: nil)?
+            .compactMap { ($0 as? URL)?.path }.filter { $0.hasSuffix("/.tuist-paths") } ?? []
+        for list in kept {
+            let unit = URL(fileURLWithPath: list).deletingLastPathComponent()
+            if let paths = try? String(contentsOfFile: list, encoding: .utf8).split(separator: "\n").map(String.init),
+               paths.allSatisfy({ !fileManager.fileExists(atPath: profile.appendingPathComponent($0).path) }),
+               move(paths, from: unit, to: profile, record: false)
+            {
+                remaining += instrumented ? 1 : 0
+            }
+            try? fileManager.removeItem(at: unit)
+        }
+        return remaining
+    }
+
+    /// Moves the relative `paths` that exist from one directory to another. Moving into a stash (`record`) replaces
+    /// what it held and lists them in its `.tuist-paths`. False when none exists or one cannot move.
+    private static func move(_ paths: [String], from source: URL, to destination: URL, record: Bool) -> Bool {
+        let fileManager = FileManager.default
+        let present = paths.filter { fileManager.fileExists(atPath: source.appendingPathComponent($0).path) }
+        guard !present.isEmpty else { return false }
+        if record {
+            try? fileManager.removeItem(at: destination)
+            guard (try? fileManager.createDirectory(at: destination, withIntermediateDirectories: true)) != nil,
+                  (try? Data(present.joined(separator: "\n").utf8).write(to: destination.appendingPathComponent(".tuist-paths")))
+                  != nil
+            else { return false }
+        }
+        for path in present {
+            let target = destination.appendingPathComponent(path)
+            try? fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            guard rename(source.appendingPathComponent(path).path, target.path) == 0 else { return false }
+        }
+        return true
+    }
+
+    /// The outputs a rustc dep-info file names (`<output>: <sources>`) and the sources of the first one.
+    static func depInfo(_ text: String) -> (outputs: [String], sources: [String]) {
+        func paths(_ text: Substring) -> [String] {
+            var result: [String] = []
+            var current = ""
+            var escaped = false
+            for character in text {
+                if escaped {
+                    current.append(character)
+                    escaped = false
+                } else if character == "\\" {
+                    escaped = true
+                } else if character == " " {
+                    if !current.isEmpty { result.append(current) }
+                    current = ""
+                } else {
+                    current.append(character)
+                }
+            }
+            if !current.isEmpty { result.append(current) }
+            return result
+        }
+        var outputs: [String] = []
+        var sources: [String] = []
+        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
+            guard let separator = line.range(of: ": ") else { continue }
+            let inputs = paths(line[separator.upperBound...])
+            guard !inputs.isEmpty, let output = paths(line[..<separator.lowerBound]).first else { continue }
+            outputs.append(output)
+            if sources.isEmpty { sources = inputs }
+        }
+        return (outputs, sources)
+    }
+
+    static func isRepository(_ path: String, root: String, cargoHome: String) -> Bool {
+        let path = canonical(path)
+        let root = canonical(root)
+        return (path == root || path.hasPrefix(root + "/")) && !path.hasPrefix(canonical(cargoHome) + "/")
+    }
+
+    /// Symlinks resolved, and macOS's `/private` links spelled the same way whether or not the path exists.
+    private static func canonical(_ path: String) -> String {
+        CargoRelocation.canonical(URL(fileURLWithPath: path).resolvingSymlinksInPath().path)
+    }
+
+    private static func cargoHome(_ environment: [String: String]) -> String {
+        environment["CARGO_HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cargo").path
+    }
+
+    private static func triple(_ arguments: [String], environment: [String: String], directory: AbsolutePath) -> String? {
+        target(arguments) ?? environment["CARGO_BUILD_TARGET"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? CargoConfiguration.buildTarget(directory: URL(fileURLWithPath: directory.pathString), environment: environment)
+    }
+
+    /// The profile directory's name for a command's options, nextest's `--cargo-profile` included.
+    private static func profileName(_ arguments: [String]) -> String {
+        let options = Array(arguments.prefix { $0 != "--" })
+        let kind = CargoInvocation(arguments).command == "bench" ? "bench" : "test"
+        if let profile = CargoCacheInputs.values("--cargo-profile", in: options).last {
+            return CargoUnitCache.profileDirectory(options: ["--profile", profile], kind: kind)
+        }
+        return CargoUnitCache.profileDirectory(options: options, kind: kind)
+    }
+
+    /// A stable file name for a path (FNV-1a), since the registry outlives the process.
+    private static func fingerprint(_ text: String) -> String {
+        var hash: UInt64 = 0xCBF2_9CE4_8422_2325
+        for byte in text.utf8 {
+            hash = (hash ^ UInt64(byte)) &* 0x100_0000_01B3
+        }
+        return String(hash, radix: 16)
     }
 }

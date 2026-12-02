@@ -10,16 +10,20 @@ defmodule TuistWeb.UsageLiveTest do
   alias Tuist.FeatureFlags
   alias Tuist.IngestRepo
   alias Tuist.Kura.UsageEvent
+  alias Tuist.RemoteExecution.UsageEvent, as: RemoteExecutionUsageEvent
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.CacheVolumes.SavedSize
   alias Tuist.Runners.CacheVolumes.Volume
   alias Tuist.Runners.Prepaid
   alias Tuist.Runners.Trials
+  alias Tuist.Sandboxes.Pricing, as: SandboxPricing
+  alias Tuist.Sandboxes.SandboxEvent
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.UsageLive
 
-  @render_async_timeout 1_000
+  @render_async_timeout 5_000
 
   setup :set_mimic_from_context
 
@@ -79,6 +83,23 @@ defmodule TuistWeb.UsageLiveTest do
         }
       ]
     }
+  end
+
+  defp stub_sandbox_billed(cents) do
+    stub(FeatureFlags, :sandboxes_enabled?, fn _account -> true end)
+
+    stub(SandboxPricing, :period_breakdown, fn _account, _period ->
+      %{
+        period_start: ~D[2026-08-24],
+        period_end: ~D[2026-09-24],
+        used?: false,
+        platforms: [%{platform: :macos, minutes: 80, gross: Money.new(cents, :USD), billed: Money.new(cents, :USD)}],
+        gross: Money.new(cents, :USD),
+        billed: Money.new(cents, :USD),
+        days: [],
+        projected_days: []
+      }
+    end)
   end
 
   defp billed_breakdown do
@@ -199,6 +220,143 @@ defmodule TuistWeb.UsageLiveTest do
     }
   end
 
+  describe "remote execution usage" do
+    test "prices execution time at the Linux rate of each VM size, independently of CI runners", %{
+      conn: conn,
+      account: account
+    } do
+      project = ProjectsFixtures.project_fixture(account: account, build_system: :bazel)
+      once_project = ProjectsFixtures.project_fixture(account: account, build_system: :once)
+      other_account = AccountsFixtures.organization_fixture(preload: [:account]).account
+      stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _account -> true end)
+      stub(Environment, :runners_available?, fn -> false end)
+      stub(DateTime, :utc_now, fn -> ~U[2026-01-17 12:00:00.000000Z] end)
+
+      event = fn account_id, vcpus, memory_mb, minutes, at ->
+        %{
+          id: UUIDv7.generate(),
+          account_id: account_id,
+          project_id: project.id,
+          sandbox_id: UUIDv7.generate(),
+          mode: "scheduled",
+          vcpus: vcpus,
+          memory_mb: memory_mb,
+          duration_ms: minutes * 60_000,
+          inserted_at: at
+        }
+      end
+
+      IngestRepo.insert_all(RemoteExecutionUsageEvent, [
+        # 30 minutes on 2 vCPU / 4 GB at $0.002 and 10 on 8 vCPU / 16 GB at $0.008.
+        event.(account.id, 2, 4096, 20, ~N[2026-01-16 10:00:00.000000]),
+        event.(account.id, 2, 4096, 10, ~N[2026-01-17 09:00:00.000000]),
+        Map.put(event.(account.id, 8, 16_384, 10, ~N[2026-01-17 09:30:00.000000]), :project_id, once_project.id),
+        # The previous period and another account count for nothing here.
+        event.(account.id, 2, 4096, 500, ~N[2025-12-31 23:00:00.000000]),
+        event.(other_account.id, 8, 16_384, 500, ~N[2026-01-17 09:00:00.000000])
+      ])
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "#widget-re-execution-minutes", "40")
+      assert has_element?(lv, "#widget-re-execution-minutes", "3 actions")
+      assert has_element?(lv, "#widget-re-gross", "0.14")
+      assert has_element?(lv, "#widget-re-billed", "0.00")
+      receipt = ~s([data-kind="remote-execution"])
+      assert has_element?(lv, receipt, "30 minutes on 2 vCPU / 4 GB")
+      assert has_element?(lv, receipt, "0.06")
+      assert has_element?(lv, receipt, "10 minutes on 8 vCPU / 16 GB")
+      assert has_element?(lv, receipt, "0.08")
+      refute has_element?(lv, ~s(#{receipt} [data-kind="credit"]))
+      refute has_element?(lv, "[data-part=remote-execution-usage-card] a[href='/pricing#compute']")
+      refute has_element?(lv, "[data-part=remote-execution-usage-card]", "early access")
+
+      assert has_element?(
+               lv,
+               "[data-part=remote-execution-usage-card]",
+               "Minutes include input fetch, execution, and output upload"
+             )
+
+      assert has_element?(lv, receipt, "On track for about 75 minutes this period.")
+      assert has_element?(lv, "#remote-execution-spend-chart")
+
+      chart =
+        lv
+        |> element("#remote-execution-spend-chart [data-part=data]")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.text()
+        |> JSON.decode!()
+
+      refute chart["legend"]["show"] == false
+      assert chart["legend"]["top"] == "bottom"
+      assert [once_series, bazel_series, projected] = chart["series"]
+      assert once_series["name"] == once_project.name
+      assert bazel_series["name"] == project.name
+      assert projected["name"] == "Projected"
+      # The axis starts on the period's first day, as the runner chart's does,
+      # not on the first day anything ran.
+      assert [["2026-01-01", +0.0] | _] = bazel_series["data"]
+
+      assert Enum.filter(once_series["data"], &(hd(&1) in ["2026-01-16", "2026-01-17"])) ==
+               [["2026-01-16", 0.0], ["2026-01-17", 0.08]]
+
+      assert Enum.filter(bazel_series["data"], &(hd(&1) in ["2026-01-16", "2026-01-17"])) ==
+               [["2026-01-16", 0.04], ["2026-01-17", 0.02]]
+
+      assert once_series["stack"] == bazel_series["stack"]
+      refute once_series["color"] == bazel_series["color"]
+      refute has_element?(lv, "[data-part=runner-usage-card]")
+    end
+
+    test "shows an empty state when no actions ran", %{conn: conn, account: account} do
+      ProjectsFixtures.project_fixture(account: account, build_system: :once)
+      stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _account -> true end)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "[data-part=remote-execution-usage-empty]")
+      assert has_element?(lv, "#widget-re-gross", "0.00")
+    end
+
+    test "does not advertise enabled RE to accounts without access", %{conn: conn, account: account} do
+      ProjectsFixtures.project_fixture(account: account, build_system: :once)
+      stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _account -> false end)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+
+      refute has_element?(lv, "[data-part=remote-execution-usage-card]")
+      assert has_element?(lv, "[data-part=runner-usage-card]")
+    end
+
+    for build_system <- [:bazel, :once] do
+      @build_system build_system
+      test "shows #{@build_system} remote execution below runner usage", %{conn: conn, account: account} do
+        ProjectsFixtures.project_fixture(account: account, build_system: @build_system)
+        stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _account -> true end)
+
+        {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+
+        assert has_element?(lv, "[data-part=runner-usage-card] + [data-part=remote-execution-usage-card]")
+      end
+    end
+
+    test "hides RE without an eligible project in the selected account", %{conn: conn, account: account} do
+      ProjectsFixtures.project_fixture(build_system: :bazel)
+      stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _account -> true end)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      refute has_element?(lv, "[data-part=remote-execution-usage-card]")
+
+      ProjectsFixtures.project_fixture(account: account, build_system: :xcode)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      refute has_element?(lv, "[data-part=remote-execution-usage-card]")
+    end
+  end
+
   describe "cache and test insights usage" do
     test "walks cache and test usage down to an estimate for an account with no subscription", %{
       conn: conn,
@@ -242,8 +400,6 @@ defmodule TuistWeb.UsageLiveTest do
     end
 
     test "shows an empty state for a feature the account has not used", %{conn: conn, account: account} do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
-
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
       render_async(lv, @render_async_timeout)
 
@@ -321,7 +477,6 @@ defmodule TuistWeb.UsageLiveTest do
       # page is where it looks to see what it has used. Hiding the
       # section until the first minute lands leaves it with nothing to
       # look at during the trial the section exists to support.
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
       stub(Trials, :on_trial?, fn _account -> true end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
@@ -332,7 +487,6 @@ defmodule TuistWeb.UsageLiveTest do
     test "shows what the trial covered rather than a receipt that does not add up", %{conn: conn, account: account} do
       # Without this the receipt reads "1,000 minutes run, 75.00$" and
       # then "Billed 0.00$", with nothing saying where the money went.
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
 
       stub(Allowance, :period_breakdown, fn _account -> trial_breakdown() end)
       stub(Allowance, :period_breakdown, fn _account, _period -> trial_breakdown() end)
@@ -350,7 +504,6 @@ defmodule TuistWeb.UsageLiveTest do
     test "shows a Linux receipt billed past its own free minutes", %{conn: conn, account: account} do
       # 2,590 minutes are 90 past the 2,500 free Linux ones: $6.22 of
       # usage, $6.00 of it included and 22 cents billed.
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
 
       breakdown = %{
         trial_breakdown()
@@ -384,7 +537,7 @@ defmodule TuistWeb.UsageLiveTest do
     end
 
     test "is hidden for an account with neither runners nor usage", %{conn: conn, account: account} do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> false end)
+      stub(Environment, :runners_available?, fn -> false end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
 
@@ -394,8 +547,6 @@ defmodule TuistWeb.UsageLiveTest do
 
   describe "cache volume storage" do
     test "walks the period's GB-months down to what the allowance leaves", %{conn: conn, account: account} do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
-
       volume =
         Repo.insert!(%Volume{
           account_id: account.id,
@@ -422,8 +573,6 @@ defmodule TuistWeb.UsageLiveTest do
     end
 
     test "shows an empty state for an account that saved nothing", %{conn: conn, account: account} do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
-
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
       render_async(lv, @render_async_timeout)
 
@@ -431,7 +580,7 @@ defmodule TuistWeb.UsageLiveTest do
     end
 
     test "is hidden for an account with neither runners nor usage", %{conn: conn, account: account} do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> false end)
+      stub(Environment, :runners_available?, fn -> false end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
 
@@ -441,7 +590,6 @@ defmodule TuistWeb.UsageLiveTest do
 
   describe "runner usage with prepaid credit" do
     setup do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
       stub(Allowance, :period_breakdown, fn _account -> billed_breakdown() end)
       stub(Allowance, :period_breakdown, fn _account, _period -> billed_breakdown() end)
       :ok
@@ -454,6 +602,7 @@ defmodule TuistWeb.UsageLiveTest do
       stub(Prepaid, :balance, fn _account -> %{available: Money.new(22_500, :USD)} end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
 
       assert has_element?(lv, "#widget-runner-billed", "0.00")
       refute has_element?(lv, "#widget-runner-billed", "67.50")
@@ -464,8 +613,28 @@ defmodule TuistWeb.UsageLiveTest do
       stub(Prepaid, :balance, fn _account -> %{available: Money.new(2_000, :USD)} end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
 
       assert has_element?(lv, "#widget-runner-billed", "47.50")
+    end
+
+    test "spends what runners leave of the credit on sandbox usage", %{conn: conn, account: account} do
+      # Sandboxes report on the runner meters, so a grant draws down on
+      # them as well. The receipt used to net the balance against runner
+      # charges alone and promised a credit for sandbox minutes it never
+      # mentioned.
+      stub_sandbox_billed(400)
+
+      # 67.50$ of runner usage and 4.00$ of sandbox usage against 70.00$.
+      stub(Prepaid, :balance, fn _account -> %{available: Money.new(7_000, :USD)} end)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "#widget-runner-billed", "0.00")
+      assert has_element?(lv, "#widget-sandbox-billed", "1.50")
+      assert has_element?(lv, "[data-kind='prepaid'] [data-kind=credit]", "70.00")
+      assert has_element?(lv, "[data-kind='prepaid'] [data-kind=total]", "1.50")
     end
 
     test "shows the usage charge itself for an account with no credit", %{conn: conn, account: account} do
@@ -481,7 +650,6 @@ defmodule TuistWeb.UsageLiveTest do
       # the trial's credit and the allowance's added together. A period
       # part-covered by a trial therefore subtracted the trial twice and
       # the receipt stopped adding up.
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
 
       breakdown = %{
         billed_breakdown()
@@ -519,7 +687,6 @@ defmodule TuistWeb.UsageLiveTest do
 
   describe "runner usage across billing periods" do
     setup do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> true end)
       stub(Allowance, :period_breakdown, fn _account -> billed_breakdown() end)
       stub(Allowance, :period_breakdown, fn _account, _period -> billed_breakdown() end)
       :ok
@@ -533,6 +700,7 @@ defmodule TuistWeb.UsageLiveTest do
       stub(Prepaid, :balance, fn _account -> %{available: Money.new(22_500, :USD)} end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
 
       assert has_element?(lv, "#widget-runner-billed", "0.00")
       assert has_element?(lv, "[data-kind='prepaid']")
@@ -566,7 +734,7 @@ defmodule TuistWeb.UsageLiveTest do
       conn: conn,
       account: account
     } do
-      stub(FeatureFlags, :runners_enabled?, fn _account -> false end)
+      stub(Environment, :runners_available?, fn -> false end)
 
       {:ok, _lv, html} = live(conn, ~p"/#{account.name}/usage")
 
@@ -597,50 +765,90 @@ defmodule TuistWeb.UsageLiveTest do
   end
 
   describe "sandbox usage" do
-    test "adds up the vCPU-hours sandboxes ran in the period", %{conn: conn, account: account} do
-      stub(DateTime, :utc_now, fn -> ~U[2026-01-17 12:00:00.000000Z] end)
-      sandbox_id = Ecto.UUID.generate()
-
-      # Two hours on 4 vCPUs in the period, and an hour before it that
-      # counts towards the previous one.
-      Tuist.Sandboxes.SandboxEvent.Buffer.insert_all(
-        for {event, at} <- [
-              {"started", ~N[2025-12-31 23:00:00.000000]},
-              {"paused", ~N[2026-01-01 00:00:00.000000]},
-              {"started", ~N[2026-01-17 08:00:00.000000]},
-              {"paused", ~N[2026-01-17 10:00:00.000000]}
-            ] do
-          %{
-            id: UUIDv7.generate(),
-            account_id: account.id,
-            sandbox_id: sandbox_id,
-            event: event,
-            source: "amp",
-            vcpus: 4,
-            memory_mb: 8192,
-            workspace_gb: 10,
-            boot_source: "",
-            duration_ms: 0,
-            inserted_at: at
-          }
-        end
-      )
+    test "keeps the prepaid receipt when only sandboxes ran", %{conn: conn, account: account} do
+      # The receipt sat beside the runner chart, which an account with no
+      # runner usage does not get, so a credit paying for its sandboxes
+      # was nowhere on the page.
+      stub_sandbox_billed(400)
+      stub(Prepaid, :balance, fn _account -> %{available: Money.new(1_000, :USD)} end)
 
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
       render_async(lv, @render_async_timeout)
 
-      assert has_element?(lv, "#widget-sandbox-vcpu-hours", "8.0")
-      # 8 vCPU-hours at $0.06, none of it billed during early access.
-      assert has_element?(lv, "#widget-sandbox-gross", "0.48")
+      assert has_element?(lv, "[data-part='runner-usage-empty']")
       assert has_element?(lv, "#widget-sandbox-billed", "0.00")
+      assert has_element?(lv, "[data-kind='prepaid'] [data-kind=credit]", "4.00")
+    end
+
+    test "prices Macs by the minute and Linux sandboxes by CPU and memory", %{conn: conn, account: account} do
+      stub(DateTime, :utc_now, fn -> ~U[2026-01-17 12:00:00.000000Z] end)
+      stub(Environment, :sandboxes_billing_starts_at, fn -> ~U[2026-01-10 00:00:00Z] end)
+
+      event = fn sandbox_id, platform, {vcpus, memory_mb}, event, at ->
+        %{
+          id: UUIDv7.generate(),
+          account_id: account.id,
+          sandbox_id: sandbox_id,
+          event: event,
+          source: "amp",
+          vcpus: vcpus,
+          memory_mb: memory_mb,
+          workspace_gb: 10,
+          boot_source: "",
+          duration_ms: 0,
+          guaranteed_cpu_milli: vcpus * 1000,
+          error_message: "",
+          node_name: "",
+          template: "",
+          platform: platform,
+          inserted_at: at
+        }
+      end
+
+      mac = Ecto.UUID.generate()
+      linux = Ecto.UUID.generate()
+
+      SandboxEvent.Buffer.insert_all([
+        # Two hours of a Mac before billing started, three after: 180 minutes
+        # spend the 100 free ones and bill 80 at $0.05.
+        event.(mac, "darwin", {8, 8192}, "started", ~N[2026-01-05 08:00:00.000000]),
+        event.(mac, "darwin", {8, 8192}, "paused", ~N[2026-01-05 10:00:00.000000]),
+        event.(mac, "darwin", {8, 8192}, "started", ~N[2026-01-12 08:00:00.000000]),
+        event.(mac, "darwin", {8, 8192}, "paused", ~N[2026-01-12 11:00:00.000000]),
+        # Two hours on 4 vCPUs and 8 GiB: 8 vCPU-hours ($0.38) and 16
+        # GiB-hours ($0.10), well inside the free Linux minutes.
+        event.(linux, "linux", {4, 8192}, "started", ~N[2026-01-17 08:00:00.000000]),
+        event.(linux, "linux", {4, 8192}, "paused", ~N[2026-01-17 10:00:00.000000])
+      ])
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/usage")
+      render_async(lv, @render_async_timeout)
+
+      assert has_element?(lv, "#widget-sandbox-macos-minutes", "300")
+      assert has_element?(lv, "#widget-sandbox-gross", "15.48")
+      assert has_element?(lv, "#widget-sandbox-billed", "4.00")
       assert has_element?(lv, "#sandbox-spend-chart")
-      assert has_element?(lv, ~s([data-kind="sandboxes"] [data-kind="credit"]), "0.48")
-      # 16.5 of January's 31 days have passed: 8 × 31 / 16.5 rounds down to 15.
+
+      macos = ~s([data-kind="sandboxes-macos"])
+      assert has_element?(lv, macos, "$0.05 per minute, any shape")
+      assert has_element?(lv, "#{macos} [data-part=line]", "300 minutes run")
+      assert has_element?(lv, "#{macos} [data-kind=credit]", "Covered during early access")
+      assert has_element?(lv, "#{macos} [data-kind=credit]", "6.00")
+      assert has_element?(lv, "#{macos} [data-kind=credit]", "Free runner minutes")
+      assert has_element?(lv, "#{macos} [data-kind=credit]", "5.00")
+      assert has_element?(lv, "#{macos} [data-kind=total]", "4.00")
+
+      linux = ~s([data-kind="sandboxes-linux"])
+
       assert has_element?(
                lv,
-               ~s([data-kind="sandboxes"] [data-part="footnote"]),
-               "On track for about 15 vCPU-hours this period. Last period came to 4.0."
+               "#{linux} [data-kind=memory]",
+               "16 GiB-hours of memory at $0.006 per GiB-hour"
              )
+
+      assert has_element?(lv, "#{linux} [data-kind=memory]", "0.10")
+      refute has_element?(lv, "#{linux} [data-kind=credit]", "Covered during early access")
+      assert has_element?(lv, "#{linux} [data-kind=total]", "0.00")
     end
 
     test "is hidden while the account has no sandboxes", %{conn: conn, account: account} do
@@ -656,7 +864,7 @@ defmodule TuistWeb.UsageLiveTest do
     test "scopes the page to a billing period rather than a free range", %{conn: conn, account: account} do
       {:ok, lv, html} = live(conn, ~p"/#{account.name}/usage")
 
-      assert html =~ "Runner time, cache volume storage, and cache traffic billed to this account"
+      assert html =~ "Compute, cache, and test usage for this account"
       assert html =~ "Billing period:"
       # Both the free-range and project controls are gone: the page
       # reports one period, and everything on it follows that period.
@@ -703,15 +911,17 @@ defmodule TuistWeb.UsageLiveTest do
       assert html =~ "1.00"
     end
 
-    test "renders a pace for a projected runner receipt" do
-      pace =
-        UsageLive.pace_label(%{
-          minutes: 120,
-          projected_minutes: 1_800,
-          previous_minutes: 0
-        })
+    test "renders the same pace for runner and remote execution receipts" do
+      for previous <- [0, 0.0] do
+        pace =
+          UsageLive.pace_label(%{
+            minutes: 120,
+            projected_minutes: 1_800,
+            previous_minutes: previous
+          })
 
-      assert pace =~ "On track for about"
+        assert pace == "On track for about 1,800 minutes this period. Nothing ran last period."
+      end
     end
   end
 

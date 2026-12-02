@@ -54,6 +54,11 @@ public protocol GitControlling {
     /// Return whether the git working tree has uncommitted changes.
     func hasUncommittedChanges(workingDirectory: AbsolutePath) async throws -> Bool
 
+    /// The paths of tracked files the working tree or the index changed, in `git status` order.
+    /// Untracked files are left out: a coverage run measured the commit's code as long as no tracked
+    /// file differs from it, whatever the CI job wrote next to it.
+    func uncommittedTrackedFiles(workingDirectory: AbsolutePath) async throws -> [String]
+
     /// Return the git URL origin
     func urlOrigin(workingDirectory: AbsolutePath) async throws -> String
 
@@ -134,7 +139,9 @@ public protocol GitControlling {
     func ancestorSHAs(workingDirectory: AbsolutePath, limit: Int) async -> [String]
 
     /// The files that differ between `baselineSHA` and the working tree: what the checked-out commit
-    /// changed since the baseline, plus dirty and untracked files. A shallow clone that lacks the
+    /// changed since the baseline, plus the working tree's changes to files Git tracks. Untracked files
+    /// are left out, as `uncommittedTrackedFiles` leaves them out of a coverage run's dirty check, so
+    /// a new file that isn't committed selects no tests. A shallow clone that lacks the
     /// baseline is deepened once by `GitController.testImpactDeepenCommits` through `refs` within the
     /// limits' budget, and comes back as `.historyUnavailable` when that doesn't reach it. Only trees are read, never blobs,
     /// except the
@@ -323,6 +330,9 @@ public struct GitController: GitControlling {
     ]
 
     private static let branchEnvironmentVariables = [
+        // Set by the user on CI systems Tuist doesn't detect, where a checkout of a bare commit leaves
+        // git without a branch to name.
+        "TUIST_GIT_BRANCH",
         // GitHub Actions
         "GITHUB_HEAD_REF",
         // GitLab CI
@@ -398,14 +408,8 @@ public struct GitController: GitControlling {
         let pullRequestNumber = Self.pullRequestNumber(ref: gitRef, environment: environment)
 
         // Branch
-        let ciBranch = Self.branchEnvironmentVariables
-            .compactMap { environment[$0] }
-            .first { !$0.isEmpty }
-            .map(Self.branchName)
-            ?? Self.githubBranch(environment: environment)
-
         let branchName: String?
-        if let ciBranch {
+        if let ciBranch = Self.ciBranch(mergedEnvironment: environment) {
             branchName = ciBranch
         } else if await isInGitRepository(workingDirectory: workingDirectory) {
             if let currentBranch = try? await capture(
@@ -437,28 +441,12 @@ public struct GitController: GitControlling {
             )
         }
 
-        // SHA — if CI checked out a PR merge ref (e.g. refs/pull/N/merge),
-        // HEAD is an ephemeral merge commit. Use the second parent (the actual
-        // PR branch tip) instead, since the merge commit doesn't exist on the remote.
-        // On GitHub Actions, GITHUB_SHA is that merge commit: a workflow that checked out
-        // another commit, such as the pull request's head, reports HEAD, since that commit's
-        // second parent, if it has one, is not the pull request.
+        // SHA — the checkout's HEAD, which is what a run measures. On a pull request's merge ref
+        // (refs/pull/N/merge) that is the merge commit CI checked out: its files are the ones the
+        // run built, and the server keeps it on the pull request's ref, off the branch.
         let commitSHA: String?
         if await hasCurrentBranchCommits(workingDirectory: workingDirectory) {
-            let head = try? await currentCommitSHA(workingDirectory: workingDirectory)
-            let mergeCommit = environment["GITHUB_SHA"].flatMap { $0.isEmpty ? nil : $0 }
-            let isPullRequestMergeCheckout = gitRef?.hasPrefix("refs/pull/") == true
-                && (mergeCommit == nil || mergeCommit == head)
-            if isPullRequestMergeCheckout,
-               let secondParent = try? await capture(
-                   command: "git", "-C", workingDirectory.pathString, "rev-parse", "HEAD^2"
-               ).trimmingCharacters(in: .whitespacesAndNewlines),
-               !secondParent.isEmpty
-            {
-                commitSHA = secondParent
-            } else {
-                commitSHA = head
-            }
+            commitSHA = try? await currentCommitSHA(workingDirectory: workingDirectory)
         } else {
             commitSHA = nil
         }
@@ -478,6 +466,22 @@ public struct GitController: GitControlling {
             baseBranch: baseBranch,
             pullRequestNumber: pullRequestNumber
         )
+    }
+
+    /// The branch the environment names (`TUIST_GIT_BRANCH`, then the CI provider's variables), which
+    /// `gitInfo` prefers over the checkout's. For reporters that ask git for the branch themselves.
+    public static func ciBranch(environment: [String: String]) async -> String? {
+        let environment = await CIBuildParameters.read(environment: environment)
+            .merging(environment) { _, variable in variable }
+        return ciBranch(mergedEnvironment: environment)
+    }
+
+    private static func ciBranch(mergedEnvironment environment: [String: String]) -> String? {
+        branchEnvironmentVariables
+            .compactMap { environment[$0] }
+            .first { !$0.isEmpty }
+            .map(branchName)
+            ?? githubBranch(environment: environment)
     }
 
     /// Some providers name a branch by its full ref, `refs/heads/main`.

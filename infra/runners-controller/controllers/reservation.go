@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -33,7 +34,7 @@ import (
 //     large Pod is attempted, fails the CPU filter, and is set aside;
 //     the next 6 vCPU Pod is attempted and binds into the slot that just
 //     freed. Being queued longer earns a first attempt, not the seat.
-//   - The fleet allocator's cross-pool reclaim cannot help either. It
+//   - The compute allocator's cross-pool reclaim cannot help either. It
 //     reclaims speculative warm capacity, and the Pod winning the race
 //     here is backed by real queued work, which is the one tier that
 //     never yields.
@@ -65,11 +66,9 @@ const (
 
 	// idleHostReservationGrace is the shorter wait for a host that clears
 	// at once: clearing it retires warm Pods and waits on no job, so it
-	// costs those Pods a cold start and nothing else. Every rack image
-	// keeps a warm runner, so on a quiet fleet each host can hold one, and
-	// a 12 vCPU job would otherwise wait the full
-	// reservationGrace behind runners nobody is using. It matches
-	// preemptionWait, the same judgement for a same-shape sibling.
+	// costs those Pods a cold start and nothing else. A guarded fast path
+	// uses preemptionWait when fresh queued demand can be served entirely
+	// by eligible idle runners already above their pools' replica allocations.
 	idleHostReservationGrace = 30 * time.Second
 
 	// reservationTimeout bounds how long one host stays held. The Pods a
@@ -200,7 +199,7 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		}
 	}
 
-	if starvedFor < idleHostReservationGrace {
+	if starvedFor < preemptionWait {
 		return nil
 	}
 	if reservationCount(nodes) >= maxFleetReservations {
@@ -222,7 +221,8 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 	// pool holding the fleet-wide provisioning budget while the default
 	// shape was admitted nothing and the deploy cascade queued behind
 	// it — and a size-ordered rule would have made that one worse.
-	ahead, err := r.longerStarvedPool(ctx, pool, nodes, now)
+	backed := r.reservationBacked(ctx, pool, pods)
+	ahead, err := r.longerStarvedPool(ctx, pool, nodes, now, backed)
 	if err != nil {
 		return err
 	}
@@ -264,7 +264,7 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		return nil
 	}
 
-	target, clearsAtOnce, err := r.pickReservationTarget(ctx, pool, fresh, pods, now)
+	target, clearsAtOnce, err := r.pickReservationTarget(ctx, pool, fresh, pods, now, backed)
 	if err != nil {
 		return err
 	}
@@ -279,11 +279,146 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 	if !starved && !clearsAtOnce {
 		return nil
 	}
+	// A Pod no queued job is waiting for (warm spare) may take only a host
+	// that clears at once. Waiting out a job holds the fleet's one
+	// reservation for up to reservationTimeout, and a job that arrives
+	// meanwhile cannot reserve at all: 2026-11-25 12:12, a 16 vCPU warm
+	// spare held b05 for 13.5 minutes and the pool's next job waited 472 s.
+	if !backed && !clearsAtOnce {
+		return nil
+	}
+	if starvedFor < idleHostReservationGrace {
+		fast, err := r.canFastReserve(ctx, pool, target, now)
+		if err != nil {
+			return err
+		}
+		if !fast {
+			return nil
+		}
+	}
 
 	logger.Info("reserving node to fit a starved runner",
 		"node", target.Name, "pool", pool.Name,
 		"pod", unplacedPodName(pods), "starvedFor", starvedFor.String())
 	return r.reserveNode(ctx, target, value, now)
+}
+
+// reservationBacked reports whether the pool's unplaced Pods are waiting on
+// dispatchable queued jobs that its own bound idle Pods cannot absorb, or
+// whether they are warm spare. Without signals the answer is unknown, and it
+// is read as backed so a reservation behaves as it did before this check.
+func (r *RunnerPoolReconciler) reservationBacked(ctx context.Context, pool *tuistv1.RunnerPool, pods []corev1.Pod) bool {
+	if r.SignalsClient == nil {
+		return true
+	}
+	signals, err := r.SignalsClient.Signals(ctx, pool.Name)
+	if err != nil {
+		log.FromContext(ctx).Info("reservation demand unknown; treating it as queued", "pool", pool.Name, "error", err.Error())
+		return true
+	}
+	var idleBound int32
+	for i := range pods {
+		pod := &pods[i]
+		if isAlive(pod) && pod.Spec.NodeName != "" && isIdle(pod) {
+			idleBound++
+		}
+	}
+	return signals.Queued > idleBound
+}
+
+// canFastReserve only accelerates an otherwise idle-clearing reservation.
+// Re-read demand, Pods and replica allocations: the earlier placement snapshot
+// alone cannot distinguish burst spare from a currently withheld queue, or
+// idle runners already allocated to another pool's arriving work.
+func (r *RunnerPoolReconciler) canFastReserve(ctx context.Context, pool *tuistv1.RunnerPool, node *corev1.Node, now time.Time) (bool, error) {
+	if r.SignalsClient == nil {
+		return false, nil
+	}
+	signals, err := r.SignalsClient.Signals(ctx, pool.Name)
+	if err != nil {
+		return false, fmt.Errorf("fetch demand for fast reservation: %w", err)
+	}
+	var pods corev1.PodList
+	if err := r.apiReader().List(ctx, &pods); err != nil {
+		return false, err
+	}
+	alive, retiring := map[string]int32{}, map[string]int32{}
+	kept := map[string]corev1.ResourceList{}
+	var ownPods []corev1.Pod
+	var keptSlots int
+	var idleBound int32
+	rejected := false
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		runner := pod.Namespace == pool.Namespace && isRunnerPod(pod)
+		name := pod.Labels["tuist.dev/runner-pool"]
+		if runner && isAlive(pod) {
+			alive[name]++
+			if name == pool.Name {
+				ownPods = append(ownPods, *pod)
+				if pod.Spec.NodeName != "" && isIdle(pod) {
+					idleBound++
+				}
+				rejected = rejected || (pod.Spec.NodeName == "" && rejectedForCapacity(pod, now))
+			}
+		}
+		if pod.Spec.NodeName != node.Name {
+			continue
+		}
+		// A marked/deleting runner is already freeing this host. Do not reserve
+		// it early or count the same surplus again while deletion finishes.
+		_, marked := preemptionMark(pod, now)
+		if runner && (!pod.DeletionTimestamp.IsZero() || marked) {
+			return false, nil
+		}
+		if runner && name != pool.Name && isAlive(pod) && isIdle(pod) && !seatInFlight(pod, now) {
+			retiring[name]++
+			continue
+		}
+		// Revalidate fit against the uncached snapshot, including a runner
+		// that claimed since target selection and native sandbox executions
+		// outside the runners namespace. Never accelerate a wait on a job.
+		if pool.Spec.OS == "darwin" {
+			footprint := nativePodFootprint(pod)
+			keptSlots += footprint.slots
+			addResources(kept, node.Name, corev1.ResourceList{
+				corev1.ResourceCPU:    *resource.NewMilliQuantity(footprint.cpu, resource.DecimalSI),
+				corev1.ResourceMemory: *resource.NewQuantity(footprint.memory, resource.BinarySI),
+			})
+		} else if !(pod.Namespace == r.SandboxesNamespace && isSandboxDaemon(pod)) && isAlive(pod) {
+			addResources(kept, node.Name, podFootprint(pod))
+		}
+	}
+	if !rejected || signals.Queued <= idleBound || len(retiring) == 0 {
+		return false, nil
+	}
+	daemons, err := r.reservationSandboxDaemons(ctx, pool)
+	if err != nil {
+		return false, err
+	}
+	if (pool.Spec.OS == "darwin" && keptSlots >= 2) || !fitsBeside(nodeWithoutSandboxes(node, daemons), kept[node.Name], unplacedFootprint(pool, ownPods)) {
+		return false, nil
+	}
+	for name, count := range retiring {
+		sibling := &tuistv1.RunnerPool{}
+		if err := r.apiReader().Get(ctx, client.ObjectKey{Namespace: pool.Namespace, Name: name}, sibling); err != nil {
+			return false, err
+		}
+		if sibling.Spec.Autoscaling == nil || !sibling.Spec.Autoscaling.Enabled || count > alive[name]-sibling.Spec.Replicas {
+			return false, nil
+		}
+		for i := range pods.Items {
+			pod := &pods.Items[i]
+			if pod.Namespace != pool.Namespace || pod.Spec.NodeName != node.Name || pod.Labels["tuist.dev/runner-pool"] != name || !isAlive(pod) || !isIdle(pod) || seatInFlight(pod, now) {
+				continue
+			}
+			since, warm := warmSince(pod)
+			if !warm || now.Sub(since) < preemptionGrace || isStaleRunner(pod, sibling) || !isWarmCapacity(pod, sibling) {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 // trackStarvation folds the pool's current placement state into
@@ -388,11 +523,20 @@ func unplacedPodName(pods []corev1.Pod) string {
 // longerStarvedPool names a sibling on this fleet that has been unable
 // to place for longer than this pool and could still use a reservation.
 // Empty when this pool is first in line.
+//
+// A pool with a queued job (backed) does not yield to a sibling whose
+// unplaced Pods are only warm spares: a warm floor that stays short keeps
+// its starvation clock running for hours, and would otherwise hold the
+// fleet's one reservation ahead of every job on other shapes. On
+// 2026-12-02 the 16vcpu-32gb floor had been short since 08:25, so a
+// 16vcpu-64gb job queued at 10:17 never reserved, and at 10:31 the freed
+// host went to a 16vcpu-32gb warm runner.
 func (r *RunnerPoolReconciler) longerStarvedPool(
 	ctx context.Context,
 	pool *tuistv1.RunnerPool,
 	nodes []corev1.Node,
 	now time.Time,
+	backed bool,
 ) (string, error) {
 	mine := pool.Status.UnplaceableSince
 	if mine == nil {
@@ -438,6 +582,15 @@ func (r *RunnerPoolReconciler) longerStarvedPool(
 		}) {
 			continue
 		}
+		if backed {
+			var siblingPods corev1.PodList
+			if err := r.List(ctx, &siblingPods, client.InNamespace(pool.Namespace), client.MatchingLabels{"tuist.dev/runner-pool": sibling.Name}); err != nil {
+				return "", fmt.Errorf("list pods of %s for reservation arbitration: %w", sibling.Name, err)
+			}
+			if !r.reservationBacked(ctx, sibling, siblingPods.Items) {
+				continue
+			}
+		}
 		return sibling.Name, nil
 	}
 	return "", nil
@@ -471,7 +624,9 @@ func shapeSeatableOnFleet(nodes []corev1.Node, shape podShape) bool {
 // hosts that converge equally soon, one already holding the pool's golden
 // image wins, so the starved job clones it instead of pulling it. Holding
 // the image never outranks convergence, since a customer job can run longer
-// than a pull. Remaining ties break on name so a reservation does not
+// than a pull. Then a host holding no macOS sandbox session wins, since a
+// session resumes only on its own Mac and waits out the reservation. Remaining
+// ties break on name so a reservation does not
 // wander between reconciles. The second result reports whether the chosen
 // host clears at once: it holds no such Pods, or, on Linux, the shape fits
 // beside them once its idle Pods are retired.
@@ -481,10 +636,28 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	nodes []corev1.Node,
 	pods []corev1.Pod,
 	now time.Time,
+	backed bool,
 ) (*corev1.Node, bool, error) {
 	shape := podShape{cpuMilli: pool.Spec.PodCPUMilli, memoryMB: pool.Spec.PodMemoryMB}
 	if shape.cpuMilli <= 0 || shape.memoryMB <= 0 {
 		return nil, false, nil
+	}
+	// A warm spare must not take a sibling's warm runner of its own size or
+	// larger: that runner also needed a whole host, so retiring it only moves
+	// the cold start to the sibling's next job. On 2026-11-25 the two rack
+	// 16 vCPU pools retired each other's only warm runner this way all day.
+	protected := map[string]bool{}
+	if !backed {
+		var pools tuistv1.RunnerPoolList
+		if err := r.List(ctx, &pools, client.InNamespace(pool.Namespace)); err != nil {
+			return nil, false, fmt.Errorf("list runner pools for reservation target: %w", err)
+		}
+		for i := range pools.Items {
+			sibling := &pools.Items[i]
+			if sibling.Name != pool.Name && sibling.Spec.PodCPUMilli >= shape.cpuMilli {
+				protected[sibling.Name] = true
+			}
+		}
 	}
 	daemons, err := r.reservationSandboxDaemons(ctx, pool)
 	if err != nil {
@@ -496,8 +669,8 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		return nil, false, err
 	}
 
-	var fleetPods corev1.PodList
-	if err := r.List(ctx, &fleetPods, client.InNamespace(pool.Namespace)); err != nil {
+	fleetPods, err := r.reservationPods(ctx, pool)
+	if err != nil {
 		return nil, false, fmt.Errorf("list pods for reservation target: %w", err)
 	}
 
@@ -505,12 +678,12 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	retirable := map[string]int{}
 	ownPool := map[string]int32{}
 	kept := map[string]corev1.ResourceList{}
-	for i := range fleetPods.Items {
-		pod := &fleetPods.Items[i]
+	for i := range fleetPods {
+		pod := &fleetPods[i]
 		if pod.Namespace == r.SandboxesNamespace && isSandboxDaemon(pod) {
 			continue // Already subtracted from the node, even if namespaces coincide.
 		}
-		if pod.Spec.NodeName == "" || !pod.DeletionTimestamp.IsZero() {
+		if pod.Spec.NodeName == "" || !isAlive(pod) {
 			continue
 		}
 		if !isRunnerPod(pod) {
@@ -527,7 +700,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 			addResources(kept, pod.Spec.NodeName, podFootprint(pod))
 			continue
 		}
-		if !isIdle(pod) || seatInFlight(pod, now) {
+		if !isIdle(pod) || seatInFlight(pod, now) || protected[pod.Labels["tuist.dev/runner-pool"]] {
 			owned[pod.Spec.NodeName]++
 			addResources(kept, pod.Spec.NodeName, podFootprint(pod))
 			continue
@@ -535,7 +708,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		retirable[pod.Spec.NodeName]++
 	}
 
-	permanent := permanentFootprints(fleetPods.Items, pool, r.SandboxesNamespace)
+	permanent := permanentFootprints(fleetPods, pool, r.SandboxesNamespace)
 	need := unplacedFootprint(pool, pods)
 	clearsAtOnce := func(node *corev1.Node) bool {
 		available := nodeWithoutSandboxes(node, daemons)
@@ -566,16 +739,6 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 			continue
 		}
 		seats := nodeSeatsForShape(available, shape)
-		// Seats this reservation could actually end up with. A host
-		// already holding one of this pool's own Pods cannot be cleared
-		// for a second one, and ranking on occupancy alone would make it
-		// look like the BEST candidate — its own idle Pod counts as zero
-		// occupancy — so the reservation would settle on a host it can
-		// never clear and burn the fleet's one slot until the timeout.
-		seats -= ownPool[node.Name]
-		if seats < 1 {
-			continue
-		}
 		// Reserve only where a reservation can actually achieve
 		// something: this shape must occupy more of the host than the
 		// fleet's most granular shape does, which is precisely the case
@@ -588,7 +751,24 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		// the reservation clears. Waiting for the seat is the correct
 		// behaviour there, and it is what the allocator's cross-pool
 		// reclaim already arranges.
+		//
+		// Compared before this pool's own Pods come off: with them taken
+		// off first, an ordinary 8 vCPU rack pool holding one guest on a
+		// two-guest host read as a one-seat shape and reserved the host,
+		// retiring other pools' warm runners for a Pod that any freed seat
+		// would have taken (2026-11-24/25: 26.5, 26.0.1 and 26.1.1 lost
+		// their only warm runner to 27.1 and 27.2 reservations every hour).
 		if seats >= maxSeatsOnNode(available, siblings) {
+			continue
+		}
+		// Seats this reservation could actually end up with. A host
+		// already holding one of this pool's own Pods cannot be cleared
+		// for a second one, and ranking on occupancy alone would make it
+		// look like the BEST candidate — its own idle Pod counts as zero
+		// occupancy — so the reservation would settle on a host it can
+		// never clear and burn the fleet's one slot until the timeout.
+		seats -= ownPool[node.Name]
+		if seats < 1 {
 			continue
 		}
 		candidates = append(candidates, node)
@@ -611,6 +791,11 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		if warmA != warmB {
 			return warmA
 		}
+		_, sessionsA := candidates[a].Labels[podtemplate.MacosSandboxSessionsLabel]
+		_, sessionsB := candidates[b].Labels[podtemplate.MacosSandboxSessionsLabel]
+		if sessionsA != sessionsB {
+			return sessionsB
+		}
 		return candidates[a].Name < candidates[b].Name
 	})
 	return candidates[0], clearsAtOnce(candidates[0]), nil
@@ -621,6 +806,30 @@ func (r *RunnerPoolReconciler) reservationSandboxDaemons(ctx context.Context, po
 		return nil, nil
 	}
 	return listSandboxDaemons(ctx, r.apiReader(), r.SandboxesNamespace)
+}
+
+// reservationPods lists the Pods that decide whether a host can be cleared
+// for pool. On Linux that is every Pod in the cluster, read uncached: a Pod
+// outside the runners namespace (another namespace's DaemonSet, the
+// remote-execution gateway) holds the host's CPU as surely as a runner does,
+// and the reservation never removes it. On 2026-12-01 a 16 vCPU pool, whose
+// Pod needs 30.01 of a RISE-L's 31 CPUs, reserved a host whose DaemonSets
+// and one gateway replica requested 1.04 CPUs, and its Pods stayed Pending
+// on "Insufficient cpu" for the whole reservation. macOS pools keep counting
+// the runners namespace only; their native sandbox sessions are weighed
+// separately.
+func (r *RunnerPoolReconciler) reservationPods(ctx context.Context, pool *tuistv1.RunnerPool) ([]corev1.Pod, error) {
+	var pods corev1.PodList
+	if pool.Spec.OS != "linux" {
+		if err := r.List(ctx, &pods, client.InNamespace(pool.Namespace)); err != nil {
+			return nil, err
+		}
+		return pods.Items, nil
+	}
+	if err := r.apiReader().List(ctx, &pods); err != nil {
+		return nil, err
+	}
+	return pods.Items, nil
 }
 
 // isRunnerPod reports whether a Pod belongs to a RunnerPool. The runners
@@ -641,11 +850,11 @@ func (r *RunnerPoolReconciler) reservedHostSeated(
 	if err != nil {
 		return false, err
 	}
-	var fleetPods corev1.PodList
-	if err := r.List(ctx, &fleetPods, client.InNamespace(pool.Namespace)); err != nil {
+	fleetPods, err := r.reservationPods(ctx, pool)
+	if err != nil {
 		return false, fmt.Errorf("list pods on reserved node %s: %w", node.Name, err)
 	}
-	permanent := permanentFootprints(fleetPods.Items, pool, r.SandboxesNamespace)
+	permanent := permanentFootprints(fleetPods, pool, r.SandboxesNamespace)
 	return !fitsBeside(nodeWithoutSandboxes(node, daemons), permanent[node.Name], unplacedFootprint(pool, pods)), nil
 }
 
@@ -732,8 +941,7 @@ func addResources(byNode map[string]corev1.ResourceList, node string, add corev1
 }
 
 // fitsBeside reports whether `need` fits in the node's allocatable next to
-// `kept`. Sandbox allocations have already been subtracted from the node;
-// other Pods outside the runners namespace are not visible here.
+// `kept`. Sandbox allocations have already been subtracted from the node.
 func fitsBeside(node *corev1.Node, kept, need corev1.ResourceList) bool {
 	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
 		allocatable, ok := node.Status.Allocatable[name]
@@ -825,8 +1033,9 @@ func macOSSeatInFlight(pod *corev1.Pod, now time.Time) bool {
 }
 
 // macOSProvisioningStartedAt is when a bound macOS Pod began provisioning.
-// tart-kubelet replaces the Pod's conditions once its VM starts, which drops
-// PodScheduled, so the VM start time stands in from then on.
+// tart-kubelet releases before the one that keeps PodScheduled in every
+// status it publishes drop it while the golden pulls, so the VM start time,
+// then the creation time, stand in.
 func macOSProvisioningStartedAt(pod *corev1.Pod) time.Time {
 	if boundAt, ok := linuxProvisioningStartedAt(pod); ok {
 		return boundAt
@@ -873,18 +1082,36 @@ func (r *RunnerPoolReconciler) reserveNode(
 			}
 		}
 	}
-	patched := node.DeepCopy()
-	patched.Spec.Taints = append(patched.Spec.Taints, corev1.Taint{
-		Key:    podtemplate.ReservationTaintKey,
-		Value:  value,
-		Effect: corev1.TaintEffectNoSchedule,
+	// Taint the Node as it is now, not as `node` was read. A rack Node
+	// changes every few seconds (tart-kubelet status, cache-volume labels)
+	// and seconds pass between picking the target and this write, so a
+	// patch based on the picked copy lost the optimistic lock on most
+	// attempts (92% on 2026-12-01). Re-reading keeps the lock's guarantee,
+	// that a taint another actor added is never dropped, while leaving only
+	// the read-to-write gap for a conflict, which is retried.
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current := &corev1.Node{}
+		if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(node), current); err != nil {
+			return err
+		}
+		// Another pool took this host since it was picked; one host holds
+		// one reservation.
+		if isReserved(current) {
+			return fmt.Errorf("reserved by another pool since it was picked")
+		}
+		patched := current.DeepCopy()
+		patched.Spec.Taints = append(patched.Spec.Taints, corev1.Taint{
+			Key:    podtemplate.ReservationTaintKey,
+			Value:  value,
+			Effect: corev1.TaintEffectNoSchedule,
+		})
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations[reservationAtAnnotation] = now.UTC().Format(time.RFC3339)
+		return r.Patch(ctx, patched, optimisticPatch(current))
 	})
-	if patched.Annotations == nil {
-		patched.Annotations = map[string]string{}
-	}
-	patched.Annotations[reservationAtAnnotation] = now.UTC().Format(time.RFC3339)
-
-	if err := r.Patch(ctx, patched, optimisticPatch(node)); err != nil {
+	if err != nil {
 		return fmt.Errorf("reserve node %s: %w", node.Name, err)
 	}
 	return nil

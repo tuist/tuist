@@ -8,6 +8,7 @@ defmodule Tuist.Docs.Loader do
   alias Phoenix.HTML.Safe
   alias Tuist.Docs.HTML
   alias Tuist.Docs.Page
+  alias Tuist.Docs.Paths
   alias Tuist.Locale
   alias Tuist.Markdown
   alias Tuist.Runners.Catalog
@@ -59,9 +60,7 @@ defmodule Tuist.Docs.Loader do
                              else
                                [
                                  syntax_highlight: [
-                                   formatter:
-                                     {:html_multi_themes,
-                                      themes: [light: "github_light", dark: "github_dark"], default_theme: "light-dark()"}
+                                   formatter: :html_linked
                                  ]
                                ]
                              end)
@@ -178,7 +177,7 @@ defmodule Tuist.Docs.Loader do
       body: html,
       body_template: template,
       code_blocks: code_blocks,
-      markdown: markdown,
+      markdown: agent_markdown(markdown, locale),
       source_path: relative_path,
       headings: extract_headings(heading_lines),
       last_modified: file_last_modified(source_path)
@@ -301,6 +300,7 @@ defmodule Tuist.Docs.Loader do
     |> String.replace("{{runner_linux_shapes_table}}", runner_shapes_table(:linux))
     |> String.replace("{{runner_macos_shapes_table}}", runner_shapes_table(:macos))
     |> String.replace("{{runner_macos_xcode_versions}}", runner_xcode_versions_list())
+    |> String.replace("{{runner_macos_prebooted_simulators}}", runner_prebooted_simulators_table())
   end
 
   defp runner_shapes_table(platform) do
@@ -316,6 +316,63 @@ defmodule Tuist.Docs.Loader do
     | --- | --- |
     #{rows}
     """
+  end
+
+  # The simulators each runner image ships pre-booted, from the runner image
+  # release the server was deployed with (`Tuist.Environment.runner_macos_prebooted_simulators/0`).
+  # A bundle profile lists its Xcodes; any other profile is one Xcode, with a
+  # `-macos-<major>` suffix off Tahoe.
+  defp runner_prebooted_simulators_table do
+    bundles = Map.new(Tuist.Environment.runner_macos_bundles(), &{&1.name, &1})
+
+    rows =
+      Tuist.Environment.runner_macos_prebooted_simulators()
+      |> Enum.reject(fn {_profile, devices} -> devices == [] end)
+      |> Enum.map(fn {profile, devices} ->
+        {xcodes, os_version} =
+          case Map.fetch(bundles, profile) do
+            {:ok, bundle} -> {bundle.xcode_versions, bundle.os_version}
+            :error -> prebooted_profile_xcode(profile)
+          end
+
+        macos =
+          case Catalog.find_macos_os_version(os_version) do
+            %{label: label} -> label
+            nil -> os_version
+          end
+
+        {macos, xcodes, devices}
+      end)
+      |> Enum.sort_by(fn {macos, xcodes, _} -> {macos, xcodes} end, :desc)
+      |> Enum.map_join("\n", fn {macos, xcodes, devices} ->
+        "| #{macos} | #{Enum.join(xcodes, ", ")} | #{prebooted_devices(devices)} |"
+      end)
+
+    if rows == "" do
+      "No runner image ships pre-booted simulators yet."
+    else
+      """
+      | macOS | Xcode | Pre-booted simulators |
+      | --- | --- | --- |
+      #{rows}
+      """
+    end
+  end
+
+  defp prebooted_profile_xcode(profile) do
+    case Regex.run(~r/^(.+)-(macos-\d+)$/, profile) do
+      [_, xcode, os_version] -> {[xcode], os_version}
+      nil -> {[profile], nil}
+    end
+  end
+
+  # `iPhone 18 Pro (iOS 27.0, iOS 27.2); iPhone Duo (iOS 27.2)`, devices in the
+  # order the image lists them.
+  defp prebooted_devices(devices) do
+    devices
+    |> Enum.group_by(& &1.name, & &1.runtime)
+    |> Enum.sort_by(fn {name, _} -> Enum.find_index(devices, &(&1.name == name)) end)
+    |> Enum.map_join("; ", fn {name, runtimes} -> "#{name} (#{runtimes |> Enum.uniq() |> Enum.join(", ")})" end)
   end
 
   defp runner_xcode_versions_list do
@@ -558,6 +615,42 @@ defmodule Tuist.Docs.Loader do
     Regex.replace(@locale_aware_component_regex, markdown, "<.\\1 locale={@locale}")
   end
 
+  defp agent_markdown(markdown, locale) do
+    document = MDEx.parse_document!(markdown, @mdex_options)
+    code_ranges = Enum.map(List.wrap(document[MDEx.CodeBlock]) ++ List.wrap(document[MDEx.Code]), & &1.sourcepos)
+    links = ~r/<(\.localized_link|LocalizedLink)\s+([^>]+)>(.*?)<\/\1>/s
+
+    # Only the exported representation changes; browser components still resolve
+    # against the rendered locale. Code examples must remain verbatim.
+    links
+    |> Regex.scan(markdown, return: :index)
+    |> Enum.reverse()
+    |> Enum.reduce(markdown, fn [{offset, length}, _, {attrs_offset, attrs_length}, {text_offset, text_length}], result ->
+      prefix_lines = markdown |> binary_part(0, offset) |> String.split("\n")
+      position = {length(prefix_lines), byte_size(List.last(prefix_lines)) + 1}
+
+      if Enum.any?(code_ranges, &(position >= &1.start and position <= &1.end)) do
+        result
+      else
+        attrs = binary_part(markdown, attrs_offset, attrs_length)
+        [_, href] = Regex.run(~r/(?:href|to)="([^"]+)"/, attrs)
+
+        link_locale =
+          case Regex.run(~r/locale="([^"]+)"/, attrs) do
+            [_, explicit_locale] -> explicit_locale
+            nil -> locale
+          end
+
+        target = if String.starts_with?(href, "http"), do: href, else: Paths.public_path(link_locale, href)
+        text = binary_part(markdown, text_offset, text_length)
+
+        binary_part(result, 0, offset) <>
+          "[#{text}](#{target})" <>
+          binary_part(result, offset + length, byte_size(result) - offset - length)
+      end
+    end)
+  end
+
   defp convert_code_groups(markdown) do
     Regex.replace(@code_group_regex, markdown, fn _, indent, content ->
       # A code-group can be nested inside a list item, where each line carries a
@@ -632,7 +725,7 @@ defmodule Tuist.Docs.Loader do
 
       copy_button =
         EEx.eval_string(
-          ~s(<button data-part="copy" class="noora-neutral-button" data-size="large" aria-label="Copy code"><span data-part="copy-icon"><%= copy_icon %></span><span data-part="copy-check-icon"><%= copy_check_icon %></span></button>),
+          ~s(<button data-part="copy" class="noora-ghost-button" data-variant="secondary" data-size="large" aria-label="Copy code"><span data-part="copy-icon"><%= copy_icon %></span><span data-part="copy-check-icon"><%= copy_check_icon %></span></button>),
           copy_icon: @copy_icon,
           copy_check_icon: @copy_check_icon
         )

@@ -10,9 +10,14 @@ defmodule Tuist.Runners.Workers.BuildkitePollWorker do
   then a supervisor rather than a scheduler: if a run dies, the next
   minute starts a fresh one.
 
-  Uniqueness is per installation and covers the whole run window, so two
-  server pods cannot poll the same stack concurrently and burn its 10 rps
-  listing budget twice over.
+  Uniqueness is per installation and covers the run window, so two server
+  pods cannot poll the same stack concurrently and burn its 10 rps listing
+  budget twice over. It covers no more than the window: a run whose pod a
+  rolling deploy kills stays `executing` until Oban's Lifeline discards it
+  half an hour later, so a longer period made the next minutes' runs
+  duplicates of a run nobody was executing. A 120-second period skipped two
+  runs after every deploy, and a Buildkite job scheduled then waited up to
+  three minutes to be noticed (98 s on 2026-12-01 at 17:43).
 
   A run stops early when the installation's credentials are rejected.
   Retrying a revoked token for the rest of the minute would spend the
@@ -23,7 +28,7 @@ defmodule Tuist.Runners.Workers.BuildkitePollWorker do
   use Oban.Worker,
     queue: :default,
     max_attempts: 1,
-    unique: [period: 120, keys: [:installation_id], states: [:available, :scheduled, :executing]]
+    unique: [period: 55, keys: [:installation_id], states: [:available, :scheduled, :executing]]
 
   alias Tuist.Runners.Buildkite
 

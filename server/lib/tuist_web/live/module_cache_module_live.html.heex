@@ -25,7 +25,7 @@
           }
           color="primary"
           style="light-fill"
-          size="large"
+          size="medium"
         />
       </div>
     </div>
@@ -83,15 +83,6 @@
         max={Date.utc_today()}
       >
         <:actions>
-          <.button
-            label={dgettext("dashboard_cache", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel",
-                detail: %{id: "module-detail-date-range-picker"}
-              )
-            }
-          />
           <.button
             label={dgettext("dashboard_cache", "Apply")}
             phx-click={

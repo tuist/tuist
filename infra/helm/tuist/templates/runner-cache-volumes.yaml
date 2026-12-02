@@ -2,12 +2,15 @@
 {{- $name := include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes") }}
 {{- $namespace := include "tuist.runnerCacheVolumesNamespace" . }}
 {{- $volumes := .Values.runnersFleetLinux.cacheVolumes }}
+{{- $main := ne .Chart.Name "runner-nodes" }}
+{{- if $main }}
 
 apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ $name }}
   namespace: {{ $namespace }}
+{{- end }}
 {{- if and .Values.runnersFleetLinux.enabled .Values.runnersFleetLinux.cacheVolumes.enabled }}
 {{- $imageTag := required "cacheVolumes.image.tag or runnersController.image.tag is required" ($volumes.image.tag | default .Values.runnersController.image.tag) }}
 {{- /* sandboxd on the same nodes seeds and exports its sessions' checkouts through this agent. */}}
@@ -15,6 +18,7 @@ metadata:
 {{- if .Values.sandboxes.enabled }}
 {{- $sandboxNamespace = .Values.sandboxes.namespace | default "tuist-sandboxes" }}
 {{- end }}
+{{- if $main }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -103,6 +107,8 @@ spec:
   ports:
     - port: 8090
       targetPort: 8090
+{{- end }}
+{{- if include "tuist.rendersRunnerNodeDaemonSets" . }}
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -158,6 +164,9 @@ spec:
           operator: Exists
         - key: tuist.dev/reserved-for
           operator: Exists
+        # The agent lifts the disk guard it sets, so it must stay on a guarded host.
+        - key: tuist.dev/disk-guard
+          operator: Exists
       containers:
         - name: agent
           image: "{{ $volumes.image.repository }}:{{ $imageTag }}"
@@ -167,10 +176,15 @@ spec:
             - --authorize-url=http://{{ include "tuist.componentName" (dict "root" . "component" "server") }}.{{ .Release.Namespace }}.svc.cluster.local:{{ .Values.server.service.port | default 80 }}/api/internal/runners/cache-volumes/authorize
             - --max-slots={{ .Values.runnersFleetLinux.cacheVolumes.maxSlots }}
             - --min-free-gb={{ .Values.runnersFleetLinux.cacheVolumes.minFreeGB }}
+            - --disk-guard-free-percent={{ .Values.runnersFleetLinux.cacheVolumes.diskGuardFreePercent | default 0 }}
             - --volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.volumeGB }}
             - --max-volume-gb={{ .Values.runnersFleetLinux.cacheVolumes.maxVolumeGB }}
             {{- if $sandboxNamespace }}
             - --sandboxes-namespace={{ $sandboxNamespace }}
+            {{- end }}
+            {{- if .Values.runnersFleetLinux.cacheVolumes.actionsCache.enabled }}
+            - --actions-cache
+            - --actions-cache-store={{ .Values.runnersFleetLinux.cacheVolumes.actionsCache.store }}
             {{- end }}
           env:
             - name: NODE_NAME
@@ -190,6 +204,20 @@ spec:
             limits: {memory: 512Mi}
           readinessProbe:
             tcpSocket: {port: 8090}
+          # containerd replaces its socket when it restarts, and this file mount
+          # keeps the deleted one: every CRI call is refused, so no writer fence
+          # passes and no data root publishes. A deleted socket has no links;
+          # restarting the container mounts the live one. Mounting the whole
+          # /run/containerd instead would copy every container's mounts into
+          # the agent and pin runner cache volumes.
+          livenessProbe:
+            exec:
+              command: [/bin/sh, -c, 'test "$(stat -c %h /run/host-containerd.sock)" != 0']
+            periodSeconds: 30
+            # Busy runner hosts time out 1 s exec probes; a false restart cuts
+            # the agent's in-flight transfers.
+            timeoutSeconds: 10
+            failureThreshold: 2
           volumeMounts:
             - name: cache
               mountPath: /cache
@@ -231,6 +259,8 @@ spec:
           hostPath:
             path: /var/lib/kubelet/pods
             type: Directory
+{{- end }}
+{{- if $main }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -286,6 +316,7 @@ spec:
               app.kubernetes.io/component: runner-cache-volumes
       ports:
         - {protocol: TCP, port: 8090}
+{{- end }}
 {{- end }}
 
 {{- end }}

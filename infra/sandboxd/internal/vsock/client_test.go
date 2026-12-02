@@ -278,6 +278,37 @@ func TestWaitReadyRetriesUntilAgentAnswers(t *testing.T) {
 	}
 }
 
+// A guest whose every answer comes later than the first ping's budget, as
+// one restored onto a congested disk, must still be found ready.
+func TestWaitReadyWaitsForAnAgentSlowerThanOnePing(t *testing.T) {
+	readyAttemptTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { readyAttemptTimeout = 2 * time.Second })
+	c := NewClient(func(ctx context.Context) (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			(&fakeAgent{}).serve(t, server)
+		}()
+		if err := Handshake(ctx, client, 5000); err != nil {
+			client.Close()
+			return nil, err
+		}
+		return client, nil
+	})
+	var pings []PingAttempt
+	pong, err := WaitReadyObserved(context.Background(), c, 2*time.Second, func(a PingAttempt) { pings = append(pings, a) })
+	if err != nil || pong.AgentVersion != "test" {
+		t.Fatalf("wait ready: %+v %v", pong, err)
+	}
+	// 50 ms and 100 ms run out before the 120 ms answer; 200 ms gets it.
+	if len(pings) != 3 || pings[0].Err == nil || pings[1].Err == nil || pings[2].Err != nil {
+		t.Fatalf("pings: %+v", pings)
+	}
+	if pings[1].Budget != 100*time.Millisecond || pings[2].Budget != 200*time.Millisecond || pings[2].At < pings[1].At+pings[1].Duration {
+		t.Fatalf("pings did not double their budget in order: %+v", pings)
+	}
+}
+
 func TestReadFrameRejectsOversizedFrames(t *testing.T) {
 	small := strings.Repeat("a", 1000) + "\n"
 	got, err := readFrame(bufio.NewReaderSize(strings.NewReader(small), 64), 4096)

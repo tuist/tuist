@@ -90,6 +90,27 @@ defmodule Tuist.GitHistory do
       "**/mix.exs",
       "**/mix.lock",
       "**/config/**",
+      "**/test_helper.exs",
+      # A migration changes the schema every database test runs against
+      # without its lines showing in a test's coverage.
+      "**/priv/repo/migrations/**",
+      "**/.tool-versions",
+      "**/mise.toml",
+      "**/.mise.toml"
+    ],
+    # The module and workspace files, every package's build file and the
+    # Starlark it loads, the flags and Bazel's own version.
+    bazel: [
+      "MODULE.bazel",
+      "MODULE.bazel.lock",
+      "WORKSPACE",
+      "WORKSPACE.bazel",
+      "WORKSPACE.bzlmod",
+      "**/BUILD",
+      "**/BUILD.bazel",
+      "**/*.bzl",
+      "**/.bazelrc",
+      ".bazelversion",
       "**/.tool-versions",
       "**/mise.toml",
       "**/.mise.toml"
@@ -103,6 +124,37 @@ defmodule Tuist.GitHistory do
       "**/.config/nextest.toml",
       "**/rust-toolchain",
       "**/rust-toolchain.toml",
+      "**/.tool-versions",
+      "**/mise.toml",
+      "**/.mise.toml"
+    ],
+    # Struo's graph/rules and the Go collector's build inputs. Other adapters
+    # retain graph selection until they supply compatible evidence.
+    once: [
+      "**/struo.toml",
+      "**/once.toml",
+      "**/*.star",
+      "**/go.mod",
+      "**/go.sum",
+      "**/go.work",
+      "**/go.work.sum",
+      "**/.tool-versions",
+      "**/mise.toml",
+      "**/.mise.toml"
+    ],
+    # Build scripts and their logic, version catalogs, properties, dependency
+    # locks, the wrapper's Gradle version and the JDK pins.
+    gradle: [
+      "**/*.gradle",
+      "**/*.gradle.kts",
+      "**/gradle.properties",
+      "**/*.versions.toml",
+      "**/gradle.lockfile",
+      "**/gradle-wrapper.properties",
+      "**/buildSrc/**",
+      "**/build-logic/**",
+      "**/.java-version",
+      "**/.sdkmanrc",
       "**/.tool-versions",
       "**/mise.toml",
       "**/.mise.toml"
@@ -123,6 +175,12 @@ defmodule Tuist.GitHistory do
   LEFT JOIN git_refs r ON r.id = c.ref_id AND NOT r.detached
   """
 
+  # A listing is only where the commit's file changes are written from.
+  @listing_retention_days 2
+
+  @doc "How many days a commit's uploaded listing (`Tuist.GitHistory.CommitFile`) is kept."
+  def listing_retention_days, do: @listing_retention_days
+
   @doc """
   The history settings in effect for a project: the server defaults (from
   configuration, see `Tuist.Environment.git_history_defaults/1`) with the
@@ -136,7 +194,9 @@ defmodule Tuist.GitHistory do
   - `tracked_file_globs`: the files, beyond the sources a test compiles, whose
     identity a commit's evidence depends on, read off the commit's file
     listing: any change to one refuses carrying evidence forward at that
-    commit. Chosen by the project's build system, Xcode's when it has none;
+    commit. Chosen by the project's build system, Xcode's when it has none.
+    These are the defaults: a project adds its own, or excludes a default,
+    through `Tuist.TestImpactAnalysis.TrackedFiles`;
   - `commit_file_limit`: how many files of a commit's tree a client lists
     before marking the listing truncated.
   """
@@ -191,6 +251,17 @@ defmodule Tuist.GitHistory do
   end
 
   def repository_key(_url), do: nil
+
+  @doc """
+  The id of the account's repository for a remote URL when one exists,
+  without creating it: a repository nothing recorded has no graph to read.
+  """
+  def existing_repository_id(account_id, url) do
+    case repository_key(url) do
+      nil -> nil
+      key -> Repo.one(from(r in Repository, where: r.account_id == ^account_id and r.key == ^key, select: r.id))
+    end
+  end
 
   @doc """
   The id of the account's repository for a remote URL, created on first
@@ -435,10 +506,64 @@ defmodule Tuist.GitHistory do
     parent = if branch == default_branch or default_branch in [nil, ""], do: nil, else: default_branch
     now = DateTime.utc_now()
     observed_at = if observed_at && DateTime.before?(observed_at, now), do: observed_at, else: now
-    advance_ref(repository_id, branch, parent, sha, only_forward: true, observed_at: observed_at)
+
+    advance_ref(repository_id, branch, parent, sha,
+      only_forward: true,
+      observed_at: observed_at,
+      root: branch == default_branch
+    )
   end
 
   def record_branch_head(_repository_id, _branch, _sha, _default_branch, _observed_at), do: :ok
+
+  @doc """
+  Records the branch heads one run reported (`record_branch_head/5`), the
+  default branch's first so the commits it reached are owned when the others
+  are placed.
+
+  A pull request's run names its base branch's head beside its own branch's
+  (the only kind that does: a push knows no base branch). On a merge
+  checkout (`refs/pull/N/merge`) the client reports the checkout's merge
+  commit (older clients only when they could not read HEAD^2), which exists
+  only in CI and is on no branch: its first parent is the base branch's tip and its
+  second the branch's head. Such a head moves the branch to its second
+  parent, so the merge commit stays with the pull request's ref (the fold
+  places it on `pull/<number>`) and the branch keeps the commits it has. A
+  branch's own merge commit (the base merged into it) has the branch's
+  previous commit as its first parent and is recorded as it is.
+  """
+  def record_branch_heads(repository_id, heads, default_branch) do
+    {defaults, others} = Enum.split_with(heads, &(&1.branch == default_branch))
+    pull_request? = length(Enum.uniq_by(heads, & &1.branch)) > 1
+
+    for head <- defaults ++ others do
+      sha = if pull_request?, do: branch_tip(repository_id, head, heads), else: head.sha
+      record_branch_head(repository_id, head.branch, sha, default_branch, Map.get(head, :observed_at))
+    end
+
+    :ok
+  end
+
+  # The second parent of a merge commit whose first parent is another
+  # reported branch's head or a commit another branch's ref owns.
+  defp branch_tip(repository_id, %{branch: branch, sha: sha}, heads) when is_binary(sha) and sha != "" do
+    with [first, second | _] <- parents(repository_id, sha),
+         true <- base_commit?(repository_id, first, branch, heads) do
+      second
+    else
+      _ -> sha
+    end
+  end
+
+  defp branch_tip(_repository_id, head, _heads), do: head.sha
+
+  defp base_commit?(repository_id, sha, branch, heads) do
+    Enum.any?(heads, &(&1.branch != branch and &1.sha == sha)) or
+      case position(repository_id, sha) do
+        {ref_id, _position} -> get_ref(ref_id).name != branch
+        nil -> false
+      end
+  end
 
   @doc "The ref of a repository by name (a branch, or `pull/<number>`), or nil."
   def ref(repository_id, name), do: Repo.one(from(r in Ref, where: r.repository_id == ^repository_id and r.name == ^name))
@@ -553,7 +678,7 @@ defmodule Tuist.GitHistory do
   defp ref_commits_repo_opts(opts), do: if(is_function(Keyword.get(opts, :refine), 1), do: [prepare: :unnamed], else: [])
 
   defp ref_commits_query(ref_id, opts) do
-    Enum.reduce(opts, from(c in Commit, where: c.ref_id == ^ref_id), fn
+    Enum.reduce(opts, from(c in Commit, as: :ref_commit, where: c.ref_id == ^ref_id), fn
       {:at_or_below, position}, query -> where(query, [c], c.position <= ^position)
       {:below, position}, query -> where(query, [c], c.position < ^position)
       {:above, position}, query -> where(query, [c], c.position > ^position)
@@ -588,7 +713,11 @@ defmodule Tuist.GitHistory do
   Every ref takes over the commits a detached ref holds (`detach/3`), and a
   detached ref that lost commits, or whose fork was released, is dropped.
 
-  `parent` names the ref this one forks from (nil for the default branch).
+  `parent` names the ref this one forks from (nil for the default branch,
+  with `root: true`; nil without it leaves the parent as it is). A ref
+  whose parent changes, a branch that became the default one included, is
+  released and placed again at its current head under the new parent before
+  it moves, so it no longer forks from a ref it does not belong to.
   With `only_forward: true` a head the ref already owns, or an ancestor of
   its current head, leaves it as it is: a late report of an older commit
   does not move the ref back, even once another ref took that commit over.
@@ -614,25 +743,31 @@ defmodule Tuist.GitHistory do
       Repo.transaction(
         fn ->
           lock_refs(repository_id)
-          parent_ref = parent && upsert_ref(repository_id, parent, nil)
-          ref = upsert_ref(repository_id, name, parent_ref && parent_ref.id)
+          parent_id = parent && upsert_ref(repository_id, parent).id
+          ref = upsert_ref(repository_id, name, parent_id)
 
-          cond do
-            stale?(ref, observed_at) ->
-              :ok
+          if not stale?(ref, observed_at) do
+            {ref, replaced} = reparent(repository_id, ref, parent_id, head_sha, opts)
 
-            not known?(repository_id, head_sha) ->
-              Repo.update_all(from(r in Ref, where: r.id == ^ref.id), set: [head_sha: head_sha, updated_at: now()])
-              observe(ref, observed_at)
+            touched =
+              cond do
+                not known?(repository_id, head_sha) ->
+                  Repo.update_all(from(r in Ref, where: r.id == ^ref.id), set: [head_sha: head_sha, updated_at: now()])
+                  observe(ref, observed_at)
+                  []
 
-            Keyword.get(opts, :only_forward, false) and behind?(repository_id, ref, head_sha) ->
-              :ok
+                Keyword.get(opts, :only_forward, false) and behind?(repository_id, ref, head_sha) ->
+                  []
 
-            true ->
-              touched = advance(repository_id, ref, head_sha, is_nil(ref.parent_ref_id), opts)
-              observe(ref, observed_at)
-              sync_coverage(repository_id, touched)
-              FileChanges.enqueue_moved(repository_id, touched)
+                true ->
+                  touched = advance(repository_id, ref, head_sha, is_nil(ref.parent_ref_id), opts)
+                  observe(ref, observed_at)
+                  touched
+              end
+
+            moved = replaced ++ touched
+            sync_coverage(repository_id, moved)
+            FileChanges.enqueue_moved(repository_id, moved)
           end
 
           :ok
@@ -792,9 +927,10 @@ defmodule Tuist.GitHistory do
     end
   end
 
-  # The parent keeps the parent it has: a ref named as someone's parent is
-  # created as a root until it is advanced with a parent of its own.
-  defp upsert_ref(repository_id, name, parent_ref_id) do
+  # A new ref is created with the parent; an existing one keeps its own
+  # (`reparent/5` moves it). A ref named as someone's parent is created as a
+  # root until it is advanced with a parent of its own.
+  defp upsert_ref(repository_id, name, parent_ref_id \\ nil) do
     now = now()
 
     Repo.insert_all(
@@ -813,14 +949,71 @@ defmodule Tuist.GitHistory do
       conflict_target: [:repository_id, :name]
     )
 
-    ref = ref(repository_id, name)
+    ref(repository_id, name)
+  end
 
-    if not is_nil(parent_ref_id) and ref.parent_ref_id != parent_ref_id and parent_ref_id != ref.id do
-      Repo.update_all(from(r in Ref, where: r.id == ^ref.id), set: [parent_ref_id: parent_ref_id])
-      %{ref | parent_ref_id: parent_ref_id}
-    else
-      ref
-    end
+  # Moves the ref under the parent (none with `root: true`) when it forks
+  # from another: its commits were placed against the old parent, so they are
+  # released and the ref is placed again at its current head, taking over its
+  # history as the default branch does when it becomes the root.
+  defp reparent(repository_id, ref, parent_id, head_sha, opts) do
+    if move?(repository_id, ref, parent_id, head_sha, Keyword.get(opts, :root, false)),
+      do: move(repository_id, ref, parent_id, opts),
+      else: {ref, []}
+  end
+
+  defp move?(_repository_id, %Ref{parent_ref_id: parent_id}, parent_id, _head_sha, _root?), do: false
+  defp move?(_repository_id, %Ref{id: id}, id, _head_sha, _root?), do: false
+  defp move?(_repository_id, _ref, nil, _head_sha, false), do: false
+  defp move?(repository_id, ref, nil, head_sha, true), do: rootable?(repository_id, ref, head_sha)
+  defp move?(_repository_id, ref, parent_id, _head_sha, _root?), do: not forks_from?(parent_id, ref.id, MapSet.new())
+
+  # A ref becomes the root only when the history of every other root it
+  # replaces is part of its own: the root's head is an ancestor of the new
+  # head (the newer ref wins at the same head, as after a rename). Two
+  # projects naming different default branches for one repository then
+  # settle on one root instead of handing it back and forth.
+  defp rootable?(repository_id, ref, head_sha) do
+    from(r in Ref,
+      where:
+        r.repository_id == ^repository_id and is_nil(r.parent_ref_id) and not r.detached and
+          not is_nil(r.head_sha) and r.id != ^ref.id,
+      select: {r.id, r.head_sha}
+    )
+    |> Repo.all()
+    |> Enum.all?(fn
+      {id, ^head_sha} -> id < ref.id
+      {_id, root_head} -> not is_nil(nearest_ancestor(repository_id, head_sha, [root_head]))
+    end)
+  end
+
+  # Whether the ref forks, directly or not, from the other: moving that one
+  # under this one would make a cycle.
+  defp forks_from?(nil, _ancestor_id, _seen), do: false
+  defp forks_from?(ancestor_id, ancestor_id, _seen), do: true
+
+  defp forks_from?(ref_id, ancestor_id, seen) do
+    if MapSet.member?(seen, ref_id),
+      do: false,
+      else:
+        forks_from?(
+          Repo.one(from(r in Ref, where: r.id == ^ref_id, select: r.parent_ref_id)),
+          ancestor_id,
+          MapSet.put(seen, ref_id)
+        )
+  end
+
+  defp move(repository_id, ref, parent_id, opts) do
+    Repo.update_all(from(r in Ref, where: r.id == ^ref.id), set: [parent_ref_id: parent_id])
+    ref = %{ref | parent_ref_id: parent_id}
+    released = release(ref.id)
+
+    placed =
+      if is_binary(ref.head_sha) and known?(repository_id, ref.head_sha),
+        do: advance(repository_id, ref, ref.head_sha, is_nil(parent_id), opts),
+        else: []
+
+    {get_ref(ref.id), released ++ placed}
   end
 
   # The SHAs whose place changed: the ones it numbered and the ones it
@@ -831,7 +1024,9 @@ defmodule Tuist.GitHistory do
     anchor = Enum.find(walk, &anchored?(&1, ref, takeover?))
     anchor_depth = if anchor, do: anchor.depth, else: length(walk)
 
-    {base, fork, released} = settle(ref, anchor)
+    {base, fork, held, released} = settle(ref, anchor)
+
+    orphans = orphans(ref, held, released)
 
     new = Enum.filter(walk, &(&1.depth < anchor_depth))
 
@@ -842,6 +1037,8 @@ defmodule Tuist.GitHistory do
       |> Enum.split_with(& &1.detached)
 
     losers = Enum.map(losers, & &1.ref_id)
+    adopted = if takeover?, do: adopt(ref, losers), else: []
+    losers = Enum.uniq(losers ++ adopted ++ orphans)
     lost = Enum.flat_map(losers, &release/1) ++ drop_detached(Enum.map(detached, & &1.ref_id))
     number(repository_id, ref.id, new, base + anchor_depth)
 
@@ -849,8 +1046,9 @@ defmodule Tuist.GitHistory do
       set: [head_sha: head_sha, fork_position: fork, updated_at: now()]
     )
 
-    # A ref that lost commits to a fast-forward forks again above them. It
-    # never takes commits back, so the re-forks end.
+    # A ref that lost commits to a fast-forward forks again above them, and
+    # one whose fork was released forks again below. A re-fork never takes
+    # commits over, so the re-forks end.
     reforked =
       for %Ref{head_sha: loser_head} = loser <- Enum.map(losers, &get_ref/1), loser_head do
         advance(repository_id, loser, loser_head, false, opts)
@@ -859,21 +1057,59 @@ defmodule Tuist.GitHistory do
     Enum.concat([released, lost, Enum.map(new, & &1.sha) | reforked])
   end
 
-  # Where the ref's new commits start, and where it forks, from the commit
-  # the walk stopped at, releasing what the ref no longer holds.
+  # The refs forking above what the ref still holds (a force-push released
+  # the commits they fork from), which fork again like the losers, in the
+  # order they were created. Only a release can leave a fork above it.
+  defp orphans(_ref, _held, []), do: []
+
+  defp orphans(ref, held, _released) do
+    Repo.all(
+      from(r in Ref,
+        where: r.parent_ref_id == ^ref.id and not r.detached and r.fork_position > ^held and not is_nil(r.head_sha),
+        order_by: r.id,
+        select: r.id
+      )
+    )
+  end
+
+  # A root whose commits the root took over (the default branch changed) is
+  # no root any more: it forks from the root, and so do the refs that forked
+  # from it, which fork again with it rather than from a ref that now holds
+  # nothing. Returns those refs.
+  defp adopt(_ref, []), do: []
+
+  defp adopt(ref, loser_ids) do
+    roots = Repo.all(from(r in Ref, where: r.id in ^loser_ids and is_nil(r.parent_ref_id), select: r.id))
+
+    if roots == [] do
+      []
+    else
+      {_count, children} =
+        Repo.update_all(from(r in Ref, where: r.parent_ref_id in ^roots and not r.detached, select: r.id),
+          set: [parent_ref_id: ref.id]
+        )
+
+      Repo.update_all(from(r in Ref, where: r.id in ^roots), set: [parent_ref_id: ref.id])
+      Enum.sort(children)
+    end
+  end
+
+  # Where the ref's new commits start, where it forks, and the position it
+  # still holds up to, from the commit the walk stopped at, releasing what the
+  # ref no longer holds.
   defp settle(ref, nil) do
     case Repo.one(from(c in Commit, where: c.ref_id == ^ref.id, select: max(c.position))) do
-      nil -> {0, 0, []}
-      top -> {top, ref.fork_position, []}
+      nil -> {0, 0, 0, []}
+      top -> {top, ref.fork_position, top, []}
     end
   end
 
   defp settle(%{id: ref_id} = ref, %{ref_id: ref_id, position: position}) do
-    {position, ref.fork_position, release(ref_id, position)}
+    {position, ref.fork_position, position, release(ref_id, position)}
   end
 
   defp settle(%{parent_ref_id: parent_id} = ref, %{ref_id: parent_id, position: position}) do
-    {position, position, release(ref.id)}
+    {position, position, 0, release(ref.id)}
   end
 
   # A sibling's commit: fork where the sibling forked.
@@ -881,7 +1117,7 @@ defmodule Tuist.GitHistory do
     released = release(ref.id)
     sibling = get_ref(anchor.ref_id)
     fork = if sibling.parent_ref_id == ref.parent_ref_id, do: sibling.fork_position, else: 0
-    {fork, fork, released}
+    {fork, fork, 0, released}
   end
 
   # The default branch walks through other refs' commits, taking them over,
@@ -1300,22 +1536,24 @@ defmodule Tuist.GitHistory do
   end
 
   @doc """
-  Of the given SHAs, the ones whose file listing the repository lacks,
-  counting a listing whose files expired as missing, unless the commit's
-  file changes are current (`Tuist.GitHistory.FileChanges.current/2`): a
-  commit written from a selection diff has no staged files. A truncated
-  listing is not missing: uploading it again would stop at the same limit.
+  Of the given SHAs, the ones whose file listing the repository lacks: it
+  has none, or one whose files expired before the commit's file changes
+  were written from it, or whose file changes expired since. A commit whose
+  file changes are current (`Tuist.GitHistory.FileChanges.current/2`) is
+  not missing either way: one written from a selection diff has no staged
+  files. A truncated listing is not missing while the coverage file detail
+  is kept: uploading it again would stop at the same limit.
   """
   def missing_listings(_repository_id, []), do: []
 
   def missing_listings(repository_id, shas) do
     shas = Enum.uniq(shas)
-    cutoff = listing_cutoff()
 
     stored =
       Repo.all(
         from(l in CommitListing,
-          where: l.repository_id == ^repository_id and l.sha in ^shas and l.staged and l.inserted_at >= ^cutoff,
+          where: l.repository_id == ^repository_id and l.sha in ^shas,
+          where: ^stored_listing(),
           select: l.sha
         )
       )
@@ -1324,14 +1562,25 @@ defmodule Tuist.GitHistory do
     missing -- FileChanges.current_among(repository_id, missing)
   end
 
+  defp stored_listing do
+    now = DateTime.utc_now()
+    truncated_cutoff = DateTime.add(now, -(Environment.coverage_retention_days().files - 1), :day)
+
+    dynamic(
+      [l],
+      l.staged and
+        (l.inserted_at >= ^listing_cutoff() or (not is_nil(l.changes_expires_at) and l.changes_expires_at > ^now) or
+           (l.truncated and l.inserted_at >= ^truncated_cutoff))
+    )
+  end
+
   @doc """
   Whether the commit's whole file listing is known, so a path missing from
   it is not in the commit: its file changes are written where it sits
   (`Tuist.GitHistory.FileChanges`), or its listing is stored. Not when the
   client stopped at the file limit (`truncated`), nor, without its file
-  changes, once the listing's files expired with the coverage file detail
-  (`Tuist.Environment.coverage_retention_days/1`), after which the next
-  upload stores it again.
+  changes, once the listing's files expired (`listing_retention_days/0`),
+  after which the next upload stores it again.
   """
   def listing_complete?(repository_id, sha), do: complete_listings(repository_id, [sha]) != []
 
@@ -1353,10 +1602,7 @@ defmodule Tuist.GitHistory do
 
   # A day early: a listing's parts are inserted before the row that marks it
   # stored, and each part expires on its own.
-  defp listing_cutoff do
-    days = Environment.coverage_retention_days().files
-    DateTime.add(DateTime.utc_now(), -(days - 1) * 86_400, :second)
-  end
+  defp listing_cutoff, do: DateTime.add(DateTime.utc_now(), -(@listing_retention_days - 1), :day)
 
   @doc """
   Stores part of a commit's file listing: `files` are maps with `path`,
@@ -1364,8 +1610,9 @@ defmodule Tuist.GitHistory do
   requests and marks the last with `complete: true`, which records the
   listing as stored (`truncated:` when the client stopped at the limit).
   Repeating a request changes nothing: rows replace their equals and the
-  listing row is written once, and again only once its files expired or
-  when it was written from a selection diff, without staged files.
+  listing row is written once, and again only once it is no longer stored
+  (`missing_listings/2`) or when it was written from a selection diff,
+  without staged files.
   """
   def record_listing(repository_id, sha, files, opts \\ []) do
     now = NaiveDateTime.utc_now()
@@ -1400,7 +1647,7 @@ defmodule Tuist.GitHistory do
         ],
         on_conflict:
           from(l in CommitListing,
-            where: l.inserted_at < ^listing_cutoff() or not l.staged,
+            where: ^dynamic(not (^stored_listing())),
             update: [
               set: [
                 files_count: fragment("EXCLUDED.files_count"),

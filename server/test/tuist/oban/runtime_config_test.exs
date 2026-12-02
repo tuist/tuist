@@ -17,10 +17,13 @@ defmodule Tuist.Oban.RuntimeConfigTest do
   alias Tuist.OpenGraph.Workers.DeleteExpiredImagesWorker
   alias Tuist.Ops.DailySlackReportWorker
   alias Tuist.Ops.HourlySlackReportWorker
+  alias Tuist.Pulse.Workers.SyncSymptomsWorker
   alias Tuist.Registry.Swift.SyncWorker
   alias Tuist.Runners.Workers.CacheVolumeCleanupWorker
+  alias Tuist.Runners.Workers.ConcurrencySizingWorker
   alias Tuist.Runners.Workers.ExpireInteractiveSessionsWorker
   alias Tuist.Runners.Workers.FlushJobTransitionEventsWorker
+  alias Tuist.Runners.Workers.LostQueuedJobsWorker
   alias Tuist.Runners.Workers.PruneArchivedLogsWorker
   alias Tuist.Runners.Workers.StaleQueuedJobsWorker
   alias Tuist.Sandboxes.Workers.RetentionWorker
@@ -132,6 +135,21 @@ defmodule Tuist.Oban.RuntimeConfigTest do
       end
     end
 
+    test "automatic runner concurrency sizing only runs on hosted web instances" do
+      for env <- [:prod, :stag, :can] do
+        hosted = RuntimeConfig.crontab(:web, env, true)
+        assert {"*/5 * * * *", ConcurrencySizingWorker} in hosted
+        assert {"30 * * * *", ConcurrencySizingWorker, args: %{"mode" => "daily"}} in hosted
+
+        refute Enum.any?(RuntimeConfig.crontab(:web, env, false), &(cron_worker(&1) == ConcurrencySizingWorker))
+      end
+    end
+
+    test "the Pulse symptom mirror pulls every minute on hosted deployments only" do
+      assert {"* * * * *", SyncSymptomsWorker} in RuntimeConfig.crontab(:web, :prod, true)
+      refute {"* * * * *", SyncSymptomsWorker} in RuntimeConfig.crontab(:web, :prod, false)
+    end
+
     test "sandbox archiving checks disk pressure every minute" do
       for hosted? <- [true, false] do
         assert {"* * * * *", Tuist.Sandboxes.Workers.ArchiveSandboxesWorker} in RuntimeConfig.crontab(
@@ -177,6 +195,7 @@ defmodule Tuist.Oban.RuntimeConfigTest do
         refute KuraReconciler in workers
         refute ClaimSizingWorker in workers
         refute StaleQueuedJobsWorker in workers
+        refute LostQueuedJobsWorker in workers
         refute FlushJobTransitionEventsWorker in workers
       end
     end
@@ -323,6 +342,7 @@ defmodule Tuist.Oban.RuntimeConfigTest do
         assert KuraReconciler in workers
         assert ClaimSizingWorker in workers
         assert StaleQueuedJobsWorker in workers
+        assert LostQueuedJobsWorker in workers
         assert FlushJobTransitionEventsWorker in workers
       end
     end

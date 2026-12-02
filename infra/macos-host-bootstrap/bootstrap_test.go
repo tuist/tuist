@@ -1345,6 +1345,7 @@ var hashPartInstaller = map[string]string{
 	"tart-kubelet-probe":      "installTartKubelet",
 	"ssh-reachability":        "installSSHReachability",
 	"ssh-ingress-guard":       "installSSHIngressGuard",
+	"host-ssh":                "installHostSSH",
 	"tart-install":            "installTart",
 	"tart-prune":              "installTart",
 
@@ -1540,7 +1541,7 @@ func TestHostConfigHash_ChangesWithGuestSizedFields(t *testing.T) {
 // rather than decoding them, because decoding needed /usr/bin/python3 and that
 // is a Command Line Tools shim: on a host without Xcode it fails with
 // "xcode-select: error: No developer tools were found" and takes the whole
-// bootstrap with it. That is what stopped the BER1 prototype on 2026-09-09.
+// bootstrap with it. That is what stopped the alder prototype on 2026-09-09.
 //
 // Hardcoding is only safe if the constant really is the encoding of the marker,
 // so derive it here from the same encoder the writer uses instead of restating
@@ -1883,6 +1884,33 @@ func TestRenderVMEgressFirewallScript_GuardDropsHostBeforeCarveOuts(t *testing.T
 	}
 	if gatewayDNS < 0 || gatewayDNS > selfBlock {
 		t.Errorf("DNS and DHCP to the vmnet gateway must pass before the drop to the host\n%s", anchor)
+	}
+}
+
+// A host that serves the Actions cache passes its guests to its own port 8090
+// ahead of the drop to the host, and tart-kubelet gets the store. A host that
+// does not renders what it rendered before, so it does not drift.
+func TestRenderActionsCache_PassesGuestsToTheHostsListener(t *testing.T) {
+	cfg := Config{NodeName: "n1", SSHUser: "m1", RunnerCacheVolumeGiB: 400, CustomCacheURL: "https://tuist.dev/api/internal/runners/cache-volumes", VMCacheGatewayCIDRs: []string{"10.20.0.11/32"}}
+	off, err := renderVMEgressFirewallScript(cfg)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if strings.Contains(off, "port 8090") || strings.Contains(renderLaunchdPlist(cfg), "--actions-cache-store") {
+		t.Fatal("a host without an Actions cache store renders the Actions cache")
+	}
+	cfg.ActionsCacheStoreURL = "https://s3-larch.tuist.dev/actions-cache/"
+	script, err := renderVMEgressFirewallScript(cfg)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	anchor := vmGuardAnchor(t, script)
+	pass := strings.Index(anchor, "pass in quick proto tcp from <vm_sources> to <vm_sources> port 8090 keep state")
+	if pass < 0 || pass > strings.Index(anchor, "block drop in quick from <vm_sources> to self") {
+		t.Fatalf("guests must pass to the host's port 8090 before the drop to the host\n%s", anchor)
+	}
+	if !strings.Contains(renderLaunchdPlist(cfg), "<string>--actions-cache-store=https://s3-larch.tuist.dev/actions-cache/</string>") {
+		t.Fatal("tart-kubelet does not get the Actions cache store")
 	}
 }
 

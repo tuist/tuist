@@ -43,7 +43,8 @@ defmodule Tuist.Kura.RegionsTest do
       other_config = Regions.get(other_id).provisioner_config
       assert other_config.storage_class == "scw-local-nvme"
       refute other_config.encrypted_volumes
-      assert other_config.replicas == 1
+      # The merged region runs a replica per site whatever its storage.
+      assert other_config.replicas == if(other_id == "ber1-runners", do: 2, else: 1)
     end
   end
 
@@ -194,6 +195,13 @@ defmodule Tuist.Kura.RegionsTest do
       end
 
       assert Regions.memory_governed?(Regions.get("scw-fr-par-runners"))
+
+      # The rack sites hold a replica of every rack account on each storage
+      # node, and larch-store-a fits only five flat 2Gi floors.
+      for id <- ["ber1-runners", "larch-runners"] do
+        assert Regions.memory_governed?(Regions.get(id))
+        refute Regions.memory_ceiling_bin_packed?(Regions.get(id))
+      end
     end
 
     test "bin-packs memory ceilings only where a node budget is advertised" do
@@ -222,7 +230,7 @@ defmodule Tuist.Kura.RegionsTest do
 
     test "descends the storage ladder and floors it at air" do
       claims = Enum.map([:enterprise, :pro, :air], &Regions.storage_profile(&1).claim_size)
-      assert claims == ["16Gi", "8Gi", "8Gi"]
+      assert claims == ["16Gi", "16Gi", "6Gi"]
 
       # Air is the floor, and unknown plans land on it.
       assert Regions.storage_profile(:open_source) == Regions.storage_profile(:air)
@@ -267,7 +275,7 @@ defmodule Tuist.Kura.RegionsTest do
 
       for plan <- [:enterprise, :pro, :air, :open_source] do
         {claim_gib, "Gi"} = Integer.parse(Regions.storage_profile(plan).claim_size)
-        staging = min(div(claim_gib * gib, 2), 8 * gib)
+        staging = (claim_gib * gib) |> div(8) |> min(8 * gib) |> max(2 * gib)
         ring = div((claim_gib * gib - staging - 512 * 1024 * 1024) * 97, 100)
 
         assert ring >= kura_ring_floor * 5 / 4,
@@ -291,6 +299,14 @@ defmodule Tuist.Kura.RegionsTest do
       assert Enum.uniq(floors) == floors
       assert Regions.memory_profile(:pro).ceiling_mib == Regions.memory_profile(:enterprise).ceiling_mib
       assert Regions.memory_profile(:air).ceiling_mib < Regions.memory_profile(:pro).ceiling_mib
+
+      # A learned floor starts at the plan floor and only grows from there.
+      for plan <- [:enterprise, :pro, :air, :open_source] do
+        %{floor_mib: floor_mib, floor_max_mib: floor_max_mib} = Regions.memory_profile(plan)
+        assert floor_max_mib >= floor_mib
+      end
+
+      assert Regions.memory_profile(:air).floor_max_mib == Regions.memory_profile(:air).floor_mib
 
       # Each ceiling has to clear its plan's measured peak by more than the
       # runtime's 0.9x recovery hysteresis, or a burst that trips shedding stays
@@ -680,24 +696,9 @@ defmodule Tuist.Kura.RegionsTest do
   end
 
   describe "private runner-cache regions" do
-    test "the scaleway runner region is registered as private" do
-      assert %Regions{provisioner_config: scw_config} = Regions.get("scw-fr-par-runners")
-      assert scw_config.private == true
-      assert scw_config.storage_class == "scw-local-nvme"
-      assert scw_config.replicas == 2
-
-      # The ring derives from the account's pinned claim, without a fixed
-      # region-wide budget or an envelope that bypasses measured sizing.
-      assert scw_config.storage_size == "50Gi"
-      assert scw_config.disk_envelope_size == nil
-      assert scw_config.node_selector == %{"node.cluster.x-k8s.io/pool" => "kura-scw-fr-par"}
-      refute Map.has_key?(scw_config, :public_host_template)
-      assert scw_config.ingress_class_name == "kura-runners"
-      assert scw_config.private_host_template =~ "-runners"
-      refute Map.has_key?(scw_config, :rollout_policy)
-
-      # The retired Hetzner entry remains fetchable only so old resources can
-      # be deleted. It is not an available serving region.
+    test "only the rack sites serve; the retired regions remain for teardown" do
+      # The retired entries remain fetchable only so old resources can be
+      # deleted, which needs the cluster and node pool they were created on.
       assert Regions.all() |> Enum.filter(&Regions.private?/1) |> Enum.map(& &1.id) == [
                "scw-fr-par-runners",
                "ber1-runners",
@@ -706,21 +707,57 @@ defmodule Tuist.Kura.RegionsTest do
              ]
 
       assert Regions.retired?(Regions.get("hetzner-staging-runners"))
-      refute Regions.retired?(Regions.get("scw-fr-par-runners"))
+      assert Regions.retired?(Regions.get("scw-fr-par-runners"))
+      refute Regions.retired?(Regions.get("ber1-runners"))
+      assert Regions.retired?(Regions.get("larch-runners"))
+
+      assert %{cluster_id: "scw-fr-par", node_selector: %{"node.cluster.x-k8s.io/pool" => "kura-scw-fr-par"}} =
+               Regions.get("scw-fr-par-runners").provisioner_config
+    end
+
+    test "a retired region is never available, even when the gate still names it" do
+      stub(Tuist.Environment, :dev?, fn -> false end)
+      stub(Tuist.Environment, :test?, fn -> false end)
+
+      stub(Tuist.Environment, :kura_available_region_ids, fn ->
+        ["eu-west", "scw-fr-par-runners", "ber1-runners", "larch-runners"]
+      end)
+
+      assert Enum.map(Regions.available(), & &1.id) == ["eu-west", "ber1-runners"]
+      refute Regions.available?("scw-fr-par-runners")
+      refute Regions.available?("larch-runners")
     end
   end
 
   describe "rack site regions" do
-    test "each site has its own runner-cache region on its own storage pool" do
+    test "the first site's region spans every site, one replica per site, and keeps its identity" do
       ber1 = Regions.get("ber1-runners")
       larch = Regions.get("larch-runners")
 
       assert Regions.site(ber1) == "ber1"
+      assert Regions.sites(ber1) == ["ber1", "larch"]
       assert Regions.site(larch) == "larch"
+      assert Regions.sites(larch) == ["larch"]
 
-      assert ber1.display_name == "BER1 rack (runner cache)"
+      assert ber1.display_name == "Rack sites (runner cache)"
       assert larch.display_name == "Larch rack (runner cache)"
 
+      # Instance names, volumes and the private host all derive from the id
+      # and cluster id, so existing instances are adopted in place.
+      assert %{
+               cluster_id: "ber1",
+               ingress_class_name: "kura-ber1-runners",
+               client_cidrs: ["10.10.0.0/24"],
+               replicas: 2,
+               node_selector: %{"tuist.dev/kura-runner-region" => "ber1-runners"},
+               replica_spread_topology_key: "tuist.dev/rack-storage",
+               data_plane: :private_gateway
+             } = ber1.provisioner_config
+
+      assert Regions.gateway_node_selector(ber1) == %{"node.cluster.x-k8s.io/pool" => "rack-storage-ber1"}
+
+      # larch's own region stays a tombstone of the single-site shape, so
+      # its destroyed rows still resolve.
       assert %{
                cluster_id: "larch",
                ingress_class_name: "kura-larch-runners",
@@ -730,23 +767,28 @@ defmodule Tuist.Kura.RegionsTest do
                data_plane: :private_gateway
              } = larch.provisioner_config
 
-      assert %{
-               cluster_id: "ber1",
-               ingress_class_name: "kura-ber1-runners",
-               node_selector: %{"node.cluster.x-k8s.io/pool" => "rack-storage-ber1"},
-               client_cidrs: ["10.10.0.0/24"]
-             } = ber1.provisioner_config
+      assert Regions.replica_spread_topology_key(larch) == nil
+    end
 
-      # Apart from what the site names, the two are the same region.
-      site_fields = [:cluster_id, :ingress_class_name, :node_selector, :client_cidrs]
+    test "the merged region is published on larch's gateway, unthrottled, whatever else is available" do
+      assert Regions.entrance_sites(Regions.get("ber1-runners")) == [
+               %{
+                 site: "larch",
+                 ingress_class_name: "kura-larch-runners",
+                 client_cidrs: ["10.20.0.0/24"],
+                 node_selector: %{"node.cluster.x-k8s.io/pool" => "rack-storage-larch"}
+               }
+             ]
 
-      assert Map.drop(ber1.provisioner_config, site_fields) == Map.drop(larch.provisioner_config, site_fields)
+      config = Regions.get("ber1-runners").provisioner_config
+      assert is_nil(config.entrance_rate_limit_kbps)
+      assert is_nil(config.entrance_connection_limit)
     end
   end
 
   describe "private?/1" do
     test "is true only for private regions" do
-      assert Regions.private?(Regions.get("scw-fr-par-runners"))
+      assert Regions.private?(Regions.get("ber1-runners"))
       refute Regions.private?(Regions.get("eu-west"))
       refute Regions.private?(Regions.get("local-controller"))
       refute Regions.private?(nil)
@@ -766,12 +808,16 @@ defmodule Tuist.Kura.RegionsTest do
   end
 
   describe "serves_runner_platform?/2" do
-    test "scaleway region serves only the co-located macOS fleet" do
-      scw = Regions.get("scw-fr-par-runners")
+    test "a rack site region serves only the macOS fleet racked beside it" do
+      ber1 = Regions.get("ber1-runners")
 
-      assert scw.runner_platforms == [:macos]
-      assert Regions.serves_runner_platform?(scw, :macos)
-      refute Regions.serves_runner_platform?(scw, :linux)
+      assert ber1.runner_platforms == [:macos]
+      assert Regions.serves_runner_platform?(ber1, :macos)
+      refute Regions.serves_runner_platform?(ber1, :linux)
+    end
+
+    test "a retired region serves no runner platform" do
+      refute Regions.serves_runner_platform?(Regions.get("scw-fr-par-runners"), :macos)
     end
 
     test "no region serves the linux fleet" do
@@ -781,9 +827,8 @@ defmodule Tuist.Kura.RegionsTest do
     end
 
     test "runner gateway readiness is observed independently of the image rollout" do
-      region = Regions.get("scw-fr-par-runners")
+      region = Regions.get("ber1-runners")
       assert region.provisioner_config.data_plane == :private_gateway
-      assert region.provisioner_config.expose_node_port
       assert Regions.observed_private_endpoint?(region)
       refute Regions.observed_private_endpoint?(Regions.get("eu-west"))
       refute Regions.observed_private_endpoint?(nil)
@@ -793,7 +838,7 @@ defmodule Tuist.Kura.RegionsTest do
       for {environment, suffix} <- [prod: "", stag: "-staging", can: "-canary"] do
         stub(Tuist.Environment, :env, fn -> environment end)
 
-        assert Regions.get("scw-fr-par-runners").provisioner_config.private_host_template ==
+        assert Regions.get("ber1-runners").provisioner_config.private_host_template ==
                  "{account_handle}-{cluster_id}-runners#{suffix}.kura.tuist.dev"
       end
     end
@@ -809,13 +854,13 @@ defmodule Tuist.Kura.RegionsTest do
     test "excludes private regions a customer cannot pick" do
       stub(Tuist.Environment, :dev?, fn -> false end)
       stub(Tuist.Environment, :test?, fn -> false end)
-      stub(Tuist.Environment, :kura_available_region_ids, fn -> ["eu-west", "scw-fr-par-runners"] end)
+      stub(Tuist.Environment, :kura_available_region_ids, fn -> ["eu-west", "ber1-runners"] end)
 
       available_ids = Enum.map(Regions.available(), & &1.id)
       selectable_ids = Enum.map(Regions.selectable(), & &1.id)
 
-      assert "scw-fr-par-runners" in available_ids
-      refute "scw-fr-par-runners" in selectable_ids
+      assert "ber1-runners" in available_ids
+      refute "ber1-runners" in selectable_ids
       assert "eu-west" in selectable_ids
     end
   end

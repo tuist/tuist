@@ -785,6 +785,50 @@ struct GenerateAcceptanceTestAppWithSPMCTargetHeaders {
 }
 
 @Suite(.coverageAttribution)
+struct GenerateAcceptanceTestAppWithSPMCTargetCoreData {
+    /// A versioned Core Data model inside a C target's source root keeps its version group, shared by the
+    /// target (code generation) and its resource bundle (compilation), like SwiftPM's PIF builder.
+    /// https://github.com/tuist/tuist/issues/15697
+    @Test(.withFixture("generated_app_with_spm_c_target_core_data"), .inTemporaryDirectory)
+    func app_with_spm_c_target_core_data() async throws {
+        let fixturePath = try fixtureDirectory()
+
+        try await run(InstallCommand.self)
+        try await run(GenerateCommand.self)
+
+        let xcodeproj = try XcodeProj(
+            pathString: fixturePath.appending(components: "CLibPkg", "CLibPkg.xcodeproj").pathString
+        )
+        let versionGroup = try #require(xcodeproj.pbxproj.versionGroups.first { $0.path == "Example.xcdatamodeld" })
+        let currentVersion = try #require(versionGroup.currentVersion)
+        #expect(currentVersion.path == "Example.xcdatamodel")
+        #expect(versionGroup.children.map(\.uuid) == [currentVersion.uuid])
+
+        let target = try TuistAcceptanceTest.requireTarget("CLib", in: xcodeproj)
+        let bundle = try #require(xcodeproj.pbxproj.nativeTargets.first { $0.productType == .bundle })
+        for nativeTarget in [target, bundle] {
+            #expect(try nativeTarget.sourcesBuildPhase()?.files?.contains { $0.file?.uuid == versionGroup.uuid } == true)
+        }
+
+        let temporaryDirectory = try #require(FileSystem.temporaryTestDirectory)
+        try await CommandRunner().runAndWait(arguments: [
+            "/usr/bin/xcodebuild", "build",
+            "-workspace", fixturePath.appending(component: "App.xcworkspace").pathString,
+            "-scheme", "App", "-destination", "platform=macOS",
+            "-derivedDataPath", temporaryDirectory.appending(component: "DerivedData").pathString,
+            "CODE_SIGNING_ALLOWED=NO",
+        ])
+
+        // A version compiled on its own leaves a `.mom` beside the `.momd`, which breaks `mergedModel(from:)`.
+        let bundleResources = temporaryDirectory.appending(
+            components: "DerivedData", "Build", "Products", "Debug", try #require(bundle.product?.path), "Contents", "Resources"
+        )
+        #expect(try await FileSystem().exists(bundleResources.appending(component: "Example.momd")))
+        #expect(try await !FileSystem().exists(bundleResources.appending(component: "Example.mom")))
+    }
+}
+
+@Suite(.coverageAttribution)
 struct GenerateAcceptanceTestAppWithSPMCTargetDuplicatePublicHeaders {
     /// Duplicate basenames retain their directory hierarchy. Consumers resolve <nanopb/pb.h>
     /// through the original public include root without copying or flattening either wrapper.
@@ -1561,6 +1605,24 @@ struct GenerateAcceptanceTestmacOSAppWithExtensions {
 
         try await run(GenerateCommand.self)
         try await run(BuildCommand.self)
+    }
+}
+
+@Suite(.coverageAttribution)
+struct GenerateAcceptanceTestMacOSAppWithLoginItem {
+    @Test(.withFixture("generated_macos_app_with_login_item"), .inTemporaryDirectory)
+    func macos_app_with_login_item() async throws {
+        let fileSystem = FileSystem()
+        try await run(GenerateCommand.self)
+        try await run(BuildCommand.self, "MainApp")
+
+        let app = try await productPath(for: "MainApp.app", destination: "Debug")
+        let frameworks = app.appending(components: "Contents", "Frameworks")
+        let loginItem = app.appending(components: "Contents", "Library", "LoginItems", "LoginItem.app")
+        #expect(try await fileSystem.exists(loginItem))
+        #expect(try await fileSystem.exists(frameworks.appending(component: "SharedFramework.framework")))
+        #expect(try await fileSystem.exists(frameworks.appending(component: "HelperFramework.framework")))
+        #expect(try await !fileSystem.exists(loginItem.appending(components: "Contents", "Frameworks")))
     }
 }
 

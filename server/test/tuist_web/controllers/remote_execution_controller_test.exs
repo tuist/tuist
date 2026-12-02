@@ -16,6 +16,8 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
 
     stub(Capacity, :execution_image_tag, fn -> "sha-" <> String.duplicate("a", 40) end)
     stub(Kura, :runner_cache_endpoint_url, fn _account, :linux -> "https://cache.example" end)
+    stub(Kura, :managed_cache_endpoint_urls, fn _account -> ["https://client-cache.example"] end)
+    stub(Kura, :public_cache_endpoint_url, fn _account, "https://cache.example" -> "https://same-cache.example" end)
 
     %{
       conn: put_req_header(conn, "authorization", "Bearer test-token"),
@@ -34,10 +36,31 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
     {:ok, token, _claims} = Cache.issue_cache_token(project, scope: "#{project.account.name}/#{project.name}")
     conn = put_req_header(conn, "authorization", "Bearer " <> token)
 
-    assert %{"cas_endpoint" => "grpcs://cache.example:443", "max_concurrency" => 8} =
+    assert %{
+             "cas_endpoint" => "grpcs://cache.example:443",
+             "client_cas_endpoint" => "grpcs://same-cache.example:443",
+             "max_concurrency" => 8,
+             "execution_root" => "/workspace/action"
+           } =
              conn
              |> get("/api/remote-execution/#{project.account.name}/#{project.name}/capabilities")
              |> json_response(:ok)
+  end
+
+  test "capabilities list the sized keys only to the gateway, which asks for them", %{
+    conn: conn,
+    project: project,
+    prefix: prefix
+  } do
+    stub(Introspection, :token_response, fn _, _ -> grant(project) end)
+    stub(FeatureFlags, :bazel_remote_execution_enabled?, fn _ -> true end)
+    stub(RemoteExecution, :sized_keys, fn _project -> ["key-a", "key-b"] end)
+
+    # Struo clients read the same capabilities and refuse a response over 64 KiB.
+    refute conn |> get(prefix <> "/capabilities") |> json_response(:ok) |> Map.has_key?("sized_keys")
+
+    assert %{"sized_keys" => ["key-a", "key-b"]} =
+             conn |> get(prefix <> "/capabilities?sized_keys=1") |> json_response(:ok)
   end
 
   test "disabled accounts and read-only credentials cannot execute", %{conn: conn, project: project, prefix: prefix} do
@@ -70,6 +93,7 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
 
     for {error, status} <- [
           invalid_request: :bad_request,
+          allowance_exhausted: :payment_required,
           queue_full: :too_many_requests,
           unavailable: :service_unavailable
         ] do
@@ -96,6 +120,9 @@ defmodule TuistWeb.RemoteExecutionControllerTest do
 
     expect(RemoteExecution, :lease, fn _ -> {:ok, nil} end)
     assert conn |> post(prefix <> "/leases") |> response(:no_content)
+
+    expect(RemoteExecution, :lease, fn _ -> {:error, :allowance_exhausted} end)
+    assert conn |> post(prefix <> "/leases") |> json_response(:payment_required)
 
     expect(RemoteExecution, :lease, fn _ -> {:error, :unsupported} end)
     assert conn |> post(prefix <> "/leases") |> json_response(:not_found)

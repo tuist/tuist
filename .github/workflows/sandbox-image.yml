@@ -12,6 +12,8 @@ on:
       - infra/sandbox-image/**
       - infra/amp-orbs/**
       - infra/claude-code-runners/**
+      # Its Claude Code pin is checked by sbx-worker's claude_code_pins_test.go.
+      - infra/tart-kubelet/internal/macosandbox/tools.go
       - infra/helm/tuist/**
       - .github/workflows/sandbox-image.yml
       - .github/scripts/sandbox-image-*.sh
@@ -43,8 +45,11 @@ env:
   GATEWAY_IMAGE_NAME: tuist/tuist-remote-execution
 
 jobs:
+  # PR validation only. The cascade publishes source that already passed it
+  # on its PR, so publication does not wait on it; the build job still smoke
+  # tests a new guest before pushing it.
   test:
-    if: github.event.pull_request.draft == false || github.event_name != 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
     runs-on: tuist-linux
     timeout-minutes: 45
     steps:
@@ -86,22 +91,11 @@ jobs:
           push: false
           load: true
           tags: sandbox-guest:test
-      - name: Exercise guest recording and image tools
-        run: |
-          docker run --rm --read-only --user user --tmpfs /tmp:rw,size=64m \
-            --entrypoint sh -i sandbox-guest:test -eu <<'EOF'
-          work=$(mktemp -d)
-          trap 'rm -rf "$work"' EXIT
-          ffmpeg -v error -f lavfi -i color=c=blue:s=16x16:d=0.2 \
-            -c:v libx264 -pix_fmt yuv420p "$work/recording.mp4"
-          ffmpeg -v error -i "$work/recording.mp4" -frames:v 1 "$work/frame.png"
-          convert "$work/frame.png" -resize 8x8 "$work/thumbnail.png"
-          test "$(identify -format '%wx%h' "$work/thumbnail.png")" = 8x8
-          EOF
+      - name: Exercise guest
+        run: bash .github/scripts/sandbox-image-check-guest.sh sandbox-guest:test
       # The template builds without a layer cache: importing and exporting its
       # multi-GiB rootfs layers takes longer than rebuilding them.
       - name: Validate template build
-        if: github.event_name == 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: infra/sandbox-image
@@ -109,7 +103,6 @@ jobs:
           platforms: linux/amd64
           push: false
       - name: Validate execution gateway build
-        if: github.event_name == 'pull_request'
         uses: docker/build-push-action@v6
         with:
           context: infra/sandbox-image
@@ -149,7 +142,6 @@ jobs:
 
   build:
     if: github.event_name != 'pull_request'
-    needs: test
     permissions:
       contents: read
       packages: write
@@ -188,6 +180,28 @@ jobs:
           set -euo pipefail
           exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG")
           echo "exists=$exists" >> "$GITHUB_OUTPUT"
+      # Validate before publishing. The template build below reuses these
+      # guest layers from this builder.
+      - name: Build guest for validation
+        if: steps.existing.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          target: guest
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: sandbox-guest:test
+      - name: Exercise guest
+        if: steps.existing.outputs.exists != 'true'
+        run: bash .github/scripts/sandbox-image-check-guest.sh sandbox-guest:test
+      # sbx-imagebuild turns the guest into rootfs.ext4 without running it
+      # ("Image builder" in infra/sandbox-image/AGENTS.md); the Dockerfile's
+      # final stage packs its output with the kernel and installer.
+      - name: Build template rootfs
+        if: steps.existing.outputs.exists != 'true'
+        run: bash infra/sandbox-image/scripts/imagebuild.sh default guest "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-default"
       - uses: docker/build-push-action@v6
         if: steps.existing.outputs.exists != 'true'
         with:
@@ -195,7 +209,42 @@ jobs:
           file: infra/sandbox-image/Dockerfile
           platforms: linux/amd64
           push: true
+          build-contexts: imagebuild-template=${{ runner.temp }}/template-default
+          build-args: TEMPLATE_SOURCE=imagebuild-template
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}
+      # The CI-parity template: the Linux runner image pinned in
+      # ci-guest-image, through the shared guest contract, which
+      # sbx-imagebuild applies without running the image. The pin is part of
+      # the template's source, so bumping it publishes a new tag; a published
+      # tag never changes, since nodes keep a tag they already installed.
+      - name: Reuse published ci template
+        id: existing-ci
+        env:
+          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          exists=$(bash .github/scripts/sandbox-image-exists.sh "$REGISTRY/$IMAGE_NAME:$IMAGE_TAG-ci")
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+          echo "guest_image=$(tr -d '[:space:]' < infra/sandbox-image/ci-guest-image)" >> "$GITHUB_OUTPUT"
+      - name: Build ci template rootfs
+        if: steps.existing-ci.outputs.exists != 'true'
+        env:
+          GUEST_IMAGE: ${{ steps.existing-ci.outputs.guest_image }}
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/template-default"
+          bash infra/sandbox-image/scripts/imagebuild.sh ci "$GUEST_IMAGE" "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-ci"
+      - name: Publish ci template
+        if: steps.existing-ci.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: infra/sandbox-image
+          file: infra/sandbox-image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}-ci
+          build-contexts: imagebuild-template=${{ runner.temp }}/template-ci
+          build-args: TEMPLATE_SOURCE=imagebuild-template
       - name: Reuse published execution gateway
         id: existing-gateway
         env:

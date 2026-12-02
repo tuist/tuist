@@ -196,6 +196,24 @@ defmodule Tuist.ProjectsTest do
   end
 
   describe "create_project/2" do
+    test "flags projects named in the ARTEX intent-id style" do
+      account = Accounts.get_account_from_organization(AccountsFixtures.organization_fixture())
+
+      log =
+        capture_log([level: :warning], fn ->
+          {:ok, project} = Projects.create_project(%{name: "i871-probe", account: %{id: account.id}})
+          send(self(), {:project_id, project.id})
+        end)
+
+      assert_received {:project_id, project_id}
+      assert log =~ "threat_indicator=name:intent_id"
+      assert log =~ "threat_subject=project:#{project_id}"
+
+      refute capture_log([level: :warning], fn ->
+               Projects.create_project(%{name: "ios-app", account: %{id: account.id}})
+             end) =~ "threat indicator observed"
+    end
+
     test "seeds a default 'Flaky test detection' alert" do
       # Given
       organization = AccountsFixtures.organization_fixture()
@@ -832,17 +850,6 @@ defmodule Tuist.ProjectsTest do
       assert got == project
     end
 
-    test "returns project with a legacy token" do
-      # Given
-      project = ProjectsFixtures.project_fixture()
-
-      # When
-      got = Projects.get_project_by_full_token(project.token)
-
-      # Then
-      assert got == project
-    end
-
     test "returns nil when the token does not exist" do
       # When
       got = Projects.get_project_by_full_token("some-non-existing-token")
@@ -912,31 +919,6 @@ defmodule Tuist.ProjectsTest do
 
       # Then
       assert [] == Projects.get_project_tokens(project)
-    end
-  end
-
-  describe "legacy_token?/1" do
-    test "returns true if the token is a legacy token" do
-      # Given
-      project = ProjectsFixtures.project_fixture()
-
-      # When
-      got = Projects.legacy_token?(project.token)
-
-      # Then
-      assert got == true
-    end
-
-    test "returns false if the token is not a legacy token" do
-      # Given
-      project = ProjectsFixtures.project_fixture()
-      token = Projects.create_project_token(project)
-
-      # When
-      got = Projects.legacy_token?(token)
-
-      # Then
-      assert got == false
     end
   end
 

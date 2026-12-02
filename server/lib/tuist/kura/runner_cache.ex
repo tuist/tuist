@@ -8,31 +8,27 @@ defmodule Tuist.Kura.RunnerCache do
 
     * an account with at least one Runner Profile whose platform the
       region serves (`Regions.runner_platforms`) AND
-      `Tuist.FeatureFlags.runners_enabled?/1` returning true AND whose jobs run
+      `Tuist.Environment.runners_available?/0` returning true AND whose jobs run
       beside the region should have exactly one non-destroyed Kura server in
       that region, and
     * any other account should have none there.
 
-  Whose jobs run beside a region depends on the region. A site's region
-  (`Regions.site/1`) takes the accounts dispatch routes to the rack or the site
-  cache flag enables, once their cache traffic comes from the site: their node
-  there served hits in the last seven days, or a build in one of the CI runs of
-  their jobs claimed at the site (`runner_workflow_jobs.site`) hit the remote
-  cache in that window. A rack pool spans every site whose runners are on, so
-  the site a job was claimed at, not its pool, says where it ran. A region without a site
-  sits beside the rented fleet, and takes the accounts that claimed a job of
-  its platforms on a rented pool in the last seven days. Dispatch sends an account's job to the rented fleet
-  when it is not on a site, when the site racks no pool for the job, or when
-  the site is down, so only the jobs know which accounts the rented fleet
-  serves. An account whose jobs stopped coming has its node torn down, and
-  its next rented job provisions one again.
+  Every private region sits at a rack site (`Regions.site/1`). The sites'
+  regions take the accounts dispatch routes to the racks or the site cache flag
+  enables, once their cache traffic comes from any site: their node there
+  served hits in the last seven days, or a build in one of the CI runs of their
+  jobs claimed at the site (`runner_workflow_jobs.site`) hit the remote cache in
+  that window. Traffic from one site admits the account at every site, so its
+  node at each rack is already filled by replication when its jobs move there.
+  A rack pool spans every site whose runners are on, so the site a job was
+  claimed at, not its pool, says where it ran. Jobs at no site get the public
+  cache.
 
   Runner Profiles are auto-created for every account, so profiles identify the
   platform whose cache is needed rather than providing a second entitlement.
   The reconciler evaluates the same runner-availability function as dispatch,
-  making co-located caching an automatic part of the runner product. A global
-  runner rule therefore provisions caches for every eligible account, while an
-  account whose runner access is removed has its cache torn down.
+  making co-located caching an automatic part of the runner product, so every
+  eligible account gets a cache.
 
   Each private region admits new accounts only while fewer than ten servers are
   unsettled. Failed and destroying servers keep admission closed until they
@@ -54,11 +50,6 @@ defmodule Tuist.Kura.RunnerCache do
   that changes who is admitted: while the two server versions disagree, the
   draining row stops the old one from provisioning a second node, and the new
   one has not yet destroyed the first.
-
-  In canary and production, an actor-only runner flag narrows the account query
-  before the final availability check. Broad gates still evaluate every
-  eligible account. Both steps use one flag snapshot so a concurrent flag update
-  cannot produce a mixed cohort within a reconciliation tick.
 
   The platform match keeps the node next to the fleet it serves: a region
   pinned beside the Scaleway Mac mini fleet provisions only for accounts with
@@ -100,7 +91,6 @@ defmodule Tuist.Kura.RunnerCache do
   @max_teardowns_per_reconcile 100
   @max_unsettled_servers_per_region 10
   @retry_backoff_seconds [60, 300, 900, 3600]
-  @rented_job_window_days 7
   @site_traffic_window_days 7
 
   # Dispatch hands a job the node's endpoint when the job is claimed, and the
@@ -125,24 +115,20 @@ defmodule Tuist.Kura.RunnerCache do
 
       regions ->
         account_ids = runner_enabled_account_ids(regions)
-        Enum.each(regions, &reconcile_region(&1, account_ids))
+
+        case admitted_account_ids(regions, account_ids) do
+          {:ok, admitted} ->
+            Enum.each(regions, &converge_region(&1, admitted))
+
+          # Without the evidence the sites' regions admit on, an empty set
+          # would read as "no account uses the racks" and tear every node
+          # down, so the regions keep their nodes until it can be read again.
+          {:error, reason} ->
+            Logger.warning("[Kura.RunnerCache] skipped site regions: site traffic unknown: #{inspect(reason)}")
+        end
     end
 
     :ok
-  end
-
-  defp reconcile_region(%Regions{id: region_id} = region, account_ids) do
-    case admitted_account_ids(region, account_ids) do
-      {:ok, account_ids} ->
-        converge_region(region, account_ids)
-
-      # Without the evidence a site's region admits on, an empty set would
-      # read as "no account uses the site" and tear every node down, so the
-      # region keeps its nodes until the evidence can be read again.
-      {:error, reason} ->
-        Logger.warning("[Kura.RunnerCache] skipped #{region_id}: site traffic unknown: #{inspect(reason)}")
-        :ok
-    end
   end
 
   defp converge_region(%Regions{id: region_id} = region, account_ids) do
@@ -182,52 +168,42 @@ defmodule Tuist.Kura.RunnerCache do
     :ok
   end
 
-  # The private (runner-cache) regions available in this runtime —
-  # usually zero or one per environment, but an environment may run one
-  # region per fleet locality (e.g. a Linux-serving node pool in the
-  # umbrella cluster plus a macOS-serving pool in Scaleway fr-par).
-  # Multi-region went from unsupported-and-logged to a first-class
-  # shape when regions gained `runner_platforms`: each region now
-  # reconciles independently against the accounts whose profiles it
-  # serves, so none is ever silently un-reconciled. `available/0` is
-  # env-gated, so this stays empty until a private region is wired
-  # into `TUIST_KURA_AVAILABLE_REGIONS`.
+  # The private (runner-cache) regions available in this runtime, one per
+  # rack site. Each reconciles independently against the accounts whose
+  # profiles it serves, so none is ever silently un-reconciled.
+  # `available/0` is env-gated, so this stays empty until a private region is
+  # wired into `TUIST_KURA_AVAILABLE_REGIONS`.
   defp runner_cache_regions do
     Enum.filter(Regions.available(), &Regions.private?/1)
   end
 
-  # A site's region serves only the pools racked there, so it holds nodes for
-  # the accounts whose jobs run there (`runner_site`) or that the site cache
-  # flag enables, and of those only the ones whose cache traffic comes from the
-  # site: a node reserves its full claim on the site's few storage nodes
-  # whether or not anything reads it. An account both flags drop, or whose
-  # traffic from the site stops, has its node torn down. Operators override
-  # the traffic rule per account: `:runner_site_cache_pinned` admits a site
-  # account without traffic, and `:runner_site_cache_excluded` admits the
-  # account to no site's region. A region without a site serves the rented
-  # fleet, so it holds nodes for the accounts with recent jobs there.
-  defp admitted_account_ids(%Regions{} = region, account_ids) do
-    case Regions.site(region) do
-      nil ->
-        {:ok, MapSet.intersection(account_ids, rented_job_account_ids(region))}
+  # The sites' regions hold nodes for the accounts whose jobs run on the racks
+  # (`runner_site`) or that the site cache flag enables, and of those only the
+  # ones whose cache traffic comes from a rack: a node reserves its full claim
+  # on the site's few storage nodes whether or not anything reads it. Traffic
+  # from any site admits the account at every site, so each rack already
+  # holds a node the account's other nodes replicate into when its jobs run
+  # there; capacity admission still decides whether it fits. An account both
+  # flags drop, or whose traffic from every site stops, has its nodes torn
+  # down. Operators override the traffic rule per account:
+  # `:runner_site_cache_pinned` admits a site account without traffic, and
+  # `:runner_site_cache_excluded` admits the account to no site's region.
+  defp admitted_account_ids(regions, account_ids) do
+    site_account_ids =
+      MapSet.filter(account_ids, fn account_id ->
+        account = %Account{id: account_id}
+        site_account?(account) and not FeatureFlags.runner_site_cache_excluded?(account)
+      end)
 
-      site ->
-        site_account_ids =
-          MapSet.filter(account_ids, fn account_id ->
-            account = %Account{id: account_id}
-            site_account?(account) and not FeatureFlags.runner_site_cache_excluded?(account)
-          end)
+    pinned = MapSet.filter(site_account_ids, &FeatureFlags.runner_site_cache_pinned?(%Account{id: &1}))
+    candidates = MapSet.difference(site_account_ids, pinned)
 
-        pinned = MapSet.filter(site_account_ids, &FeatureFlags.runner_site_cache_pinned?(%Account{id: &1}))
-
-        site_account_ids
-        |> MapSet.difference(pinned)
-        |> site_traffic_account_ids(region, site)
-        |> case do
-          {:ok, trafficked} -> {:ok, MapSet.union(pinned, trafficked)}
-          {:error, reason} -> {:error, reason}
-        end
-    end
+    Enum.reduce_while(regions, {:ok, pinned}, fn region, {:ok, admitted} ->
+      case site_traffic_account_ids(candidates, region, Regions.sites(region)) do
+        {:ok, trafficked} -> {:cont, {:ok, MapSet.union(admitted, trafficked)}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
   end
 
   # The accounts with cache traffic from the site in the window. An account
@@ -237,10 +213,10 @@ defmodule Tuist.Kura.RunnerCache do
   # a node at the site, its site jobs reach the public regions instead. Builds
   # are matched by CI run, so a build from another job of a run that also ran
   # at the site counts too.
-  defp site_traffic_account_ids(account_ids, %Regions{id: region_id} = region, site) do
+  defp site_traffic_account_ids(account_ids, %Regions{id: region_id} = region, sites) do
     since = DateTime.add(DateTime.utc_now(), -@site_traffic_window_days * 86_400, :second)
     served = served_account_ids(region_id, account_ids, DateTime.to_date(since))
-    site_runs = site_job_runs(MapSet.difference(account_ids, served), region, site, since)
+    site_runs = site_job_runs(MapSet.difference(account_ids, served), region, sites, since)
 
     case remote_cache_run_account_ids(site_runs, since) do
       {:ok, building} -> {:ok, MapSet.union(served, building)}
@@ -255,9 +231,9 @@ defmodule Tuist.Kura.RunnerCache do
     |> MapSet.new(& &1.account_id)
   end
 
-  # `{account_id, workflow_run_id}` of the account's jobs claimed at the site
-  # for the region's platforms in the window.
-  defp site_job_runs(account_ids, region, site, since) do
+  # `{account_id, workflow_run_id}` of the account's jobs claimed at one of the
+  # region's sites for its platforms in the window.
+  defp site_job_runs(account_ids, region, sites, since) do
     platforms = region |> region_platforms() |> Enum.map(&Atom.to_string/1)
 
     if MapSet.size(account_ids) == 0 or Environment.runners_site_pools() == %{} do
@@ -269,7 +245,7 @@ defmodule Tuist.Kura.RunnerCache do
           where: j.account_id in ^MapSet.to_list(account_ids),
           where: j.updated_at >= ^since and j.claimed_at >= ^since,
           where: j.platform in ^platforms,
-          where: ^claimed_at_site(site),
+          where: ^claimed_at_sites(sites),
           where: j.workflow_run_id > 0,
           distinct: true,
           select: {j.account_id, j.workflow_run_id}
@@ -304,24 +280,6 @@ defmodule Tuist.Kura.RunnerCache do
     end
   end
 
-  # A job claimed in the window was also updated in it, so `updated_at`, which
-  # is indexed, bounds the scan to the window's jobs.
-  defp rented_job_account_ids(%Regions{} = region) do
-    since = DateTime.add(DateTime.utc_now(), -@rented_job_window_days * 86_400, :second)
-    platforms = region |> region_platforms() |> Enum.map(&Atom.to_string/1)
-    site_pools = Map.keys(Environment.runners_site_pools())
-
-    from(j in WorkflowJob,
-      where: j.updated_at >= ^since and j.claimed_at >= ^since,
-      where: j.platform in ^platforms,
-      where: j.fleet_name not in ^site_pools,
-      distinct: true,
-      select: j.account_id
-    )
-    |> Repo.all()
-    |> MapSet.new()
-  end
-
   defp site_account?(account) do
     FeatureFlags.runner_site_enabled?(account) or FeatureFlags.runner_site_cache_enabled?(account)
   end
@@ -346,86 +304,30 @@ defmodule Tuist.Kura.RunnerCache do
   end
 
   defp runner_enabled_account_ids(regions) do
-    availability = runner_availability()
+    if Environment.runners_available?() do
+      platforms =
+        regions
+        |> Enum.flat_map(&region_platforms/1)
+        |> Enum.uniq()
 
-    platforms =
-      regions
-      |> Enum.flat_map(&region_platforms/1)
-      |> Enum.uniq()
+      profile_exists =
+        from(p in Profile,
+          where: p.account_id == parent_as(:account).id,
+          where: p.platform in ^platforms,
+          select: 1
+        )
 
-    profile_exists =
-      from(p in Profile,
-        where: p.account_id == parent_as(:account).id,
-        where: p.platform in ^platforms,
-        select: 1
-      )
-
-    query =
       from(a in Account,
         as: :account,
         where: exists(profile_exists),
         order_by: [asc: a.id],
-        select: struct(a, [:id])
+        select: a.id
       )
-
-    query
-    |> scope_runner_candidates(availability)
-    |> Repo.all()
-    |> Enum.filter(&runner_enabled?(&1, availability))
-    |> MapSet.new(& &1.id)
-  end
-
-  defp runner_availability do
-    case Environment.env() do
-      env when env in [:can, :prod] -> flagged_runner_availability()
-      _ -> :all
-    end
-  end
-
-  defp flagged_runner_availability do
-    case FunWithFlags.get_flag(:runners) do
-      nil ->
-        %FunWithFlags.Flag{name: :runners, gates: []}
-
-      {:error, reason} ->
-        raise "could not load runner availability: #{inspect(reason)}"
-
-      %FunWithFlags.Flag{} = flag ->
-        flag
-    end
-  end
-
-  defp scope_runner_candidates(query, :all), do: query
-
-  defp scope_runner_candidates(query, %FunWithFlags.Flag{gates: gates}) do
-    if Enum.any?(gates, &broad_runner_gate?/1) do
-      query
+      |> Repo.all()
+      |> MapSet.new()
     else
-      account_ids = enabled_account_actor_ids(gates)
-      where(query, [account: account], account.id in ^MapSet.to_list(account_ids))
+      MapSet.new()
     end
-  end
-
-  defp runner_enabled?(_account, :all), do: true
-  defp runner_enabled?(account, flag), do: FeatureFlags.runners_enabled?(account, flag)
-
-  defp broad_runner_gate?(%FunWithFlags.Gate{type: :boolean, enabled: true}), do: true
-  defp broad_runner_gate?(%FunWithFlags.Gate{type: :group, enabled: true}), do: true
-  defp broad_runner_gate?(%FunWithFlags.Gate{type: :percentage_of_time}), do: true
-  defp broad_runner_gate?(%FunWithFlags.Gate{type: :percentage_of_actors}), do: true
-  defp broad_runner_gate?(_gate), do: false
-
-  defp enabled_account_actor_ids(gates) do
-    Enum.reduce(gates, MapSet.new(), fn
-      %FunWithFlags.Gate{type: :actor, for: "account:" <> account_id, enabled: true}, account_ids ->
-        case Integer.parse(account_id) do
-          {parsed_id, ""} -> MapSet.put(account_ids, parsed_id)
-          _ -> account_ids
-        end
-
-      _gate, account_ids ->
-        account_ids
-    end)
   end
 
   defp accounts_needing_node(%Regions{id: region_id} = region, account_ids, limit) do
@@ -524,7 +426,7 @@ defmodule Tuist.Kura.RunnerCache do
         where: j.status in ^@in_flight_job_statuses,
         where: j.platform in ^platforms,
         where: j.claimed_at <= parent_as(:server).drain_started_at,
-        where: ^region_pool_condition(region),
+        where: ^claimed_at_sites(Regions.sites(region)),
         select: 1
       )
 
@@ -560,26 +462,13 @@ defmodule Tuist.Kura.RunnerCache do
     )
   end
 
-  # The jobs a claim handed the region's endpoint to: a site's region serves the
-  # jobs claimed at the site, a region without a site the jobs of every pool not
-  # racked at a site (`Tuist.Kura.runner_cache_endpoint_url/3`).
-  defp region_pool_condition(%Regions{} = region) do
-    case Regions.site(region) do
-      nil ->
-        pools = Map.keys(Environment.runners_site_pools())
-        dynamic([job: j], j.fleet_name not in ^pools)
-
-      site ->
-        claimed_at_site(site)
-    end
-  end
-
   # A rack pool spans every site whose runners are on, so a job's site is the
   # one its claim recorded from the claiming Node. A row claimed before claims
-  # recorded it counts at its pool's site.
-  defp claimed_at_site(site) do
-    site_pools = for {pool, %{site: ^site}} <- Environment.runners_site_pools(), do: pool
-    dynamic([job: j], j.site == ^site or (is_nil(j.site) and j.fleet_name in ^site_pools))
+  # recorded it counts at its pool's site. A region spanning sites counts jobs
+  # claimed at any of them.
+  defp claimed_at_sites(sites) do
+    site_pools = for {pool, %{site: site}} <- Environment.runners_site_pools(), site in sites, do: pool
+    dynamic([job: j], j.site in ^sites or (is_nil(j.site) and j.fleet_name in ^site_pools))
   end
 
   defp provision(account_id, region_id, image_tag) do

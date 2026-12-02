@@ -59,15 +59,19 @@ public struct TestImpactChangedFile: Equatable, Sendable {
     public let status: String
     /// The file's blob in the checkout; nil only for deleted files.
     public let blob: String?
-    /// The test modules the file can affect. Empty when no target owns it, nil when it couldn't be
-    /// classified.
+    /// The test modules whose test code the file is; empty when it's none's. A module that gained a
+    /// file is never skipped whole, so a test the file adds runs.
     public let affectedModules: [String]?
+    /// Whether the working tree has the file differing from HEAD, rather than only the commits since
+    /// the baseline changing it.
+    public let dirty: Bool
 
-    public init(path: String, status: String, blob: String?, affectedModules: [String]?) {
+    public init(path: String, status: String, blob: String?, affectedModules: [String]?, dirty: Bool = false) {
         self.path = path
         self.status = status
         self.blob = blob
         self.affectedModules = affectedModules
+        self.dirty = dirty
     }
 }
 
@@ -83,7 +87,7 @@ public struct TestImpactRunRequest: Equatable, Sendable {
     }
 
     public let buildSystem: String
-    /// The pull request head, or the checked-out commit outside pull requests.
+    /// The commit the run reports (`gitInfo`): the checked-out commit.
     public let headSHA: String
     /// The commit the diff ran against, such as GitHub's synthetic merge commit, when it isn't the head.
     public let commitSHA: String?
@@ -102,6 +106,11 @@ public struct TestImpactRunRequest: Equatable, Sendable {
     public let scheme: String?
     public let testPlan: String?
     public let destination: String?
+    /// The generic scope a build system without a block of its own sends: the `scheme` its test reports carry.
+    public let scope: String?
+    /// The project's tracked-file patterns, repository-relative, a `!` in front of an exclusion: a
+    /// change to a file one matches runs every test in scope.
+    public let trackedFiles: [String]
 
     public init(
         buildSystem: String = "xcode",
@@ -116,7 +125,9 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         gitBranch: String?,
         scheme: String?,
         testPlan: String?,
-        destination: String?
+        destination: String?,
+        scope: String? = nil,
+        trackedFiles: [String] = []
     ) {
         self.buildSystem = buildSystem
         self.headSHA = headSHA
@@ -131,6 +142,8 @@ public struct TestImpactRunRequest: Equatable, Sendable {
         self.scheme = scheme
         self.testPlan = testPlan
         self.destination = destination
+        self.scope = scope
+        self.trackedFiles = trackedFiles
     }
 }
 

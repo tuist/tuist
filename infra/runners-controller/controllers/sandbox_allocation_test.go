@@ -15,12 +15,18 @@ import (
 	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func sandboxAllocationClient(t *testing.T) *scaling.Client {
 	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/" && req.Header.Get("Authorization") == "Bearer test-token" {
+			// The pool's demand: a reservation is for a queued job.
+			_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 1})
+			return
+		}
 		if req.URL.Path != "/api/internal/sandboxes/allocation" || req.Header.Get("Authorization") != "Bearer test-token" {
 			t.Error("wrong allocation path or authentication")
 		}
@@ -55,6 +61,101 @@ func TestSandboxAllocationAccountsForBusyWarmAndOtherPods(t *testing.T) {
 	allocation = planSandboxAllocation(otherNode, sandboxDaemon{name: "daemon-b", node: otherNode.Name, memory: gib}, []corev1.Pod{*sandboxDaemonPod("daemon-b", otherNode.Name, 1, 1, false)}, fleet)
 	if allocation.FreeBytes != 31*gib || allocation.MemoryBytes != 32*gib {
 		t.Fatalf("unexpected second host: %+v", allocation)
+	}
+}
+
+func TestSandboxAllocationReportsUnrequestedCPU(t *testing.T) {
+	node := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	pool := linuxFleetPool("small", 1, 8192, 1, 10)
+	fleet := &fleetAllocation{members: map[string]fleetMember{pool.Name: {pool: pool}}}
+	cpu := func(milli int64) corev1.ResourceList {
+		return corev1.ResourceList{corev1.ResourceCPU: *resource.NewMilliQuantity(milli, resource.DecimalSI)}
+	}
+	// An exclusive-CPU runner budgets at the Pod level, plus its RuntimeClass overhead.
+	exclusive := busyLinuxRunner("exclusive", pool.Name, node.Name, 16)
+	exclusive.Spec.Resources = &corev1.ResourceRequirements{Requests: cpu(8000)}
+	exclusive.Spec.Overhead = cpu(250)
+	shared := idleLinuxRunner("shared", pool.Name, node.Name, 2, time.Hour)
+	shared.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("1")
+	// The daemon asked to shrink to 500m; until the kubelet applies it,
+	// it still holds the 3 cores it had.
+	daemon := sandboxDaemonPod("daemon", node.Name, 1, 1, false)
+	daemon.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("500m")
+	daemon.Status.ContainerStatuses[0].AllocatedResources[corev1.ResourceCPU] = resource.MustParse("3")
+	finished := busyLinuxRunner("finished", pool.Name, node.Name, 4)
+	finished.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("4")
+	finished.Status.Phase = corev1.PodSucceeded
+	pods := []corev1.Pod{*exclusive, *shared, *daemon, *finished}
+	allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, pods, fleet)
+	if allocation.CPUFreeMilli != 32000-8250-1000-3000 {
+		t.Fatalf("cpu free = %d, want %d", allocation.CPUFreeMilli, 32000-8250-1000-3000)
+	}
+	// Only the idle warm runner's CPU can be reclaimed.
+	if allocation.CPUReclaimableMilli != 1000 {
+		t.Fatalf("cpu reclaimable = %d, want the idle runner's 1000m", allocation.CPUReclaimableMilli)
+	}
+
+	// A runner retired for the growth keeps counting until it is gone, so
+	// the server does not lower the growth and let a replacement take it.
+	leaving := idleLinuxRunner("leaving", pool.Name, node.Name, 2, time.Hour)
+	leaving.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("2")
+	leaving.DeletionTimestamp = &metav1.Time{Time: preemptionNow}
+	leaving.Finalizers = []string{"test"}
+	withLeaving := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*exclusive, *shared, *daemon, *finished, *leaving}, fleet)
+	if withLeaving.CPUReclaimableMilli != 3000 || withLeaving.CPUFreeMilli != allocation.CPUFreeMilli-2000 {
+		t.Fatalf("with a leaving runner: free %d, reclaimable %d; want %d and 3000", withLeaving.CPUFreeMilli, withLeaving.CPUReclaimableMilli, allocation.CPUFreeMilli-2000)
+	}
+
+	// A growth the kubelet deferred counts at what it allocated, so the
+	// server can lower a request that stopped fitting.
+	daemon.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse("12")
+	pods = []corev1.Pod{*exclusive, *shared, *daemon, *finished}
+	allocation = planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, pods, fleet)
+	if allocation.CPUFreeMilli != 32000-8250-1000-3000 {
+		t.Fatalf("cpu free with a deferred growth = %d, want %d", allocation.CPUFreeMilli, 32000-8250-1000-3000)
+	}
+	if got := allocationPodRequest(exclusive, corev1.ResourceMemory); got != 16*gib {
+		t.Fatalf("memory of a CPU-only Pod budget = %d, want the containers' 16 GiB", got)
+	}
+}
+
+// A pool that protects its floor from sandboxes keeps exactly its
+// minWarmPoolFloor idle runners out of the grant: the longest-standing ones,
+// while warm runners above the floor and other pools' runners stay
+// reclaimable. A 16 vCPU runner that holds a whole host keeps it whole.
+func TestSandboxAllocationWithholdsProtectedFloor(t *testing.T) {
+	node := linuxNodeWithResources("node-a", "runners-linux", 32, 128*1024)
+	big := linuxFleetPool("big", 2, 32768, 1, 10)
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	small := linuxFleetPool("small", 1, 8192, 1, 10)
+	fleet := &fleetAllocation{members: map[string]fleetMember{big.Name: {pool: big}, small.Name: {pool: small}}}
+	cpu := func(r *corev1.Pod, cores string) *corev1.Pod {
+		r.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse(cores)
+		return r
+	}
+	older := cpu(idleLinuxRunner("big-older", big.Name, node.Name, 32, time.Hour), "8")
+	older.CreationTimestamp = metav1.NewTime(preemptionNow.Add(-2 * time.Hour))
+	newer := cpu(idleLinuxRunner("big-newer", big.Name, node.Name, 16, time.Hour), "4")
+	newer.CreationTimestamp = metav1.NewTime(preemptionNow.Add(-time.Hour))
+	other := cpu(idleLinuxRunner("small-warm", small.Name, node.Name, 8, time.Hour), "2")
+	older.UID, newer.UID, other.UID = "older", "newer", "other"
+	daemon := sandboxDaemonPod("daemon", node.Name, 1, 1, false)
+	pods := []corev1.Pod{*newer, *older, *other, *daemon}
+
+	allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, pods, fleet)
+	if allocation.CPUReclaimableMilli != 6000 {
+		t.Fatalf("cpu reclaimable = %d, want 6000m: the newer big runner and the small one, not the protected older one", allocation.CPUReclaimableMilli)
+	}
+	// 128 GiB less 57 GiB of runners and daemon, plus the daemon's own 1 GiB
+	// and the 24 GiB the two reclaimable runners hold.
+	if want := int64(128-57+1+24) * gib; allocation.MemoryBytes != want {
+		t.Fatalf("memory = %d GiB, want %d GiB", allocation.MemoryBytes/gib, want/gib)
+	}
+
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = false
+	allocation = planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, pods, fleet)
+	if allocation.CPUReclaimableMilli != 14000 {
+		t.Fatalf("without protection every idle runner is reclaimable, got %dm", allocation.CPUReclaimableMilli)
 	}
 }
 
@@ -198,5 +299,71 @@ func TestSandboxGrowthRetiresOnlyIdleRunnersEvenWithQueuedCI(t *testing.T) {
 	marked := markedPods(t, c, pool.Name)
 	if len(marked) != 1 || marked[0] != "idle=sandboxes" {
 		t.Fatalf("unexpected victims: %v", marked)
+	}
+}
+
+// Each grant on a host running both carve-outs says what it counted the
+// other at, so the server can take the other's later growth off it; a host
+// with only the agent daemon sends none.
+func TestSandboxAllocationsCountTheHostsOtherCarveOut(t *testing.T) {
+	pool := linuxFleetPool("small", 1, 8192, 1, 10)
+	shared := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	alone := linuxNodeWithResources("node-b", "runners-linux", 32, 64*1024)
+	worker := sandboxDaemonPod("worker", shared.Name, 9, 9, false)
+	worker.Labels = map[string]string{executionDaemonLabel: "true"}
+	r, _ := sandboxFixture(t, pool, shared, alone, sandboxDaemonPod("daemon", shared.Name, 3, 2, false), worker, sandboxDaemonPod("daemon-b", alone.Name, 1, 1, false))
+	grants := map[string]scaling.SandboxAllocation{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var grant scaling.SandboxAllocation
+		if err := json.NewDecoder(req.Body).Decode(&grant); err != nil {
+			t.Error(err)
+		}
+		grants[grant.Node] = grant
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	r.SignalsClient = sandboxAllocationClient(t)
+	r.SignalsClient.BaseURL = server.URL
+	r.SandboxesNamespace = "tuist-sandboxes"
+	fleet := &fleetAllocation{members: map[string]fleetMember{pool.Name: {pool: pool}}}
+	if err := r.publishSandboxAllocations(context.Background(), pool, fleet); err != nil {
+		t.Fatal(err)
+	}
+	sibling := func(name string) int64 {
+		grant, ok := grants[name]
+		if !ok {
+			t.Fatalf("no grant for %s: %v", name, grants)
+		}
+		if grant.SiblingMemoryBytes == nil {
+			return -1
+		}
+		return *grant.SiblingMemoryBytes
+	}
+	if got := sibling("node-a"); got != 9*gib {
+		t.Fatalf("agent daemon's grant counted the worker at %d, want 9 GiB", got)
+	}
+	if got := sibling("node-a.remote-execution"); got != 3*gib {
+		t.Fatalf("worker's grant counted the agent daemon at %d, want its 3 GiB request", got)
+	}
+	if got := sibling("node-b"); got != -1 {
+		t.Fatalf("a host with one carve-out sent sibling memory %d", got)
+	}
+}
+
+// A host the cache-volumes agent holds for low disk takes no runners and has
+// its sandboxes reclaimed, so the server archives its paused ones while
+// sandboxd still runs, instead of after the kubelet evicted it.
+func TestDiskGuardedHostIsNoCapacityAndReclaimsItsSandboxes(t *testing.T) {
+	node := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: diskGuardTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule})
+	pool := linuxFleetPool("small", 1, 8192, 1, 10)
+	fleet := &fleetAllocation{members: map[string]fleetMember{pool.Name: {pool: pool}}}
+	daemon := sandboxDaemonPod("daemon", node.Name, 1, 1, false)
+
+	if reason := nodeFilterReason(node); reason != nodeFilteredDiskGuard {
+		t.Fatalf("nodeFilterReason = %q, want %q", reason, nodeFilteredDiskGuard)
+	}
+	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim {
+		t.Fatalf("a disk-guarded host must be reclaimed: %+v", allocation)
 	}
 }

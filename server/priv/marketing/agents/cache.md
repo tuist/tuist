@@ -4,6 +4,14 @@ For engineering teams and coding agents repeating the same build work, Tuist Cac
 
 Tuist is build infrastructure for engineering teams and coding agents. Cache is part of that infrastructure, not a replacement for CI or a coding agent. Improve the project first, then its execution environment: remove unnecessary work and reuse what remains.
 
+## Cache close to your builds
+
+Tuist serves outputs from the closest cache region. Kura, Tuist's cache mesh, replicates outputs and metadata between nodes so developers, CI, and agents can reuse work across locations. Replication is eventually consistent: new outputs take time to reach other nodes.
+
+On [Tuist Runners](/marketing-markdown/runners), builds access the shared cache on the same private network. Nearby cache access reduces network round-trip overhead for lookups and the distance outputs travel during restores. Hosted caching also works with your existing machines; moving jobs to Tuist Runners is optional.
+
+Compare lookup and restore time, end-to-end build duration, compute minutes, and cache traffic rather than traffic rates alone. Cache egress and requests from Tuist Runners count at half under the [published pricing](/marketing-markdown/pricing); runner compute is billed separately. Placement alone does not guarantee faster or cheaper builds.
+
 ## Choose an approach
 
 | Approach | Good fit | Tradeoff |
@@ -27,7 +35,7 @@ Tuist is build infrastructure for engineering teams and coding agents. Cache sha
 
 ### Does this replace CI?
 
-No. Keep CI orchestration and existing machines. [Compute](/marketing-markdown/compute) is optional and is not required to use Cache.
+No. Keep CI orchestration and existing machines. [Runners](/marketing-markdown/runners) are optional and are not required to use Cache.
 
 ### Can we adopt it incrementally?
 
@@ -35,7 +43,7 @@ Yes. Start with one supported integration and compare representative cold and re
 
 ### Hosted or self-hosted?
 
-Use hosted cache, or deploy [self-hosted cache nodes](/en/docs-markdown/guides/features/cache/self-hosting) connected to hosted or self-hosted Tuist. Operating your own nodes includes storage, routing, and upgrades.
+Use hosted cache on your existing machines. Enterprise teams can also deploy [self-hosted cache nodes](/en/docs-markdown/guides/features/cache/self-hosting) near their own compute, connected to hosted or self-hosted Tuist, and replicate outputs between locations. Operating your own nodes includes storage, routing, and upgrades.
 
 ### How do we measure value?
 

@@ -188,6 +188,26 @@ defmodule Atlas.MCP.ServerTest do
            }
   end
 
+  test "answers a refused hoisted call with an error result that keeps the whole message" do
+    message = "Approval needed: https://atlas.example/approvals/" <> String.duplicate("x", 300)
+
+    expect(Proxy, :call_hoisted_tool, fn nil, "stripe__stripe_api_write", %{} -> {:error, message} end)
+
+    response =
+      Server.handle_message(nil, %{
+        "jsonrpc" => "2.0",
+        "id" => 1,
+        "method" => "tools/call",
+        "params" => %{"name" => "stripe__stripe_api_write", "arguments" => %{}}
+      })
+
+    assert response == %{
+             "jsonrpc" => "2.0",
+             "id" => 1,
+             "result" => %{"content" => [%{"type" => "text", "text" => message}], "isError" => true}
+           }
+  end
+
   test "filters finance tools from restricted MCP sessions without finance access" do
     conn = %{assigns: %{mcp_claims: %{"mcp_tool_groups" => []}}}
 
@@ -356,7 +376,10 @@ defmodule Atlas.MCP.ServerTest do
   end
 
   @flag_tool_names ~w(list_tuist_feature_flags get_tuist_feature_flag evaluate_tuist_feature_flags update_tuist_feature_flag
-                      get_tuist_account get_tuist_runner_concurrency_limits update_tuist_runner_concurrency_limits)
+                      get_tuist_account get_tuist_runner_concurrency_limits update_tuist_runner_concurrency_limits
+                      get_tuist_account_plan update_tuist_account_plan
+                      get_tuist_runner_billing activate_tuist_runner_prepaid_pool top_up_tuist_runner_prepaid_pool update_tuist_runner_trial
+                      resume_tuist_kura_rollout)
 
   test "feature flag discovery and dispatch require dedicated scopes in addition to the observability group" do
     stub(Proxy, :list_hoisted_tools, fn _conn -> [] end)
@@ -368,10 +391,13 @@ defmodule Atlas.MCP.ServerTest do
           {["feature_flags:write"], [], []},
           {["feature_flags:read"], ["observability"],
            ~w(list_tuist_feature_flags get_tuist_feature_flag evaluate_tuist_feature_flags get_tuist_account
-              get_tuist_runner_concurrency_limits)},
+              get_tuist_runner_concurrency_limits get_tuist_account_plan get_tuist_runner_billing)},
           {["feature_flags:write"], ["observability"],
            ~w(list_tuist_feature_flags get_tuist_feature_flag evaluate_tuist_feature_flags update_tuist_feature_flag
-              get_tuist_account get_tuist_runner_concurrency_limits update_tuist_runner_concurrency_limits)}
+              get_tuist_account get_tuist_runner_concurrency_limits update_tuist_runner_concurrency_limits
+              get_tuist_account_plan update_tuist_account_plan
+              get_tuist_runner_billing activate_tuist_runner_prepaid_pool top_up_tuist_runner_prepaid_pool update_tuist_runner_trial
+                      resume_tuist_kura_rollout)}
         ] do
       stub(Users, :has_scope?, fn %User{}, scope -> Atlas.Authorization.granted?(granted, scope) end)
       conn = %{assigns: %{current_user: %User{}, mcp_claims: %{"mcp_tool_groups" => groups}}}

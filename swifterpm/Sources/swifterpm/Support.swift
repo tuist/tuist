@@ -384,8 +384,11 @@ enum HTTPClient {
             retryAfter = Self.retryAfter(from: httpResponse, now: now)
         }
 
+        /// GitHub's release-asset CDN answers 618 when github.com served a cached redirect whose
+        /// signed link already expired. Retrying re-requests the original URL, which gets a fresh
+        /// redirect.
         var isRetryable: Bool {
-            statusCode == 408 || statusCode == 429 || (500 ..< 600).contains(statusCode)
+            statusCode == 408 || statusCode == 429 || (500 ..< 600).contains(statusCode) || statusCode == 618
         }
 
         var description: String {
@@ -664,7 +667,7 @@ enum SafePathComponent {
 enum PathCanonicalizer {
     static func realpath(_ url: URL) -> URL {
         #if os(Windows)
-            url.standardizedFileURL
+            url.syntacticallyStandardizedFileURL
         #else
             // The pointer `realpath` returns is only guaranteed for as long as the buffer is
             // borrowed, so the string has to be built inside the borrow rather than from the
@@ -685,7 +688,7 @@ enum PathCanonicalizer {
             if let resolved {
                 return URL(fileURLWithPath: resolved)
             }
-            return url.standardizedFileURL
+            return url.syntacticallyStandardizedFileURL
         #endif
     }
 }

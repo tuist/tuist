@@ -631,6 +631,7 @@ struct RunCommandService {
         guard let packageName = preview.bundle_identifier else {
             throw RunCommandServiceError.missingPackageName
         }
+        try AdbController.validatePackageName(packageName)
 
         try await Noora.current.progressStep(
             message: "Installing \(displayName) on \(androidDevice.name)",
@@ -812,7 +813,7 @@ struct RunCommandService {
             )
             let workspacePath = try await buildGraphInspector.workspacePath(directory: path)
             if generate || workspacePath == nil {
-                Logger.current.notice("Generating project for running", metadata: .section)
+                Logger.current.info("Generating project for running", metadata: .section)
                 graph = try await generator.generateWithGraph(
                     path: path,
                     options: config.project.generatedProject?.generationOptions

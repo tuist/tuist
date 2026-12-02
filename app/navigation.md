@@ -86,8 +86,7 @@ is the marketing page. Those pages, settings, and preview downloads remain web-o
   Ordinary platform tab switching retains native behavior.
 - On iOS and Android, long-press Profile to switch saved logins, not organizations.
   Rows show the personal account identity and server. Previews keeps all authorized personal
-  and organization projects in its existing picker; Threads defaults to the
-  signed-in personal account. Preview links are scoped to the server, not a
+  and organization projects in its existing picker. Preview links are scoped to the server, not a
   previously selected organization. Switching profiles clears open screens,
   drafts, and pending links from the outgoing session.
 - These are navigation addresses, not authorization grants. The existing detail
@@ -118,7 +117,7 @@ The Rust desktop app uses `tuist-navigation::Route` for the same wire format and
 gpui URL events, and authenticated local forwarding from a second launch all
 reach the root before the signed-in workspace. OAuth remains on its loopback
 callback, separate from navigation. Linux and Windows require explicit protocol
-registration; see `app/README.md`. They do not claim all HTTPS links.
+registration; see `luft/README.md`. They do not claim all HTTPS links.
 
 Desktop preview browsing is not implemented yet. A preview link opens a handoff
 screen with the identifiers, **Copy link**, **Open on web**, and Back, not fetched

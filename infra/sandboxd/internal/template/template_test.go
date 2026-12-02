@@ -391,6 +391,60 @@ func TestRemoveStaleTagsKeepsCurrentAndInUseTags(t *testing.T) {
 	}
 }
 
+func TestResolveWithoutTagFollowsTheInstallersPointer(t *testing.T) {
+	dir := t.TempDir()
+	store := &Store{Dir: dir}
+	seedTemplate(t, dir, "ci", "sha-old")
+	if tmpl, err := store.Resolve("ci", ""); err != nil || tmpl.Tag != "sha-old" {
+		t.Fatalf("only tag: got %q, %v", tmpl.Tag, err)
+	}
+	// An upgrade installs a second tag; without a pointer the name is ambiguous.
+	seedTemplate(t, dir, "ci", "sha-new")
+	if _, err := store.Resolve("ci", ""); err == nil {
+		t.Fatal("expected two tags without a pointer to be ambiguous")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ci", CurrentFile), []byte("sha-new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tmpl, err := store.Resolve("ci", ""); err != nil || tmpl.Tag != "sha-new" {
+		t.Fatalf("got %q, %v, want sha-new", tmpl.Tag, err)
+	}
+	// An explicit tag still wins over the pointer.
+	if tmpl, err := store.Resolve("ci", "sha-old"); err != nil || tmpl.Tag != "sha-old" {
+		t.Fatalf("got %q, %v, want sha-old", tmpl.Tag, err)
+	}
+}
+
+func TestCurrentTagReadsTheInstallersPointer(t *testing.T) {
+	dir := t.TempDir()
+	store := &Store{Dir: dir}
+	seedTemplate(t, dir, "default", "sha-old")
+	if tag, err := store.CurrentTag("default"); err != nil || tag != "" {
+		t.Fatalf("no pointer yet: got %q, %v", tag, err)
+	}
+	current := filepath.Join(dir, "default", CurrentFile)
+	if err := os.WriteFile(current, []byte("sha-new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := store.CurrentTag("default"); err != nil || tag != "sha-new" {
+		t.Fatalf("got %q, %v, want sha-new", tag, err)
+	}
+	// The pointer is not a tag: listing and pruning skip it.
+	if removed, err := store.RemoveStaleTags("default", "sha-new", func(string) bool { return false }); err != nil || strings.Join(removed, ",") != "sha-old" {
+		t.Fatalf("removed %v, %v", removed, err)
+	}
+	if !vm.Exists(current) {
+		t.Fatal("pruning must keep the current file")
+	}
+	// A pointer naming a path outside the template is refused.
+	if err := os.WriteFile(current, []byte("../bazel\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CurrentTag("default"); err == nil {
+		t.Fatal("expected a traversing tag to be refused")
+	}
+}
+
 func TestCleanPartialBuilds(t *testing.T) {
 	dataDir := t.TempDir()
 	tmpl := seedTemplate(t, filepath.Join(dataDir, "templates"), "default", "t1")
@@ -402,15 +456,26 @@ func TestCleanPartialBuilds(t *testing.T) {
 	stale := tmpl.ShapeDir(Shape{VCPUs: 8, MemoryMB: 16384})
 	// Built with a workspace of another size than creates now ask for.
 	resized := tmpl.ShapeDir(Shape{VCPUs: 2, MemoryMB: 8192})
-	for _, d := range []string{ready, partial, staging, stale, resized} {
+	// Built without the cache placeholder the daemon now puts in snapshots.
+	uncached := tmpl.ShapeDir(Shape{VCPUs: 4, MemoryMB: 4096})
+	// Built without the free-page-reporting balloon the daemon now boots.
+	unballooned := tmpl.ShapeDir(Shape{VCPUs: 8, MemoryMB: 8192})
+	// Booted with a tools drive the template no longer carries: the daemon
+	// runs with TOOLS_DRIVE, but only a template with an initramfs and a
+	// drive boots through them.
+	tooled := tmpl.ShapeDir(Shape{VCPUs: 1, MemoryMB: 4096})
+	for _, d := range []string{ready, partial, staging, stale, resized, uncached, unballooned, tooled} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for dir, meta := range map[string]string{
-		ready:   `{"firecracker_version":"v1.16.2","workspace_gb":30}`,
-		stale:   `{"firecracker_version":"v1.16.1","workspace_gb":30}`,
-		resized: `{"firecracker_version":"v1.16.2","workspace_gb":10}`,
+		ready:       `{"firecracker_version":"v1.16.2","workspace_gb":30,"cache_drive":true,"balloon":true}`,
+		stale:       `{"firecracker_version":"v1.16.1","workspace_gb":30,"cache_drive":true,"balloon":true}`,
+		resized:     `{"firecracker_version":"v1.16.2","workspace_gb":10,"cache_drive":true,"balloon":true}`,
+		uncached:    `{"firecracker_version":"v1.16.2","workspace_gb":30,"balloon":true}`,
+		unballooned: `{"firecracker_version":"v1.16.2","workspace_gb":30,"cache_drive":true}`,
+		tooled:      `{"firecracker_version":"v1.16.2","workspace_gb":30,"cache_drive":true,"balloon":true,"tools_drive":true}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, ReadyFile), nil, 0o644); err != nil {
 			t.Fatal(err)
@@ -420,10 +485,10 @@ func TestCleanPartialBuilds(t *testing.T) {
 		}
 	}
 	store := &Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds("v1.16.2", 30); err != nil {
+	if err := store.CleanPartialBuilds("v1.16.2", 30, true, true, true); err != nil {
 		t.Fatal(err)
 	}
-	if !vm.Exists(ready) || vm.Exists(partial) || vm.Exists(staging) || vm.Exists(stale) || vm.Exists(resized) {
+	if !vm.Exists(ready) || vm.Exists(partial) || vm.Exists(staging) || vm.Exists(stale) || vm.Exists(resized) || vm.Exists(uncached) || vm.Exists(unballooned) || vm.Exists(tooled) {
 		t.Fatal("clean removed the wrong directories")
 	}
 }
@@ -447,5 +512,158 @@ func TestBazelTemplatePreparesAndUnmountsPristineWorkspace(t *testing.T) {
 	execs := launcher.Last().Agent.RequestsOf("exec")
 	if len(execs) != 1 || execs[0]["cwd"] != "/" || !strings.Contains(fmt.Sprint(execs[0]["cmd"]), "exec /bin/umount /workspace") {
 		t.Fatalf("template must unmount before snapshot: %v", execs)
+	}
+}
+
+func TestPreviousTagIsTheOtherTagTheNodeRanLast(t *testing.T) {
+	dir := t.TempDir()
+	store := &Store{Dir: dir}
+	if tag, err := store.PreviousTag("bazel", "current"); err != nil || tag != "" {
+		t.Fatalf("no template: %q %v", tag, err)
+	}
+	// Installed oldest first, but "rolled-back" ran again after "previous",
+	// and the init container rewrote its metadata then.
+	base := time.Now().Add(-time.Hour)
+	for i, tag := range []string{"rolled-back", "previous", "oldest", "current"} {
+		seedTemplate(t, dir, "bazel", tag)
+		at := base.Add(time.Duration([]int{3, 2, 1, 4}[i]) * time.Minute)
+		if err := os.Chtimes(filepath.Join(dir, "bazel", tag, MetadataFile), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// An interrupted seed has no metadata and never counts.
+	if err := os.MkdirAll(filepath.Join(dir, "bazel", "partial"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if tag, err := store.PreviousTag("bazel", "current"); err != nil || tag != "rolled-back" {
+		t.Fatalf("previous tag %q %v, want rolled-back", tag, err)
+	}
+	if tag, err := store.PreviousTag("bazel", "rolled-back"); err != nil || tag != "current" {
+		t.Fatalf("previous tag of rolled-back %q %v, want current", tag, err)
+	}
+}
+
+// buildCgroups stands in for hostinfo.VMCgroups: a fixed room and the caps
+// builds were opened with.
+type buildCgroups struct {
+	mu      sync.Mutex
+	dir     string
+	room    uint64
+	known   bool
+	caps    map[string]uint64
+	removed []string
+}
+
+func (c *buildCgroups) MemoryRoom() (uint64, bool) { return c.room, c.known }
+
+func (c *buildCgroups) OpenCapped(id string, maxBytes uint64) (*os.File, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.caps == nil {
+		c.caps = map[string]uint64{}
+	}
+	c.caps[id] = maxBytes
+	return os.Open(c.dir)
+}
+
+func (c *buildCgroups) Remove(id string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.removed = append(c.removed, id)
+	return nil
+}
+
+// A build is capped at its guest memory plus overhead when the container
+// has room, and lowered to the room less the margin when it has less, so
+// the build's own limit, not the container's, is what it hits.
+func TestBuilderCapsEachBuildBelowTheContainersRoom(t *testing.T) {
+	shape := Shape{VCPUs: 2, MemoryMB: 4096}
+	full := uint64(4096)<<20 + BuildOverheadBytes
+	for _, tc := range []struct {
+		name string
+		room uint64
+		want uint64
+	}{
+		{"plenty of room", 64 << 30, full},
+		{"less room than the build", 3 << 30, 3<<30 - BuildMarginBytes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			tmpl := seedTemplate(t, filepath.Join(dataDir, "templates"), "default", "t1")
+			b := newBuilder(t, dataDir, &fakevm.Launcher{}, &fakevm.Network{}, &eventSink{})
+			cg := &buildCgroups{dir: dataDir, room: tc.room, known: true}
+			b.Cgroups = cg
+			if _, err := b.Ensure(context.Background(), tmpl, shape); err != nil {
+				t.Fatal(err)
+			}
+			id := BuildID(tmpl, shape)
+			if got := cg.caps[id]; got != tc.want {
+				t.Fatalf("memory.max = %d, want %d", got, tc.want)
+			}
+			if len(cg.removed) != 1 || cg.removed[0] != id {
+				t.Fatalf("removed cgroups %v", cg.removed)
+			}
+		})
+	}
+}
+
+// A container too full for any build fails the build without booting a VM.
+func TestBuilderRefusesABuildTheContainerHasNoRoomFor(t *testing.T) {
+	dataDir := t.TempDir()
+	tmpl := seedTemplate(t, filepath.Join(dataDir, "templates"), "default", "t1")
+	launcher := &fakevm.Launcher{}
+	b := newBuilder(t, dataDir, launcher, &fakevm.Network{}, &eventSink{})
+	b.Cgroups = &buildCgroups{dir: dataDir, room: MinBuildBytes + BuildMarginBytes - 1, known: true}
+	shape := Shape{VCPUs: 2, MemoryMB: 4096}
+	if _, err := b.Ensure(context.Background(), tmpl, shape); err == nil {
+		t.Fatal("expected the build to be refused")
+	}
+	if len(launcher.Instances()) != 0 || tmpl.ShapeReady(shape) {
+		t.Fatal("a refused build booted a VM or marked the shape ready")
+	}
+}
+
+// Prebuild leaves a shape for its first create when the container cannot
+// hold the guest (at most PrebuildGuestBytes of it), the overhead and the
+// margin, and builds it when it can.
+func TestPrebuildWaitsForRoom(t *testing.T) {
+	small := Shape{VCPUs: 16, MemoryMB: 4096}
+	shape := Shape{VCPUs: 16, MemoryMB: 8192}
+	large := Shape{VCPUs: 16, MemoryMB: 16384}
+	need := uint64(8192)<<20 + BuildOverheadBytes + BuildMarginBytes
+	needSmall := uint64(4096)<<20 + BuildOverheadBytes + BuildMarginBytes
+	for _, tc := range []struct {
+		name  string
+		shape Shape
+		room  uint64
+		known bool
+		built bool
+	}{
+		{"1 GiB floor, as in the production OOMs", shape, 1 << 30, true, false},
+		{"one byte short", shape, need - 1, true, false},
+		{"exactly enough", shape, need, true, true},
+		{"no limit to read", shape, 0, false, true},
+		// A 16 GiB guest asks the same room as an 8 GiB one: its build is
+		// capped to the room and touches far less than its memory.
+		{"16 GiB shape, room for an 8 GiB guest", large, need, true, true},
+		{"16 GiB shape, one byte short", large, need - 1, true, false},
+		{"16 GiB shape, 1 GiB floor", large, 1 << 30, true, false},
+		{"4 GiB shape asks room for its own guest only", small, needSmall, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			shape := tc.shape
+			dataDir := t.TempDir()
+			tmpl := seedTemplate(t, filepath.Join(dataDir, "templates"), "default", "t1")
+			launcher := &fakevm.Launcher{}
+			b := newBuilder(t, dataDir, launcher, &fakevm.Network{}, &eventSink{})
+			b.Cgroups = &buildCgroups{dir: dataDir, room: tc.room, known: tc.known}
+			built, err := b.Prebuild(context.Background(), tmpl, shape)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if built != tc.built || tmpl.ShapeReady(shape) != tc.built || (len(launcher.Instances()) > 0) != tc.built {
+				t.Fatalf("built=%v ready=%v launches=%d, want built=%v", built, tmpl.ShapeReady(shape), len(launcher.Instances()), tc.built)
+			}
+		})
 	}
 }

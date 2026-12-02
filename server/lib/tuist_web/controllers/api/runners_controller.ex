@@ -3,7 +3,7 @@ defmodule TuistWeb.API.RunnersController do
   use TuistWeb, :controller
 
   alias OpenApiSpex.Schema
-  alias Tuist.FeatureFlags
+  alias Tuist.Environment
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.JobLogs
   alias Tuist.Runners.JobMetrics
@@ -167,7 +167,8 @@ defmodule TuistWeb.API.RunnersController do
       os_version: %Schema{
         type: :string,
         nullable: true,
-        description: "The Ubuntu release of a Linux profile, for example ubuntu-24.04. Null on macOS."
+        description:
+          "The OS release of the profile: an Ubuntu release on Linux, for example ubuntu-24.04, or a macOS release on macOS, for example macos-27. Null on a macOS profile created before macOS releases were selectable, which runs on macos-26."
       },
       protected: %Schema{type: :boolean},
       runs_on_label: %Schema{
@@ -316,7 +317,7 @@ defmodule TuistWeb.API.RunnersController do
     os_version: %Schema{
       type: :string,
       description:
-        "An available Ubuntu release for Linux profiles, for example ubuntu-24.04. Defaults to the catalog default."
+        "An available OS release: an Ubuntu release for Linux profiles, for example ubuntu-24.04, or a macOS release for macOS profiles, for example macos-27, whose xcode_versions the Xcode version must be in. Defaults to the platform's catalog default."
     },
     cache_writer_all_branches: %Schema{
       type: :boolean,
@@ -375,6 +376,21 @@ defmodule TuistWeb.API.RunnersController do
             default: %Schema{type: :boolean}
           },
           required: [:os_version, :label, :default]
+        }
+      },
+      macos_os_versions: %Schema{
+        type: :array,
+        description: "The macOS releases macOS profiles can run on, each with the Xcode versions built for it.",
+        items: %Schema{
+          title: "RunnerMacOSVersion",
+          type: :object,
+          properties: %{
+            os_version: %Schema{type: :string},
+            label: %Schema{type: :string},
+            default: %Schema{type: :boolean},
+            xcode_versions: %Schema{type: :array, items: %Schema{type: :string}}
+          },
+          required: [:os_version, :label, :default, :xcode_versions]
         }
       }
     },
@@ -464,7 +480,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def index_jobs(%{assigns: %{selected_account: account}} = conn, params) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       {page, page_size} = page_params(params)
       options = job_options(params) ++ [limit: page_size, offset: (page - 1) * page_size]
       total_count = Jobs.count_for_account(account.id, job_options(params))
@@ -501,7 +517,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def show_job(%{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn, _params) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       case Jobs.get_for_account(account.id, workflow_job_id) do
         {:ok, job} ->
           json(conn, Map.put(serialize_job(job), :out_of_memory, JobMetrics.out_of_memory_report(job.workflow_job_id)))
@@ -612,7 +628,7 @@ defmodule TuistWeb.API.RunnersController do
         :idempotency_key
       ])
 
-    with true <- FeatureFlags.runners_enabled?(account),
+    with true <- Environment.runners_available?(),
          {:ok, job, outcome} <- APIJobs.create_job(account, attrs),
          {:ok, runner_job} <- Jobs.get_for_account(account.id, job.workflow_job_id) do
       conn
@@ -656,7 +672,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def cancel_job(%{assigns: %{selected_account: account}, params: %{workflow_job_id: workflow_job_id}} = conn, _params) do
-    with true <- FeatureFlags.runners_enabled?(account),
+    with true <- Environment.runners_available?(),
          {:ok, _outcome} <- APIJobs.cancel_job(account.id, workflow_job_id),
          {:ok, runner_job} <- Jobs.get_for_account(account.id, workflow_job_id) do
       json(conn, serialize_job(runner_job))
@@ -781,7 +797,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def index_workflows(%{assigns: %{selected_account: account}} = conn, params) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       {page, page_size} = page_params(params)
       options = workflow_options(params) ++ [limit: page_size, offset: (page - 1) * page_size]
       total_count = Jobs.count_workflows_for_account(account.id, workflow_options(params))
@@ -815,7 +831,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def index_profiles(%{assigns: %{selected_account: account}} = conn, _params) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       json(conn, %{profiles: account |> Profiles.list_for_account() |> Enum.map(&serialize_profile/1)})
     else
       runners_unavailable(conn)
@@ -836,8 +852,8 @@ defmodule TuistWeb.API.RunnersController do
     }
   )
 
-  def catalog(%{assigns: %{selected_account: account}} = conn, _params) do
-    if FeatureFlags.runners_enabled?(account) do
+  def catalog(conn, _params) do
+    if Environment.runners_available?() do
       json(conn, Profiles.catalog())
     else
       runners_unavailable(conn)
@@ -880,7 +896,7 @@ defmodule TuistWeb.API.RunnersController do
   )
 
   def create_profile(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
-    with true <- FeatureFlags.runners_enabled?(account),
+    with true <- Environment.runners_available?(),
          {:ok, profile} <- Profiles.create(account, Map.take(body, [:name, :platform | @profile_change_fields])) do
       conn |> put_status(:created) |> json(serialize_profile(profile))
     else
@@ -943,7 +959,7 @@ defmodule TuistWeb.API.RunnersController do
   end
 
   defp with_profile(conn, account, name, fun) do
-    with true <- FeatureFlags.runners_enabled?(account),
+    with true <- Environment.runners_available?(),
          %Profile{} = profile <- Profiles.get_by_name(account, name) do
       fun.(profile)
     else
@@ -1059,7 +1075,7 @@ defmodule TuistWeb.API.RunnersController do
   end
 
   defp with_runner_job(conn, account, workflow_job_id, fun) do
-    if FeatureFlags.runners_enabled?(account) do
+    if Environment.runners_available?() do
       case Jobs.get_for_account(account.id, workflow_job_id) do
         {:ok, job} -> fun.(job)
         {:error, :not_found} -> conn |> put_status(:not_found) |> json(%{message: "Runner job not found."})

@@ -296,8 +296,18 @@ defmodule Tuist.GitHub.ClientTest do
       assert Client.list_workflow_run_jobs(%{installation_id: "installation-id"}, "tuist/tuist", 42) ==
                {:ok,
                 [
-                  %{id: 1, status: "in_progress", runner_name: "runner-a"},
-                  %{id: 2, status: "queued", runner_name: nil}
+                  %{
+                    id: 1,
+                    status: "in_progress",
+                    runner_name: "runner-a",
+                    job: %{"id" => 1, "status" => "in_progress", "runner_name" => "runner-a", "name" => "build"}
+                  },
+                  %{
+                    id: 2,
+                    status: "queued",
+                    runner_name: nil,
+                    job: %{"id" => 2, "status" => "queued", "runner_name" => nil}
+                  }
                 ]}
     end
 
@@ -764,7 +774,8 @@ defmodule Tuist.GitHub.ClientTest do
                  "name" => "tuist",
                  "full_name" => "tuist/tuist",
                  "private" => false,
-                 "default_branch" => "main"
+                 "default_branch" => "main",
+                 "size" => 2048
                },
                %{
                  "id" => 456,
@@ -792,14 +803,16 @@ defmodule Tuist.GitHub.ClientTest do
                       name: "tuist",
                       full_name: "tuist/tuist",
                       private: false,
-                      default_branch: "main"
+                      default_branch: "main",
+                      size: 2048
                     },
                     %{
                       id: 456,
                       name: "private-repo",
                       full_name: "tuist/private-repo",
                       private: true,
-                      default_branch: "master"
+                      default_branch: "master",
+                      size: nil
                     }
                   ]
                 }}
@@ -854,7 +867,8 @@ defmodule Tuist.GitHub.ClientTest do
                       name: "tuist",
                       full_name: "tuist/tuist",
                       private: false,
-                      default_branch: "main"
+                      default_branch: "main",
+                      size: nil
                     }
                   ]
                 }}

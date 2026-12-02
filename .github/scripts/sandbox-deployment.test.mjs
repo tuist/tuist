@@ -88,7 +88,7 @@ test('unrelated server, template and daemon documentation changes reuse the publ
   const dir = repository(t);
   const sha = commit(dir, 'infra/sandboxd/cmd/sandboxd/main.go', 'package main');
   for (const path of ['server/app.ex', 'infra/sandbox-image/Dockerfile', '.github/workflows/sandbox-image.yml',
-    'infra/sandboxd/AGENTS.md', 'infra/sandboxd/validation/README.md']) {
+    'infra/runner-cache/archive.go', 'infra/sandboxd/AGENTS.md', 'infra/sandboxd/validation/README.md']) {
     commit(dir, path, path);
   }
   assert.equal(version(dir, daemonVersionScript), `sha-${sha.slice(0, 12)}`);
@@ -97,7 +97,8 @@ test('unrelated server, template and daemon documentation changes reuse the publ
 test('daemon source, image and publisher changes each select a new daemon', (t) => {
   const dir = repository(t);
   for (const path of ['infra/sandboxd/cmd/sandboxd/main.go', 'infra/sandboxd/internal/vm/vm.go', 'infra/sandboxd/Dockerfile',
-    'infra/sandboxd/go.sum', 'infra/sandboxd/validation/validate-job.sh', '.github/workflows/sandboxd-image.yml',
+    'infra/sandboxd/go.sum', 'infra/sandboxd/validation/validate-job.sh', 'infra/runner-cache/sparse/sparse.go',
+    'infra/runner-cache/go.mod', '.github/workflows/sandboxd-image.yml',
     '.github/scripts/sandboxd-image-version.sh']) {
     const sha = commit(dir, path, path);
     assert.equal(version(dir, daemonVersionScript), `sha-${sha.slice(0, 12)}`);
@@ -279,15 +280,23 @@ function assertPublisher(name) {
   assert.equal(publisher.jobs.test.permissions, undefined);
   assert.equal(publisher.jobs.build.if, "github.event_name != 'pull_request'");
   assert.equal(publisher.jobs.build.permissions.packages, 'write');
-  assert.equal(publisher.jobs.build.needs, 'test');
+  assert.equal(publisher.jobs.build.needs, undefined, name);
   assert.equal(publisher.on.workflow_call.outputs.image_tag.value, '${{ jobs.build.outputs.image_tag }}');
-  const build = publisher.jobs.build.steps.find((s) => s.uses === 'docker/build-push-action@v6');
+  const build = publisher.jobs.build.steps.find((s) => s.uses?.startsWith('docker/build-push-action@') && s.with.push === true);
   assert.equal(build.if, "steps.existing.outputs.exists != 'true'");
   assert.equal(build.with.tags, '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.version.outputs.image_tag }}');
   for (const step of publisher.jobs.test.steps) {
     assert.notEqual(step.with?.push, true, `${name} test job must not publish`);
   }
 }
+
+test('the template publisher exercises a new guest before pushing it', () => {
+  const steps = workflow('sandbox-image.yml').jobs.build.steps;
+  const check = steps.findIndex((s) => s.run?.includes('sandbox-image-check-guest.sh'));
+  const push = steps.findIndex((s) => s.with?.push === true);
+  assert.ok(check >= 0 && check < push);
+  assert.equal(steps[check].if, "steps.existing.outputs.exists != 'true'");
+});
 
 test('the daemon publisher tags what its version script names', () => {
   const steps = workflow('sandboxd-image.yml').jobs.build.steps;
@@ -303,7 +312,10 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     const chart = join(root, 'infra/helm/tuist');
     const args = ['template', 'custom', chart, '--namespace', `tuist-${overlay}`,
       '-f', `${chart}/values-managed-common.yaml`, '-f', `${chart}/values-managed-${overlay}.yaml`,
-      '-f', `${chart}/values-ci.yaml`];
+      '-f', `${chart}/values-ci.yaml`,
+      // As the workflow's probe render: the DaemonSets ship in the
+      // runner-nodes release, rendered from the same templates.
+      '--set', 'runnerNodes.ownRelease=false'];
     if (environment === 'disabled') args.push('--set', 'sandboxes.enabled=false', '--set', 'ampOrbProvider.enabled=false');
     const initial = spawnSync('helm', args, { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
     assert.equal(initial.status, 0, initial.stderr);
@@ -313,9 +325,9 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     // Execute the workflow's actual selector and tag helper against Helm output.
     const selector = shell.slice(shell.indexOf('sandbox_namespace='), shell.indexOf('rm -f "$registry_render"'));
     assert.ok(selector.length > 0);
-    const selected = spawnSync('bash', ['-euc', 'add_set() { printf "%s=%s\\n" "$1" "$2"; }\n' + selector], {
+    const selected = spawnSync('bash', ['-euc', 'add_set() { printf "%s=%s\\n" "$1" "$2"; }\nvmm_render_sets=()\n' + selector], {
       cwd: root,
-      env: { ...env, registry_render: rendered, SANDBOX_TEMPLATE_IMAGE_TAG: 'sha-abcdef012345', SANDBOXD_IMAGE_TAG: 'sha-0123456789ab' },
+      env: { ...env, registry_render: rendered, GITHUB_ENV: join(dir, 'github-env'), SANDBOX_TEMPLATE_IMAGE_TAG: 'sha-abcdef012345', SANDBOXD_IMAGE_TAG: 'sha-0123456789ab' },
       encoding: 'utf8',
     });
     assert.equal(selected.status, 0, selected.stderr);
@@ -330,8 +342,16 @@ for (const environment of ['staging', 'canary', 'production', 'disabled']) {
     });
     assert.equal(updated.status, 0, updated.stderr);
     assert.match(updated.stdout, /image: "ghcr.io\/tuist\/tuist-sandbox-template:sha-abcdef012345"/);
-    // Both the init container and sandboxd must select the installed version.
-    assert.equal((updated.stdout.match(/name: TEMPLATE_TAG\s+value: "sha-abcdef012345"/g) || []).length, 2);
+    // Only the template installer pins the version (once per template it
+    // installs); sandboxd follows the installer's current tag, so a template
+    // upgrade does not roll it.
+    const docs = updated.stdout.split(/^---$/m);
+    const installer = docs.find((doc) => /kind: DaemonSet/.test(doc) && /name: custom-tuist-sandboxd-template$/m.test(doc));
+    const daemon = docs.find((doc) => /kind: DaemonSet/.test(doc) && /name: custom-tuist-sandboxd$/m.test(doc));
+    const pins = installer.match(/name: TEMPLATE_TAG\s+value: "[^"]*"/g) || [];
+    assert.ok(pins.length >= 1);
+    for (const pin of pins) assert.match(pin, /"sha-abcdef012345"$/);
+    assert.doesNotMatch(daemon, /name: TEMPLATE_TAG\b/);
     assert.match(updated.stdout, /image: "ghcr.io\/tuist\/sandboxd:sha-0123456789ab"/);
   });
 }

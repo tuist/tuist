@@ -12,6 +12,7 @@ defmodule Tuist.Kura.ReconcilerTest do
   alias Tuist.Kura.Deployment
   alias Tuist.Kura.Identity
   alias Tuist.Kura.Provisioner
+  alias Tuist.Kura.Provisioner.KubernetesController
   alias Tuist.Kura.Reconciler
   alias Tuist.Kura.Server
   alias Tuist.Kura.Workers.AwaitActivationWorker
@@ -30,6 +31,7 @@ defmodule Tuist.Kura.ReconcilerTest do
     # the kill-switch fallback now that orchestration is on by default.
     stub(Tuist.FeatureFlags, :kura_rollout_orchestration_enabled?, fn -> false end)
     stub(Provisioner, :public_url, fn _account, _server -> "http://localhost:4100" end)
+    stub(KubernetesController, :list_instances, fn _region -> {:ok, []} end)
     :ok
   end
 
@@ -337,7 +339,7 @@ defmodule Tuist.Kura.ReconcilerTest do
   test "refreshes an active private endpoint while its image deployment is still running" do
     {_account, server, deployment} = create_server()
     {:ok, server} = Kura.activate_server(server, deployment.image_tag)
-    server = server |> Ecto.Changeset.change(region: "scw-fr-par-runners") |> Repo.update!()
+    server = server |> Ecto.Changeset.change(region: "ber1-runners") |> Repo.update!()
     stub(Provisioner, :current_image_tag, fn _ -> {:ok, "older-image"} end)
     stub(Provisioner, :rollout, fn _, _ -> :ok end)
     reject(&Kura.activate_server/2)
@@ -351,26 +353,26 @@ defmodule Tuist.Kura.ReconcilerTest do
     assert Repo.get!(Server, server.id).status == :active
   end
 
-  test "refreshes a converged node-port server instead of re-activating it every tick" do
+  test "refreshes a converged private server instead of re-activating it every tick" do
     {_account, server, deployment} = create_server()
     {:ok, server} = Kura.activate_server(server, deployment.image_tag)
     mark_deployment_succeeded(deployment)
 
-    # Move the converged server into a node-port private region with its
-    # node-published dispatch URL. `public_url/2` renders the cluster-DNS
-    # template, which this never matches, so the pre-fix `endpoint_in_sync?/1`
-    # reported drift on every tick and re-activated the node (DB write +
-    # broadcast) instead of letting the node-port refresh path own the endpoint.
+    # Move the converged server into a private region with its gateway-published
+    # dispatch URL. `public_url/2` renders the cluster-DNS template, which this
+    # never matches, so the pre-fix `endpoint_in_sync?/1` reported drift on every
+    # tick and re-activated the node (DB write + broadcast) instead of letting
+    # the private endpoint refresh path own the endpoint.
     server =
       server
-      |> Ecto.Changeset.change(region: "scw-fr-par-runners", url: "http://172.16.0.5:32000")
+      |> Ecto.Changeset.change(region: "ber1-runners", url: "http://10.10.0.5:32000")
       |> Repo.update!()
 
     stub(Provisioner, :current_image_tag, fn _ -> {:ok, "0.5.2"} end)
     stub(Provisioner, :manifest_revision, fn _ -> {:ok, nil} end)
     stub(Provisioner, :current_manifest_revision, fn _ -> {:ok, "rev"} end)
 
-    # The fix routes a converged node-port server through the endpoint refresh,
+    # The fix routes a converged private server through the endpoint refresh,
     # not back through activation.
     reject(&Kura.activate_server/2)
 
@@ -381,7 +383,7 @@ defmodule Tuist.Kura.ReconcilerTest do
 
     assert :ok = Reconciler.reconcile()
 
-    assert %Server{status: :active, url: "http://172.16.0.5:32000"} = Repo.get!(Server, server.id)
+    assert %Server{status: :active, url: "http://10.10.0.5:32000"} = Repo.get!(Server, server.id)
   end
 
   test "re-applies the manifest when only the instance's claim moved" do
@@ -896,21 +898,23 @@ defmodule Tuist.Kura.ReconcilerTest do
   end
 
   test "schedules destruction for servers stranded in a retired region" do
-    {_account, server, _deployment} = create_server()
+    for region <- ["hetzner-staging-runners", "scw-fr-par-runners"] do
+      {_account, server, _deployment} = create_server()
 
-    {:ok, server} =
-      server
-      |> Ecto.Changeset.change(region: "hetzner-staging-runners")
-      |> Repo.update()
+      {:ok, server} =
+        server
+        |> Ecto.Changeset.change(region: region)
+        |> Repo.update()
 
-    stub(Provisioner, :current_image_tag, fn _server -> {:error, :not_found} end)
+      stub(Provisioner, :current_image_tag, fn _server -> {:error, :not_found} end)
 
-    Reconciler.reconcile()
+      Reconciler.reconcile()
 
-    # A retired region only stays in the catalog so its leftovers can be torn
-    # down. Without this the row keeps its status forever and its pod sits
-    # unschedulable against a node pool that was deleted with the region.
-    assert %Server{status: :destroyed} = Repo.reload!(server)
+      # A retired region only stays in the catalog so its leftovers can be torn
+      # down. Without this the row keeps its status forever and its pod sits
+      # unschedulable against a node pool that was deleted with the region.
+      assert %Server{status: :destroyed} = Repo.reload!(server)
+    end
   end
 
   test "leaves servers in live regions alone" do
@@ -1178,6 +1182,60 @@ defmodule Tuist.Kura.ReconcilerTest do
     server
   end
 
+  describe "orphaned instances" do
+    setup do
+      stub(Provisioner, :current_image_tag, fn _server -> {:error, :not_found} end)
+      stub(Provisioner, :rollout, fn _server, _inputs -> :ok end)
+      :ok
+    end
+
+    test "deletes only server-applied instances past the grace period that no live server owns" do
+      {_account, live, _deployment} = create_server()
+      other_account = Accounts.get_account_from_user(AccountsFixtures.user_fixture())
+
+      {:ok, destroyed} =
+        %{
+          account_id: other_account.id,
+          region: "local-controller",
+          provisioner_node_ref: "kura-destroyed-local-controller"
+        }
+        |> Server.create_changeset()
+        |> Repo.insert()
+
+      {:ok, destroyed} = Kura.destroy_server(destroyed)
+      {:ok, _} = Kura.mark_destroyed(destroyed)
+
+      old = DateTime.utc_now() |> DateTime.add(-16 * 60, :second) |> DateTime.to_iso8601()
+      fresh = DateTime.utc_now() |> DateTime.add(-60, :second) |> DateTime.to_iso8601()
+
+      stub(KubernetesController, :list_instances, fn _region ->
+        {:ok,
+         [
+           kura_instance(live.provisioner_node_ref, created: old),
+           kura_instance("kura-deleted-account-local-controller", created: old),
+           kura_instance(destroyed.provisioner_node_ref, created: old),
+           kura_instance("kura-just-applied-local-controller", created: fresh),
+           kura_instance("kura-helm-local-controller", created: old, manager: "helm"),
+           kura_instance("kura-other-region-1", created: old, region: "eu-west"),
+           kura_instance("kura-deleting-local-controller", created: old, deleting: true)
+         ]}
+      end)
+
+      test_pid = self()
+
+      stub(KubernetesController, :destroy, fn name, region ->
+        send(test_pid, {:destroyed, name, region.id})
+        :ok
+      end)
+
+      assert :ok = Reconciler.reconcile()
+
+      assert_received {:destroyed, "kura-deleted-account-local-controller", "local-controller"}
+      assert_received {:destroyed, "kura-destroyed-local-controller", "local-controller"}
+      refute_received {:destroyed, _name, _region}
+    end
+  end
+
   describe "reconcile_server/1" do
     test "applies one server's open deployment without waiting for the tick" do
       {_account, server, deployment} = create_server()
@@ -1267,6 +1325,20 @@ defmodule Tuist.Kura.ReconcilerTest do
       })
 
     {account, server, List.first(server.deployments)}
+  end
+
+  defp kura_instance(name, opts) do
+    metadata = %{
+      "name" => name,
+      "labels" => %{"tuist.dev/region" => Keyword.get(opts, :region, "local-controller")},
+      "creationTimestamp" => Keyword.fetch!(opts, :created),
+      "managedFields" => [%{"manager" => Keyword.get(opts, :manager, "tuist-server"), "operation" => "Apply"}]
+    }
+
+    metadata =
+      if Keyword.get(opts, :deleting), do: Map.put(metadata, "deletionTimestamp", opts[:created]), else: metadata
+
+    %{"metadata" => metadata}
   end
 
   defp mark_deployment_succeeded(deployment) do

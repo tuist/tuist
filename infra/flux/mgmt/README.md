@@ -2,22 +2,23 @@
 
 Flux reconciles management-cluster desired state from git onto the
 self-hosted CAPI + caph **management cluster** (three-node Talos). This is
-**Pillar 1** of [hive/specs/72](https://hive.tuist.dev/specs/72): continuous
+**Pillar 1** of [spec 72](https://atlas.tuist.dev/engineering/specs/72): continuous
 GitOps reconciliation, so drift is corrected on an interval instead of only
 on merge, and no routine change needs the break-glass kubeconfig.
 
-Health alerting is a separate, independent path — **Pillar 2**, Grafana
-Cloud (`infra/helm/k8s-monitoring/values-management.yaml` +
-`infra/helm/k8s-monitoring/alerts.md`). A GitOps dashboard is not the health
-mechanism; a degraded control plane pages via Grafana Cloud.
+Health alerting is a separate, independent path — **Pillar 2**
+(`infra/helm/k8s-monitoring/values-management.yaml` +
+`infra/helm/k8s-monitoring/alerts.md`): metrics are stored in management's own
+Pulse, and Grafana Cloud evaluates the rules over them. A GitOps dashboard is
+not the health mechanism; a degraded control plane pages via Grafana Cloud.
 
 ## What Flux owns (and deliberately does not)
 
 | Owned by Flux | Kept on `mgmt-cluster-apply.yml` |
 |---|---|
 | `tuist-staging`, `tuist-canary`, `tuist` (production) | `clusterclass-tuist.yaml`, `bare-metal*.yaml` (immutable templates — the delete-and-apply fallback for `field is immutable` can't be reproduced by a Kustomization) |
-| tenants `hive-production`, `once-production`, `atlas-production` | `cluster-pentest.yaml` (isolated security-assessment cluster) |
-| Cloudflare operator Helm release and `tuist.dev` rate-limit configuration | the other mgmt-side workloads (etcd-snapshot, tailscale, autoscaler, hetzner-robot-controller) |
+| tenant `atlas-production` | `cluster-pentest.yaml` (isolated security-assessment cluster) |
+| Cloudflare operator Helm release and `tuist.dev` rate-limit configuration; management's own Pulse and its Grafana PDC agent | the other mgmt-side workloads (etcd-snapshot, tailscale, autoscaler, hetzner-robot-controller) |
 
 One Flux `Kustomization` per cluster (`cluster-*.yaml` here), each `path`
 scoped to a single `workloads/<cluster>/` subdir. Key invariants:
@@ -58,6 +59,18 @@ version in a reviewed PR; restore the range only when resuming upgrades.
 Do not change the image independently of its chart or deploy another Helm
 release alongside the existing `cloudflare-operator` release.
 
+`pulse.yaml` installs management's own Pulse (`infra/flux/pulse`): the
+`infra/helm/pulse` chart read from this GitRepository at Flux's revision,
+with `values-management.yaml`, as release `pulse` in `observability`. It waits
+for the release, so a missing `tuist-k8s-mgmt` vault item fails only this
+child. `pulse-pdc.yaml` runs Grafana Cloud's PDC agent for it
+(`infra/flux/pulse-pdc`) without waiting, so a missing `PDC_AGENT` token never
+holds Pulse back. `mgmt-cluster-apply.yml` creates its in-cluster `pulse-auth`
+login and removes the legacy Elixir release. The chart is versioned by commit,
+so every main commit runs a no-op Helm upgrade; a failed one (for example while
+`tuist-mgmt` is down) only marks this release not Ready until the next commit.
+Roll back by reverting the chart or values in git.
+
 The adopted rate-limit resource starts in `read_only`. That mode deliberately
 reports `Ready=False`, so the configuration Kustomization does not wait on
 resource health. Before changing it to `active`, inspect the proposed change:
@@ -89,7 +102,7 @@ kubeconfig and confirm you are on mgmt before anything else; only the mgmt
 cluster serves the CAPI CRDs:
 
 ```bash
-op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt \
+op document get "kubeconfig: tuist-mgmt" --vault tuist-k8s-mgmt-admin \
   --output ./mgmt.kubeconfig && chmod 600 ./mgmt.kubeconfig
 export KUBECONFIG=./mgmt.kubeconfig
 kubectl get clusters.cluster.x-k8s.io -A   # errors on a workload cluster
@@ -226,7 +239,7 @@ empty diff means the first sync changes nothing; anything else is a live
 mutation you are about to make unattended.
 
 ```bash
-for c in staging canary production hive once atlas; do
+for c in staging canary production atlas; do
   echo "== $c =="
   kubectl kustomize "infra/k8s/clusters/workloads/$c" | kubectl diff -f - || true
 done

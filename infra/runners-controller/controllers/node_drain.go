@@ -114,7 +114,7 @@ func drainingNodePredicate() predicate.Predicate {
 			return false
 		}
 		return node.Spec.Unschedulable || !node.DeletionTimestamp.IsZero() || hasPowerBudgetTaint(node) ||
-			nodeNotReady(node)
+			hasDiskGuardTaint(node) || nodeNotReady(node)
 	})
 }
 
@@ -151,7 +151,9 @@ func (r *RunnerPoolReconciler) enqueueAllRunnerPools(ctx context.Context, _ clie
 // A rack mini held by its power budget (powerBudgetTaintKey) counts too:
 // the runners it already holds are what would otherwise keep starting jobs on
 // a chain over its breaker's budget. Its jobs finish, and the autoscaler
-// replaces its idle runners on hosts that are not held.
+// replaces its idle runners on hosts that are not held. A Linux host held for
+// low disk (diskGuardTaintKey) is retired the same way, since the next job an
+// idle runner claims writes more to the filling disk.
 //
 // So does a node NotReady for nodeUnreachableRetireAfter, such as every mini
 // of a rack site that went dark: its idle runners cannot claim, and until they
@@ -173,5 +175,5 @@ func (r *RunnerPoolReconciler) nodeIsDraining(ctx context.Context, name string) 
 		return false, fmt.Errorf("get node %s: %w", name, err)
 	}
 	return node.Spec.Unschedulable || !node.DeletionTimestamp.IsZero() || hasPowerBudgetTaint(node) ||
-		nodeUnreachable(node, r.now()), nil
+		hasDiskGuardTaint(node) || nodeUnreachable(node, r.now()), nil
 }

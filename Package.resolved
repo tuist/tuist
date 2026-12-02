@@ -1,5 +1,5 @@
 {
-  "originHash" : "b01f0d57643a2a2df227afe2811e492e421cdcf9d85b23c372210df0a38814b5",
+  "originHash" : "36bbb7c932488f466b44b48691348a8114367d14604a644e846a26982eb9da72",
   "pins" : [
     {
       "identity" : "1024jp.gzipswift",
@@ -543,6 +543,15 @@
       }
     },
     {
+      "identity" : "snapshots",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tuist/snapshots",
+      "state" : {
+        "revision" : "10a89665c735325c78fe7717711ae3228aa29091",
+        "version" : "0.1.0"
+      }
+    },
+    {
       "identity" : "sparkle-project.Sparkle",
       "kind" : "registry",
       "location" : "",
@@ -707,7 +716,7 @@
       "kind" : "registry",
       "location" : "",
       "state" : {
-        "version" : "0.5.0"
+        "version" : "0.5.3"
       }
     },
     {

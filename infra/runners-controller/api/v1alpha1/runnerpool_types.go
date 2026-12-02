@@ -111,6 +111,16 @@ type RunnerPoolSpec struct {
 	// +kubebuilder:default=14336
 	PodMemoryMB int32 `json:"podMemoryMB,omitempty"`
 
+	// PodDiskGB grows a macOS runner VM's disk to this many decimal GB
+	// before it boots (tart-kubelet's `tart set --disk-size`, from the
+	// Pod's `tuist.dev/guest-disk-gb` annotation); the guest grows its
+	// APFS container into the space. Zero keeps the image's disk. It can
+	// only grow the image's, and costs the host disk only as a job writes.
+	// Ignored for Linux pools.
+	// +kubebuilder:validation:Minimum=0
+	// +optional
+	PodDiskGB int32 `json:"podDiskGB,omitempty"`
+
 	// RuntimeClass, when set, is stamped on the runner Pod's
 	// `spec.runtimeClassName`. The chart's `kata-qemu` RuntimeClass
 	// wraps each Pod in a microVM with its own kernel — required on
@@ -148,6 +158,16 @@ type RunnerPoolSpec struct {
 	// those hosts allocate whole physical cores of two threads each.
 	// +optional
 	ExclusiveCPUs bool `json:"exclusiveCPUs,omitempty"`
+
+	// GuestVCPUs caps how many CPUs an exclusive-CPU runner's guest brings
+	// online (`maxcpus=` on the Kata guest kernel command line). The host
+	// counts SMT threads as CPUs, so an exclusive Pod of podCPUMilli 8000 is
+	// four whole cores of two threads each; with GuestVCPUs 4 the guest runs
+	// one vCPU per core and the sibling threads stay idle, which gives the
+	// job four cores of throughput instead of two. Requires ExclusiveCPUs and
+	// at most podCPUMilli/1000. Zero leaves every CPU online.
+	// +optional
+	GuestVCPUs int32 `json:"guestVCPUs,omitempty"`
 
 	// Provisioning bounds how many Linux Kata sandboxes may be starting at
 	// once across pools that share this pool's FleetSelector, and how long a
@@ -258,6 +278,15 @@ type RunnerPoolAutoscaling struct {
 	// turns the learned floor off, leaving only MinWarmPoolFloor.
 	// +optional
 	MaxLearnedWarmPoolFloor int32 `json:"maxLearnedWarmPoolFloor,omitempty"`
+
+	// ProtectFloorFromSandboxes keeps the pool's MinWarmPoolFloor idle
+	// runners on Linux from being reclaimed by sandbox carve-outs: they are
+	// not reported as reclaimable CPU or memory and are never retired for a
+	// carve-out's growth. A runner that fills a whole host then holds that
+	// host whole, so the shape always has seats for its floor. Warm runners
+	// above the floor stay reclaimable.
+	// +optional
+	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
 
 	// MaxReplicas is the hard ceiling on the autoscaler-driven
 	// `spec.replicas` value. 0 disables autoscaling-driven scale

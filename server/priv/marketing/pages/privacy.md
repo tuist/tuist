@@ -1,7 +1,7 @@
 ---
 title: Privacy policy
 description: This privacy policy governs your use of the application located at https://tuist.dev and any related services provided by Tuist.
-last_updated: 2023-10-23
+last_updated: 2026-11-19
 ---
 
 Your privacy is important to us. It is Tuist’s policy to respect your privacy and comply with any applicable law and regulation regarding any personal information we may collect about you, including across our application, [https://tuist.dev](https://tuist.dev), and other sites we own and operate.
@@ -24,6 +24,14 @@ Our servers may log standard data provided by your web browser, such as IP addre
 ### Device Data
 
 We may collect information about your device, including device type and operating system. This information depends on the individual settings of your device.
+
+### Website Analytics
+
+To understand how our website is used, we count page visits without cookies or any other storage on your device. When a page loads, your browser sends us the page address and the address of the page that linked to it, including any campaign parameters (such as `utm_source`) in the link.
+
+To count unique visitors per day, we combine a random value that changes every day with the website's domain, your IP address and your browser's user agent, and turn them into a one-way hash. We store only that hash, never your IP address or user agent. The random value is deleted shortly after each day ends (UTC), after which nobody, including us, can link a hash to an IP address, and the same browser gets a different hash every day. This means we cannot follow a visitor from one day to the next or across other websites.
+
+We use this data only for aggregate statistics about our website, such as how many people visited a page and where they came from, on the basis of our legitimate interest in understanding and improving our website. It is kept for up to two years.
 
 ### Personal Information
 
@@ -59,7 +67,6 @@ We do not target our services to children under the age of 13 and do not knowing
 
 We may disclose personal information to third parties, including service providers, partners, and regulatory authorities, as necessary. Third parties we currently use include:
 
-- AppSignal
 - Stripe
 
 ### Your Rights and Controlling Your Personal Information

@@ -427,6 +427,75 @@ defmodule TuistWeb.API.CacheControllerTest do
              ]
     end
 
+    test "warns earlier CLIs that the legacy cache nodes they are handed shut down", %{conn: conn} do
+      # Given
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Tuist.Environment, :cache_endpoints, fn -> ["https://default.tuist.dev"] end)
+      user = AccountsFixtures.user_fixture()
+      account = Accounts.get_account_from_user(user)
+      KuraFixtures.active_server_fixture(account, url: "https://kura-cache.example.com")
+
+      request = fn feature_flags ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> Headers.put_cli_version("4.208.0")
+        |> Headers.put_client_feature_flags(feature_flags)
+        |> get(~p"/api/cache/endpoints?account_handle=#{account.name}")
+      end
+
+      warnings = fn conn ->
+        case get_resp_header(conn, "x-tuist-warnings") do
+          [header] -> header |> Base.decode64!() |> JSON.decode!()
+          [] -> []
+        end
+      end
+
+      # When
+      legacy = request.([])
+      kura = request.(["kura"])
+
+      # Then
+      assert json_response(legacy, :ok)["endpoints"] == ["https://default.tuist.dev"]
+      assert Enum.any?(warnings.(legacy), &(&1 =~ "legacy cache servers that shut down on January 15, 2027"))
+      assert json_response(kura, :ok)["endpoints"] == ["https://kura-cache.example.com"]
+      refute Enum.any?(warnings.(kura), &(&1 =~ "legacy cache servers"))
+    end
+
+    test "hands earlier clients the stable Kura hostname for accounts moved off the legacy cache nodes", %{conn: conn} do
+      # Given
+      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
+      stub(Tuist.Environment, :env, fn -> :prod end)
+      stub(Tuist.Environment, :cache_endpoints, fn -> ["https://default.tuist.dev"] end)
+      moved_user = AccountsFixtures.user_fixture()
+      moved = Accounts.get_account_from_user(moved_user)
+      KuraFixtures.active_server_fixture(moved, url: "https://kura-cache.example.com")
+      FunWithFlags.enable(:legacy_cache_clients_on_kura, for_actor: moved)
+      other_user = AccountsFixtures.user_fixture()
+      other = Accounts.get_account_from_user(other_user)
+
+      request = fn user, account, version, feature_flags ->
+        conn
+        |> Authentication.put_current_user(user)
+        |> Headers.put_cli_version(version)
+        |> Headers.put_client_feature_flags(feature_flags)
+        |> get(~p"/api/cache/endpoints?account_handle=#{account.name}")
+      end
+
+      # When
+      legacy = request.(moved_user, moved, "4.208.0", [])
+      kura_flag = request.(moved_user, moved, "4.208.0", ["kura"])
+      current = request.(moved_user, moved, "4.209.0", [])
+      unflagged = request.(other_user, other, "4.208.0", [])
+
+      # Then
+      stable = "https://#{String.downcase(moved.name)}.cache.tuist.dev"
+      assert json_response(legacy, :ok) == %{"endpoints" => [stable], "provisioning" => false}
+      assert get_resp_header(legacy, "x-tuist-warnings") == []
+      assert json_response(kura_flag, :ok)["endpoints"] == [stable]
+      assert json_response(current, :ok)["endpoints"] == ["https://kura-cache.example.com"]
+      assert json_response(unflagged, :ok)["endpoints"] == ["https://default.tuist.dev"]
+    end
+
     test "keeps routing earlier CLIs by the kura client feature flag", %{conn: conn} do
       # Given
       stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
@@ -980,11 +1049,11 @@ defmodule TuistWeb.API.CacheControllerTest do
       cases = [
         {account_token.(["project:cache:read"]), project, handle, true, false},
         {account_token.(["project:previews:read"]), project, handle, false, false},
-        {viewer.token, project, handle, true, false},
-        {member.token, tokens_only_project, tokens_only_handle, true, false},
+        {AccountsFixtures.user_access_token(viewer), project, handle, true, false},
+        {AccountsFixtures.user_access_token(member), tokens_only_project, tokens_only_handle, true, false},
         # Controls: the same reach with write access keeps it.
         {account_token.(["project:cache:write"]), project, handle, true, true},
-        {admin.token, project, handle, true, true}
+        {AccountsFixtures.user_access_token(admin), project, handle, true, true}
       ]
 
       for {credential, project, handle, may_read, may_write} <- cases do
@@ -1234,6 +1303,87 @@ defmodule TuistWeb.API.CacheControllerTest do
       # Then
       response = json_response(conn, 404)
       assert [%{"code" => "not_found", "message" => "The artifact was not found"}] = response["errors"]
+    end
+  end
+
+  describe "legacy cache object keys" do
+    # `hash` and `name` become key segments under the caller's project prefix,
+    # so a `/` or a dot segment would address another project's or bucket's keys.
+    for {field, value} <- [
+          {"hash", "../../../victim/app/builds/victimhash"},
+          {"hash", ".."},
+          {"hash", "."},
+          {"name", "../../other/Victim.zip"},
+          {"name", "nested/name"},
+          {"name", "back\\slash"},
+          {"name", "nul\0byte"},
+          {"name", "trailing\n"},
+          {"name", ""}
+        ] do
+      test "rejects #{field} #{inspect(value)} before reaching storage", %{conn: conn, cache: cache} do
+        project = ProjectsFixtures.project_fixture()
+        {:ok, account} = Accounts.get_account_by_id(project.account_id)
+
+        params =
+          Map.put(
+            %{
+              "hash" => "hash",
+              "name" => "name",
+              "project_id" => "#{account.name}/#{project.name}",
+              "cache_category" => "builds"
+            },
+            unquote(field),
+            unquote(value)
+          )
+
+        query = fn extra -> params |> Map.merge(extra) |> URI.encode_query() end
+
+        reject(&Storage.object_exists?/2)
+        reject(&Storage.generate_download_url/3)
+        reject(&Storage.multipart_start/2)
+        reject(&Storage.multipart_generate_url/5)
+        reject(&Storage.multipart_complete_upload/4)
+
+        conn = conn |> Authentication.put_current_project(project) |> assign(:cache, cache)
+
+        for request <- [
+              &get(&1, "/api/cache?#{query.(%{})}"),
+              &get(&1, "/api/cache/exists?#{query.(%{})}"),
+              &post(&1, "/api/cache/multipart/start?#{query.(%{})}"),
+              &post(&1, "/api/cache/multipart/generate-url?#{query.(%{"upload_id" => "1234", "part_number" => "1"})}"),
+              &(&1
+                |> put_req_header("content-type", "application/json")
+                |> post("/api/cache/multipart/complete?#{query.(%{"upload_id" => "1234"})}",
+                  parts: [%{part_number: 1, etag: "etag"}]
+                ))
+            ] do
+          response = request.(conn)
+          assert json_response(response, 400) == %{"message" => "The request has missing or invalid parameters"}
+          assert get_resp_header(response, "x-tuist-signature") == ["tuist"]
+        end
+      end
+    end
+
+    test "accepts dots inside a segment", %{conn: conn, cache: cache} do
+      project = ProjectsFixtures.project_fixture()
+      {:ok, account} = Accounts.get_account_by_id(project.account_id)
+      project_slug = "#{account.name}/#{project.name}"
+      object_key = "#{project_slug}/builds/a..b/Framework.xcframework.zip"
+
+      expect(Storage, :object_exists?, fn ^object_key, _ -> true end)
+
+      conn =
+        conn
+        |> Authentication.put_current_project(project)
+        |> assign(:cache, cache)
+        |> get(~p"/api/cache/exists",
+          hash: "a..b",
+          name: "Framework.xcframework.zip",
+          project_id: project_slug,
+          cache_category: "builds"
+        )
+
+      assert json_response(conn, 200)["status"] == "success"
     end
   end
 

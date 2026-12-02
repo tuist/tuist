@@ -17,20 +17,25 @@ import (
 	"github.com/tuist/tuist/infra/cluster-api-provider-tuist/internal/sshd"
 )
 
-// linuxCloudInitOptions parameterizes the self-join bootstrap across the two
-// Linux machine kinds. The regular Instance kind uses the zero value
-// (root user, no PN VLAN bring-up), delivered as cloud-init user-data; the
-// Elastic Metal kind sets BootstrapUser ("ubuntu") and PrivateNetworkVLAN so
-// the rendered script escalates with sudo and materializes the tagged-VLAN
-// interface before kubelet starts, delivered over SSH.
+// linuxCloudInitOptions parameterizes the self-join bootstrap across the Linux
+// machine kinds. The zero value renders a root-user join; a non-root
+// BootstrapUser (OVH's "ubuntu") makes the rendered script escalate with sudo.
 type linuxCloudInitOptions struct {
 	// NodeName is the kubelet --hostname-override so the Node name matches
 	// the Machine.
 	NodeName string
 
 	// KubeconfigYAML is the rendered kubelet kubeconfig (token-based, from
-	// kubeconfig.Builder).
+	// kubeconfig.Builder). Empty with NodeCertificates.
 	KubeconfigYAML string
+
+	// NodeCertificates joins the kubelet as system:node:<NodeName> with a
+	// client certificate it requests with BootstrapKubeconfigYAML (a one-hour
+	// kubeadm bootstrap token) and rotates, instead of a ServiceAccount bound
+	// to system:node. The Node authorizer and NodeRestriction scope only that
+	// identity; a ServiceAccount bound to system:node reads every Secret.
+	NodeCertificates        bool
+	BootstrapKubeconfigYAML string
 
 	// ClusterCAPEM is the cluster CA bundle (PEM). When set, the bootstrap
 	// writes it to kubeletClientCAPath and points the kubelet's
@@ -63,18 +68,17 @@ type linuxCloudInitOptions struct {
 	// containerd's config rather than replacing the runtime.
 	KataRuntime bool
 
+	// KataBlockRootfs gives kata-qemu containers a devmapper rootfs over
+	// virtio-blk instead of virtiofs. Bootstrap-time only; see
+	// kataBlockRootfsSetup.
+	KataBlockRootfs bool
+
 	// BootstrapUser is the OS login user the install lands on. Empty (the
 	// Instance default) means the bootstrap runs directly as root with no
-	// privilege-escalation prefix. A non-root value (Elastic Metal's
-	// "ubuntu") prefixes every privileged command with sudo, since the
-	// bare-metal Ubuntu install logs in as that user.
+	// privilege-escalation prefix. A non-root value (OVH's "ubuntu")
+	// prefixes every privileged command with sudo, since the bare-metal
+	// Ubuntu install logs in as that user.
 	BootstrapUser string
-
-	// PrivateNetworkVLAN, when non-zero, makes the bootstrap bring up the
-	// Private Network as a tagged VLAN on the primary NIC and DHCP it before
-	// kubelet starts. Instances leave this 0: their PN arrives as an
-	// auto-DHCP'd second interface, so no host-side VLAN setup is needed.
-	PrivateNetworkVLAN uint32
 
 	// ClusterDNS is the workload cluster's kube-dns ClusterIP, set as the
 	// kubelet's clusterDNS so pods resolve in-cluster Services (e.g. the kura
@@ -172,9 +176,9 @@ RebootWatchdogSec=5min
 // on every box until the disk was full: on 2026-11-04 the Gravelines runners
 // held 51 linux-runner versions each, about 300 GB unpacked, and one crossed
 // the eviction threshold. A day matches tart-kubelet's idle retention for
-// macOS goldens. The percentage thresholds stay at their defaults because the
-// Kura cache boxes share this config and run /data near 80% by design: a lower
-// threshold would empty their image store on every GC pass. The kubelet keeps
+// macOS goldens. Kura cache boxes keep the default percentage thresholds because
+// they run /data near 80% by design: a lower threshold would empty their image
+// store on every GC pass. Kata hosts override them in kubeletConfig. The kubelet keeps
 // last-use times in memory, so a restart (including this config's re-push)
 // starts every unused image's day over.
 // kubeletConfigContent writes it ahead of the reservations, where it sat before
@@ -248,7 +252,17 @@ featureGates:
   MemoryQoS: true
 `
 	if podLevelResourceManagers {
-		block += "  PodLevelResourceManagers: true\n"
+		// InPlacePodLevelResourcesVerticalScaling (beta, on by default in
+		// v1.36) has the kubelet report a Pod-level budget in status.resources
+		// and status.allocatedResources from the Pod's cgroup, which already
+		// holds the RuntimeClass overhead. The scheduler takes the larger of
+		// spec and status and then adds the overhead again (component-helpers
+		// resource.PodRequests), so every running Kata runner with a Pod-level
+		// budget held its overhead twice: a 2 vCPU / 8 GiB runner counted
+		// 16 GiB, not 12. Nothing resizes Pod-level budgets here (sandboxd
+		// resizes containers), so the kubelet leaves those fields unset and
+		// the scheduler counts spec plus overhead once.
+		block += "  PodLevelResourceManagers: true\n  InPlacePodLevelResourcesVerticalScaling: false\n"
 	}
 	block += "memoryThrottlingFactor: 1.0\n"
 	if kubeletMinorAtLeast(k8sMinor, 36) {
@@ -288,13 +302,6 @@ func podLevelResourceManagers(k8sMinor string, kata bool) bool {
 	return kata && kubeletMinorAtLeast(k8sMinor, 36)
 }
 
-// reservedSystemCPUsPlaceholder stands in for the reserved CPU list in the
-// rendered config. Which logical CPUs share a physical core depends on the box
-// (cpu0's sibling is cpu16 on a 16-core Ryzen, cpu1 elsewhere), so
-// kubeletCPUManagerSetup substitutes it from the host's topology. Keeping the
-// placeholder in the rendered text keeps desiredKubeletConfigHash host-agnostic.
-const reservedSystemCPUsPlaceholder = "__TUIST_RESERVED_SYSTEM_CPUS__"
-
 // kubeletReservationBlock holds daemon CPU and memory back from allocatable.
 //
 // On Kata runner hosts (exclusiveCPUs) the kubelet runs the static CPU manager,
@@ -302,11 +309,15 @@ const reservedSystemCPUsPlaceholder = "__TUIST_RESERVED_SYSTEM_CPUS__"
 // keeps every other container on the shared pool. full-pcpus-only makes those
 // cores whole physical cores, so a runner never shares a hyperthread sibling,
 // and rejects a request that is not a multiple of the SMT level. The daemon CPU
-// reservation becomes one whole core (cpu0 and its sibling) instead of
-// 500m + 500m spread across the box: the static policy reserves CPUs by id, and
-// kubeletCPUManagerSetup pins system.slice to that core so kubelet, containerd
-// and sshd stay off the cores Pods get. Allocatable CPU drops by one on a box
-// with two threads per core.
+// reservation is cpu0 alone instead of 500m + 500m spread across the box, and
+// kubeletCPUManagerSetup pins system.slice to cpu0's whole core so kubelet,
+// containerd and sshd stay off the cores Pods get. The kubelet keeps cpu0's
+// sibling out of exclusive assignment too (it counts every core with a
+// reserved thread as reserved), so the sibling stays in the shared pool:
+// allocatable is 31 of 32 and exclusive Pods can take the other 15 whole
+// cores, which is what a 16 vCPU runner with 15 dedicated cores needs.
+// Reserving the whole core made allocatable 30, one CPU short of 15 cores
+// beside the shared Pods.
 //
 // podLevelResourceManagers adds the Topology Manager with pod scope, which is
 // what makes the CPU manager allocate a Pod's `.spec.resources` as one set
@@ -329,7 +340,7 @@ kubeReserved:
   memory: 1Gi
 kubeReserved:
   memory: 1Gi
-reservedSystemCPUs: "` + reservedSystemCPUsPlaceholder + `"
+reservedSystemCPUs: "0"
 cpuManagerPolicy: static
 cpuManagerPolicyOptions:
   full-pcpus-only: "true"
@@ -347,8 +358,9 @@ topologyManagerScope: pod
 const kubeletCPUStatePath = "/var/lib/kubelet/cpu_manager_state"
 
 // kubeletCPUManagerSetup finishes the static CPU manager config written to
-// /var/lib/kubelet/config.yaml just before it: it resolves the reserved core
-// from the host's topology and pins system.slice to it. It runs after the
+// /var/lib/kubelet/config.yaml just before it: it pins system.slice to cpu0's
+// whole core, read from the host's topology (cpu0's sibling is cpu16 on a
+// 16-core Ryzen, cpu1 elsewhere). It runs after the
 // self-join's config write and after the drift loop's re-push.
 //
 // The checkpoint guard is what makes the re-push safe on nodes that joined
@@ -371,14 +383,13 @@ if [ -e "$state" ] && ! grep -q '"policyName":"static"' "$state"; then
 %[3]sTUIST_KUBELET_SHARED_CPUS
   exit 0
 fi
-reserved="$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)"
-case "$reserved" in
-  ''|*[!0-9,-]*) echo "tuist: unexpected cpu0 siblings '$reserved'" >&2; exit 1 ;;
+core="$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)"
+case "$core" in
+  ''|*[!0-9,-]*) echo "tuist: unexpected cpu0 siblings '$core'" >&2; exit 1 ;;
 esac
-sed -i "s/%[4]s/$reserved/" "$config"
-systemctl set-property system.slice AllowedCPUs="$reserved"
+systemctl set-property system.slice AllowedCPUs="$core"
 TUIST_KUBELET_CPUS
-`, sudo, kubeletCPUStatePath, ensureTrailingNewline(sharedConfig), reservedSystemCPUsPlaceholder)
+`, sudo, kubeletCPUStatePath, ensureTrailingNewline(sharedConfig))
 }
 
 // kubeletCPUSetupFor renders kubeletCPUManagerSetup for hosts that run the
@@ -387,7 +398,7 @@ func kubeletCPUSetupFor(sudo string, opts linuxCloudInitOptions) string {
 	if !opts.KataRuntime {
 		return ""
 	}
-	return kubeletCPUManagerSetup(sudo, kubeletConfigContent(opts.ClusterDNS, clientCAFilePath(opts), opts.K8sMinor, false))
+	return kubeletCPUManagerSetup(sudo, opts.kubeletConfig(opts.ClusterDNS, false))
 }
 
 // kubeletConfigContent renders the KubeletConfiguration for the self-join
@@ -457,10 +468,40 @@ func clientCAFilePath(opts linuxCloudInitOptions) string {
 	return kubeletClientCAPath
 }
 
+// kubeletConfig renders config.yaml for these options. With NodeCertificates
+// the kubelet rotates its client certificate; every writer of config.yaml goes
+// through here, so none drops the rotation and lets the certificate lapse.
+func (opts linuxCloudInitOptions) kubeletConfig(clusterDNS string, exclusiveCPUs bool) string {
+	config := kubeletConfigContent(clusterDNS, clientCAFilePath(opts), opts.K8sMinor, exclusiveCPUs) + kubeletIdentityConfig(opts.NodeCertificates)
+	if opts.KataRuntime {
+		// Reclaim unused images before the host's disk guard holds admission at
+		// 80% used (cleared at 75%). Age-based GC alone cannot do this after a
+		// kubelet restart resets last-use times. Keep this on legacy shared-CPU
+		// Kata hosts too: CPU policy does not change their disk consumers.
+		config += "imageGCHighThresholdPercent: 70\nimageGCLowThresholdPercent: 65\n"
+	}
+	return config
+}
+
+func kubeletIdentityConfig(certificates bool) string {
+	if !certificates {
+		return ""
+	}
+	return "rotateCertificates: true\n"
+}
+
+// kubeletBootstrapKubeconfigPath is where a certificate-joined kubelet finds
+// the bootstrap token it requests its first client certificate with.
+const kubeletBootstrapKubeconfigPath = "/var/lib/kubelet/bootstrap-kubeconfig"
+
 // kubeletUnitContent renders the kubelet systemd unit with the node's
 // hostname-override, any register-with-taints argument, and the
 // node.cluster.x-k8s.io/instance-type label (provider-specific).
-func kubeletUnitContent(nodeName, taintArg, instanceType, extraNodeLabels string) string {
+func kubeletUnitContent(nodeName, taintArg, instanceType, extraNodeLabels string, certificates bool) string {
+	bootstrapArg := ""
+	if certificates {
+		bootstrapArg = "  --bootstrap-kubeconfig=" + kubeletBootstrapKubeconfigPath + " \\\n"
+	}
 	return fmt.Sprintf(`[Unit]
 Description=kubelet (tuist runner-cache node)
 After=containerd.service network-online.target
@@ -468,15 +509,15 @@ Wants=containerd.service network-online.target
 [Service]
 ExecStart=/usr/bin/kubelet \
   --kubeconfig=/var/lib/kubelet/kubeconfig \
-  --config=/var/lib/kubelet/config.yaml \
+%[5]s  --config=/var/lib/kubelet/config.yaml \
   --container-runtime-endpoint=unix:///run/containerd/containerd.sock \
-  --hostname-override=%s \
-  %s--node-labels=node.cluster.x-k8s.io/instance-type=%s%s
+  --hostname-override=%[1]s \
+  %[2]s--node-labels=node.cluster.x-k8s.io/instance-type=%[3]s%[4]s
 Restart=always
 RestartSec=5
 [Install]
 WantedBy=multi-user.target
-`, nodeName, taintArg, instanceType, extraNodeLabels)
+`, nodeName, taintArg, instanceType, extraNodeLabels, bootstrapArg)
 }
 
 // instanceTypeOrDefault keeps the Scaleway kinds rendering the original
@@ -491,11 +532,10 @@ func instanceTypeOrDefault(t string) string {
 // bootstrapBody renders the post-write_files bootstrap steps (swap off, kernel
 // modules, containerd, kubelet install + enable), shared by the cloud-init and
 // SSH-script forms. sudo/sudoE are the privilege-escalation prefixes (empty for
-// root), writeFile redirects into root-owned paths, and vlanSetup optionally
-// brings the PN VLAN up first. The leading indent prefix is supplied by the
-// caller so it nests correctly under cloud-init's YAML block or stands alone in
-// a bare script.
-func bootstrapBody(k8sMinor, sudo, sudoE string, writeFile func(producer, path string) string, vlanSetup, kataSetup, containerdQuota, kubeletCPUs string) string {
+// root), and writeFile redirects into root-owned paths. The leading indent
+// prefix is supplied by the caller so it nests correctly under cloud-init's YAML
+// block or stands alone in a bare script.
+func bootstrapBody(k8sMinor, sudo, sudoE string, writeFile func(producer, path string) string, kataSetup, containerdQuota, kubeletCPUs string) string {
 	// Pipe `containerd config default` through sed so the rendered config sets
 	// the CRI registry config_path to /etc/containerd/certs.d. containerd v2
 	// emits an empty `[plugins."io.containerd.grpc.v1.cri".registry]` table, so
@@ -521,7 +561,7 @@ func bootstrapBody(k8sMinor, sudo, sudoE string, writeFile func(producer, path s
 		"printf '%s' "+shellSingleQuote(watchdogDropInContent),
 		"/etc/systemd/system.conf.d/10-tuist-watchdog.conf",
 	)
-	return fmt.Sprintf(`%[7]s%[2]sswapoff -a
+	return fmt.Sprintf(`%[2]sswapoff -a
 %[2]ssed -ri '/\sswap\s/s/^/#/' /etc/fstab
 %[2]smodprobe overlay
 %[2]smodprobe br_netfilter
@@ -538,13 +578,14 @@ func bootstrapBody(k8sMinor, sudo, sudoE string, writeFile func(producer, path s
 # watchdog resets the box if PID 1 itself wedges. Both are applied tolerantly (a
 # missing knob or absent watchdog device must never abort the self-join).
 %[2]smkdir -p /etc/sysctl.d /etc/systemd/system.conf.d
-%[8]s
+%[7]s
 %[2]ssysctl -p /etc/sysctl.d/99-tuist-hardening.conf 2>/dev/null || true
-%[9]s
-%[12]s%[2]ssystemctl daemon-reexec || true
+%[8]s
+%[11]s%[2]ssystemctl daemon-reexec || true
 export DEBIAN_FRONTEND=noninteractive
-%[3]sapt-get update
-%[3]sapt-get install -y apt-transport-https ca-certificates curl gpg containerd xfsprogs lvm2
+%[13]s
+apt_retry %[3]sapt-get update
+apt_retry %[3]sapt-get install -y apt-transport-https ca-certificates curl gpg containerd xfsprogs lvm2
 %[2]smkdir -p /etc/containerd /etc/containerd/certs.d/docker.io
 %[4]s
 %[6]s
@@ -557,7 +598,7 @@ export DEBIAN_FRONTEND=noninteractive
 # mounted filesystem (single-partition Elastic Metal), and the trailing 'true'
 # keeps set -e happy regardless.
 %[2]ssh -c 'mountpoint -q /data && [ "$(findmnt -no SOURCE /data)" != "$(findmnt -no SOURCE /)" ] && { mkdir -p /data/containerd; sed -ri "s#^root = .*#root = \"/data/containerd\"#" /etc/containerd/config.toml; }; true'
-%[10]s# The kura cache PVCs use a local-path StorageClass that carves each PV as a
+%[9]s# The kura cache PVCs use a local-path StorageClass that carves each PV as a
 # directory under /opt/local-path-provisioner. Bind that onto /data too, so the
 # cache volumes land on the big disk rather than the ~20G root: without it two
 # co-located replicas (replicas>=2 on a single box) fill the root and the second
@@ -565,19 +606,29 @@ export DEBIAN_FRONTEND=noninteractive
 # reboot. Same guard as containerd above: a no-op where /data is not its own
 # mounted filesystem, trailing 'true' keeps set -e happy.
 %[2]ssh -c 'mountpoint -q /data && [ "$(findmnt -no SOURCE /data)" != "$(findmnt -no SOURCE /)" ] && { mkdir -p /data/local-path-provisioner /opt/local-path-provisioner; mountpoint -q /opt/local-path-provisioner || { grep -q " /opt/local-path-provisioner " /etc/fstab || echo "/data/local-path-provisioner /opt/local-path-provisioner none bind,nofail 0 0" >> /etc/fstab; mount --bind /data/local-path-provisioner /opt/local-path-provisioner; }; }; true'
-%[11]s%[2]ssystemctl restart containerd
+%[10]s%[2]ssystemctl restart containerd
 %[2]ssystemctl enable containerd
 %[2]smkdir -p /etc/apt/keyrings
 curl -fsSL https://pkgs.k8s.io/core:/stable:/%[1]s/deb/Release.key | %[2]sgpg --batch --yes --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
 %[5]s
-%[3]sapt-get update
-%[3]sapt-get install -y kubelet
-%[2]sapt-mark hold kubelet
-%[13]s%[2]ssystemctl daemon-reload
+apt_retry %[3]sapt-get update
+apt_retry %[3]sapt-get install -y kubelet
+apt_retry %[2]sapt-mark hold kubelet
+%[12]s%[2]ssystemctl daemon-reload
 %[2]ssystemctl enable --now kubelet`,
-		k8sMinor, sudo, sudoE, containerdConfig, aptSource, mirrorHosts, vlanSetup, hardeningSysctl, watchdogDropIn,
-		containerdQuota, kataSetup, sshStartLimitDropIns(sudo, writeFile), kubeletCPUs)
+		k8sMinor, sudo, sudoE, containerdConfig, aptSource, mirrorHosts, hardeningSysctl, watchdogDropIn,
+		containerdQuota, kataSetup, sshStartLimitDropIns(sudo, writeFile), kubeletCPUs, aptRetry)
 }
+
+// aptRetry defines apt_retry, which every apt call in the bootstrap and the Kata
+// runtime repair runs through. unattended-upgrades starts on a fresh box soon
+// after first boot and holds apt's locks while it upgrades. apt-get update and
+// apt-mark hold then exit 100 at once: DPkg::Lock::Timeout makes apt-get install
+// wait for the dpkg frontend lock, but not apt-get update for the package lists
+// lock or the dpkg run behind apt-mark. Both production runner hosts converted
+// to v1.36 failed their first join with exit 100 as unattended-upgrades
+// started. Ten minutes of retries also ride out a transient mirror error.
+const aptRetry = `apt_retry() { local attempt; for attempt in $(seq 60); do "$@" && return 0; [ "$attempt" -lt 60 ] || return 1; echo "tuist: apt is busy or failing; retrying in 10s" >&2; sleep 10; done; }`
 
 // sshStartLimitDropIns writes the sshd start-limit drop-ins. The caller reloads
 // systemd afterwards. Shared by the self-join and the kubelet config re-push,
@@ -590,89 +641,9 @@ func sshStartLimitDropIns(sudo string, writeFile func(producer, path string) str
 	)
 }
 
-// vlanBringUp renders the PN-VLAN setup prepended to the bootstrap body when a
-// VLAN id is set. Elastic Metal delivers the PN as a tagged VLAN on the primary
-// NIC that the host must bring up itself before kubelet starts. The primary NIC
-// name varies by hardware (e.g. enp65s0f0), so detect it at runtime: prefer the
-// default-route interface, else the first non-lo physical NIC. Empty (and
-// therefore a no-op) for the Instance kind, whose PN auto-DHCPs as a second
-// interface.
-//
-// The bring-up is installed as a supervised systemd unit, not run once inline. A
-// bare `ip link` + backgrounded `dhclient -nw` does not survive a reboot and is
-// never renewed if that dhclient process dies, so the node silently loses its PN
-// address (and with it the runner-cache NodePort) while still reporting Ready on
-// its public NIC — invisible to the control plane, since kubelet binds the
-// public InternalIP.
-//
-// The unit holds the address STATICALLY rather than leasing it for the life of
-// the node. Scaleway's PN DHCP has been observed to stop ACKing renewals: a
-// renew-forever dhclient (`dhclient -d` under Restart=always) keeps running, so
-// Restart never fires, yet the lease still expires and the kernel drops the
-// address — the exact silent-blackhole this unit exists to prevent. Instead the
-// script DHCPs once to discover the IPAM-assigned address (the PN allocates it
-// per attachment, so it is stable), caches it, and then re-asserts it as a
-// static address with no expiry. pn0 is re-created on every boot, and the cached
-// address re-applied, making the PN address durable across reboots, lease churn,
-// and a silent DHCP server. The heredocs keep this on the SSH (non-indented)
-// bootstrap path; the Instance/cloud-init path always passes vlan==0 and renders
-// nothing here.
-func vlanBringUp(sudo string, vlan uint32) string {
-	if vlan == 0 {
-		return ""
-	}
-	return fmt.Sprintf(`%[1]stee /usr/local/sbin/tuist-pn0-up.sh > /dev/null <<'TUIST_PN_EOF'
-#!/usr/bin/env bash
-set -eu
-PRIMARY_NIC="$(ip -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)"
-if [ -z "$PRIMARY_NIC" ]; then
-  PRIMARY_NIC="$(for n in /sys/class/net/*; do ifn="$(basename "$n")"; case "$ifn" in lo|pn*) continue;; esac; if [ -e "$n/device" ]; then echo "$ifn"; break; fi; done)"
-fi
-ip link show pn0 >/dev/null 2>&1 || ip link add link "$PRIMARY_NIC" name pn0 type vlan id %[2]d
-ip link set pn0 up
-CIDR_CACHE=/var/lib/tuist/pn0-cidr
-if [ ! -s "$CIDR_CACHE" ]; then
-  mkdir -p /var/lib/tuist
-  for _ in $(seq 1 30); do
-    timeout 15 dhclient -1 pn0 >/dev/null 2>&1 || true
-    discovered="$(ip -4 -o addr show pn0 2>/dev/null | awk '{print $4; exit}' || true)"
-    if [ -n "$discovered" ]; then printf '%%s\n' "$discovered" > "$CIDR_CACHE"; break; fi
-    sleep 10
-  done
-fi
-pkill -f 'dhclient.*pn0' >/dev/null 2>&1 || true
-cidr="$(cat "$CIDR_CACHE" 2>/dev/null || true)"
-if [ -z "$cidr" ]; then
-  echo "pn0: PN address not assigned yet (IPAM lag); will retry" >&2
-  exit 1
-fi
-while true; do
-  ip addr replace "$cidr" dev pn0 2>/dev/null || true
-  sleep 60
-done
-TUIST_PN_EOF
-%[1]schmod 0755 /usr/local/sbin/tuist-pn0-up.sh
-%[1]stee /etc/systemd/system/tuist-pn0.service > /dev/null <<'TUIST_PN_EOF'
-[Unit]
-Description=Tuist runner-cache Private Network VLAN (pn0)
-Wants=network-online.target
-After=network-online.target
-[Service]
-Type=exec
-ExecStart=/usr/local/sbin/tuist-pn0-up.sh
-Restart=always
-RestartSec=5
-[Install]
-WantedBy=multi-user.target
-TUIST_PN_EOF
-%[1]ssystemctl daemon-reload
-%[1]ssystemctl enable --now tuist-pn0.service || true
-`, sudo, vlan)
-}
-
 // escalation returns the (sudo, sudoE) prefixes for the bootstrap commands.
 // Empty for root (the Instance kind, byte-identical to the original); "sudo "
-// and "sudo -E " for a non-root install user (Elastic Metal's "ubuntu").
+// and "sudo -E " for a non-root install user (OVH's "ubuntu").
 func escalation(bootstrapUser string) (sudo, sudoE string) {
 	if bootstrapUser != "" && bootstrapUser != "root" {
 		return "sudo ", "sudo -E "
@@ -706,7 +677,7 @@ func writeFileFunc(sudo string) func(producer, path string) string {
 // nodeName is the --hostname-override so the Node name matches the Machine.
 //
 // This is the Instance-kind entry point and is byte-for-byte unchanged: it
-// delegates to renderLinuxCloudInitWithOptions with the root/no-VLAN defaults.
+// delegates to renderLinuxCloudInitWithOptions with the root-user defaults.
 func renderLinuxCloudInit(nodeName, kubeconfigYAML, k8sMinor string, taints []corev1.Taint) string {
 	return renderLinuxCloudInitWithOptions(linuxCloudInitOptions{
 		NodeName:       nodeName,
@@ -718,18 +689,17 @@ func renderLinuxCloudInit(nodeName, kubeconfigYAML, k8sMinor string, taints []co
 
 // renderLinuxCloudInitWithOptions is the parameterized cloud-init renderer both
 // Linux kinds can use. The Instance kind passes the zero value for
-// BootstrapUser and PrivateNetworkVLAN, which reproduces the original
-// root-user / no-VLAN output. (Elastic Metal has no cloud-init user-data
-// channel, so it uses renderLinuxBootstrapScript over SSH instead — but the
-// parameterization lives here so both forms share one source of truth.)
+// BootstrapUser, which reproduces the original root-user output. (The
+// bare-metal kinds have no cloud-init user-data channel, so they use
+// renderLinuxBootstrapScript over SSH instead — but the parameterization lives
+// here so both forms share one source of truth.)
 func renderLinuxCloudInitWithOptions(opts linuxCloudInitOptions) string {
 	kubelet := indent(opts.KubeconfigYAML, "      ")
 	taintArg := taintArgFor(opts.Taints)
 	sudo, sudoE := escalation(opts.BootstrapUser)
 	writeFile := writeFileFunc(sudo)
-	vlanSetup := vlanBringUp(sudo, opts.PrivateNetworkVLAN)
 	podLevel := podLevelResourceManagers(opts.K8sMinor, opts.KataRuntime)
-	body := indent(bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, vlanSetup, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts)), "      ")
+	body := indent(bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel, opts.KataBlockRootfs), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts)), "      ")
 
 	// Optional cluster-CA write_files entry: written so the kubelet's
 	// clientCAFile can verify the apiserver's client cert (see
@@ -777,25 +747,24 @@ runcmd:
 		kubelet,
 		indent(modulesLoadContent, "      "),
 		indent(sysctlContent, "      "),
-		indent(kubeletUnitContent(opts.NodeName, taintArg, instanceTypeOrDefault(opts.InstanceType), kataNodeLabelsArg(opts.KataRuntime, podLevel)), "      "),
-		indent(kubeletConfigContent(opts.ClusterDNS, clientCAFilePath(opts), opts.K8sMinor, opts.KataRuntime), "      "),
+		indent(kubeletUnitContent(opts.NodeName, taintArg, instanceTypeOrDefault(opts.InstanceType), kataNodeLabelsArg(opts.KataRuntime, podLevel), opts.NodeCertificates), "      "),
+		indent(opts.kubeletConfig(opts.ClusterDNS, opts.KataRuntime), "      "),
 		body,
 		caEntry,
 	)
 }
 
 // renderLinuxBootstrapScript renders the same self-join as a standalone bash
-// script for delivery over SSH (Elastic Metal has no cloud-init user-data
-// channel). It writes the identical files via heredocs and then runs the shared
+// script for delivery over SSH (the bare-metal kinds have no cloud-init
+// user-data channel). It writes the identical files via heredocs and then runs the shared
 // bootstrap body. The script is meant to be piped to `bash` on the host as the
 // install user; commands escalate with sudo per BootstrapUser.
 func renderLinuxBootstrapScript(opts linuxCloudInitOptions) string {
 	taintArg := taintArgFor(opts.Taints)
 	sudo, sudoE := escalation(opts.BootstrapUser)
 	writeFile := writeFileFunc(sudo)
-	vlanSetup := vlanBringUp(sudo, opts.PrivateNetworkVLAN)
 	podLevel := podLevelResourceManagers(opts.K8sMinor, opts.KataRuntime)
-	body := bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, vlanSetup, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts))
+	body := bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel, opts.KataBlockRootfs), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts))
 
 	heredoc := func(path, content string) string {
 		// `<<'EOF'` keeps the body literal (no shell expansion of $ or `).
@@ -824,19 +793,18 @@ set -euxo pipefail
 # the mount lands (which left the kubelet crash-looping on a missing config).
 %[9]s
 %[2]s
-%[1]schmod 0600 /var/lib/kubelet/kubeconfig
 %[10]s%[3]s
 %[4]s
 %[5]s
 %[6]s
 %[7]s
-%[13]s`,
+%[15]s%[13]s`,
 		sudo,
-		heredoc("/var/lib/kubelet/kubeconfig", opts.KubeconfigYAML),
+		kubeletCredentialWrite(sudo, opts, heredoc),
 		heredoc("/etc/modules-load.d/k8s.conf", modulesLoadContent),
 		heredoc("/etc/sysctl.d/99-k8s.conf", sysctlContent),
-		heredoc("/etc/systemd/system/kubelet.service", kubeletUnitContent(opts.NodeName, taintArg, instanceTypeOrDefault(opts.InstanceType), kataNodeLabelsArg(opts.KataRuntime, podLevel))),
-		heredoc("/var/lib/kubelet/config.yaml", kubeletConfigContent(opts.ClusterDNS, clientCAFilePath(opts), opts.K8sMinor, opts.KataRuntime)),
+		heredoc("/etc/systemd/system/kubelet.service", kubeletUnitContent(opts.NodeName, taintArg, instanceTypeOrDefault(opts.InstanceType), kataNodeLabelsArg(opts.KataRuntime, podLevel), opts.NodeCertificates)),
+		heredoc("/var/lib/kubelet/config.yaml", opts.kubeletConfig(opts.ClusterDNS, opts.KataRuntime)),
 		body,
 		nopasswdSetup(opts.BootstrapUser, opts.SudoPassword),
 		dataKubeletMount(sudo),
@@ -845,8 +813,53 @@ set -euxo pipefail
 		joinedGuard(sudo, opts.NodeName),
 		joinedMarker(sudo, opts.NodeName),
 		kuraLVMSetup(sudo, opts.KuraLVM && hostsKuraLVMVolumes(opts.Taints)),
+		kubeletCertificateWait(sudo, opts.NodeCertificates),
 	)
 }
+
+// kubeletCredentialWrite writes what a joining kubelet authenticates with:
+// the operator's ServiceAccount kubeconfig, or with NodeCertificates the
+// bootstrap kubeconfig. A certificate join drops whatever identity the box
+// holds unless it already joined under this name: a ServiceAccount kubeconfig
+// (the kubelet would keep using it) or a certificate for another node name (a
+// box re-adopted without a wipe, which NodeRestriction would refuse), with
+// the serving certificate it generated for that name.
+func kubeletCredentialWrite(sudo string, opts linuxCloudInitOptions, heredoc func(path, content string) string) string {
+	if !opts.NodeCertificates {
+		return heredoc("/var/lib/kubelet/kubeconfig", opts.KubeconfigYAML) + "\n" + sudo + "chmod 0600 /var/lib/kubelet/kubeconfig"
+	}
+	return fmt.Sprintf(`if [ "$(%[1]scat %[4]s 2>/dev/null || true)" != %[5]s ]; then
+  %[1]ssh -c 'rm -f /var/lib/kubelet/kubeconfig /var/lib/kubelet/pki/kubelet-client-* /var/lib/kubelet/pki/kubelet.crt /var/lib/kubelet/pki/kubelet.key'
+elif %[1]stest -f /var/lib/kubelet/kubeconfig && ! %[1]sgrep -q client-certificate /var/lib/kubelet/kubeconfig; then
+  %[1]srm -f /var/lib/kubelet/kubeconfig
+fi
+%[2]s
+%[1]schmod 0600 %[3]s`, sudo, heredoc(kubeletBootstrapKubeconfigPath, opts.BootstrapKubeconfigYAML), kubeletBootstrapKubeconfigPath,
+		joinedMarkerPath, shellSingleQuote(opts.NodeName))
+}
+
+// kubeletCertificateWait holds the script until the kubelet holds its client
+// certificate and runs on it, so the caller can delete the bootstrap token
+// right after, and fails the script with kubeletNoCertificateExit when none
+// came in two minutes (no CSR approval).
+func kubeletCertificateWait(sudo string, certificates bool) string {
+	if !certificates {
+		return ""
+	}
+	return fmt.Sprintf(`tuist_certified() { %[1]stest -s /var/lib/kubelet/pki/kubelet-client-current.pem && %[1]sgrep -qs client-certificate /var/lib/kubelet/kubeconfig; }
+for _ in $(seq 1 60); do tuist_certified && break; sleep 2; done
+if ! tuist_certified; then
+  echo "the kubelet got no client certificate; is its CSR approved?" >&2
+  exit %[3]d
+fi
+%[1]srm -f %[2]s
+`, sudo, kubeletBootstrapKubeconfigPath, kubeletNoCertificateExit)
+}
+
+// kubeletNoCertificateExit is the script's exit status when the kubelet got
+// no certificate, which the drift loop backs off on; any other failure, such
+// as a dropped SSH session, retries at the next resync.
+const kubeletNoCertificateExit = 75
 
 // joinedMarkerPath records the node name a completed self-join registered as.
 const joinedMarkerPath = "/var/lib/tuist/joined-node"
@@ -900,7 +913,7 @@ const dataProjectQuotaPath = "/usr/local/sbin/tuist-data-prjquota.sh"
 // only visibly wrong once a tenant has already taken the box down. Failing the
 // join surfaces that as a Machine that never goes Ready.
 //
-// A box with no separate /data (the single-filesystem Elastic Metal shape) is
+// A box with no separate /data (a single-filesystem install) is
 // left alone: it has no /data for cache directories to land on, so there is
 // nothing here to enforce.
 const dataProjectQuotaScript = `#!/usr/bin/env bash
@@ -1086,8 +1099,8 @@ func dataProjectQuotaSetup(sudo string, writeFile func(producer, path string) st
 // a separate /data disk (OVH: small root + large /data) the mount
 // doesn't shadow the freshly-written config.yaml + kubeconfig — the bug that left
 // the kubelet crash-looping on a missing config file. A no-op (the trailing `true`
-// keeps set -e happy) where /data is not its own filesystem (single-partition
-// Elastic Metal). containerd's /data root is still set later, in bootstrapBody.
+// keeps set -e happy) where /data is not its own filesystem (a
+// single-partition install). containerd's /data root is still set later, in bootstrapBody.
 func dataKubeletMount(sudo string) string {
 	return sudo + `sh -c 'mountpoint -q /data && [ "$(findmnt -no SOURCE /data)" != "$(findmnt -no SOURCE /)" ] && { mkdir -p /data/kubelet /var/lib/kubelet; mountpoint -q /var/lib/kubelet || { grep -q " /var/lib/kubelet " /etc/fstab || echo "/data/kubelet /var/lib/kubelet none bind,nofail 0 0" >> /etc/fstab; mount --bind /data/kubelet /var/lib/kubelet; }; }; true'`
 }
@@ -1098,7 +1111,14 @@ func dataKubeletMount(sudo string) string {
 // Pods actually boot. Keep it in lockstep with the Hetzner bare-metal worker
 // (`infra/k8s/clusters/bare-metal.yaml`), which pre-bakes the same version, so a
 // job behaves the same whichever fleet it lands on.
-const kataVersion = "3.30.0"
+//
+// From 4.0 the release's kata-static tarball carries only the Rust runtime
+// (runtime-rs); the Go runtime, which every drop-in here configures, ships as
+// kata-go-static with 3.x's layout (/opt/kata/bin/containerd-shim-kata-v2,
+// configuration-qemu.toml). 4.x is needed for the guest kernel: 3.x's 6.18.15
+// oopses when a virtiofs submount is unmounted with FUSE releases in flight
+// (CVE-2026-53381, fixed in 6.18.37), which wedged runner teardown on staging.
+const kataVersion = "4.4.0"
 
 // kataVersionStampPath records which kata release the box has unpacked, so the
 // install block above is a no-op on a box that already carries it.
@@ -1125,13 +1145,19 @@ const kataVersionStampPath = "/opt/kata/.tuist-kata-version"
 //
 // staticSandboxSizing adds the static-sizing drop-in that hosts running the
 // pod-level resource managers need (kataStaticSandboxSetup).
-func kataSetup(sudo, sudoE string, enabled, staticSandboxSizing bool) string {
+//
+// blockRootfs moves the handler's container rootfs from virtiofs to a
+// devmapper thin device (kataBlockRootfsSetup).
+func kataSetup(sudo, sudoE string, enabled, staticSandboxSizing, blockRootfs bool) string {
 	if !enabled {
 		return ""
 	}
-	dropIns := kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo)
+	dropIns := kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo) + kataGuestEmptyDirSetup(sudo) + kataNeedrestartSetup(sudo)
 	if staticSandboxSizing {
 		dropIns += kataStaticSandboxSetup(sudo)
+	}
+	if blockRootfs {
+		dropIns += "apt_retry " + sudoE + "apt-get install -y thin-provisioning-tools\n" + kataBlockRootfsSetup(sudo)
 	}
 	return fmt.Sprintf(`# ---- Kata Containers %[3]s (runner fleets only) ----
 # Fail loud if containerd predates the v3 config syntax the handler below is
@@ -1139,15 +1165,15 @@ func kataSetup(sudo, sudoE string, enabled, staticSandboxSizing bool) string {
 # node then reports Ready while every runtimeClassName=kata-qemu Pod hangs.
 %[1]sgrep -q '^version = 3' /etc/containerd/config.toml || { echo "tuist: containerd config is not version 3; the kata-qemu handler would be ignored. Refusing to join a runner node that cannot run microVM Pods." >&2; exit 1; }
 %[5]s
-%[2]sapt-get install -y zstd
-# kata-static expands with a top-level opt/, so extracting at / lands the shim
+apt_retry %[2]sapt-get install -y zstd
+# kata-go-static expands with a top-level opt/, so extracting at / lands the shim
 # and its bundled qemu under /opt/kata/{bin,libexec,share}. Guarded on a version
 # stamp so a re-run costs nothing: the repair loop re-runs this block on every
 # retry against a box whose verification keeps failing, and an unguarded pull
-# would drag ~250 MiB off GitHub each time. Stamping the version (rather than
+# would drag ~1.3 GiB off GitHub each time. Stamping the version (rather than
 # just testing for the shim) keeps a kataVersion bump reinstalling.
 if [ "$(cat %[4]s 2>/dev/null)" != "%[3]s" ]; then
-  curl -fsSL -o /tmp/kata.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/%[3]s/kata-static-%[3]s-amd64.tar.zst"
+  curl -fsSL -o /tmp/kata.tar.zst "https://github.com/kata-containers/kata-containers/releases/download/%[3]s/kata-go-static-%[3]s-amd64.tar.zst"
   %[1]star --zstd -xf /tmp/kata.tar.zst -C /
   rm -f /tmp/kata.tar.zst
   printf '%%s' "%[3]s" | %[1]stee %[4]s > /dev/null
@@ -1160,7 +1186,7 @@ runtime_type = "io.containerd.kata-qemu.v2"
 runtime_path = "/opt/kata/bin/containerd-shim-kata-v2"
 privileged_without_host_devices = true
 pod_annotations = ["io.katacontainers.*"]
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.kata-qemu.options]
+%[6]s[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.kata-qemu.options]
 ConfigPath = "/opt/kata/share/defaults/kata-containers/configuration-qemu.toml"
 # SystemdCgroup is set on the handler itself to match kubelet's
 # cgroupDriver: systemd, since the SystemdCgroup rewrite above only touches
@@ -1168,7 +1194,7 @@ ConfigPath = "/opt/kata/share/defaults/kata-containers/configuration-qemu.toml"
 # cgroups at the root; sandbox_cgroup_only does (kataSandboxCgroupSetup).
 SystemdCgroup = true
 TUIST_KATA_EOF
-`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns)
+`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns, kataHandlerSnapshotter(blockRootfs))
 }
 
 // kataNodeLabels are appended to the kubelet's --node-labels when the fleet runs

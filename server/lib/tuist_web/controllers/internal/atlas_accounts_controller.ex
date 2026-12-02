@@ -4,6 +4,8 @@ defmodule TuistWeb.Internal.AtlasAccountsController do
 
   alias Tuist.Accounts
   alias Tuist.Accounts.Account
+  alias Tuist.Ops.AccountPlans
+  alias Tuist.Ops.RunnerBilling
   alias Tuist.Ops.RunnerConcurrencyLimits
 
   # Resolves an organization or user handle to the account ID that feature
@@ -35,14 +37,64 @@ defmodule TuistWeb.Internal.AtlasAccountsController do
     respond(conn, RunnerConcurrencyLimits.update(account_id, conn.body_params, conn.assigns.atlas_principal))
   end
 
+  def plan(conn, %{"account_id" => account_id}) do
+    respond(conn, AccountPlans.get(account_id))
+  end
+
+  def update_plan(conn, %{"account_id" => account_id}) do
+    respond(conn, AccountPlans.update(account_id, conn.body_params, conn.assigns.atlas_principal))
+  end
+
+  def runner_billing(conn, %{"account_id" => account_id}) do
+    respond(conn, RunnerBilling.get(account_id))
+  end
+
+  def activate_runner_prepaid_pool(conn, %{"account_id" => account_id}) do
+    respond(conn, RunnerBilling.activate(account_id, conn.body_params, conn.assigns.atlas_principal))
+  end
+
+  def top_up_runner_prepaid_pool(conn, %{"account_id" => account_id}) do
+    respond(conn, RunnerBilling.top_up(account_id, conn.body_params, conn.assigns.atlas_principal))
+  end
+
+  def update_runner_trial(conn, %{"account_id" => account_id}) do
+    respond(conn, RunnerBilling.update_trial(account_id, conn.body_params, conn.assigns.atlas_principal))
+  end
+
   defp respond(conn, {:ok, result}), do: json(conn, result)
 
   defp respond(conn, {:error, reason}) do
     status =
       case reason do
-        :resource_not_found -> :not_found
-        reason when reason in [:stale_revision, :change_id_conflict] -> :conflict
-        _ -> :unprocessable_entity
+        :resource_not_found ->
+          :not_found
+
+        reason
+        when reason in [
+               :stale_revision,
+               :change_id_conflict,
+               :already_enterprise,
+               :subscription_exists,
+               :no_cancellable_subscription,
+               :no_schedulable_subscription,
+               :no_switchable_subscription,
+               :already_usd,
+               :billable_subscription,
+               :open_invoice,
+               :usd_prices_missing,
+               :already_on_trial,
+               :not_on_trial,
+               :on_trial,
+               :runner_items_present,
+               :paid_plan_required
+             ] ->
+          :conflict
+
+        :stripe_request_failed ->
+          :bad_gateway
+
+        _ ->
+          :unprocessable_entity
       end
 
     conn |> put_status(status) |> json(%{error: Atom.to_string(reason)})

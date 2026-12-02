@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -36,7 +37,21 @@ type KubeCapacity struct {
 	Kube                                 kubernetes.Interface
 	Node, NodeUID, Namespace, ControlUID string
 	MaxSlots                             int
+	// CIWait bounds how long Reserve waits for CI to give up a slot the
+	// grant offered (ciWait when zero).
+	CIWait time.Duration
 }
+
+// ciWait is how long a reservation waits for CI to retire the idle runner
+// the grant counted as reclaimable before refusing with ErrCapacity, which
+// the server answers by trying the next host. Without a bound the wait ran
+// to the command's 2-minute deadline, which is also the server's, so the
+// server gave up a few milliseconds before the host's answer and recorded
+// "node did not answer in time" (4 creates on 2026-12-01/02, on ber1 b05,
+// b10, b13 and larch a03, each 120.01 s in Reserve). A cold create's boot
+// takes about 20 s, so 45 s leaves room for a second host inside the
+// server's 120 s.
+const ciWait = 45 * time.Second
 
 func (k *KubeCapacity) Allow(ctx context.Context, r *Record) error {
 	node, err := k.Kube.CoreV1().Nodes().Get(ctx, k.Node, metav1.GetOptions{})
@@ -83,6 +98,11 @@ func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
 	if err := k.Hold(ctx, r); err != nil {
 		return err
 	}
+	wait := k.CIWait
+	if wait == 0 {
+		wait = ciWait
+	}
+	deadline := time.Now().Add(wait)
 	for {
 		if err := k.Fits(ctx); err == nil {
 			return nil
@@ -91,6 +111,9 @@ func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
 		}
 		if err := k.Allow(ctx, r); err != nil {
 			return err
+		}
+		if !time.Now().Before(deadline) {
+			return ErrCapacity
 		}
 		// CI gives the slot up by retiring an idle runner; notice it soon.
 		select {
@@ -101,10 +124,32 @@ func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
 	}
 }
 
+// reservationName names a sandbox's reservation on node. Two Macs can hold
+// the same sandbox at once: when its first host stops answering mid-create,
+// the server creates it on another Mac (a restore or the template) while the
+// first keeps its reservation until it deletes the incomplete create. Named
+// after the sandbox alone, the second Mac found the first's Pod and refused
+// with "execution reservation ownership changed", so the fallback always
+// failed (2026-12-01).
+func reservationName(sandboxID, node string) string {
+	h := fnv.New32a()
+	h.Write([]byte(node))
+	return fmt.Sprintf("macos-sbx-%s-%08x", sandboxID, h.Sum32())
+}
+
+// legacyReservationName is the name reservations had before reservationName;
+// a Mac keeps using its own until the sandbox leaves it.
+func legacyReservationName(sandboxID string) string { return "macos-sbx-" + sandboxID }
+
 // Hold recovers an existing durable charge even while CI has revoked admission.
 func (k *KubeCapacity) Hold(ctx context.Context, r *Record) error {
 	no := false
-	name := "macos-sbx-" + r.SandboxID
+	name := reservationName(r.SandboxID, k.Node)
+	if legacy, err := k.Kube.CoreV1().Pods(k.Namespace).Get(ctx, legacyReservationName(r.SandboxID), metav1.GetOptions{}); err == nil && legacy.Spec.NodeName == k.Node {
+		name = legacy.Name
+	} else if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
 	resources := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(fmt.Sprint(r.VCPUs)), corev1.ResourceMemory: resource.MustParse(fmt.Sprintf("%dMi", r.MemoryMB))}
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: k.Namespace, Labels: map[string]string{RoleLabel: "execution", IDLabel: r.SandboxID}, Annotations: map[string]string{NodeUIDAnnotation: k.NodeUID}, Finalizers: []string{ReservationFinalizer}}, Spec: corev1.PodSpec{NodeName: k.Node, RestartPolicy: corev1.RestartPolicyNever, AutomountServiceAccountToken: &no, Containers: []corev1.Container{{Name: "sandbox", Image: "tuist-macos-sandbox-reservation", Resources: corev1.ResourceRequirements{Requests: resources, Limits: resources}}}}}
 	existing, err := k.Kube.CoreV1().Pods(k.Namespace).Create(ctx, pod, metav1.CreateOptions{})
@@ -204,7 +249,15 @@ func (k *KubeCapacity) Transfer(ctx context.Context, r *Record, namespace, name 
 	return err
 }
 func (k *KubeCapacity) Release(ctx context.Context, r *Record) error {
-	name := "macos-sbx-" + r.SandboxID
+	for _, name := range []string{reservationName(r.SandboxID, k.Node), legacyReservationName(r.SandboxID)} {
+		if err := k.release(ctx, r, name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (k *KubeCapacity) release(ctx context.Context, r *Record, name string) error {
 	pod, err := k.Kube.CoreV1().Pods(k.Namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil
@@ -212,7 +265,14 @@ func (k *KubeCapacity) Release(ctx context.Context, r *Record) error {
 	if err != nil {
 		return err
 	}
-	if pod.Spec.NodeName != k.Node || pod.Annotations[NodeUIDAnnotation] != r.NodeUID || pod.Labels[IDLabel] != r.SandboxID {
+	// A legacy reservation is named after the sandbox alone, so another Mac
+	// holding the same sandbox (a restore it took after this one refused it)
+	// may own it. This Mac holds nothing to release; refusing would strand its
+	// record, whose next Hold fails the CI launch guard.
+	if pod.Spec.NodeName != k.Node {
+		return nil
+	}
+	if pod.Annotations[NodeUIDAnnotation] != r.NodeUID || pod.Labels[IDLabel] != r.SandboxID {
 		return errors.New("refusing to release another owner's Pod")
 	}
 	// ResourceVersion and UID prevent a stale release from deleting a recreated

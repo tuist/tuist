@@ -11,12 +11,15 @@ defmodule TuistWeb.API.OIDCController do
 
   alias OpenApiSpex.Schema
   alias Tuist.Accounts
+  alias Tuist.Authentication
   alias Tuist.Guardian
   alias Tuist.OIDC
   alias Tuist.Projects
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.VCS
   alias TuistWeb.API.Schemas.Error
+  alias TuistWeb.RemoteIp
 
   plug(
     TuistWeb.Plugs.CastAndValidate,
@@ -85,7 +88,7 @@ defmodule TuistWeb.API.OIDCController do
     with {:ok, claims} <- OIDC.claims(token, account_handle),
          {:ok, account, grant} <- authorized_account(claims, token, account_handle),
          ttl_seconds = token_ttl_seconds(claims),
-         {:ok, access_token} <- generate_token(account, grant, ttl_seconds) do
+         {:ok, access_token} <- generate_token(account, grant, ttl_seconds, RemoteIp.origin(conn)) do
       conn
       |> put_status(:ok)
       |> json(%{
@@ -169,6 +172,11 @@ defmodule TuistWeb.API.OIDCController do
             "This Claude Code environment is not connected to a Tuist account. Connect it to a Tuist account with sandboxes to run its sessions on Tuist."
         })
 
+      {:error, :sandbox_command_not_running} ->
+        conn
+        |> put_status(:unauthorized)
+        |> json(%{message: "The sandbox command this token was minted for is no longer running."})
+
       {:error, :ambiguous_amp_workspace, account_handles} ->
         conn
         |> put_status(:forbidden)
@@ -220,12 +228,19 @@ defmodule TuistWeb.API.OIDCController do
   end
 
   # A session of a connected Claude Code environment runs on the account's
-  # sandboxes, and gets CI access like a build would, for its cache.
+  # sandboxes, and gets CI access like a build would, for its cache. Like an
+  # Amp Orb, it can also start sandboxes and run commands in them, such as a
+  # Mac to build on.
   defp authorized_account(%{claude_code_environment_id: environment_id}, _token, _account_handle) do
     with {:ok, account} <- Sandboxes.claude_code_environment_account(environment_id) do
-      {:ok, account, %{"all_projects" => true}}
+      {:ok, account, %{"all_projects" => true, "scopes" => ["ci", "account:sandboxes:write"]}}
     end
   end
+
+  # A command in a member sandbox exchanges the identity token Tuist minted
+  # for it, while it runs, for the grant its starter's cache access allowed.
+  defp authorized_account(%{sandbox_command: claims}, _token, _account_handle),
+    do: CommandCredentials.account_grant(claims)
 
   defp authorized_account(identity, _token, _account_handle), do: authorized_account(identity)
 
@@ -270,8 +285,12 @@ defmodule TuistWeb.API.OIDCController do
 
   defp token_ttl_seconds(_claims), do: @token_ttl_seconds
 
-  defp generate_token(account, grant, ttl_seconds) do
-    claims = Map.merge(%{"type" => "account", "scopes" => ["ci"]}, grant)
+  defp generate_token(account, grant, ttl_seconds, origin) do
+    # `preferred_username` names the account, which `tuist auth whoami` prints.
+    claims =
+      %{"type" => "account", "scopes" => ["ci"], "preferred_username" => account.name}
+      |> Map.merge(grant)
+      |> Map.merge(Authentication.origin_claims(origin))
 
     case Guardian.encode_and_sign(account, claims, ttl: {ttl_seconds, :second}) do
       {:ok, token, _full_claims} -> {:ok, token}

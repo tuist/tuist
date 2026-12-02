@@ -4,6 +4,7 @@ defmodule Tuist.FeatureFlags do
   alias Tuist.Environment
   alias Tuist.Observability
   alias Tuist.Projects.Project
+  alias Tuist.Tests.Coverage
 
   @doc "Default-off account opt-in to Pulse; configured tenant ownership and membership still apply."
   def pulse_enabled?(account, flags \\ nil) do
@@ -14,12 +15,33 @@ defmodule Tuist.FeatureFlags do
     )
   end
 
+  @doc """
+  Whether `user` is blocked from sending telemetry from Tuist's clients
+  (`TuistWeb.API.TelemetryController`), set with the `:telemetry_blocked`
+  FunWithFlags toggle for that user when their clients abuse the endpoint.
+  """
+  def telemetry_blocked?(user), do: FunWithFlags.enabled?(:telemetry_blocked, for: user)
+
   @doc "Default-off account opt-in to Linux Bazel remote execution in every environment."
   def bazel_remote_execution_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
       :bazel_remote_execution,
       account,
       flag_enabled?(:bazel_remote_execution, account, flags)
+    )
+  end
+
+  @doc """
+  Default-off account opt-in to automatic task sizing of remote actions
+  (`Tuist.RemoteExecution.TaskSizes`): VMs burst to 8 vCPUs, and each
+  action's measured use picks its memory and CPU guarantee. Measurements are
+  recorded for every account either way.
+  """
+  def remote_execution_task_sizing_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :remote_execution_task_sizing,
+      account,
+      flag_enabled?(:remote_execution_task_sizing, account, flags)
     )
   end
 
@@ -32,36 +54,64 @@ defmodule Tuist.FeatureFlags do
     )
   end
 
+  @doc "Default-off account enrollment in public shard artifact storage."
+  def public_shard_storage_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :public_shard_storage,
+      account,
+      flag_enabled?(:public_shard_storage, account, flags)
+    )
+  end
+
   @doc """
-  Default-off immutable shard creation gate. Version-1 plans drop coverage, so
-  projects with coverage (`coverage_enabled?/3`: Mix and Cargo projects, and every
-  project of a coverage-enabled account) remain on legacy plans. Given an
-  account, it answers for the account's other projects.
+  Immutable shard plans (version 1) are disabled for every account, whatever
+  the `:immutable_shard_reports` toggle says, so every new plan is a legacy one.
+
+  Version-1 plans drop coverage and per-test evidence: the coverage stores pick
+  each shard's current report by receipt order, while version-1 reports are
+  ordered by producer attempt, and coverage and test selection read every
+  attempt's facts from `test_case_runs`/`test_module_runs`. A sharded run on
+  such a plan therefore gets no commit coverage and gives test selection no
+  baseline or evidence. No account uses immutable plans, so they stay off
+  until coverage and test selection read version-1 reports (rows tagged with
+  their fact set, run totals derived rather than rewritten). Existing version-1
+  plans keep their contract.
+
+  To re-enable, answer with the account's toggle again, and keep projects
+  whose coverage still can't be read from version-1 reports on legacy plans.
   """
   def immutable_shard_reports_enabled?(subject, flags \\ nil)
 
-  def immutable_shard_reports_enabled?(%Project{account: account} = project, flags) do
+  def immutable_shard_reports_enabled?(%Project{account: account}, _flags), do: immutable_shard_reports_disabled(account)
+
+  def immutable_shard_reports_enabled?(account, _flags), do: immutable_shard_reports_disabled(account)
+
+  defp immutable_shard_reports_disabled(account),
+    do: Observability.feature_flag_evaluated(:immutable_shard_reports, account, false)
+
+  @doc """
+  Default-off account opt-in to one Kura replica per host in regions that
+  otherwise co-locate an account's replicas, so the cache survives a host loss.
+  """
+  def kura_replica_spread_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
-      :immutable_shard_reports,
+      :kura_replica_spread,
       account,
-      flag_enabled?(:immutable_shard_reports, account, flags) and not coverage_enabled?(account, project, flags)
+      flag_enabled?(:kura_replica_spread, account, flags)
     )
   end
 
-  def immutable_shard_reports_enabled?(account, flags) do
+  @doc """
+  Default-off opt-in, per account or global, that hands CLIs and Gradle plugins
+  still routed to the legacy cache nodes the account's stable Kura hostname
+  instead, the one newer clients derive themselves. Off, those clients keep
+  their routing.
+  """
+  def legacy_cache_clients_on_kura_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
-      :immutable_shard_reports,
+      :legacy_cache_clients_on_kura,
       account,
-      flag_enabled?(:immutable_shard_reports, account, flags) and not xcode_coverage_enabled?(account, flags)
-    )
-  end
-
-  @doc "Default-off account opt-in to managed positive-fence serving authority."
-  def kura_positive_fence_enabled?(account, flags \\ nil) do
-    Observability.feature_flag_evaluated(
-      :kura_positive_fence,
-      account,
-      flag_enabled?(:kura_positive_fence, account, flags)
+      flag_enabled?(:legacy_cache_clients_on_kura, account, flags)
     )
   end
 
@@ -75,6 +125,16 @@ defmodule Tuist.FeatureFlags do
       account,
       flag_enabled?(:kura_placement_served_signal, account, flags)
     )
+  end
+
+  @doc """
+  Default-off account opt-in to a Kura memory floor the kura-controller raises,
+  up to the plan's `floor_max_mib`, when the instance's reads shed for want of
+  admission memory. Requires a kura-controller and CRD that know
+  `memoryFloorMaxMib`.
+  """
+  def kura_learned_memory_floor_enabled?(account) do
+    FunWithFlags.enabled?(:kura_learned_memory_floor, for: account)
   end
 
   @doc """
@@ -112,29 +172,55 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether the account may use agent sandboxes: the sandbox and agent
-  session API, and the work pollers of its agent environments. Canary and
-  production require an explicit `:sandboxes` FunWithFlags toggle for the
-  account, since every sandbox runs on shared bare-metal nodes.
+  Whether the account may use agent sandboxes on any platform: the sandbox
+  and agent session API, and the work pollers of its agent environments.
+  Canary and production require one of the account's sandbox flags, since
+  every sandbox runs on shared bare-metal nodes: `:sandboxes` (every
+  platform, the early-access flag), `:linux_sandboxes` or `:macos_sandboxes`.
+  Which platforms it may create on is `sandbox_platform_enabled?/2`.
   Development, test, and staging default to enabled.
   """
   def sandboxes_enabled?(account) do
-    not sandboxes_flag_required?() or FunWithFlags.enabled?(:sandboxes, for: account)
+    not sandboxes_flag_required?() or
+      Enum.any?([:sandboxes, :linux_sandboxes, :macos_sandboxes], &FunWithFlags.enabled?(&1, for: account))
   end
+
+  @doc """
+  Whether the account may create sandboxes on `platform` (`:linux` or
+  `:darwin`). Canary and production require `:sandboxes` or the platform's
+  own flag, `:linux_sandboxes` or `:macos_sandboxes`, so one platform can
+  open to every account (the flag's boolean gate) while the other stays
+  per account. Sandboxes the account already has keep running either way.
+  """
+  def sandbox_platform_enabled?(account, platform) when platform in [:linux, :darwin] do
+    not sandboxes_flag_required?() or FunWithFlags.enabled?(:sandboxes, for: account) or
+      FunWithFlags.enabled?(sandbox_platform_flag(platform), for: account)
+  end
+
+  defp sandbox_platform_flag(:linux), do: :linux_sandboxes
+  defp sandbox_platform_flag(:darwin), do: :macos_sandboxes
 
   defp sandboxes_flag_required?, do: Environment.env() in [:can, :prod]
 
   @doc """
-  Whether a user may use personal AI features. Canary and production require
-  an explicit `:ai` FunWithFlags toggle. Development, test and staging default
-  to enabled. Organization routing uses `organization_ai_enabled?/1` instead.
+  Global kill switch for copying long remote action logs to object storage:
+  while `:remote_action_log_copies_disabled` is on, records get no uploads and
+  the gateway copies nothing.
   """
-  def ai_enabled?(actor) do
-    Environment.env() not in [:can, :prod] or FunWithFlags.enabled?(:ai, for: actor)
+  def remote_action_log_copies_disabled?, do: FunWithFlags.enabled?(:remote_action_log_copies_disabled)
+
+  @doc """
+  Whether a user may use Luft's features: threads, AI subscriptions and
+  MCP servers. Canary and production require an explicit `:luft` FunWithFlags
+  toggle. Development, test and staging default to enabled. Organization
+  routing uses `organization_luft_enabled?/1` instead.
+  """
+  def luft_enabled?(actor) do
+    Environment.env() not in [:can, :prod] or FunWithFlags.enabled?(:luft, for: actor)
   end
 
-  @doc "Organization AI requires the account's `:ai` flag in every environment."
-  def organization_ai_enabled?(account), do: FunWithFlags.enabled?(:ai, for: account)
+  @doc "Organization AI requires the account's `:luft` flag in every environment."
+  def organization_luft_enabled?(account), do: FunWithFlags.enabled?(:luft, for: account)
 
   @doc """
   The names of the flags enabled for `user` that the Tuist apps read
@@ -143,28 +229,33 @@ defmodule Tuist.FeatureFlags do
   only when an app feature depends on it.
   """
   def app_flags(user) do
-    for {name, true} <- [{"ai", ai_enabled?(user)}], do: name
+    for {name, true} <- [{"luft", luft_enabled?(user)}], do: name
   end
 
-  @doc """
-  Whether the Runners dashboard (and its sub-pages) should be visible
-  for the given account. Canary and production require an explicit
-  `:runners` FunWithFlags toggle for the actor. Development, test, and
-  staging default to enabled.
-
-  This is also the source of truth for co-located private Kura cache
-  infrastructure, so enabling runners provides the cache without a second
-  operator-managed switch.
-  """
-  def runners_enabled?(account, flags \\ nil) do
+  @doc "Default-off opt-in to automatic sandbox concurrency growth (`Tuist.Sandboxes.ConcurrencySizing`)."
+  def sandbox_concurrency_growth_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
-      :runners,
+      :sandbox_concurrency_growth,
       account,
-      not runner_flag_required?() or flag_enabled?(:runners, account, flags)
+      flag_enabled?(:sandbox_concurrency_growth, account, flags)
     )
   end
 
-  defp runner_flag_required?, do: Environment.env() in [:can, :prod]
+  @doc "Enabling the pause flag holds current runner limits, globally or for one account."
+  def runner_concurrency_growth_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_concurrency_growth_paused,
+      account,
+      not flag_enabled?(:runner_concurrency_growth_paused, account, flags)
+    )
+  end
+
+  @doc """
+  Default-off rollout gate for discarding runner execution secrets before
+  completion. Enable globally only after every dispatch/poller replica has the
+  replay guards; old replicas must not receive stripped GitLab assignments.
+  """
+  def runner_payload_minimization_enabled?, do: FunWithFlags.enabled?(:runner_payload_minimization)
 
   @doc """
   Whether the account's Linux jobs get a persistent Docker data root per
@@ -176,6 +267,45 @@ defmodule Tuist.FeatureFlags do
   """
   def runner_docker_cache_enabled?(account) do
     Environment.env() != :prod or FunWithFlags.enabled?(:runner_docker_cache, for: account)
+  end
+
+  @doc """
+  Whether a new Linux sandbox of the account's Claude Code sessions starts with
+  a copy of its repository's CI cache volume
+  (`Tuist.Runners.CacheVolumes.sandbox_cache/2`). Production requires the
+  `:sandbox_runner_cache` flag for the account during the rollout; nodes attach
+  a cache only where sandboxd copies them (`CACHE_IMAGES_GIB`).
+  """
+  def sandbox_runner_cache_enabled?(account) do
+    Environment.env() != :prod or FunWithFlags.enabled?(:sandbox_runner_cache, for: account)
+  end
+
+  @doc """
+  Whether the account's GitHub Actions jobs on Linux runners use the cache the
+  runner hosts serve (`Tuist.Runners.ActionsCache`) instead of GitHub's.
+  Production requires the `:runner_actions_cache` flag for the account during
+  the rollout; other environments default to enabled.
+  """
+  def runner_actions_cache_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_actions_cache,
+      account,
+      Environment.env() != :prod or flag_enabled?(:runner_actions_cache, account, flags)
+    )
+  end
+
+  @doc """
+  Whether the account's Tahoe macOS profiles run on the rack pool of an Xcode
+  bundle in rollout (`flagged` in `runnersFleet.bundles`) that holds their
+  Xcode, instead of the Xcode's own pool. Unflagged bundles take every account.
+  The claim still selects the profile's Xcode.
+  """
+  def runner_xcode_bundle_rollout_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_xcode_bundle_rollout,
+      account,
+      flag_enabled?(:runner_xcode_bundle_rollout, account, flags)
+    )
   end
 
   @doc """
@@ -220,7 +350,7 @@ defmodule Tuist.FeatureFlags do
   @doc """
   Whether the account is kept out of every site's runner-cache region, so its
   node there drains and is torn down. Its jobs still run at the site
-  (`runner_site_enabled?/2`) and use its other regions' caches.
+  (`Tuist.Runners.Dispatch`) and use its other regions' caches.
   """
   def runner_site_cache_excluded?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
@@ -231,15 +361,10 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether the account's macOS profile jobs run at a site: dispatch routes a
-  profile to the same Xcode and shape racked at a site
-  (`Tuist.Runners.Catalog.site_pool_name/1`) when one is and the site can
-  serve it (`Tuist.Runners.Sites`), and to the rented fleet otherwise; a site
-  job queued while the site is down moves to the rented fleet
-  (`Tuist.Runners.Workers.SiteSpilloverWorker`). The account also gets a
-  node in the site's runner-cache region, as `:runner_site_cache` gives one.
-  Staging and canary run their macOS jobs at a site, so it is on for every
-  account there.
+  Whether the account gets a node in the site's runner-cache region, as
+  `:runner_site_cache` gives one. Every account's macOS jobs run at a site
+  regardless (`Tuist.Runners.Dispatch`); the flag is on for every account in
+  staging and canary.
   """
   def runner_site_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
@@ -250,60 +375,57 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
-  Whether code coverage is ingested, processed and shown for a project of the
-  account. Mix and Cargo projects have it in every account. Every other build
-  system (Xcode's coverage and test selection) is in early access behind
-  `xcode_coverage_enabled?/2`.
-  """
-  def coverage_enabled?(account, project, flags \\ nil)
-
-  def coverage_enabled?(_account, %Project{build_system: :mix}, _flags), do: true
-  def coverage_enabled?(_account, %Project{build_system: :cargo}, _flags), do: true
-  def coverage_enabled?(account, _project, flags), do: xcode_coverage_enabled?(account, flags)
-
-  @doc """
   Whether coverage-based test selection (test impact analysis) runs for a
-  project: the project needs coverage (`coverage_enabled?/3`) and its account
-  the `:test_impact_analysis` flag. Like `:xcode_coverage`, canary and
-  production require an explicit toggle while development, test, and staging
-  default to enabled.
+  project: the project needs coverage (`Tuist.Tests.Coverage.supported?/1`)
+  and its account the `:test_impact_analysis` flag. Canary and production
+  require an explicit toggle while development, test, and staging default to
+  enabled.
   """
   def test_impact_analysis_enabled?(account, project, flags \\ nil) do
-    coverage_enabled?(account, project, flags) and
-      Observability.feature_flag_evaluated(
-        :test_impact_analysis,
-        account,
-        Environment.env() not in [:can, :prod] or flag_enabled?(:test_impact_analysis, account, flags)
-      )
+    Coverage.supported?(project) and test_impact_analysis_account_enabled?(account, flags)
   end
 
   @doc """
-  Whether code coverage is ingested, processed and shown for the account's
-  projects other than Mix and Cargo ones (see `coverage_enabled?/3`). Canary and
-  production require an explicit `:xcode_coverage` FunWithFlags toggle for the
-  account while the feature is in early access, so its data model and API can
-  still change. Development, test, and staging default to enabled.
+  Default-off account enrollment in the rack's snapshot store
+  (`Tuist.Snapshots.RackStorage`): rack Macs upload and download snapshot
+  images there, and the comparison reads it first.
   """
-  def xcode_coverage_enabled?(account, flags \\ nil)
-
-  def xcode_coverage_enabled?(nil, _flags), do: Observability.feature_flag_evaluated(:xcode_coverage, :unknown, false)
-
-  def xcode_coverage_enabled?(account, flags) do
+  def snapshots_rack_storage_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
-      :xcode_coverage,
+      :snapshots_rack_storage,
       account,
-      Environment.env() not in [:can, :prod] or flag_enabled?(:xcode_coverage, account, flags)
+      flag_enabled?(:snapshots_rack_storage, account, flags)
+    )
+  end
+
+  @doc """
+  Hosted snapshot testing (`Tuist.Snapshots`): on outside canary and
+  production, and behind the `:snapshots` account flag there while it is in
+  early access.
+  """
+  def snapshots_enabled?(account, flags \\ nil)
+
+  def snapshots_enabled?(nil, _flags), do: Observability.feature_flag_evaluated(:snapshots, :unknown, false)
+
+  def snapshots_enabled?(account, flags) do
+    Observability.feature_flag_evaluated(
+      :snapshots,
+      account,
+      Environment.env() not in [:can, :prod] or flag_enabled?(:snapshots, account, flags)
     )
   end
 
   @doc """
   The account's side of `test_impact_analysis_enabled?/3`, without a project:
-  its `:test_impact_analysis` toggle and Xcode coverage. It's what
-  `Tuist.Ops.FeatureFlags`, whose evaluations are per account, reports.
+  its `:test_impact_analysis` toggle. It's what `Tuist.Ops.FeatureFlags`,
+  whose evaluations are per account, reports.
   """
   def test_impact_analysis_account_enabled?(account, flags \\ nil) do
-    xcode_coverage_enabled?(account, flags) and
-      (Environment.env() not in [:can, :prod] or flag_enabled?(:test_impact_analysis, account, flags))
+    Observability.feature_flag_evaluated(
+      :test_impact_analysis,
+      account,
+      Environment.env() not in [:can, :prod] or flag_enabled?(:test_impact_analysis, account, flags)
+    )
   end
 
   @doc """

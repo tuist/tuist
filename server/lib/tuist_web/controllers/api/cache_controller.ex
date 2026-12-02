@@ -43,6 +43,9 @@ defmodule TuistWeb.API.CacheController do
 
   plug :sign
 
+  plug :validate_object_key_components
+       when action in [:download, :exists, :multipart_start, :multipart_generate_url, :multipart_complete]
+
   tags(["Cache"])
 
   operation(:endpoint,
@@ -190,8 +193,25 @@ defmodule TuistWeb.API.CacheController do
       end
 
     conn
+    |> maybe_warn_legacy_cache_retirement(technology, endpoints)
     |> put_resp_header("cache-control", cache_control)
     |> json(%{endpoints: Enum.reject(endpoints, &is_nil/1), provisioning: provisioning})
+  end
+
+  # Only clients still routed to the Tuist-hosted legacy cache nodes are told,
+  # and only when this answer actually hands them one: `:kura` clients never
+  # get them, and self-hosted servers list their own nodes in the same table.
+  defp maybe_warn_legacy_cache_retirement(conn, :kura, _endpoints), do: conn
+
+  defp maybe_warn_legacy_cache_retirement(conn, _technology, endpoints) do
+    if Tuist.Environment.tuist_hosted?() and Enum.any?(endpoints, &(&1 in CacheEndpoints.active_endpoint_urls())) do
+      TuistWeb.WarningsHeaderPlug.put_warning(
+        conn,
+        "This Tuist version uses legacy cache servers that shut down on January 15, 2027. Upgrade to Tuist 4.209.0 or later to keep using the remote cache."
+      )
+    else
+      conn
+    end
   end
 
   defp technology(conn) do
@@ -1063,6 +1083,18 @@ defmodule TuistWeb.API.CacheController do
     |> Oban.insert!()
 
     send_resp(conn, :no_content, "")
+  end
+
+  # `hash` and `name` become segments of the object key.
+  defp validate_object_key_components(conn, _opts) do
+    if Enum.all?(["hash", "name"], &Storage.valid_key_segment?(conn.query_params[&1])) do
+      conn
+    else
+      conn
+      |> put_status(400)
+      |> json(%{message: "The request has missing or invalid parameters"})
+      |> halt()
+    end
   end
 
   defp get_object_key(%{hash: hash, cache_category: cache_category, name: name, project_slug: project_slug}) do

@@ -16,6 +16,7 @@ import (
 
 	re "github.com/bazelbuild/remote-apis/build/bazel/remote/execution/v2"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	worker "github.com/tuist/tuist/infra/sandbox-image/internal/reapi"
 	rpc "google.golang.org/genproto/googleapis/rpc/status"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -199,6 +200,70 @@ func TestDisabledCapabilityAndBoundedResponse(t *testing.T) {
 	_, caps = gatewayWith(t, New("https://control.example"), func(*http.Request) (*http.Response, error) { return response(200, strings.Repeat("x", 300000)), nil })
 	if _, err := caps.GetCapabilities(authenticated(), &re.GetCapabilitiesRequest{InstanceName: "app"}); status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("oversized: %v", err)
+	}
+}
+
+func TestRequestsPastTheStreamLimitWaitForASlot(t *testing.T) {
+	g := New("https://control.example")
+	_, caps := gatewayWith(t, g, func(*http.Request) (*http.Response, error) { return response(200, `{}`), nil })
+	for range maxStreams {
+		g.slots <- struct{}{}
+	}
+	ctx, cancel := context.WithTimeout(authenticated(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := caps.GetCapabilities(ctx, &re.GetCapabilitiesRequest{InstanceName: "app"}); status.Code(err) != codes.DeadlineExceeded {
+		t.Fatalf("full gateway: %v, want the request to wait until its deadline", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := caps.GetCapabilities(authenticated(), &re.GetCapabilitiesRequest{InstanceName: "app"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("answered before a slot was free: %v", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	<-g.slots
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("after a slot was freed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("still waiting after a slot was freed")
+	}
+}
+
+func TestExecuteForwardsBazelRequestMetadata(t *testing.T) {
+	bodies := make(chan map[string]any, 2)
+	client, _ := gateway(t, func(r *http.Request) (*http.Response, error) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies <- body
+		return response(202, `{"id":"`+id+`","state":"completed","done":true}`), nil
+	})
+	execute := func(m *re.RequestMetadata) map[string]any {
+		b, _ := proto.Marshal(m)
+		ctx := metadata.AppendToOutgoingContext(authenticated(), "build.bazel.remote.execution.v2.requestmetadata-bin", string(b))
+		stream, err := client.Execute(ctx, &re.ExecuteRequest{InstanceName: "app", ActionDigest: &re.Digest{Hash: strings.Repeat("a", 64), SizeBytes: 5}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result, err := stream.Recv(); err != nil || !result.Done {
+			t.Fatalf("result: %v %v", result, err)
+		}
+		return <-bodies
+	}
+
+	body := execute(&re.RequestMetadata{ToolInvocationId: "inv-1", ActionMnemonic: "CppCompile", TargetId: "//app:lib", ActionId: "ignored"})
+	if body["invocation_id"] != "inv-1" || body["mnemonic"] != "CppCompile" || body["target"] != "//app:lib" || body["action_id"] != nil {
+		t.Fatalf("body %v", body)
+	}
+	// An oversized value is dropped on its own; the action still runs.
+	body = execute(&re.RequestMetadata{ToolInvocationId: "inv-2", TargetId: strings.Repeat("t", maxMetadataBytes+1)})
+	if body["invocation_id"] != "inv-2" || body["target"] != nil || body["mnemonic"] != nil {
+		t.Fatalf("body %v", body)
 	}
 }
 
@@ -401,8 +466,11 @@ type blobStore struct {
 	// inputs answers a read of one action that asks for its inputs with them
 	// too, as Kura does; tamper corrupts the last input it returns.
 	inputs, tamper bool
-	// fail answers every read with an error.
-	fail      bool
+	// fail answers every read with an error, unavailable its first reads.
+	fail        bool
+	unavailable int32
+	// delay holds every read back, until the caller gives up.
+	delay     time.Duration
 	reads     atomic.Int32
 	treeCalls atomic.Int32
 }
@@ -444,7 +512,14 @@ func (b *blobStore) message(m proto.Message) *re.Digest {
 }
 
 func (b *blobStore) BatchReadBlobs(ctx context.Context, r *re.BatchReadBlobsRequest) (*re.BatchReadBlobsResponse, error) {
-	b.reads.Add(1)
+	if b.reads.Add(1) <= b.unavailable {
+		return nil, status.Error(codes.Unavailable, "cache busy")
+	}
+	select {
+	case <-ctx.Done():
+		return nil, status.FromContextError(ctx.Err()).Err()
+	case <-time.After(b.delay):
+	}
 	if b.fail {
 		return nil, status.Error(codes.Internal, "cache failure")
 	}
@@ -571,6 +646,48 @@ func TestExecuteSendsPrefetchedInputs(t *testing.T) {
 	}
 	if auth, _ := store.auth.Load().([]string); len(auth) != 2 || auth[0] != "Bearer secret" || auth[1] != "tuist" {
 		t.Fatalf("credentials: %v", auth)
+	}
+}
+
+// A cache too busy to answer the prefetch and the first size read must delay
+// a larger action, not fail it: Bazel would fail the build.
+func TestExecuteRetriesTheActionReadForItsSize(t *testing.T) {
+	store := &blobStore{blobs: map[string][]byte{}, unavailable: 2}
+	command := store.message(&re.Command{Arguments: []string{"true"}})
+	root := store.message(&re.Directory{})
+	platform := &re.Platform{Properties: []*re.Platform_Property{{Name: worker.MemoryProperty, Value: "8"}}}
+	action := store.message(&re.Action{CommandDigest: command, InputRootDigest: root, Platform: platform})
+	l := bufconn.Listen(1 << 20)
+	s := grpc.NewServer()
+	re.RegisterContentAddressableStorageServer(s, store)
+	go s.Serve(l)
+	t.Cleanup(s.Stop)
+	g := New("https://control.example")
+	g.Dial = func(string) (*grpc.ClientConn, error) {
+		return grpc.NewClient("passthrough:///cache", grpc.WithTransportCredentials(insecure.NewCredentials()), grpc.WithContextDialer(func(context.Context, string) (net.Conn, error) { return l.Dial() }))
+	}
+	bodies := make(chan map[string]any, 1)
+	client, _ := gatewayWith(t, g, func(r *http.Request) (*http.Response, error) {
+		if strings.HasSuffix(r.URL.Path, "/capabilities") {
+			return response(200, `{"image":"sha-x","cas_endpoint":"grpcs://cache.example"}`), nil
+		}
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies <- body
+		return response(202, `{"id":"`+id+`","state":"completed","done":true}`), nil
+	})
+	stream, err := client.Execute(authenticated(), &re.ExecuteRequest{InstanceName: "app", ActionDigest: action})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := stream.Recv(); err != nil || !result.Done {
+		t.Fatalf("result: %v %v", result, err)
+	}
+	if body := <-bodies; body["memory_gb"] != float64(8) {
+		t.Fatalf("memory_gb %v; want 8", body["memory_gb"])
+	}
+	if reads := store.reads.Load(); reads != 3 {
+		t.Fatalf("cache reads %d; want the prefetch, a refused size read and its retry", reads)
 	}
 }
 

@@ -137,15 +137,6 @@ defmodule TuistWeb.OnceOverviewLive do
           >
             <:actions>
               <.button
-                label={dgettext("dashboard_projects", "Cancel")}
-                variant="secondary"
-                phx-click={
-                  JS.dispatch("phx:date-picker-cancel",
-                    detail: %{id: "once-overview-date-range-picker"}
-                  )
-                }
-              />
-              <.button
                 label={dgettext("dashboard_projects", "Apply")}
                 phx-click={
                   JS.dispatch("phx:date-picker-apply",
@@ -180,7 +171,9 @@ defmodule TuistWeb.OnceOverviewLive do
               id="once-average-build-time"
               loading={!ready?}
               title={dgettext("dashboard_projects", "Average build time")}
-              description={dgettext("dashboard_projects", "The average duration of Once build runs.")}
+              description={
+                dgettext("dashboard_projects", "The average duration of Struo build runs.")
+              }
               value={
                 if ready?,
                   do:
@@ -197,7 +190,7 @@ defmodule TuistWeb.OnceOverviewLive do
               id="once-average-test-run-time"
               loading={!ready?}
               title={dgettext("dashboard_tests", "Avg. test run duration")}
-              description={dgettext("dashboard_projects", "The average duration of Once test runs.")}
+              description={dgettext("dashboard_projects", "The average duration of Struo test runs.")}
               value={
                 if ready?,
                   do:
@@ -365,13 +358,6 @@ defmodule TuistWeb.OnceOverviewLive do
             max={Date.utc_today()}
           >
             <:actions>
-              <.button
-                label={dgettext("dashboard_projects", "Cancel")}
-                variant="secondary"
-                phx-click={
-                  JS.dispatch("phx:date-picker-cancel", detail: %{id: "builds-date-range-picker"})
-                }
-              />
               <.button
                 label={dgettext("dashboard_projects", "Apply")}
                 phx-click={

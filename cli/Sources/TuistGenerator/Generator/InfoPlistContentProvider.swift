@@ -50,6 +50,11 @@ struct InfoPlistContentProvider: InfoPlistContentProviding {
             extend(&content, with: macosApp())
         }
 
+        // macOS login item
+        if target.product == .loginItem {
+            extend(&content, with: macosLoginItem())
+        }
+
         // macOS
         if target.supports(.macOS) {
             extend(&content, with: macos())
@@ -102,7 +107,7 @@ struct InfoPlistContentProvider: InfoPlistContentProviding {
         var packageType: String?
 
         switch target.product {
-        case .app, .appClip:
+        case .app, .appClip, .loginItem:
             packageType = "APPL"
         case .staticLibrary, .dynamicLibrary:
             packageType = nil
@@ -196,6 +201,19 @@ struct InfoPlistContentProvider: InfoPlistContentProviding {
             "CFBundleIconFile": "",
             "LSMinimumSystemVersion": "$(MACOSX_DEPLOYMENT_TARGET)",
             "NSMainStoryboardFile": "Main",
+            "NSPrincipalClass": "NSApplication",
+        ]
+    }
+
+    /// Returns the default Info.plist content that macOS login items should have.
+    /// Login items run in the background, so they have no storyboard and no Dock icon.
+    ///
+    /// - Returns: Info.plist content.
+    func macosLoginItem() -> [String: Any] {
+        [
+            "CFBundleIconFile": "",
+            "LSMinimumSystemVersion": "$(MACOSX_DEPLOYMENT_TARGET)",
+            "LSUIElement": true,
             "NSPrincipalClass": "NSApplication",
         ]
     }

@@ -52,11 +52,25 @@ cancellable and leaves the reserve intact. See
   `holdRecentPeak`) live in the `RunnerPool` spec, so a tuning change is
   helm-only.
 
+  It runs `autoscalerWorkers` pools at once. Its work is cross-pool reads
+  and per-pool writes from deterministic plans, so it does not need the
+  RunnerPool reconciler's single worker. Keep each pool's tick near
+  5 seconds (average reconcile time times the pool count, divided by the
+  workers), and raise the manager's CPU limit with the workers: a throttled
+  manager stretches every reconcile instead. The fleet's first pool renews its sandbox grants, which expire
+  after 15 seconds, so its requeues carry `sandboxReporterPriority` and skip
+  the queue; every requeue sets its priority, because the queue keeps an
+  item's last one. A new macOS sandbox reservation queues the darwin pools
+  with runners on its host at the same priority (`reservationHandler`),
+  since the sandbox waits for one of them to retire an idle runner.
+
   The server also learns a floor per pool (`learned_warm_floor`,
   `Tuist.Runners.LearnedWarmFloors`): the burst its jobs arrive in, while
-  the pool has had a job in the last day. The pool keeps that many runners
-  idle above load, capped by `maxLearnedWarmPoolFloor` (0, the default,
-  turns it off), and the allocator funds it in the floor tier alongside
+  the pool has had a job in the last day. While the pool is in use (work now
+  or a job in the last hour) it keeps that many runners idle above load,
+  capped by `maxLearnedWarmPoolFloor` (0, the default, turns it off); a quiet
+  pool keeps one (`LearnedSpare`), so one fan-out does not hold its burst's
+  seats for a day. The allocator funds it in the floor tier alongside
   `minWarmPoolFloor`. Set the cap to what an idle pool may cost; the
   learned value follows demand, so floors need no hand-tuning when demand
   moves between pools. `tuist_runners_autoscaler_learned_warm_floor_replicas`
@@ -79,10 +93,10 @@ cancellable and leaves the reserve intact. See
   **Fleet-capacity awareness.** Both Linux shape pools and macOS Xcode
   pools share a capacity budget across siblings, so their warm capacity
   competes. The reconciler runs the per-pool target through
-  `internal/scaling/allocate.go`'s `AllocateFleet`, a three-tier priority
+  `internal/scaling/allocate.go`'s `AllocateCompute`, a three-tier priority
   allocation over the pools sharing `(OS, FleetSelector)`:
-  (1) real load (`occupied + queued`), (2) each pool's
-  `minWarmPoolFloor` above its load, then (3) the speculative
+  (1) real load (`occupied + queued`, plus one withheld contender),
+  (2) baselines and learned warm spare, then (3) the speculative
   95th-percentile buffer above that. `occupied` is the distinct union of
   live claims and open runner sessions, so post-job cache and teardown
   work keeps its host funded after the GitHub completion webhook releases
@@ -99,20 +113,9 @@ cancellable and leaves the reserve intact. See
   cold-start — a job queued now beats a warm Pod for a job that might
   arrive, and the scale-down cooldown damps the reap.
 
-  The floor tier funds pools in use (load now, or a runner session in the
-  last hour: `Signals.InUse`) before pools that only hold a learned floor,
-  in `capByShape` too. Learned floors on a busy rack sum past its seats, and
-  an even split left the pools whose jobs were arriving short of warm
-  runners while pools with no job in an hour stayed warm.
-
-  A tier that cannot be funded in full is split proportionally to cost,
-  and the whole Pods the rounding leaves go one per pool per round to the
-  pools with the largest target (which includes the hourly peak), then by
-  name (`grantRemainder`). Every rack image keeps a one-Pod floor, and
-  without this one queued job past capacity rounded every floor to zero:
-  all images went cold for one job, and the freed slots sat unassigned.
-  Now only as many floors yield as the load needs, least recently used
-  image first.
+  - Keep byte allocation and `capByShape` warm priorities aligned: baseline, learned baseline, active burst, recently used quiet burst, then idle burst. A baseline is the explicit `minWarmPoolFloor`, or one above load for pools in use, bounded by target. The learned baseline is one above load for every pool with a learned floor (a job in the last day), so on a full rack each such pool keeps its first warm runner before any pool's further ones; prefer it to a fixed `minWarmPoolFloor` for a pool that runs jobs every few hours. All warm stock yields to real load.
+  - Fund each warm tier whole in `cold_jobs` (the pool's jobs of the last two weeks that arrived within 30 s of another, which one warm runner does not cover), `hours_with_jobs`, `status.lastDemandAt`, then name order. Concentrating bursts deliberately favors the pools whose fan-outs a floor serves over equal warm shares. Withheld-only queues retain one tier-1 contender but do not earn active burst priority or recent-use status on that basis alone.
+  - Split only speculative p95 headroom proportionally to cost; grant whole Pods left by rounding to the largest targets, then by name (`grantRemainder`). Do not raise learned caps to hide an unfunded warm budget.
 
   **Cross-pool preemption** (`controllers/preemption.go`). The cooldown
   damps a pool's own oscillation, but it must not hold idle runners
@@ -122,7 +125,7 @@ cancellable and leaves the reserve intact. See
   idle runners at once instead of deferring:
 
   - *Starved* means the sibling has Pods the scheduler refused with
-    `Insufficient …` for at least `preemptionWait` (30s), backed by
+    `Insufficient …` for at least `preemptionWait` (5s), backed by
     dispatchable `queued` jobs its own idle bound Pods cannot absorb:
     `min(rejected, queued - idleBound)`. `withheld` work (accounts at
     their concurrency limit) never preempts. Entitlement is not checked
@@ -212,20 +215,55 @@ cancellable and leaves the reserve intact. See
     deterministically so each pool's reconcile marks only its own runners
     (`tuist.dev/preempted-for: sandboxes`, event
     `RunnerPodPreemptedForSandboxes`). Runners executing a job are never
-    chosen; the growth then waits for them to finish. Retired runners are
+    chosen; the growth then waits for them to finish. A Linux pool with
+    `autoscaling.protectFloorFromSandboxes` keeps its `minWarmPoolFloor`
+    longest-standing idle runners out of both the retirement and the grant's
+    reclaimable CPU and memory (`sandboxProtectedRunners`), so a shape that
+    fills a host (16 vCPU on 15 dedicated cores) keeps that many hosts whole. Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
-    would otherwise retire another runner for it. Daemon Pods are read
+    would otherwise retire another runner for it. While a growth waits, and
+    for 30 s after the last one went through, the fleet's sandbox reporter
+    taints the node `tuist.dev/sandbox-growth=true:PreferNoSchedule`, so
+    pools refill retired runners on other nodes while any has room. The
+    `tuist.dev/sandbox-growth-since` annotation records when the taint went
+    on; the PodResizePending condition cannot, since the kubelet resets its
+    transition time whenever the deferral's message changes. A runner bound
+    to the node after that took the memory the growth waits for, so it is
+    retired once unclaimed for 10 s (`arrivalGrace`) instead of after
+    `preemptionGrace`, and a remembered runner that already left stops
+    counting as freeing once a runner bound after its retirement took its
+    memory. Daemon Pods are read
     through the uncached `APIReader`, since the manager caches only the
     runners namespace. A failed read propagates to the existing autoscaler
     fallback and prevents sandbox preemption or new host reservation.
+    A Linux daemon's deferred CPU growth (the server grows its request into
+    `cpu_reclaimable_milli`, the CPU idle warm runners hold) retires idle
+    runners the same way, until their CPU, Pod-level budget and overhead
+    included, covers it. The grant counts the daemon at the CPU the kubelet
+    allocated, so a deferred growth does not hide `cpu_free_milli`, and keeps a
+    terminating runner's CPU in `cpu_reclaimable_milli` until it is gone, or the
+    server lowers the growth and a replacement runner takes the CPU.
     Per-node shape caps and reservation calculations subtract the same
     allocation plus the daemon's CPU request, including pending shrinks and
     terminating daemons. Never write the adjusted allocatable back to a Node.
+    Queued load, and a pool's protected floor, may exceed those caps, up to
+    the seats the hosts would have without sandboxes (`emptyFleetSeats`,
+    `PoolDemand.LoadSeats`): a queued job or floor runner then has a Pending
+    Pod, which starts a host reservation and shows its wait, instead of no
+    Pod at all.
     Remote execution workers on shared hosts (`tuist.dev/remote-execution-daemon`
     Pods in the same namespace) are a second daemon per node: they are
     subtracted the same way, and their grants and revocations are published as
     `<node>.remote-execution`, the name they connect to the server with.
+    With `TUIST_REMOTE_EXECUTION_FLOOR_SLOTS` above 0 they are also a pool of
+    the compute allocator (`controllers/execution_allocation.go`): their held
+    slots are its load and come back into the budget, its fleet-wide floor
+    ranks first among warm stock, and each worker's share of the funded floor
+    goes out as `warm_bytes` in its grant. The server's learned floor
+    (`remote_execution_floor_slots`) raises that floor while accounts run
+    builds, up to `TUIST_REMOTE_EXECUTION_MAX_LEARNED_FLOOR_SLOTS`. See
+    [remote execution](../sandbox-image/remote-execution.md), shared hosts.
     See [sharing policy](../sandboxd/fleet-sharing.md) for the proposed
     coordination between CI demand and sandbox growth.
   - macOS: budget = sum of allocatable memory across nodes labeled
@@ -258,15 +296,14 @@ cancellable and leaves the reserve intact. See
     all. It also cannot see CPU, which binds a guest whose memory-per-
     vCPU is richer than its host's. So the autoscaler additionally
     computes, per shape, the sum over Ready nodes of each node's OWN
-    `min(cpu, memory)` quotient, and `AllocateFleet` caps every pool
+    `min(cpu, memory)` quotient, and `AllocateCompute` caps every pool
     sharing that shape at it.
 
     This has to be a shared cap rather than `maxReplicas`, because a
     macOS shape renders one pool per Xcode version: five pools each
     capped at the two M4-XL hosts compose to ten. Inside the cap, seats
-    go load first, then warm floor, then headroom, one Pod per pool per
-    round (so contenders do not both lose a seat) in name order (so the
-    split is stable across reconciles).
+    follow the byte allocator's baseline and burst priorities. Load and
+    headroom remain one Pod per pool per round in name order.
 
     Both platforms. It was darwin-only until 2026-09-02, on the grounds
     that kata pins memory and oversubscribes CPU so the byte budget was
@@ -335,6 +372,8 @@ cancellable and leaves the reserve intact. See
     service until it cleared. Waiting is correct there, and the
     allocator's cross-pool reclaim already arranges it.
 
+    Before the ordinary reservation graces, a five-second sustained `Insufficient` rejection may reserve a host only when fresh dispatchable demand exceeds bound idle runners and its idle victims are warm, nonstale, past their grace, and entirely surplus to their pools' current replica allocations. Confirm fit with uncached Pods across namespaces, including native sandbox VM slots; never accelerate a reservation that must wait for a running job or count a deleting runner's seat twice. Keep the slower paths below.
+
     When a qualifying Pod has sat unscheduled past `reservationGrace`
     (2m), or past `idleHostReservationGrace` (30s) when the best
     candidate clears at once (draining it waits on no job): it holds only
@@ -374,6 +413,17 @@ cancellable and leaves the reserve intact. See
     converges. On the production Linux fleet, a handful of bare-metal
     boxes, one reservation is already a large share of it, which is why
     the cap stays at one and why `healthyNodes` floors it.
+
+    A Pod no queued job waits for (warm spare: the pool's `queued` does not
+    exceed its bound idle Pods, `reservationBacked`) reserves only a host
+    that clears at once, and never counts a sibling's idle Pod of its own
+    size or larger as clearable. Waiting out a job would hold the fleet's
+    one reservation while the pool's next real job cannot reserve, and a
+    same-size sibling's warm runner also took a whole host, so retiring it
+    only moves the cold start (2026-11-25: a 16 vCPU spare held b05 for
+    13.5 minutes and the next job waited 472 s; the two rack 16 vCPU pools
+    retired each other's warm runner all day). Unknown demand (no signals
+    client, or a failed fetch) counts as queued.
 
     A timed-out release rests the host for `reservationCooldown` (15m)
     via a `tuist.dev/reservation-cooldown-until` annotation. Without it
@@ -743,6 +793,14 @@ cancellable and leaves the reserve intact. See
   a sandbox failed to come up, while this means one failed to go down and
   may still be holding its node.
 
+  `tuist_runners_pool_runner_terminations_total{pool,outcome}` counts each
+  terminal runner Pod once, when the reap succeeds, by how its runner
+  ended (`runnerTerminationOutcome`): `clean` (exit 0), `error`, `signal`,
+  `oom_killed`, `tart_failed`, `logd_wedged`, or `unreported` when the
+  runtime gave no reason. A job's own failure still exits 0, so a rise in
+  the non-clean share on a pool that just moved to a new runner image
+  points at the image (Runners dashboard, "Runner image rollout" row).
+
   Alongside it, `tuist_runners_pool_oldest_pending_pod_age_seconds{pool}`
   is how long the pool's oldest un-`Running` Pod has been waiting (0 when
   none). **darwin pools only.** On a Tart pool a Pod is `Pending` from
@@ -883,7 +941,7 @@ MachineDeployment creates an OVHDedicatedMachine
         ▼
 cluster-api-provider-tuist claims the named box and runs the Linux
 self-join over SSH as `ubuntu`: containerd, kubelet, `kubeadm join`.
-`machine.kataRuntime: true` adds kata-static 3.30.0 under /opt/kata
+`machine.kataRuntime: true` adds kata-go-static 4.4.0 under /opt/kata
 (bundles qemu-system-x86_64), the kata-qemu handler in
 /etc/containerd/config.toml (`SystemdCgroup = true`), and a /dev/shm
 ceiling of MemTotal for virtio-fs guest memory
@@ -1112,7 +1170,34 @@ apiserver patch fails. `isIdle` additionally treats a terminated
 `poller` init container as proof of a claim, so a Pod running a job
 survives even when the label never landed.
 
-To replace a box, delete its Machine and follow the release:
+The release wait covers CI only. A Linux box also hosts agent sandboxes
+(Amp Orbs, Claude Code sessions) in `tuist-sandboxes`, and the release
+deletes them with it. Drain them first, the **sandbox drain step**: cordon
+the Node (`kubectl cordon <node>`), which makes the runners-controller's
+allocation ask the server to reclaim it, so the server pauses idle
+sandboxes and archives paused ones, one upload at a time
+(`Tuist.Sandboxes.Archives.node_drain/1`). Then run the check until it
+prints `DRAINED` and exits 0:
+
+```bash
+kubectl -n tuist exec deploy/tuist-tuist-server -- \
+  bin/tuist rpc 'Tuist.Release.sandbox_node_drain("<node>")'
+```
+
+It lists each sandbox still on the node (state, account, Orb, whether a
+turn holds it, upload state) and queues the next archive. A sandbox in a
+turn waits for the turn to end; errored rows are listed but do not block.
+A failed archive backs its sandbox off for five minutes while the next one
+moves; the check counts those rows, and the server logs `sandboxes: could
+not move a sandbox off a node CI reclaims` with the reason. A turn that
+never ends moves with `sandbox_node_drain("<node>", pause_turns: true)`,
+which pauses it with its memory
+(`infra/cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`).
+Nothing enforces this: deleting the Machine earlier loses the sandboxes
+still listed.
+
+To replace a box, drain its sandboxes, then delete its Machine and follow
+the release:
 
 ```bash
 kubectl -n <namespace> delete machine <machine-name>
@@ -1147,9 +1232,14 @@ re-adoption; the host key rotates.
 ## Token isolation (credential split, Linux pools)
 
 Linux runner Pods run untrusted workflow code (incl. fork PRs), so
-`podtemplate.Build` splits a Linux Pod into two containers running
-the same runner image so the dispatch token never shares a
-container with customer code:
+`podtemplate.Build` splits a Linux Pod into two containers so the
+dispatch token never shares a container with customer code. The
+token holders (`poller`, `metrics`, `shell`) run `--sidecar-image`
+(`TUIST_RUNNER_SIDECAR_IMAGE`, the linux-runner-image `sidecar`
+target) rather than the pool's image, which a custom image may
+replace; unset falls back to the pool's image. `dind-externals`
+holds no token and stays on the pool's image, since it copies that
+image's own runner externals:
 
 - **`poller` init container** — the only container that mounts the
   audience-scoped projected token (`tuist-runner-token`). Runs
@@ -1264,13 +1354,14 @@ Shape:
 
 ### Open-file limits for job steps
 
-The `runner` container needs no setting of its own: measured on
-production and canary (2026-10-22), job steps, every process up
-to `run-job.sh`, and Docker containers all get `RLIMIT_NOFILE`
-soft=hard=1048576 inside the guest. That is above the 65536
-GitHub-hosted runners give, and runners acceptance fails with
-`Runner file limits` if it ever drops below
-(`.github/scripts/runners-acceptance/file-limits.sh`).
+Job steps get `RLIMIT_NOFILE` soft=hard=1048576, above the 65536
+GitHub-hosted runners give. Kata 3.30's guest gave that to every
+process; Kata 4.4's gives 2^30, which made each Erlang VM allocate
+a 2.1 GB port table at start and OOM 8 GB runners (2026-11-26), so
+`run-job.sh` lowers the limit to 1048576 before starting the job.
+Docker containers get it from dockerd's `--default-ulimit`.
+Runners acceptance fails with `Runner file limits` if job steps
+see less than 65536 (`.github/scripts/runners-acceptance/file-limits.sh`).
 
 The limit a file-heavy job actually hits is on the host:
 virtiofsd, which serves the Pod's rootfs and volumes to the
@@ -1523,14 +1614,35 @@ fractional CPU count, since the hosts allocate whole two-thread cores.
 
 Keep every container free of its own CPU and memory: a container with its own
 Guaranteed CPU takes an exclusive slice out of the budget and leaves the others
-on an empty shared pool, which the kubelet rejects. Keep nested KVM pools on
-container-level budgets: Build and Helm reject `exclusiveCPUs` together with
-`nestedVirtualization` until kubelet's pod-level device allocation is fixed
-(kubernetes/kubernetes#143490). Code that sizes a Pod
+on an empty shared pool, which the kubelet rejects. Never give a Pod with a
+Pod-level budget a `devices.tuist.dev/kvm` request: kubelet's pod-level
+admission skips device allocation and can panic on concurrent starts
+(kubernetes/kubernetes#143490). A pool with both `exclusiveCPUs` and
+`nestedVirtualization` gets `/dev/kvm` from `cmd/kvm-nri-plugin` instead, a
+containerd NRI plugin (`internal/kvmnri`) that adds the device to the
+containers a kata-qemu Pod in the runners namespace names in
+`tuist.dev/kvm-containers`. Build sets that annotation to `poller,runner`,
+requests no device, and has the poller exit before claiming a job when
+`/dev/kvm` is missing, since a stopped plugin adds nothing. dind keeps creating
+the guest's node with `mknod`. Helm combines the two only with
+`runnersFleetLinux.nestedVirtualization.nri.enabled`, which deploys the
+DaemonSet. Code that sizes a Pod
 (`podFootprint`, `podMemory`, `allocationPodMemory`) must read the Pod-level
 budget when it is set, or a running job looks nearly free.
 `isStaleExclusiveCPUs` rolls idle Pods when a pool turns the flag on or off.
+Never restart the kubelet on a host running these Pods, idle ones included: the
+restarted kubelet leaks their cores and fails its next start
+(kubernetes/kubernetes#140989). Cordon the host and wait until its runner Pods
+are gone first. The CAPI provider holds kubelet config re-pushes on such hosts
+for the same reason, and the check counts a runner Pod with a Pod-level CPU
+budget, so keep that budget only on exclusive-CPU Pods.
 Why and how to roll it out: `infra/cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`.
+
+- `guestVCPUs` (exclusive pools only) appends `maxcpus=` to the Pod's Kata
+  `kernel_params` so the guest runs one vCPU per pinned core; set
+  `pod.cpuMilli` to twice the vCPUs. `isStaleExclusiveCPUs` compares only the
+  `maxcpus=` value, so changing it rolls idle Pods. See
+  `../cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`.
 
 ## Linux cache volumes
 

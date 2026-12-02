@@ -6,8 +6,14 @@ name: Remote Execution Deployment
 # controller are deployed; it can also be dispatched by hand. It does nothing
 # while the environment's values file says `enabled: false`. Accounts pin the
 # template tag in their settings (see infra/sandbox-image/remote-execution.md).
-# Workers roll out OnDelete; an upgrade replaces gateways and never kills
-# running VMs.
+# Workers roll out OnDelete and the deploy rolls them itself. Where the
+# environment's values enable `workers.vmm.inPlaceUpgrades`, every environment
+# rolls them with .github/scripts/sandboxd-upgrade.sh: a daemon image or
+# configuration change restarts only the daemon container and the VMs stay in
+# vmm; any other change (the template tag, the vmm image) replaces the worker
+# once it holds no VM, or after five minutes. Elsewhere `replace_workers` (the
+# canary leg of the cascade) replaces the workers not on the new spec, and
+# workers stay stale until an operator replaces them.
 
 on:
   workflow_dispatch:
@@ -29,6 +35,11 @@ on:
         description: Published sandboxd tag; omit to build from the commit
         required: false
         type: string
+      replace_workers:
+        description: Replace workers not on the new spec without in-place upgrades (fails their running actions; not production)
+        required: false
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       environment:
@@ -43,6 +54,10 @@ on:
       sandboxd_image_tag:
         required: false
         type: string
+      replace_workers:
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -53,7 +68,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_DEPLOY_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
   HELM_CHART_PATH: infra/helm/remote-execution
   HELM_RELEASE_NAME: remote-execution
   NAMESPACE: tuist-sandboxes
@@ -72,7 +87,7 @@ jobs:
         run: |
           echo "::error::Production deploys must run from refs/heads/main. Current ref: ${{ github.ref }}"
           exit 1
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
@@ -108,8 +123,10 @@ jobs:
     needs: [guard, build-template, build-sandboxd]
     if: always() && needs.guard.result == 'success' && needs.guard.outputs.enabled == 'true' && (needs.build-template.result == 'success' || needs.build-template.result == 'skipped') && (needs.build-sandboxd.result == 'success' || needs.build-sandboxd.result == 'skipped')
     runs-on: ubuntu-latest
-    # Allow time for the gateway rollout, rollback and DNS publication.
-    timeout-minutes: 30
+    # Allow time for the gateway rollout, rollback, rolling workers (each
+    # replacement may wait five minutes for its worker to drain, and on a
+    # full host for a runner job to end) and DNS publication.
+    timeout-minutes: 120
     environment:
       name: server-k8s-${{ inputs.environment }}
     env:
@@ -117,7 +134,7 @@ jobs:
       TEMPLATE_IMAGE_TAG: ${{ inputs.template_image_tag || needs.build-template.outputs.image_tag }}
       SANDBOXD_IMAGE_TAG: ${{ inputs.sandboxd_image_tag || needs.build-sandboxd.outputs.image_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
@@ -134,7 +151,7 @@ jobs:
               exit 1
             fi
           done
-      - uses: 1password/install-cli-action@v2
+      - uses: 1password/install-cli-action@9a0c9dd934086b7ab1d90115d455bda1c53c2bdb # v2.0.2
       - name: Load kubeconfig from 1Password
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -148,9 +165,35 @@ jobs:
       - name: Require the sandbox namespace
         # The server release owns the namespace and its policies.
         run: kubectl get namespace "$NAMESPACE" >/dev/null
+      # The deploy below takes back fields changed outside Helm, such as a
+      # `kubectl set image` on the workers; name them so the run shows what
+      # it reverts.
+      - name: Report fields changed outside Helm
+        run: |
+          set -euo pipefail
+          kubectl -n "$NAMESPACE" get deploy,ds --show-managed-fields -o json | jq -r --arg release "$HELM_RELEASE_NAME" '
+            .items[]
+            | select(.metadata.annotations["meta.helm.sh/release-name"] == $release)
+            | (.kind + "/" + .metadata.name) as $object
+            | .metadata.managedFields[]?
+            | select(.manager != "helm" and .manager != "kube-controller-manager")
+            | "::warning::\($object) has fields set by \(.manager) at \(.time); this deploy takes back the ones the chart renders"'
+      - name: Read the workers' upgrade mode
+        run: |
+          set -euo pipefail
+          in_place=$(yq ea '. as $i ireduce ({}; . * $i) | (.workers.vmm.enabled and .workers.vmm.inPlaceUpgrades) // false' \
+            "$HELM_CHART_PATH/values.yaml" "$HELM_CHART_PATH/values-managed-${{ inputs.environment }}.yaml")
+          echo "WORKERS_IN_PLACE=$in_place" >> "$GITHUB_ENV"
+          echo "in-place worker upgrades in ${{ inputs.environment }}: $in_place"
       - name: helm upgrade --install
         # Helm 4's watcher waits for updated workers even with OnDelete.
         # Legacy waits for the gateway but leaves worker replacement to a drain.
+        # --force-conflicts: Helm applies server-side, so a field another
+        # manager changed (a manual `kubectl set image` on the workers) fails
+        # the apply with an ownership conflict, the automatic rollback fails
+        # the same way, and every later deploy stays wedged. The chart is the
+        # source of truth for what it renders, so Helm takes those fields
+        # back; rollout and readiness failures still fail the deploy.
         run: |
           helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
             --namespace "$NAMESPACE" \
@@ -158,7 +201,69 @@ jobs:
             --set gateway.tag="$TEMPLATE_IMAGE_TAG" \
             --set workers.templateTag="$TEMPLATE_IMAGE_TAG" \
             --set workers.tag="$SANDBOXD_IMAGE_TAG" \
+            --force-conflicts \
             --atomic --timeout 20m --wait=legacy
+      # The chart's vmm container holds the VMs while the daemon container
+      # restarts (infra/sandboxd/AGENTS.md, "Process model"). Pods whose only
+      # difference is the daemon's image or configuration are upgraded in
+      # place; an action executing at that moment fails and Bazel retries it,
+      # the worker's other VMs survive. Any other difference replaces the
+      # worker once it has held no VM for three reads, or after five minutes.
+      - name: Roll workers
+        if: env.WORKERS_IN_PLACE == 'true'
+        env:
+          SANDBOXD_UPGRADE_REPLACE_IDLE_SECONDS: "300"
+          # A replacement on a host runner Pods filled waits for a job there
+          # to end; the workers' priority never preempts one.
+          SANDBOXD_UPGRADE_REPLACE_READY_SECONDS: "2700"
+        run: |
+          set -euo pipefail
+          bash .github/scripts/sandboxd-upgrade.sh "$NAMESPACE" "$HELM_RELEASE_NAME-workers"
+          # Replaced workers build the template; an upgraded daemon lists the
+          # shapes it finds ready at startup. Only running workers: the
+          # DaemonSet keeps recreating a worker on a node under disk pressure,
+          # and those Pods are evicted before they ever report a template.
+          # Only workers on this template tag: the upgrade leaves a worker on
+          # a node the DaemonSet no longer schedules on (disk-guard taint),
+          # and that one never builds the new tag (production, 2026-12-01).
+          for pod in $(kubectl -n "$NAMESPACE" get pods -l "app=$HELM_RELEASE_NAME-workers" \
+            --field-selector status.phase=Running -o json | jq -r --arg tag "$TEMPLATE_IMAGE_TAG" '
+              .items[]
+              | select(any(.spec.containers[] | select(.name == "sandboxd") | .env[]?;
+                  .name == "TEMPLATE_TAG" and .value == $tag))
+              | .metadata.name'); do
+            bash .github/scripts/remote-execution-worker-templates.sh "$NAMESPACE" "$pod" "$TEMPLATE_IMAGE_TAG"
+          done
+      # OnDelete leaves running workers on the old images. Replace them one at
+      # a time and wait for the new sandboxd to build the bazel template, so a
+      # broken image fails here instead of in production. Their in-flight
+      # actions fail and Bazel retries them; production never takes this path.
+      - name: Replace workers not on the new spec
+        if: env.WORKERS_IN_PLACE != 'true' && inputs.replace_workers && inputs.environment != 'production'
+        run: |
+          set -euo pipefail
+          want_image="$(yq '.workers.image // "ghcr.io/tuist/sandboxd"' "$HELM_CHART_PATH/values.yaml"):$SANDBOXD_IMAGE_TAG"
+          stale=$(kubectl -n "$NAMESPACE" get pods -l "app=$HELM_RELEASE_NAME-workers" -o json | jq -r \
+            --arg image "$want_image" --arg tag "$TEMPLATE_IMAGE_TAG" '
+            .items[]
+            | select(.spec.containers[0].image != $image
+                or ([.spec.containers[0].env[] | select(.name == "TEMPLATE_TAG") | .value][0] != $tag))
+            | .metadata.name + " " + .spec.nodeName')
+          [ -n "$stale" ] || { echo "Every worker already runs $want_image with template $TEMPLATE_IMAGE_TAG"; exit 0; }
+          while read -r pod node; do
+            echo "Replacing $pod on $node"
+            kubectl -n "$NAMESPACE" delete pod "$pod" --wait=true --timeout=120s
+            new=""
+            for _ in $(seq 1 60); do
+              new=$(kubectl -n "$NAMESPACE" get pods -l "app=$HELM_RELEASE_NAME-workers" \
+                --field-selector "spec.nodeName=$node" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+              [ -n "$new" ] && [ "$new" != "$pod" ] && break
+              sleep 5
+            done
+            [ -n "$new" ] && [ "$new" != "$pod" ] || { echo "::error::No replacement worker on $node"; exit 1; }
+            kubectl -n "$NAMESPACE" wait --for=condition=Ready "pod/$new" --timeout=10m
+            bash .github/scripts/remote-execution-worker-templates.sh "$NAMESPACE" "$new" "$TEMPLATE_IMAGE_TAG"
+          done <<< "$stale"
       # platform-external-dns publishes the gateway Ingress host to Cloudflare
       # (DNS-only) within about a minute of the Ingress existing.
       - name: Wait for the gateway's DNS record

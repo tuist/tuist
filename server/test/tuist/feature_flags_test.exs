@@ -9,14 +9,51 @@ defmodule Tuist.FeatureFlagsTest do
 
   setup :set_mimic_from_context
 
-  describe "organization_ai_enabled?/1" do
+  test "runner payload minimization requires explicit enablement in every environment" do
+    for env <- [:dev, :test, :stag, :can, :prod], enabled <- [false, true] do
+      stub(Environment, :env, fn -> env end)
+      expect(FunWithFlags, :enabled?, fn :runner_payload_minimization -> enabled end)
+      assert FeatureFlags.runner_payload_minimization_enabled?() == enabled
+    end
+  end
+
+  describe "organization_luft_enabled?/1" do
     test "requires the account flag in every environment, independently of personal AI" do
       account = %Account{id: 42}
 
       for env <- [:dev, :test, :stag, :can, :prod], enabled <- [false, true] do
         stub(Environment, :env, fn -> env end)
-        expect(FunWithFlags, :enabled?, fn :ai, [for: ^account] -> enabled end)
-        assert FeatureFlags.organization_ai_enabled?(account) == enabled
+        expect(FunWithFlags, :enabled?, fn :luft, [for: ^account] -> enabled end)
+        assert FeatureFlags.organization_luft_enabled?(account) == enabled
+      end
+    end
+  end
+
+  describe "sandbox flags" do
+    test "canary and production open each platform with :sandboxes or its own flag, and the API with any of them" do
+      account = %Account{id: 42}
+
+      for env <- [:can, :prod], on <- [[], [:sandboxes], [:linux_sandboxes], [:macos_sandboxes]] do
+        stub(Environment, :env, fn -> env end)
+        stub(FunWithFlags, :enabled?, fn flag, [for: ^account] -> flag in on end)
+
+        assert FeatureFlags.sandbox_platform_enabled?(account, :linux) ==
+                 (:sandboxes in on or :linux_sandboxes in on)
+
+        assert FeatureFlags.sandbox_platform_enabled?(account, :darwin) ==
+                 (:sandboxes in on or :macos_sandboxes in on)
+
+        assert FeatureFlags.sandboxes_enabled?(account) == (on != [])
+      end
+    end
+
+    test "development, test and staging enable every platform without a flag" do
+      reject(FunWithFlags, :enabled?, 2)
+
+      for env <- [:dev, :test, :stag], platform <- [:linux, :darwin] do
+        stub(Environment, :env, fn -> env end)
+        assert FeatureFlags.sandbox_platform_enabled?(%Account{id: 42}, platform)
+        assert FeatureFlags.sandboxes_enabled?(%Account{id: 42})
       end
     end
   end
@@ -34,12 +71,12 @@ defmodule Tuist.FeatureFlagsTest do
   end
 
   describe "app_flags/1" do
-    test "lists ai only for users with the flag in production" do
+    test "lists code only for users with the flag in production" do
       user = %Tuist.Accounts.User{id: 42}
       stub(Environment, :env, fn -> :prod end)
 
-      for {enabled, flags} <- [{false, []}, {true, ["ai"]}] do
-        expect(FunWithFlags, :enabled?, fn :ai, [for: ^user] -> enabled end)
+      for {enabled, flags} <- [{false, []}, {true, ["luft"]}] do
+        expect(FunWithFlags, :enabled?, fn :luft, [for: ^user] -> enabled end)
         assert FeatureFlags.app_flags(user) == flags
       end
     end
@@ -94,73 +131,51 @@ defmodule Tuist.FeatureFlagsTest do
   end
 
   describe "immutable_shard_reports_enabled?/1" do
-    test "coverage-enabled accounts cannot create immutable plans" do
+    test "is off for every project and account, even when the account has the toggle" do
       account = %Account{id: 42, name: "tuist"}
-      stub(Environment, :env, fn -> :prod end)
+      reject(FunWithFlags, :enabled?, 2)
 
-      for coverage? <- [true, false] do
-        stub(FunWithFlags, :enabled?, fn
-          :immutable_shard_reports, [for: ^account] -> true
-          :xcode_coverage, [for: ^account] -> coverage?
-        end)
+      for env <- [:dev, :stag, :can, :prod] do
+        stub(Environment, :env, fn -> env end)
+        refute FeatureFlags.immutable_shard_reports_enabled?(account)
 
-        assert FeatureFlags.immutable_shard_reports_enabled?(account) == not coverage?
-      end
-    end
-
-    test "environments with coverage enabled by default remain on legacy plans" do
-      stub(Environment, :env, fn -> :stag end)
-      expect(FunWithFlags, :enabled?, fn :immutable_shard_reports, _ -> true end)
-      refute FeatureFlags.immutable_shard_reports_enabled?(%Account{id: 42, name: "tuist"})
-    end
-
-    test "Mix projects, which always have coverage, remain on legacy plans" do
-      account = %Account{id: 42, name: "tuist"}
-      stub(Environment, :env, fn -> :prod end)
-
-      stub(FunWithFlags, :enabled?, fn
-        :immutable_shard_reports, [for: ^account] -> true
-        :xcode_coverage, [for: ^account] -> false
-      end)
-
-      refute FeatureFlags.immutable_shard_reports_enabled?(%Project{id: 1, account: account, build_system: :mix})
-      assert FeatureFlags.immutable_shard_reports_enabled?(%Project{id: 2, account: account, build_system: :xcode})
-    end
-  end
-
-  describe "coverage_enabled?/2" do
-    test "Mix projects have coverage in every account; other projects follow the account's flag" do
-      account = %Account{id: 42, name: "tuist"}
-      stub(Environment, :env, fn -> :prod end)
-
-      for flag? <- [true, false], build_system <- [:mix, :xcode, :gradle, :bazel] do
-        stub(FunWithFlags, :enabled?, fn :xcode_coverage, [for: ^account] -> flag? end)
-
-        assert FeatureFlags.coverage_enabled?(account, %Project{build_system: build_system}) ==
-                 (flag? or build_system == :mix)
+        for build_system <- [:xcode, :mix, :cargo, :gradle, :bazel, :once] do
+          refute FeatureFlags.immutable_shard_reports_enabled?(%Project{
+                   id: 1,
+                   account: account,
+                   build_system: build_system
+                 })
+        end
       end
     end
   end
 
   describe "test_impact_analysis_enabled?/2" do
-    test "canary and production require the account flag and coverage for the project" do
+    test "canary and production require the account flag" do
       account = %Account{id: 42, name: "tuist"}
-      stub(Environment, :env, fn -> :prod end)
 
-      for flag? <- [true, false], coverage? <- [true, false] do
-        stub(FunWithFlags, :enabled?, fn
-          :test_impact_analysis, [for: ^account] -> flag?
-          :xcode_coverage, [for: ^account] -> coverage?
-        end)
+      for env <- [:can, :prod], flag? <- [true, false], build_system <- [:xcode, :once] do
+        stub(Environment, :env, fn -> env end)
+        stub(FunWithFlags, :enabled?, fn :test_impact_analysis, [for: ^account] -> flag? end)
 
-        assert FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: :xcode}) ==
-                 (flag? and coverage?)
+        assert FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: build_system}) == flag?
       end
     end
 
-    test "other environments enable it for projects with coverage" do
+    test "other environments enable it for projects with coverage only" do
+      account = %Account{id: 42, name: "tuist"}
       stub(Environment, :env, fn -> :stag end)
-      assert FeatureFlags.test_impact_analysis_enabled?(%Account{id: 42, name: "tuist"}, %Project{build_system: :xcode})
+
+      assert FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: :xcode})
+      refute FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: :bazel})
+    end
+
+    test "a project without coverage never gets it, whatever the account flag" do
+      account = %Account{id: 42, name: "tuist"}
+      stub(Environment, :env, fn -> :prod end)
+      stub(FunWithFlags, :enabled?, fn :test_impact_analysis, [for: ^account] -> true end)
+
+      refute FeatureFlags.test_impact_analysis_enabled?(account, %Project{build_system: :bazel})
     end
   end
 
@@ -205,48 +220,6 @@ defmodule Tuist.FeatureFlagsTest do
       assert FeatureFlags.kura_stable_hostname_enabled?(enabled)
       refute FeatureFlags.kura_stable_hostname_enabled?(opted_out)
     end
-  end
-
-  test "uses the runner feature flag in canary" do
-    account = %Account{id: 42, name: "tuist"}
-
-    stub(Environment, :env, fn -> :can end)
-
-    expect(FunWithFlags, :enabled?, fn :runners, [for: ^account] -> true end)
-
-    assert FeatureFlags.runners_enabled?(account)
-  end
-
-  test "uses the runner feature flag in production" do
-    account = %Account{id: 42, name: "tuist"}
-
-    stub(Environment, :env, fn -> :prod end)
-
-    expect(FunWithFlags, :enabled?, fn :runners, [for: ^account] -> true end)
-
-    assert FeatureFlags.runners_enabled?(account)
-  end
-
-  test "uses a runner feature flag snapshot in canary" do
-    account = %Account{id: 42, name: "tuist"}
-    other = %Account{id: 43, name: "other"}
-
-    flag = %FunWithFlags.Flag{
-      name: :runners,
-      gates: [%FunWithFlags.Gate{type: :actor, for: "account:#{account.id}", enabled: true}]
-    }
-
-    stub(Environment, :env, fn -> :can end)
-
-    assert FeatureFlags.runners_enabled?(account, flag)
-    refute FeatureFlags.runners_enabled?(other, flag)
-  end
-
-  test "defaults to enabled outside canary and production" do
-    stub(Environment, :env, fn -> :dev end)
-    reject(FunWithFlags, :enabled?, 2)
-
-    assert FeatureFlags.runners_enabled?(%Account{name: "tuist"})
   end
 
   describe "runner_site_enabled?/1" do

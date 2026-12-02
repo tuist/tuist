@@ -29,7 +29,6 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
     ]
 
   alias Tuist.Environment
-  alias Tuist.FeatureFlags
   alias Tuist.Processor.XCResultProcessor
   alias Tuist.Projects
   alias Tuist.Storage
@@ -46,12 +45,13 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
 
   # Failures a retry cannot change: either the uploaded archive itself is
   # broken (a CLI-side mistake — xcodebuild never populated the bundle, or
-  # the upload was a bare `quarantined_tests.json` skeleton), or the run's
+  # the upload was a bare `quarantined_tests.json` skeleton) or extracts past
+  # the processor's size limits, or the run's
   # project has been deleted between enqueue and pickup so there is no
   # account to serve the bundle from. Surfacing these as Oban errors lights
   # up Sentry every five attempts for a state a replay cannot fix, so mark
   # the run `failed_processing` once and cancel the job.
-  @unprocessable_input_reasons [:bundle_invalid, :xcresult_not_found, :project_not_found]
+  @unprocessable_input_reasons [:bundle_invalid, :xcresult_not_found, :project_not_found, :archive_too_large]
 
   # A parse timeout is the one failure that costs a worker slot the full
   # NIF deadline (10 minutes) before it reports anything, so it is also the
@@ -284,7 +284,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
 
         case download do
           {:ok, _} ->
-            XCResultProcessor.process_local(temp_path, processor_options(test_run_id, args, account))
+            XCResultProcessor.process_local(temp_path, processor_options(test_run_id, args))
 
           {:error, _} = error ->
             error
@@ -295,7 +295,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
     end
   end
 
-  defp processor_options(test_run_id, args, account) do
+  defp processor_options(test_run_id, args) do
     [
       test_run_id: test_run_id,
       source_test_run_id: Map.get(args, "source_test_run_id") || test_run_id,
@@ -306,7 +306,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
       account_handle: args["account_handle"],
       project_handle: args["project_handle"],
       s3_bucket: Environment.s3_bucket_name(),
-      read_coverage: Map.get(args, "reporting_version", 0) != 1 and FeatureFlags.xcode_coverage_enabled?(account)
+      read_coverage: Map.get(args, "reporting_version", 0) != 1
     ]
   end
 
@@ -345,7 +345,7 @@ defmodule Tuist.Tests.Workers.ProcessXcresultWorker do
           {:ok, _} ->
             opts =
               test_run_id
-              |> processor_options(args, account)
+              |> processor_options(args)
               |> Keyword.put(:artifact, :stress)
               |> Keyword.put(:read_coverage, false)
 

@@ -188,27 +188,13 @@ defmodule Atlas.MCP.ProxyTest do
     assert message =~ "not available"
   end
 
-  # Every per-environment Pulse upstream reads production-adjacent telemetry,
-  # so each one sits behind the observability toggle, not just one named entry.
-  test "gates every Pulse environment upstream on observability access" do
-    stub(Config, :get, fn ->
-      [servers: [%{"name" => "pulse_canary", "url" => "https://pulse-canary.example/mcp", "bearer_token" => "t"}]]
-    end)
-
-    conn = %{assigns: %{mcp_claims: %{"mcp_tool_groups" => []}}}
-
-    assert Proxy.list_hoisted_tools(conn) == []
-    assert {:error, message} = Proxy.call_hoisted_tool(conn, "pulse_canary__query_promql", %{"query" => "up"})
-    assert message =~ "not available"
-  end
-
-  # The bare-metal providers' reads describe the production fleet, so a
+  # The bare-metal providers' and Cloudflare's reads describe production, so a
   # restricted session without the observability toggle must not reach them.
-  test "gates the bare-metal provider upstreams on observability access" do
+  test "gates the bare-metal provider and Cloudflare upstreams on observability access" do
     stub(Config, :get, fn ->
       [
         servers:
-          for name <- ["ovh-servers", "vultr-compute"] do
+          for name <- ["ovh-servers", "vultr-compute", "cloudflare"] do
             %{"name" => name, "url" => "https://#{name}.example/mcp", "bearer_token" => "t"}
           end
       ]
@@ -219,6 +205,11 @@ defmodule Atlas.MCP.ProxyTest do
     assert Proxy.list_hoisted_tools(conn) == []
 
     assert {:error, message} = Proxy.call_hoisted_tool(conn, "vultr-compute__vultr_compute_baremetal_list", %{})
+    assert message =~ "not available"
+
+    assert {:error, message} =
+             Proxy.call_hoisted_tool(conn, "cloudflare__execute", %{"code" => "async () => null"})
+
     assert message =~ "not available"
   end
 
@@ -327,8 +318,8 @@ defmodule Atlas.MCP.ProxyTest do
       [
         servers: [
           %{
-            "name" => "pulse_staging",
-            "url" => "https://pulse-staging.example/mcp",
+            "name" => "stateless",
+            "url" => "https://stateless.example/mcp",
             "auth_type" => "service_account_token",
             "token_path" => token_path,
             "protocol_version" => "2026-07-28",
@@ -366,7 +357,7 @@ defmodule Atlas.MCP.ProxyTest do
     end)
 
     assert {:ok, %{"content" => [%{"text" => "ok"}]}} =
-             Proxy.call_tool("pulse_staging", "query_promql", %{"query" => "up"})
+             Proxy.call_tool("stateless", "query_promql", %{"query" => "up"})
 
     File.write!(token_path, "rotated-token")
 
@@ -380,10 +371,10 @@ defmodule Atlas.MCP.ProxyTest do
        }}
     end)
 
-    assert {:ok, []} = Proxy.list_tools("pulse_staging")
+    assert {:ok, []} = Proxy.list_tools("stateless")
 
     File.rm!(token_path)
-    assert {:error, message} = Proxy.list_tools("pulse_staging")
+    assert {:error, message} = Proxy.list_tools("stateless")
     assert message =~ "workload identity token"
   end
 
@@ -572,6 +563,20 @@ defmodule Atlas.MCP.ProxyTest do
       assert result.tools == []
       refute inspect(result) =~ "secret"
     end
+  end
+
+  test "a timed-out upstream is reported as slow, not unreachable" do
+    conn = %{assigns: %{current_user: %User{id: "user-1"}}}
+
+    expect(Req, :post, fn _ -> {:error, %Req.TransportError{reason: :timeout}} end)
+    assert {:ok, timed_out} = Proxy.connection_status(conn, "grafana")
+    assert timed_out.status == "transport_error"
+    assert timed_out.message =~ "did not answer within 20 seconds"
+    refute timed_out.message =~ "Could not reach"
+
+    expect(Req, :post, fn _ -> {:error, %Req.TransportError{reason: :econnrefused}} end)
+    assert {:ok, refused} = Proxy.connection_status(conn, "grafana")
+    assert refused.message =~ "Could not reach upstream grafana"
   end
 
   test "live diagnostics preserve the failed discovery stage and redact JSON-RPC bodies" do

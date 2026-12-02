@@ -18,6 +18,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,23 +32,32 @@ import (
 	"github.com/tuist/tuist/infra/sandboxd/internal/checkout"
 	"github.com/tuist/tuist/infra/sandboxd/internal/direct"
 	"github.com/tuist/tuist/infra/sandboxd/internal/diskusage"
+	"github.com/tuist/tuist/infra/sandboxd/internal/envfile"
 	"github.com/tuist/tuist/infra/sandboxd/internal/firecracker"
 	"github.com/tuist/tuist/infra/sandboxd/internal/hostinfo"
 	"github.com/tuist/tuist/infra/sandboxd/internal/network"
-	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
 	"github.com/tuist/tuist/infra/sandboxd/internal/sandbox"
-	"github.com/tuist/tuist/infra/sandboxd/pkg/server"
 	"github.com/tuist/tuist/infra/sandboxd/internal/template"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vsock"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
+	"github.com/tuist/tuist/infra/sandboxd/pkg/server"
 )
 
 // version is set with -ldflags "-X main.version=...".
 var version = "dev"
 
 func main() {
+	// Deploy-varying configuration, LOG_LEVEL included, comes from a mounted
+	// ConfigMap, so a change to it does not change the Pod's spec; the Pod's
+	// own variables win.
+	configSum, configErr := envfile.Load(os.Getenv("SANDBOXD_CONFIG"))
 	level, levelErr := levelEnv("LOG_LEVEL", slog.LevelInfo)
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	if configErr != nil {
+		logger.Error("loading the config file", "error", configErr)
+		os.Exit(1)
+	}
 	if levelErr != nil {
 		logger.Error("invalid log level", "env", "LOG_LEVEL", "value", os.Getenv("LOG_LEVEL"), "error", levelErr)
 		os.Exit(1)
@@ -72,14 +83,55 @@ func main() {
 	memoryFloorGiB := intEnv(logger, "MEMORY_FLOOR_GIB", 0)
 	executionSlots := intEnv(logger, "EXECUTION_SLOTS", 0)
 	memoryCeilingGiB := intEnv(logger, "MEMORY_CEILING_GIB", 0)
-	if memoryFloorGiB < 0 || memoryCeilingGiB < 0 {
-		logger.Error("MEMORY_FLOOR_GIB and MEMORY_CEILING_GIB must not be negative", "floor", memoryFloorGiB, "ceiling", memoryCeilingGiB)
+	cpuFloorMilli := intEnv(logger, "CPU_FLOOR_MILLI", 0)
+	cpuCeilingMilli := intEnv(logger, "CPU_CEILING_MILLI", 0)
+	if memoryFloorGiB < 0 || memoryCeilingGiB < 0 || cpuFloorMilli < 0 || cpuCeilingMilli < 0 {
+		logger.Error("MEMORY_FLOOR_GIB, MEMORY_CEILING_GIB, CPU_FLOOR_MILLI and CPU_CEILING_MILLI must not be negative",
+			"memory_floor", memoryFloorGiB, "memory_ceiling", memoryCeilingGiB, "cpu_floor", cpuFloorMilli, "cpu_ceiling", cpuCeilingMilli)
 		os.Exit(1)
 	}
 	elastic := protocol.Elastic{
 		PodName:            os.Getenv("POD_NAME"),
 		MemoryFloorBytes:   uint64(memoryFloorGiB) << 30,   //nolint:gosec // Checked non-negative above.
 		MemoryCeilingBytes: uint64(memoryCeilingGiB) << 30, //nolint:gosec // Checked non-negative above.
+		CPUFloorMilli:      uint64(cpuFloorMilli),          //nolint:gosec // Checked non-negative above.
+		CPUCeilingMilli:    uint64(cpuCeilingMilli),        //nolint:gosec // Checked non-negative above.
+	}
+	// Each VM gets its own cgroup, weighted by its guarantee, so one busy
+	// sandbox cannot take another's guaranteed CPU. Without them (no cgroup
+	// v2, a read-only hierarchy) every VM shares the daemon's cgroup as
+	// before, and hello does not offer cpu_guarantees.
+	var vmCgroups *hostinfo.VMCgroups
+	// With a vmm container the VMs are spawned there and sit in its cgroup,
+	// which the server resizes, instead of this container's.
+	vmmSocket := os.Getenv("VMM_SOCKET")
+	var vmmGone <-chan struct{}
+	var vmmInfo vm.VMMInfo
+	if vmmSocket != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		var err error
+		vmmInfo, vmmGone, err = vm.VMMHello(ctx, vmmSocket)
+		cancel()
+		if err != nil {
+			logger.Error("reaching the vmm container", "error", err)
+			os.Exit(1)
+		}
+		base := vmmInfo.Cgroup
+		if vmCgroups, err = hostinfo.AdoptVMCgroups(base); err != nil {
+			logger.Warn("per-VM cgroups are off; every VM shares the vmm container's", "error", err)
+			vmCgroups = nil
+			hostinfo.UseContainerCgroup(base)
+		}
+	} else if boolEnv(logger, "VM_CGROUPS", true) {
+		daemonWeight := elastic.CPUFloorMilli
+		if daemonWeight == 0 {
+			daemonWeight = protocol.DefaultCPUGuaranteeMilli
+		}
+		var err error
+		if vmCgroups, err = hostinfo.SetupVMCgroups(daemonWeight); err != nil {
+			logger.Warn("per-VM cgroups are off; every VM shares the daemon's", "error", err)
+			vmCgroups = nil
+		}
 	}
 	diskBudgetGiB := intEnv(logger, "DISK_BUDGET_GIB", 0)
 	if diskBudgetGiB < 0 {
@@ -91,16 +143,28 @@ func main() {
 		logger.Error("BLOB_CACHE_GIB must not be negative", "value", blobCacheGiB)
 		os.Exit(1)
 	}
-	// The blob cache comes out of the disk budget: the server places sandboxes
-	// against the budget the daemon reports, so it never counts on the bytes
-	// the cache may hold.
+	checkoutWorkspacesGiB := intEnv(logger, "CHECKOUT_WORKSPACES_GIB", 0)
+	if checkoutWorkspacesGiB < 0 {
+		logger.Error("CHECKOUT_WORKSPACES_GIB must not be negative", "value", checkoutWorkspacesGiB)
+		os.Exit(1)
+	}
+	cacheImagesGiB := intEnv(logger, "CACHE_IMAGES_GIB", 0)
+	if cacheImagesGiB < 0 {
+		logger.Error("CACHE_IMAGES_GIB must not be negative", "value", cacheImagesGiB)
+		os.Exit(1)
+	}
+	// The blob cache, the prepared checkout workspaces and the copied cache
+	// images come out of the disk budget: the server places sandboxes against
+	// the budget the daemon reports, so it never counts on the bytes they may
+	// hold.
 	sandboxBudgetGiB := diskBudgetGiB
-	if diskBudgetGiB > 0 && blobCacheGiB > 0 {
-		if blobCacheGiB >= diskBudgetGiB {
-			logger.Error("BLOB_CACHE_GIB must be below DISK_BUDGET_GIB", "blob_cache_gib", blobCacheGiB, "disk_budget_gib", diskBudgetGiB)
+	if reserved := blobCacheGiB + checkoutWorkspacesGiB + cacheImagesGiB; diskBudgetGiB > 0 && reserved > 0 {
+		if reserved >= diskBudgetGiB {
+			logger.Error("BLOB_CACHE_GIB, CHECKOUT_WORKSPACES_GIB and CACHE_IMAGES_GIB must stay below DISK_BUDGET_GIB",
+				"blob_cache_gib", blobCacheGiB, "checkout_workspaces_gib", checkoutWorkspacesGiB, "cache_images_gib", cacheImagesGiB, "disk_budget_gib", diskBudgetGiB)
 			os.Exit(1)
 		}
-		sandboxBudgetGiB -= blobCacheGiB
+		sandboxBudgetGiB -= reserved
 	}
 	prebuild, err := template.ParseShapes(os.Getenv("PREBUILD_SHAPES"))
 	if err != nil {
@@ -143,17 +207,48 @@ func main() {
 	// Startup discards template shapes and memory images another version
 	// wrote, so a daemon that cannot tell its own version must not start:
 	// guessing would throw away every snapshot on the node.
-	fcVersion, err := firecracker.BinaryVersion(context.Background(), firecrackerBin)
-	if err != nil {
-		logger.Error("reading the firecracker version", "bin", firecrackerBin, "error", err)
-		os.Exit(1)
+	// The VMs run vmm's Firecracker when it names one, not this image's.
+	fcVersion := vmmInfo.FirecrackerVersion
+	if fcVersion == "" {
+		fcVersion, err = firecracker.BinaryVersion(context.Background(), firecrackerBin)
+		if err != nil {
+			logger.Error("reading the firecracker version", "bin", firecrackerBin, "error", err)
+			os.Exit(1)
+		}
 	}
+	snapshotCompat := hostinfo.SnapshotCompat(fcVersion)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// A vmm that stopped took its VMs along, and a restarted one has another
+	// cgroup: stop as on SIGTERM and let the kubelet restart the daemon.
+	var vmmStopped atomic.Bool
+	go func() {
+		select {
+		case <-vmmGone:
+			logger.Error("the vmm container stopped; restarting the daemon")
+			vmmStopped.Store(true)
+			stop()
+		case <-ctx.Done():
+		}
+	}()
+	// Only VMs the vmm container holds can outlive this process.
+	var handover *handoverArm
+	if vmmSocket != "" {
+		handover = newHandoverArm(logger, os.Getenv("HANDOVER_FILE"), os.Getenv("SANDBOXD_CONFIG"))
+	}
+	if handover != nil {
+		go handover.watch(ctx)
+	}
 	defer stop()
 
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(collectors.NewGoCollector())
+	// The configuration this process runs with: the in-place updater
+	// restarts the daemon when the ConfigMap moved on (step 2b).
+	registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "sandboxd_config_info", Help: "SHA-256 of the configuration file the daemon loaded at startup.",
+		ConstLabels: prometheus.Labels{"sha256": configSum},
+	}, func() float64 { return 1 }))
 	metrics := sandbox.NewMetrics(registry)
 	var blobs *blobcache.Cache
 	if blobCacheGiB > 0 {
@@ -203,8 +298,21 @@ func main() {
 		logger.Error("creating the disk snapshot directory", "error", err)
 		os.Exit(1)
 	}
+	// Experimental: only meaningful with CACHE_IMAGE_DIR. Changing it makes
+	// startup remove shape snapshots built the other way, which the next
+	// create rebuilds.
+	cacheDriveInTemplate := os.Getenv("CACHE_IMAGE_DIR") != "" && os.Getenv("CACHE_DRIVE_IN_TEMPLATE") == "true"
+	// Experimental too: guests boot with a free-page-reporting balloon and
+	// return the memory they free. Changing it rebuilds shape snapshots the
+	// same way.
+	balloon := os.Getenv("BALLOON_FREE_PAGE_REPORTING") == "true"
+	// Experimental: new sandboxes of a template that carries an initramfs and
+	// a tools drive boot through them, running the guest binaries from the
+	// drive. Changing it rebuilds those templates' shape snapshots; existing
+	// sandboxes keep how they were created.
+	toolsDrive := os.Getenv("TOOLS_DRIVE") == "true"
 	store := &template.Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB); err != nil {
+	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive); err != nil {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
@@ -217,7 +325,32 @@ func main() {
 		logger.Error("no templates under data dir; the init container must seed vmlinux and rootfs.ext4", "dir", store.Dir)
 		os.Exit(1)
 	}
-	defaultTemplate, err := store.Resolve(templateName, templateTag)
+	// With TEMPLATE_TAG set the daemon runs that tag until it restarts.
+	// Without it, it follows the tag the template installer DaemonSet
+	// completed last (the template's current file), so a template upgrade
+	// reaches the node without restarting the daemon and its VMs.
+	followCurrent := templateTag == ""
+	// keepTag is the tag pruning keeps besides the ones in use; empty while
+	// nothing names one, which keeps every tag.
+	keepTag := templateTag
+	startTag := templateTag
+	if followCurrent {
+		if keepTag, err = store.CurrentTag(templateName); err != nil {
+			logger.Error("reading the current template tag", "template", templateName, "error", err)
+			os.Exit(1)
+		}
+		startTag = keepTag
+		if startTag == "" {
+			// No installer has run on this node yet: the tag the last
+			// template init container installed (it rewrote that tag's
+			// metadata.json), or the only one on disk.
+			if startTag, err = store.PreviousTag(templateName, ""); err != nil {
+				logger.Error("finding the newest template tag", "template", templateName, "error", err)
+				os.Exit(1)
+			}
+		}
+	}
+	defaultTemplate, err := store.Resolve(templateName, startTag)
 	if err != nil {
 		logger.Error("resolving default template", "error", err)
 		os.Exit(1)
@@ -233,78 +366,179 @@ func main() {
 		}
 	}
 	slots := network.NewSlots(network.MaxSlots)
-	launcher := &vm.FirecrackerLauncher{Log: logger}
+	var launcher vm.Launcher = &vm.FirecrackerLauncher{Log: logger}
+	if vmmSocket != "" {
+		launcher = &vm.VMMLauncher{Socket: vmmSocket, Log: logger}
+	}
 	agent := func(path string) vsock.Agent { return vsock.NewUDSClient(path, firecracker.AgentPort) }
 	builder := &template.Builder{
 		Store: store, Launcher: launcher, Network: netManager, Slots: slots, Agent: agent,
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
 		UIDBase: uidBase, DNS: dns, FirecrackerVersion: fcVersion, WorkspaceGB: templateWorkspaceGB,
 		BootTimeout: templateBootTimeout, Log: logger, Events: events,
+		CacheDrive: cacheDriveInTemplate,
+		Balloon:    balloon,
+		ToolsDrive: toolsDrive,
 		Observe: func(shape template.Shape, elapsed time.Duration, err error) {
 			if err == nil {
 				metrics.TemplateBuild.WithLabelValues(shape.String()).Observe(elapsed.Seconds())
 			}
 		},
 	}
+	// Each build gets its own capped cgroup, so a build the container has
+	// no room for fails alone instead of OOMing every VM with it.
+	if vmCgroups != nil {
+		builder.Cgroups = vmCgroups
+	}
 	// The node's runner-cache agent seeds workers' repositories from its
 	// checkout masters and takes their exports. It authorizes this Pod by
 	// name and address; without either, workers clone as before.
 	var checkouts checkout.Agent
+	// The same agent copies runner-cache masters for cache grants, when
+	// CACHE_IMAGE_DIR and CACHE_IMAGES_GIB are set.
+	var cacheImages sandbox.CacheImageSource
 	if agentURL := os.Getenv("CHECKOUT_AGENT_URL"); agentURL != "" {
 		if elastic.PodName == "" {
 			logger.Warn("CHECKOUT_AGENT_URL is set without POD_NAME; checkouts stay off")
 		} else {
-			checkouts = &checkout.Client{URL: agentURL, PodName: elastic.PodName, HTTP: checkout.NewHTTPClient()}
+			client := &checkout.Client{URL: agentURL, PodName: elastic.PodName, HTTP: checkout.NewHTTPClient()}
+			checkouts = client
+			if cacheImagesGiB > 0 {
+				cacheImages = client
+			}
 		}
+	}
+	// Prepared workspaces let a fresh sandbox start from the node's last seed
+	// of its repository instead of copying the tree into the guest again.
+	var workspaces *checkout.Workspaces
+	if checkouts != nil && checkoutWorkspacesGiB > 0 {
+		workspaces = &checkout.Workspaces{
+			Dir: filepath.Join(dataDir, "checkouts"), MaxBytes: int64(checkoutWorkspacesGiB) << 30,
+			TTL: durationEnv(logger, "CHECKOUT_WORKSPACES_TTL", 6*time.Hour), Log: logger,
+		}
+		if err := workspaces.Clean(); err != nil {
+			logger.Error("preparing the checkout workspaces directory", "error", err)
+			os.Exit(1)
+		}
+		workspaces.Expire()
+		go func() {
+			for range time.Tick(10 * time.Minute) {
+				workspaces.Expire()
+			}
+		}()
 	}
 	manager := sandbox.New(sandbox.Config{
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
 		UIDBase: uidBase, DNS: dns, DefaultTemplate: templateName, DefaultTemplateTag: defaultTemplate.Tag, BootTimeout: bootTimeout,
 		AllowedShapes: allowedShapes,
-		SnapshotDir:   snapshotDir, FirecrackerVersion: fcVersion,
+		SnapshotDir:   snapshotDir, FirecrackerVersion: fcVersion, SnapshotCompat: snapshotCompat,
+		// Cache images must share the data filesystem so attaching one is a reflink.
+		CacheImageDir: os.Getenv("CACHE_IMAGE_DIR"), CacheImagesBytes: int64(cacheImagesGiB) << 30,
+		CacheImagesTTL: durationEnv(logger, "CACHE_IMAGES_TTL", 24*time.Hour),
+		DiffSnapshots:  os.Getenv("DIFF_SNAPSHOTS") == "true",
 	}, sandbox.Deps{
 		Store: store, Builder: builder, Launcher: launcher, Network: netManager, Slots: slots, Agent: agent,
 		Metrics: metrics, Events: events, Log: logger,
-		Blobs: blobs, Checkouts: checkouts,
+		Blobs: blobs, Checkouts: checkouts, Workspaces: workspaces, CacheImages: cacheImages, Cgroups: vmCgroups,
 	})
+	// The in-place updater waits for both to reach zero before it restarts
+	// the daemon: restores whose disks or memory still arrive pause. Daemons
+	// that served a warm restore's memory for its VM's whole life reported
+	// it as memory_served, which the updater does not wait on.
+	for reason, count := range map[string]func(lazy, loading int) int{
+		"lazy_disks":     func(lazy, _ int) int { return lazy },
+		"memory_loading": func(_, loading int) int { return loading },
+	} {
+		registry.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "sandboxd_handover_blocked", Help: "Running sandboxes an in-place daemon upgrade would pause, by reason.",
+			ConstLabels: prometheus.Labels{"reason": reason},
+		}, func() float64 { return float64(count(manager.HandoverBlocked())) }))
+	}
 	if err := manager.Recover(ctx); err != nil {
 		logger.Error("recovering sandboxes", "error", err)
 		os.Exit(1)
 	}
-	// Remote-execution daemons keep their old tags: the server places
-	// executions on the tag most nodes are configured with, so a node that
-	// dropped the old one during an OnDelete rollout would take no work until
-	// most nodes rolled.
-	if templateTag != "" && executionSlots == 0 {
+	if cacheImages != nil {
+		manager.ExpireCacheImages()
+		go func() {
+			for range time.Tick(10 * time.Minute) {
+				manager.ExpireCacheImages()
+			}
+		}()
+	}
+	// Remote-execution daemons also keep the tag they ran before this one:
+	// the server places executions on the tag most nodes are configured
+	// with, so a node that dropped it during an OnDelete rollout would take
+	// no work until most nodes rolled. Older tags serve nothing; keeping
+	// every one filled runner disks past the blob cache's free-space floor.
+	pruneTemplateTags := func(name, current string) {
+		if current == "" {
+			return
+		}
 		inUse := map[string]bool{}
+		if executionSlots > 0 && name == templateName {
+			previous, err := store.PreviousTag(name, current)
+			if err != nil {
+				// Keep every tag rather than drop the one a rollout still needs.
+				logger.Warn("finding the previous template tag", "template", name, "error", err)
+				return
+			}
+			if previous != "" {
+				inUse[previous] = true
+			}
+		}
 		for _, sb := range manager.List() {
-			if sb.Template == templateName {
+			if sb.Template == name {
 				inUse[sb.TemplateTag] = true
 			}
 		}
 		for _, snap := range manager.DiskSnapshots() {
-			if snap.Template == templateName {
+			if snap.Template == name {
 				inUse[snap.TemplateTag] = true
 			}
 		}
-		removed, err := store.RemoveStaleTags(templateName, templateTag, func(tag string) bool { return inUse[tag] })
+		removed, err := store.RemoveStaleTags(name, current, func(tag string) bool { return inUse[tag] })
 		if err != nil {
-			logger.Warn("removing stale template tags", "template", templateName, "removed", removed, "error", err)
+			logger.Warn("removing stale template tags", "template", name, "removed", removed, "error", err)
 		} else if len(removed) > 0 {
-			logger.Info("removed stale template tags", "template", templateName, "tags", removed)
+			logger.Info("removed stale template tags", "template", name, "tags", removed)
 		}
 	}
-
-	go func() {
-		for _, shape := range prebuild {
-			if ctx.Err() != nil {
-				return
-			}
-			if _, err := builder.Ensure(ctx, defaultTemplate, shape); err != nil {
-				logger.Error("prebuilding template shape", "shape", shape.String(), "error", err)
-			}
+	pruneTemplateTags(templateName, keepTag)
+	// Templates other than the default (the CI-parity `ci` template) are
+	// installed beside it by the same installer, which names each one's
+	// current tag. Creates that name one without a tag get that tag
+	// (template.Store.Resolve), so its older tags serve only the sandboxes
+	// and disk snapshots that still record them. A template no installer
+	// manages (no current file) is left alone.
+	pruneOtherTemplates := func() {
+		templates, err := store.List()
+		if err != nil {
+			logger.Warn("listing templates", "error", err)
+			return
 		}
-	}()
+		seen := map[string]bool{templateName: true}
+		for _, tmpl := range templates {
+			if seen[tmpl.Name] {
+				continue
+			}
+			seen[tmpl.Name] = true
+			current, err := store.CurrentTag(tmpl.Name)
+			if err != nil {
+				logger.Warn("reading the current template tag", "template", tmpl.Name, "error", err)
+				continue
+			}
+			pruneTemplateTags(tmpl.Name, current)
+		}
+	}
+	pruneOtherTemplates()
+
+	// memoryGrew wakes prebuildTemplate when the server grows the VMs'
+	// container, so shapes it had no room for are built then.
+	memoryGrew := make(chan struct{}, 1)
+	go prebuildTemplate(ctx, logger, builder, prebuild, memoryGrew, func() (template.Template, error) {
+		return store.Get(templateName, manager.DefaultTemplateTag())
+	})
 
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
@@ -345,7 +579,7 @@ func main() {
 
 	disk := diskusage.Accounter{
 		DataDir: dataDir, TemplatesDir: store.Dir, SnapshotsDir: snapshotDir, JailDir: jailBase,
-		BlobCacheDir: filepath.Join(dataDir, "blobs"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
+		BlobCacheDir: filepath.Join(dataDir, "blobs"), CheckoutsDir: filepath.Join(dataDir, "checkouts"), CacheImagesDir: os.Getenv("CACHE_IMAGE_DIR"), BudgetBytes: uint64(sandboxBudgetGiB) << 30, //nolint:gosec // Checked non-negative above.
 	}
 	diskReport := func() protocol.DiskReport {
 		report, err := disk.Report()
@@ -353,6 +587,15 @@ func main() {
 			logger.Warn("measuring disk usage", "error", err)
 		}
 		return report
+	}
+	// Each sandbox carries its jail's share of the disk report. The list is
+	// taken before the measurement, so a sandbox listed as paused was
+	// measured after its pause wrote its memory image.
+	withDisk := func(infos []protocol.SandboxInfo, report protocol.DiskReport) []protocol.SandboxInfo {
+		for i := range infos {
+			infos[i].DiskBytes = report.Jails[infos[i].ID]
+		}
+		return infos
 	}
 	capacity := hostinfo.Capacity()
 	metrics.MemoryBudgetBytes.Set(float64(capacity.MemoryBytes))
@@ -364,23 +607,39 @@ func main() {
 		serverClient = server.New(server.Config{
 			URL: serverURL, NodeName: nodeName, TokenPath: tokenPath, Log: logger,
 			Hello: func() protocol.Hello {
+				sandboxes := manager.List()
+				disk := diskReport()
 				return protocol.Hello{
-					ExecutionDeadlines: true,
-					ExecutionSlots:     executionSlots,
-					DirectExecEndpoint: directExecEndpoint,
-					DefaultTemplate:    templateName,
-					DefaultTemplateTag: defaultTemplate.Tag,
-					DaemonVersion:      version, FirecrackerVersion: fcVersion, Capacity: hostinfo.Capacity(), Elastic: elastic, Disk: diskReport(),
-					Templates: manager.Templates(), Sandboxes: manager.List(), DiskSnapshots: manager.DiskSnapshots(),
+					ExecutionDeadlines:     true,
+					ExecutionSlots:         executionSlots,
+					DirectExecEndpoint:     directExecEndpoint,
+					SnapshotCompat:         snapshotCompat,
+					LazyDisks:              true,
+					CPUGuarantees:          vmCgroups != nil,
+					CacheGrants:            cacheImages != nil,
+					CacheDriveInTemplate:   cacheDriveInTemplate,
+					CacheGrantsFromArchive: cacheImages != nil,
+					DefaultTemplate:        templateName,
+					DefaultTemplateTag:     manager.DefaultTemplateTag(),
+					DaemonVersion:          version, FirecrackerVersion: fcVersion, Capacity: hostinfo.Capacity(), Elastic: elastic, Disk: disk,
+					Templates: manager.Templates(), Sandboxes: withDisk(sandboxes, disk), DiskSnapshots: manager.DiskSnapshots(),
 				}
 			},
 			Report: func() protocol.Report {
 				used := hostinfo.MemoryUsed()
+				sandboxes := manager.List()
 				report := diskReport()
 				metrics.MemoryUsedBytes.Set(float64(used))
 				metrics.DiskSandboxesBytes.Set(float64(report.SandboxesBytes))
 				metrics.DiskAvailableBytes.Set(float64(report.AvailableBytes))
-				return protocol.Report{Capacity: hostinfo.Capacity(), Sandboxes: manager.List(), DiskSnapshots: manager.DiskSnapshots(), Memory: protocol.MemoryReport{UsedBytes: used}, Disk: report}
+				metrics.ObserveVMs(sandboxes)
+				out := protocol.Report{Capacity: hostinfo.Capacity(), Sandboxes: withDisk(sandboxes, report), DiskSnapshots: manager.DiskSnapshots(), Memory: protocol.MemoryReport{UsedBytes: used}, Disk: report}
+				if followCurrent {
+					out.Templates = manager.Templates()
+					out.DefaultTemplate = templateName
+					out.DefaultTemplateTag = manager.DefaultTemplateTag()
+				}
+				return out
 			},
 			Handler: func(ctx context.Context, cmd protocol.Command, stream func(protocol.Stream)) protocol.Result {
 				return sandbox.Dispatch(ctx, manager, cmd, stream)
@@ -390,20 +649,68 @@ func main() {
 			serverClient.Run(ctx)
 			close(serverDone)
 		}()
+		lastLimit := capacity.MemoryBytes
 		go watchMemoryLimit(ctx, capacity.MemoryBytes, func(limit uint64) {
 			metrics.MemoryBudgetBytes.Set(float64(limit))
 			logger.Info("memory limit changed", "memory_bytes", limit)
 			serverClient.ReportNow()
+			if limit > lastLimit {
+				select {
+				case memoryGrew <- struct{}{}:
+				default:
+				}
+			}
+			lastLimit = limit
 		})
 	} else {
 		close(serverDone)
 		logger.Info("SERVER_URL not set; running admin-only")
 	}
 
+	// A burst short of memory reports its use now, so the server grows the
+	// carve-out within seconds instead of at the next report.
+	burstPressed := throttle(2*time.Second, func() {
+		if serverClient != nil {
+			serverClient.ReportNow()
+		}
+	})
+	go manager.HoldBalloons(ctx, burstPressed)
+	go manager.CapBursts(ctx, burstPressed)
+	if followCurrent {
+		go followTemplate(ctx, logger, store, builder, manager, templateName, prebuild, keepTag != "", func(current string) { pruneTemplateTags(templateName, current) }, func() {
+			if serverClient != nil {
+				serverClient.ReportNow()
+			}
+		})
+		// The other templates' installers upgrade them on their own; the
+		// 30 s report carries their new tags to the server.
+		go func() {
+			ticker := time.NewTicker(templateFollowInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					pruneOtherTemplates()
+				}
+			}
+		}()
+	}
+
 	logger.Info("sandboxd started", "version", version, "node", nodeName, "firecracker", fcVersion, "jailer", jailerEnabled, "data_dir", dataDir, "dns", dns)
 	<-ctx.Done()
 	stop()
-	logger.Info("shutting down: pausing idle sandboxes", "timeout", shutdownTimeout)
+	var marker handoverMarker
+	handingOver := false
+	if handover != nil && !vmmStopped.Load() {
+		marker, handingOver = handover.armed()
+	}
+	if handingOver {
+		logger.Info("shutting down: handing the running sandboxes over to the next daemon", "nonce", marker.Nonce, "timeout", shutdownTimeout)
+	} else {
+		logger.Info("shutting down: pausing idle sandboxes", "timeout", shutdownTimeout)
+	}
 	// Stop taking commands first: the server connection closes and its
 	// in-flight lifecycle ops finish on their own detached contexts.
 	<-serverDone
@@ -415,7 +722,11 @@ func main() {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	manager.Shutdown(shutdownCtx)
+	if handingOver {
+		manager.Handover(shutdownCtx)
+	} else {
+		manager.Shutdown(shutdownCtx)
+	}
 	_ = metricsServer.Close()
 	logger.Info("sandboxd stopped")
 }
@@ -553,5 +864,128 @@ func watchMemoryLimit(ctx context.Context, initial uint64, changed func(uint64))
 				changed(limit)
 			}
 		}
+	}
+}
+
+// prebuildTemplate builds the default template's prebuilt shapes
+// (PREBUILD_SHAPES) at startup, and again each time grew fires. A shape the
+// VMs' container has no room for (Builder.Prebuild) is skipped and tried
+// again on the next growth: a remote execution worker without floor slots
+// starts at 1 GiB and builds its shapes once the server grows it for warm
+// slots, rather than in the first action that needs one. Shapes already
+// built are skipped without a build.
+func prebuildTemplate(ctx context.Context, logger *slog.Logger, builder *template.Builder, shapes []template.Shape,
+	grew <-chan struct{}, current func() (template.Template, error),
+) {
+	for {
+		tmpl, err := current()
+		if err != nil {
+			logger.Warn("resolving the default template to prebuild", "error", err)
+		}
+		for _, shape := range shapes {
+			if err != nil || ctx.Err() != nil {
+				break
+			}
+			if _, buildErr := builder.Prebuild(ctx, tmpl, shape); buildErr != nil {
+				logger.Error("prebuilding template shape", "shape", shape.String(), "error", buildErr)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-grew:
+		}
+	}
+}
+
+// templateFollowInterval is how often a daemon without TEMPLATE_TAG checks
+// its template's current file, and templateRetryAfter how long it waits
+// before building a tag whose shapes failed to build again.
+var (
+	templateFollowInterval = 30 * time.Second
+	templateRetryAfter     = 10 * time.Minute
+)
+
+// followTemplate moves the daemon's default template to the tag the
+// installer completed last. The prebuilt shapes are built first, so the
+// first sandbox on the new tag does not wait for a template boot, and the
+// switch happens only once they are ready; until then creates keep using the
+// previous tag. A shape the VMs' container has no room to build
+// (Builder.Prebuild) does not hold the switch back: the first create that
+// needs it builds it. Sandboxes already created keep their own tag. Tags nothing
+// uses any longer are removed after each switch, and report announces the
+// new default to the server.
+func followTemplate(ctx context.Context, logger *slog.Logger, store *template.Store, builder *template.Builder, manager *sandbox.Manager,
+	name string, prebuild []template.Shape, pruned bool, prune func(current string), report func(),
+) {
+	var failedTag string
+	var failedAt time.Time
+	ticker := time.NewTicker(templateFollowInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		tag, err := store.CurrentTag(name)
+		if err != nil {
+			logger.Warn("reading the current template tag", "template", name, "error", err)
+			continue
+		}
+		if tag == "" {
+			continue
+		}
+		if tag == manager.DefaultTemplateTag() {
+			// The daemon started before the installer first named its tag.
+			if !pruned {
+				prune(tag)
+				pruned = true
+			}
+			continue
+		}
+		if tag == failedTag && time.Since(failedAt) < templateRetryAfter {
+			continue
+		}
+		tmpl, err := store.Get(name, tag)
+		if err == nil {
+			for _, shape := range prebuild {
+				// A shape the container has no room for is left to its
+				// first create on the new tag.
+				if _, err = builder.Prebuild(ctx, tmpl, shape); err != nil {
+					break
+				}
+			}
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("preparing the current template tag; creates keep the previous one", "template", name, "tag", tag, "error", err)
+				failedTag, failedAt = tag, time.Now()
+			}
+			continue
+		}
+		previous := manager.DefaultTemplateTag()
+		manager.SetDefaultTemplateTag(tag)
+		logger.Info("default template tag changed", "template", name, "from", previous, "to", tag)
+		prune(tag)
+		pruned = true
+		report()
+	}
+}
+
+// throttle returns fn run at most once per interval; calls in between are
+// dropped.
+func throttle(interval time.Duration, fn func()) func() {
+	var mu sync.Mutex
+	var last time.Time
+	return func() {
+		mu.Lock()
+		if time.Since(last) < interval {
+			mu.Unlock()
+			return
+		}
+		last = time.Now()
+		mu.Unlock()
+		fn()
 	}
 }

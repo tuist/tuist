@@ -8,6 +8,7 @@ defmodule TuistWeb.AuthController do
   alias Tuist.Accounts
   alias Tuist.Accounts.Organization
   alias Tuist.Accounts.User
+  alias Tuist.Marketing.Attribution
   alias Tuist.OAuth.Google
   alias Tuist.OAuth2.SSOClient
   alias TuistWeb.Authentication
@@ -85,14 +86,25 @@ defmodule TuistWeb.AuthController do
       conn = Authentication.restore_login_return_to(conn, params)
 
       if Google.authoritative_email?(claims) or match?({:ok, _}, Accounts.get_oauth2_identity(:google, claims["sub"])) do
-        complete_oauth_callback(conn, %Auth{
-          provider: :google,
-          uid: claims["sub"],
-          info: %Info{email: claims["email"], name: claims["name"], image: claims["picture"]},
-          extra: %Extra{raw_info: %{user: claims}}
-        })
+        # One Tap has no OAuth `state`; its form posts the page's campaign
+        # in its URL instead.
+        complete_oauth_callback(
+          conn,
+          %Auth{
+            provider: :google,
+            uid: claims["sub"],
+            info: %Info{email: claims["email"], name: claims["name"], image: claims["picture"]},
+            extra: %Extra{raw_info: %{user: claims}}
+          },
+          attribution: Attribution.from_params(params)
+        )
       else
-        redirect(conn, to: Authentication.login_path(~p"/users/auth/google", get_session(conn, :user_return_to)))
+        redirect(conn,
+          to:
+            ~p"/users/auth/google"
+            |> Authentication.login_path(get_session(conn, :user_return_to))
+            |> Attribution.with_campaign(params)
+        )
       end
     else
       failure ->
@@ -103,7 +115,9 @@ defmodule TuistWeb.AuthController do
           :error,
           dgettext("dashboard_auth", "Google sign-in could not be completed. Please try logging in again.")
         )
-        |> redirect(to: Authentication.login_path(~p"/users/log_in", params["return_to"]))
+        |> redirect(
+          to: ~p"/users/log_in" |> Authentication.login_path(params["return_to"]) |> Attribution.with_campaign(params)
+        )
     end
   end
 
@@ -230,7 +244,7 @@ defmodule TuistWeb.AuthController do
 
         with {:ok, %Organization{} = organization} <- Accounts.get_organization_by_id(organization_id),
              {:ok, config} <- Accounts.oauth2_config_for_organization(organization),
-             {:ok, auth} <- sso_auth(conn, config, organization.sso_provider, route_provider) do
+             {:ok, auth} <- sso_auth(conn, organization, config, route_provider) do
           conn
           |> delete_session(:sso_organization_id)
           |> delete_session(:sso_state)
@@ -307,6 +321,9 @@ defmodule TuistWeb.AuthController do
     end
   end
 
+  defp callback_state(%Plug.Conn{params: %{"state" => state}}), do: state
+  defp callback_state(_conn), do: nil
+
   defp provider_auth_enabled?(:github), do: Tuist.Environment.github_auth_enabled?()
   defp provider_auth_enabled?(:google), do: Tuist.Environment.google_auth_enabled?()
   defp provider_auth_enabled?(:apple), do: Tuist.Environment.apple_auth_enabled?()
@@ -317,7 +334,12 @@ defmodule TuistWeb.AuthController do
     sso_organization = Keyword.get(opts, :sso_organization)
     provider_organization_id = Accounts.extract_provider_organization_id(auth)
 
+    # Provider sign-ins offer no "Keep me logged in" choice. Like other
+    # identity-provider logins they persist, bounded by the server-side idle
+    # and absolute session deadlines; a browser-session cookie would sign the
+    # user out whenever the browser discards it, as mobile Safari often does.
     auth_params = %{
+      "remember_me" => "true",
       auth_method: auth.provider,
       provider_organization_id: provider_organization_id,
       sso_organization_id: get_in(sso_organization, [Access.key(:id)])
@@ -363,6 +385,13 @@ defmodule TuistWeb.AuthController do
                   "oauth_return_url" => return_to,
                   "invitation_token" => invitation_token_for_signup(invitation, sso_organization, auth.info.email)
                 }
+
+                # The campaign the sign-up page passed on waits on the server
+                # for the username step, not in the session.
+                Attribution.hold(
+                  ["oauth_signup", oauth_data["provider"], oauth_data["uid"]],
+                  Keyword.get_lazy(opts, :attribution, fn -> Attribution.held(["oauth_state", callback_state(conn)]) end)
+                )
 
                 conn
                 |> put_session(:pending_oauth_signup, oauth_data)
@@ -754,6 +783,7 @@ defmodule TuistWeb.AuthController do
     |> delete_session(:pending_oauth_signup)
     |> put_session(:user_return_to, return_to)
     |> Authentication.log_in_user(user, %{
+      "remember_me" => if(pending, do: "true", else: "false"),
       auth_method: auth_method,
       provider_organization_id: get_in(pending, ["provider_organization_id"]),
       sso_organization_id: get_in(pending, ["sso_organization_id"]),
@@ -800,24 +830,47 @@ defmodule TuistWeb.AuthController do
     end
   end
 
-  defp sso_auth(conn, config, sso_provider, route_provider) do
+  defp sso_auth(conn, organization, config, route_provider) do
     with :ok <- validate_sso_urls(config),
-         {:ok, token_body} <-
-           SSOClient.exchange_token(
-             config.token_url,
-             conn.params["code"],
-             sso_callback_url(route_provider),
-             config.client_id,
-             config.client_secret
-           ),
+         {:ok, token_body} <- exchange_sso_token(organization, config, conn.params["code"], route_provider),
          {:ok, userinfo} <- SSOClient.fetch_userinfo(config.user_info_url, token_body["access_token"]),
          {:ok, uid, email} <- validate_sso_userinfo(userinfo) do
-      {:ok, build_sso_auth(token_body, userinfo, uid, email, sso_provider, config.provider_organization_id)}
+      {:ok, build_sso_auth(token_body, userinfo, uid, email, organization.sso_provider, config.provider_organization_id)}
     else
       {:error, reason} -> {:error, reason}
       error -> {:error, error}
     end
   end
+
+  # An organization that switched to `private_key_jwt` keeps its old secret
+  # until its provider first accepts Tuist's key. Until then a rejected key falls
+  # back to the secret, so saving before registering the key locks nobody out.
+  # A failed client authentication does not redeem the code (RFC 6749 §5.2), so
+  # the retry can still use it.
+  defp exchange_sso_token(organization, config, code, route_provider) do
+    exchange = &SSOClient.exchange_token(config.token_url, code, sso_callback_url(route_provider), config.client_id, &1)
+
+    case {exchange.(config.client_authentication), config.fallback_client_secret} do
+      {{:ok, token_body}, fallback_client_secret} ->
+        if fallback_client_secret, do: Accounts.delete_oauth2_client_secret_after_key_sign_in(organization)
+        {:ok, token_body}
+
+      {{:error, reason}, fallback_client_secret} when is_binary(fallback_client_secret) ->
+        log(
+          :warning,
+          "SSO token exchange with Tuist's key failed for organization #{organization.id} " <>
+            "(#{sso_token_error_summary(reason)}); falling back to its stored client secret"
+        )
+
+        exchange.({:client_secret_basic, fallback_client_secret})
+
+      {error, _} ->
+        error
+    end
+  end
+
+  defp sso_token_error_summary({:token_exchange_failed, status, _body}), do: "HTTP #{status}"
+  defp sso_token_error_summary(reason), do: inspect(reason)
 
   # The IdP can redirect back to our callback without a `code` (RFC 6749 §4.1.2.1):
   # the user can deny consent, the IdP can refuse the request, the request can

@@ -31,6 +31,7 @@ type Operations interface {
 	DeleteDisks(ctx context.Context, id string) error
 	Archive(ctx context.Context, args protocol.ArchiveArgs) (protocol.ArchiveResult, error)
 	ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksArgs) (protocol.ArchiveResult, error)
+	CopyDisks(ctx context.Context, args protocol.CopyDisksArgs) (protocol.SaveDisksResult, error)
 }
 
 // Lifecycle operations run detached from the connection that carried the
@@ -68,6 +69,13 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 	}
 	detached := func(timeout time.Duration) (context.Context, context.CancelFunc) {
 		return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	}
+	// An upload ends with its connection: the server drops the result of a
+	// command whose connection ended and aborts its multipart upload, so
+	// the parts still to come would only answer 404. Stopping leaves the
+	// sandbox paused and the snapshot in place for the next attempt.
+	withConnection := func(timeout time.Duration) (context.Context, context.CancelFunc) {
+		return context.WithTimeout(ctx, timeout)
 	}
 	switch cmd.Op {
 	case protocol.OpCreate:
@@ -201,7 +209,7 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 		if err := decode(&args); err != nil {
 			return protocol.ErrorResult(cmd.ID, err)
 		}
-		opCtx, cancel := detached(archiveTimeout)
+		opCtx, cancel := withConnection(archiveTimeout)
 		defer cancel()
 		res, err := ops.Archive(opCtx, args)
 		if err != nil {
@@ -213,9 +221,21 @@ func Dispatch(ctx context.Context, ops Operations, cmd protocol.Command, stream 
 		if err := decode(&args); err != nil {
 			return protocol.ErrorResult(cmd.ID, err)
 		}
-		opCtx, cancel := detached(archiveTimeout)
+		opCtx, cancel := withConnection(archiveTimeout)
 		defer cancel()
 		res, err := ops.ArchiveDisks(opCtx, args)
+		if err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		return protocol.OKResult(cmd.ID, res)
+	case protocol.OpCopyDisks:
+		var args protocol.CopyDisksArgs
+		if err := decode(&args); err != nil {
+			return protocol.ErrorResult(cmd.ID, err)
+		}
+		opCtx, cancel := detached(archiveTimeout)
+		defer cancel()
+		res, err := ops.CopyDisks(opCtx, args)
 		if err != nil {
 			return protocol.ErrorResult(cmd.ID, err)
 		}
@@ -252,6 +272,11 @@ func claimedExec(ctx context.Context, ops Operations, id string, args protocol.E
 	}
 	if !claimed {
 		return protocol.OKResult(id, protocol.ExecResult{Unclaimed: true})
+	}
+	if claimedScopeMismatch(args, offer.value) {
+		err := errors.New("exec: the claimed request is outside the scope the server authorized")
+		offer.outcome <- ClaimOutcome{Err: err}
+		return protocol.ErrorResult(id, err)
 	}
 	env := make(map[string]string, len(args.Env)+1)
 	maps.Copy(env, args.Env)

@@ -532,6 +532,198 @@ defmodule TuistEx.Analytics.CoverageTest do
     end
   end
 
+  # A template compiled into a module, as Phoenix compiles a LiveView's
+  # `.html.heex`, and a file the module reads at compile time, as a Gettext
+  # backend reads its `.po` files.
+  describe "templates and external resources" do
+    setup do
+      directory =
+        Path.join(System.tmp_dir!(), "tuist-ex-template-#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(Path.join(directory, "lib"))
+      File.mkdir_p!(Path.join(directory, "priv"))
+      on_exit(fn -> File.rm_rf!(directory) end)
+
+      File.write!(Path.join(directory, "mix.exs"), """
+      defmodule TuistExTemplateFixture.MixProject do
+        use Mix.Project
+        def project, do: [app: :tuist_ex_template_fixture, version: "0.1.0"]
+      end
+      """)
+
+      source = Path.join(directory, "lib/page.ex")
+
+      File.write!(source, """
+      defmodule TuistExTemplateFixture.Page do
+        require EEx
+
+        @external_resource "priv/greeting.txt"
+        @external_resource "linked/greeting.txt"
+        @greeting File.read!("priv/greeting.txt")
+
+        def greeting, do: @greeting
+
+        EEx.function_from_file(:def, :render, "lib/page.html.eex", [:name])
+
+        def unused(x) do
+          x * 2
+        end
+      end
+      """)
+
+      template = Path.join(directory, "lib/page.html.eex")
+
+      File.write!(template, """
+      Hello <%= name %>
+      <%= if name == "nobody" do %>
+        <%= String.upcase(name) %>
+      <% end %>
+      <%= if name == "boom", do: raise("boom") %>
+      """)
+
+      # A Gettext backend split by locale and domain defines a module per
+      # catalog from its own source, as `Module.create/3` does there. This one
+      # holds no module for its English catalog.
+      File.write!(Path.join(directory, "lib/gettext.ex"), """
+      defmodule TuistExTemplateFixture.Gettext do
+        @external_resource "priv/gettext/zh_Hans/LC_MESSAGES/dashboard_account.po"
+        @external_resource "priv/gettext/en/LC_MESSAGES/dashboard_account.po"
+        @external_resource "priv/plural.txt"
+
+        defmodule T_zh_Hans_dashboard_account do
+        end
+      end
+      """)
+
+      for locale <- ["zh_Hans", "en"] do
+        File.mkdir_p!(Path.join(directory, "priv/gettext/#{locale}/LC_MESSAGES"))
+
+        File.write!(
+          Path.join(directory, "priv/gettext/#{locale}/LC_MESSAGES/dashboard_account.po"),
+          ""
+        )
+      end
+
+      File.write!(Path.join(directory, "priv/plural.txt"), "")
+      File.write!(Path.join(directory, "priv/greeting.txt"), "hi")
+      # The module names its resource a second time through a link, as a
+      # module reading `Application.app_dir/2` names `priv` through the
+      # build's link to it.
+      File.ln_s!("priv", Path.join(directory, "linked"))
+
+      {output, status} =
+        System.cmd(System.find_executable("mix"), ["compile"],
+          cd: directory,
+          stderr_to_stdout: true,
+          env: [{"MIX_ENV", "test"}, {"MIX_BUILD_PATH", nil}, {"MIX_DEPS_PATH", nil}]
+        )
+
+      assert status == 0, output
+
+      config = [
+        app: :tuist_ex_template_fixture,
+        build_path: Path.join(directory, "_build"),
+        build_per_environment: true
+      ]
+
+      %{directory: directory, config: config, source: source, template: template}
+    end
+
+    test "counts a template's lines in its own file and a module's resources as files it ran",
+         %{directory: directory, config: config, source: source, template: template} do
+      if :erlang.system_info(:emu_flavor) != :jit, do: flunk("native coverage needs the JIT")
+
+      ebin = Path.join(directory, "_build/test/lib/tuist_ex_template_fixture/ebin")
+      # The page, the Gettext fixture and its catalog module.
+      assert {3, []} = Coverage.instrument(ebin, directory, config)
+      # The module says it carries the counters, so it isn't instrumented again.
+      assert {0, []} = Coverage.instrument(ebin, directory, config)
+      tuist_ex = :code.lib_dir(:tuist_ex) |> to_string() |> Path.join("ebin")
+
+      script = """
+      Mix.start()
+      Code.prepend_path(#{inspect(ebin)})
+      Code.prepend_path(#{inspect(tuist_ex)})
+      true = TuistEx.Analytics.Coverage.enable_native(#{inspect(ebin)})
+      "hi" = TuistExTemplateFixture.Page.greeting()
+      TuistExTemplateFixture.Page.render("x")
+
+      frame =
+        try do
+          TuistExTemplateFixture.Page.render("boom")
+        rescue
+          _ -> Enum.find(__STACKTRACE__, &(elem(&1, 0) == TuistExTemplateFixture.Page))
+        end
+
+      result = %{
+        snapshot: TuistEx.Analytics.Coverage.snapshot(#{inspect(directory)}, #{inspect(config)}),
+        sources: TuistEx.Analytics.Coverage.sources([TuistExTemplateFixture.Page], #{inspect(directory)}, #{inspect(config)}),
+        module_lines: TuistEx.Analytics.Coverage.module_lines(#{inspect(config)}),
+        frame: frame
+      }
+
+      IO.write(result |> :erlang.term_to_binary() |> Base.encode64())
+      """
+
+      {output, 0} =
+        System.cmd(System.find_executable("elixir"), ["-e", script],
+          cd: directory,
+          env: [{"MIX_ENV", "test"}]
+        )
+
+      result =
+        output
+        |> String.split("\n")
+        |> List.last()
+        |> Base.decode64!()
+        |> :erlang.binary_to_term()
+
+      resource = Path.join(directory, "priv/greeting.txt")
+      snapshot = Map.new(result.snapshot, &{&1.path, &1})
+
+      # The template's lines aren't the module's: line 2 is the `if`, line 5
+      # the `raise` both calls reached.
+      assert snapshot[source].lines == %{8 => 1, 13 => 0}
+      assert snapshot[template].lines == %{2 => 2, 5 => 2}
+      assert Enum.map(snapshot[source].functions, & &1.name) == ["greeting/0", "unused/1"]
+      assert snapshot[template].functions == []
+      assert snapshot[resource].lines == %{}
+
+      assert %{
+               TuistExTemplateFixture.Page => %{
+                 files: %{0 => ^source, 1 => ^template},
+                 ids: ids,
+                 resources: [^resource]
+               }
+             } = result.sources
+
+      # Each counter's ID says its file and line: the template's are the
+      # template's own.
+      assert {1, 5} in Tuple.to_list(ids)
+      assert {0, 13} in Tuple.to_list(ids)
+
+      # Mix's summary and threshold count no template line, as Mix's tool doesn't.
+      assert result.module_lines == %{TuistExTemplateFixture.Page => %{8 => true, 13 => false}}
+
+      # Stack traces still name the template and its line.
+      assert {TuistExTemplateFixture.Page, :render, 1, location} = result.frame
+      assert {location[:file], location[:line]} == {~c"lib/page.html.eex", 5}
+    end
+
+    test "gives a split Gettext catalog only to the module compiled from it",
+         %{directory: directory, config: config} do
+      catalog = &Path.join(directory, "priv/gettext/#{&1}/LC_MESSAGES/dashboard_account.po")
+      plural = Path.join(directory, "priv/plural.txt")
+      resources = Coverage.resources(directory, config)
+
+      assert Enum.sort(resources[TuistExTemplateFixture.Gettext.T_zh_Hans_dashboard_account]) ==
+               Enum.sort([catalog.("zh_Hans"), catalog.("en"), plural])
+
+      assert Enum.sort(resources[TuistExTemplateFixture.Gettext]) ==
+               Enum.sort([catalog.("en"), plural])
+    end
+  end
+
   describe "with_shard_export/2" do
     test "exports a measured shard's coverage instead of holding it to Mix's threshold" do
       assert Coverage.with_shard_export(["--cover", "--trace"], 2) ==
@@ -562,7 +754,7 @@ defmodule TuistEx.Analytics.CoverageTest do
     end
   end
 
-  describe "attach/3" do
+  describe "attach/4" do
     @coverage %{
       tool: "cover",
       tool_version: "OTP 28/Elixir 1.19.5",
@@ -575,7 +767,8 @@ defmodule TuistEx.Analytics.CoverageTest do
         {:ok, %{"inline_threshold_bytes" => 5_000_000}}
       end)
 
-      assert {:ok, %{coverage: @coverage}} = Coverage.attach(%{id: "run"}, @coverage, [])
+      assert {:ok, %{coverage: @coverage}} =
+               Coverage.attach(%{id: "run"}, @coverage, 1_000_000, [])
     end
 
     test "uploads the coverage past the threshold and names the upload" do
@@ -594,7 +787,8 @@ defmodule TuistEx.Analytics.CoverageTest do
         {:ok, "etag"}
       end)
 
-      assert {:ok, %{coverage: coverage}} = Coverage.attach(%{id: "run"}, @coverage, [])
+      assert {:ok, %{coverage: coverage}} =
+               Coverage.attach(%{id: "run"}, @coverage, 1_000_000, [])
 
       assert coverage == %{
                tool: "cover",
@@ -612,13 +806,196 @@ defmodule TuistEx.Analytics.CoverageTest do
              }
     end
 
+    test "uploads coverage that compresses under the threshold but inflates past it" do
+      # Inline, the server would inflate the run's body past the limit the
+      # threshold is meant to stay under.
+      files =
+        for n <- 1..2000,
+            do: %{path: "lib/file_#{n}.ex", line_numbers: [1, 2, 3], execution_counts: [1, 0, 1]}
+
+      coverage = %{@coverage | files: files}
+      ndjson = Enum.map_join(files, "\n", &JSON.encode!/1)
+      threshold = div(byte_size(ndjson), 2)
+      test_pid = self()
+
+      stub(HTTP, :project_request, fn
+        :get, "/tests/coverage/settings", nil, _ ->
+          {:ok, %{"inline_threshold_bytes" => threshold}}
+
+        :post, "/tests/coverage/uploads", %{test_run_id: "run"}, _ ->
+          {:ok, %{"storage_key" => "key", "upload_url" => "https://upload"}}
+      end)
+
+      stub(TuistEx.HTTP, :put_binary, fn "https://upload", compressed ->
+        send(test_pid, {:uploaded, compressed})
+        {:ok, "etag"}
+      end)
+
+      assert {:ok, %{coverage: %{storage_key: "key"} = attached}} =
+               Coverage.attach(%{id: "run"}, coverage, 1_000_000, [])
+
+      refute Map.has_key?(attached, :files)
+      assert_received {:uploaded, compressed}
+      assert byte_size(compressed) < threshold
+      assert :zlib.unzip(compressed) == ndjson
+    end
+
+    test "uploads coverage within the threshold that the rest of the report leaves no room for" do
+      stub(HTTP, :project_request, fn
+        :get, "/tests/coverage/settings", nil, _ ->
+          {:ok, %{"inline_threshold_bytes" => 5_000_000}}
+
+        :post, "/tests/coverage/uploads", %{test_run_id: "run"}, _ ->
+          {:ok, %{"storage_key" => "key", "upload_url" => "https://upload"}}
+      end)
+
+      stub(TuistEx.HTTP, :put_binary, fn "https://upload", _compressed -> {:ok, "etag"} end)
+      size = byte_size(Enum.map_join(@coverage.files, "\n", &JSON.encode!/1))
+
+      assert {:ok, %{coverage: @coverage}} = Coverage.attach(%{id: "run"}, @coverage, size, [])
+
+      assert {:ok, %{coverage: %{storage_key: "key"}}} =
+               Coverage.attach(%{id: "run"}, @coverage, size - 1, [])
+    end
+
     test "reports a failed upload" do
       stub(HTTP, :project_request, fn
         :get, "/tests/coverage/settings", nil, _ -> {:ok, %{"inline_threshold_bytes" => 1}}
         :post, "/tests/coverage/uploads", _, _ -> {:error, {:http, 404, %{}}}
       end)
 
-      assert {:error, {:http, 404, %{}}} = Coverage.attach(%{id: "run"}, @coverage, [])
+      assert {:error, {:http, 404, %{}}} = Coverage.attach(%{id: "run"}, @coverage, 1_000_000, [])
+    end
+  end
+
+  describe "attach_evidence/5" do
+    @rest %{overlapped_tests: [], status: "collected"}
+
+    setup do
+      dir =
+        Path.join(System.tmp_dir!(), "tuist-ex-evidence-#{System.unique_integer([:positive])}")
+
+      File.mkdir_p!(dir)
+      on_exit(fn -> File.rm_rf!(dir) end)
+      ndjson = Path.join(dir, "coverage_evidence.ndjson")
+
+      File.write!(ndjson, [
+        ~s({"kind":"test","module":"ATest","suite":"","name":"a","files":["lib/a.ex"],"lines":[[3,5]]}\n),
+        ~s({"kind":"test","module":"ATest","suite":"","name":"b","files":["lib/a.ex"],"lines":[[1,5]]}\n)
+      ])
+
+      %{ndjson: ndjson}
+    end
+
+    test "uploads evidence within the threshold that the rest of the report leaves no room for",
+         %{ndjson: ndjson} do
+      stub(HTTP, :project_request, fn
+        :get, "/tests/coverage/settings", nil, _ ->
+          {:ok, %{"inline_threshold_bytes" => 5_000_000}}
+
+        :post, "/tests/coverage/uploads", _, _ ->
+          {:ok, %{"evidence_storage_key" => "evidence-key", "evidence_upload_url" => "https://u"}}
+      end)
+
+      stub(TuistEx.HTTP, :put_binary, fn "https://u", _ -> {:ok, "etag"} end)
+
+      assert {:ok, %{coverage_evidence: %{storage_key: "evidence-key"}}} =
+               Coverage.attach_evidence(%{id: "run"}, ndjson, @rest, 10, [])
+    end
+
+    test "uploads evidence that compresses under the threshold but is past it uncompressed",
+         %{ndjson: ndjson} do
+      line =
+        ~s({"kind":"test","module":"ATest","suite":"","name":"a","files":["lib/a.ex"],"lines":[[3,5]]}\n)
+
+      File.write!(ndjson, List.duplicate(line, 500))
+      threshold = div(File.stat!(ndjson).size, 2)
+
+      stub(HTTP, :project_request, fn
+        :get, "/tests/coverage/settings", nil, _ ->
+          {:ok, %{"inline_threshold_bytes" => threshold}}
+
+        :post, "/tests/coverage/uploads", _, _ ->
+          {:ok, %{"evidence_storage_key" => "evidence-key", "evidence_upload_url" => "https://u"}}
+      end)
+
+      test_pid = self()
+
+      stub(TuistEx.HTTP, :put_binary, fn "https://u", compressed ->
+        send(test_pid, {:uploaded, byte_size(compressed)})
+        {:ok, "etag"}
+      end)
+
+      assert {:ok, %{coverage_evidence: %{storage_key: "evidence-key"}}} =
+               Coverage.attach_evidence(%{id: "run"}, ndjson, @rest, 50_000_000, [])
+
+      assert_received {:uploaded, compressed_size}
+      assert compressed_size < threshold
+    end
+
+    test "uploads the evidence past the threshold and names the upload", %{ndjson: ndjson} do
+      test_pid = self()
+
+      stub(HTTP, :project_request, fn
+        :get, "/tests/coverage/settings", nil, _ ->
+          {:ok, %{"inline_threshold_bytes" => 1}}
+
+        :post, "/tests/coverage/uploads", %{test_run_id: "run"}, _ ->
+          {:ok,
+           %{
+             "storage_key" => "key",
+             "upload_url" => "https://upload",
+             "evidence_storage_key" => "evidence-key",
+             "evidence_upload_url" => "https://evidence-upload"
+           }}
+      end)
+
+      stub(TuistEx.HTTP, :put_binary, fn "https://evidence-upload", compressed ->
+        send(test_pid, {:uploaded, compressed})
+        {:ok, "etag"}
+      end)
+
+      assert {:ok, %{coverage_evidence: evidence}} =
+               Coverage.attach_evidence(%{id: "run"}, ndjson, @rest, 50_000_000, [])
+
+      assert evidence == Map.put(@rest, :storage_key, "evidence-key")
+      assert_received {:uploaded, compressed}
+      assert :zlib.unzip(compressed) == File.read!(ndjson)
+    end
+
+    test "is inline within the threshold, or when the server takes no evidence uploads",
+         %{ndjson: ndjson} do
+      stub(HTTP, :project_request, fn :get, "/tests/coverage/settings", nil, _ ->
+        {:ok, %{"inline_threshold_bytes" => 5_000_000}}
+      end)
+
+      assert :inline = Coverage.attach_evidence(%{id: "run"}, ndjson, @rest, 50_000_000, [])
+
+      stub(HTTP, :project_request, fn
+        :get, "/tests/coverage/settings", nil, _ ->
+          {:ok, %{"inline_threshold_bytes" => 1}}
+
+        :post, "/tests/coverage/uploads", _, _ ->
+          {:ok, %{"storage_key" => "key", "upload_url" => "https://upload"}}
+      end)
+
+      reject(&TuistEx.HTTP.put_binary/2)
+      assert :inline = Coverage.attach_evidence(%{id: "run"}, ndjson, @rest, 50_000_000, [])
+    end
+
+    test "reports a failed upload", %{ndjson: ndjson} do
+      stub(HTTP, :project_request, fn
+        :get, "/tests/coverage/settings", nil, _ ->
+          {:ok, %{"inline_threshold_bytes" => 1}}
+
+        :post, "/tests/coverage/uploads", _, _ ->
+          {:ok, %{"evidence_storage_key" => "k", "evidence_upload_url" => "https://u"}}
+      end)
+
+      stub(TuistEx.HTTP, :put_binary, fn _, _ -> {:error, {:http, 403}} end)
+
+      assert {:error, {:http, 403}} =
+               Coverage.attach_evidence(%{id: "run"}, ndjson, @rest, 50_000_000, [])
     end
   end
 end

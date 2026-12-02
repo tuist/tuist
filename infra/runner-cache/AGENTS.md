@@ -18,6 +18,15 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   Require clean guest detach, API absence AND stopped Tart VM before verifying
   and publishing. Never mount guest-written APFS on the host; use an unmounted read-only device
   and userspace fsck. Validate lease-bound guest usage separately from admission.
+- `Identity.Format` `asif` (set by the host, never a guest) is a macOS 27
+  guest's volume: an ASIF image that keeps its private name and that
+  `APFSImages.Disks` hot-plugs into the VM as a USB disk, because those guests
+  lose writes to images on their share. Everything else is the same Store:
+  journal, admission, eviction, publication and restores on other hosts. `Seal`
+  also requires `Disks.Released` (the hypervisor detached the disk after the
+  guest's clean detach; else `ErrUnreleased`) and verifies with `VerifyDisk`.
+  The server keeps an `asif` lineage per volume beside the `sparse` one, so
+  their masters never stand in for each other.
 - Only accepted publication becomes a master. Failed upload retries and restart
   recovery retain the same journal identity. Clear conflicts discard the branch.
 - Default custom capacity is 20 decimal GB; the server may choose 1 to 100 GB
@@ -42,9 +51,17 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
 - Publish synchronously after verification: compress, preflight, upload,
   fast-forward, then install the accepted master. Bound compressed and expanded
   downloads and verify checksums. Require reflinks without byte-copy fallback.
+- Verification records the mounted branch's `.tuist-paths` spellings (read
+  through `os.Root`, so a job's symlink cannot redirect it) in `<image>.paths`
+  before unmounting, and the fast-forward sends them as `paths`. Omit the field
+  when they are unknown: the server ranks sandbox cache grants by it and treats
+  a missing field as unknown, not empty.
 - Archives store only non-zero data extents (`SEEK_DATA`/`SEEK_HOLE`) in zstd so
   save and restore cost scales with data, not the logical image size. Restore
   must keep accepting legacy full-image gzip masters until they age out.
+  `sparse` finds those extents and zero runs for sandboxd's `SBXARC1`
+  archives too, so a change there also changes sandboxd's image (its tag
+  follows `sparse/` and `go.mod`). Keep it free of other dependencies.
 - Archive downloads, compression and both restoration formats flush every 16 MiB
   written, in addition to their final sync. Dirty filesystem pages count toward
   the Linux agent's 512 MiB memory limit: a production merge download was OOM-killed
@@ -67,8 +84,9 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `/execution` endpoint or a macOS `execution_token` mailbox request, with the
   pod and node the agent itself trusts. Agents forward it unread and never log it.
 - Every agent request to the server (`authorize`, `checkout`, `report`, `image`)
-  goes through `DoServer`: up to four attempts on a connection failure or a
-  502/503/504, jittered backoff from 250 ms to 2 s, never past the request
+  goes through `DoServer`: up to four attempts on a connection failure (also
+  one that cuts the response body short: `DoServer` reads the body inside the
+  attempt) or a 502/503/504, jittered backoff from 250 ms to 2 s, never past the request
   context (an attach keeps its 25 s budget). The server keeps them idempotent:
   an allocation returns the pod's existing use, a report restates a use, and an
   `image` request reads a HEAD, signs another URL or returns the generation the
@@ -249,6 +267,11 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   `maintainMaster` asks for the HEAD before taking it. Never hold a scope lock
   across a network call: APFS jobs clone under that lock. With `Replace` set, maintenance keeps a superseded master
   used in the last day while its successor is queued, instead of removing it.
+  As with Linux refreshes, a speculative or refreshed master is not replaced
+  until a job clones it, and a spare prefetch installed beside a used older
+  master is marked refreshed and inherits that master's last use. Without
+  that, every macOS host followed every lineage it had used once (about 12,000
+  background restores a day on 23 rack hosts, 2026-11-24).
 - `PrefetchSpare` admits only into free space and never evicts or reclaims; use it
   for speculative downloads no job waits on. `HasMaster` reports a warm identity's master.
 - Pressure eviction (`reserveBytes`, `evictionOrder`) removes, in order: generations a
@@ -268,7 +291,14 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   attaching that lineage meanwhile clones the stale master. Maintenance and
   admission skip the scope a refresh is downloading. Only a
   master the refresh installed under the scope lock inherits the stale master's
-  last use. macOS leaves `RefreshWithin` zero: refreshes use LocalImages admission,
+  last use. A refreshed master (`<master>.refreshed`) or a speculative one is not
+  refreshed again until a job clones it (`markUsed` clears both): it stays as the
+  lineage's older copy, the next job mounts it and prefetches the HEAD, and the
+  listing counts it as held (`HoldsLineage`). Otherwise a lineage saved every
+  20-30 minutes was downloaded at every generation by every host that used it
+  once that day (tuist-gradle heads of 10-22 GB on 9 of 10 hosts, 2026-11-20).
+  Docker masters keep following the HEAD, since an older Docker copy cannot
+  publish without a merge. macOS leaves `RefreshWithin` zero: refreshes use LocalImages admission,
   not APFS reservations.
   Maintenance validates every master even when one lineage cannot be reached.
 
@@ -291,6 +321,13 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   seeded from a host-built master; attach fails rather than format an empty image.
   The host publishes and restores checkout masters itself, with `CompressImage`
   and the same `HTTPTransfer`; a checkout branch never goes through `Seal`.
+- `CloneMaster` lends a saved head's master to sandboxd (the agent's
+  `/sandbox-cache/image`), or the newest older master of its scope as
+  `cloneLocal` would, and returns the generation it chose; it clones nothing
+  when the caller already holds that generation. A reflink under the scope lock
+  eviction takes, streamed with `WriteImage` in the `CompressImage` format and
+  received with `ReceiveImage`. It never fetches, records no use and writes
+  nothing back.
 - A restore downloads into `restore-<generation>-<content digest>` beside the
   master, because the transfer resumes a partial it finds at the same path: a
   fixed name let a restart splice another HEAD's archive into this one. Other
@@ -300,7 +337,10 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   ingests, publishes, restores and evicts checkout masters, and the host only
   wires it to its admission (`Room`, and `Spare` for a restore the server listed
   before any job asked: free space only, never evicting, never replacing a job's
-  request or waiting for room), transfer and tools. `CheckoutImages` is the
+  request or waiting for room), transfer and tools. A restore downloads inside
+  `Throttle` (macOS: background disk I/O), and a spare one waits while `Hold`
+  says the host runs a job, kept for the next `Maintain` like a build refused
+  for room. `CheckoutImages` is the
   only platform part. `APFSCheckoutImages` (macOS) keeps the tree at the image
   root and leaves ownership to the guest's `-owners off` attach.
   `Ext4CheckoutImages` (Linux) formats sparse ext4 with inode tables and journal
@@ -335,6 +375,11 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   pull request's test merge, read with `cat-file commit` because a depth-1 fetch
   leaves its parents out). That master is published like a moved tip. Once a
   master exists, other exports only add objects.
+- A cold build refuses an export that is not the job's checkout or lacks LFS
+  objects its commit references, as `withheld`. Every later job of that lineage
+  exports the same way, so the host remembers the refusal (`Refusing`, in memory,
+  `checkoutRefusedFor`) and both agents answer the lineage's checkout requests
+  without a HEAD `denied` meanwhile, which keeps guests from exporting at all.
 - `ReceiveCheckoutExport` unpacks a streamed export (Linux has no writable host
   share): regular files named `head`, `shallow`, `pack` or `lfs/<oid>` only,
   within the export bounds, written through `os.Root`, else the whole stream is
@@ -381,3 +426,59 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   aside before creating the replacement). Unlinking and immediately recreating
   a file can reuse its inode on Linux, so it does not reliably exercise the
   different-inode guard.
+
+- `ActionsCache` (`actions_cache.go`) serves GitHub's cache v2 protocol on the
+  Linux agent's :8090 and on a rack Mac's tart-kubelet :8090 (see
+  `infra/tart-kubelet/AGENTS.md`), indexed by the server through
+  `ActionsServer` (`actions_index.go`): the three JSON twirp cache methods, plus Put Blob, Put
+  Block, Put Block List and ranged reads (`Range` or `x-ms-range`) on
+  `/actions-cache/blobs/<id>`, the parts of Azure Blob Storage `@actions/cache`
+  and buildkit's `type=gha` client use. Every other `/twirp/` request goes to
+  GitHub unchanged. Jobs reach it only through the runner image's node shim.
+- Any failure is a miss (`ok: false`) or a refused save, never a 5xx: clients
+  retry those with backoff, which costs more than rebuilding. Blob refusals are
+  4xx for the same reason (413 without room). The index call shares a 5-second
+  budget; never wait longer for the server.
+- A lookup the mirror misses, or cannot answer, is asked of GitHub's cache
+  with the job's own request and token, within the same budget, and GitHub's
+  answer goes back unchanged: an account's first runs still restore what it
+  saved on GitHub. Saves never go to GitHub. An entry GitHub still holds is
+  restored from there, so an exact hit is not saved again; it moves to the
+  mirror once GitHub drops it.
+- Blob links carry an HMAC over operation, entry, expiry and the caller Pod's
+  UID, keyed per process, and the caller is resolved again by source address.
+  A link never authorizes another Pod or the other operation.
+- Entries live in a store, never on the host: the in-rack shard store's
+  quota-capped bucket at the host's site, or the account's own storage, as the
+  server places them. A restore relays ranged reads from the store's presigned
+  URL. The one exception is a job restoring its own save before the copy
+  commits it (runnersbench restores 0.4 s after saving): a lookup from the
+  saving Pod for that exact key and version is answered from the staged upload
+  without asking the server, since the job's ref is read first and holds no
+  other entry for the key. Other Pods and other keys wait for the commit.
+  `finalize` never waits for the copy: on macOS a 1 GB copy takes about 15 s.
+  A failed copy stops these answers; a served upload stays until five minutes
+  after its last read. `/actions-cache/healthz` fails while the store has not
+  answered for 30 seconds, so the node shim leaves jobs on GitHub's cache
+  during an outage.
+  It also fails for a Pod until the server says its job's account uses the
+  mirror (`Enabled`), asked once per Pod and kept; the probe waits 100 ms of the
+  shim's 150 ms for it, and the check finishes in the background for the next
+  probe.
+- `ActionsStore` stages uploads under `actions-cache/uploads/` on the cache
+  filesystem until `Run` copies them to the store (a presigned PUT bound to the
+  SHA-256) and the server commits them; a failed copy drops the entry. A block
+  list commits by hard-linking its blocks into `parts/` in list order; the
+  copy hashes the parts (`Digest`) and then streams them. Never reassemble or
+  read them before answering: the job waits on it, and hashing alone cost the
+  agent 0.6 to 1.4 s per GB of a 3.7 to 7.3 s runnersbench save (2026-11-27). Never fsync per
+  block either: buildx sends 1 MiB blocks one at a time, and an fsync on the
+  loop-mounted cache costs 11 ms. Each stream writes back and waits every 16 MiB and
+  at its end. The provisioning script turns direct I/O on for the cache's loop
+  device, so written-back pages are on disk; where it is off
+  (`LoopDirectIO`, `ActionsStore.DirectIO`), the store also fsyncs once all
+  streams staged 16 MiB, since the backing file's pages still charge the agent.
+  That fsync costs about 0.5 s per GB, and buffered loop writes 4 to 8 times
+  more than direct (staging host, 2026-11-28). It
+  writes at most four streams at a time and admits only above the reserve.
+  Staging never evicts masters; uploads idle for an hour are removed.

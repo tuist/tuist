@@ -276,6 +276,12 @@ config :logger, :console,
     # Explicit sign-in outcome. Every outcome redirects, so the response status
     # cannot distinguish a failure from a success.
     :auth_outcome,
+    # Keyed pseudonym of the sign-in email: counts distinct usernames tried
+    # per client_address without logging addresses (Tuist.ThreatIndicators).
+    :auth_principal,
+    # Attack-tool fingerprint kind and the account/project it was seen on.
+    :threat_indicator,
+    :threat_subject,
     :selected_account_id,
     :selected_account_handle,
     :selected_project_id,
@@ -327,6 +333,7 @@ config :logger, :console,
     :labels,
     :installation_id,
     :requested_labels,
+    :sender,
     # Tuist.Runners.Buildkite structured fields
     :queue,
     :job_uuid,
@@ -375,6 +382,7 @@ config :logger, :console,
     :observed_pods,
     :claims,
     :sessions,
+    :dispatched_pods,
     :pods,
     :missing,
     :newly_marked,
@@ -421,6 +429,12 @@ config :logger, :console,
     :restore_ms,
     :admit_ms,
     :node_call_ms,
+    :placement_ms,
+    # Each connected macOS host's warm VM and why it was or was not chosen
+    :shape,
+    :hosts,
+    :spawn_ms,
+    :spawn_result,
     :snapshot_ms,
     :mem_bytes,
     :disks_synced,
@@ -429,6 +443,18 @@ config :logger, :console,
     :archive_bytes,
     :stored_bytes,
     :disk_snapshot_id,
+    :disk_snapshot_copy,
+    :bytes,
+    :preferred_node,
+    :cache_offered,
+    :cache_attached,
+    :cache_volume_id,
+    :cache_generation,
+    :checkout_nodes,
+    :placement_path,
+    # Why each node holding a disk snapshot refused a sandbox
+    # (`Capacity.refusal_reasons/2`).
+    :refusals,
     :amp_snapshot_id,
     :last_used_at,
     :freed_bytes,
@@ -477,6 +503,7 @@ config :phoenix, :filter_parameters, [
   "credential",
   "mfa_code",
   "installation_receipt",
+  "search_query",
   "arguments"
 ]
 
@@ -511,7 +538,7 @@ config :tuist, Oban,
 # For production it's recommended to configure a different adapter
 # at the `config/runtime.exs`.
 config :tuist, Tuist.Mailer, adapter: Bamboo.LocalAdapter
-config :tuist, Tuist.Vault, key: {Tuist.Environment, :secret_key_encryption, []}
+config :tuist, Tuist.Vault, keys: {Tuist.Environment, :encryption_keys, []}
 
 config :tuist, TuistWeb.Endpoint,
   adapter: Bandit.PhoenixAdapter,
@@ -526,8 +553,11 @@ config :tuist, :blocked_account_handles, blocked_account_handles
 
 # Retained for migrations that read the original account reservation list.
 config :tuist, :blocked_handles, blocked_account_handles
-config :tuist, :blocked_project_handles, blocked_account_handles -- ["app"]
+# Account pages that share the `/:account/:segment` namespace with projects.
+config :tuist, :blocked_project_handles, (blocked_account_handles -- ["app"]) ++ ["pulse"]
 config :tuist, :dev_all_locales, System.get_env("TUIST_DEV_ALL_LOCALES") in ~w(1 true TRUE yes YES)
+# Share of each platform's runner fleet Air accounts may hold together (Tuist.Runners.AirShare).
+config :tuist, :runner_air_fleet_share_percent, 15
 
 # Baseline machine-minutes of each platform every account gets free per
 # billing period. Each must match the first tier of the environment's runner
@@ -570,13 +600,26 @@ config :tuist, :runner_linux_shapes, [
   %{vcpus: 16, memory_gb: 64}
 ]
 
+# macOS OS catalog: the macOS releases a macOS profile can run on, each
+# with every Xcode above built for it unless `xcode_versions` lists the
+# ones that are. Managed deploys override it at boot from
+# `TUIST_RUNNER_MACOS_OS_VERSIONS`, which Helm renders from
+# `runnersFleet.macosVersions`. `default: true` is the release new
+# profiles get; `product_version` is the point release the images run,
+# shown under the release's name. `macos-26` profiles, and macOS rows without an OS, keep
+# the pools without an OS suffix (`Tuist.Runners.Catalog.macos_os_versions/0`).
+config :tuist, :runner_macos_os_versions, [
+  %{os_version: "macos-27", product_version: "27.2"},
+  %{os_version: "macos-26", product_version: "26.6.2", default: true}
+]
+
 # macOS shape catalog. Same role as `:runner_linux_shapes`. Managed
 # deploys override at boot from `TUIST_RUNNER_MACOS_SHAPES` (Helm
 # injects from `runnersFleet.shapes`).
 #
 # A macOS shape is only runnable on a host SKU whose advertised
 # `hostCPU`/`hostMemoryMB` fit it, so the catalog is per-environment on
-# the Helm side: the 16 vCPU shape needs a whole BER1 rack host and is not offered in
+# the Helm side: the 16 vCPU shape needs a whole alder rack host and is not offered in
 # environments whose fleet cannot seat it.
 config :tuist, :runner_macos_shapes, [
   %{vcpus: 8, memory_gb: 24, default: true},
@@ -585,23 +628,55 @@ config :tuist, :runner_macos_shapes, [
 
 # macOS Xcode catalog. Each entry is a runnable Xcode version on the
 # macOS fleet; the profile's `xcode_version` field validates against
-# this list. The list must stay in sync with the
-# `runner-image-build.strategy.matrix.xcode` matrix in `release.yml`
-# (the Helm value the chart renders is the source of truth in managed
-# deploys; this config is the dev/test/CI fallback). Exactly one
-# entry should carry `default: true`.
+# this list. Managed deploys override it at boot from
+# `TUIST_RUNNER_MACOS_XCODE_VERSIONS`, which Helm renders from
+# `runnersFleet.xcodeVersions` in
+# `infra/helm/tuist/values-managed-common.yaml`; this config is the
+# dev/test/CI fallback and the list the docs render locally, so keep it
+# in step with that catalog. Exactly one entry should carry
+# `default: true`.
 config :tuist, :runner_macos_xcode_versions, [
-  %{xcode_version: "26.5", default: true},
+  %{xcode_version: "27.3-beta"},
+  %{xcode_version: "27.2", default: true},
+  %{xcode_version: "27.1"},
+  %{xcode_version: "27.0"},
+  %{xcode_version: "26.6"},
+  %{xcode_version: "26.5"},
   %{xcode_version: "26.4.1"},
   %{xcode_version: "26.3"},
   %{xcode_version: "26.1.1"},
   %{xcode_version: "26.0.1"}
 ]
 
+# Log-only detection rules. Add {label, regex_or_lowercase_exact_values} to
+# any field without changing the detector or generic Pulse alert. Labels must
+# use lowercase letters/underscores. Regexes use E so release configuration can
+# serialize them. Runtime overrides must be applied consistently to all replicas.
+# Initial indicators: https://bitrise.io/artex-incident-report (Nov 19, 2026).
+config :tuist, :threat_indicator_rules,
+  user_agent: [
+    {"pentest_label",
+     ~r/pentest-probe|authorized-pentest|authorized-security-research|research-readonly|research; read-only; pentest|\(authorized read-only/iE},
+    # Other agents use the same SDK, so this is a weaker, separate signal.
+    {"norma", ~r{\bnorma/0\.4\b}iE}
+  ],
+  path: [{"canary", ~r"/_i\d{3,5}_probe_[a-z_]+|/nope-\d{3,5}(?:/|$)"E}],
+  address: [{"actor", ["74.211.97.67", "118.100.234.120", "95.40.73.129"]}],
+  name: [
+    {"actor", ["auwiqns"]},
+    # Require a suffix letter, retain numbered suffixes (i1170den2), and
+    # exclude bare i7000/email-derived i123 and x86 names like i686-linux.
+    {"intent_id", ~r/^(?!i[3-6]86(?:-|$))i\d{3,5}-?[a-z][a-z0-9-]{0,11}$/iE},
+    {"probe", ~r/^(pentest-?prob|idor-probe)|^(pqprobe|pqp|probe)\d{6,10}$/iE}
+  ],
+  email: [
+    {"actor", ["wanyyj999@gmail.com"]},
+    {"probe", ~r/^pentest-?prob[a-z0-9-]*@/iE}
+  ]
+
 config :tuist, :urls,
   production: "https://tuist.dev",
   contact: "mailto:contact@tuist.dev",
-  grafana_dashboard: "https://tuist.grafana.net/public-dashboards/1f85f1c3895e48febd02cc7350ade2d9",
   slack: "https://slack.tuist.dev",
   bluesky: "https://bsky.app/profile/tuist.dev",
   github: "https://github.com/tuist",

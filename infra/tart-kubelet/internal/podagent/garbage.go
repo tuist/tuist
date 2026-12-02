@@ -70,6 +70,9 @@ type Collector struct {
 	// them (~1.1 TiB) beside the 2 it could still use. A fleet without pools,
 	// or a failed RunnerPool List, keeps the retention behaviour.
 	Fleet string
+	// RunnerNamespace holds the golden budget and upcoming runner image
+	// ConfigMaps. Empty reads every namespace.
+	RunnerNamespace string
 
 	// HostDiskFreeFloor is the root-volume free-space percentage below
 	// which the collector reclaims golden bases even when a Pod still
@@ -84,10 +87,9 @@ type Collector struct {
 	// pressure. Zero falls back to defaultGoldenReclaimFreeFloor.
 	HostDiskFreeFloor float64
 
-	// HostDiskFree probes the host root volume's free-space percent.
-	// Overridable in tests (statvfs isn't stubbable via the Tart binary);
-	// defaults to a real statvfs of "/".
-	HostDiskFree func() (float64, error)
+	// HostDisk measures the host root volume. Overridable in tests (statvfs
+	// isn't stubbable via the Tart binary); defaults to a real statvfs of "/".
+	HostDisk func() (hostdisk.Stats, error)
 
 	// MinGoldensKept floors how many golden bases the disk-pressure
 	// reclaim leaves behind, so a wedged measurement or a pathological
@@ -118,11 +120,7 @@ type Collector struct {
 	// one (see follow.go). Nil disables following releases.
 	Goldens goldenEnsurer
 
-	// FollowTimeout overrides defaultFollowTimeout.
-	FollowTimeout time.Duration
-
 	followMu      sync.Mutex
-	followSince   map[string]time.Time
 	followRunning bool
 	followWG      sync.WaitGroup
 }
@@ -215,9 +213,9 @@ func (c *Collector) runOnce(ctx context.Context, aggressive bool) {
 
 	c.applyBudget(expected, vms, now)
 
-	var follow []string
+	var follow []followPull
 	if !aggressive {
-		follow = c.planFollow(expected, vms, now)
+		follow = c.planFollow(expected, vms)
 	}
 
 	var droppedClones, droppedImages, droppedGoldens int
@@ -399,14 +397,20 @@ func (c *Collector) goldenReclaimFreeFloor() float64 {
 // hostDiskFree returns the host root volume's free-space percent, using the
 // injected probe when set (tests) or a real statvfs of "/".
 func (c *Collector) hostDiskFree() (float64, error) {
-	if c.HostDiskFree != nil {
-		return c.HostDiskFree()
-	}
-	st, err := hostdisk.Root("/")
+	st, err := c.hostDisk()
 	if err != nil {
 		return 0, err
 	}
 	return st.FreePercent(), nil
+}
+
+// hostDisk measures the host root volume, using the injected probe when set
+// (tests) or a real statvfs of "/".
+func (c *Collector) hostDisk() (hostdisk.Stats, error) {
+	if c.HostDisk != nil {
+		return c.HostDisk()
+	}
+	return hostdisk.Root("/")
 }
 
 // liveBackedGoldens returns the set of golden base VM names whose clone is
@@ -626,13 +630,13 @@ func (c *Collector) expectedSet(ctx context.Context) (*expectedSet, error) {
 		// read as superseded before the deploy that moves the pool.
 		var upcoming upcomingImages
 		if len(pools) > 0 {
-			if upcoming, err = listUpcomingImages(ctx, c.K8s); err != nil {
+			if upcoming, err = listUpcomingImages(ctx, c.K8s, c.RunnerNamespace); err != nil {
 				log.FromContext(ctx).WithName("gc").Error(err, "list upcoming runner images; keeping superseded images for the retention window")
 				pools = nil
 			}
 		}
 		if len(pools) > 0 {
-			budget, budgeted, err := goldenBudget(ctx, c.K8s, c.Fleet)
+			budget, budgeted, err := goldenBudget(ctx, c.K8s, c.RunnerNamespace, c.Fleet)
 			if err != nil {
 				log.FromContext(ctx).WithName("gc").Error(err, "read the golden budget; collecting as without one")
 			}
@@ -659,7 +663,7 @@ func (c *Collector) expectedSet(ctx context.Context) (*expectedSet, error) {
 				if out.successions == nil {
 					out.successions = map[string]succession{}
 				}
-				out.successions[goldenVMName(previous)] = succession{previous: previous, current: pool.Spec.Image}
+				out.successions[goldenVMName(previous)] = succession{previous: previous, current: pool.Spec.Image, stacked: pool.stacked()}
 			}
 		}
 	}

@@ -3,6 +3,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
 
   alias TuistWeb.Utilities.MarketingMarkdown
 
+  @narrow_solution_slugs ["test-sharding"]
   @providers [
     {"appcircle", "Appcircle"},
     {"bitrise", "Bitrise"},
@@ -10,23 +11,27 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     {"buildbuddy", "BuildBuddy"},
     {"buildjet", "BuildJet"},
     {"buildkite", "Buildkite"},
+    {"cachely", "Cachely"},
     {"circleci", "CircleCI"},
     {"cirun", "Cirun"},
     {"codemagic", "Codemagic"},
     {"depot", "Depot"},
     {"develocity", "Develocity"},
+    {"engflow", "EngFlow"},
     {"namespace", "Namespace"},
     {"runs-on", "RunsOn"},
     {"ubicloud", "Ubicloud"},
-    {"warpbuild", "WarpBuild"}
+    {"warpbuild", "WarpBuild"},
+    {"xcode-cloud", "Xcode Cloud"}
   ]
   @featured_providers ~w(buildkite develocity namespace)
   @comparison_paths Enum.map(@providers, fn {slug, _name} -> "/compare/" <> slug end)
   # Developer tools rather than infrastructure providers, compared in the featured format.
-  @tools [{"nx", "Nx"}, {"xcodegen", "XcodeGen"}]
+  @tools [{"nx", "Nx"}, {"xcodegen", "XcodeGen"}, {"swift-package-manager", "Swift Package Manager"}]
   @tool_paths Enum.map(@tools, fn {slug, _name} -> "/compare/" <> slug end)
   @build_system_paths [
-    "/build-systems" | Enum.map(["xcode", "gradle", "bazel", "elixir", "once"], &"/build-systems/#{&1}")
+    "/build-systems"
+    | Enum.map(["xcode", "gradle", "bazel", "elixir", "struo", "bazel-vs-gradle"], &"/build-systems/#{&1}")
   ]
 
   test "covers every marketing landing page with an authored guide" do
@@ -41,7 +46,6 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
                  "/changelog",
                  "/community",
                  "/compare",
-                 "/compute",
                  "/customers",
                  "/download",
                  "/globe",
@@ -50,11 +54,21 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
                  "/openness",
                  "/previews",
                  "/pricing",
+                 "/runners",
+                 "/runners/buildkite",
+                 "/runners/github-actions",
+                 "/runners/gitlab-ci",
                  "/security",
+                 "/solutions/bazel-github-actions",
+                 "/solutions/bazel-remote-cache",
                  "/solutions/ci-costs",
                  "/solutions/flaky-tests",
+                 "/solutions/self-hosted-mac-runners",
                  "/solutions/slow-builds",
                  "/solutions/slow-tests",
+                 "/solutions/speed-up-gradle-ci",
+                 "/solutions/speed-up-ios-ci",
+                 "/solutions/test-sharding",
                  "/tests"
                ] ++ @comparison_paths ++ @tool_paths ++ @build_system_paths
              )
@@ -75,6 +89,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     for path <- MarketingMarkdown.guide_paths(),
         [_match, docs_path] <- Regex.scan(~r{/en/docs-markdown/([^\s)]+)}, MarketingMarkdown.get(path)) do
       # Directory indexes are served without the /index suffix.
+      docs_path = URI.parse(docs_path).path
       source = Path.expand("../../../priv/docs/en/#{docs_path}", __DIR__)
       assert File.exists?(source <> ".md") or File.exists?(Path.join(source, "index.md")), docs_path
     end
@@ -143,10 +158,19 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
              Enum.sort(
                [
                  "/compare",
+                 "/runners/buildkite",
+                 "/runners/github-actions",
+                 "/runners/gitlab-ci",
+                 "/solutions/bazel-github-actions",
+                 "/solutions/bazel-remote-cache",
                  "/solutions/ci-costs",
                  "/solutions/flaky-tests",
+                 "/solutions/self-hosted-mac-runners",
                  "/solutions/slow-builds",
-                 "/solutions/slow-tests"
+                 "/solutions/slow-tests",
+                 "/solutions/speed-up-gradle-ci",
+                 "/solutions/speed-up-ios-ci",
+                 "/solutions/test-sharding"
                ] ++ @comparison_paths ++ @tool_paths ++ @build_system_paths
              )
 
@@ -167,7 +191,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
 
     assert home =~ "Elixir"
     assert home =~ "remote cache"
-    assert home =~ "Once support is in canary"
+    assert home =~ "Struo support is in canary"
     assert home =~ "Rust compilation caching is experimental"
     refute home =~ "Tuist does not provide remote build caching"
     assert cache =~ "/guides/features/cache"
@@ -189,7 +213,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
       assert MarketingMarkdown.source(path) == nil
     end
 
-    for slug <- ["xcode", "gradle", "bazel", "elixir", "once"] do
+    for slug <- ["xcode", "gradle", "bazel", "elixir", "struo"] do
       path = "/build-systems/" <> slug
       markdown = MarketingMarkdown.get(path)
       assert markdown =~ "## What "
@@ -206,19 +230,19 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert MarketingMarkdown.get("/build-systems/elixir") =~ "per-file timings"
     assert MarketingMarkdown.get("/build-systems/elixir") =~ "balanced test sharding"
 
-    once = MarketingMarkdown.get("/build-systems/once")
-    assert once =~ "https://buildonce.dev/"
-    assert once =~ "currently in canary"
-    assert once =~ "Make scripts cacheable"
-    assert once =~ "build systems that do not support it natively"
-    assert once =~ "without rewriting project sources or native build definitions"
-    assert once =~ "Script annotations or wrapper configuration"
-    assert once =~ "without rewriting the project into a new build language"
-    assert once =~ "npm run build"
-    assert once =~ "remote execution requires an enabled account"
-    assert once =~ "linux/amd64"
-    assert once =~ "does not ingest Once's raw action log stream"
-    refute once =~ "## Limitations"
+    struo = MarketingMarkdown.get("/build-systems/struo")
+    assert struo =~ "https://struo.run/"
+    assert struo =~ "currently in canary"
+    assert struo =~ "Make scripts cacheable"
+    assert struo =~ "build systems that do not support it natively"
+    assert struo =~ "without rewriting project sources or native build definitions"
+    assert struo =~ "Script annotations or wrapper configuration"
+    assert struo =~ "without rewriting the project into a new build language"
+    assert struo =~ "npm run build"
+    assert struo =~ "remote execution requires an enabled account"
+    assert struo =~ "linux/amd64"
+    assert struo =~ "does not ingest Struo's raw action log stream"
+    refute struo =~ "## Limitations"
 
     assert MarketingMarkdown.get("/build-systems/index") == nil
     assert MarketingMarkdown.get("/build-systems/AGENTS") == nil
@@ -233,7 +257,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
       assert markdown =~ MarketingMarkdown.alternate_path("/build-systems"), path
     end
 
-    for slug <- ["xcode", "gradle", "bazel", "elixir", "once"] do
+    for slug <- ["xcode", "gradle", "bazel", "elixir", "struo"] do
       markdown = MarketingMarkdown.get("/build-systems/" <> slug)
       assert markdown =~ "## One productivity platform, native depth"
       assert markdown =~ "CI"
@@ -265,22 +289,48 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert markdown =~ "A closed hosted service"
   end
 
+  test "each FAQ question has one home among the solution guides" do
+    questions =
+      for path <- MarketingMarkdown.guide_paths(),
+          String.starts_with?(path, "/solutions/"),
+          [_match, question] <- Regex.scan(~r/^### (.+)$/m, MarketingMarkdown.get(path)) do
+        question
+      end
+
+    assert questions -- Enum.uniq(questions) == []
+  end
+
   test "problem guides connect diagnosis, agent investigation, and experiments" do
     mcp_docs = File.read!(Path.expand("../../../priv/docs/en/guides/features/agentic-coding/mcp.md", __DIR__))
 
-    for slug <- ["slow-builds", "flaky-tests", "slow-tests", "ci-costs"] do
+    for slug <- [
+          "slow-builds",
+          "flaky-tests",
+          "slow-tests",
+          "ci-costs",
+          "bazel-github-actions",
+          "bazel-remote-cache",
+          "self-hosted-mac-runners",
+          "speed-up-ios-ci",
+          "speed-up-gradle-ci",
+          "test-sharding"
+        ] do
       path = "/solutions/" <> slug
       markdown = MarketingMarkdown.get(path)
       [_heading, introduction | _rest] = String.split(markdown, "\n\n")
       assert String.starts_with?(introduction, "Tuist")
-      assert markdown =~ "## Diagnose"
-      assert markdown =~ "## Investigate with an agent"
       assert markdown =~ "## First experiment"
       refute markdown =~ "## Limitations"
       assert MarketingMarkdown.get("/") =~ MarketingMarkdown.alternate_path(path)
 
+      # Narrow pages answer one technique and skip the diagnosis template.
+      if slug not in @narrow_solution_slugs do
+        assert markdown =~ "## Diagnose", path
+        assert markdown =~ "## Investigate with an agent", path
+      end
+
       [_before, faq] = String.split(markdown, "## Frequently asked questions\n", parts: 2)
-      assert length(Regex.scan(~r/^### /m, faq)) in 4..6, path
+      assert length(Regex.scan(~r/^### /m, faq)) in 2..6, path
 
       for [_match, tool] <- Regex.scan(~r/`((?:list|get|update)_[a-z_]+)`/, markdown) do
         assert mcp_docs =~ "`#{tool}`", tool
@@ -295,7 +345,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert MarketingMarkdown.get("/solutions/slow-builds") =~ "whole-module substitution and compilation-output reuse"
 
     assert MarketingMarkdown.get("/solutions/ci-costs") =~
-             "access is invite-only, and per-minute rates are on the [pricing page]"
+             "per-minute rates are on the [pricing page]"
   end
 
   test "comparisons disclose their perspective, primary sources, and review date" do
@@ -343,6 +393,13 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert xcodegen =~ "## Keep XcodeGen, add Tuist"
     assert xcodegen =~ "## When to migrate"
     assert xcodegen =~ "### Is Tuist an Xcode project generator?"
+
+    # Tuist keeps using Swift Package Manager for dependencies, so the page adds
+    # Tuist to package-based projects instead of presenting it as a replacement.
+    spm = MarketingMarkdown.get("/compare/swift-package-manager")
+    assert spm =~ "## Keep your packages, add Tuist"
+    assert spm =~ "## When to move modules into Tuist"
+    assert spm =~ "### Does Tuist replace Swift Package Manager?"
   end
 
   test "legacy comparisons keep their existing recommendation contract" do
@@ -397,7 +454,13 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert MarketingMarkdown.get("/compare/appcircle") =~ "Enterprise plan"
     assert MarketingMarkdown.get("/compare/buildbuddy") =~ "MIT-licensed"
     assert MarketingMarkdown.get("/compare/buildbuddy") =~ "not remote execution"
+
+    xcode_cloud = MarketingMarkdown.get("/compare/xcode-cloud")
+    assert xcode_cloud =~ "doesn't name the chip or list CPU or memory sizes"
+    assert xcode_cloud =~ "https://developer.apple.com/xcode-cloud/get-started/"
     assert MarketingMarkdown.get("/compare/buildbuddy") =~ "explicitly separates `enterprise/`"
+    assert MarketingMarkdown.get("/compare/cachely") =~ "enforced by the server"
+    assert MarketingMarkdown.get("/compare/cachely") =~ "Cloudflare R2"
     assert MarketingMarkdown.get("/compare/develocity") =~ "Read-only MCP servers"
     assert MarketingMarkdown.get("/compare/buildkite") =~ "hosted and self-hosted execution"
     assert MarketingMarkdown.get("/compare/circleci") =~ "OAuth organizations"
@@ -422,9 +485,19 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
 
   test "guides prioritize project improvements before execution environments across toolchains" do
     for path <-
-          ["/", "/cache", "/compute", "/pricing"] ++
+          ["/", "/cache", "/runners", "/pricing"] ++
             Enum.reject(@comparison_paths, &(Path.basename(&1) in @featured_providers)) ++
-            ["/solutions/slow-builds", "/solutions/slow-tests", "/solutions/flaky-tests", "/solutions/ci-costs"] do
+            [
+              "/solutions/slow-builds",
+              "/solutions/slow-tests",
+              "/solutions/flaky-tests",
+              "/solutions/ci-costs",
+              "/solutions/bazel-github-actions",
+              "/solutions/bazel-remote-cache",
+              "/solutions/self-hosted-mac-runners",
+              "/solutions/speed-up-ios-ci",
+              "/solutions/speed-up-gradle-ci"
+            ] do
       markdown = MarketingMarkdown.get(path)
       assert markdown =~ ~r/[Pp]roject (?:optimization )?first/, path
       assert markdown =~ "environment", path
@@ -460,14 +533,35 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
   end
 
   test "documents important feature-specific constraints" do
-    assert MarketingMarkdown.get("/compute") =~ "invite-only"
-    assert MarketingMarkdown.get("/compute") =~ "[Tuist charges]"
+    assert MarketingMarkdown.get("/runners") =~ "Account concurrency limits apply"
+    assert MarketingMarkdown.get("/runners") =~ "[Tuist charges]"
     assert MarketingMarkdown.get("/tests") =~ "generated-project requirements"
     assert MarketingMarkdown.get("/tests") =~ "early-access"
     assert MarketingMarkdown.get("/tests") =~ "/guides/features/test-insights/flaky-tests"
     assert MarketingMarkdown.get("/previews") =~ "device builds must be correctly signed"
     assert MarketingMarkdown.get("/previews") =~ "not in a sandbox"
-    assert MarketingMarkdown.get("/compute") =~ "/guides/features/runners"
-    assert MarketingMarkdown.get("/pricing") =~ "does not duplicate numeric rates"
+    assert MarketingMarkdown.get("/runners") =~ "/guides/features/runners"
+    assert MarketingMarkdown.get("/pricing") =~ "not an account-specific quote"
+  end
+
+  test "pricing includes public allowances, precise compute rates and billing qualifications in English" do
+    markdown = Gettext.with_locale(TuistWeb.Gettext, "es", fn -> MarketingMarkdown.get("/pricing") end)
+
+    assert markdown =~ "| Cache egress | 100 GB | 100 GB; + $0.10 per additional GB | Custom |"
+    assert markdown =~ "| Cache requests | 1M | 1M; + $0.01 per additional 1,000 | Custom |"
+
+    assert markdown =~
+             "| Test Insights | 5M passing test cases | 5M passing test cases; + $2 per additional million | Custom |"
+
+    assert markdown =~ "| macOS (Apple M5 Pro) | 8 | 24 GB | $0.05 |"
+    assert markdown =~ "| Linux (x86-64) | 2 | 4 GB | $0.002 |"
+    assert markdown =~ "| Linux (x86-64) | 2 | 8 GB | $0.0024 |"
+    assert markdown =~ "USD per minute"
+    assert markdown =~ "100 free macOS and 2,500 free Linux minutes every month"
+    assert markdown =~ "storage is $0.10 per GB-month"
+    assert markdown =~ "traffic from Tuist Runners counts at half"
+    assert markdown =~ "tests run on Tuist Runners, are free"
+    assert markdown =~ "legacy billing arrangements and discounts can differ"
+    refute markdown =~ "{{pricing_tables}}"
   end
 end

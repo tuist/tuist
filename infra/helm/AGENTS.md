@@ -54,7 +54,7 @@ Helm-installed resource; publishing it is a separate rollout step.
   `node_network_info` for the MAC-based
   bandwidth alerts. See [OVH runner egress](../cluster-api-provider-tuist/docs/ovh-runner-egress.md).
 
-- SSO DNS verification is an explicit deployment policy: `server.ssoRequireLoginDomainVerification` defaults false and is enabled in managed-common, preview, and pentest values. Inject `TUIST_SSO_REQUIRE_LOGIN_DOMAIN_VERIFICATION` into every server runtime, including migrations, registry sync, and the separate xcresult processor. `tuist/test-sso-domain-verification.py` checks rendered wiring; never infer the policy from `server.hosted`.
+- SSO DNS verification is an explicit deployment policy: `server.ssoRequireLoginDomainVerification` defaults false and is enabled in managed-common and preview values. Inject `TUIST_SSO_REQUIRE_LOGIN_DOMAIN_VERIFICATION` into every server runtime, including migrations, registry sync, and the separate xcresult processor. `tuist/test-sso-domain-verification.py` checks rendered wiring; never infer the policy from `server.hosted`.
 
 - Canary keeps one RISE-M in Gravelines on the shared `runners-linux` pool.
   Preserve its Machine identity and OnDelete strategy. Drain before explicitly
@@ -62,8 +62,7 @@ Helm-installed resource; publishing it is a separate rollout step.
   that live field. Every Linux job uses the existing regional cache directly.
 
 - Xcode 27.1 RC retirement requires the additive stable chart already deployed
-  and a published versioned runner image containing stable. Keep 26.6 as the
-  default. Follow the prerequisites, rollback floor and required
+  and a published versioned runner image containing stable. Follow the prerequisites, rollback floor and required
   post-rollout reconciliation in
   [the retirement runbook](../runner-image/xcode-27.1-retirement.md).
 
@@ -71,13 +70,15 @@ Helm-installed resource; publishing it is a separate rollout step.
   under 10 s, and a pool without one starts every job cold (scale-up plus VM
   boot, 10 to 75 s), while a floor on an image without jobs holds a slot
   other images' bursts wait for. Images with a job in most weekday working
-  hours keep one: on the BER1 rack 27.0 keeps two and 26.6, 26.3 and 26.0.1
-  one (`rackFleet.runners.xcodeOverrides`, default 0); on the rented fleet
-  27.0 keeps two and the default image 26.6 one (`runnersFleet.xcodeOverrides`).
+  hours keep one: every Tahoe Xcode runs on a bundle, and bundle-27 and
+  bundle-26 keep one each (`rackFleet.runners.xcodeOverrides`, default 0).
+  The catalog default is 27.2, but it only seeds new accounts' protected
+  `macos` profile; existing accounts' `tuist-macos` stays on 26.6, which
+  bundle-26 holds.
   Re-measure from `tuist.runner_jobs` before changing them.
   The 12 vCPU shape pools stay at 0, because an idle one holds a whole host.
   Staging and canary run one lent rack host with two slots: staging warms
-  26.6 and 27.1, and canary keeps its slots free for the runners acceptance
+  bundle-26 and bundle-27, and canary keeps its slots free for the runners acceptance
   probe. How warm runners give way to queued jobs is in
   `../runners-controller/AGENTS.md` ("Fleet-capacity awareness").
 
@@ -92,11 +93,6 @@ Helm-installed resource; publishing it is a separate rollout step.
   entries) keep their Pod name as the runner name.
 
 - `server.config.originAppKey.enabled` adds the registered Origin App ID and Ed25519 private PEM to the managed server-config ExternalSecret. Trim only the App ID, never the private PEM or log key material. It defaults off and is enabled in production, canary, and staging after each environment's own `ORIGIN_APP/app_id` and `ORIGIN_APP/private_key` fields exist in its `tuist-k8s-<env>` vault. The App ID field is configurable with `appIdField`. Each environment uses an independent app and signing key.
-
-- Production enables the Kura authority controller independently of instance
-  activation. Keep it enabled once any instance has a serving rollback floor;
-  disabling it expires live grants. See
-  [serving authority](../kura-controller/serving-authority.md).
 
 - `capi.vultrPrivateNetwork` declares regional networks; the CAPI controller owns
   provider IDs and creation intent in a retained `-state` ConfigMap. Keep that
@@ -134,8 +130,9 @@ Helm-installed resource; publishing it is a separate rollout step.
   OVH uses both. Staging reuses its prepared Gravelines host as ordinary EU-West
   capacity after retiring the private Linux experiment; its platform overlay
   enables the same public EU-West gateway as production. Staging also retains
-  OVH `ca-east` for remote comparisons; canary uses `ca-east`. Retain the
-  separate Scaleway Elastic Metal Mac runner cache (`kuraFleet`) and Mac fleets.
+  OVH `ca-east` for remote comparisons; canary uses `ca-east`. The Scaleway
+  Elastic Metal Mac runner cache (`kuraFleet`) is retired and its chart support
+  removed; the `scw-local-nvme` storage it introduced follows `tuist.kuraCachePools`.
 - Stable cache DNS infrastructure is enabled in managed staging, canary, and production. Canary advertises and hands out stable endpoints once ready; staging and production require the `kura_stable_hostname` account/global feature flag, absent by default, with no server environment rollout toggles or account allowlist. Keep environment owner IDs and vault credentials separate. Certificate readiness is an operator bootstrap check, not a routine deployment gate; see `../cache-dns/README.md`.
 - `pomerium/templates/access-tiers.yaml` extends the shared `view` tier with `get`/`list`/`watch` on `dnsendpoints.externaldns.k8s.io` in all namespaces. Keep DNS inspection in this read tier, scoped to that resource; DNS mutation and Secret access are not part of this grant. The Pomerium deployment workflow applies this chart to staging, canary, and production on merge.
 - Cilium policy inspection uses the same read tier, limited to
@@ -161,6 +158,12 @@ Helm-installed resource; publishing it is a separate rollout step.
   `mise -C infra run helm:rack-independence` after adding a DaemonSet or
   tolerations; the Helm workflow runs it too. See "Deploys and the rack's
   health" in `../rack-nodes/AGENTS.md`.
+- Neither are the DaemonSets on the Linux runner boxes (sandboxd and its
+  template installer, the cache-volumes agent, the KVM plugins): managed values
+  set `runnerNodes.ownRelease`, and `runner-nodes/` renders them (symlinked
+  templates, guarded by `tuist.rendersRunnerNodeDaemonSets`) as the unwaited
+  `tuist-runner-nodes` release. Keep their other objects in the tuist release,
+  and a new DaemonSet on runner boxes behind the same guard.
 - The xcresult processor is not in the waited tuist release either. Managed
   values set `xcresultProcessor.ownRelease`, and `xcresult-processor/` renders
   the tuist chart's processor templates (symlinked, with `tuistRelease` naming
@@ -189,12 +192,16 @@ Helm-installed resource; publishing it is a separate rollout step.
   are exercised by `test-kura-availability-alert.sh` using Bash, jq, promtool and amtool.
   Keep unavailable service separate from the 30-minute redundancy warning, and keep
   the ten-minute StatefulSet age gate: single-replica instances start at zero Ready.
+- `k8s-monitoring/rack-image-cache-alert-rules.json` holds the **Rack image
+  cache** rule: zot logging `no space left on device` (Pulse SQL, zot's logs,
+  since Pulse has no zot or claim metrics). Provisioned separately from Helm;
+  backtest in `alerts.md`.
 - `k8s-monitoring/runner-cache-volume-alert-rules.json` records the live
-  **Runner cache volumes** group (five Loki rules and one Postgres rule,
+  **Runner cache volumes** group (five log rules on Pulse SQL and one Postgres rule,
   five-minute evaluation), provisioned separately from Helm; `alerts.md` holds
   the backtests. The warm-rate rule reads the production database as
   `tuist_grafana_ro`, so its columns are in `Tuist.Release`'s Grafana grant
-  allowlist. The Loki rules read host logs because `tuist_runner_cache_volume_operations_total` undercounts:
+  allowlist. The log rules read agent and server logs because `tuist_runner_cache_volume_operations_total` undercounts:
   its `sum:counter` Adaptive Metrics rule (2026-10-22) makes it rate-able, but
   both agents create series on first increment, so isolated failures vanish. Keep the macOS
   queries line-filtered and the windows short: that stream carries the runner
@@ -218,12 +225,7 @@ Helm-installed resource; publishing it is a separate rollout step.
   Receiving Bazel build events alone does not enable analytics delivery.
 
 ## Related Context
-- Experimental Kura serving-authority flag defaults off. The additive CRD,
-  per-instance ConfigMap-read role, sticky runtime/controller rollback floor and
-  quarantined-volume reaper exclusion belong together; see
-  [`../kura-controller/serving-authority.md`](../kura-controller/serving-authority.md).
-
-- Runner Kura uses `platform`'s `kura-runners` ingress-nginx DaemonSet with the shared streaming config. Keep direct-source enforcement (forwarded headers, real IP and PROXY protocol disabled), HTTP/gRPC source allowlists, and disabled ingress status publication together. Private DNS comes from the controller DNSEndpoint. Managed Tuist values enable the namespace-scoped gateway readiness read role. `kuraFleet.replicas` counts hosts; the catalog configures two process replicas per account. See `infra/kura-controller/private-runner-rollouts.md`.
+- Runner Kura uses `platform`'s per-site `kura-<site>-runners` ingress-nginx DaemonSets with the shared streaming config. Keep direct-source enforcement (forwarded headers, real IP and PROXY protocol disabled), HTTP/gRPC source allowlists, and disabled ingress status publication together. Private DNS comes from the controller DNSEndpoint. Managed Tuist values enable the namespace-scoped gateway readiness read role. The catalog configures the process replicas per account. See `infra/kura-controller/private-runner-rollouts.md`.
 
 - The Once events listener (`once.events.v1`, gRPC on the server's port 4001) is served by `platform`'s `grpc-ingress-nginx` controller (`nginx-grpc` class), and its hosts are DNS-only with a cert-manager certificate. Do not move it to the main `nginx` class or turn Cloudflare proxying back on. The main controller keeps upstream keepalive off for the Bandit backends, which makes ingress-nginx send `Connection: close` upstream. HTTP/2 forbids that header, and Cowboy resets the stream with PROTOCOL_ERROR (nginx logs `upstream rejected request with error 1`). Cloudflare answers gRPC to a proxied host with a 403. To check a change, send a gRPC-shaped request (`content-type: application/grpc`) to the host: a healthy listener answers HTTP 200 with a `grpc-status` header.
 
@@ -272,6 +274,12 @@ Keep the chart-facing [server scaling guide](tuist/README.md#scaling-the-server)
 
 Cluster formation requires a stable shared cookie Secret, a fixed distribution listener, allowed EPMD/distribution ingress, and a headless service. More than one server replica requires clustering. Managed canary runs two replicas so actual membership is exercised before production promotion. Do not promote until the proof-cache and authoritative authentication rollouts are stable and OAuth entity operations no longer depend on replicated invalidations. Boruta's cache and membership supervision still starts; the entity callbacks, not that lifecycle, are disabled. The stable private cookie connects different image versions during rolling upgrades; the first migration from image-baked cookies still creates old/new islands. Qualify PubSub, Oban PG notifications and peer replacement across the actual versions. Offline/GitOps renderers without live Secret lookup must use a separately managed `cookieExistingSecret`; a missing key in an existing generated Secret fails rather than silently rotating it. Managed staging/canary/production configure `server.cluster.externalSecret` with `cookieExistingSecret: tuist-server-cluster-cookie`: the dedicated ESO resource reads `SERVER_CLUSTER_COOKIE/password` from each environment's own 1Password vault, never the shared server-config Secret. It renders only when clustering is enabled, uses `refreshPolicy: OnChange` so source edits alone do not propagate on a timer, and requires an explicit sync during coordinated rotation; self-host defaults require no ESO. Missing/empty source data must not trigger cookie generation. `test-cluster-cookie.py` checks ownership, all three environment overlays, web-only references and invalid configurations in Helm CI. Bootstrap, rebuild and coordinated rotation are documented in [onboarding](../k8s/onboarding.md#5e-durable-server-distribution-cookies). Cookie rotation requires coordinated process replacement. The chart guard rejects previously accepted unclustered multi-web configurations because live PubSub/PG notifications must cross replicas; it is not a runtime replica-count detector. See the [self-host clustering upgrade guidance](../../server/priv/docs/en/guides/server/self-host/server.md#multi-replica-clustering).
 
+- `kuraScheduler` runs a second kube-scheduler that scores
+  `tuist.dev/kura-disk` best-fit; `assignPods` makes kura-controller name it on
+  new StatefulSets and image changes only, so neither switch rolls pods. Roll
+  back in the reverse order: `assignPods: false`, wait until no Kura template
+  names the scheduler, then `enabled: false`. Keep its image on the cluster's
+  Kubernetes version.
 - `kuraVolumesCSI.lvmRegions` renders `TUIST_KURA_LVM_REGIONS` on the server.
   It defaults empty and must be enabled per environment only with the matching
   node-layout rollout. Both `kura-lvm-nvme` and `kura-encrypted-nvme` need the CSI

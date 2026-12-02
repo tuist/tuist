@@ -2,9 +2,8 @@ defmodule Tuist.Tests.RunSelections do
   @moduledoc """
   Test selection effectiveness: how many of the tests in a test run's scope
   its selection avoided, stored per run in `test_run_selections`
-  (`Tuist.Tests.RunSelection`), for the dashboards to read as a pooled
-  ratio, avoided tests over tests in scope summed across runs. They don't
-  read it yet: the table is filled for past runs first.
+  (`Tuist.Tests.RunSelection`) and read by the dashboards as a pooled ratio,
+  avoided tests over tests in scope summed across runs.
 
   Only selection counts as avoided: the tests in the modules Tuist's
   selective testing skipped by hash (`module_hash`) and the tests
@@ -14,8 +13,9 @@ defmodule Tuist.Tests.RunSelections do
   and the avoided ones come from the selection, never from a skipped status.
   The scope is the executed tests plus the avoided ones.
 
-  How a run's avoided tests are counted, Xcode being the only build system
-  that selects today:
+  How a run's avoided tests are counted. Xcode hashes modules before
+  coverage decides; Mix has no hashing, so its impact runs skip no modules
+  and a Mix run without a baseline avoided nothing:
 
   - A run whose impact run (`Tuist.TestImpactAnalysis.Run`) confirmed a
     baseline takes its `skipped_count`: the tests coverage skipped, and the
@@ -38,6 +38,11 @@ defmodule Tuist.Tests.RunSelections do
   module, or `xcode_targets` for a hash, reads too much for the projects that
   test the most.
 
+  A run whose impact run confirmed a baseline also stores the estimated
+  duration of its avoided tests per reason (`avoided_duration_by`, in
+  milliseconds), as `Tuist.Tests.Selections.skipped_durations/1` times them
+  from the baseline; the others store none.
+
   A run narrowed with `only_test_identifiers` counts only the skipped modules
   it named whole. Several shards can share one impact run; reads count its
   avoided tests once (`test_impact_run_id`).
@@ -55,6 +60,7 @@ defmodule Tuist.Tests.RunSelections do
   alias Tuist.IngestRepo
   alias Tuist.TestImpactAnalysis.Run, as: ImpactRun
   alias Tuist.Tests.RunSelection
+  alias Tuist.Tests.Selections
   alias Tuist.Tests.Test
   alias Tuist.Tests.TestCase
   alias Tuist.Tests.TestCaseRunByTestRun
@@ -152,11 +158,17 @@ defmodule Tuist.Tests.RunSelections do
     counts = hit_counts(project_id, hits)
     now = NaiveDateTime.utc_now()
 
+    durations =
+      coverage
+      |> Enum.map(fn {_run, impact, _event} -> impact end)
+      |> Enum.uniq_by(& &1.id)
+      |> Map.new(&{&1.id, Selections.skipped_durations(&1)})
+
     coverage_rows =
       Enum.map(coverage, fn {run, impact, _event} ->
         by_hash = impact.skipped_modules |> Map.values() |> Enum.sum() |> min(impact.skipped_count)
         avoided_by = %{@module_hash => by_hash, @coverage => impact.skipped_count - by_hash}
-        row(run, impact.strategy, executed, avoided_by, by_hash, now)
+        row(run, impact.strategy, executed, avoided_by, Map.fetch!(durations, impact.id), by_hash, now)
       end)
 
     hashed_rows =
@@ -165,13 +177,13 @@ defmodule Tuist.Tests.RunSelections do
         avoided = run_counts |> Enum.map(&elem(&1, 0)) |> Enum.sum()
         estimated = for {tests, :estimated} <- run_counts, reduce: 0, do: (sum -> sum + tests)
         strategy = if impact, do: impact.strategy, else: @module_hash
-        row(run, strategy, executed, %{@module_hash => avoided}, estimated, now)
+        row(run, strategy, executed, %{@module_hash => avoided}, %{}, estimated, now)
       end)
 
     coverage_rows ++ hashed_rows
   end
 
-  defp row(run, strategy, executed, avoided_by, estimated, now) do
+  defp row(run, strategy, executed, avoided_by, avoided_duration_by, estimated, now) do
     avoided_by = avoided_by |> Enum.reject(fn {_reason, tests} -> tests == 0 end) |> Map.new()
     avoided = avoided_by |> Map.values() |> Enum.sum()
 
@@ -189,6 +201,7 @@ defmodule Tuist.Tests.RunSelections do
       avoided_tests: avoided,
       estimated_tests: estimated,
       avoided_by: avoided_by,
+      avoided_duration_by: avoided_duration_by |> Enum.reject(fn {_reason, ms} -> ms == 0 end) |> Map.new(),
       inserted_at: now
     }
   end
@@ -749,4 +762,222 @@ defmodule Tuist.Tests.RunSelections do
     {ran_at, id, _run_id} = List.last(page)
     {Enum.map(page, &elem(&1, 2)), %{"phase" => phase, "ran_at" => NaiveDateTime.to_iso8601(ran_at), "id" => id}}
   end
+
+  ## Reads
+
+  @doc """
+  The project's pooled effectiveness over a period: `%{scope_tests,
+  avoided_tests, estimated_tests}` summed across its runs. Options:
+  `:is_ci`, `:git_branch` and `:scheme`.
+  """
+  def totals(project_id, start_datetime, end_datetime, opts \\ []) do
+    row =
+      ClickHouseRepo.one(
+        from(s in runs_query(project_id, start_datetime, end_datetime, opts),
+          select: %{
+            scope_tests: fragment("toUInt64(sum(?))", s.scope_tests),
+            avoided_tests: fragment("toUInt64(sum(?))", s.avoided_tests),
+            estimated_tests: fragment("toUInt64(sum(?))", s.estimated_tests)
+          }
+        )
+      ) || %{}
+
+    %{
+      scope_tests: row[:scope_tests] || 0,
+      avoided_tests: row[:avoided_tests] || 0,
+      estimated_tests: row[:estimated_tests] || 0
+    }
+  end
+
+  @doc """
+  The same sums per bucket of `time_bucket` (`"1 hour"`, `"1 day"`,
+  `"1 week"` or `"1 month"`), as `[%{date, scope_tests, avoided_tests}]`
+  for the buckets with runs.
+  """
+  def series(project_id, start_datetime, end_datetime, time_bucket, opts \\ []) do
+    format = date_format(time_bucket)
+
+    ClickHouseRepo.all(
+      from(s in runs_query(project_id, start_datetime, end_datetime, opts),
+        group_by: fragment("formatDateTime(?, ?, 'UTC')", s.ran_at, ^format),
+        select: %{
+          date: fragment("formatDateTime(?, ?, 'UTC')", s.ran_at, ^format),
+          scope_tests: fragment("toUInt64(sum(?))", s.scope_tests),
+          avoided_tests: fragment("toUInt64(sum(?))", s.avoided_tests)
+        }
+      )
+    )
+  end
+
+  @doc """
+  The period's percentile of each run's effectiveness, as a percentage, or
+  nil. Effectiveness is better higher, so p90 is the rate 90% of runs reached
+  or beat.
+  """
+  def period_percentile(project_id, start_datetime, end_datetime, percentile, opts \\ []) do
+    ClickHouseRepo.one(
+      from(s in runs_query(project_id, start_datetime, end_datetime, opts),
+        where: s.scope_tests > 0,
+        select: fragment("quantile(?)(? / ? * 100.0)", ^(1 - percentile), s.avoided_tests, s.scope_tests)
+      )
+    )
+  end
+
+  @doc "`period_percentile/5` per bucket of `time_bucket`, as `[%{date, percentile_hit_rate}]`."
+  def percentiles(project_id, start_datetime, end_datetime, time_bucket, percentile, opts \\ []) do
+    format = date_format(time_bucket)
+
+    ClickHouseRepo.all(
+      from(s in runs_query(project_id, start_datetime, end_datetime, opts),
+        where: s.scope_tests > 0,
+        group_by: fragment("formatDateTime(?, ?, 'UTC')", s.ran_at, ^format),
+        select: %{
+          date: fragment("formatDateTime(?, ?, 'UTC')", s.ran_at, ^format),
+          percentile_hit_rate: fragment("quantile(?)(? / ? * 100.0)", ^(1 - percentile), s.avoided_tests, s.scope_tests)
+        }
+      )
+    )
+  end
+
+  @doc """
+  One test run's `%{strategy, scope_tests, avoided_tests, estimated_tests}`,
+  or nil while its row is not recorded yet. The row carries the run's
+  `ran_at`, which bounds the read to its partition.
+  """
+  def get_run(project_id, test_run_id, %NaiveDateTime{} = ran_at) do
+    ClickHouseRepo.one(
+      from(s in RunSelection,
+        where: s.project_id == ^project_id and s.test_run_id == ^test_run_id and s.ran_at == ^usec(ran_at),
+        order_by: [desc: s.inserted_at],
+        limit: 1,
+        select: %{
+          strategy: s.strategy,
+          scope_tests: s.scope_tests,
+          avoided_tests: s.avoided_tests,
+          estimated_tests: s.estimated_tests
+        }
+      )
+    )
+  end
+
+  @doc """
+  The latest recorded strategy of each of `test_run_ids` that has a row, by
+  id: one read by the table's sorting key.
+  """
+  def strategies(project_id, test_run_ids) do
+    from(s in RunSelection,
+      where: s.project_id == ^project_id and s.test_run_id in ^test_run_ids,
+      group_by: s.test_run_id,
+      select: {s.test_run_id, fragment("argMax(?, ?)", s.strategy, s.inserted_at)}
+    )
+    |> ClickHouseRepo.all()
+    |> Map.new()
+  end
+
+  @doc """
+  The Flop filter of test runs by selection strategy (`coverage` or
+  `module_hash`), as `Tuist.Tests.Test`'s `selective_testing` field: `==`
+  keeps the runs whose latest row has the strategy, `!=` the others,
+  including runs without a row. A fallback recorded under its impact run's
+  strategy, so `coverage` includes them. Takes the project from
+  `extra_opts`, so only its rows are read, by the table's sorting key.
+  """
+  def strategy_filter(query, %Flop.Filter{op: op, value: strategy}, opts) do
+    project_id = Keyword.fetch!(opts, :project_id)
+
+    ids =
+      from(s in RunSelection,
+        where: s.project_id == ^project_id,
+        group_by: s.test_run_id,
+        having: fragment("argMax(?, ?)", s.strategy, s.inserted_at) == ^strategy,
+        select: s.test_run_id
+      )
+
+    case op do
+      :== -> from(t in query, where: t.id in subquery(ids))
+      :!= -> from(t in query, where: t.id not in subquery(ids))
+    end
+  end
+
+  @doc """
+  The newest runs' effectiveness, as `[%{ran_at, is_ci, hit_rate}]` with the
+  rate a percentage, at most `limit` of them.
+  """
+  def recent_runs(project_id, start_datetime, end_datetime, limit, opts \\ []) do
+    ClickHouseRepo.all(
+      from(s in runs_query(project_id, start_datetime, end_datetime, opts),
+        where: s.scope_tests > 0,
+        order_by: [desc: s.ran_at],
+        limit: ^limit,
+        select: %{ran_at: s.ran_at, is_ci: s.is_ci, hit_rate: fragment("? / ? * 100.0", s.avoided_tests, s.scope_tests)}
+      )
+    )
+  end
+
+  @doc """
+  A query of the effectiveness of each of the project's impact runs,
+  `%{test_impact_run_id, scope_tests, avoided_tests, module_hash_avoided,
+  coverage_avoided, module_hash_duration, coverage_duration}`, read from the
+  rows of their test runs that ran from `since` on: the impact run's avoided
+  tests and their estimated duration in milliseconds, in all and per reason,
+  once, its runs' executed tests summed.
+  """
+  def by_impact_run(project_id, since) do
+    from(s in RunSelection,
+      hints: ["FINAL"],
+      where: s.project_id == ^project_id and not is_nil(s.test_impact_run_id) and s.ran_at >= ^to_naive(since),
+      group_by: s.test_impact_run_id,
+      select: %{
+        test_impact_run_id: fragment("assumeNotNull(?)", s.test_impact_run_id),
+        scope_tests: fragment("sum(? - ?) + max(?)", s.scope_tests, s.avoided_tests, s.avoided_tests),
+        avoided_tests: max(s.avoided_tests),
+        module_hash_avoided: fragment("max(?['module_hash'])", s.avoided_by),
+        coverage_avoided: fragment("max(?['coverage'])", s.avoided_by),
+        module_hash_duration: fragment("max(?['module_hash'])", s.avoided_duration_by),
+        coverage_duration: fragment("max(?['coverage'])", s.avoided_duration_by)
+      }
+    )
+  end
+
+  # One row per selection in the period, the latest computation of each run,
+  # the test runs sharing an impact run folded into one: its avoided tests
+  # once, its runs' executed tests summed.
+  defp runs_query(project_id, start_datetime, end_datetime, opts) do
+    rows =
+      from(s in RunSelection,
+        hints: ["FINAL"],
+        where: s.project_id == ^project_id,
+        where: s.ran_at > ^to_naive(start_datetime) and s.ran_at < ^to_naive(end_datetime)
+      )
+      |> filter(:is_ci, Keyword.get(opts, :is_ci))
+      |> filter(:git_branch, Keyword.get(opts, :git_branch))
+      |> filter(:scheme, Keyword.get(opts, :scheme))
+
+    subquery(
+      from(s in subquery(rows),
+        group_by: fragment("ifNull(toString(?), toString(?))", s.test_impact_run_id, s.test_run_id),
+        select: %{
+          ran_at: min(s.ran_at),
+          is_ci: fragment("any(?)", s.is_ci),
+          scope_tests: fragment("sum(? - ?) + max(?)", s.scope_tests, s.avoided_tests, s.avoided_tests),
+          avoided_tests: max(s.avoided_tests),
+          estimated_tests: max(s.estimated_tests)
+        }
+      )
+    )
+  end
+
+  defp filter(query, _field, nil), do: query
+  defp filter(query, _field, ""), do: query
+  defp filter(query, :is_ci, is_ci), do: where(query, [s], s.is_ci == ^is_ci)
+  defp filter(query, :git_branch, branch), do: where(query, [s], s.git_branch == ^branch)
+  defp filter(query, :scheme, scheme), do: where(query, [s], s.scheme == ^scheme)
+
+  defp to_naive(%DateTime{} = datetime), do: DateTime.to_naive(datetime)
+  defp to_naive(%NaiveDateTime{} = datetime), do: datetime
+
+  defp date_format("1 hour"), do: "%Y-%m-%d %H:00:00"
+  defp date_format("1 week"), do: "%Y-%u"
+  defp date_format("1 month"), do: "%Y-%m"
+  defp date_format(_), do: "%Y-%m-%d"
 end

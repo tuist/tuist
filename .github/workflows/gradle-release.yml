@@ -45,8 +45,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
-  GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  GITHUB_TOKEN: ${{ github.token }}
 
 jobs:
   validate:
@@ -57,7 +57,7 @@ jobs:
       MISE_GITHUB_TOKEN: ${{ github.token }}
       GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - uses: ./.github/actions/mise
@@ -80,7 +80,7 @@ jobs:
       next-version-number: ${{ steps.check.outputs.gradle-next-version-number }}
       source-sha: ${{ steps.check.outputs.source-sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - uses: ./.github/actions/mise
@@ -108,13 +108,15 @@ jobs:
     if: needs.check.outputs.should-release == 'true'
     runs-on: tuist-linux
     timeout-minutes: 30
+    # Main-only environment whose 1Password token reads only
+    # tuist-gradle-plugin-portal.
+    environment: gradle-plugin-portal
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-          token: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}
       - name: Revalidate stable patch and pin source
         env:
           SOURCE_SHA: ${{ needs.check.outputs.source-sha }}
@@ -133,7 +135,7 @@ jobs:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4.4.3
         with:
           cache-disabled: true
 
@@ -182,19 +184,38 @@ jobs:
           if [[ -n "$PATCH_VERSION" ]]; then
             (cd "$GITHUB_WORKSPACE" && bash "$RUNNER_TEMP/gradle-patch-release.sh")
           fi
-          PUBLISH_KEY=$(op read "op://tuist/GRADLE_PUBLISH_KEY/password")
-          PUBLISH_SECRET=$(op read "op://tuist/GRADLE_PUBLISH_SECRET/password")
+          PUBLISH_KEY=$(op read "op://tuist-gradle-plugin-portal/GRADLE_PUBLISH_KEY/password")
+          PUBLISH_SECRET=$(op read "op://tuist-gradle-plugin-portal/GRADLE_PUBLISH_SECRET/password")
           ./gradlew publishPlugins -Pversion=${{ needs.check.outputs.next-version-number }} -Pgradle.publish.key="$PUBLISH_KEY" -Pgradle.publish.secret="$PUBLISH_SECRET"
         env:
           SOURCE_SHA: ${{ needs.check.outputs.source-sha }}
           PATCH_VERSION: ${{ inputs.patch_version }}
-          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.RELEASE_OP_SERVICE_ACCOUNT_TOKEN }}
 
       - name: Update version in settings.gradle.kts
         run: |
           sed -i 's/id("dev.tuist") version ".*"/id("dev.tuist") version "${{ needs.check.outputs.next-version-number }}"/' gradle/settings.gradle.kts
 
+      # From this workflow's revision: the checked-out source can be a release
+      # branch cut before this action existed.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          path: .github-app-token
+          sparse-checkout: .github/actions/github-app-token
+          persist-credentials: false
+      # The tag points at source-sha, which for a patch release is an off-main
+      # commit whose workflow files differ from main's. Creating that tag needs
+      # the workflows permission, which GITHUB_TOKEN never has.
+      - id: release-token
+        uses: ./.github-app-token/.github/actions/github-app-token
+        with:
+          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          permission-contents: write
+          permission-workflows: write
       - name: Tag Gradle release
+        env:
+          APP_TOKEN: ${{ steps.release-token.outputs.token }}
         run: |
           TAG=${{ needs.check.outputs.next-version }}
 
@@ -207,10 +228,11 @@ jobs:
           fi
 
           git tag "$TAG" "${{ needs.check.outputs.source-sha }}"
-          git push origin "refs/tags/$TAG"
+          # Drop the checkout's GITHUB_TOKEN header so the App token authenticates.
+          git -c http.https://github.com/.extraheader= push "https://x-access-token:${APP_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$TAG"
 
       - name: Create Gradle GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: false
           repository: tuist/tuist
@@ -220,5 +242,3 @@ jobs:
             Gradle Plugin Portal: `dev.tuist:${{ needs.check.outputs.next-version-number }}`
 
             ${{ steps.release-notes.outputs.RELEASE_NOTES }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.TUIST_RELEASE_GITHUB_TOKEN }}

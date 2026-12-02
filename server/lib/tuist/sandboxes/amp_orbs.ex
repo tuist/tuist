@@ -28,6 +28,8 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Workers.CaptureAmpCreatorWorker
+  alias Tuist.Sandboxes.Workers.PauseRestoredOrbWorker
+  alias Tuist.Sandboxes.Xcode
 
   require Logger
 
@@ -39,6 +41,14 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   # (https://ampcode.com/docs/orbs/sizes-and-costs), and `linux` is
   # `linux-medium`, Amp's default. An existing Orb keeps the shape it was
   # created with.
+  #
+  # Every Linux Orb bursts into its node's idle cores and is guaranteed, and
+  # billed for at least, a quarter vCPU per GiB of its memory
+  # (`Sandbox.guaranteed_cpu_milli/1`).
+  #
+  # `macos` boots the default Xcode. Each other Xcode macOS sandboxes serve is
+  # a type named after its template, `macos-xcode-<xcode-dashes>` (such as
+  # `macos-xcode-26-1-1`), with the `macos` shape.
   @orb_types %{
     "linux" => %{platform: :linux, template: "default", vcpus: 4, memory_mb: 8192, workspace_gb: 10},
     "linux-tiny" => %{platform: :linux, template: "default", vcpus: 1, memory_mb: 2048, workspace_gb: 10},
@@ -47,18 +57,34 @@ defmodule Tuist.Sandboxes.AmpOrbs do
     "linux-large" => %{platform: :linux, template: "default", vcpus: 8, memory_mb: 16_384, workspace_gb: 10},
     "linux-xxlarge" => %{platform: :linux, template: "default", vcpus: 16, memory_mb: 32_768, workspace_gb: 10},
     "linux-3xlarge" => %{platform: :linux, template: "default", vcpus: 16, memory_mb: 45_056, workspace_gb: 10},
-    "macos" => %{platform: :darwin, template: "macos", vcpus: 8, memory_mb: 8192, workspace_gb: 10}
+    "macos" => %{platform: :darwin, template: "macos", vcpus: 8, memory_mb: 8192, workspace_gb: 30}
   }
 
-  def orb_types, do: @orb_types |> Map.keys() |> Enum.sort()
+  @xcode_orb_type ~r/\Amacos-xcode-[0-9]+(-[0-9]+)*\z/
 
-  @doc "The platform and shape of an Orb type; `nil` is a thread without one."
+  @doc "The Orb types an administrator can add in Amp: the fixed ones and one per served Xcode."
+  def orb_types do
+    xcode_types = Enum.map(Xcode.versions(), &Xcode.template/1)
+    (Map.keys(@orb_types) ++ xcode_types) |> Enum.uniq() |> Enum.sort()
+  end
+
+  @doc """
+  The platform and shape of an Orb type; `nil` is a thread without one. A
+  `macos-xcode-*` type is accepted even after its Xcode stops being served,
+  so its threads' Orbs still resume; a new Orb of it finds no host with the
+  template.
+  """
   def orb_type(nil), do: orb_type("linux")
 
   def orb_type(name) do
     case Map.fetch(@orb_types, name) do
-      {:ok, shape} -> {:ok, shape}
-      :error -> {:error, :unknown_orb_type}
+      {:ok, shape} ->
+        {:ok, shape}
+
+      :error ->
+        if Regex.match?(@xcode_orb_type, name),
+          do: {:ok, %{@orb_types["macos"] | template: name}},
+          else: {:error, :unknown_orb_type}
     end
   end
 
@@ -120,7 +146,49 @@ defmodule Tuist.Sandboxes.AmpOrbs do
     end
   end
 
-  defp dispatch_operation(_account, _orb_id, sandbox, %{operation: "pause"} = params), do: pause_orb(sandbox, params)
+  # Amp does not repeat a refused pause, and an Orb running background
+  # services never looks idle to `pause_idle/2`, so a pause refused while a
+  # restore's disks load is finished by `PauseRestoredOrbWorker` instead.
+  defp dispatch_operation(_account, _orb_id, sandbox, %{operation: "pause"} = params) do
+    with {:error, :restoring} = refused <- pause_orb(sandbox, params) do
+      with {:error, reason} <-
+             %{sandbox_id: sandbox.id, residency_epoch: sandbox.residency_epoch}
+             |> PauseRestoredOrbWorker.new(schedule_in: 60)
+             |> Oban.insert() do
+        Logger.warning("sandboxes: could not queue a restored Orb's pause",
+          sandbox_id: sandbox.id,
+          reason: inspect(reason)
+        )
+      end
+
+      refused
+    end
+  end
+
+  @doc """
+  Pauses an Orb whose pause Amp asked for while its restore's disks still
+  loaded, unless Amp spawned it again since (each spawn starts a new
+  residency, which moves `residency_epoch`). A pause without a snapshot:
+  Amp saw the refusal, so it records none.
+  """
+  def pause_after_restore(sandbox_id, residency_epoch) do
+    case Repo.get(Sandbox, sandbox_id) do
+      %Sandbox{amp_orb_id: orb_id, account_id: account_id} when is_binary(orb_id) ->
+        Sandboxes.with_sandbox_lock(
+          "amp:#{account_id}:#{orb_id}",
+          fn ->
+            case Repo.get(Sandbox, sandbox_id) do
+              %Sandbox{state: :running, residency_epoch: ^residency_epoch} = sandbox -> pause_orb(sandbox, %{})
+              _ -> {:ok, :skipped}
+            end
+          end,
+          wait: false
+        )
+
+      _ ->
+        {:ok, :skipped}
+    end
+  end
 
   @doc """
   Pauses a running Orb whose guest has been quiet since `last_active_at`,
@@ -162,9 +230,20 @@ defmodule Tuist.Sandboxes.AmpOrbs do
   defp pause_orb(sandbox, params) do
     record_setup(sandbox)
 
-    with {:ok, paused} <- Sandboxes.pause(sandbox) do
-      save_snapshot(paused, params)
+    case Sandboxes.pause(sandbox) do
+      {:ok, paused} -> save_snapshot(paused, params)
+      {:error, reason} when is_binary(reason) -> {:error, pause_refusal(reason)}
+      error -> error
     end
+  end
+
+  # A warm restore keeps streaming its disks from the archive after the
+  # guest runs, and the node refuses a pause until they are complete. The
+  # guest stays running for a later pause or the idle-Orb pause.
+  defp pause_refusal(reason) do
+    if String.contains?(reason, "sandbox disks are still loading from its archive"),
+      do: :restoring,
+      else: reason
   end
 
   # A macOS host cannot see Amp's detached bootstrap, so the turn also holds
@@ -180,20 +259,9 @@ defmodule Tuist.Sandboxes.AmpOrbs do
     end
   end
 
-  # macOS hosts keep no disk snapshots. Reporting a save that never happened
-  # would let Amp record a project snapshot and try it on later Orbs instead
-  # of running setup, so a pause that asks for one fails like any unsaved one.
-  defp save_snapshot(%Sandbox{platform: :darwin} = sandbox, params) do
-    if snapshot_id(params) do
-      Logger.warning("sandboxes: macOS Orbs keep no project snapshots", sandbox_id: sandbox.id)
-      {:error, :snapshot_not_saved}
-    else
-      {:ok, sandbox}
-    end
-  end
-
   # Amp records the snapshot once the pause succeeds and boots later Orbs
-  # from it, so a save that failed must fail the pause. The Orb stays paused;
+  # from it, so a save that failed must fail the pause. A macOS host saves
+  # only a stopped VM's disks, so a save there also evicts the paused VM. The Orb stays paused;
   # a replayed pause tries the save again.
   defp save_snapshot(sandbox, params) do
     case snapshot_id(params) do
@@ -250,7 +318,12 @@ defmodule Tuist.Sandboxes.AmpOrbs do
       |> Map.put(:amp_orb_id, orb_id)
       |> Map.put(:amp_base_snapshot_id, snapshot_id(params))
 
-    Sandboxes.create_sandbox(account, attrs, from_disk_snapshot: disk_snapshot(account, attrs, params))
+    snapshot = disk_snapshot(account, attrs, params)
+    # The lineage its copies are placed by, which a save of this Orb inherits.
+    lineage_id = (snapshot && snapshot.lineage_id) || attrs.amp_base_snapshot_id
+    attrs = Map.put(attrs, :amp_snapshot_lineage_id, lineage_id)
+
+    Sandboxes.create_sandbox(account, attrs, from_disk_snapshot: snapshot)
   end
 
   # Placement refusal leaves an error row with no node. It is safe to retry

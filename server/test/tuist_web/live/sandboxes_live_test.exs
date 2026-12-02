@@ -10,6 +10,7 @@ defmodule TuistWeb.SandboxesLiveTest do
   alias Tuist.Accounts
   alias Tuist.FeatureFlags
   alias Tuist.Repo
+  alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
@@ -31,6 +32,62 @@ defmodule TuistWeb.SandboxesLiveTest do
     {:ok, organization} = Accounts.get_organization_by_id(account.organization_id)
     Accounts.add_user_to_organization(member, organization, role: role)
     conn |> recycle() |> assign(:selected_account, account) |> log_in_user(member)
+  end
+
+  test "snapshot history shows failed output safely and only to administrators", %{conn: conn, account: account} do
+    environment = agent_environment_fixture(account: account)
+    {:ok, build} = Tuist.Sandboxes.DiskSnapshots.start_build(environment, "acme/app", "hash")
+
+    Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed",
+      stderr: "<script>alert('setup')</script>",
+      logs_available: true
+    )
+
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/sandboxes/snapshot-builds")
+    assert has_element?(view, "#snapshot-builds-table", "acme/app")
+
+    assert has_element?(
+             view,
+             "#sidebar-sandboxes a[href='/#{account.name}/sandboxes/snapshot-builds'] [data-selected]"
+           )
+
+    refute has_element?(view, "#sidebar-sandboxes a[href='/#{account.name}/sandboxes/instances'] [data-selected]")
+    {:ok, detail, _} = live(conn, ~p"/#{account.name}/sandboxes/snapshot-builds/#{build.id}")
+    assert has_element?(detail, "#snapshot-build-stderr", "<script>alert('setup')</script>")
+    refute has_element?(detail, "#snapshot-build-stderr script")
+    member_conn = log_in_with_role(conn, account, :user)
+    assert_raise NotFoundError, fn -> live(member_conn, ~p"/#{account.name}/sandboxes/snapshot-builds") end
+  end
+
+  test "the snapshot builds page lists each repository's committed prebuild and rebuilds its snapshot", %{
+    conn: conn,
+    account: account
+  } do
+    TuistTestSupport.Fixtures.ProjectsFixtures.project_fixture(
+      account: account,
+      vcs_connection: [repository_full_handle: "acme/app"]
+    )
+
+    {:ok, _setup} =
+      %AgentEnvironment{account_id: account.id}
+      |> AgentEnvironment.repository_setup_changeset(%{
+        account_id: account.id,
+        repository: "acme/app",
+        macos_setup_script: "export TUIST_SANDBOX_SNAPSHOT=1\nexec ./bin/prebuild\n"
+      })
+      |> Repo.insert()
+
+    # GitHub cannot be read, so the setup the server last read stands in.
+    stub(Tuist.VCS, :get_github_app_installation_for_account, fn _account_id -> {:error, :not_found} end)
+    stub(Nodes, :connected_nodes, fn -> [] end)
+    {:ok, view, _} = live(conn, ~p"/#{account.name}/sandboxes/snapshot-builds")
+
+    assert has_element?(view, "#repository-setups-table", "acme/app")
+    assert has_element?(view, "#repository-setups-table", "bin/prebuild")
+    assert has_element?(view, "#repository-setups-table", "Not built yet")
+
+    view |> element("#repository-setups-table button", "Rebuild") |> render_click()
+    assert_redirect(view)
   end
 
   describe "feature flag" do
@@ -81,7 +138,7 @@ defmodule TuistWeb.SandboxesLiveTest do
       assert Enum.all?(recent, &has_element?(lv, "#sandbox-#{&1.id}"))
       refute has_element?(lv, "#sandboxes-concurrency-sandboxes")
       refute has_element?(lv, "#sandboxes-empty-state")
-      assert has_element?(lv, "#sandboxes-concurrency-vcpus", "2 of 32 in use now")
+      assert has_element?(lv, "#sandboxes-concurrency-vcpus", "1 of 32 in use now")
       refute has_element?(lv, "#sandboxes-concurrency-disk")
     end
 
@@ -445,6 +502,19 @@ defmodule TuistWeb.SandboxesLiveTest do
       {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{archived.id}")
       refute has_element?(lv, "#sandbox-resume")
       refute has_element?(lv, "#sandbox-archive")
+    end
+
+    test "members who aren't admins manage sandboxes", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, node_name: "node-a")
+      expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+      conn = log_in_with_role(conn, account, :user)
+
+      {:ok, lv, _html} = live(conn, ~p"/#{account.name}/sandboxes/#{sandbox.id}")
+      assert has_element?(lv, "#sandbox-delete")
+      lv |> element("#sandbox-pause") |> render_click()
+      render_async(lv, 5_000)
+
+      assert Repo.get!(Sandbox, sandbox.id).state == :paused
     end
 
     test "read-only members cannot manage sandboxes", %{conn: conn, account: account} do

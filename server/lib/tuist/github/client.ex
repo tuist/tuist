@@ -50,7 +50,8 @@ defmodule Tuist.GitHub.Client do
                 name: repo["name"],
                 full_name: repo["full_name"],
                 private: repo["private"],
-                default_branch: repo["default_branch"]
+                default_branch: repo["default_branch"],
+                size: repo["size"]
               }
             end)
 
@@ -126,17 +127,38 @@ defmodule Tuist.GitHub.Client do
   is guarded by the enterprise's IP allow list, which the repository's
   collaborator permission endpoint is not.
   """
-  def get_repository_user_by_username(%{
-        repository_full_handle: repository_full_handle,
-        username: username,
-        installation: installation
-      }) do
+  def get_repository_user_by_username(attrs) do
+    case collaborator_permission(attrs) do
+      {:ok, %{"user" => %{"id" => id, "login" => login}}} -> {:ok, %VCS.User{id: to_string(id), username: login}}
+      {:ok, _} -> {:error, :not_found}
+      {:error, _} = error -> error
+    end
+  end
+
+  @doc """
+  The repository permission (`admin`, `write`, `read` or `none`) of the GitHub
+  user `username`, counting teams, the organization's base permission and
+  ownership. `{:error, :not_found}` when GitHub knows no such user.
+  """
+  def get_repository_permission(attrs) do
+    case collaborator_permission(attrs) do
+      {:ok, %{"permission" => permission}} when permission in ["admin", "write", "read", "none"] -> {:ok, permission}
+      {:ok, _} -> {:error, :unavailable}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp collaborator_permission(%{
+         repository_full_handle: repository_full_handle,
+         username: username,
+         installation: installation
+       }) do
     api_url = installation_api_url(installation)
     url = "#{api_url}/repos/#{repository_full_handle}/collaborators/#{username}/permission"
 
     case github_request(&Req.get/1, url: url, installation: installation, api_url: api_url) do
-      {:ok, %{"user" => %{"id" => id, "login" => login}}} ->
-        {:ok, %VCS.User{id: to_string(id), username: login}}
+      {:ok, body} when is_map(body) ->
+        {:ok, body}
 
       {:ok, _} ->
         {:error, :not_found}
@@ -339,6 +361,20 @@ defmodule Tuist.GitHub.Client do
   end
 
   @doc """
+  Fetches a Git commit object, whose `parents` list the commits it was made from.
+  """
+  def get_git_commit(%{repository_full_handle: repository_full_handle, installation: installation, sha: sha}) do
+    api_url = installation_api_url(installation)
+    url = "#{api_url}/repos/#{repository_full_handle}/git/commits/#{sha}"
+
+    github_request(&Req.get/1,
+      url: url,
+      installation: installation,
+      api_url: api_url
+    )
+  end
+
+  @doc """
   Fetches a workflow run. The response carries `head_repository` (where the run's
   head commit lives) and `repository` (the base) — comparing them tells whether
   the run originates from a fork, which the runner dispatch uses to decide
@@ -456,8 +492,10 @@ defmodule Tuist.GitHub.Client do
   only requires the targeted `organization_self_hosted_runners: write`
   permission. Personal GitHub accounts cannot use that endpoint, so a 404
   falls back to the repository-scoped endpoint when
-  `:repository_full_handle` is present. That endpoint requires the GitHub
-  App installation to have accepted `administration: write`.
+  `:repository_full_handle` is present. That endpoint requires
+  `administration: write`, which the Tuist App does not request, so on
+  github.com it returns 403 (`:repository_administration_permission_required`):
+  Tuist runners need a repository owned by a GitHub organization.
 
   Runners registered at the org level are usable by any repo in
   the org subject to the runner-group's repo allowlist. The
@@ -589,7 +627,8 @@ defmodule Tuist.GitHub.Client do
   @doc """
   Lists the jobs of a workflow run's latest attempt with their GitHub-side
   `status` and the `runner_name` GitHub placed each one on. Returns at most
-  100 jobs, the API's page size.
+  100 jobs, the API's page size. `job` is the job object as the API returns
+  it, the shape a `workflow_job` webhook carries.
 
   See: https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run
   """
@@ -602,7 +641,7 @@ defmodule Tuist.GitHub.Client do
       {:ok, %{"jobs" => jobs}} when is_list(jobs) ->
         {:ok,
          for %{"id" => id, "status" => status} = job <- jobs, is_integer(id) do
-           %{id: id, status: status, runner_name: Map.get(job, "runner_name")}
+           %{id: id, status: status, runner_name: Map.get(job, "runner_name"), job: job}
          end}
 
       {:ok, _body} ->

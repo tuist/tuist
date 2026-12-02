@@ -244,6 +244,31 @@ func TestNodeFilterReason_PowerHeldNodeIsNoCapacity(t *testing.T) {
 	}
 }
 
+// A host held by a taint no runner tolerates (an operator's disk hold) is
+// no capacity, while the fleets' own marker taints, a soft hint, and
+// another pool's reservation leave it capacity.
+func TestNodeFilterReason_UntoleratedTaintIsNoCapacity(t *testing.T) {
+	held := schedulableNode("node-a")
+	held.Spec.Taints = []corev1.Taint{
+		{Key: "tuist.dev/runner-tier", Value: "bare-metal", Effect: corev1.TaintEffectNoSchedule},
+		{Key: "tuist.dev/disk-hold", Value: "true", Effect: corev1.TaintEffectNoSchedule},
+	}
+	if reason := nodeFilterReason(held); reason != nodeFilteredTainted {
+		t.Fatalf("nodeFilterReason = %q, want %q", reason, nodeFilteredTainted)
+	}
+
+	usable := schedulableNode("node-b")
+	usable.Spec.Taints = []corev1.Taint{
+		{Key: "tuist.dev/runner-tier", Value: "bare-metal", Effect: corev1.TaintEffectNoSchedule},
+		{Key: "tuist.dev/macos", Value: "true", Effect: corev1.TaintEffectNoSchedule},
+		{Key: "tuist.dev/sandbox-growth", Value: "true", Effect: corev1.TaintEffectPreferNoSchedule},
+		{Key: "tuist.dev/reserved-for", Value: "other-pool", Effect: corev1.TaintEffectNoSchedule},
+	}
+	if reason := nodeFilterReason(usable); reason != "" {
+		t.Fatalf("nodeFilterReason = %q, want capacity", reason)
+	}
+}
+
 func notReadyNode(name string, since time.Time) *corev1.Node {
 	return &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: name},

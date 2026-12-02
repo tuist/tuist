@@ -10,6 +10,12 @@ gateway:
   resources:
     requests: {cpu: 100m, memory: 128Mi}
     limits: {cpu: "1", memory: 512Mi}
+  # Where the gateways run. Put them beside the workers and the Kura region
+  # their clients use: each action reads its inputs from Kura and claims a
+  # leased VM on a worker node, so a gateway in another data center adds a
+  # round trip to both.
+  nodeSelector: {}
+  tolerations: []
   # gRPC ingress for Bazel clients. The gateway speaks plaintext HTTP/2, so
   # TLS ends at the dedicated gRPC controller; execution streams last up to
   # 15 minutes.
@@ -38,23 +44,46 @@ workers:
   # reports the rest as the sandboxes' budget) and also leaves 20% of the data
   # filesystem free. 0 disables it.
   blobCacheGiB: 20
+  # Firecracker in its own container, so the daemon restarts without its VMs
+  # (infra/sandboxd/AGENTS.md, "Process model"). Turning it on, or changing
+  # vmm.tag, changes the Pod layout: each worker must be drained and replaced
+  # once (infra/sandbox-image/remote-execution.md).
+  vmm:
+    enabled: false
+    # The deploy upgrades the daemon container in place and the running VMs
+    # stay in vmm (.github/scripts/sandboxd-upgrade.sh). Needs vmm.tag.
+    inPlaceUpgrades: false
+    # vmm's own sandboxd image tag, pinned apart from workers.tag once
+    # upgrades are in place. Empty: workers.tag.
+    tag: ""
+    # The daemon container's own, fixed resources; the VMs' capacity is
+    # vmm's.
+    daemonResources:
+      requests: {cpu: 250m, memory: 512Mi}
+      limits: {memory: 2Gi}
   # These hosts must be excluded from every CI RunnerPool. The dedicated
   # NoSchedule taint and this label are provisioned with the host pool.
   nodeSelector:
     tuist.dev/workload: remote-execution
     kubernetes.io/arch: amd64
     kubernetes.io/os: linux
-  # Run on named Linux runner hosts beside CI and the agent sandbox daemon
-  # instead of dedicated hosts (replaces nodeSelector and perNodeConcurrency).
+  # Run on Linux runner hosts beside CI and the agent sandbox daemon instead
+  # of dedicated hosts (replaces nodeSelector and perNodeConcurrency): one
+  # worker on every host nodeSelector matches, such as a whole runner pool,
+  # so a reinstalled or added host gets one without a values change.
   # Each worker holds an elastic memory carve-out: it starts at floorSlots VMs,
   # which runner Pods can never take, and the server grows it in place up to
   # ceilingSlots ahead of queued CI, then shrinks it back once the VMs are
-  # gone. Each slot is 4160 MiB; the daemon keeps 512 MiB. Needs a runners
-  # controller that recognises `tuist.dev/remote-execution-daemon` Pods.
+  # gone. Each slot is 4160 MiB and 2 CPUs; the daemon keeps 512 MiB and its
+  # 250m. floorSlots 0 leaves the floor to the runners controller's
+  # fleet-wide remoteExecutionFloorSlots (infra/helm/tuist), which it packs
+  # onto as few workers as it fits, so only those hosts hold its memory and
+  # CPU. Needs a runners controller that recognises
+  # `tuist.dev/remote-execution-daemon` Pods.
   # Workers connect as `<node>.remote-execution` and serve every account.
   sharedHosts:
     enabled: false
-    nodes: []
+    nodeSelector: {}
     floorSlots: 1
     ceilingSlots: 4
     tolerations: []

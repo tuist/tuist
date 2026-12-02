@@ -270,10 +270,10 @@ defmodule Tuist.Runners.CacheVolumesTest do
              CacheVolumes.allocate_for_job(job, identity(), Map.put(attrs("xcode"), :key, "tuist-xcode"))
   end
 
-  test "Linux allocation remains idempotent with the platform conflict target", %{job: job} do
+  test "Linux allocation remains idempotent with the format conflict target", %{job: job} do
     {:ok, use} = CacheVolumes.allocate_for_job(job, identity(), attrs())
     volume = Repo.get!(Volume, Repo.get!(Usage, use.id).volume_id)
-    fields = [:account_id, :provider, :provider_instance, :scope_id, :key, :platform, :architecture, :uid]
+    fields = [:account_id, :provider, :provider_instance, :scope_id, :key, :platform, :format, :architecture, :uid]
 
     row =
       volume
@@ -377,6 +377,17 @@ defmodule Tuist.Runners.CacheVolumesTest do
     expect(Environment, :runner_cache_volumes_enabled?, fn :macos -> true end)
     assert {:ok, use} = CacheVolumes.allocate(params)
     assert Repo.get!(Volume, Repo.get!(Usage, use.id).volume_id).platform == "macos"
+    assert use.format == nil
+
+    # A macOS 27 guest's volume is an ASIF disk: its own lineage, never the
+    # share image's HEAD.
+    expect(Environment, :runner_cache_volumes_enabled?, 2, fn :macos -> true end)
+    assert {:ok, disk} = CacheVolumes.allocate(Map.put(params, "format", "asif"))
+    assert disk.format == "asif"
+    refute disk.scope == use.scope
+    assert Repo.get!(Volume, Repo.get!(Usage, disk.id).volume_id).format == "asif"
+    assert {:error, :unavailable} = CacheVolumes.allocate(Map.put(params, "format", "qcow2"))
+
     Repo.update!(Ecto.Changeset.change(session, ended_at: DateTime.utc_now()))
     assert {:error, :unavailable} = CacheVolumes.allocate(params)
   end
@@ -687,6 +698,15 @@ defmodule Tuist.Runners.CacheVolumesTest do
              {second, "recent"},
              {third, "recent"}
            ]
+  end
+
+  test "lists every volume a repository used in the last day, however many it attaches", %{job: job} do
+    now = DateTime.utc_now()
+    keys = for index <- 1..14, do: "volume-#{index}"
+    volumes = published_mac_volumes(job, keys)
+    volumes |> Enum.with_index(1) |> Enum.each(fn {volume, index} -> used_hours_ago(volume, now, [index]) end)
+
+    assert listed_volumes(["node"], now) == Enum.map(volumes, &{&1, "recent"})
   end
 
   @peers ~w(node mac-02 mac-03 mac-04 mac-05 mac-06)
@@ -2286,6 +2306,21 @@ defmodule Tuist.Runners.CacheVolumesTest do
       assert volume(account).platform == "macos"
     end
 
+    test "keeps a macOS 27 guest's ASIF checkout on a lineage of its own", %{params: params} do
+      {:ok, sparse} = CacheVolumes.allocate_checkout(params)
+
+      assert {:ok, disk} =
+               CacheVolumes.allocate_checkout(Map.merge(params, %{"pod_uid" => "mac-uid-2", "format" => "asif"}))
+
+      assert disk.format == "asif"
+      refute sparse.format
+      assert disk.scope != sparse.scope
+      assert disk.volume_key != sparse.volume_key
+      assert Repo.get!(Volume, Repo.get!(Usage, disk.id).volume_id).format == "asif"
+      assert Repo.get!(Volume, Repo.get!(Usage, sparse.id).volume_id).format == "sparse"
+      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(Map.put(params, "format", "raw"))
+    end
+
     test "allocates a Linux job's checkout volume on its own platform and architecture", %{
       account: account,
       job: job,
@@ -2458,7 +2493,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
       assert {:ok, %{generation: 1}} = CacheVolumes.image("mac-node", checkout.id, publish)
       assert {:ok, %{action: "delete"}} = CacheVolumes.report("mac-node", checkout.id, report())
-      custom = published_mac_volumes(job, for(n <- 1..9, do: "custom-#{n}"))
+      custom = published_mac_volumes(job, for(n <- 1..65, do: "custom-#{n}"))
 
       account_id = account.id
       checkout_id = checkout.id
@@ -2468,7 +2503,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
       heads = CacheVolumes.prefetch_heads("macos", ["node", "mac-node"], DateTime.utc_now())
 
       listed_custom = for %{kind: "custom"} = head <- heads, do: Repo.get!(Usage, head.id).volume_id
-      assert length(listed_custom) == 8
+      assert length(listed_custom) == 64
       assert MapSet.subset?(MapSet.new(listed_custom), MapSet.new(custom))
 
       assert [
@@ -2950,12 +2985,177 @@ defmodule Tuist.Runners.CacheVolumesTest do
                CacheVolumes.allocate_sandbox_checkout(%{sandbox | platform: :linux}, "Org/Repo", "work")
     end
 
+    test "recent_sandbox_checkout_nodes/4 lists the nodes sandboxes recently used the checkout on, newest first", %{
+      account: account,
+      job: job,
+      sandbox: sandbox
+    } do
+      linux = %{sandbox | platform: :linux}
+      now = DateTime.utc_now()
+
+      # A CI job's use leaves a master on its node but no prepared workspace.
+      {:ok, _ci} =
+        CacheVolumes.allocate_for_job(
+          job,
+          %{repository_id: 123, trusted: true, default_branch: "trunk", writer_branch: "trunk"},
+          %{
+            pod_name: "ci-pod",
+            pod_uid: "ci-uid",
+            node_name: "ci-node",
+            key: "checkout",
+            architecture: "amd64",
+            platform: "linux",
+            uid: 1000
+          }
+        )
+
+      {:ok, old} = CacheVolumes.allocate_sandbox_checkout(%{linux | node_name: "old-node"}, "Org/Repo", "w1")
+      {:ok, earlier} = CacheVolumes.allocate_sandbox_checkout(%{linux | node_name: "earlier-node"}, "Org/Repo", "w2")
+      {:ok, _latest} = CacheVolumes.allocate_sandbox_checkout(%{linux | node_name: "latest-node"}, "Org/Repo", "w3")
+      {:ok, _mac} = CacheVolumes.allocate_sandbox_checkout(sandbox, "Org/Repo", "w4")
+
+      for {use, hours} <- [{old, 7}, {earlier, 1}] do
+        at = DateTime.add(now, -hours * 60 * 60, :second)
+        Repo.update_all(from(u in Usage, where: u.id == ^use.id), set: [inserted_at: at])
+      end
+
+      since = DateTime.add(now, -6 * 60 * 60, :second)
+
+      assert CacheVolumes.recent_sandbox_checkout_nodes(account.id, "ORG/repo", "linux", since) ==
+               ["latest-node", "earlier-node"]
+
+      assert CacheVolumes.recent_sandbox_checkout_nodes(account.id, "org/other", "linux", since) == []
+    end
+
     test "is unavailable for a repository the installation cannot read", %{account: account, sandbox: sandbox} do
       stub(GitHubClient, :get_repository, fn _, _ -> {:error, "Not Found"} end)
 
       assert {:error, :unavailable} = CacheVolumes.allocate_sandbox_checkout(sandbox, "org/private", "work")
       assert {:error, :unavailable} = CacheVolumes.allocate_sandbox_checkout(sandbox, "../repo", "work")
       refute Repo.exists?(from(v in Volume, where: v.account_id == ^account.id))
+    end
+  end
+
+  describe "sandbox_cache/2" do
+    setup do
+      stub(VCS, :get_github_app_installation_for_account, fn _ -> {:ok, %{installation_id: "99", client_url: nil}} end)
+      stub(VCS, :installation_api_url, fn _ -> "https://api.github.com" end)
+
+      stub(GitHubClient, :get_repository, fn _, "Org/Repo" ->
+        {:ok, %{"id" => 123, "full_name" => "org/repo", "default_branch" => "main"}}
+      end)
+
+      stub(Runners, :volume_master_upload_url, fn _, _, _, _ -> {:ok, "https://1.1.1.1/upload", "checksum"} end)
+      stub(Runners, :track_volume_master_upload, fn _, _, _, _ -> :ok end)
+      :ok
+    end
+
+    # A Linux volume of the repository whose default-branch job saved a head,
+    # last used `hours` ago.
+    # `paths` is what the host reported for its manifest, or :unreported.
+    defp saved_linux_volume(job, key, hours, paths \\ :unreported) do
+      job = %{job | workflow_job_id: System.unique_integer([:positive])}
+      {:ok, use} = CacheVolumes.allocate_for_job(job, main_identity(), %{attrs("pod-" <> key) | key: key})
+      complete(job)
+
+      if paths != :unreported do
+        assert {:ok, %{generation: _}} =
+                 CacheVolumes.image("node", use.id, %{
+                   "operation" => "publish",
+                   "image_digest" => :sha |> :crypto.hash(use.id) |> Base.encode16(case: :lower),
+                   "content_digest" => :sha256 |> :crypto.hash(use.id) |> Base.encode16(case: :lower),
+                   "paths" => paths
+                 })
+      end
+
+      assert {:ok, %{action: "keep"}} = publish_report("node", use.id)
+      volume_id = Repo.get!(Usage, use.id).volume_id
+      used_at = DateTime.utc_now() |> DateTime.add(-hours * 60 * 60, :second) |> DateTime.truncate(:second)
+      Repo.update_all(from(v in Volume, where: v.id == ^volume_id), set: [last_used_at: used_at])
+      volume_id
+    end
+
+    test "offers the head the repository's next CI job would mount, of its most recently used Linux volume", %{
+      account: account,
+      job: job
+    } do
+      _older = saved_linux_volume(job, "older", 5)
+      recent = saved_linux_volume(job, "recent", 1)
+      # Newer still, but never offered: the session's checkout comes separately,
+      # and a Docker data root is not a cache drive.
+      for key <- ["checkout", "docker"] do
+        id = saved_linux_volume(job, "reserved-" <> key, 0)
+        Repo.update_all(from(v in Volume, where: v.id == ^id), set: [key: key])
+      end
+
+      # The same head a CI job allocated now starts from.
+      {:ok, next_job} =
+        CacheVolumes.allocate_for_job(%{job | workflow_job_id: 999_001}, identity(), %{attrs("next") | key: "recent"})
+
+      assert %{volume_id: ^recent} = cache = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
+      assert cache.base_generation == next_job.base_generation
+      assert cache.base_generation > 0
+      assert cache.image_digest == next_job.image_digest
+      assert cache.content_digest == next_job.content_digest
+      assert cache.scope == next_job.scope
+      # Nothing is allocated for the sandbox.
+      refute Repo.exists?(from(u in Usage, where: u.volume_id == ^recent and like(u.pod_name, "sandbox-%")))
+    end
+
+    test "prefers the volume whose paths a session binds into its checkout, then into its home", %{
+      account: account,
+      job: job
+    } do
+      # Ordered oldest to newest; each newer volume binds less of what a session uses.
+      checkout = saved_linux_volume(job, "deps", 4, ["server/deps", "/opt/mise"])
+      home = saved_linux_volume(job, "mix", 3, ["~/.cache/mix"])
+      _unknown = saved_linux_volume(job, "legacy", 2)
+      runner_only = saved_linux_volume(job, "toolchain", 1, ["/opt/hostedtoolcache"])
+
+      assert Repo.get!(Volume, checkout).paths == ["server/deps", "/opt/mise"]
+      assert Repo.get!(Volume, runner_only).paths == ["/opt/hostedtoolcache"]
+      assert %{volume_id: ^checkout} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
+
+      Repo.update_all(from(v in Volume, where: v.id == ^checkout), set: [deleted_at: DateTime.utc_now()])
+      assert %{volume_id: ^home} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
+
+      # A volume whose paths are unknown still beats one with only the runner's own paths.
+      Repo.update_all(from(v in Volume, where: v.id == ^home), set: [deleted_at: DateTime.utc_now()])
+      assert %{volume_id: volume_id} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
+      refute volume_id == runner_only
+
+      Repo.update_all(from(v in Volume, where: v.id == ^volume_id), set: [deleted_at: DateTime.utc_now()])
+      assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+    end
+
+    test "leaves paths unknown when a host reports more than it may", %{job: job} do
+      too_many = saved_linux_volume(job, "many", 1, Enum.map(1..17, &"dir#{&1}"))
+      too_long = saved_linux_volume(job, "long", 1, [String.duplicate("a", 257)])
+      not_strings = saved_linux_volume(job, "odd", 1, [1])
+
+      for id <- [too_many, too_long, not_strings], do: assert(is_nil(Repo.get!(Volume, id).paths))
+    end
+
+    test "offers nothing without a saved head the repository can use", %{account: account, job: job} do
+      # A fork's pull request reads the volume but never saves it.
+      {:ok, fork} =
+        CacheVolumes.allocate_for_job(job, %{identity() | trusted: false, same_repository: false}, attrs("fork"))
+
+      complete(job)
+      publish_report("node", fork.id)
+      assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+
+      # A macOS volume, and one idle past retention that the next sweep clears.
+      mac = saved_linux_volume(job, "mac", 1)
+      Repo.update_all(from(v in Volume, where: v.id == ^mac), set: [platform: "macos"])
+      saved_linux_volume(job, "idle", 8 * 24)
+      assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
+
+      # A repository the installation cannot read gets nothing, even with a head.
+      saved_linux_volume(job, "fresh", 1)
+      assert %{} = CacheVolumes.sandbox_cache(account.id, "Org/Repo")
+      stub(GitHubClient, :get_repository, fn _, _ -> {:error, "Not Found"} end)
+      assert is_nil(CacheVolumes.sandbox_cache(account.id, "Org/Repo"))
     end
   end
 end

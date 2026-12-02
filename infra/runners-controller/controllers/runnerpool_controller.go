@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -121,11 +123,21 @@ type RunnerPoolReconciler struct {
 	// macOS-only installs.
 	DindImage string
 
+	// SidecarImage is the Tuist-owned image for the poller, metrics and
+	// shell sidecars, which hold the dispatch token. Empty runs them on
+	// the pool's image.
+	SidecarImage string
+
 	// RegistryMirror is the in-cluster Docker Hub pull-through cache
 	// URL stamped into the dind sidecar's dockerd as --registry-mirror
 	// (with a matching --insecure-registry, since it's http in-cluster).
 	// Empty leaves dockerd pulling docker.io directly.
 	RegistryMirror string
+
+	// ExecutionEndpoint is the in-cluster remote execution gateway that
+	// Linux runner containers get as TUIST_EXECUTION_ENDPOINT. Empty leaves
+	// Struo on the endpoint the server advertises.
+	ExecutionEndpoint string
 
 	// ClusterDNSIP / ClusterDomain configure in-VM cluster DNS for
 	// macOS pools: when ClusterDNSIP is set, macOS runner Pods carry
@@ -468,7 +480,8 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			// handshake, not a death), 137 + reason=OOMKilled = host
 			// cgroup OOM, 137 + reason=Error = guest-internal OOM or in-VM
 			// kill, signal 15 = SIGTERM/deletion, other = crash.
-			if t := runnerTerminated(p); t != nil {
+			t := runnerTerminated(p)
+			if t != nil {
 				logger.Info("runner pod terminated",
 					"pod", p.Name,
 					"phase", string(p.Status.Phase),
@@ -481,6 +494,8 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				logger.Error(err, "reap terminal runner; will retry", "pod", p.Name)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
+			// Counted after the reap, so a retried reap counts the Pod once.
+			metrics.RecordRunnerTermination(pool.Name, runnerTerminationOutcome(t))
 			reaped++
 		}
 	}
@@ -632,7 +647,7 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				"pod", p.Name, "node", p.Spec.NodeName)
 			if r.Recorder != nil {
 				r.Recorder.Eventf(p, corev1.EventTypeNormal, "RunnerPodPreemptedForSandboxes",
-					"A sandbox carve-out on node %s is waiting for memory; retiring this idle runner ahead of the scale-down cooldown. "+
+					"A sandbox carve-out on node %s is waiting for memory or CPU; retiring this idle runner ahead of the scale-down cooldown. "+
 						"Runners executing a job are left to complete.",
 					p.Spec.NodeName)
 			}
@@ -758,7 +773,7 @@ func (r *RunnerPoolReconciler) createRunner(ctx context.Context, pool *tuistv1.R
 		return "", fmt.Errorf("create sa: %w", err)
 	}
 
-	pod, err := podtemplate.Build(pool, name, name, r.DispatchURL, r.DispatchInternalURL, r.DindImage, r.RegistryMirror, r.ClusterDNSIP, r.ClusterDomain)
+	pod, err := podtemplate.Build(pool, name, name, r.DispatchURL, r.DispatchInternalURL, r.DindImage, r.SidecarImage, r.RegistryMirror, r.ClusterDNSIP, r.ClusterDomain, r.ExecutionEndpoint)
 	if err != nil {
 		return "", fmt.Errorf("build pod: %w", err)
 	}
@@ -1153,6 +1168,32 @@ func runnerTerminated(pod *corev1.Pod) *corev1.ContainerStateTerminated {
 	return nil
 }
 
+// runnerTerminationOutcome buckets how a finished runner ended for
+// `tuist_runners_pool_runner_terminations_total`. The reasons are the ones
+// the container runtime (Linux) and tart-kubelet (macOS, see
+// `runnerExitReason*` in infra/tart-kubelet/internal/podagent) publish. A
+// macOS guest that halted without reporting its exit code reads as
+// `TartRunExited` with code 0, which is not evidence of a clean runner, so
+// it is `unreported`, as is a Pod with no terminated state at all.
+func runnerTerminationOutcome(t *corev1.ContainerStateTerminated) string {
+	switch {
+	case t == nil, t.Reason == "TartRunExited":
+		return "unreported"
+	case t.Reason == "LogdWedged":
+		return "logd_wedged"
+	case t.Reason == "TartRunFailed":
+		return "tart_failed"
+	case t.Reason == "OOMKilled":
+		return "oom_killed"
+	case t.Signal != 0:
+		return "signal"
+	case t.ExitCode == 0:
+		return "clean"
+	default:
+		return "error"
+	}
+}
+
 // isStaleRunner reports whether an alive Pod needs controlled
 // replacement because its image or RuntimeClass revision no longer
 // matches the pool's current template.
@@ -1162,9 +1203,32 @@ func isStaleRunner(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
 
 // isStaleExclusiveCPUs reports a Linux Pod built before its pool turned
 // exclusive CPUs on or off: only exclusive-CPU Pods carry a Pod-level
-// budget, so its presence records which way the Pod was built.
+// budget, so its presence records which way the Pod was built. It also
+// reports a Pod whose guest kernel command line predates a guestVCPUs change.
 func isStaleExclusiveCPUs(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	return pool.Spec.OS == "linux" && pool.Spec.ExclusiveCPUs != (pod.Spec.Resources != nil)
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	if pool.Spec.ExclusiveCPUs != (pod.Spec.Resources != nil) {
+		return true
+	}
+	// A guestVCPUs change only shows as maxcpus= in the guest kernel command
+	// line. Compare that alone, so Pods built before the annotation carried
+	// anything else do not roll.
+	return guestVCPUsOf(pod) != pool.Spec.GuestVCPUs
+}
+
+func guestVCPUsOf(pod *corev1.Pod) int32 {
+	for _, param := range strings.Fields(pod.Annotations[podtemplate.KataKernelParamsAnnotation]) {
+		if value, ok := strings.CutPrefix(param, "maxcpus="); ok {
+			n, err := strconv.ParseInt(value, 10, 32)
+			if err != nil {
+				return -1
+			}
+			return int32(n)
+		}
+	}
+	return 0
 }
 
 // isStaleImage returns true when the Pod's runner container image

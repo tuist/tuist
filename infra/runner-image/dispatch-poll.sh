@@ -16,8 +16,10 @@
 #       plus `buildkite_job_uuid`, and the agent launched below is chosen
 #       on which is present.
 #     200 with body { encoded_jit_config: "...", pool: "...", owner: "...",
-#                      cache_endpoint_url?: "...", cache_signing_grant?: "..." }
-#       -> export TUIST_CACHE_ENDPOINT when cache_endpoint_url is present,
+#                      cache_endpoint_url?: "...", cache_signing_grant?: "...",
+#                      xcode_version?: "..." }
+#       -> select xcode_version (select-xcode.sh) when present,
+#          export TUIST_CACHE_ENDPOINT when cache_endpoint_url is present,
 #          export TUIST_CACHE_SIGNING_GRANT when cache_signing_grant is present,
 #          then exec ./run.sh --jitconfig <jit> --disableupdate
 #     204  -> no work yet, keep polling
@@ -315,8 +317,53 @@ check_tcc_approvals() {
   return 0
 }
 
+# grow_disk_container claims, before the first poll, the space the host
+# added to the VM's disk (tart-kubelet's `tart set --disk-size`, for pools
+# with `podDiskGB`). The image's container already fills the image's
+# disk, so on every other VM nothing is unclaimed and this returns at
+# once. Same judgement as the image build's resize in runner.pkr.hcl: the
+# live resize intermittently fails with -69606 and rolls itself back, so
+# each attempt is judged by the sizes afterwards, and space outside the
+# container up to 10 GB (the macOS 27 base keeps about 5.9 GB there) is
+# not worth claiming. Best-effort: a VM that cannot grow still serves its
+# job on the image's disk, so this never stops the poll loop.
+grow_disk_container() {
+  local store disk unclaimed attempt i sum s
+  store=$(diskutil info / 2>/dev/null | awk -F': *' '/APFS Physical Store/ { print $2 }')
+  [ -n "${store}" ] || return 0
+  disk="${store%s*}"
+  disk_size() { diskutil info -plist "$1" | plutil -extract TotalSize raw - 2>/dev/null; }
+  partitioned() {
+    i=0
+    sum=0
+    while s=$(diskutil list -plist "${disk}" | plutil -extract "AllDisksAndPartitions.0.Partitions.${i}.Size" raw - 2>/dev/null); do
+      sum=$((sum + s))
+      i=$((i + 1))
+    done
+    echo "${sum}"
+  }
+  unclaimed=$(($(disk_size "${disk}") - $(partitioned)))
+  [ "${unclaimed}" -gt 10000000000 ] || return 0
+  echo "$(date -u +%FT%TZ) dispatch-poll: disk: ${unclaimed} bytes of ${disk} are outside the APFS container, growing it"
+  # The host grew the disk while the VM was stopped, so the GPT's backup
+  # header still sits at the old end; repairDisk moves it there.
+  printf 'y\n' | sudo diskutil repairDisk "${disk}" >/dev/null 2>&1 || true
+  for attempt in 1 2 3 4 5; do
+    sudo diskutil apfs resizeContainer "${store}" 0 >/dev/null 2>&1 || true
+    unclaimed=$(($(disk_size "${disk}") - $(partitioned)))
+    if [ "${unclaimed}" -le 10000000000 ]; then
+      echo "$(date -u +%FT%TZ) dispatch-poll: disk: container is $(disk_size "${store}") bytes after attempt ${attempt}"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "$(date -u +%FT%TZ) dispatch-poll: WARNING disk: ${unclaimed} bytes of ${disk} are still outside the APFS container; the job keeps the image's disk"
+  return 0
+}
+
 stream_tcc_log
 check_tcc_approvals
+grow_disk_container
 
 # In-VM cluster DNS for the runner-cache path. When the
 # runners-controller staged TUIST_CLUSTER_DNS_IP (macOS pools in
@@ -1026,6 +1073,12 @@ fi
 LOGD_WEDGED_MARKER=/tmp/tuist-logd-wedged
 [ -d "${STATUS_SHARE}" ] && LOGD_WEDGED_MARKER="${STATUS_SHARE}/logd-wedged"
 
+# Selects the claimed job's Xcode and warms the image's Xcodes while idle
+# (select-xcode.sh). TUIST_RUNNER_WARM_XCODE, from the Pod env, names the Xcode
+# an image with more than three should warm besides its default.
+XCODE_TOOL=/opt/tuist/select-xcode.sh
+xcode_warmed=0
+
 while true; do
   attempt=$((attempt + 1))
   if [ -e "${LOGD_WEDGED_MARKER}" ]; then
@@ -1111,6 +1164,18 @@ while true; do
       # so the loop stops beating here by design and the state — not the
       # age — is what tells the host this Pod is no longer warm.
       report_heartbeat "${HEARTBEAT_CLAIMED}"
+      # The runner profile's Xcode, selected system-wide before any agent
+      # starts, so every provider's job runs on it. On a single-Xcode image
+      # it is the one installed and the switch is a no-op. A pool on a
+      # hand-picked image sends none and keeps the image's selection.
+      xcode_version=$("${JQ}" -r '.xcode_version // empty' /tmp/dispatch.json 2>/dev/null)
+      if [ -n "${xcode_version}" ] && [ -x "${XCODE_TOOL}" ]; then
+        # The outcome goes into the status share for tart-kubelet to count
+        # per pool; without a share there is nowhere to report it.
+        selection_report=""
+        [ -d "${STATUS_SHARE:-}" ] && selection_report="${STATUS_SHARE}/xcode-selection"
+        XCODE_SELECTION_REPORT="${selection_report}" "${XCODE_TOOL}" select "${xcode_version}" || true
+      fi
       # Optional: route the job's Tuist cache at the account's private
       # runner-cache Kura node (in-cluster, near this runner) when the
       # server includes it. Exported here so the GitHub Actions runner —
@@ -1199,14 +1264,19 @@ while true; do
       JOB_STARTED_MARKER=/tmp/tuist-runner-job-started
       JOB_STARTED_HOOK=/tmp/tuist-runner-job-started-hook.sh
       WATCHDOG_PID_FILE=/tmp/tuist-runner-watchdog.pid
-      rm -f "${JOB_STARTED_MARKER}" "${WATCHDOG_PID_FILE}"
+      # The workflow run of the job GitHub gave this runner, which the hook
+      # records before any step runs (see the report below).
+      JOB_RUN_FILE=/tmp/tuist-runner-job-run
+      rm -f "${JOB_STARTED_MARKER}" "${WATCHDOG_PID_FILE}" "${JOB_RUN_FILE}"
       # The hook also mounts the job's cached checkout at its workspace before
       # the first step, so a stock actions/checkout reuses it instead of
       # cloning. The host decides whether there is one; any miss leaves the
       # workspace empty and the job checks out exactly as before.
       cat >"${JOB_STARTED_HOOK}" <<HOOK
 #!/bin/bash
+printf '%s' "\${GITHUB_RUN_ID:-}" >"${JOB_RUN_FILE}" 2>/dev/null || true
 touch "${JOB_STARTED_MARKER}" 2>/dev/null || true
+[ -d "${STATUS_SHARE}" ] && { : >"${STATUS_SHARE}/boot-job-started"; } 2>/dev/null || true
 _wpid="\$(cat "${WATCHDOG_PID_FILE}" 2>/dev/null || true)"
 [ -n "\${_wpid}" ] && kill "\${_wpid}" 2>/dev/null || true
 # Hand the host the job's GitHub OIDC token before the checkout, so the server
@@ -1395,8 +1465,56 @@ AGENT_CONFIG
       if "${JQ}" -e '.setup_info | type == "array"' /tmp/dispatch.json >/dev/null 2>&1; then
         "${JQ}" '.setup_info' /tmp/dispatch.json >.setup_info 2>/dev/null || rm -f .setup_info
       fi
+      # Boot markers for the time between the claim and GitHub starting the
+      # job: `listener` as the runner starts, `job-message` once the Listener
+      # holds the job request (the job-started hook writes `job-started`).
+      # tart-kubelet logs the stages at teardown, so a slow start says whether
+      # GitHub was late to send the job or this VM was slow to run it.
+      report_boot_stage listener
       ./run.sh --jitconfig "${jit}" --disableupdate &
       runner_pid=$!
+      (
+        while kill -0 "${runner_pid}" 2>/dev/null; do
+          if job_message_received; then
+            report_boot_stage job-message
+            exit 0
+          fi
+          sleep 1
+        done
+      ) &
+      job_message_watch_pid=$!
+      # Tell the server which run the job GitHub gave this runner belongs to,
+      # once, as soon as the hook records it. GitHub places any queued job
+      # whose labels this runner satisfies, including jobs the server never
+      # hears about, and then nothing else tells it the claimed job is still
+      # waiting: it stayed stuck until this VM halted and a minute after that.
+      # A job of another run frees the claimed job at once.
+      job_run_report_pid=""
+      if [ -n "${TUIST_RUNNER_POD_NAME:-}" ]; then
+        (
+          while kill -0 "${runner_pid}" 2>/dev/null; do
+            if [ -s "${JOB_RUN_FILE}" ]; then
+              run_id=$(head -c 32 "${JOB_RUN_FILE}")
+              case "${run_id}" in '' | *[!0-9]*) exit 0 ;; esac
+              for _ in 1 2 3; do
+                status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 \
+                  --request POST \
+                  --header "Authorization: Bearer ${SA_TOKEN}" \
+                  --header "Content-Type: application/json" \
+                  --data "{\"run_id\":${run_id}}" \
+                  "${TUIST_RUNNER_DISPATCH_URL%/dispatch}/pods/${TUIST_RUNNER_POD_NAME}/job-started" 2>/dev/null) || status=000
+                case "${status}" in
+                  5* | 000) sleep 1 ;;
+                  *) exit 0 ;;
+                esac
+              done
+              exit 0
+            fi
+            sleep 1
+          done
+        ) &
+        job_run_report_pid=$!
+      fi
       if [ "${idle_timeout}" -gt 0 ] 2>/dev/null; then
         (
           waited=0
@@ -1464,6 +1582,8 @@ AGENT_CONFIG
       [ -e "${IDLE_STOP_MARKER}" ] && rc=143
       # The runner is gone, so the idle watchdog has nothing left to police.
       [ -n "${watchdog_pid:-}" ] && kill "${watchdog_pid}" 2>/dev/null || true
+      kill "${job_message_watch_pid}" 2>/dev/null || true
+      [ -n "${job_run_report_pid}" ] && kill "${job_run_report_pid}" 2>/dev/null || true
       JOB_RESULT=$(read_job_result github)
       fi
       # Only a job that succeeded may save its cache volumes (see read_job_result
@@ -1524,6 +1644,13 @@ AGENT_CONFIG
       if [ "${clock_checked}" = "0" ]; then
         step_clock_to_server "${DISPATCH_HEADERS}"
         clock_checked=1
+      fi
+      # Warm the image's Xcodes once the runner is idle, never ahead of a job
+      # the first poll already found. A claim stops it before its next Xcode
+      # (the claim marker), and it never changes the selection.
+      if [ "${xcode_warmed}" = "0" ] && [ -x "${XCODE_TOOL}" ]; then
+        XCODE_WARM_STOP_FILE="${SHELL_CLAIM_MARKER}" "${XCODE_TOOL}" warm "${TUIST_RUNNER_WARM_XCODE:-}" &
+        xcode_warmed=1
       fi
       sleep "${interval}"
       ;;

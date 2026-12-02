@@ -23,14 +23,16 @@ defmodule Atlas.MCP.Proxy do
   @protocol_version "2025-03-26"
   # Revisions without the initialize handshake: every request carries its
   # version and client capabilities in `params._meta` and mirrors the version,
-  # method and tool name in headers. Pulse speaks only these.
+  # method and tool name in headers.
   @stateless_protocol_versions ["2026-07-28"]
   @client_info %{"name" => "atlas-mcp-proxy", "version" => "0.1.0"}
   # The Tuist server's tools read production customer data, so they sit in the
-  # same "observability" ("Production systems") group as the Grafana, Pulse and
-  # Tuist database tools — granted by the same identity toggle. OVH's and
-  # Vultr's reads describe the production fleet, so they belong there too.
+  # same "observability" ("Production systems") group as the Grafana and Tuist
+  # database tools — granted by the same identity toggle. OVH's and
+  # Vultr's reads describe the production fleet, so they belong there too, as
+  # do Cloudflare's security events and traffic analytics of the edge.
   @server_tool_groups %{
+    "cloudflare" => "observability",
     "grafana" => "observability",
     "tuist" => "observability",
     "ovh-servers" => "observability",
@@ -215,9 +217,6 @@ defmodule Atlas.MCP.Proxy do
 
   defp caller_allowed?(%Server{}, _conn), do: false
 
-  # One Pulse upstream per Tuist environment (`pulse` for production,
-  # `pulse_canary`, ...), all reading cluster telemetry.
-  defp server_tool_group(%Server{name: "pulse" <> _}), do: "observability"
   defp server_tool_group(%Server{name: name}), do: Map.get(@server_tool_groups, name, "default")
 
   defp restricted_mcp_session?(%{assigns: %{mcp_claims: %{"mcp_tool_groups" => groups}}}) when is_list(groups), do: true
@@ -255,6 +254,7 @@ defmodule Atlas.MCP.Proxy do
           client_id: get_config(raw, :client_id),
           client_secret: get_config(raw, :client_secret),
           scopes: normalize_scopes(get_config(raw, :scopes, [])),
+          max_scopes: normalize_scopes(get_config(raw, :max_scopes, [])),
           authorization_params: normalize_map(get_config(raw, :authorization_params, %{})),
           token_headers: normalize_headers(get_config(raw, :token_headers, [])),
           shared_oauth: truthy?(get_config(raw, :shared_oauth, false)),
@@ -484,9 +484,9 @@ defmodule Atlas.MCP.Proxy do
 
         {:approval_required, approval} ->
           {:error,
-           "#{server.name}/#{tool_name} needs a person's approval for this exact call. " <>
-             "Ask the person you are working for to approve request #{approval.id} at " <>
-             "#{AtlasWeb.Endpoint.url()}/approvals/#{approval.id} " <>
+           "Approval needed: #{AtlasWeb.Endpoint.url()}/approvals/#{approval.id} " <>
+             "#{server.name}/#{tool_name} needs a person's approval for this exact call. " <>
+             "Ask the person you are working for to approve request #{approval.id} at that link " <>
              "(it expires at #{DateTime.to_iso8601(approval.expires_at)}), then repeat the call with identical arguments. " <>
              "Never approve it yourself."}
       end
@@ -622,6 +622,16 @@ defmodule Atlas.MCP.Proxy do
 
         {:ok, %Req.Response{status: status}} ->
           http_failure(server, status, payload["method"])
+
+        # A slow call is not an unreachable upstream: an agent told the upstream
+        # is down waits and retries the same query, when it should narrow it.
+        {:error, %Req.TransportError{reason: :timeout}} ->
+          failure(
+            "transport_error",
+            "Upstream #{server.name} did not answer within #{div(server.receive_timeout, 1000)} seconds. It is reachable but this call is too slow; narrow it (a shorter time range or more selective filters) rather than retrying it unchanged.",
+            payload["method"],
+            retryable: true
+          )
 
         {:error, _reason} ->
           failure(

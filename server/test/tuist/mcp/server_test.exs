@@ -64,6 +64,9 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_gradle_build_step" in tool_names
       assert "list_bazel_build_steps" in tool_names
       assert "get_bazel_build_step" in tool_names
+      assert "list_bazel_remote_actions" in tool_names
+      assert "get_bazel_remote_action" in tool_names
+      assert "get_bazel_remote_action_log" in tool_names
       assert "list_xcode_build_steps" in tool_names
       assert "get_xcode_build_step" in tool_names
       assert "get_build_trace" in tool_names
@@ -95,8 +98,13 @@ defmodule Tuist.MCP.ServerTest do
       assert "get_coverage_file" in tool_names
       assert "query_pulse" in tool_names
       assert "get_pulse_analytics" in tool_names
-      assert "get_pulse_error_issue" in tool_names
-      assert "get_pulse_error_event" in tool_names
+
+      for name <-
+            ~w(get_pulse_error_issue query_pulse_metrics list_pulse_labels search_pulse_logs search_pulse_traces get_pulse_trace) do
+        assert name in tool_names
+      end
+
+      refute "get_pulse_error_event" in tool_names
       assert "list_bundles" in tool_names
       assert "get_bundle" in tool_names
       assert "get_bundle_artifact_tree" in tool_names
@@ -118,7 +126,7 @@ defmodule Tuist.MCP.ServerTest do
       assert "list_previews" in tool_names
       assert "get_preview" in tool_names
       assert "get_latest_preview" in tool_names
-      assert server.version == "1.61.0"
+      assert server.version == "1.88.0"
 
       assert server.instructions =~
                "This server uses OAuth 2.0 with dynamic client registration; the client completes the standard browser authorization flow."

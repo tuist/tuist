@@ -27,11 +27,21 @@ defmodule TuistWeb.API.Schemas.Tests.TestImpact.Run do
       reason: %Schema{
         type: :string,
         description:
-          "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, or `tracked_file_changed`."
+          "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `tracked_file_changed`, or `dirty_checkout`."
       },
       matched_path: %Schema{
         type: :string,
         description: "The file that caused the fallback, such as the tracked file that changed."
+      },
+      matched_pattern: %Schema{
+        type: :string,
+        description:
+          "On `tracked_file_changed`, the tracked-file pattern `matched_path` matched: one of the build system's defaults or one of the request's `tracked_files`."
+      },
+      matched_pattern_default: %Schema{
+        type: :boolean,
+        description:
+          "Sent with `matched_pattern`: whether it's one of the build system's defaults rather than one of the request's `tracked_files`. A default can be opted out of with a `!` pattern."
       },
       counts: %Schema{
         type: :object,

@@ -1,1 +1,12 @@
 project = "tuist/cas-plugin"
+
+# `tuist cargo nextest run` reports each test's coverage, and on pull requests skips the tests
+# whose coverage on the baseline touches none of the changed files. CI runs main without
+# selection (`TUIST_TEST_SELECTIVE_TESTING=0`), so each main run records the baseline.
+[test_insights.coverage]
+upload = true
+
+[selective_testing]
+strategy = "coverage"
+# Compiled into tests with `include_bytes!`, so coverage never shows them.
+tracked_files = ["tests/fixtures/**"]

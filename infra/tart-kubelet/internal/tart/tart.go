@@ -73,6 +73,15 @@ type Client struct {
 }
 
 // New returns a Client with sensible defaults.
+//
+// It turns off Tart's auto-prune, as the macOS sandbox store does. Before a
+// pull, Tart compares the image's virtual disk size, not what the pull
+// writes, against free space and deletes cached images, oldest first, until
+// it fits (`Prune.reclaimIfNeeded`). Disks are sparse: an Xcode bundle's
+// runner image is 240 to 290 GB virtual on a host with 330 to 560 GiB free,
+// so Tart would delete images the GC keeps on purpose, such as a pool's
+// previous release, kept as its rollback target. The GC and staging's
+// roomToPull own the host's image space instead.
 func New() *Client {
 	return &Client{
 		Binary:           "/usr/local/bin/tart",
@@ -80,6 +89,7 @@ func New() *Client {
 		LogDir:           "/var/log/tart-vms",
 		EnsureGUISession: EnsureRealGUISession,
 		BackgroundPull:   []string{"/usr/sbin/taskpolicy", "-b"},
+		ExtraEnv:         []string{"TART_NO_AUTO_PRUNE=1"},
 	}
 }
 
@@ -130,8 +140,21 @@ func (s *vmSize) UnmarshalJSON(b []byte) error {
 // error and retries on its normal cadence, so a wedged op self-heals
 // instead of stranding the Pod. Package-level vars (not consts) so
 // tests can shrink them.
+//
+// A pull's deadline is the slowest link a golden can still arrive over,
+// because a killed pull starts again from nothing: it unlocks its
+// temporary directory, and the next `tart` command other than pull or
+// clone (tart-kubelet runs `tart list` and `tart get` all the time)
+// garbage-collects it. Golden pulls run outside the reconcile, one per
+// host, so a hung pull holds only that host's golden queue. Evidence: on
+// 2026-11-21 larch's ten minis pulled 55 to 62 GB images from ghcr.io at
+// about 220 Mbit/s each (2.2 Gbit/s for the site). Each needed about 37
+// minutes, so with a 20 minute deadline 133 of 159 staged pulls failed
+// and runner Pods waited on pulls for up to 50 minutes. An hour finishes
+// such a pull down to about 140 Mbit/s and matches the prewarm and follow
+// bounds (podagent's defaultPrewarmTimeout).
 var (
-	pullTimeout   = 20 * time.Minute
+	pullTimeout   = time.Hour
 	cloneTimeout  = 5 * time.Minute
 	setTimeout    = 1 * time.Minute
 	deleteTimeout = 5 * time.Minute
@@ -243,6 +266,18 @@ func (c *Client) Set(ctx context.Context, name string, cpu, memoryMB int) error 
 	ctx, cancel := context.WithTimeout(ctx, setTimeout)
 	defer cancel()
 	_, err := c.run(ctx, c.Binary, args...)
+	return err
+}
+
+// ResizeDisk grows a stopped VM's disk to sizeGB decimal gigabytes (`tart set
+// --disk-size`). Tart only grows a disk and treats the current size as a
+// no-op, so a re-run on the same clone is safe. A stacked clone grows its
+// writable overlay, which needs macOS 27 and a size aligned to the stack's
+// block size. The guest still has to grow its APFS container into the space.
+func (c *Client) ResizeDisk(ctx context.Context, name string, sizeGB int) error {
+	ctx, cancel := context.WithTimeout(ctx, setTimeout)
+	defer cancel()
+	_, err := c.run(ctx, c.Binary, "set", name, "--disk-size", fmt.Sprintf("%d", sizeGB))
 	return err
 }
 
@@ -391,6 +426,11 @@ type RunOptions struct {
 	// without a wrapper change; v1 passes at most one.
 	Disks []string
 
+	// USBDiskRequests, when set, is the host-only directory a Tart built from
+	// infra/tart-build reads USB disk hot-plug requests from
+	// (`--usb-disk-requests`, see podagent.BlockVolumes).
+	USBDiskRequests string
+
 	// VNC enables Tart's host-owned experimental VNC server while keeping
 	// the VM headless. Tart prints a one-time password; Run captures it
 	// into RunHandle and redacts it from the VM log.
@@ -497,6 +537,15 @@ func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOpti
 	} else {
 		args = append(args, "--no-graphics")
 	}
+	// Without --no-audio (and without --suspendable, which implies it), Tart
+	// bridges the guest's Apple Virtual Sound Device to the host's CoreAudio:
+	// VZHostAudioInputStreamSource (the host microphone) and
+	// VZHostAudioOutputStreamSink. On fleet hosts that made the guest's
+	// AVAudioPlayer.prepareToPlay() block ~270 s in
+	// HALC_ProxyIOContext::_TellServerAboutStreamUsage, while the same image
+	// with Tart's null speaker (sandboxes) prepares in under 0.1 s. Nobody
+	// listens to a datacenter Mac mini, so keep only the null speaker.
+	args = append(args, "--no-audio")
 	args = append(args, "--root-disk-opts", "caching=cached")
 	for _, dir := range opts.SharedDirs {
 		args = append(args, "--dir", dir)
@@ -509,6 +558,9 @@ func (c *Client) StartWithOptions(ctx context.Context, name string, opts RunOpti
 	// CoW clone, as ephemeral as the VM, so default caching is fine.
 	for _, disk := range opts.Disks {
 		args = append(args, "--disk", disk)
+	}
+	if opts.USBDiskRequests != "" {
+		args = append(args, "--usb-disk-requests", opts.USBDiskRequests)
 	}
 
 	if c.LaunchGuard != nil {

@@ -23,7 +23,10 @@ import (
 // their last Pod of it. Keeping every image on every host does not scale with
 // the catalog, so a fleet's hosts keep up to a budget of images, the catalog
 // pools' images ranked by warm floor and then by how recently their pools had
-// work, and every host holds the same top of that ranking.
+// work, and every host holds the same top of that ranking. The images macOS
+// sandboxes serve rank above all of them (sandboxTemplateLabel): a sandbox
+// template is an APFS clone of the host's golden, which costs no disk only
+// while the golden stays, and sandbox demand is not in a pool's lastDemandAt.
 //
 // The budget is per fleet, from the ConfigMaps labelled
 // `tuist.dev/runner-golden-budgets=true` (keyed by fleet, valued in images),
@@ -35,6 +38,10 @@ import (
 // golden budget.
 const goldenBudgetsLabel = "tuist.dev/runner-golden-budgets"
 
+// sandboxTemplateLabel marks the catalog pools whose Xcode macOS sandboxes
+// serve. The chart sets it from `sandboxes.macos.xcodeVersions`.
+const sandboxTemplateLabel = "tuist.dev/macos-sandbox-template"
+
 // demandBucket is the granularity of a pool's recent demand in the ranking.
 // Images whose pools had work in the same day rank by the other keys, the
 // first of which is whether the host holds them, so the images a host keeps
@@ -43,9 +50,12 @@ const demandBucket = 24 * time.Hour
 
 // goldenBudget returns how many images fleet's hosts keep, and false when no
 // budget names the fleet or it does not parse.
-func goldenBudget(ctx context.Context, k8s client.Reader, fleet string) (int, bool, error) {
+// The ConfigMaps are read in the runner namespace only: a host may list no
+// other namespace's ConfigMaps (see "Node access" in AGENTS.md). An empty
+// namespace lists every namespace.
+func goldenBudget(ctx context.Context, k8s client.Reader, namespace, fleet string) (int, bool, error) {
 	list := &corev1.ConfigMapList{}
-	if err := k8s.List(ctx, list, client.MatchingLabels{goldenBudgetsLabel: "true"}); err != nil {
+	if err := k8s.List(ctx, list, client.InNamespace(namespace), client.MatchingLabels{goldenBudgetsLabel: "true"}); err != nil {
 		return 0, false, err
 	}
 	for _, cm := range list.Items {
@@ -63,10 +73,10 @@ func goldenBudget(ctx context.Context, k8s client.Reader, fleet string) (int, bo
 }
 
 // catalog reports whether the pool follows the catalog's image for its
-// Xcode. Pools that pin an image, such as the smoke pool, are outside the
-// budget.
+// Xcode or Xcode bundle. Pools that pin an image, such as the smoke pool, are
+// outside the budget.
 func (p runnerPoolSpec) catalog() bool {
-	return p.Metadata.Labels[xcodeVersionLabel] != ""
+	return p.catalogLine() != ""
 }
 
 // imageLine is one image the catalog pools of a fleet run next (the image
@@ -81,11 +91,15 @@ type imageLine struct {
 	replicas   int32
 	lastDemand time.Time
 	held       bool
+	sandbox    bool
 }
 
 // rankImageLines returns the image lines of fleet's catalog pools, best
-// first: warm floors, then the most recent demand by demandBucket, then the
+// first: sandbox templates, then warm floors, then the most recent demand by demandBucket, then the
 // lines this host holds, then current demand, then name.
+// The deploy's staging gate (.github/scripts/runner-image-staging-gate.sh,
+// budget_excluded) ranks the same way to tell which hosts will never stage a
+// line; change both together.
 func rankImageLines(pools []runnerPoolSpec, upcoming upcomingImages, fleet string, held map[string]struct{}, now time.Time) []imageLine {
 	byNext := map[string]*imageLine{}
 	for _, pool := range pools {
@@ -105,6 +119,7 @@ func rankImageLines(pools []runnerPoolSpec, upcoming upcomingImages, fleet strin
 		if pool.Spec.Image != next {
 			line.images = append(line.images, pool.Spec.Image)
 		}
+		line.sandbox = line.sandbox || pool.Metadata.Labels[sandboxTemplateLabel] == "true"
 		line.floor += pool.warmFloor()
 		line.replicas += pool.Spec.Replicas
 		if d := pool.Status.LastDemandAt; d != nil && d.After(line.lastDemand) {
@@ -124,6 +139,9 @@ func rankImageLines(pools []runnerPoolSpec, upcoming upcomingImages, fleet strin
 	}
 	sort.Slice(lines, func(i, j int) bool {
 		a, b := lines[i], lines[j]
+		if a.sandbox != b.sandbox {
+			return a.sandbox
+		}
 		if (a.floor > 0) != (b.floor > 0) {
 			return a.floor > 0
 		}

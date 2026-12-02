@@ -4,6 +4,39 @@ This chart deploys the Tuist server, cache service, processor, and optional serv
 
 Noora Storybook ships from the standalone `infra/helm/noora-storybook/` chart so it can keep an independent deployment workflow.
 
+## Symptoms authentication
+
+`server.symptoms.enabled` enables symptom-log sync and projects a pod-bound
+ServiceAccount token into the server at `/var/run/secrets/tuist-symptoms-api/token`.
+The kubelet rotates it with audience `tuist-symptoms-api` and a 3600-second
+lifetime; `TUIST_SYMPTOMS_TOKEN_PATH` points to that file. No Symptoms API token
+comes from the server-config ExternalSecret, and enabling sync does not require
+`server.config.managedSecrets`.
+
+Set `server.symptoms.url` to the evaluator Service. In the
+[evaluator chart](../symptoms/README.md), set `tuist.namespace` and
+`tuist.serviceAccount` to this server's exact Pod principal. Managed-common values
+set `server.serviceAccount.name: tuist-server`. With release `tuist` and
+`server.serviceAccount.create: true` but no name override, the helper instead
+generates `tuist-tuist-server`.
+Custom releases, fullname overrides, and `server.serviceAccount.name` require
+matching evaluator values. The evaluator verifies this principal with TokenReview
+for the fixed API audience, using only `create tokenreviews` RBAC.
+
+The reverse direction still uses audience `tuist-symptoms-state`: configure
+`server.symptoms.evaluatorNamespace` and `evaluatorServiceAccount` for the exact
+evaluator principal. Managed staging and production enable server sync for their
+configured Pulse accounts. Canary keeps sync disabled until a Pulse account is
+enrolled there. Evaluator paging remains disabled in every managed environment.
+
+## Conversation runtime cutover
+
+The conversation runtime belongs to the standalone headless Luft API/auth server in `infra/helm/luft-server/`. This chart no longer deploys the dedicated `Tuist.Agents`/Threads workers, their HPA or PDB, or the server delegation flag. Old `agents` values do not recreate those resources. Sandbox agent sessions and sandbox/runner infrastructure are separate and remain in Tuist.
+
+**Removing these templates is not approval to perform the live cutover.** An authorized operator must stop new conversation work and quiesce all old writers, including the dedicated production agents pods, before taking the offline export. Draining one pod while others can reclaim its leases is not quiescence; account for old web-hosted sessions as well. Resolve or explicitly retain uncertain external-tool effects rather than replaying them. Keep the old runtime stopped throughout export/import, preserve customer/author identity and delegation bindings, validate the imported state, and only then admit work in Luft. Never run both runtimes against the migrated conversations. A rollback after Luft accepts writes requires data reconciliation, not just a Helm rollback.
+
+Deploying this chart removes the old worker resources from the release; it does not export/import their data or prove that outstanding work has drained. Schedule that removal with the offline migration, rather than letting an ordinary server rollout trigger it early. Do not delete Tuist's personal AI/MCP credentials or sandbox/runner resources as part of this cutover.
+
 ## Infrastructure dependencies
 
 - `postgresql`
@@ -57,8 +90,12 @@ server:
 ## Kura analytics
 
 Managed environments enable `kuraController.analytics.enabled`. The chart
-syncs `CACHE_API_KEY/password` from the same secret store used by the server
-into `kura-shared-secrets` as `KURA_ANALYTICS_SIGNING_KEY`, alongside
+syncs Kura's webhook signing key into `kura-shared-secrets` as
+`KURA_ANALYTICS_SIGNING_KEY`: the first entry of the `keys` field of the
+`kuraController.analytics.signingKeyItem` 1Password item, which the server
+accepts alongside the Kamal cache's `CACHE_API_KEY` (as
+`TUIST_KURA_ANALYTICS_SIGNING_KEYS`), or `CACHE_API_KEY/password` itself
+while that value is unset. It is synced alongside
 `KURA_ANALYTICS_SERVER_URL` pointing to the server's internal Service in
 absolute form, so a Kura node outside the control plane's region does not
 spend a WAN round trip per search domain resolving it. Both
@@ -81,39 +118,31 @@ managed shared Secret, using the same signing key as their server.
 
 ## Organization Pulse dashboard
 
-Production connects the organization dashboard to the private
-`pulse.observability.svc.cluster.local:4000` Service, tenant `tuist`, with stable
-account ID `3` (not organization ID `1`). `server.config.pulse.enabled` syncs
-the existing `PULSE_TOKEN/password` field from the environment's 1Password
-vault through the server-config ExternalSecret. Verify that source exists and
-its Pulse ExternalSecret is Ready before enabling this mapping: a missing
-field fails the shared server-config sync. No token is stored in chart values.
-The connection is disabled by default and in canary.
+Staging and production configure a reader; canary has none.
+`server.config.pulse.enabled` syncs the existing `PULSE_TOKEN/password` field
+from the environment's 1Password vault through the server-config
+ExternalSecret. Verify that source exists before enabling this mapping: a
+missing field fails the shared server-config sync. The `pulse` release's
+`pulse-dashboard-auth` ExternalSecret reads the same field, so it being Ready
+proves the source. No token is stored in chart values.
 
-Staging uses the Greptime reader at
-`http://greptimedb.observability.svc.cluster.local:4000`, database `public`,
-with stable account ID `2`, the staging `tuist` account. It uses the same
-environment-scoped `PULSE_TOKEN/password` source, authenticated as the readonly
-`dashboard` user. The managed staging overlay owns this configuration; do not
-patch the Deployment separately. After deploying a reader-capable server image,
-confirm the live account still resolves to ID `2` before enabling only that
-account's `pulse` actor gate in staging. Never use production's ID `3` there.
+Both read the `pulse` release at
+`http://pulse.observability.svc.cluster.local:4000`, database `public`, as the
+readonly `dashboard` user, with the environment's stable `tuist` account ID:
+`2` in staging and `3` in production (not production's organization ID `1`).
+Never swap the two. The managed overlays own this configuration; do not patch
+the Deployment separately. The Pulse chart admits the server only when deployed
+with `dashboard=true`. Enable only that account's `pulse` actor gate, never the
+flag globally, and confirm the live account still resolves to the configured
+ID first. Disable the account gate to withdraw access without touching Pulse or
+telemetry collection. The server reads the token from its environment at
+startup, so after rotating `PULSE_TOKEN/password` and letting ESO reconcile,
+roll the server replicas as well as Pulse.
 Verify metrics, logs and traces (both tables and analytics) on every serving
 replica, and verify other accounts and non-members remain denied. Log/span
 queries are literal text searches, with `*` selecting all; Errors are not
 supported by this backend. Configuring the connection alone does not enable
 the feature flag or constitute a successful live-reader verification.
-
-For production, after the normal server deployment cascade, verify the server-config
-ExternalSecret is Ready and every web replica has the three non-secret
-`TUIST_PULSE_*` connection settings. Enable only the `pulse` actor gate for
-account `3` through the audited feature-flag operator API, then verify the four
-dashboard pages and MCP tools as a current Tuist member. The flag and current
-membership are required even when the connection is configured. Do not enable
-the flag globally. Rotate the vault token through the existing Pulse credential
-procedure, wait for ESO reconciliation, and roll the server replicas to reload
-their environment token. Disable the account gate to withdraw access without
-removing the shared Pulse service or affecting telemetry collection.
 
 ## Local validation
 

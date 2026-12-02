@@ -14,17 +14,19 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 | [codebase-search/](codebase-search/AGENTS.md) | Bounded hosted source-code search |
 | [cache/](cache/AGENTS.md) | Cache service |
 | [registry/](registry/AGENTS.md) | Stateless package registry read frontend |
-| [pulse/](pulse/AGENTS.md) | Headless observability, alerting, and reliability backend |
+| [pulse/](pulse/AGENTS.md) | Pulse, Tuist's observability database |
 | [kura/](kura/AGENTS.md) | Rust distributed cache mesh |
 | [cas-plugin/](cas-plugin/AGENTS.md) | Xcode CAS plugin and per-machine proxy |
 | [tuist_ex/](tuist_ex/AGENTS.md) | Elixir build and test instrumentation |
 | [condukt/](condukt/AGENTS.md) | Elixir agent framework and native sandboxes |
 | [tuist_common/](tuist_common/AGENTS.md) | Shared Elixir utilities |
 | [atlas/](atlas/AGENTS.md) | Internal operations app |
-| [atlas-native/](atlas-native/AGENTS.md) | Once-based Rust, Android, and iOS Atlas clients |
 | [gradle/](gradle/AGENTS.md) | Gradle plugin |
 | [app/](app/AGENTS.md), [android/](android/AGENTS.md) | Companion apps |
-| [noora/](noora/AGENTS.md) | Phoenix component library and Storybook |
+| [luft/](luft/AGENTS.md) | Luft, the Rust-core client built alongside the companion apps |
+| [luft-server/](luft-server/AGENTS.md) | Luft's API at `luft.work/api`, an OpenID Connect relying party of Tuist |
+| [noora/](noora/AGENTS.md) | Phoenix component library and Storybook, documented at `tuist.dev/noora` |
+| [socials/](socials/AGENTS.md) | Noora-designed image cards for posts on X and LinkedIn |
 | [slack/](slack/AGENTS.md) | Public Slack invitation app |
 | [tuist-ops/](tuist-ops/AGENTS.md) | Internal operations and access approvals |
 | [kube-impersonator/](kube-impersonator/AGENTS.md) | Kubernetes access policy sidecar |
@@ -40,11 +42,12 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 
 - Do not edit generated `CHANGELOG.md` files.
 - Edit English source content only. Never edit translation `.po` files or the
-  apps' non-English string catalogs; the Glossia GitHub App owns them. Gettext
+  apps' non-English string catalogs; the l10n translation workflow owns them. Gettext
   `.pot` templates may be updated.
 - Keep Swift project prefix mapping enabled. Resolve test fixtures and snapshots
   through `TuistTestSupport` and the runtime checkout (`TUIST_CONFIG_SRCROOT`), not
   compiler-remapped `#file` or `#filePath` paths.
+- Persist Luft product data in Luft, including conversations, prompts, settings, integrations and execution state. Tuist's role for Luft is limited to identities, organizations and sandbox provisioning; do not add Luft product persistence to Tuist.
 - When changing stored customer data (schemas, relationships, object-storage
   layouts, collection, or retention), update `server/data-export.md`. See
   `server/AGENTS.md` for the required export documentation details.
@@ -58,8 +61,8 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 
 Use conventional commits with the affected subsystem as scope, for example
 `fix(cli): resolve cache artifact upload issue`. Established scopes are `app`,
-`android`, `server`, `atlas`, `atlas-native`, `codebase-search`, `cache`, `registry`,
-`slack`, `pulse`, `kura`, `cli`, `tuist-ex`, `noora`, `condukt`, `skills`, `search`, `status`,
+`android`, `server`, `atlas`, `codebase-search`, `cache`, `registry`, `code`,
+`slack`, `pulse`, `kura`, `luft-server`, `cli`, `tuist-ex`, `noora`, `condukt`, `skills`, `search`, `status`,
 `grafana-datasource`, `docs`, and `handbook`.
 
 PR descriptions must explain what changed, why, the root cause for fixes, relevant

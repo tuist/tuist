@@ -453,7 +453,8 @@ begin
   quarantine["skipped"] = [test_case.call(package, "tests", "optionally_fails", "skipped"),
                              test_case.call(docs_module, "doctests", "src/lib.rs - answer (line 12)", "skipped")]
   skipped = run.call("skip-quarantine", ["test", "--offline"], 0, 10, env: { "TUIST_FIXTURE_FAIL" => "1" })
-  check(!skipped[1].include?("test tests::optionally_fails ..."), "Skipped unit test ran")
+  # Tuist's test runner reports a quarantined test as ignored instead of running it.
+  check(skipped[1].include?("test tests::optionally_fails ... ignored\n"), "Skipped unit test ran")
   check(!skipped[1].include?("test src/lib.rs - answer (line 12)"), "Skipped doctest ran")
   skipped_report = requests.reverse.find { |item| item["kind"] == "tests" }.fetch("payload")
   check(skipped_report.fetch("test_modules").flat_map { |mod| mod.fetch("test_cases") }.count { |test| test["is_quarantined"] && test["status"] == "skipped" } == 2,
@@ -545,7 +546,10 @@ begin
     started = Time.now
     begin
       tick = scenario == "periodic-descendant" ? "1" : nil
-      run.call(scenario, ["test", "--offline", "tests::passes"], 0, nil,
+      # Tuist's test runner gives each test process output files of its own, so a descendant it leaves behind
+      # holds those instead of Cargo's pipes, and the run's report is complete. The periodic writer's output, which
+      # reaches stderr without a newline, runs into Cargo's next heading, so that run's report stays ambiguous.
+      run.call(scenario, ["test", "--offline", "tests::passes"], 0, tick.nil? ? 1 : nil,
                env: { "TUIST_FIXTURE_LEAK_PID" => leak_pid, "TUIST_FIXTURE_TICK" => tick })
       check(Time.now - started < 10, "Wrapper waited for the background descendant")
     ensure
@@ -564,7 +568,8 @@ begin
   manifest = File.join(checkout, "Cargo.toml")
   File.write(manifest, File.read(manifest).sub("[workspace]", "[workspace]\nmembers = [\"crates/member\"]\ndefault-members = [\".\"]"))
   run.call("selected-member", ["test", "--offline", "-p", "reporting-member"], 0, 2)
-  run.call("ambiguous-workspace", ["test", "--offline", "--workspace"], 0, nil)
+  # Since Cargo 1.100 each binary lives under its package's directory, which tells the two `api` targets apart.
+  run.call("ambiguous-workspace", ["test", "--offline", "--workspace"], 0, 12)
   workspace_manifest = File.read(manifest)
   member_manifest = File.join(member, "Cargo.toml")
   member_source = File.join(member, "src", "lib.rs")
@@ -582,8 +587,11 @@ begin
     run.call("single-package-feature-control", ["test", "--offline", "-p", "reporting-member", "--lib"], 0, 1)
     quarantine["muted"] = []
     quarantine["skipped"] = [test_case.call(package, "tests", "optionally_fails", "skipped")]
-    rejected = run.call("workspace-skip-feature-safety", ["test", "--offline", "--workspace", "--lib"], 1, nil, build: nil)
-    check(rejected[2].include?("preserve feature unification") && test_lines.call(rejected[1]).empty?, "Unsafe workspace skip selection was not rejected")
+    # Tuist's test runner skips within the one Cargo command, which keeps the workspace's feature unification: the
+    # run fails as the native one does, and the quarantined test is reported as ignored.
+    unified = run.call("workspace-skip-feature-safety", ["test", "--offline", "--workspace", "--lib", "--no-fail-fast"], 101, 4,
+                       failures: 1)
+    check(unified[1].include?("test tests::optionally_fails ... ignored\n"), "Workspace skip selection ran a quarantined test")
     run.call("default-member-skip", ["test", "--offline", "--lib"], 0, 3, env: { "TUIST_FIXTURE_FAIL" => "1" })
     run.call("workspace-shard-feature-safety", ["test", "--offline", "--workspace", "--lib", "--no-run", "--shard-total", "2"], 1, nil,
              env: { "TUIST_SHARD_REFERENCE" => "workspace-unsafe" }, build: nil)

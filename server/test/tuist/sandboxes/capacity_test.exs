@@ -64,6 +64,16 @@ defmodule Tuist.Sandboxes.CapacityTest do
     test "charges guest memory plus the VMM overhead and keeps a daemon reserve" do
       assert Capacity.charge_bytes(%{memory_mb: 4096}) == 4096 * @mib + 64 * @mib
       assert Capacity.pause_bytes(%{memory_mb: 4096}) == 4096 * @mib
+      # A bursting sandbox is charged its request until a report shows its
+      # VM holding more, then what it holds; its memory image is the whole guest.
+      bursting = %{memory_mb: 4096, memory_limit_mb: 16_384}
+      assert Capacity.charge_bytes(bursting) == 4096 * @mib + 64 * @mib
+      assert Capacity.charge_bytes(Map.put(bursting, :metered_memory_bytes, 1024 * @mib)) == 4096 * @mib + 64 * @mib
+      assert Capacity.charge_bytes(Map.put(bursting, :metered_memory_bytes, 9000 * @mib)) == 9000 * @mib
+      assert Capacity.pause_bytes(bursting) == 16_384 * @mib
+      assert Capacity.request_bytes(bursting) == 4096 * @mib + 64 * @mib
+      # Without a limit the guest cannot burst: its request bounds it.
+      assert Capacity.charge_bytes(%{memory_mb: 4096, metered_memory_bytes: 9000 * @mib}) == 4096 * @mib + 64 * @mib
       assert Capacity.memory_budget_bytes(%{capacity: %{memory_bytes: 20 * @gib}}) == 20 * @gib - 512 * @mib
       assert Capacity.memory_budget_bytes(%{capacity: %{}}) == :unbounded
     end
@@ -79,17 +89,106 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
       assert Capacity.reserved_bytes(node) == (1024 + 2048 + 4096) * @mib + 3 * 64 * @mib
     end
+
+    test "reserved_bytes/1 charges bursting sandboxes what they hold past their request", %{template: template} do
+      node = node_name()
+
+      for {limit, used} <- [{16_384, 9000 * @mib}, {16_384, 1024 * @mib}, {16_384, nil}, {nil, 9000 * @mib}] do
+        sandbox_fixture(
+          template: template,
+          node_name: node,
+          memory_mb: 4096,
+          memory_limit_mb: limit,
+          metered_memory_bytes: used
+        )
+      end
+
+      # The first holds 9000 MiB; the rest are charged their 4 GiB request.
+      assert Capacity.reserved_bytes(node) == 9000 * @mib + 3 * (4096 + 64) * @mib
+    end
+
+    test "a warm archive restore is charged its stored memory until its node reports it loaded", %{template: template} do
+      node = node_name()
+      memory = %{"tail_offset" => 1, "tail_sha256" => "x", "compat" => "c", "memory_bytes" => 15_000 * @mib}
+
+      restore = fn state, memory, used ->
+        sandbox_fixture(
+          template: template,
+          state: state,
+          node_name: node,
+          memory_mb: 8192,
+          memory_limit_mb: 16_384,
+          metered_memory_bytes: used,
+          archive_memory: memory
+        )
+      end
+
+      # Placed and booting, then running while the memory loads: the stored
+      # 15,000 MiB, not the 8 GiB request nor the 1 GiB it held at its pause.
+      creating = restore.(:creating, memory, 1024 * @mib)
+      loading = restore.(:running, Map.put(memory, "loading_since", "2026-12-01T09:22:00Z"), 1024 * @mib)
+      # Loaded: back to max(request, use).
+      loaded = restore.(:running, Map.put(memory, "loaded", true), 1024 * @mib)
+      # A restore of a memory smaller than the request keeps the request.
+      small = restore.(:creating, Map.put(memory, "memory_bytes", 1024 * @mib), nil)
+
+      assert Capacity.charge_bytes(creating) == (15_000 + 64) * @mib
+      assert Capacity.charge_bytes(loading) == (15_000 + 64) * @mib
+      assert Capacity.charge_bytes(loaded) == (8192 + 64) * @mib
+      assert Capacity.charge_bytes(small) == (8192 + 64) * @mib
+
+      assert Capacity.reserved_bytes(node) ==
+               Enum.sum(Enum.map([creating, loading, loaded, small], &Capacity.charge_bytes/1))
+    end
   end
 
   describe "place/1" do
-    test "reserves the ready node with the most free memory", %{template: template} do
+    test "packs sandboxes onto the node already running the most of them while it has room", %{template: template} do
+      # Each node budgets 20 GiB less the 512 MiB daemon reserve.
       busy = connect(node_name(), template)
       free = connect(node_name(), template)
       sandbox_fixture(template: template, state: :running, node_name: busy, memory_mb: 8192)
       sandbox = new_sandbox(template)
 
-      assert {:ok, ^free} = Capacity.place(sandbox)
-      assert %Sandbox{node_name: ^free, state: :creating} = Repo.reload!(sandbox)
+      assert {:ok, ^busy} = Capacity.place(sandbox)
+      assert %Sandbox{node_name: ^busy, state: :creating} = Repo.reload!(sandbox)
+
+      # 8 + 4 + 4 GiB plus overheads still fits; another 4 GiB does not.
+      assert {:ok, ^busy} = Capacity.place(new_sandbox(template))
+      assert {:ok, ^free} = Capacity.place(new_sandbox(template))
+    end
+
+    test "place/3 takes a preferred node with room over a freer one, and passes over a full one", %{template: template} do
+      free = connect(node_name(), template)
+      holder = connect(node_name(), template)
+      sandbox_fixture(template: template, state: :running, node_name: holder, residency_work_id: "work", memory_mb: 8192)
+
+      assert {:ok, ^holder} = Capacity.place(new_sandbox(template), fn _node -> true end, prefer: [holder])
+
+      # (8192 + 4096 + 4096 + 3 x 64) MiB leaves less than a fourth sandbox's
+      # charge on the holder's 19.5 GiB budget, and its residents are busy.
+      sandbox_fixture(template: template, state: :running, node_name: holder, residency_work_id: "work", memory_mb: 4096)
+      reject(&Nodes.call/4)
+      sandbox = new_sandbox(template)
+
+      assert {:ok, ^free} = Capacity.place(sandbox, fn _node -> true end, prefer: [holder])
+      assert %Sandbox{node_name: ^free} = Repo.reload!(sandbox)
+    end
+
+    test "place/3 takes an avoided node only when no other can take the sandbox", %{template: template} do
+      origin = connect(node_name(), template)
+      other = connect(node_name(), template)
+      # The origin is the freer node, which place/1 would pick.
+      sandbox_fixture(template: template, state: :running, node_name: other, residency_work_id: "work", memory_mb: 4096)
+
+      assert {:ok, ^other} = Capacity.place(new_sandbox(template), fn _node -> true end, avoid: [origin])
+
+      # (4096 + 4096 + 4096 + 3 x 64) MiB leaves no room for a fourth on
+      # the other node's 19.5 GiB budget, and its residents are busy.
+      sandbox_fixture(template: template, state: :running, node_name: other, residency_work_id: "work", memory_mb: 8192)
+      reject(&Nodes.call/4)
+
+      assert {:ok, ^origin} = Capacity.place(new_sandbox(template), fn _node -> true end, avoid: [origin])
     end
 
     test "answers no_node when no connected node has the template ready", %{template: template} do
@@ -229,10 +328,132 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
     end
 
+    test "reserves an errored jail the node measured at its measured bytes, with no growth", %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+
+      node =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: %{available_bytes: 500 * @gib, budget_bytes: 50 * @gib}
+        })
+
+      sandbox_fixture(template: template, state: :running, node_name: node, memory_mb: 4096, workspace_gb: 10)
+
+      errored =
+        sandbox_fixture(template: template, state: :error, node_name: node, memory_mb: 4096, workspace_gb: 10)
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+
+      info =
+        info
+        |> Map.put(:name, node)
+        |> Map.put(:sandboxes, [
+          %{id: errored.id, state: "error", disk_bytes: 3 * @gib, template: template, memory_mb: 4096, workspace_gb: 10}
+        ])
+
+      ceiling = 8 * @gib + 10 * @gib + 4 * @gib + 64 * @mib
+      assert Capacity.reserved_disk_bytes(info) == ceiling + 3 * @gib
+    end
+
+    test "reserves a bursting sandbox's memory image at its request or its VM's use, never at the guest's size",
+         %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+
+      node =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: %{available_bytes: 500 * @gib, budget_bytes: 80 * @gib}
+        })
+
+      bursting = [template: template, state: :running, node_name: node, memory_mb: 4096, memory_limit_mb: 16_384]
+      sandbox_fixture(bursting)
+      sandbox_fixture(Keyword.put(bursting, :metered_memory_bytes, 1 * @gib))
+      sandbox_fixture(Keyword.put(bursting, :metered_memory_bytes, 6 * @gib))
+      sandbox_fixture(Keyword.put(bursting, :metered_memory_bytes, 20 * @gib))
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+      disks = 8 * @gib + 10 * @gib + 64 * @mib
+
+      # Unmeasured and under its request: the 4 GiB request. Bursting: the
+      # 6 GiB its VM held. Past the guest: the 16 GiB guest.
+      assert Capacity.reserved_disk_bytes(Map.put(info, :name, node)) ==
+               4 * disks + 4 * @gib + 4 * @gib + 6 * @gib + 16 * @gib
+    end
+
+    test "reserves a paused sandbox's measured use plus one resume's growth, and its ceiling while unmeasured or running",
+         %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+      node = node_name()
+      sized = [template: template, node_name: node, memory_mb: 4096, workspace_gb: 10]
+      small = sandbox_fixture([state: :paused] ++ sized)
+      large = sandbox_fixture([state: :paused] ++ sized)
+      unmeasured = sandbox_fixture([state: :paused] ++ sized)
+      running = sandbox_fixture([state: :running] ++ sized)
+
+      connect(node, template, %{
+        templates: templates,
+        disk: %{available_bytes: 500 * @gib, budget_bytes: 200 * @gib},
+        sandboxes: [
+          %{id: small.id, state: "paused", disk_bytes: 2 * @gib},
+          %{id: large.id, state: "paused", disk_bytes: 5 * @gib},
+          %{id: unmeasured.id, state: "paused"},
+          %{id: running.id, state: "running", disk_bytes: @gib}
+        ]
+      })
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+      ceiling = 8 * @gib + 10 * @gib + 4 * @gib + 64 * @mib
+
+      # 2 + 5 GiB used, the small one's growth back to its ceiling, and the
+      # ceilings of the unmeasured and the running sandbox.
+      assert Capacity.reserved_disk_bytes(Map.put(info, :name, node)) ==
+               2 * @gib + 5 * @gib + (ceiling - 2 * @gib) + 2 * ceiling
+    end
+
+    test "resumes a measured paused sandbox only while the budget takes its ceiling back", %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+      node = node_name()
+      sized = [template: template, state: :paused, node_name: node, memory_mb: 4096, workspace_gb: 10]
+      first = sandbox_fixture(sized)
+      second = sandbox_fixture(sized)
+
+      # Two ceilings of 22 GiB do not fit 30 GiB, but their use and one
+      # resume's growth do.
+      connect(node, template, %{
+        templates: templates,
+        disk: %{available_bytes: 500 * @gib, budget_bytes: 30 * @gib},
+        sandboxes: [
+          %{id: first.id, state: "paused", disk_bytes: 2 * @gib},
+          %{id: second.id, state: "paused", disk_bytes: 2 * @gib}
+        ]
+      })
+
+      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(first)
+      assert {:error, :no_capacity} = Capacity.admit(second)
+      assert %Sandbox{state: :paused} = Repo.reload!(second)
+    end
+
     test "answers no_capacity when every ready node is out of disk", %{template: template} do
       connect(node_name(), template, %{disk: %{available_bytes: 1 * @gib, sandboxes_bytes: 0, budget_bytes: 0}})
 
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
+    end
+
+    test "keeps the kubelet's 15% of the filesystem free", %{template: template} do
+      # 140 GiB free fits a memory image, but not beside the 150 GiB the
+      # kubelet needs free on a 1000 GiB filesystem.
+      connect(node_name(), template, %{
+        disk: %{total_bytes: 1000 * @gib, available_bytes: 140 * @gib, sandboxes_bytes: 0, budget_bytes: 0}
+      })
+
+      assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
+
+      roomy =
+        connect(node_name(), template, %{
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 200 * @gib, sandboxes_bytes: 0, budget_bytes: 0}
+        })
+
+      assert {:ok, ^roomy} = Capacity.place(new_sandbox(template))
     end
   end
 
@@ -322,10 +543,12 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(sandbox)
     end
 
-    test "marks the sandbox resuming without budgeting when its node is not connected", %{template: template} do
+    test "refuses a resume whose node is not connected and leaves it paused", %{template: template} do
       sandbox = sandbox_fixture(template: template, state: :paused, node_name: node_name(), memory_mb: 4096)
 
-      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(sandbox)
+      assert {:error, :not_connected} = Capacity.admit(sandbox)
+      assert Repo.reload!(sandbox).state == :paused
+      assert Capacity.reserved_bytes(sandbox.node_name) == 0
     end
   end
 
@@ -463,6 +686,56 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.memory_limit_bytes(node_info(node)) == 9 * @gib
     end
 
+    test "grows a preferred node's carve-out over a freer node's", %{template: template} do
+      free = connect_elastic(template)
+      holder = connect_elastic(template)
+      set_grant(holder, allocation_free_bytes: 20 * @gib)
+      resident(template, free)
+      resident(template, holder)
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", "sandboxd-" <> node, bytes ->
+        :ok = Nodes.update(node, %{capacity: %{memory_bytes: bytes, cpus: 16}})
+        {:ok, %{}}
+      end)
+
+      assert {:ok, ^holder} = Capacity.place(new_sandbox(template), fn _node -> true end, prefer: [holder])
+      assert Repo.get(SandboxNode, holder).memory_limit_bytes == 9 * @gib
+      assert Repo.get(SandboxNode, free).memory_limit_bytes == 8 * @gib
+    end
+
+    test "grows a preferred node's carve-out before taking another node's room", %{template: template} do
+      free = connect_elastic(template)
+      holder = connect_elastic(template)
+      resident(template, holder)
+      apply_resizes(holder)
+
+      # The free node holds the newcomer as it is; the holder needs 9 GiB.
+      assert {:ok, ^holder} = Capacity.place(new_sandbox(template), fn _node -> true end, prefer: [holder])
+      assert Repo.get(SandboxNode, holder).memory_limit_bytes == 9 * @gib
+      assert Repo.get(SandboxNode, free).memory_limit_bytes == 8 * @gib
+    end
+
+    test "an admission growth goes to a preferred node over a freer one", %{template: template} do
+      free = connect_elastic(template)
+      holder = connect_elastic(template)
+      set_grant(holder, allocation_free_bytes: 20 * @gib)
+      resident(template, free)
+      resident(template, holder)
+      agent_environment = agent_environment_fixture(template: template)
+      test_pid = self()
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, pod, _bytes ->
+        send(test_pid, {:resized, pod})
+        {:ok, %{}}
+      end)
+
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod -> {:ok, %{"status" => applied_status("9Gi")}} end)
+
+      assert Capacity.admissible?(agent_environment, "sesn_new", prefer: [holder])
+      assert_received {:resized, "sandboxd-" <> ^holder}
+      refute_received {:resized, "sandboxd-" <> ^free}
+    end
+
     test "pauses idle sandboxes before it grows", %{template: template} do
       node = connect_elastic(template)
       idle = sandbox_fixture(template: template, state: :running, node_name: node, memory_mb: 4096)
@@ -507,6 +780,71 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
     end
 
+    test "grow_for_bursts/1 grows the carve-out by a step once bursts leave it less than one", %{template: template} do
+      node = connect_elastic(template)
+      apply_resizes(node)
+
+      bursting =
+        sandbox_fixture(
+          template: template,
+          node_name: node,
+          memory_mb: 4096,
+          memory_limit_mb: 16_384,
+          metered_memory_bytes: 6 * @gib
+        )
+
+      # 6 GiB + the 512 MiB reserve leave the 8 GiB carve-out more than a step.
+      assert Capacity.grow_for_bursts(node) == :unchanged
+      assert Repo.get(SandboxNode, node).memory_limit_bytes == 8 * @gib
+
+      # At 7 GiB they do not: a step more, rounded up to whole GiB.
+      bursting |> Ecto.Changeset.change(metered_memory_bytes: 7 * @gib) |> Repo.update!()
+      assert {:ok, _node} = Capacity.grow_for_bursts(node)
+      assert Repo.get(SandboxNode, node).memory_limit_bytes == 9 * @gib
+    end
+
+    test "grow_for_bursts/1 pauses idle sandboxes, the most over their request first, when the carve-out cannot grow",
+         %{template: template} do
+      node = connect_elastic(template)
+      # CI holds the rest of the host: the grant refuses any growth.
+      set_grant(node, allocation_memory_bytes: 8 * @gib, allocation_free_bytes: 0)
+      reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+      burst = fn opts -> sandbox_fixture([template: template, node_name: node, memory_mb: 1024] ++ opts) end
+
+      # An active turn bursting: never paused, however far above its request.
+      active = burst.(residency_work_id: "work", memory_limit_mb: 8192, metered_memory_bytes: 2 * @gib)
+      # Idle: at its request (longest idle), and two bursting by 1.5 and 2.5 GiB.
+      at_request = burst.(last_active_at: DateTime.add(DateTime.utc_now(), -3600, :second))
+      small = burst.(memory_limit_mb: 8192, metered_memory_bytes: div(5 * @gib, 2) + 64 * @mib)
+      large = burst.(memory_limit_mb: 8192, metered_memory_bytes: div(7 * @gib, 2) + 64 * @mib)
+
+      paused = :ets.new(:paused, [:public, :bag])
+
+      stub(Nodes, :call, fn ^node, "pause", %{sandbox_id: id}, _opts ->
+        :ets.insert(paused, {id})
+        {:ok, %{}}
+      end)
+
+      # 2 + 1.06 + 2.56 + 3.56 GiB + the reserve and a step need about
+      # 2.7 GiB past the 8 GiB carve-out: pausing the one furthest above its
+      # request frees 3.56 GiB.
+      assert {:relieved, _freed} = Capacity.grow_for_bursts(node)
+      assert paused |> :ets.tab2list() |> Enum.map(&elem(&1, 0)) |> Enum.sort() == [large.id]
+      assert %Sandbox{state: :running} = Repo.reload!(active)
+      assert %Sandbox{state: :running} = Repo.reload!(at_request)
+      assert %Sandbox{state: :running} = Repo.reload!(small)
+      assert Repo.get!(SandboxNode, node).memory_limit_bytes == 8 * @gib
+
+      # With only the active turn left above its request and nothing idle,
+      # the burst waits in its guest.
+      for idle <- [at_request, small],
+          do: idle |> Ecto.Changeset.change(residency_work_id: "w-#{idle.id}") |> Repo.update!()
+
+      active |> Ecto.Changeset.change(metered_memory_bytes: 9 * @gib) |> Repo.update!()
+      assert {:error, :no_capacity} = Capacity.grow_for_bursts(node)
+      assert %Sandbox{state: :running} = Repo.reload!(active)
+    end
+
     test "grows the node a paused sandbox resumes on", %{template: template} do
       node = connect_elastic(template)
       resident(template, node)
@@ -515,6 +853,44 @@ defmodule Tuist.Sandboxes.CapacityTest do
 
       assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
       assert Capacity.memory_limit_bytes(node_info(node)) == 9 * @gib
+    end
+
+    test "a resume waits out a deferred growth while the grant offers the memory", %{template: template} do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      {:ok, polls} = Agent.start_link(fn -> 0 end)
+
+      # Deferred past the first growth's wait, then applied once an idle
+      # runner on the node is gone.
+      stub(KubernetesClient, :get_pod, fn "tuist-sandboxes", _pod ->
+        if Agent.get_and_update(polls, &{&1, &1 + 1}) == 3,
+          do: :ok = Nodes.update(node, %{capacity: %{memory_bytes: 9 * @gib, cpus: 16}})
+
+        {:ok, %{"status" => deferred_status()}}
+      end)
+
+      assert {:ok, %Sandbox{state: :resuming}} = Capacity.admit(paused)
+    end
+
+    test "a resume stops waiting for a deferred growth once CI reclaims the node", %{template: template} do
+      node = connect_elastic(template)
+      resident(template, node)
+      paused = sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+      # CI reserves the host right after the kubelet defers the growth.
+      stub(KubernetesClient, :get_pod, fn _namespace, _pod ->
+        set_grant(node, allocation_reclaim: true)
+        {:ok, %{"status" => deferred_status()}}
+      end)
+
+      started = System.monotonic_time(:millisecond)
+
+      assert {:error, :no_capacity} = Capacity.admit(paused)
+      # The test config waits up to a second for a deferral the grant backs.
+      assert System.monotonic_time(:millisecond) - started < 500
+      assert %Sandbox{state: :paused} = Repo.reload!(paused)
     end
 
     test "admits a work item once a growth for it is reported, and not before", %{template: template} do
@@ -567,6 +943,26 @@ defmodule Tuist.Sandboxes.CapacityTest do
       # Two 4160 MiB guests plus the reserve round up to 9 GiB.
       assert {:ok, limit} = Capacity.shrink(node_info(node))
       assert limit == 9 * @gib
+    end
+
+    test "keeps room for an agent sandbox that paused a moment ago, until CI needs it", %{template: template} do
+      node = connect_elastic(template, %{capacity: %{memory_bytes: 16 * @gib, cpus: 16}})
+      insert_row(node, "sandboxd-" <> node, 16 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
+      resident(template, node)
+      ago = fn seconds -> DateTime.add(DateTime.utc_now(:second), -seconds, :second) end
+      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096, paused_at: ago.(60))
+      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096, paused_at: ago.(600))
+      stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+
+      # The running guest and the one paused a minute ago (2 × 4160 MiB plus
+      # the reserve) round up to 9 GiB; the one paused ten minutes ago is not kept.
+      assert {:ok, limit} = Capacity.shrink(node_info(node))
+      assert limit == 9 * @gib
+
+      # CI pressure takes the held room too, down to the floor.
+      assert {:ok, limit} = Capacity.shrink(node_info(node), true)
+      assert limit == 8 * @gib
     end
 
     test "holds a carve-out grown a moment ago", %{template: template} do
@@ -633,6 +1029,54 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert_received {:resized, ^full_pod, released} when released == 8 * @gib
       assert %SandboxNode{memory_limit_bytes: limit} = Repo.get(SandboxNode, full)
       assert limit == 8 * @gib
+    end
+
+    test "moves on to the next node when the first one's growth fails", %{template: template} do
+      # The roomier ceiling puts `failing` first.
+      failing = connect_elastic(template, %{elastic: %{memory_floor_bytes: 8 * @gib, memory_ceiling_bytes: 20 * @gib}})
+      free = connect_elastic(template)
+      resident(template, failing)
+      resident(template, free)
+      stub(KubernetesClient, :get_pod, fn "tuist-sandboxes", _pod -> {:ok, %{"status" => %{}}} end)
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", pod, bytes ->
+        if pod == "sandboxd-" <> failing do
+          {:error, :conflict}
+        else
+          :ok = Nodes.update(free, %{capacity: %{memory_bytes: bytes, cpus: 16}})
+          {:ok, %{}}
+        end
+      end)
+
+      assert {:ok, ^free} = Capacity.place(new_sandbox(template))
+    end
+
+    test "a later placement waits on the deferred growth an earlier one left instead of asking every node again", %{
+      template: template
+    } do
+      full = connect_elastic(template, %{elastic: %{memory_floor_bytes: 8 * @gib, memory_ceiling_bytes: 20 * @gib}})
+      last = connect_elastic(template)
+      resident(template, full)
+      resident(template, last)
+      test_pid = self()
+      stub(KubernetesClient, :get_pod, fn "tuist-sandboxes", _pod -> {:ok, %{"status" => deferred_status()}} end)
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", pod, bytes ->
+        send(test_pid, {:resized, pod, bytes})
+        {:ok, %{}}
+      end)
+
+      # Both nodes defer: the first growth is given back, the last one kept.
+      assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
+      full_pod = "sandboxd-" <> full
+      last_pod = "sandboxd-" <> last
+      assert_received {:resized, ^full_pod, _grown}
+      assert_received {:resized, ^full_pod, _released}
+      assert_received {:resized, ^last_pod, _kept}
+
+      assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
+      refute_received {:resized, ^full_pod, _bytes}
+      assert Repo.get!(SandboxNode, last).memory_limit_bytes == 9 * @gib
     end
 
     test "admits a work item once the kubelet applies its growth, before the daemon reports it", %{
@@ -705,6 +1149,26 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Repo.get!(SandboxNode, node).memory_limit_bytes == 9 * @gib
     end
 
+    test "execution VMs go to the host with the most free CPU before the most free memory" do
+      # Exclusive-CPU runners hold most of the roomier host's cores.
+      {busy, image} =
+        connect_execution(%{
+          capacity: %{memory_bytes: 13 * @gib, cpus: 16},
+          elastic: %{memory_floor_bytes: 13 * @gib, memory_ceiling_bytes: 17 * @gib}
+        })
+
+      {quiet, ^image} = connect_execution(%{})
+      set_grant(busy, allocation_cpu_free_milli: 3_000)
+      set_grant(quiet, allocation_cpu_free_milli: 4_000)
+      reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+
+      assert {:ok, ^quiet} = Capacity.place_execution(execution_vm(), image)
+
+      # The grant does not count the guests: with one 2-vCPU VM, 2 cores
+      # are left on the quiet host against 3 on the busy one.
+      assert {:ok, ^busy} = Capacity.place_execution(execution_vm(), image)
+    end
+
     test "execution VMs grow a shared host's carve-out past the grant, up to its ceiling" do
       {node, image} = connect_execution(%{})
       # The grant has no memory to offer beyond what the daemon holds: every runner is busy.
@@ -718,6 +1182,69 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Repo.get!(SandboxNode, node).memory_limit_bytes == 17 * @gib
       # Five guests would pass the 17 GiB ceiling.
       assert {:error, :no_capacity} = Capacity.place_execution(execution_vm(), image)
+    end
+
+    test "an execution carve-out grows once for every VM waiting for a node" do
+      {node, image} = connect_execution(%{})
+      test = self()
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", "sandboxd-" <> ^node, bytes ->
+        :ok = Nodes.update(node, %{capacity: %{memory_bytes: bytes, cpus: 16}})
+        send(test, {:resized, bytes})
+        {:ok, %{}}
+      end)
+
+      for _ <- 1..2, do: execution_vm(node)
+      lease = DateTime.add(DateTime.utc_now(:second), 60, :second)
+
+      # Reserved by the scheduler, waiting for a node; the third does not fit the 17 GiB ceiling.
+      [first, second, _third] =
+        for _ <- 1..3 do
+          execution_vm() |> Ecto.Changeset.change(execution_lease_expires_at: lease) |> Repo.update!()
+        end
+
+      # The two placed and two waiting 4160 MiB guests beside the 512 MiB reserve need 16.75 GiB.
+      assert {:ok, ^node} = Capacity.place_execution(first, image)
+      assert_received {:resized, limit}
+      assert limit == 17 * @gib
+      assert {:ok, ^node} = Capacity.place_execution(second, image)
+      refute_received {:resized, _bytes}
+    end
+
+    test "execution placements keep every deferred growth, asking each node only for the VMs others will not take" do
+      {first, image} = connect_execution(%{elastic: %{memory_floor_bytes: 9 * @gib, memory_ceiling_bytes: 34 * @gib}})
+      {second, ^image} = connect_execution(%{elastic: %{memory_floor_bytes: 9 * @gib, memory_ceiling_bytes: 34 * @gib}})
+      test = self()
+      # Both nodes are full of CI runners: the kubelet defers every growth.
+      stub(KubernetesClient, :get_pod, fn "tuist-sandboxes", _pod -> {:ok, %{"status" => deferred_status()}} end)
+
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn "tuist-sandboxes", "sandboxd-" <> node, bytes ->
+        send(test, {:resized, node, bytes})
+        {:ok, %{}}
+      end)
+
+      for node <- [first, second], _ <- 1..2, do: execution_vm(node)
+      lease = DateTime.add(DateTime.utc_now(:second), 60, :second)
+
+      [asking | _waiting] =
+        for _ <- 1..5 do
+          execution_vm() |> Ecto.Changeset.change(execution_lease_expires_at: lease) |> Repo.update!()
+        end
+
+      assert {:error, :no_capacity} = Capacity.place_execution(asking, image)
+
+      # Whichever node is asked first grows for all five waiting 4160 MiB VMs
+      # (two placed, five waiting and the 512 MiB reserve: 28.9 GiB, rounded
+      # up to 29); the other grows for the asking VM alone (13 GiB), not for
+      # the same five again (29 GiB).
+      sizes = for node <- [first, second], into: %{}, do: {node, Repo.get!(SandboxNode, node).memory_limit_bytes}
+      assert Enum.sort(Map.values(sizes)) == [13 * @gib, 29 * @gib]
+
+      # Neither growth was given back.
+      for {node, size} <- sizes do
+        assert_received {:resized, ^node, ^size}
+        refute_received {:resized, ^node, _released}
+      end
     end
 
     defp grown_execution_daemon(last_vm_placed_at) do
@@ -735,15 +1262,16 @@ defmodule Tuist.Sandboxes.CapacityTest do
       node
     end
 
-    test "an execution carve-out holds between actions" do
-      node = grown_execution_daemon(DateTime.utc_now())
+    test "an execution carve-out holds between a CI job's builds" do
+      # Two minutes after the last placement, as between a job's builds.
+      node = grown_execution_daemon(DateTime.add(DateTime.utc_now(), -120, :second))
       reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
 
       assert :unchanged = Capacity.shrink(node_info(node))
     end
 
-    test "an execution carve-out shrinks once the daemon has placed nothing for a minute" do
-      node = grown_execution_daemon(DateTime.add(DateTime.utc_now(), -61, :second))
+    test "an execution carve-out shrinks once the daemon has placed nothing for five minutes" do
+      node = grown_execution_daemon(DateTime.add(DateTime.utc_now(), -301, :second))
       stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
       stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
 
@@ -760,6 +1288,28 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert limit == 9 * @gib
     end
 
+    test "a fresh grant's warm floor grows an execution carve-out ahead of any action and bounds its shrink" do
+      {node, _image} = connect_execution(%{})
+      slots = fn n -> n * 4160 * @mib + 512 * @mib end
+      set_grant(node, allocation_warm_bytes: slots.(4))
+      apply_resizes(node)
+      stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
+
+      # No VM is placed, yet the carve-out grows to four slots (16.6 GiB, whole GiB up).
+      assert :ok = Capacity.reconcile_allocation(node)
+      assert Repo.get!(SandboxNode, node).memory_limit_bytes == 17 * @gib
+
+      # A lower floor shrinks it to three slots, not to the chart's 9 GiB floor.
+      set_grant(node, allocation_warm_bytes: slots.(3), grown_at: DateTime.add(DateTime.utc_now(:second), -600, :second))
+      assert {:ok, limit} = Capacity.shrink(node_info(node))
+      assert limit == 13 * @gib
+
+      # A stale grant (a stopped controller) leaves only the chart's floor.
+      set_grant(node, allocation_observed_at: DateTime.add(DateTime.utc_now(), -60, :second))
+      assert {:ok, limit} = Capacity.shrink(node_info(node))
+      assert limit == 9 * @gib
+    end
+
     test "agent sandboxes still need the grant's memory to grow", %{template: template} do
       node = connect_elastic(template)
       set_grant(node, allocation_memory_bytes: 8 * @gib, allocation_free_bytes: 0)
@@ -767,6 +1317,50 @@ defmodule Tuist.Sandboxes.CapacityTest do
       reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
 
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
+    end
+
+    test "a growth the host's other carve-out was asked for since the grant comes off this one", %{template: template} do
+      node = connect_elastic(template)
+      worker = node <> Nodes.execution_daemon_suffix()
+      # The grant offers 9 GiB, enough for a second guest, counting the
+      # worker at its 9 GiB floor. The worker has since been asked for 13.
+      set_grant(node,
+        allocation_memory_bytes: 9 * @gib,
+        allocation_free_bytes: 0,
+        allocation_sibling_memory_bytes: 9 * @gib
+      )
+
+      insert_row(worker, "worker-#{node}", 13 * @gib, DateTime.utc_now(:second))
+      resident(template, node)
+      apply_resizes(node)
+
+      assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
+
+      # Once the worker is back at what the grant counted, the growth fits.
+      set_grant(worker, memory_limit_bytes: 9 * @gib)
+      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+    end
+
+    test "explains why each node cannot take a sandbox", %{template: template} do
+      reclaiming = connect_elastic(template)
+      set_grant(reclaiming, allocation_reclaim: true)
+      # A second guest does not fit the 8 GiB floor, and the grant does not
+      # offer the 8.6 GiB a growth needs.
+      limited = connect_elastic(template)
+      resident(template, limited)
+      set_grant(limited, allocation_memory_bytes: 8 * @gib, allocation_free_bytes: 0)
+      # The grant offers the growth; the carve-out only has not grown.
+      unsized = connect_elastic(template)
+      resident(template, unsized)
+      roomy = connect_elastic(template)
+
+      assert Capacity.refusal_reasons(new_sandbox(template), [reclaiming, limited, unsized, roomy, "gone"]) == %{
+               reclaiming => :ci_reclaim,
+               limited => :allocation_limit,
+               unsized => :growth_failed,
+               roomy => :room,
+               "gone" => :not_ready
+             }
     end
 
     test "a carve-out row created at 1 GiB before the daemon connected budgets and shrinks from the floor" do

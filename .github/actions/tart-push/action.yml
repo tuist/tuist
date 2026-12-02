@@ -171,6 +171,15 @@ runs:
             'secondary rate limit|too many requests|toomanyrequests|code: 429' \
             "$attempt_log"; then
             echo "::warning::Tart push hit a registry rate limit; retrying"
+          # GHCR also answers 403 DENIED when its own authorization
+          # service is down ("unable to connect to authzd server: twirp
+          # error internal", 2026-11-30, after the same token had pushed
+          # to the package). Its server failing is transient, not a
+          # missing permission, so it retries too.
+          elif grep -Eqi \
+            'authzd server|twirp error internal' \
+            "$attempt_log"; then
+            echo "::warning::GHCR's authorization service failed; retrying"
           elif grep -Eqi \
             'unauthorized|authentication required|denied|invalid reference' \
             "$attempt_log"; then

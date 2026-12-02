@@ -2,13 +2,12 @@ import Config
 
 alias Atlas.Config.DevInstance
 alias Atlas.Demo.Config, as: DemoConfig
-alias Atlas.Engineering.Errors.PulseMirror
 alias Atlas.Environments.Tuist
+alias Atlas.Guardian.SecretFetcher
 alias Atlas.LLMs.ChatGPT
 alias Atlas.MCP.Proxy.StripeCallPolicy
 alias Atlas.Push.Config
 alias AtlasWeb.NativeLinks.Config, as: NativeLinksConfig
-alias Cloak.Ciphers.AES.GCM
 alias Swoosh.Adapters.AmazonSES
 alias Swoosh.Adapters.Mailgun
 alias Ueberauth.Strategy.Google
@@ -216,15 +215,7 @@ config :atlas, :native_links, NativeLinksConfig.parse!(System.get_env())
 config :atlas, :support,
   from_name: System.get_env("ATLAS_SUPPORT_FROM_NAME", "Tuist Support"),
   from_email: System.get_env("ATLAS_SUPPORT_FROM_EMAIL", "contact@tuist.dev"),
-  slack_channel_id: System.get_env("ATLAS_SUPPORT_SLACK_CHANNEL_ID"),
-  # Env var wins in every environment. In production only, fall back to the
-  # shared `#support-filtered` channel in the Tuist workspace so silenced
-  # classifications still land somewhere without manual wiring. Dev, test,
-  # and any downstream fork stay unset unless they set the env explicitly —
-  # otherwise a locally booted Atlas could cross-post into prod Slack.
-  slack_filtered_channel_id:
-    System.get_env("ATLAS_SUPPORT_FILTERED_SLACK_CHANNEL_ID") ||
-      if(config_env() == :prod, do: "C0C5LBMM278")
+  slack_channel_id: System.get_env("ATLAS_SUPPORT_SLACK_CHANNEL_ID")
 
 config :atlas, :support_chat, parent_origins: support_chat_parent_origins
 
@@ -341,6 +332,18 @@ config :atlas, :account_connections, %{
   "google" => %{
     client_id: System.get_env("GOOGLE_CLIENT_ID"),
     client_secret: System.get_env("GOOGLE_CLIENT_SECRET")
+  },
+  "qonto" => %{
+    client_id: System.get_env("ATLAS_QONTO_OAUTH_CLIENT_ID"),
+    client_secret: System.get_env("ATLAS_QONTO_OAUTH_CLIENT_SECRET")
+  },
+  "x" => %{
+    client_id: System.get_env("ATLAS_X_CLIENT_ID"),
+    client_secret: System.get_env("ATLAS_X_CLIENT_SECRET")
+  },
+  "linkedin" => %{
+    client_id: System.get_env("ATLAS_LINKEDIN_CLIENT_ID"),
+    client_secret: System.get_env("ATLAS_LINKEDIN_CLIENT_SECRET")
   }
 }
 
@@ -455,11 +458,6 @@ if license_signing_private_key = System.get_env("ATLAS_LICENSE_SIGNING_PRIVATE_K
   config :atlas, :licenses, signing_private_key: license_signing_private_key
 end
 
-config :atlas, :licenses,
-  expiration_slack_channel_id:
-    System.get_env("ATLAS_LICENSES_EXPIRATION_SLACK_CHANNEL_ID") ||
-      System.get_env("ATLAS_FINANCE_SALES_SLACK_CHANNEL_ID")
-
 # Headless-browser pool for the `browse_url` MCP tool. Off by default; set
 # CHROME_PATH (typically baked into the Docker image) to enable.
 if chrome_path = System.get_env("CHROME_PATH") do
@@ -485,28 +483,14 @@ config :atlas, :documents,
   embedding_model: System.get_env("ATLAS_DOCUMENT_EMBEDDING_MODEL") || "text-embedding-3-small",
   embedding_receive_timeout: positive_integer_env.("ATLAS_DOCUMENT_EMBEDDING_RECEIVE_TIMEOUT", :timer.seconds(60))
 
-config :atlas, :feature_usage,
-  alert_slack_channel_id: System.get_env("ATLAS_FEATURE_USAGE_ALERT_SLACK_CHANNEL_ID", "C072A0Z53B7")
-
 config :atlas, :finance,
   report_currency: System.get_env("ATLAS_FINANCE_REPORT_CURRENCY", "EUR"),
   runway_window_days: positive_integer_env.("ATLAS_FINANCE_RUNWAY_WINDOW_DAYS", 180),
   initial_lookback_days: positive_integer_env.("ATLAS_FINANCE_INITIAL_LOOKBACK_DAYS", 365),
   sync_overlap_minutes: positive_integer_env.("ATLAS_FINANCE_SYNC_OVERLAP_MINUTES", 5),
   sales_slack_channel_id: System.get_env("ATLAS_FINANCE_SALES_SLACK_CHANNEL_ID", "C072A0Z53B7"),
-  cost_digest_slack_channel_id:
-    System.get_env("ATLAS_FINANCE_COST_DIGEST_SLACK_CHANNEL_ID") ||
-      System.get_env("ATLAS_FINANCE_WEEKLY_SUMMARY_SLACK_CHANNEL_ID"),
-  weekly_summary_slack_channel_id: System.get_env("ATLAS_FINANCE_WEEKLY_SUMMARY_SLACK_CHANNEL_ID"),
   internal_entity_names: finance_internal_entity_names,
   sources: Enum.reject([qonto_source, mercury_source], &is_nil/1)
-
-# The feature-usage collector reads successful Model Context Protocol requests
-# from Grafana Cloud Loki with a dedicated read-only access-policy token.
-config :atlas, :grafana_loki,
-  base_url: System.get_env("ATLAS_GRAFANA_LOKI_URL"),
-  username: System.get_env("ATLAS_GRAFANA_LOKI_USERNAME"),
-  token: System.get_env("ATLAS_GRAFANA_LOKI_TOKEN")
 
 config :atlas, :granola,
   api_key: System.get_env("GRANOLA_API_KEY"),
@@ -631,175 +615,193 @@ case System.get_env("MCP_PROXY_SERVERS") do
       # governs anything beyond their memberships.
       tuist_mcp_base_url = System.get_env("TUIST_MCP_BASE_URL") || "https://tuist.dev"
 
-      # Pulse holds each Tuist cluster's metrics, logs, traces and Kubernetes
-      # events. Its MCP tools are read-only queries scoped to one tenant.
-      # Atlas authenticates to each with its own projected ServiceAccount
-      # token (audience = that Pulse's host), so there is no shared secret.
-      # The chart renders PULSE_MCP_UPSTREAMS from `pulse.upstreams`.
-      pulse_servers =
-        case JSON.decode(System.get_env("PULSE_MCP_UPSTREAMS") || "[]") do
-          {:ok, upstreams} when is_list(upstreams) ->
-            Enum.map(upstreams, fn upstream ->
-              %{
-                name: Map.fetch!(upstream, "name"),
-                url: Map.fetch!(upstream, "url"),
-                auth_type: "service_account_token",
-                token_path: Map.fetch!(upstream, "token_path"),
-                protocol_version: "2026-07-28",
-                read_only: true,
-                receive_timeout: 60_000
-              }
-            end)
-
-          _ ->
-            raise "environment variable PULSE_MCP_UPSTREAMS must be a JSON array"
-        end
+      # Identity, account discovery and refresh (required by the server), plus
+      # zone, analytics (GraphQL, Security Events) and WAF/ruleset reads.
+      cloudflare_read_scopes = [
+        "user:read",
+        "account:read",
+        "offline_access",
+        "zone.read",
+        "analytics.read",
+        "zone-waf.read",
+        "account-rulesets.read"
+      ]
 
       config :atlas, :mcp_proxy,
-        servers:
-          [
-            %{
-              name: "tuist",
-              url: "#{tuist_mcp_base_url}/mcp",
-              auth_type: "oauth2",
-              authorization_url: "#{tuist_mcp_base_url}/oauth2/authorize",
-              token_url: "#{tuist_mcp_base_url}/oauth2/token",
-              registration_url: "#{tuist_mcp_base_url}/oauth2/register",
-              scopes: ["mcp"],
-              # The Tuist tool registry includes project and organization
-              # creation, membership changes and test-case updates. Atlas proxies
-              # this upstream to investigate production, so it takes only the
-              # tools that declare themselves read-only. That declaration is
-              # required of every Tuist tool at compile time, so a write tool
-              # cannot reach here by saying nothing — which is what lets this
-              # stand on its own without also enumerating the tools by name.
-              read_only: true,
-              # Atlas' ServiceAccount token, so the Tuist server knows the call
-              # came through Atlas' audit log and lets operators read any
-              # account without a grant.
-              atlas_identity_header: "x-tuist-atlas-identity"
-            },
-            %{
-              name: "grafana",
-              url: "https://mcp.grafana.com/mcp",
-              auth_type: "oauth2",
-              authorization_url: "https://mcp.grafana.com/mcp/oauth/authorize",
-              token_url: "https://mcp.grafana.com/mcp/oauth/token",
-              registration_url: "https://mcp.grafana.com/mcp/oauth/register",
-              scopes: ["grafana:read", "grafana:write"],
-              headers: grafana_headers
-            },
-            # OVHcloud's MCP server serves one API section per URL, and every
-            # fleet is on the OVHcloud US account. Each person connects their own
-            # OVH login, which can reinstall, reboot and terminate servers, so
-            # only the named reads are proxied. OVH's tools carry no readOnlyHint,
-            # which is why this enumerates them rather than using read_only.
-            #
-            # The reinstall half of baremetal:prep-ovh is the one write, and each
-            # call waits for that person to approve its exact arguments in Atlas
-            # (/admin/mcps). OVH's MCP has no displayName write, so the rename
-            # that hands a prepped box to its fleet stays a human step.
-            %{
-              name: "ovh-servers",
-              url: "https://mcp.us.ovhcloud.com/mcp/v1_dedicated_server",
-              auth_type: "oauth2",
-              authorization_url: "https://mcp.us.ovhcloud.com/oauth-proxy/authorization",
-              token_url: "https://mcp.us.ovhcloud.com/oauth-proxy/token",
-              registration_url: "https://mcp.us.ovhcloud.com/oauth-proxy/register",
-              scopes: ["all"],
-              tool_allowlist: [
-                "get-dedicated-server-list",
-                "get-dedicated-server-details",
-                "get-dedicated-server-service-infos",
-                "get-dedicated-server-install-status",
-                "get-dedicated-server-hardware-specs",
-                "get-dedicated-server-network-specs",
-                "list-dedicated-server-tasks",
-                "get-dedicated-server-task-details",
-                "list-dedicated-server-vracks",
-                "list-dedicated-server-planned-interventions",
-                "list-dedicated-server-datacenter-availabilities",
-                "list-dedicated-server-compatible-templates"
-              ],
-              approval_required_tools: ["reinstall-dedicated-server"]
-            },
-            # A server's displayName (the fleet adoption prefix) lives on its
-            # service, not under /dedicated/server.
-            %{
-              name: "ovh-services",
-              url: "https://mcp.us.ovhcloud.com/mcp/v1_services",
-              auth_type: "oauth2",
-              authorization_url: "https://mcp.us.ovhcloud.com/oauth-proxy/authorization",
-              token_url: "https://mcp.us.ovhcloud.com/oauth-proxy/token",
-              registration_url: "https://mcp.us.ovhcloud.com/oauth-proxy/register",
-              scopes: ["all"],
-              tool_allowlist: ["get-service-list", "get-service-details"]
-            },
-            # Orders live under /me, a section that also manages the account's
-            # users, API credentials and payment methods, so only the order
-            # reads pass. OVH's MCP has no cart or checkout tools: placing an
-            # order stays in the OVH console.
-            %{
-              name: "ovh-orders",
-              url: "https://mcp.us.ovhcloud.com/mcp/v1_me",
-              auth_type: "oauth2",
-              authorization_url: "https://mcp.us.ovhcloud.com/oauth-proxy/authorization",
-              token_url: "https://mcp.us.ovhcloud.com/oauth-proxy/token",
-              registration_url: "https://mcp.us.ovhcloud.com/oauth-proxy/register",
-              scopes: ["all"],
-              tool_allowlist: ["get-order-list", "get-order-infos", "get-order-status", "get-order-details-list"]
-            },
-            # Vultr's hosted MCP server, compute area only: Cloud Compute and
-            # Bare Metal, where the Kura hosts in ord and scl live. Each person
-            # connects their own Vultr login, one organization per sign-in,
-            # after an org admin enables MCP and attaches the "Use MCP" policy.
-            # The server has no write tools at all and marks every tool with
-            # readOnlyHint, so read_only is enough on its own; it also withholds
-            # VNC URLs, userdata and startup-script bodies.
-            #
-            # There is no write here. Tagging a box `tuist-kura-vultr-production`
-            # makes the fleet adopt it and convert its disks, but the token this
-            # session holds is the MCP server's own JWT, which it swaps for the
-            # real Vultr token server-side, so it cannot call api.vultr.com.
-            # Tagging and ordering stay in the Vultr console.
-            %{
-              name: "vultr-compute",
-              url: "https://mcp.vultr.com/mcp/compute",
-              auth_type: "oauth2",
-              authorization_url: "https://mcp.vultr.com/authorize",
-              token_url: "https://mcp.vultr.com/token",
-              registration_url: "https://mcp.vultr.com/register",
-              read_only: true
-            },
-            # Stripe's hosted MCP server, reached with each person's own Stripe
-            # login: Stripe's consent screen picks the accounts and sandboxes
-            # the session covers, so Atlas holds no Stripe key. Reserved for the
-            # people who run billing. Reads pass; `stripe_api_write` takes any
-            # write operation, so StripeCallPolicy judges each call: live-mode
-            # writes wait for the caller's approval of that exact call at
-            # /admin/mcps, test-mode writes run, and meter events are refused.
-            %{
-              name: "stripe",
-              url: "https://mcp.stripe.com",
-              auth_type: "oauth2",
-              authorization_url: "https://access.stripe.com/mcp/oauth2/authorize",
-              token_url: "https://access.stripe.com/mcp/oauth2/token",
-              registration_url: "https://access.stripe.com/mcp/oauth2/register",
-              scopes: ["mcp"],
-              authorization_params: %{"resource" => "https://mcp.stripe.com"},
-              allowed_user_emails: ["marek@tuist.dev", "pedro@tuist.dev"],
-              tool_allowlist: [
-                "list_available_accounts_or_orgs",
-                "get_stripe_account_info",
-                "stripe_api_search",
-                "stripe_api_details",
-                "stripe_api_read",
-                "search_stripe_documentation",
-                "stripe_api_write"
-              ],
-              call_policy: StripeCallPolicy
-            }
-          ] ++ pulse_servers
+        servers: [
+          %{
+            name: "tuist",
+            url: "#{tuist_mcp_base_url}/mcp",
+            auth_type: "oauth2",
+            authorization_url: "#{tuist_mcp_base_url}/oauth2/authorize",
+            token_url: "#{tuist_mcp_base_url}/oauth2/token",
+            registration_url: "#{tuist_mcp_base_url}/oauth2/register",
+            scopes: ["mcp"],
+            # The Tuist tool registry includes project and organization
+            # creation, membership changes and test-case updates. Atlas proxies
+            # this upstream to investigate production, so it takes only the
+            # tools that declare themselves read-only. That declaration is
+            # required of every Tuist tool at compile time, so a write tool
+            # cannot reach here by saying nothing — which is what lets this
+            # stand on its own without also enumerating the tools by name.
+            read_only: true,
+            # Atlas' ServiceAccount token, so the Tuist server knows the call
+            # came through Atlas' audit log and lets operators read any
+            # account without a grant.
+            atlas_identity_header: "x-tuist-atlas-identity"
+          },
+          %{
+            name: "grafana",
+            url: "https://mcp.grafana.com/mcp",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.grafana.com/mcp/oauth/authorize",
+            token_url: "https://mcp.grafana.com/mcp/oauth/token",
+            registration_url: "https://mcp.grafana.com/mcp/oauth/register",
+            scopes: ["grafana:read", "grafana:write"],
+            headers: grafana_headers,
+            # Pulse log scans through Grafana's SQL data sources often take
+            # 15 to 30 seconds (about 1.5 s per hour of logs), and at the
+            # default 15 s Atlas cut them off as an unreachable upstream. 45 s
+            # outlasts Grafana's own 30 s data source timeout, so a slower
+            # query ends with Grafana's error instead.
+            receive_timeout: 45_000
+          },
+          # OVHcloud's MCP server serves one API section per URL, and every
+          # fleet is on the OVHcloud US account. Each person connects their own
+          # OVH login, which can reinstall, reboot and terminate servers, so
+          # only the named reads are proxied. OVH's tools carry no readOnlyHint,
+          # which is why this enumerates them rather than using read_only.
+          #
+          # The reinstall half of baremetal:prep-ovh is the one write, and each
+          # call waits for that person to approve its exact arguments in Atlas
+          # (/admin/mcps). OVH's MCP has no displayName write, so the rename
+          # that hands a prepped box to its fleet stays a human step.
+          %{
+            name: "ovh-servers",
+            url: "https://mcp.us.ovhcloud.com/mcp/v1_dedicated_server",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.us.ovhcloud.com/oauth-proxy/authorization",
+            token_url: "https://mcp.us.ovhcloud.com/oauth-proxy/token",
+            registration_url: "https://mcp.us.ovhcloud.com/oauth-proxy/register",
+            scopes: ["all"],
+            tool_allowlist: [
+              "get-dedicated-server-list",
+              "get-dedicated-server-details",
+              "get-dedicated-server-service-infos",
+              "get-dedicated-server-install-status",
+              "get-dedicated-server-hardware-specs",
+              "get-dedicated-server-network-specs",
+              "list-dedicated-server-tasks",
+              "get-dedicated-server-task-details",
+              "list-dedicated-server-vracks",
+              "list-dedicated-server-planned-interventions",
+              "list-dedicated-server-datacenter-availabilities",
+              "list-dedicated-server-compatible-templates"
+            ],
+            approval_required_tools: ["reinstall-dedicated-server"]
+          },
+          # A server's displayName (the fleet adoption prefix) lives on its
+          # service, not under /dedicated/server.
+          %{
+            name: "ovh-services",
+            url: "https://mcp.us.ovhcloud.com/mcp/v1_services",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.us.ovhcloud.com/oauth-proxy/authorization",
+            token_url: "https://mcp.us.ovhcloud.com/oauth-proxy/token",
+            registration_url: "https://mcp.us.ovhcloud.com/oauth-proxy/register",
+            scopes: ["all"],
+            tool_allowlist: ["get-service-list", "get-service-details"]
+          },
+          # Orders live under /me, a section that also manages the account's
+          # users, API credentials and payment methods, so only the order
+          # reads pass. OVH's MCP has no cart or checkout tools: placing an
+          # order stays in the OVH console. Atlas's ovh_*_support_ticket tools
+          # call OVH's /support/tickets API with this session (the `all` scope
+          # covers it) rather than proxying OVH's v1_support section, which
+          # would need a fourth OVH connection per person.
+          %{
+            name: "ovh-orders",
+            url: "https://mcp.us.ovhcloud.com/mcp/v1_me",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.us.ovhcloud.com/oauth-proxy/authorization",
+            token_url: "https://mcp.us.ovhcloud.com/oauth-proxy/token",
+            registration_url: "https://mcp.us.ovhcloud.com/oauth-proxy/register",
+            scopes: ["all"],
+            tool_allowlist: ["get-order-list", "get-order-infos", "get-order-status", "get-order-details-list"]
+          },
+          # Vultr's hosted MCP server, compute area only: Cloud Compute and
+          # Bare Metal, where the Kura hosts in ord and scl live. Each person
+          # connects their own Vultr login, one organization per sign-in,
+          # after an org admin enables MCP and attaches the "Use MCP" policy.
+          # The server has no write tools at all and marks every tool with
+          # readOnlyHint, so read_only is enough on its own; it also withholds
+          # VNC URLs, userdata and startup-script bodies.
+          #
+          # There is no write here. Tagging a box `tuist-kura-vultr-production`
+          # makes the fleet adopt it and convert its disks, but the token this
+          # session holds is the MCP server's own JWT, which it swaps for the
+          # real Vultr token server-side, so it cannot call api.vultr.com.
+          # Tagging and ordering stay in the Vultr console.
+          %{
+            name: "vultr-compute",
+            url: "https://mcp.vultr.com/mcp/compute",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.vultr.com/authorize",
+            token_url: "https://mcp.vultr.com/token",
+            registration_url: "https://mcp.vultr.com/register",
+            read_only: true
+          },
+          # Cloudflare's API MCP server (search/execute over the whole Cloudflare
+          # API), with each person's own Cloudflare login, for Security Events
+          # (GraphQL `firewallEventsAdaptive`: which rule acted on a Ray ID),
+          # traffic analytics and reading WAF rulesets on tuist.dev.
+          #
+          # `execute` runs code that may call any endpoint, so read-only rests on
+          # the token: Cloudflare enforces the OAuth scopes on every API call.
+          # Its consent page lets the person tick more scopes than Atlas asks
+          # for, so `max_scopes` refuses (at sign-in and on every refresh) a
+          # grant holding anything outside these reads. Zone configuration stays
+          # in git (infra/flux/cloudflare-config); never widen this to writes.
+          %{
+            name: "cloudflare",
+            url: "https://mcp.cloudflare.com/mcp",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.cloudflare.com/authorize",
+            token_url: "https://mcp.cloudflare.com/token",
+            registration_url: "https://mcp.cloudflare.com/register",
+            scopes: cloudflare_read_scopes,
+            max_scopes: cloudflare_read_scopes,
+            tool_allowlist: ["search", "execute", "docs", "whoami"]
+          },
+          # Stripe's hosted MCP server, reached with each person's own Stripe
+          # login: Stripe's consent screen picks the accounts and sandboxes
+          # the session covers, so Atlas holds no Stripe key. Reserved for the
+          # people who run billing. Reads pass; `stripe_api_write` takes any
+          # write operation, so StripeCallPolicy judges each call: live-mode
+          # writes wait for the caller's approval of that exact call at
+          # /admin/mcps, test-mode writes run, and meter events are refused.
+          %{
+            name: "stripe",
+            url: "https://mcp.stripe.com",
+            auth_type: "oauth2",
+            authorization_url: "https://access.stripe.com/mcp/oauth2/authorize",
+            token_url: "https://access.stripe.com/mcp/oauth2/token",
+            registration_url: "https://access.stripe.com/mcp/oauth2/register",
+            scopes: ["mcp"],
+            authorization_params: %{"resource" => "https://mcp.stripe.com"},
+            allowed_user_emails: ["marek@tuist.dev", "pedro@tuist.dev"],
+            tool_allowlist: [
+              "list_available_accounts_or_orgs",
+              "get_stripe_account_info",
+              "stripe_api_search",
+              "stripe_api_details",
+              "stripe_api_read",
+              "search_stripe_documentation",
+              "stripe_api_write"
+            ],
+            call_policy: StripeCallPolicy
+          }
+        ]
     end
 
   value ->
@@ -836,17 +838,32 @@ config :atlas, :slack,
 
 config :atlas, :slack_agent, mcp_user_email: System.get_env("ATLAS_SLACK_AGENT_MCP_USER_EMAIL") || "pedro@tuist.dev"
 
-# No mirroring unless explicitly provisioned. This is independent of the SDK
-# DSN: the shared Atlas recorder also covers native LoggerHandler capture.
-if routes = System.get_env("ATLAS_PULSE_ERROR_ROUTES_JSON") do
-  config :atlas, PulseMirror, routes: Jason.decode!(routes)
-end
-
 # Sentry error reporting. Only configured when SENTRY_DSN is set so dev
 # and self-hosted boots don't try to ship events. SENTRY_RELEASE is
 # populated by rel/env.sh.eex from the deploy SHA; falls back to the
 # compiled app version for local boots.
-if sentry_dsn = System.get_env("SENTRY_DSN") do
+#
+# Without SENTRY_DSN, ATLAS_PULSE_SENTRY_URL (a DSN without its key, such as
+# https://tuist.dev/api/accounts/tuist/pulse/sentry/atlas/1) and
+# ATLAS_PULSE_SENTRY_TOKEN (a Tuist account token with account:pulse:write,
+# used as the DSN key) send Atlas' own errors to Tuist's Pulse. That DSN is a
+# copy, not a primary: SelfMonitor keeps recording Atlas' crashes in its
+# "Atlas" project.
+if sentry_dsn =
+     (case {System.get_env("SENTRY_DSN", ""), System.get_env("ATLAS_PULSE_SENTRY_URL", ""),
+            System.get_env("ATLAS_PULSE_SENTRY_TOKEN", "")} do
+        {"", url, token} when url != "" and token != "" ->
+          config :atlas, :sentry_dsn_is_pulse, true
+
+          # The token's base64 `/`, `+` and `=` are not valid in userinfo.
+          URI.to_string(%{URI.parse(url) | userinfo: URI.encode(token, &URI.char_unreserved?/1)})
+
+        {"", _url, _token} ->
+          nil
+
+        {dsn, _url, _token} ->
+          dsn
+      end) do
   config :sentry,
     dsn: sentry_dsn,
     environment_name: System.get_env("SENTRY_ENVIRONMENT", to_string(config_env())),
@@ -905,12 +922,13 @@ cond do
 end
 
 if config_env() == :prod do
-  encryption_key =
-    System.get_env("ENCRYPTION_KEY") ||
-      raise """
-      environment variable ENCRYPTION_KEY is missing.
-      Generate one with: elixir -e "IO.puts(Base.encode64(:crypto.strong_rand_bytes(32)))"
-      """
+  # ENCRYPTION_KEYS can replace ENCRYPTION_KEY once a rotation retires it;
+  # Atlas.Vault validates both when it starts.
+  System.get_env("ENCRYPTION_KEY") || System.get_env("ENCRYPTION_KEYS") ||
+    raise """
+    environment variable ENCRYPTION_KEY is missing.
+    Generate one with: elixir -e "IO.puts(Base.encode64(:crypto.strong_rand_bytes(32)))"
+    """
 
   database_url =
     System.get_env("DATABASE_URL") ||
@@ -946,7 +964,10 @@ if config_env() == :prod do
     issuer: "atlas",
     secret_key:
       System.get_env("GUARDIAN_SECRET_KEY") ||
-        raise("environment variable GUARDIAN_SECRET_KEY is missing")
+        raise("environment variable GUARDIAN_SECRET_KEY is missing"),
+    # Verify-only, while tokens signed before a rotation are live.
+    previous_secret_key: System.get_env("GUARDIAN_SECRET_KEY_PREVIOUS"),
+    secret_fetcher: SecretFetcher
 
   config :atlas,
          Atlas.Repo,
@@ -956,13 +977,12 @@ if config_env() == :prod do
            socket_options: maybe_ipv6
          ] ++ database_ssl_opts
 
+  # Parsed and checked by Atlas.Vault.keys!/1; its moduledoc has the rotation steps.
   config :atlas, Atlas.Vault,
-    ciphers: [
-      default: {
-        GCM,
-        tag: "AES.GCM.V1", key: Base.decode64!(encryption_key)
-      }
-    ]
+    key: System.get_env("ENCRYPTION_KEY"),
+    keys: System.get_env("ENCRYPTION_KEYS"),
+    current_key: System.get_env("ENCRYPTION_CURRENT_KEY"),
+    key_ids: System.get_env("ENCRYPTION_KEY_IDS")
 
   config :atlas, AtlasWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
@@ -977,7 +997,8 @@ end
 if config_env() in [:dev, :test] do
   config :atlas, Atlas.Guardian,
     issuer: "atlas",
-    secret_key: "dev-only-guardian-secret-do-not-use-in-prod-aaaaaaaaaaaaaaaa"
+    secret_key: "dev-only-guardian-secret-do-not-use-in-prod-aaaaaaaaaaaaaaaa",
+    secret_fetcher: SecretFetcher
 end
 
 # ClickHouse (Engineering.Errors) - separate instance from Tuist server's analytics DB.

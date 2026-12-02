@@ -39,7 +39,9 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o /out/runner-shell-agent ./cmd/runner-shell-agent && \
     GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
-    go build -trimpath -ldflags="-s -w" -o /out/tuist-cache-volume ./cmd/tuist-cache-volume
+    go build -trimpath -ldflags="-s -w" -o /out/tuist-cache-volume ./cmd/tuist-cache-volume && \
+    GOOS=${TARGETOS} GOARCH=${TARGETARCH} CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/tuist-node-shim ./cmd/tuist-node-shim
 
 FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS gitlab-runner-builder
 WORKDIR /src
@@ -159,6 +161,24 @@ ENV ImageOS=ubuntu24
 FROM ubuntu:22.04@sha256:e0f80c829509ef4df9e76bd8944eb7b8ec25cbb379b112a7f9448b2c77a77c9b AS base-ubuntu-22.04
 ENV ImageOS=ubuntu22
 
+# Trusted sidecar image (`--target sidecar`). The poller, metrics and shell
+# containers hold the pool's dispatch token, so they run this Tuist-owned
+# image rather than the job's image, which a custom image may replace. It
+# carries only what those three containers execute. Keep this stage ahead
+# of `runner` so the default target stays the runner image.
+FROM base-ubuntu-24.04 AS sidecar
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl jq \
+    && sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
+    && update-ca-certificates \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,from=certificate-trust,target=/certificate-trust bash /certificate-trust/pem-store.sh check /etc/ssl/certs/ca-certificates.crt
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+COPY --from=runner-shell-agent-builder /out/runner-shell-agent /usr/local/bin/runner-shell-agent
+COPY --chmod=0755 dispatch-poll.sh metrics-sampler.sh /usr/local/bin/
+CMD ["/usr/local/bin/dispatch-poll.sh"]
+
 FROM base-${OS_VERSION} AS runner
 
 # Set runtime defaults so customer workflows see UTF-8 locales out
@@ -227,6 +247,10 @@ RUN . /etc/os-release \
         unzip \
         wget \
         xz-utils \
+        # actions/cache compresses with zstd when it is on PATH, as on
+        # GitHub's hosted image; without it, single-threaded gzip spends about
+        # 22 s of a 2 vCPU job per GB saved, against 5 s.
+        zstd \
         build-essential \
         autoconf \
         automake \
@@ -333,7 +357,14 @@ RUN install -m 0755 -d /etc/apt/keyrings \
         docker-buildx-plugin \
         docker-compose-plugin \
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    # The base image's docker-clean apt config, dropped now that the image's
+    # own installs are done. It disables pkgcache.bin, so every apt command
+    # in a job re-parses all lists (0.35 s against 0.01 s per `apt-cache`,
+    # 0.56 s against 0.20 s for a no-op `apt-get install`). Keep
+    # docker-gzip-indexes: uncompressed lists are 2.5 times the bytes, and
+    # writing them to the virtio-fs rootfs adds 0.6 s to `apt-get update`.
+    && rm -f /etc/apt/apt.conf.d/docker-clean
 
 # Android SDK, resolved in the `android-sdk` stage above. Gradle
 # cannot configure an Android project without a platform + build-tools:
@@ -455,9 +486,27 @@ ARG RUNNER_ARCH=x64
 RUN curl -fSL "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-${RUNNER_ARCH}-${RUNNER_VERSION}.tar.gz" \
         -o /tmp/actions-runner.tar.gz \
     && tar xzf /tmp/actions-runner.tar.gz \
+    # Each bundled node becomes node.real; the shim takes its name below, so a
+    # shim change leaves this layer untouched. A missing directory fails the
+    # build: a runner release that changes its node externals needs the shim too.
+    && for node in node20 node20_alpine node24 node24_alpine; do \
+         mv "externals/${node}/bin/node" "externals/${node}/bin/node.real" || exit 1; \
+       done \
     && rm /tmp/actions-runner.tar.gz
 
 USER root
+
+# Jobs fetch Ubuntu packages from OVH's mirror, on the runners' own network.
+# Two of the IPs behind archive.ubuntu.com (91.189.92.22 and .24) served the
+# runners at under 1 MB/s or timed out, so a job's `apt-get update` took up to
+# 95 s instead of 2 s, depending on the IP it drew. security.ubuntu.com stays,
+# since mirrors trail security updates by hours. A separate layer, after the
+# image's own installs, so only the small layers below it change.
+RUN for f in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do \
+      if [ -f "$f" ]; then sed -i 's#http://archive\.ubuntu\.com/ubuntu#http://ubuntu.mirrors.ovh.net/ubuntu#g' "$f"; fi; \
+    done \
+    && grep -rqs '^[^#]*http://ubuntu\.mirrors\.ovh\.net/ubuntu' /etc/apt/sources.list /etc/apt/sources.list.d/ \
+    && ! grep -rqs 'archive\.ubuntu\.com' /etc/apt/sources.list /etc/apt/sources.list.d/
 
 # Compiled clients precede scripts so a shell-only release leaves their layers
 # untouched, including the copy exposed to Docker job containers via /__e.
@@ -466,6 +515,12 @@ COPY --from=job-runner-builder /out/tuist-job-runner /usr/local/bin/tuist-job-ru
 COPY --from=runner-shell-agent-builder /out/runner-shell-agent /usr/local/bin/runner-shell-agent
 COPY --from=runner-shell-agent-builder /out/tuist-cache-volume /usr/local/bin/tuist-cache-volume
 COPY --from=runner-shell-agent-builder /out/tuist-cache-volume /home/runner/actions-runner/externals/tuist-cache-volume
+# Points JavaScript actions' GitHub Actions cache at this host's cache agent while
+# it answers (cmd/tuist-node-shim), in job containers too through /__e.
+COPY --from=runner-shell-agent-builder --chown=runner:runner /out/tuist-node-shim /home/runner/actions-runner/externals/node20/bin/node
+COPY --from=runner-shell-agent-builder --chown=runner:runner /out/tuist-node-shim /home/runner/actions-runner/externals/node20_alpine/bin/node
+COPY --from=runner-shell-agent-builder --chown=runner:runner /out/tuist-node-shim /home/runner/actions-runner/externals/node24/bin/node
+COPY --from=runner-shell-agent-builder --chown=runner:runner /out/tuist-node-shim /home/runner/actions-runner/externals/node24_alpine/bin/node
 
 # Global Buildkite hooks execute with the job-scoped report token. The poller
 # and metrics sidecar hold the dispatch SA token; run-job.sh never receives it.

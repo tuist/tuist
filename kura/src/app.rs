@@ -18,6 +18,7 @@ use tokio::{
 use tower::ServiceExt;
 use tracing::{Instrument, info, warn};
 
+use crate::reapi::SnapshotCacheExt;
 use crate::{
     accelerated_file_serving,
     analytics::Analytics,
@@ -127,16 +128,7 @@ async fn run_with_config(
 ) -> Result<(), String> {
     let metrics = Metrics::new(config.region.clone(), config.tenant_id.clone());
     metrics.record_node_geo(&node_location);
-    let inherited = crate::serving_authority::AuthorityConfig::validate_volume(
-        &config.data_dir,
-        config.serving_authority.as_ref(),
-    )?;
-    let runtime = match &config.serving_authority {
-        Some(authority) => {
-            RuntimeState::with_authority(authority.start(&config.data_dir, inherited)?)
-        }
-        None => RuntimeState::new(),
-    };
+    let runtime = RuntimeState::new();
     let mut bootstrap = Bootstrap::start(
         SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port)),
         metrics.clone(),
@@ -229,9 +221,6 @@ async fn initialize_and_serve(
         config.memory_hard_limit_bytes,
         anon_admission_budget_bytes,
     );
-    let snapshot_cache = Arc::new(crate::reapi::SnapshotCache::new(
-        config.snapshot_cache_max_bytes,
-    ));
     bootstrap.recovery.check_running()?;
     bootstrap.recovery.set_phase(Phase::OpeningStore);
     // Keep the writer lock with the blocking operation even if its waiter
@@ -284,6 +273,10 @@ async fn initialize_and_serve(
         .await
         .map_err(|error| error.context("failed to sweep orphaned segments"))?;
     tracing::info!(swept, "removed orphaned segment files");
+    #[cfg(test)]
+    if let Some(gate) = tests::AFTER_CLEANUP.get() {
+        gate.notified().await;
+    }
     bootstrap.recovery.check_running()?;
     bootstrap.recovery.set_phase(Phase::Configuring);
     establish_initial_memory_baseline(&memory).await?;
@@ -318,7 +311,7 @@ async fn initialize_and_serve(
         store,
         io,
         memory,
-        snapshot_cache,
+        snapshot_cache: Default::default(),
         metrics,
         runtime,
         auth,
@@ -370,13 +363,11 @@ async fn initialize_and_serve(
     spawn_snapshot_task(state.clone());
     spawn_memory_pressure_tasks(state.clone());
     spawn_runtime_metrics_task(state.clone());
-    state.runtime.authority.bind_store(state.store.clone());
-    crate::handover::spawn(state.clone());
     spawn_multipart_janitor_task(state.clone());
     spawn_cache_reverse_refs_backfill_task(state.clone());
     spawn_action_cache_expiry_task(state.clone());
     spawn_backfill_index_task(state.clone());
-    spawn_tmp_dir_metrics_task(state.clone());
+    spawn_disk_usage_metrics_task(state.clone());
     spawn_segment_promotion_task(state.clone());
     spawn_supervised("segment_reclamation", state.clone(), |state| async move {
         state.store.run_segment_reclamation_worker().await;
@@ -994,10 +985,9 @@ fn spawn_memory_pressure_tasks(state: Arc<AppState>) {
                 let snapshot_target = state
                     .memory
                     .snapshot_cache_target_bytes(state.config.snapshot_cache_max_bytes);
-                state
-                    .snapshot_cache
-                    .trim_to(snapshot_target, pressure.as_str(), &state.metrics);
-                state.snapshot_cache.update_metrics(&state.metrics);
+                let snapshot_cache = state.snapshot_cache();
+                snapshot_cache.trim_to(snapshot_target, pressure.as_str(), &state.metrics);
+                snapshot_cache.update_metrics(&state.metrics);
                 let target_bytes = state
                     .memory
                     .manifest_cache_target_bytes(state.config.manifest_cache_max_bytes);
@@ -1337,7 +1327,7 @@ fn spawn_multipart_janitor_task(state: Arc<AppState>) {
     );
 }
 
-fn spawn_tmp_dir_metrics_task(state: Arc<AppState>) {
+fn spawn_disk_usage_metrics_task(state: Arc<AppState>) {
     tokio::spawn(
         async move {
             loop {
@@ -1347,6 +1337,14 @@ fn spawn_tmp_dir_metrics_task(state: Arc<AppState>) {
                     .await
                     .unwrap_or(0);
                 state.metrics.update_tmp_dir_bytes(bytes);
+                let store = state.store.clone();
+                if let Ok(usage) =
+                    tokio::task::spawn_blocking(move || store.data_dir_usage_bytes()).await
+                {
+                    for (component, bytes) in usage {
+                        state.metrics.update_data_dir_bytes(component, bytes);
+                    }
+                }
             }
         }
         .in_current_span(),
@@ -1645,6 +1643,11 @@ mod tests {
         test_support::test_context,
     };
 
+    /// Holds startup after the orphan sweep, still in the cleanup phase, until
+    /// notified. Only `startup_drain_process_child` arms it, in its own process.
+    pub(super) static AFTER_CLEANUP: std::sync::OnceLock<tokio::sync::Notify> =
+        std::sync::OnceLock::new();
+
     #[tokio::test]
     async fn internal_shutdown_closes_a_stream_no_peer_reads_after_the_grace() {
         let router = axum::Router::new().route(
@@ -1722,6 +1725,7 @@ mod tests {
             return;
         };
         tracing_subscriber::fmt().with_ansi(false).init();
+        AFTER_CLEANUP.set(tokio::sync::Notify::new()).unwrap();
         let context = test_context(|_| {}).await;
         let crate::test_support::TestContext { _temp_dir, state } = context;
         let config = state.config.clone();
@@ -1744,7 +1748,10 @@ mod tests {
             &mut bootstrap,
         ));
         // Stop polling the application at the real cleanup phase, while the
-        // bootstrap signal task continues to run. No timing race with a fast disk.
+        // bootstrap signal task continues to run. Startup waits on
+        // AFTER_CLEANUP there: a sweep that finished within one poll used to
+        // run on into the memory baseline, which fails in a guest whose
+        // /sys/fs/cgroup is the root cgroup.
         tokio::time::timeout(
             Duration::from_secs(10),
             std::future::poll_fn(|cx| {
@@ -1775,6 +1782,7 @@ mod tests {
         })
         .await
         .unwrap();
+        AFTER_CLEANUP.get().unwrap().notify_one();
         tokio::time::timeout(Duration::from_secs(10), &mut running)
             .await
             .unwrap()

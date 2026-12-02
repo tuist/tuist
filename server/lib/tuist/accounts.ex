@@ -35,6 +35,7 @@ defmodule Tuist.Accounts do
   alias Tuist.CommandEvents
   alias Tuist.Ecto.Utils
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.Kura
   alias Tuist.Kura.Demand
   alias Tuist.Kura.Identity
@@ -42,12 +43,14 @@ defmodule Tuist.Accounts do
   alias Tuist.Kura.Registrations
   alias Tuist.Kura.StableEndpoint
   alias Tuist.Kura.Workers.ProvisionOnDemandWorker
+  alias Tuist.Marketing.Attribution
   alias Tuist.RateLimit
   alias Tuist.Repo
   alias Tuist.Runners.Concurrency, as: RunnerConcurrency
   alias Tuist.Runners.GitLab.Cache, as: GitLabCache
   alias Tuist.Runners.Profiles, as: RunnerProfiles
   alias Tuist.Sandboxes.Archives, as: SandboxArchives
+  alias Tuist.ThreatIndicators
 
   require Logger
 
@@ -66,6 +69,7 @@ defmodule Tuist.Accounts do
     :sso_login_domain_verified_at,
     :sso_automatic_enrollment,
     :oauth2_client_id,
+    :oauth2_client_authentication_method,
     :oauth2_client_secret,
     :oauth2_encrypted_client_secret,
     :oauth2_authorize_url,
@@ -373,18 +377,6 @@ defmodule Tuist.Accounts do
     )
     |> Repo.all()
     |> Enum.filter(&enrollment_allowed?.(&1.email))
-  end
-
-  @doc """
-  Given a token, it returns the user associated with it.
-  """
-  def get_user_by_token(token) do
-    Repo.one(
-      from(u in User,
-        where: u.token == ^token,
-        preload: [:account]
-      )
-    )
   end
 
   def get_device_code(code) do
@@ -768,6 +760,8 @@ defmodule Tuist.Accounts do
     |> case do
       {:ok, %{organization: organization}} ->
         organization = Repo.preload(organization, :account)
+        broadcast_organization_memberships_changed(attrs.creator.id)
+        flag_threat_indicators(organization.account, nil)
 
         {:ok, organization}
 
@@ -1151,7 +1145,7 @@ defmodule Tuist.Accounts do
   Creates a user from pending OAuth sign-up data with a specific username.
   Used after the user selects their username during OAuth sign-up flow.
   """
-  def create_user_from_pending_oauth(oauth_data, username) do
+  def create_user_from_pending_oauth(oauth_data, username, opts \\ []) do
     oauth2_attrs = %{
       provider: String.to_existing_atom(oauth_data["provider"]),
       id_in_provider: oauth_data["uid"],
@@ -1162,7 +1156,8 @@ defmodule Tuist.Accounts do
            password: generate_random_string(16),
            handle: username,
            oauth2_identity: oauth2_attrs,
-           email_verified_at: oauth_email_verified_at(oauth2_attrs.provider)
+           email_verified_at: oauth_email_verified_at(oauth2_attrs.provider),
+           attribution: Keyword.get(opts, :attribution)
          ) do
       {:ok, user} ->
         assign_sso_user_to_organization(
@@ -1195,10 +1190,11 @@ defmodule Tuist.Accounts do
   @doc """
   Creates a user with the given attributes and its associated account.
   """
+  # New users get no legacy CLI token: CLI sign-ins, account tokens and OIDC
+  # replace it, and it was never shown to anyone. `token:` sets one, for tests
+  # of users that still have one.
   def create_user(email, opts \\ []) do
-    token = Tuist.Tokens.generate_token()
-
-    {handle, opts} = user_handle(email, opts)
+    token = Keyword.get(opts, :token)
 
     password = Keyword.get(opts, :password, "")
     confirmed_at = Keyword.get(opts, :confirmed_at, default_confirmed_at())
@@ -1220,21 +1216,17 @@ defmodule Tuist.Accounts do
         })
       )
       |> Multi.run(:account, fn repo, %{user: %{id: user_id, email: email}} ->
-        customer_id =
-          Keyword.get(
-            opts,
-            :customer_id
-          )
-
-        repo.insert(
-          Account.create_changeset(%Account{}, %{
+        insert_user_account(
+          repo,
+          %{
             user_id: user_id,
-            name: handle,
             current_month_remote_cache_hits_count_updated_at:
               Keyword.get(opts, :current_month_remote_cache_hits_count_updated_at),
-            customer_id: customer_id,
+            customer_id: Keyword.get(opts, :customer_id),
             billing_email: email
-          })
+          },
+          email,
+          opts
         )
       end)
       |> Multi.run(:runner_concurrency_limits, fn _repo, %{account: account} ->
@@ -1246,6 +1238,7 @@ defmodule Tuist.Accounts do
       |> Multi.run(:default_macos_runner_profile, fn _repo, %{account: account} ->
         RunnerProfiles.create_default_macos_for_account(account)
       end)
+      |> insert_signup_attribution(Keyword.get(opts, :attribution))
 
     user_account =
       if is_nil(oauth2_identity) do
@@ -1269,11 +1262,15 @@ defmodule Tuist.Accounts do
       {:ok, %{user: user}} ->
         user = Repo.preload(user, :account)
         Tuist.Analytics.user_create(user)
+        flag_threat_indicators(user.account, user.email)
 
         {:ok, user}
 
+      {:error, :account, :account_handle_taken, _} ->
+        {:error, :account_handle_taken}
+
       {:error, :account, %Changeset{} = changeset, _} ->
-        parse_account_changeset_error(changeset, email, opts)
+        {:error, Utils.errors_on(changeset)}
 
       {:error, :user, %Changeset{} = changeset, _} ->
         if Utils.unique_error?(changeset, :email) do
@@ -1288,6 +1285,18 @@ defmodule Tuist.Accounts do
         {:error, :internal_server_error}
     end
   end
+
+  defp insert_signup_attribution(multi, attribution) when is_map(attribution) do
+    Multi.run(multi, :signup_attribution, fn repo, %{user: %{id: user_id}} ->
+      # Attribution is best effort: a malformed one must not fail the sign-up.
+      case user_id |> Attribution.signup_changeset(attribution) |> repo.insert() do
+        {:ok, signup_attribution} -> {:ok, signup_attribution}
+        {:error, %Changeset{}} -> {:ok, nil}
+      end
+    end)
+  end
+
+  defp insert_signup_attribution(multi, _attribution), do: multi
 
   defp user_handle(email, opts) do
     suffix = Keyword.get(opts, :suffix, "")
@@ -1313,31 +1322,44 @@ defmodule Tuist.Accounts do
     end
   end
 
-  defp parse_account_changeset_error(%Changeset{} = changeset, email, opts) do
-    attempt = Keyword.get(opts, :attempt, 0)
-    suffix = Keyword.get(opts, :suffix, "")
-    explicit_handle = Keyword.has_key?(opts, :handle)
+  # ARTEX-style throw-away sign-ups (i3694canary, pentestprobe-1d2bf9). Flagged
+  # for review, not refused: a name alone is too weak a signal to block on.
+  defp flag_threat_indicators(%Account{id: id, name: handle}, email) do
+    ThreatIndicators.observed(
+      [ThreatIndicators.name_indicator(handle), ThreatIndicators.email_indicator(email)],
+      threat_subject: "account:#{id}"
+    )
+  end
 
-    cond do
-      # If an explicit handle was provided, don't retry - just return the error
-      Utils.unique_error?(changeset, :name) and explicit_handle ->
-        {:error, :account_handle_taken}
+  # Tries the next numeric suffix when an email-derived handle is taken. Each
+  # attempt runs in a savepoint: a failed insert would otherwise abort the
+  # transaction, including one the caller wraps around `create_user/2`, such as
+  # SCIM provisioning, and every later attempt in it would raise.
+  defp insert_user_account(repo, attrs, email, opts) do
+    {handle, opts} = user_handle(email, opts)
+    changeset = Account.create_changeset(%Account{}, Map.put(attrs, :name, handle))
 
-      Utils.unique_error?(changeset, :name) and attempt < 20 ->
-        next_suffix = if suffix == "", do: 1, else: String.to_integer(suffix) + 1
+    with {:error, changeset} <- repo.insert(changeset, mode: :savepoint) do
+      attempt = Keyword.get(opts, :attempt, 0)
 
-        opts =
-          opts
-          |> Keyword.put(:attempt, attempt + 1)
-          |> Keyword.put(:suffix, "#{next_suffix}")
+      cond do
+        not Utils.unique_error?(changeset, :name) ->
+          {:error, changeset}
 
-        create_user(email, opts)
+        Keyword.has_key?(opts, :handle) or attempt >= 20 ->
+          {:error, :account_handle_taken}
 
-      Utils.unique_error?(changeset, :name) and attempt >= 20 ->
-        {:error, :account_handle_taken}
+        true ->
+          suffix = Keyword.get(opts, :suffix, "")
+          next_suffix = if suffix == "", do: 1, else: String.to_integer(suffix) + 1
 
-      true ->
-        {:error, Utils.errors_on(changeset)}
+          opts =
+            opts
+            |> Keyword.put(:attempt, attempt + 1)
+            |> Keyword.put(:suffix, "#{next_suffix}")
+
+          insert_user_account(repo, attrs, email, opts)
+      end
     end
   end
 
@@ -1632,23 +1654,44 @@ defmodule Tuist.Accounts do
             r.resource_id == ^organization_id
       )
 
-    if Repo.exists?(query) do
-      :ok
-    else
-      {:ok, _} =
-        Multi.new()
-        |> Multi.insert(:role, %Role{
-          name: Atom.to_string(role),
-          resource_type: "Organization",
-          resource_id: organization_id
-        })
-        |> Multi.insert(:user_role, fn %{role: role} ->
-          %UserRole{user_id: user_id, role_id: role.id}
-        end)
-        |> Repo.transaction()
+    {:ok, added?} =
+      Repo.transaction(fn ->
+        # Use SCIM's membership lock for every enrollment path, including
+        # invitations and SSO, before checking whether the grant exists.
+        Repo.query!("SELECT pg_advisory_xact_lock($1::integer, $2::integer)", [user_id, organization_id])
 
-      :ok
-    end
+        if Repo.exists?(query) do
+          false
+        else
+          role =
+            Repo.insert!(%Role{
+              name: Atom.to_string(role),
+              resource_type: "Organization",
+              resource_id: organization_id
+            })
+
+          Repo.insert!(%UserRole{user_id: user_id, role_id: role.id})
+          true
+        end
+      end)
+
+    if added?, do: broadcast_organization_memberships_changed(user_id)
+    :ok
+  end
+
+  @doc """
+  The PubSub topic that receives `{:organization_memberships_changed, %{user_id: user_id}}` after
+  the user joins an organization, creates one, or has their role in one changed. Only those grants
+  are broadcast; removals and demotions are not.
+  """
+  def organization_memberships_topic(user_id) when is_integer(user_id), do: "organization_memberships:#{user_id}"
+
+  defp broadcast_organization_memberships_changed(user_id) do
+    Tuist.PubSub.broadcast(
+      %{user_id: user_id},
+      organization_memberships_topic(user_id),
+      :organization_memberships_changed
+    )
   end
 
   def remove_user_from_organization(%User{id: user_id} = user, %Organization{id: organization_id} = organization) do
@@ -1710,9 +1753,13 @@ defmodule Tuist.Accounts do
         {:error, :not_found}
 
       user_role ->
-        user_role
-        |> Changeset.change(name: Atom.to_string(role))
-        |> Repo.update()
+        with {:ok, _} = result <-
+               user_role
+               |> Changeset.change(name: Atom.to_string(role))
+               |> Repo.update() do
+          broadcast_organization_memberships_changed(user_id)
+          result
+        end
     end
   end
 
@@ -2028,6 +2075,41 @@ defmodule Tuist.Accounts do
       [organization] -> if UserToken.satisfies_sso?(session, organization), do: :ok, else: {:sign_in_with, organization}
       _ -> {:error, :conflicting_requirements}
     end
+  end
+
+  @doc """
+  Returns what the browser `session` (a `UserToken`, or `nil` for sign-ins
+  without one, such as a direct password exchange for API tokens) needs before
+  it can issue credentials that act for `user` in every organization they
+  belong to:
+
+    * `:ok` when the session meets the two-factor requirement of every
+      organization of the user (see `UserToken.satisfies_mfa?/2`).
+    * `{:mfa_required, organization}` naming an organization whose
+      requirement it doesn't meet.
+  """
+  def mfa_requirement(%User{} = user, session) do
+    now = Tuist.Time.utc_now()
+
+    unmet =
+      user
+      |> get_user_organization_accounts()
+      |> Enum.map(& &1.organization)
+      |> Enum.find(&(Organization.mfa_required?(&1, now) and not UserToken.satisfies_mfa?(session, &1)))
+
+    if unmet, do: {:mfa_required, unmet}, else: :ok
+  end
+
+  @doc """
+  Makes `organization` require two-factor authentication from its members
+  from `required_at` on, or stops requiring it with `nil`. Members who have
+  not enrolled a factor by then are sent to enroll one before they can use
+  the organization or issue credentials.
+  """
+  def update_organization_mfa_requirement(%Organization{} = organization, required_at) do
+    organization
+    |> Organization.mfa_requirement_changeset(required_at)
+    |> Repo.update()
   end
 
   @sso_refresh_grace_seconds 4 * 7 * 24 * 60 * 60
@@ -2959,7 +3041,7 @@ defmodule Tuist.Accounts do
 
   @doc """
   Revokes the credentials that act for the user and outlive browser sessions:
-  CLI, app, OAuth and agent tokens, device codes, and the legacy `users.token`.
+  CLI, app, OAuth and agent tokens, and device codes.
 
   `credentials_revoked_at` rejects every user-issued JWT authenticated at or
   before now (see `credentials_revoked?/2`), including access tokens, which are
@@ -2974,7 +3056,7 @@ defmodule Tuist.Accounts do
     sub = to_string(id)
 
     Repo.update_all(from(u in User, where: u.id == ^id),
-      set: [token: Tuist.Tokens.generate_token(), credentials_revoked_at: DateTime.truncate(now, :second)]
+      set: [credentials_revoked_at: DateTime.truncate(now, :second)]
     )
 
     Repo.delete_all(
@@ -3004,6 +3086,21 @@ defmodule Tuist.Accounts do
   def credentials_revoked?(%User{credentials_revoked_at: revoked_at}, claims) do
     case Map.get(claims, "auth_time") || Map.get(claims, "iat") do
       authenticated_at when is_integer(authenticated_at) -> authenticated_at <= DateTime.to_unix(revoked_at)
+      _ -> true
+    end
+  end
+
+  @doc """
+  Whether account `claims` (OIDC exchanges, agent and OAuth tokens) were issued
+  at or before the account's last bulk credential revocation (see
+  `Tuist.Accounts.CredentialRevocation`). These tokens are not stored, so this
+  is what revokes them.
+  """
+  def account_credentials_revoked?(%Account{credentials_revoked_at: nil}, _claims), do: false
+
+  def account_credentials_revoked?(%Account{credentials_revoked_at: revoked_at}, claims) do
+    case Map.get(claims, "auth_time") || Map.get(claims, "iat") do
+      issued_at when is_integer(issued_at) -> issued_at <= DateTime.to_unix(revoked_at)
       _ -> true
     end
   end
@@ -3230,34 +3327,74 @@ defmodule Tuist.Accounts do
   @entra_user_info_url "https://graph.microsoft.com/oidc/userinfo"
   @entra_tenant_regex ~r/\A[a-zA-Z0-9][a-zA-Z0-9._-]*\z/
 
-  def oauth2_config_for_organization(%Organization{
-        sso_provider: provider,
-        sso_organization_id: sso_organization_id,
-        oauth2_client_id: client_id,
-        oauth2_encrypted_client_secret: client_secret,
-        oauth2_authorize_url: authorize_url,
-        oauth2_token_url: token_url,
-        oauth2_user_info_url: user_info_url
-      })
+  def oauth2_config_for_organization(
+        %Organization{
+          sso_provider: provider,
+          sso_organization_id: sso_organization_id,
+          oauth2_client_id: client_id,
+          oauth2_authorize_url: authorize_url,
+          oauth2_token_url: token_url,
+          oauth2_user_info_url: user_info_url
+        } = organization
+      )
       when provider in [:okta, :oauth2] and not is_nil(sso_organization_id) and not is_nil(client_id) and
-             not is_nil(client_secret) and not is_nil(authorize_url) and not is_nil(token_url) and
-             not is_nil(user_info_url) do
-    site = if provider == :okta, do: "https://#{sso_organization_id}", else: sso_organization_id
+             not is_nil(authorize_url) and not is_nil(token_url) and not is_nil(user_info_url) do
+    with {:ok, client_authentication} <- oauth2_client_authentication(organization) do
+      site = if provider == :okta, do: "https://#{sso_organization_id}", else: sso_organization_id
 
-    {:ok,
-     %{
-       site: site,
-       provider_organization_id: sso_organization_id,
-       client_id: client_id,
-       client_secret: client_secret,
-       authorize_url: authorize_url,
-       token_url: token_url,
-       user_info_url: user_info_url
-     }}
+      {:ok,
+       %{
+         site: site,
+         provider_organization_id: sso_organization_id,
+         client_id: client_id,
+         client_authentication: client_authentication,
+         fallback_client_secret: fallback_client_secret(organization),
+         authorize_url: authorize_url,
+         token_url: token_url,
+         user_info_url: user_info_url
+       }}
+    end
   end
 
   def oauth2_config_for_organization(_organization) do
     {:error, :oauth2_not_configured}
+  end
+
+  defp oauth2_client_authentication(%Organization{oauth2_client_authentication_method: :private_key_jwt}),
+    do: {:ok, :private_key_jwt}
+
+  defp oauth2_client_authentication(%Organization{oauth2_encrypted_client_secret: secret}) when is_binary(secret),
+    do: {:ok, {:client_secret_basic, secret}}
+
+  defp oauth2_client_authentication(_organization), do: {:error, :oauth2_not_configured}
+
+  # The secret an organization stored before switching to `private_key_jwt`,
+  # used only when its provider rejects Tuist's key, until the key first works.
+  defp fallback_client_secret(%Organization{
+         oauth2_client_authentication_method: :private_key_jwt,
+         oauth2_encrypted_client_secret: secret
+       })
+       when is_binary(secret), do: secret
+
+  defp fallback_client_secret(_organization), do: nil
+
+  @doc """
+  Deletes the client secret an organization kept after switching to
+  `private_key_jwt`, once its provider has accepted Tuist's key. Does nothing
+  if the organization switched back to a client secret in the meantime.
+  """
+  def delete_oauth2_client_secret_after_key_sign_in(%Organization{id: id}) do
+    {count, _} =
+      Repo.update_all(
+        from(o in Organization,
+          where:
+            o.id == ^id and o.oauth2_client_authentication_method == :private_key_jwt and
+              not is_nil(o.oauth2_encrypted_client_secret)
+        ),
+        set: [oauth2_encrypted_client_secret: nil, updated_at: NaiveDateTime.utc_now()]
+      )
+
+    count
   end
 
   def okta_authorize_url(domain), do: "https://#{domain}#{@okta_authorize_path}"
@@ -3449,6 +3586,7 @@ defmodule Tuist.Accounts do
   # the account. Best-effort: a storage failure must never fail the deletion.
   defp purge_account_cache_masters(account) do
     Tuist.Storage.delete_all_objects(Tuist.Runners.volume_master_object_prefix(account.id), account)
+    Tuist.Runners.ActionsCache.purge_account(account)
     :ok
   rescue
     e ->
@@ -3533,6 +3671,10 @@ defmodule Tuist.Accounts do
   - `:legacy` for earlier clients that do not. They get the account's custom
     endpoints, or the Tuist-hosted legacy cache nodes.
 
+  With the `legacy_cache_clients_on_kura` flag, both earlier routings get the
+  account's stable Kura hostname instead, unless the account uses custom or
+  self-hosted endpoints.
+
   Custom endpoints are only returned when:
   - The account exists
   - The account is on the enterprise plan when Tuist-hosted
@@ -3558,6 +3700,9 @@ defmodule Tuist.Accounts do
     cond do
       not Environment.tuist_hosted?() ->
         %{endpoints: CacheEndpoints.active_endpoint_urls(), provisioning: false}
+
+      url = technology != :kura and legacy_client_kura_url(account_handle) ->
+        %{endpoints: [url], provisioning: false}
 
       technology == :legacy ->
         %{endpoints: legacy_cache_endpoint_urls(account_handle), provisioning: false}
@@ -3610,6 +3755,28 @@ defmodule Tuist.Accounts do
         %{endpoints: endpoints, provisioning: false}
     end
   end
+
+  # Clients routed to the legacy cache nodes, moved by the
+  # `legacy_cache_clients_on_kura` flag to the stable hostname 4.209.0 and later
+  # derive themselves. It is the only answer: these clients hold it for an hour,
+  # and the activation gateway behind it wakes an archived instance and
+  # provisions a missing one, so it never goes stale the way a regional URL
+  # would, and the client never gets an empty list, which these versions treat
+  # as an error. Accounts the gateway refuses (custom endpoints, self-hosted
+  # nodes) keep their routing.
+  defp legacy_client_kura_url(account_handle) when is_binary(account_handle) do
+    with %Account{} = account <- get_account_by_handle(account_handle),
+         false <- account.custom_cache_endpoints_enabled,
+         host when is_binary(host) <- StableEndpoint.host(account),
+         true <- FeatureFlags.legacy_cache_clients_on_kura_enabled?(account),
+         [] <- Registrations.list_endpoints(account) do
+      "https://#{host}"
+    else
+      _ -> nil
+    end
+  end
+
+  defp legacy_client_kura_url(_account_handle), do: nil
 
   defp legacy_cache_endpoint_urls(account_handle) when is_binary(account_handle) do
     case get_account_by_handle(account_handle) do

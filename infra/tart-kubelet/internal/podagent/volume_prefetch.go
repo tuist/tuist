@@ -64,6 +64,8 @@ type PrefetchMaster struct {
 	DefaultBranch      string `json:"default_branch"`
 	UID                int    `json:"uid"`
 	VolumeKey          string `json:"volume_key"`
+	// Format is "asif" for a checkout lineage macOS 27 guests get as a USB disk.
+	Format string `json:"format"`
 }
 
 // PrefetchSource lists the masters the server wants this host to hold, most
@@ -314,7 +316,7 @@ func (p *PrefetchPoller) refresh(ctx context.Context) {
 				p.Checkouts.PrefetchCheckout(cachevolumes.CheckoutTask{
 					Scope: master.Scope, Generation: master.CheckoutGeneration, CloneURL: master.CloneURL, DefaultBranch: master.DefaultBranch,
 					Use: master.ID, BaseGeneration: int64(master.Generation), ImageDigest: master.ImageDigest, ContentDigest: master.ContentDigest,
-					UID: master.UID, VolumeKey: master.VolumeKey, Spare: true,
+					UID: master.UID, VolumeKey: master.VolumeKey, Format: master.Format, Spare: true,
 				})
 			}
 		}

@@ -2,6 +2,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
   use TuistTestSupport.Cases.DataCase, async: false
   use Mimic
 
+  import Ecto.Query
   import TuistTestSupport.Fixtures.AccountsFixtures
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
@@ -11,8 +12,11 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
   alias Tuist.Sandboxes.Anthropic.Supervisor, as: AnthropicSupervisor
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.ClaudeCodeRunners
+  alias Tuist.Sandboxes.ClaudeCodeSnapshots
+  alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.Workers.BuildRepositorySnapshotWorker
 
   setup :set_mimic_global
 
@@ -51,7 +55,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
       "http://kura-tuist.ber1.svc.cluster.local:8080"
     end)
 
-    stub(Capacity, :admissible?, fn _environment, "session_01abc" -> true end)
+    stub(Capacity, :admissible?, fn _environment, "session_01abc", _opts -> true end)
     expect(Capacity, :place, fn %Sandbox{platform: :darwin, template: "macos"} -> {:ok, "mac-a"} end)
     expect(Nodes, :call, fn "mac-a", "create", _args, _opts -> {:ok, %{"boot_ms" => 19_000}} end)
     # CI closed the grant while the VM booted; the new VM already holds its slot.
@@ -90,7 +94,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     agent_environment: agent_environment
   } do
     test_pid = self()
-    stub(Capacity, :admissible?, fn _environment, _session -> true end)
+    stub(Capacity, :admissible?, fn _environment, _session, _opts -> true end)
     stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
     stub(Capacity, :place, fn _sandbox -> {:ok, "mac-a"} end)
 
@@ -119,8 +123,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     end)
 
     stub(Nodes, :call, fn
-      "mac-a", "create", _args, _opts -> {:ok, %{}}
-      "mac-a", "start_worker", args, _opts -> send(test_pid, {:start_worker, args}) && {:ok, %{}}
+      "mac-a", "create", _args, _opts ->
+        {:ok, %{}}
+
+      "mac-a", "start_worker", args, _opts ->
+        send(test_pid, {:start_worker, args})
+        {:ok, %{}}
     end)
 
     order = Map.put(@order, :repository_url, "https://github.com/acme/app.git")
@@ -139,14 +147,18 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
     agent_environment: agent_environment
   } do
     test_pid = self()
-    stub(Capacity, :admissible?, fn _environment, _session -> true end)
+    stub(Capacity, :admissible?, fn _environment, _session, _opts -> true end)
     stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
     stub(Capacity, :place, fn _sandbox -> {:ok, "mac-a"} end)
     stub(CacheVolumes, :allocate_sandbox_checkout, fn _sandbox, _repository, _work_id -> {:error, :unavailable} end)
 
     stub(Nodes, :call, fn
-      "mac-a", "create", _args, _opts -> {:ok, %{}}
-      "mac-a", "start_worker", args, _opts -> send(test_pid, {:start_worker, args}) && {:ok, %{}}
+      "mac-a", "create", _args, _opts ->
+        {:ok, %{}}
+
+      "mac-a", "start_worker", args, _opts ->
+        send(test_pid, {:start_worker, args})
+        {:ok, %{}}
     end)
 
     order = Map.put(@order, :repository_url, "https://github.com/acme/private")
@@ -168,14 +180,14 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
       residency_work_id: "claude-code:order-0"
     )
 
-    reject(&Capacity.admissible?/2)
+    reject(&Capacity.admissible?/3)
     reject(&Nodes.call/4)
 
     assert {:ok, :running} = ClaudeCodeRunners.spawn(agent_environment, @order)
   end
 
   test "a session that does not fit is refused for the orchestrator to retry", %{agent_environment: agent_environment} do
-    stub(Capacity, :admissible?, fn _environment, _session_id -> false end)
+    stub(Capacity, :admissible?, fn _environment, _session_id, _opts -> false end)
     reject(&Nodes.call/4)
 
     assert {:error, :no_capacity} = ClaudeCodeRunners.spawn(agent_environment, @order)
@@ -184,8 +196,128 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunnersTest do
 
   test "an account without sandboxes refuses the session", %{agent_environment: agent_environment} do
     stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _ -> false end)
-    reject(&Capacity.admissible?/2)
+    reject(&Capacity.admissible?/3)
 
     assert {:error, :disabled} = ClaudeCodeRunners.spawn(agent_environment, @order)
+  end
+
+  describe "a Linux environment with a setup script" do
+    @setup_script "mise install && mix compile\n"
+
+    setup %{account: account} do
+      agent_environment =
+        agent_environment_fixture(
+          account: account,
+          kind: :claude_code,
+          anthropic_environment_id: "ccpool_01linux",
+          setup_script: @setup_script
+        )
+
+      test_pid = self()
+      stub(Tuist.Environment, :runners_cluster_network_platforms, fn -> [] end)
+      stub(Capacity, :admissible?, fn _environment, _session, _opts -> true end)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+      stub(CacheVolumes, :allocate_sandbox_checkout, fn _sandbox, _repository, _work_id -> {:error, :unavailable} end)
+
+      stub(Nodes, :connected_nodes, fn ->
+        [
+          %{
+            name: "node-a",
+            disk: %{},
+            default_template: "default",
+            default_template_tag: "sha-new",
+            templates: [%{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1}]
+          }
+        ]
+      end)
+
+      stub(Nodes, :call, fn "node-a", command, args, _opts ->
+        send(test_pid, {String.to_atom(command), args})
+        {:ok, %{}}
+      end)
+
+      %{agent_environment: agent_environment}
+    end
+
+    defp node_calls(count) do
+      for _ <- 1..count do
+        receive do
+          call -> call
+        after
+          5_000 -> flunk("expected #{count} node calls")
+        end
+      end
+    end
+
+    defp order(session_id) do
+      %{
+        order_id: "order-" <> session_id,
+        session_id: session_id,
+        work_order: "header.claims.signature",
+        repository_url: "https://github.com/acme/app"
+      }
+    end
+
+    defp builds(agent_environment) do
+      Repo.all(from(s in DiskSnapshot, where: s.agent_environment_id == ^agent_environment.id and s.state == :building))
+    end
+
+    # The runner's task asks for the build after it started the worker.
+    defp await_build(agent_environment, tries \\ 50) do
+      case builds(agent_environment) do
+        [] when tries > 0 ->
+          Process.sleep(20)
+          await_build(agent_environment, tries - 1)
+
+        builds ->
+          builds
+      end
+    end
+
+    test "a session of a repository without a snapshot starts on the template at once and has one built", %{
+      agent_environment: agent_environment
+    } do
+      assert {:ok, :accepted} = ClaudeCodeRunners.spawn(agent_environment, order("session_01"))
+      # Nothing runs in the session's sandbox before its runner.
+      assert [{:create, create}, {:start_worker, start}] = node_calls(2)
+      refute Map.has_key?(create, :from_disk_snapshot)
+      # The session runs the script itself while the snapshot builds.
+      assert start.env["SBX_CLAUDE_CODE_SETUP_SCRIPT"] == @setup_script
+
+      assert [%DiskSnapshot{repository: "acme/app"} = build] = await_build(agent_environment)
+      assert build.setup_sha256 == ClaudeCodeSnapshots.setup_sha256(@setup_script)
+      assert_enqueued(worker: BuildRepositorySnapshotWorker, args: %{disk_snapshot_id: build.id})
+
+      # Another session while it builds does not build again.
+      assert {:ok, :accepted} = ClaudeCodeRunners.spawn(agent_environment, order("session_02"))
+      assert [{:create, _create}, {:start_worker, _start}] = node_calls(2)
+      Process.sleep(200)
+      assert [^build] = builds(agent_environment)
+    end
+
+    test "a session of a repository with a snapshot boots from it", %{
+      account: account,
+      agent_environment: agent_environment
+    } do
+      snapshot =
+        disk_snapshot_fixture(
+          account: account,
+          agent_environment_id: agent_environment.id,
+          repository: "acme/app",
+          setup_sha256: ClaudeCodeSnapshots.setup_sha256(@setup_script),
+          template_tag: "sha-new"
+        )
+
+      stub(Capacity, :place_on_node, fn _sandbox, ["node-a"] -> {:ok, "node-a"} end)
+
+      assert {:ok, :accepted} = ClaudeCodeRunners.spawn(agent_environment, order("session_01"))
+      assert [{:create, create}, {:start_worker, start}] = node_calls(2)
+      assert create.from_disk_snapshot == snapshot.id
+      # The snapshot already ran it.
+      refute Map.has_key?(start.env, "SBX_CLAUDE_CODE_SETUP_SCRIPT")
+      Process.sleep(200)
+      assert builds(agent_environment) == []
+    end
   end
 end

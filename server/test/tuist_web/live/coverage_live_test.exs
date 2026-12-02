@@ -249,33 +249,47 @@ defmodule TuistWeb.CoverageLiveTest do
              )
 
       refute has_element?(lv, "[data-part='analytics'] [data-part='view-more']")
-
-      stub(Tuist.FeatureFlags, :coverage_enabled?, fn _account, _project -> false end)
-
-      assert_raise NotFoundError, fn ->
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
-      end
     end
-  end
 
-  describe "early access" do
-    test "shows a Mix project's page without the coverage flag and hides an Xcode project's", %{
+    test "says what a complete commit is and leads to the recent coverage commits when none is charted", %{
       conn: conn,
       organization: organization,
       project: project
     } do
-      mix_project = ProjectsFixtures.project_fixture(account: organization.account, build_system: :mix)
+      # Measured on main but never signalled complete, so nothing is charted.
+      main_run(project, organization, "a", [file("Sources/A.swift", [1, 0, 0, 0])], %{complete: false})
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
+
+      assert has_element?(lv, "[data-part='empty-analytics'] [data-part='description']", "tuist coverage complete")
+
+      assert has_element?(
+               lv,
+               ~s([data-part='empty-analytics'] a[href="/#{organization.account.name}/#{project.name}/tests/coverage/commits"])
+             )
+    end
+  end
+
+  describe "build systems" do
+    test "shows the pages of Xcode, Mix, Cargo, Gradle and Once projects in every account and no others", %{
+      conn: conn,
+      organization: organization
+    } do
+      # Production, where coverage once needed an account flag.
       stub(Tuist.Environment, :env, fn -> :prod end)
 
-      stub(FunWithFlags, :enabled?, fn
-        :xcode_coverage, _opts -> false
-        flag, opts -> Mimic.call_original(FunWithFlags, :enabled?, [flag, opts])
-      end)
+      for build_system <- [:xcode, :mix, :cargo, :gradle, :once] do
+        project = ProjectsFixtures.project_fixture(account: organization.account, build_system: build_system)
+        assert {:ok, _lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
+      end
 
-      assert {:ok, _lv, _html} = live(conn, ~p"/#{organization.account.name}/#{mix_project.name}/tests/coverage")
+      for build_system <- [:bazel] do
+        project = ProjectsFixtures.project_fixture(account: organization.account, build_system: build_system)
+        base = "/#{organization.account.name}/#{project.name}/tests/coverage"
 
-      assert_raise NotFoundError, fn ->
-        live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
+        for path <- [base, base <> "/commits/#{String.duplicate("a", 40)}", base <> "/files/Sources/A.swift"] do
+          assert_raise NotFoundError, fn -> live(conn, path) end
+        end
       end
     end
   end
@@ -420,7 +434,7 @@ defmodule TuistWeb.CoverageLiveTest do
       refute table =~ "Release"
 
       newest = List.last(runs)
-      assert has_element?(lv, "#coverage-recent-runs-table a[href$='/tests/test-runs/#{newest.id}']")
+      assert has_element?(lv, "#coverage-recent-runs-table a[href*='/tests/test-runs/#{newest.id}?from=']")
 
       more =
         lv
@@ -461,6 +475,27 @@ defmodule TuistWeb.CoverageLiveTest do
         |> Enum.map(&(&1 |> Floki.text() |> String.trim()))
 
       assert labels == ["mix test · clickhouse-current", "mix test"]
+    end
+
+    test "lists a run selective testing skipped whole as Partial", %{
+      conn: conn,
+      organization: organization,
+      project: project
+    } do
+      measured = main_run(project, organization, "a", [file("Sources/A.swift", [1, 0])])
+
+      skipped =
+        main_run(project, organization, "b", [], %{
+          scheme: "Acceptance",
+          coverage_enabled: true,
+          xcode_coverage: nil,
+          recompute: false,
+          complete: false
+        })
+
+      {:ok, lv, _html} = live(conn, ~p"/#{organization.account.name}/#{project.name}/tests/coverage")
+      assert has_element?(lv, "#coverage-recent-run-kind-#{skipped.id}", "Partial")
+      assert has_element?(lv, "#coverage-recent-run-kind-#{measured.id}", "Full")
     end
 
     test "says when no run named the branch in the period", %{conn: conn, organization: organization, project: project} do

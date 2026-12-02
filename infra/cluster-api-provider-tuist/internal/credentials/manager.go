@@ -72,6 +72,20 @@ type Manager struct {
 	// rendered name in the chart's deployment template).
 	NodeIdentityClusterRole string
 
+	// NodeIdentityRoles are the chart's Roles every macOS host's
+	// ServiceAccount is bound to in their namespaces (the runner
+	// namespace's ConfigMaps and cache-volume token). Set from
+	// `--node-identity-roles`.
+	NodeIdentityRoles []types.NamespacedName
+
+	// NodeCredentialTTL is how long the token in a macOS host's kubeconfig
+	// lives. Zero means DefaultNodeCredentialTTL.
+	NodeCredentialTTL time.Duration
+
+	// ClusterCA is the CA bundle macOS hosts' kubeconfigs carry. Empty reads
+	// the operator Pod's service-account CA.
+	ClusterCA []byte
+
 	// TailscaleAuthKeySecretName is the name of the operator-namespace
 	// Secret holding the Tailscale join credential under key `auth-key`
 	// (an OAuth client secret, synced from 1Password via ESO). See the
@@ -227,25 +241,6 @@ func (m *Manager) ReadFleetSSHKey(ctx context.Context, fleet string) ([]byte, er
 		return nil, fmt.Errorf("secret %s/%s has no id_ed25519 (ESO mid-sync?); will retry", m.Namespace, secretName)
 	}
 	return key, nil
-}
-
-// FleetSSHKeyID returns the Scaleway-side SSH key ID registered for `fleet`,
-// recorded as an annotation on the per-fleet Secret by EnsureFleetSSHKey. The
-// Elastic Metal machine kind authorizes this key on the server at install time
-// (bare metal injects authorized keys only at first boot), then SSHes in with
-// the matching private key to bootstrap. Call EnsureFleetSSHKey first so the
-// Secret and its annotation exist.
-func (m *Manager) FleetSSHKeyID(ctx context.Context, fleet string) (string, error) {
-	secretName := fleet + sshKeySecretSuffix
-	secret := &corev1.Secret{}
-	if err := m.Client.Get(ctx, types.NamespacedName{Namespace: m.Namespace, Name: secretName}, secret); err != nil {
-		return "", fmt.Errorf("get ssh secret: %w", err)
-	}
-	id := secret.Annotations[scalewayKeyAnnotation]
-	if id == "" {
-		return "", fmt.Errorf("secret %s/%s has no Scaleway SSH key ID yet (call EnsureFleetSSHKey first)", m.Namespace, secretName)
-	}
-	return id, nil
 }
 
 // FleetSudoPassword returns the fleet-wide sudo password stored alongside the

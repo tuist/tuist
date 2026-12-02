@@ -1,17 +1,17 @@
 {{/*
 The chart name and the tuist release a resource belongs to. Names and
-selector labels derive from both, so infra/helm/xcresult-processor, which
-renders this chart's xcresult processor templates in a Helm release of its
-own, gives them the names and labels of the tuist release it names in
-`tuistRelease`.
+selector labels derive from both, so infra/helm/xcresult-processor and
+infra/helm/runner-nodes, which render some of this chart's templates in Helm
+releases of their own, give them the names and labels of the tuist release
+they name in `tuistRelease`.
 */}}
 {{- define "tuist.name" -}}
 {{- default "tuist" .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
 {{- define "tuist.releaseName" -}}
-{{- if eq .Chart.Name "xcresult-processor" -}}
-{{- required "tuistRelease is required: the name of the tuist release whose xcresult processor this release installs" .Values.tuistRelease -}}
+{{- if has .Chart.Name (list "xcresult-processor" "runner-nodes") -}}
+{{- required (printf "tuistRelease is required: the name of the tuist release whose objects the %s release installs" .Chart.Name) .Values.tuistRelease -}}
 {{- else -}}
 {{- .Release.Name -}}
 {{- end -}}
@@ -50,6 +50,72 @@ them and the processor chart renders nothing.
 {{- if and .Values.xcresultProcessor.enabled (eq (.Values.xcresultProcessor.ownRelease | default false) (eq .Chart.Name "xcresult-processor")) -}}
 true
 {{- end -}}
+{{- end -}}
+
+{{/*
+Whether this render owns the DaemonSets that run on the Linux runner boxes:
+sandboxd, its template installer, the cache-volumes agent and the KVM
+plugins. With `runnerNodes.ownRelease`, infra/helm/runner-nodes renders them
+and the tuist release leaves them out. That chart symlinks the templates
+that hold them, so every other object in those templates renders only
+outside it (`ne .Chart.Name "runner-nodes"`).
+*/}}
+{{- define "tuist.rendersRunnerNodeDaemonSets" -}}
+{{- if eq ((.Values.runnerNodes).ownRelease | default false) (eq .Chart.Name "runner-nodes") -}}
+true
+{{- end -}}
+{{- end -}}
+
+{{/*
+An Ingress's `annotations:` block. With `cloudflareOnly`, adds the
+ingress-nginx source allowlist of `cloudflareIPRanges`, so the origin answers
+403 to anything that did not come through Cloudflare. It fails rather than
+render an empty list, which ingress-nginx would treat as no restriction.
+Takes dict "root" ., "annotations" (map), "cloudflareOnly" (bool).
+*/}}
+{{- define "tuist.ingressAnnotations" -}}
+{{- $annotations := deepCopy (.annotations | default dict) -}}
+{{- if .cloudflareOnly -}}
+{{- $ranges := .root.Values.cloudflareIPRanges | default list -}}
+{{- if not $ranges -}}
+{{- fail "cloudflareOnly requires cloudflareIPRanges" -}}
+{{- end -}}
+{{- if hasKey $annotations "nginx.ingress.kubernetes.io/whitelist-source-range" -}}
+{{- fail "cloudflareOnly sets nginx.ingress.kubernetes.io/whitelist-source-range; remove it from the Ingress annotations" -}}
+{{- end -}}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/whitelist-source-range" (join "," $ranges) -}}
+{{- end -}}
+{{- with $annotations }}
+annotations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/*
+NetworkPolicy peers for the Tailscale operator proxies that put one Service
+on the tailnet: its own proxy (`tailscale.com/expose`) and, when it is served
+by a ProxyGroup, that group's pods. Both are listed while a Service moves
+between them. Other operator pods, such as the cluster subnet router, stay
+out. Takes dict "namespace", "releaseNamespace", "service", "proxyGroup".
+*/}}
+{{- define "tuist.dataTailnetProxies" -}}
+- namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: {{ .namespace | quote }}
+  podSelector:
+    matchLabels:
+      tailscale.com/parent-resource-type: svc
+      tailscale.com/parent-resource-ns: {{ .releaseNamespace | quote }}
+      tailscale.com/parent-resource: {{ .service | quote }}
+{{- with .proxyGroup }}
+- namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: {{ $.namespace | quote }}
+  podSelector:
+    matchLabels:
+      tailscale.com/parent-resource-type: proxygroup
+      tailscale.com/parent-resource: {{ . | quote }}
+{{- end }}
 {{- end -}}
 
 {{- define "tuist.componentLabels" -}}
@@ -137,8 +203,8 @@ every resource that needs to share an identity:
   - the Node label `tuist.dev/fleet=<name>` and the Pod
     nodeSelector that pins workloads to the right fleet
 
-Centralizing the name in this helper keeps macos-fleet.yaml,
-runners-fleet.yaml, and the workload Deployments pinned to the
+Centralizing the name in this helper keeps macos-fleet.yaml
+and the workload Deployments pinned to the
 same value without copy-paste drift.
 
 Defaults pin the existing xcresult fleet to its release-name-
@@ -327,24 +393,42 @@ Call with the component's `s3` values:
 {{- $root := .root -}}
 {{- $objectStorageAccessKey := include "tuist.objectStorageAccessKey" $root -}}
 {{- $objectStorageSecretKey := include "tuist.objectStorageSecretKey" $root -}}
+{{- $endpoint := .s3.endpoint | default (include "tuist.objectStorageEndpoint" $root) -}}
 - name: REGISTRY_STORAGE
   value: s3
 - name: REGISTRY_STORAGE_S3_REGION
-  value: {{ include "tuist.objectStorageRegion" $root | quote }}
+  value: {{ .s3.region | default (include "tuist.objectStorageRegion" $root) | quote }}
 - name: REGISTRY_STORAGE_S3_REGIONENDPOINT
-  value: {{ include "tuist.objectStorageEndpoint" $root | quote }}
+  value: {{ $endpoint | quote }}
 - name: REGISTRY_STORAGE_S3_FORCEPATHSTYLE
   value: "true"
 # Embedded MinIO is plain http (:9000); external object stores
 # (Tigris) are https. Drive TLS off the storage mode so the S3
 # driver doesn't try to speak TLS to an http endpoint.
+# An `s3.endpoint` override says its scheme itself.
 - name: REGISTRY_STORAGE_S3_SECURE
+  {{- if .s3.endpoint }}
+  value: {{ ternary "true" "false" (hasPrefix "https://" $endpoint) | quote }}
+  {{- else }}
   value: {{ ternary "false" "true" (eq $root.Values.objectStorage.mode "embedded") | quote }}
+  {{- end }}
 - name: REGISTRY_STORAGE_S3_BUCKET
   value: {{ .s3.bucket | quote }}
 - name: REGISTRY_STORAGE_S3_ROOTDIRECTORY
   value: {{ .s3.rootDirectory | quote }}
-{{- if and (eq $root.Values.objectStorage.mode "external") $root.Values.objectStorage.external.managedSecrets }}
+{{- if .s3.existingSecret }}
+# A store of its own, with its own keys (access-key-id, secret-access-key).
+- name: REGISTRY_STORAGE_S3_ACCESSKEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .s3.existingSecret }}
+      key: access-key-id
+- name: REGISTRY_STORAGE_S3_SECRETKEY
+  valueFrom:
+    secretKeyRef:
+      name: {{ .s3.existingSecret }}
+      key: secret-access-key
+{{- else if and (eq $root.Values.objectStorage.mode "external") $root.Values.objectStorage.external.managedSecrets }}
 # Managed envs: the real S3 creds live in the ESO-synced
 # object-storage-external-secrets Secret. app-secrets carries
 # only the (empty) values-supplied key, so the registry must read
@@ -907,11 +991,6 @@ from cache.existingSecretKeys when set, else the app-secrets defaults.
     secretKeyRef:
       name: {{ $secret | quote }}
       key: token-update-package-releases
-- name: TUIST_GITHUB_TOKEN_UPDATE_PACKAGES
-  valueFrom:
-    secretKeyRef:
-      name: {{ $secret | quote }}
-      key: token-update-packages
 {{- end }}
 {{- end -}}
 
@@ -1189,7 +1268,7 @@ replicas.
         <disks>
           <backups>
             <type>s3_plain</type>
-            <endpoint>{{ printf "%s/%s/%s/%s/" (include "tuist.objectStorageEndpoint" .) (include "tuist.objectStorageBucketDefault" .) $m.backup.prefix .Release.Namespace }}</endpoint>
+            <endpoint>{{ printf "%s/%s/%s/%s/" (include "tuist.objectStorageEndpoint" .) ($m.backup.bucket | default (include "tuist.objectStorageBucketDefault" .)) $m.backup.prefix .Release.Namespace }}</endpoint>
             <access_key_id from_env="BACKUP_S3_ACCESS_KEY_ID" />
             <secret_access_key from_env="BACKUP_S3_SECRET_ACCESS_KEY" />
             <region>{{ include "tuist.objectStorageRegion" . }}</region>
@@ -1508,8 +1587,8 @@ The runner image for a catalog Xcode version: the `imageTag` its
 Deploys resolve the digests, so a release that re-tags an unchanged profile
 leaves its pools' image as it was: the controller does not roll their Pods
 and hosts keep the golden the ref names. The image is a property of the Xcode,
-not of the fleet it runs on, so every pool that runs an Xcode (the rented
-fleet's, a rack's, an explicit pool naming `xcodeVersion`) takes it from here
+not of the fleet it runs on, so every pool that runs an Xcode (a rack's, an
+explicit pool naming `xcodeVersion`) takes it from here
 and follows a release together.
 */}}
 {{- define "tuist.macosRunnerImage" -}}
@@ -1534,6 +1613,117 @@ and follows a release together.
 {{- else -}}
   {{- fail (printf "runnersFleet.runnerImageSemver required when runnersFleet.xcodeVersions is non-empty and Xcode %s has no runnerImageDigests entry or imageTag override" $xcodeVersion) -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+The Xcodes macOS sandboxes serve, as a JSON array of version strings with
+`sandboxes.macos.xcodeVersion` (the default) first, then each
+`sandboxes.macos.xcodeVersions` entry. Each one is a sandbox template,
+`macos-xcode-<xcode-dashes>`, that boots the Xcode's catalog runner image, and
+`macos` boots the default; an Xcode a rendered bundle holds has no catalog image
+and is served through `tuist.macosSandboxBundles` instead. A version beyond the default needs the rack's
+golden budget, which keeps the served images on every rack host
+(`tuist.dev/macos-sandbox-template` on their catalog pools), and has to be in
+`runnersFleet.xcodeVersions`. The server validates `xcode_version` against
+this list (`TUIST_MACOS_SANDBOX_XCODE_VERSIONS`).
+*/}}
+{{- define "tuist.macosSandboxXcodeVersions" -}}
+{{- $macos := .Values.sandboxes.macos -}}
+{{- $versions := list ($macos.xcodeVersion | toString) -}}
+{{- $catalog := list -}}
+{{- range (.Values.runnersFleet.xcodeVersions | default list) -}}
+{{- $catalog = append $catalog (.xcodeVersion | toString) -}}
+{{- end -}}
+{{- $bundled := list -}}
+{{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- if not .flagged -}}
+{{- $bundled = concat $bundled .xcodeVersions -}}
+{{- end -}}
+{{- end -}}
+{{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
+{{- range ($macos.xcodeVersions | default list) -}}
+{{- $version := . | toString -}}
+{{- if not (has $version $versions) -}}
+{{- if not (has $version $catalog) -}}
+{{- fail (printf "sandboxes.macos.xcodeVersions: %s is not in runnersFleet.xcodeVersions" $version) -}}
+{{- end -}}
+{{- if has $version $bundled -}}
+{{- fail (printf "sandboxes.macos.xcodeVersions: %s is in an Xcode bundle and has no image of its own; serve it through sandboxes.macos.bundles" $version) -}}
+{{- end -}}
+{{- if $macos.image -}}
+{{- fail "sandboxes.macos.xcodeVersions needs the catalog images: leave sandboxes.macos.image empty" -}}
+{{- end -}}
+{{- $versions = append $versions $version -}}
+{{- end -}}
+{{- end -}}
+{{- if and (gt (len $versions) 1) (lt $budget (len $versions)) -}}
+{{- fail (printf "sandboxes.macos.xcodeVersions: %d Xcodes need rackFleet.runners.goldenBudget of at least %d, which keeps their images on every rack host" (len $versions) (len $versions)) -}}
+{{- end -}}
+{{- toJson $versions -}}
+{{- end -}}
+
+{{/*
+The Xcode bundles macOS sandboxes serve (`sandboxes.macos.bundles`), as a JSON
+array of `{name, xcodeVersions}` from `tuist.macosBundles`, so a bundle whose
+pools do not render yet is left out. Each Xcode of a bundle is a sandbox
+template on the rack, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the
+bundle's stacked image; the server picks one for every create of a bundled
+Xcode (`Tuist.Sandboxes.Xcode`), and the claim selects
+the Xcode in the guest. The bundle's image ranks with the sandbox Xcodes' in
+the golden budget, which has to hold them all.
+*/}}
+{{- define "tuist.macosSandboxBundles" -}}
+{{- $macos := .Values.sandboxes.macos -}}
+{{- $rendered := include "tuist.macosBundles" . | fromJsonArray -}}
+{{- $bundles := list -}}
+{{- range ($macos.bundles | default list) -}}
+{{- $name := . | toString -}}
+{{- if $macos.image -}}
+{{- fail "sandboxes.macos.bundles needs the catalog images: leave sandboxes.macos.image empty" -}}
+{{- end -}}
+{{- if not (and $.Values.rackFleet.enabled (dig "stackedImages" false ($.Values.rackFleet.runners | default dict))) -}}
+{{- fail "sandboxes.macos.bundles needs a rack running stacked images (rackFleet.runners.stackedImages)" -}}
+{{- end -}}
+{{- range $rendered -}}
+{{- if eq .name $name -}}
+{{- if .flagged -}}
+{{- fail (printf "sandboxes.macos.bundles: %s is still behind the runner_xcode_bundle_rollout flag; serve it to sandboxes once runnersFleet.bundles drops flagged" $name) -}}
+{{- end -}}
+{{- $bundles = append $bundles . -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $bundles -}}
+{{- $images := add (len (include "tuist.macosSandboxXcodeVersions" . | fromJsonArray)) (len $bundles) -}}
+{{- $budget := int (dig "goldenBudget" 0 (.Values.rackFleet.runners | default dict)) -}}
+{{- if lt $budget (int $images) -}}
+{{- fail (printf "sandboxes.macos.bundles: %d sandbox images need rackFleet.runners.goldenBudget of at least %d, which keeps them on every rack host" (int $images) (int $images)) -}}
+{{- end -}}
+{{- end -}}
+{{- $bundles | toJson -}}
+{{- end -}}
+
+{{/*
+The image key a macOS sandbox of Xcode `xcodeVersion` boots: the name of the
+rendered, unflagged Tahoe bundle that holds it (`tuist.macosBundles`), since a
+bundled Xcode has no image of its own, or else the Xcode itself. A template
+of this key selects no Xcode in the guest, so the Xcode has to be the bundle's
+`xcode-select` default, its last (`infra/macos-xcode-image/AGENTS.md`); other
+Xcodes of a bundle boot its `macos-<bundle>-xcode-*` templates
+(`sandboxes.macos.bundles`).
+*/}}
+{{- define "tuist.macosSandboxImageKey" -}}
+{{- $xcodeVersion := .xcodeVersion | toString -}}
+{{- $key := $xcodeVersion -}}
+{{- range (include "tuist.macosBundles" .root | fromJsonArray) -}}
+{{- if and (not .flagged) (eq .osVersion "macos-26") (has $xcodeVersion .xcodeVersions) -}}
+{{- if ne $xcodeVersion (last .xcodeVersions) -}}
+{{- fail (printf "sandboxes.macos: Xcode %s is in %s but is not its default (%s), so a template booting %s's image would run the wrong Xcode; serve it through sandboxes.macos.bundles instead" $xcodeVersion .name (last .xcodeVersions) .name) -}}
+{{- end -}}
+{{- $key = .name -}}
+{{- end -}}
+{{- end -}}
+{{- $key -}}
 {{- end -}}
 
 {{/*
@@ -1572,6 +1762,30 @@ can serve. Empty unless the rack's runners are enabled, which does not need
 `rackFleet.enabled`: an env whose rack hosts are lent to it by another env
 (`rackFleet.borrow`) runs the pools without owning the hosts.
 */}}
+{{/*
+The RuntimeClass an exclusive-CPU Kata pool runs under, as JSON
+`{name, memoryMiB}`. Its host cgroup is the budget plus podFixed, and the
+guest's kernel memory and virtiofsd's page cache grow with the budget, so
+podFixed is `kataContainers.podFixed.memory` (in Mi or Gi) plus
+`kataContainers.exclusivePodFixedMemoryPercent` of the budget, rounded up to
+256 MiB, and its podFixed CPU `kataContainers.exclusivePodFixedCPU` (default
+`podFixed.cpu`). JSON `{name, memoryMiB, cpu}`. Called with `dict "root" $ "podMemMiB" <budget>`.
+*/}}
+{{- define "tuist.kataExclusiveRuntimeClass" -}}
+{{- $base := toString .root.Values.kataContainers.podFixed.memory -}}
+{{- $baseMiB := 0 -}}
+{{- if hasSuffix "Gi" $base -}}
+{{- $baseMiB = mul (trimSuffix "Gi" $base | int) 1024 -}}
+{{- else if hasSuffix "Mi" $base -}}
+{{- $baseMiB = trimSuffix "Mi" $base | int -}}
+{{- end -}}
+{{- $podMemMiB := int .podMemMiB -}}
+{{- $extraMiB := mul (div (add (div (mul $podMemMiB (int (.root.Values.kataContainers.exclusivePodFixedMemoryPercent | default 0))) 100) 255) 256) 256 -}}
+{{- $name := ternary (printf "kata-qemu-%dg" (div $podMemMiB 1024)) (printf "kata-qemu-%dmi" $podMemMiB) (eq (mod $podMemMiB 1024) 0) -}}
+{{- $cpu := .root.Values.kataContainers.exclusivePodFixedCPU | default .root.Values.kataContainers.podFixed.cpu -}}
+{{- dict "name" $name "memoryMiB" (add $baseMiB $extraMiB) "cpu" $cpu | toJson -}}
+{{- end -}}
+
 {{/*
 Linux OS versions the shape pools run on, as a JSON array of
 `{osVersion, tag, default, image, autoscaling}`. `runnersFleetLinux.osVersions`
@@ -1612,6 +1826,115 @@ it, so a profile can never pick an OS without a pool behind it.
 {{- $result | toJson -}}
 {{- end -}}
 
+{{/*
+The part of a macOS pool name a catalog image key contributes: the key with
+dots as dashes (`26.4.1` → `26-4-1`, `27.2-macos-27` → `27-2-macos-27`), except
+that a beta channel in front of a macOS release shortens to `-b`
+(`27.3-beta-macos-27` → `27-3-b-macos-27`). Spelled out, the site pool
+`tuist-tuist-runner-pool-macos-ber1-27-3-beta-macos-27-16vcpu-48gb` is 65
+characters, over the 63 a label value takes. Tahoe pools keep `-beta`, the
+names queued jobs already carry. The server's `Catalog.pool_name/1` applies the
+same rule. A bundle of a newer release shortens `bundle-` to `b`
+(`bundle-27-macos-27` → `b27-macos-27`) for the same reason.
+*/}}
+{{- define "tuist.macosPoolTag" -}}
+{{- regexReplaceAll "^bundle-(.+-macos-[0-9]+)$" (regexReplaceAll "-beta-(macos-[0-9]+)$" (replace "." "-" .) "-b-${1}") "b${1}" -}}
+{{- end -}}
+
+{{/*
+The macOS catalog's images, as a JSON array of `{xcodeVersion, default}`: every
+`runnersFleet.xcodeVersions` entry on every `runnersFleet.macosVersions`
+release that builds it (all of them unless the release lists its
+`xcodeVersions`). `xcodeVersion` is the image key a release publishes, its pool
+is named after, and `runnerImageDigests` and `xcodeOverrides` are keyed by: the
+Xcode alone on `macos-26` (Tahoe), which every image ran before profiles could
+pick a macOS, and `<xcode>-<osVersion>` on any other release (`27.2-macos-27`,
+`.github/scripts/runner-image-base.sh`). `default` marks the default Xcode on
+the Tahoe image, whose pool keeps the `tuist.dev/xcode-default` label. Without
+`macosVersions` the catalog is Tahoe alone. A Tahoe Xcode that a rendered
+bundle holds (`tuist.macosBundles`) has no image of its own: its profiles run on
+the bundle's pools, so it is left out here and renders no pool.
+*/}}
+{{- define "tuist.macosCatalogImages" -}}
+{{- $releases := .Values.runnersFleet.macosVersions | default (list (dict "osVersion" "macos-26" "default" true)) -}}
+{{- $bundled := list -}}
+{{- range (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- if not .flagged -}}
+{{- $bundled = concat $bundled .xcodeVersions -}}
+{{- end -}}
+{{- end -}}
+{{- $images := list -}}
+{{- range $release := $releases -}}
+{{- $osVersion := required "runnersFleet.macosVersions[].osVersion required" $release.osVersion | toString -}}
+{{- if not (regexMatch "^macos-[0-9]+$" $osVersion) -}}
+{{- fail (printf "runnersFleet.macosVersions[].osVersion must look like macos-27, got %s" $osVersion) -}}
+{{- end -}}
+{{- range $xcode := ($.Values.runnersFleet.xcodeVersions | default list) -}}
+{{- $xcodeVersion := required "runnersFleet.xcodeVersions[].xcodeVersion required" $xcode.xcodeVersion | toString -}}
+{{- /* A release served by a bundle (`bundle`, `tuist.macosBundles`) has no per-Xcode images. */ -}}
+{{- if and (not $release.bundle) (or (not (hasKey $release "xcodeVersions")) (has $xcodeVersion (default list $release.xcodeVersions))) -}}
+{{- if eq $osVersion "macos-26" -}}
+{{- if not (has $xcodeVersion $bundled) -}}
+{{- $images = append $images (dict "xcodeVersion" $xcodeVersion "default" (dig "default" false $xcode)) -}}
+{{- end -}}
+{{- else -}}
+{{- $images = append $images (dict "xcodeVersion" (printf "%s-%s" $xcodeVersion $osVersion) "default" false) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $images | toJson -}}
+{{- end -}}
+
+{{/*
+The macOS Xcode bundles (`runnersFleet.bundles`) whose rack pools render, as a
+JSON array of `{name, xcodeVersions}`. A bundle is one image holding several
+Xcodes of a catalog release (`infra/macos-xcode-image/AGENTS.md`), named like
+its `infra/runner-image/profiles.json` entry (`bundle-27`). Its Xcodes must be
+catalog Xcodes, since profiles naming them will route to it. A bundle renders
+only once the deploy resolved its runner image (`runnersFleet
+.runnerImageDigests`), which a runner image release listing it publishes, so
+the chart can name a bundle before that release without a pool whose image
+does not exist. A bundle of a release other than Tahoe names it (`osVersion:
+macos-27`) and is keyed like its images, `<name>-<osVersion>`
+(`bundle-27-macos-27`), built on that release's base
+(`.github/scripts/runner-image-base.sh`). Such a release names the bundle
+(`runnersFleet.macosVersions[].bundle`) and then has no per-Xcode images.
+A `flagged` bundle is in rollout: only accounts on the server's
+`runner_xcode_bundle_rollout` flag route to its pools, so its Xcodes keep
+their own images and pools for everyone else.
+*/}}
+{{- define "tuist.macosBundles" -}}
+{{- $catalog := list -}}
+{{- range (.Values.runnersFleet.xcodeVersions | default list) -}}
+{{- $catalog = append $catalog (.xcodeVersion | toString) -}}
+{{- end -}}
+{{- $digests := .Values.runnersFleet.runnerImageDigests | default dict -}}
+{{- $bundles := list -}}
+{{- range $bundle := (.Values.runnersFleet.bundles | default list) -}}
+{{- $name := required "runnersFleet.bundles[].name required" $bundle.name | toString -}}
+{{- if not (regexMatch "^bundle-[a-z0-9-]+$" $name) -}}
+{{- fail (printf "runnersFleet.bundles[].name must look like bundle-27, got %s" $name) -}}
+{{- end -}}
+{{- $xcodes := list -}}
+{{- range ($bundle.xcodeVersions | default list) -}}
+{{- if not (has (. | toString) $catalog) -}}
+{{- fail (printf "runnersFleet.bundles[%s] holds Xcode %s, which is not in runnersFleet.xcodeVersions" $name (. | toString)) -}}
+{{- end -}}
+{{- $xcodes = append $xcodes (. | toString) -}}
+{{- end -}}
+{{- if not $xcodes -}}
+{{- fail (printf "runnersFleet.bundles[%s].xcodeVersions required" $name) -}}
+{{- end -}}
+{{- $osVersion := $bundle.osVersion | default "macos-26" | toString -}}
+{{- $key := ternary $name (printf "%s-%s" $name $osVersion) (eq $osVersion "macos-26") -}}
+{{- if get $digests $key -}}
+{{- $bundles = append $bundles (dict "name" $key "osVersion" $osVersion "xcodeVersions" $xcodes "flagged" (dig "flagged" false $bundle)) -}}
+{{- end -}}
+{{- end -}}
+{{- $bundles | toJson -}}
+{{- end -}}
+
 {{- define "tuist.rackCatalogPools" -}}
 {{- $pools := list -}}
 {{- if .Values.runnersFleet.enabled -}}
@@ -1624,8 +1947,16 @@ it, so a profile can never pick an OS without a pool behind it.
 {{- $fleet := include "tuist.rackFleetName" . -}}
 {{- $prefix := include "tuist.componentName" (dict "root" . "component" "runner-pool-macos") -}}
 {{- $rackShapes := $runners.shapes | default dict -}}
-{{- range $xcode := (.Values.runnersFleet.xcodeVersions | default list) -}}
-{{- $xcodeTag := required "runnersFleet.xcodeVersions[].xcodeVersion required" $xcode.xcodeVersion | toString | replace "." "-" -}}
+{{- $poolKeys := list -}}
+{{- range $xcode := (include "tuist.macosCatalogImages" . | fromJsonArray) -}}
+{{- $poolKeys = append $poolKeys ($xcode.xcodeVersion | toString) -}}
+{{- end -}}
+{{- /* Xcode bundles' pools (`tuist.macosBundles`) are racked the same way, so profiles a flag routes to them reach them. */ -}}
+{{- range $bundle := (include "tuist.macosBundles" . | fromJsonArray) -}}
+{{- $poolKeys = append $poolKeys $bundle.name -}}
+{{- end -}}
+{{- range $key := $poolKeys -}}
+{{- $xcodeTag := include "tuist.macosPoolTag" $key -}}
 {{- $pools = append $pools (dict "name" (printf "%s-%s-%s" $prefix $site $xcodeTag) "site" $site "fleet" $fleet) -}}
 {{- range $shape := ($.Values.runnersFleet.shapes | default list) -}}
 {{- if not $shape.default -}}
@@ -1657,26 +1988,6 @@ The identity a lending env's operator writes this env's RackHostLeases with.
 {{- end -}}
 
 {{/*
-"true" unless the env racks its macOS catalog at a site
-(`tuist.rackCatalogPools`) and rents no Scaleway hosts for it
-(`runnersFleet.hostCount` and every `machineGroups[].hostCount` at 0). Without
-rented hosts the chart renders no rented macOS catalog pools, and the server
-(TUIST_RUNNERS_RENTED_MACOS_FLEET) keeps every site job at the site instead of
-falling back or spilling over to a fleet that is not there.
-*/}}
-{{- define "tuist.runnersFleetRentsMacOS" -}}
-{{- $hosts := int (.Values.runnersFleet.hostCount | default 0) -}}
-{{- range (.Values.runnersFleet.machineGroups | default list) -}}
-{{- $hosts = add $hosts (int (.hostCount | default 0)) -}}
-{{- end -}}
-{{- if and (eq (int $hosts) 0) (include "tuist.rackCatalogPools" . | fromJsonArray) -}}
-false
-{{- else -}}
-true
-{{- end -}}
-{{- end -}}
-
-{{/*
 The Secret a lent rack host's kubeconfig is synced into: the 1Password item's
 name as a Kubernetes name, so a rotated kubeconfig (a new item) is a new
 Secret, and the new name drifts the host onto it.
@@ -1691,7 +2002,7 @@ Secret, and the new name drifts the host onto it.
 
 {{/*
 The node pools that host node-local Kura cache volumes, as a JSON list of pool
-names: the kura runner-cache pool, the single OVH pool, and every OVH or Vultr
+names: the single OVH pool and every OVH or Vultr
 fleet whose nodes carry the kura-cache taint. Fleets in those maps that are not
 cache pools (the OVH Linux runner boxes) set their own taints and stay out, so
 nothing privileged that targets this list lands on a box with no cache volumes.
@@ -1701,9 +2012,6 @@ may run a pod on a rack node (see infra/rack-nodes/AGENTS.md).
 */}}
 {{- define "tuist.kuraCachePools" -}}
 {{- $pools := list -}}
-{{- if .Values.kuraFleet.enabled -}}
-{{- $pools = append $pools (.Values.kuraFleet.nodePool | default "kura-scw-fr-par") -}}
-{{- end -}}
 {{- if .Values.ovhFleet.enabled -}}
 {{- $pools = append $pools (.Values.ovhFleet.nodePool | default "kura-ovh") -}}
 {{- end -}}
@@ -1769,3 +2077,54 @@ than routing nothing.
 {{- end -}}
 {{- join "," $routed -}}
 {{- end -}}
+
+{{/*
+The ExternalSecret template expression for a service's Pulse Sentry DSN (see
+sentryPulse in values.yaml). Pass the service name and the ExternalSecret data
+key holding the Pulse user's password.
+*/}}
+{{- define "tuist.sentryPulseDsn" -}}
+{{- $p := .root.Values.sentryPulse -}}
+http://{{ $p.user }}:{{ printf "{{ .%s | trim }}" .key }}@{{ $p.host }}/v1/sentry/{{ .service }}/1
+{{- end }}
+
+{{/*
+Which keys Tuist.Vault holds and which one it encrypts new values with. Plain
+env vars on every workload that reads the server config Secret, rather than
+keys in that Secret, so changing either rolls the pods. A pod refuses to boot
+while the synced Secret lacks a listed key, so no pod can be serving without a
+key another pod writes with.
+*/}}
+{{- define "tuist.encryptionCurrentKeyEnv" -}}
+{{- $keys := .Values.server.config.encryptionKeys -}}
+{{- $ids := $keys.keyIds | default list -}}
+{{- with $keys.currentKeyId }}
+{{- if and $ids (not (has . $ids)) }}
+{{- fail (printf "server.config.encryptionKeys.currentKeyId %q must be listed in keyIds, so every pod holds it before any pod writes with it." .) }}
+{{- end }}
+{{- if and (eq . "V1") (not $keys.legacyKey) }}
+{{- fail "server.config.encryptionKeys.currentKeyId is V1, which legacyKey: false stops syncing." }}
+{{- end }}
+- name: TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY
+  value: {{ . | quote }}
+{{- end }}
+{{- if and (has "V1" $ids) (not $keys.legacyKey) }}
+{{- fail "server.config.encryptionKeys.keyIds lists V1, which legacyKey: false stops syncing." }}
+{{- end }}
+{{- with $ids }}
+- name: TUIST_SECRET_KEY_ENCRYPTION_KEY_IDS
+  value: {{ join "," . | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+A Kubernetes CPU quantity ("250m", "2", "1.5") in millicores.
+*/}}
+{{- define "tuist.milliCPU" -}}
+{{- $cpu := toString . -}}
+{{- if hasSuffix "m" $cpu -}}
+{{- trimSuffix "m" $cpu | int -}}
+{{- else -}}
+{{- mulf (float64 $cpu) 1000 | int -}}
+{{- end -}}
+{{- end }}

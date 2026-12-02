@@ -8,6 +8,10 @@ defmodule TuistWeb.API.TestsController do
   alias Tuist.Projects.Project
   alias Tuist.Tests
   alias Tuist.Tests.Coverage
+  alias Tuist.Tests.Coverage.Query, as: CoverageQuery
+  alias Tuist.Tests.Coverage.Schemas, as: CoverageSchemas
+  alias Tuist.Tests.Selections.Query, as: SelectionQuery
+  alias Tuist.Tests.Selections.Schemas, as: SelectionSchemas
   alias Tuist.Tests.TestRunQuery
   alias Tuist.Tests.XcresultProcessing
   alias Tuist.VCS.RemoteURL
@@ -64,7 +68,7 @@ defmodule TuistWeb.API.TestsController do
         in: :query,
         type: :string,
         description:
-          ~s(Search query for richer filtering. Supports exact matches with `field:"value"` and substring matches with `field~"value"`. Prefix a field with `-` to negate the filter, for example `-git_branch~"gh-readonly-queue"`. Query filters compose with the explicit query parameters using AND semantics.)
+          ~s(Search query for richer filtering over `git_branch`, `scheme`, `status` and `selective_testing`. Supports exact matches with `field:"value"` and substring matches with `field~"value"`, except on `selective_testing`. Prefix a field with `-` to negate the filter, for example `-git_branch~"gh-readonly-queue"`. Query filters compose with the explicit query parameters using AND semantics.)
       ],
       status: [
         in: :query,
@@ -79,6 +83,16 @@ defmodule TuistWeb.API.TestsController do
         in: :query,
         type: :string,
         description: "Filter by scheme name."
+      ],
+      selective_testing: [
+        in: :query,
+        type: %Schema{
+          title: "TestRunSelectiveTestingStrategy",
+          type: :string,
+          enum: ["coverage", "module_hash"]
+        },
+        description:
+          "Filter by selective testing strategy: `coverage` (coverage-based test selection, fallbacks included) or `module_hash` (the default, which skips the test modules whose hash already passed)."
       ],
       page: [
         in: :query,
@@ -116,7 +130,11 @@ defmodule TuistWeb.API.TestsController do
                    id: %Schema{type: :string, format: :uuid, description: "The test run ID."},
                    actor: ReportActor,
                    duration: %Schema{type: :integer, description: "Duration in milliseconds."},
-                   status: %Schema{type: :string, enum: ["success", "failure", "skipped"], description: "Run status."},
+                   status: %Schema{
+                     type: :string,
+                     description:
+                       "Run status: success, failure, skipped, in_progress, processing or failed_processing. More values can be added, so clients should accept unknown ones."
+                   },
                    is_ci: %Schema{type: :boolean, description: "Whether the run was on CI."},
                    is_flaky: %Schema{type: :boolean, description: "Whether the run was flaky."},
                    scheme: %Schema{type: :string, nullable: true, description: "Build scheme."},
@@ -130,7 +148,8 @@ defmodule TuistWeb.API.TestsController do
                    },
                    total_test_count: %Schema{type: :integer, description: "Total number of test cases."},
                    ran_tests: %Schema{type: :integer, description: "Number of test cases that ran."},
-                   skipped_tests: %Schema{type: :integer, description: "Number of skipped test cases."}
+                   skipped_tests: %Schema{type: :integer, description: "Number of skipped test cases."},
+                   selective_testing_strategy: SelectionSchemas.strategy()
                  },
                  required: [:id, :duration, :status, :is_ci, :is_flaky]
                }
@@ -156,6 +175,7 @@ defmodule TuistWeb.API.TestsController do
           |> maybe_add_filter(:git_branch, :==, Map.get(params, :git_branch))
           |> maybe_add_filter(:status, :==, Map.get(params, :status))
           |> maybe_add_filter(:scheme, :==, Map.get(params, :scheme))
+          |> maybe_add_filter(:selective_testing, :==, Map.get(params, :selective_testing))
           |> Kernel.++(query_filters)
 
         attrs = %{
@@ -169,6 +189,7 @@ defmodule TuistWeb.API.TestsController do
         {test_runs, meta} = Tests.list_test_runs(attrs)
         metrics_list = Tests.Analytics.test_runs_metrics(selected_project.id, test_runs)
         metrics_map = Map.new(metrics_list, &{&1.test_run_id, &1})
+        strategies = SelectionQuery.strategies(selected_project.id, test_runs)
 
         json(conn, %{
           test_runs:
@@ -188,7 +209,8 @@ defmodule TuistWeb.API.TestsController do
                 ran_at: format_ran_at(run.ran_at),
                 total_test_count: Map.get(run_metrics, :total_tests, 0),
                 ran_tests: Map.get(run_metrics, :ran_tests, 0),
-                skipped_tests: Map.get(run_metrics, :skipped_tests, 0)
+                skipped_tests: Map.get(run_metrics, :skipped_tests, 0),
+                selective_testing_strategy: Map.get(strategies, run.id)
               }
             end),
           pagination_metadata: %{
@@ -430,8 +452,13 @@ defmodule TuistWeb.API.TestsController do
            coverage_evidence: %Schema{
              type: :object,
              description:
-               "Which files each test of the run executed, as the run's test processes recorded it (TestCoverageAttribution): what test selection plans over. Paths are repository-relative, listed once; scopes refer to them by index.",
+               "Which files each test of the run executed, as the run's test processes recorded it (TestCoverageAttribution, or `mix tuist.test`): what test selection plans over. Paths are repository-relative, listed once; scopes refer to them by index. Instead of `paths` and `scopes`, a client may upload the scopes (see `createCoverageUpload`) and send `storage_key`.",
              properties: %{
+               storage_key: %Schema{
+                 type: :string,
+                 description:
+                   "The `evidence_storage_key` createCoverageUpload returned for this run's id, in place of `paths` and `scopes`. The object is DEFLATE-compressed NDJSON, one scope per line, shaped as an item of `scopes` except that `files` holds the repository-relative paths themselves rather than indices; `overlapped_tests` and `status` stay in this object. The server reads it while it creates the run; an object it can't read leaves the run without evidence, its status `failed`."
+               },
                paths: %Schema{type: :array, maxItems: 200_000, items: %Schema{type: :string}},
                scopes: %Schema{
                  type: :array,
@@ -443,10 +470,10 @@ defmodule TuistWeb.API.TestsController do
                        type: :string,
                        enum: ["test", "suite", "target"],
                        description:
-                         "`test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed."
+                         "`test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored."
                      },
                      module: %Schema{type: :string, description: "The test target."},
-                     suite: %Schema{type: :string, description: "Empty for a target and for a test outside any suite."},
+                     suite: %Schema{type: :string, description: "Empty for a test outside any suite."},
                      name: %Schema{type: :string, description: "The test's name; empty unless the scope is a test."},
                      files: %Schema{
                        type: :array,
@@ -486,8 +513,7 @@ defmodule TuistWeb.API.TestsController do
                  description:
                    "Whether the run collected evidence: `collected`; `not_linked` when it asked for evidence but no test process recorded any (no test target links TestCoverageAttribution); `failed` when what they recorded could not be read. Left out by clients that don't report it."
                }
-             },
-             required: [:paths, :scopes]
+             }
            },
            coverage: CoverageSchema,
            xcode_coverage: XcodeCoverage,
@@ -1023,7 +1049,11 @@ defmodule TuistWeb.API.TestsController do
            properties: %{
              id: %Schema{type: :string, format: :uuid, description: "The test run ID."},
              actor: ReportActor,
-             status: %Schema{type: :string, enum: ["success", "failure", "skipped"], description: "Run status."},
+             status: %Schema{
+               type: :string,
+               description:
+                 "Run status: success, failure, skipped, in_progress, processing or failed_processing. More values can be added, so clients should accept unknown ones."
+             },
              duration: %Schema{type: :integer, description: "Duration in milliseconds."},
              is_ci: %Schema{type: :boolean, description: "Whether the run was on CI."},
              is_flaky: %Schema{type: :boolean, description: "Whether the run was flaky."},
@@ -1043,7 +1073,9 @@ defmodule TuistWeb.API.TestsController do
              total_test_count: %Schema{type: :integer, description: "Total number of test cases."},
              failed_test_count: %Schema{type: :integer, description: "Number of failed test cases."},
              flaky_test_count: %Schema{type: :integer, description: "Number of flaky test cases."},
-             avg_test_duration: %Schema{type: :integer, description: "Average test case duration in milliseconds."}
+             avg_test_duration: %Schema{type: :integer, description: "Average test case duration in milliseconds."},
+             coverage: CoverageSchemas.run_coverage(),
+             selective_testing: SelectionSchemas.test_run()
            },
            required: [
              :id,
@@ -1085,7 +1117,9 @@ defmodule TuistWeb.API.TestsController do
           total_test_count: test_metrics.total_count,
           failed_test_count: test_metrics.failed_count,
           flaky_test_count: test_metrics.flaky_count,
-          avg_test_duration: test_metrics.avg_duration
+          avg_test_duration: test_metrics.avg_duration,
+          coverage: CoverageQuery.test_run(run),
+          selective_testing: SelectionQuery.test_run(run)
         })
 
       _error ->
@@ -1112,14 +1146,17 @@ defmodule TuistWeb.API.TestsController do
   end
 
   # An uploaded coverage file is only ever read back under the run's own key
-  # (`Tuist.Tests.Coverage.storage_key/2`), so a run cannot point at another's.
+  # (`Tuist.Tests.Coverage.storage_key/2`, `evidence_storage_key/2` for the
+  # evidence), so a run cannot point at another's.
   # Every key the request names is checked: either one may be the one read.
   defp validate_coverage_storage_key(params, test_id) do
     own = Coverage.storage_key(params.project, test_id)
+    evidence = Map.get(Map.get(params, :coverage_evidence) || %{}, :storage_key)
 
     [Map.get(params, :xcode_coverage_storage_key), Map.get(Map.get(params, :coverage) || %{}, :storage_key)]
     |> Enum.reject(&is_nil/1)
     |> Enum.all?(&(&1 == own))
+    |> Kernel.and(evidence in [nil, Coverage.evidence_storage_key(params.project, test_id)])
     |> if(do: :ok, else: {:error, :invalid_coverage_storage_key})
   end
 
@@ -1141,6 +1178,9 @@ defmodule TuistWeb.API.TestsController do
   end
 
   defp create_test_from_params(params, test_id) do
+    build_system = Map.get(params, :build_system, "xcode")
+    build_system = if build_system == "struo", do: "once", else: build_system
+
     Tests.create_test(%{
       id: test_id,
       duration: params.duration,
@@ -1173,7 +1213,7 @@ defmodule TuistWeb.API.TestsController do
       ci_project_handle: Map.get(params, :ci_project_handle),
       ci_host: Map.get(params, :ci_host),
       ci_provider: Map.get(params, :ci_provider),
-      build_system: Map.get(params, :build_system, "xcode"),
+      build_system: build_system,
       test_modules: Map.get(params, :test_modules, []),
       test_cases: Map.get(params, :test_cases, []),
       build_run_id: Map.get(params, :build_run_id),

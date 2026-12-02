@@ -13,6 +13,7 @@ defmodule TuistWeb.BazelOverviewLive do
   alias Tuist.Utilities.DateFormatter
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.PublicOverviewCache
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   def assign_handle_params(socket, params, uri_path) do
@@ -142,15 +143,6 @@ defmodule TuistWeb.BazelOverviewLive do
             max={Date.utc_today()}
           >
             <:actions>
-              <.button
-                label={dgettext("dashboard_projects", "Cancel")}
-                variant="secondary"
-                phx-click={
-                  JS.dispatch("phx:date-picker-cancel",
-                    detail: %{id: "bazel-analytics-date-range-picker"}
-                  )
-                }
-              />
               <.button
                 label={dgettext("dashboard_projects", "Apply")}
                 phx-click={
@@ -343,15 +335,6 @@ defmodule TuistWeb.BazelOverviewLive do
             max={Date.utc_today()}
           >
             <:actions>
-              <.button
-                label={dgettext("dashboard_projects", "Cancel")}
-                variant="secondary"
-                phx-click={
-                  JS.dispatch("phx:date-picker-cancel",
-                    detail: %{id: "bazel-invocations-date-range-picker"}
-                  )
-                }
-              />
               <.button
                 label={dgettext("dashboard_projects", "Apply")}
                 phx-click={
@@ -604,7 +587,7 @@ defmodule TuistWeb.BazelOverviewLive do
         value: test_run.duration / 1000,
         itemStyle: %{color: color},
         date: test_run.ran_at,
-        url: ~p"/#{project.account.name}/#{project.name}/tests/test-runs/#{test_run.id}"
+        url: TestRunLive.href(project.account, project, test_run.id, "/#{project.account.name}/#{project.name}")
       }
     end)
   end

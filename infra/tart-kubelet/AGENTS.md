@@ -9,6 +9,11 @@ workflow code runs in the guest. Never expose host credentials or masters.
   API connection (shared `connrotation` dialer) so the next one redials. Keep
   slow work (guest probes, label scans) in the Node status refresh, never in the
   lease path.
+- CI pulls run with `TART_NO_AUTO_PRUNE=1` (`tart.New`), as the sandbox store
+  does. Tart's auto-prune sizes a pull by the image's virtual disk, which for a
+  sparse bundle image is 240 to 290 GB, and deletes cached images, oldest
+  first, until that fits, including those the GC keeps as rollback targets.
+  The GC and staging's `roomToPull` own the host's image space.
 - Golden bases pull through `--image-mirror` (`internal/podagent/image_mirror.go`)
   when the host has one: the rack's VM image cache (see "The rack's VM image
   cache" in `infra/rack-nodes/AGENTS.md`). Tart has no mirror support, so the
@@ -50,7 +55,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   labelled `tuist.dev/runner-golden-budgets=true`, keyed by fleet, valued in
   images, rendered from `rackFleet.runners.goldenBudget`) keeps the same images
   on every host. The catalog pools' images (pools with a
-  `tuist.dev/xcode-version` label, so not the smoke pool or a pinned image) are
+  `tuist.dev/xcode-version` or `tuist.dev/xcode-bundle` label, so not the smoke
+  pool or a pinned image; staging sizes a bundle's whole-image pull to its pools' `tuist.dev/golden-pull-gib`, or 140 GiB) are
   ranked by warm floor, then by the pools' `status.lastDemandAt` (stamped by the
   runners-controller's autoscaler) to the day, then whether the host holds
   them. Staging pulls what the top `budget` lines run next that the host lacks;
@@ -71,8 +77,12 @@ workflow code runs in the guest. Never expose host credentials or masters.
   time, through `ensureGolden`. The next pass after the pull reaps the
   previous one as superseded. A stacked golden's base stays in Tart's content
   store throughout, so the pull is only the overlay. Bounds: no follow under
-  disk pressure or below the prewarmer's 30% free floor, and a golden is kept
-  for its successor at most `defaultFollowTimeout` (2h). Evidence: after the
+  disk pressure or when the pull would leave less than the 15% reclaim floor
+  (`roomToPull`, sized as in staging below). Otherwise the previous golden
+  stays until the host holds the current one, with no time limit, so a pool
+  rolled back to `status.previousImage` still finds it; until 2026-11-27 the
+  keep ended after 2h, and that day hosts that could not pull release 0.70.0
+  from a full image cache were losing the rollback target. Evidence: after the
   release of 2026-10-22 13:00 UTC the GC freed about 60 GiB per reaped golden
   per rack host, and the next pull took 10 to 23 s on hosts that still held
   the base against 9.5 to 12.8 minutes on hosts that did not. Every 6 vCPU
@@ -120,12 +130,22 @@ workflow code runs in the guest. Never expose host credentials or masters.
   on its current image until every Ready, schedulable Node holding the
   current image's golden label also
   holds the new one (`.github/scripts/runner-image-staging-gate.sh`, run by
-  `server-deployment.yml` before the chart upgrade), and `announce` waits for
-  the same before it dispatches the release's deploy. Both give up an hour
-  after the latest announcement (`tuist.dev/runner-image-announced-at`), and a
-  release dispatched with `skip_staging` moves the pools at once
-  (`tuist.dev/runner-image-staging: skip`). Canary's deploy instead waits up
-  to 30 minutes for staging, ignoring the hour, and fails closed, so runners
+  `server-deployment.yml` before the chart upgrade); a Node whose golden budget
+  leaves the pool's line out never stages it and is not waited on (the gate
+  ranks lines as `rankImageLines` does), and `announce` waits for
+  the same before it dispatches the release's deploy. An hour after an image
+  was first announced (`tuist.dev/runner-image-announced-at-by-image`, per
+  key, falling back to `tuist.dev/runner-image-announced-at`) the deploy moves
+  a pool once three quarters of those Nodes hold the new image, and otherwise
+  keeps holding and warns; `announce` stops waiting then. Until 2026-11-27 the
+  hour alone moved pools, and that day it moved 40 pools onto images 0 to 9 of
+  23 hosts held while the image cache was full. A release dispatched with
+  `skip_staging` moves the pools at once
+  (`tuist.dev/runner-image-staging: skip`). A deploy moving a pool to an
+  image no announcement names announces it itself and holds the pool, so a
+  tag moved after its announcement (2026-11-26) cannot reach jobs unstaged.
+  Canary's deploy instead waits up to 30 minutes for staging, ignoring the
+  hour, and fails closed, so runners
   acceptance qualifies the images production moves to. A pool is
   matched by its `tuist.dev/xcode-version` and `tuist.dev/runner-image-variant`
   (`standalone` or `stacked`) labels, which the chart renders only on catalog
@@ -139,7 +159,13 @@ workflow code runs in the guest. Never expose host credentials or masters.
   the gate gives up. Its pulls run under `taskpolicy -b` (macOS background
   QoS, so running VMs get the CPU and disk first) with `--concurrency 2`
   instead of Tart's 4 (`tart.InBackground`, `Client.BackgroundPull`). It
-  stops below 30% free disk, and skips an image the rack's image cache is
+  skips an image whose pull would leave less than the 15% golden reclaim
+  floor (`roomToPull`): 4 GiB for a stacked release of a golden the host
+  holds (an overlay) and 80 GiB otherwise. A fixed 30% floor held most hosts
+  back: on 2026-11-27 the rack disk plan had hosts at 18 to 30% free, and 8
+  of 23 staged release 0.69.0's 27.2 image in 3.5 hours. An overlay that
+  turns out to be a whole image still leaves about 11% free, above
+  DiskPressure's 10%. Staging also skips an image the rack's image cache is
   still fetching until the next pass. A Pod of another image that arrives
   during a staged pull waits for it, since a host pulls one golden at a time,
   and a Pod of the same image waits on it at background priority. A pool moved before its hosts
@@ -217,14 +243,32 @@ workflow code runs in the guest. Never expose host credentials or masters.
   `admission cancelled a background prefetch` (the cancelled prefetch's `scope`
   plus the `for_*` subject it made room for), and `removed leftovers from the
   runner-cache root` (`removed`, `freed_bytes`). Fields are listed in [`runner-cache`](../runner-cache/AGENTS.md).
-  The `tuist_runner_cache_volume_*` metrics keep only operation/source/result.
-  Everything that happened to one volume on a host:
+  The `tuist_runner_cache_volume_*` metrics keep only operation/source/result,
+  except `tuist_runner_cache_volume_cold_attaches_total{reason}`, which counts
+  cold attaches by their bounded cold reason (`unknown` when none was recorded).
+  Everything that happened to one volume on a host, from production Pulse's
+  `opentelemetry_logs` through the **Tuist Pulse SQL** data source (see
+  [`macos-log-shipper`](../macos-log-shipper/AGENTS.md#querying)):
 
-  ```logql
-  {job="tuist-macos-tart-kubelet", instance="<host>"} |= "<scope>"
-    | json | logger="custom-cache-volumes"
-    | line_format "{{.msg}} {{.operation}} {{.reason}} {{.result}} gen={{.generation}} pod={{.pod}}"
+  ```sql
+  SELECT timestamp,
+    json_get_string(parse_json(body), 'msg') AS msg,
+    json_get_string(parse_json(body), 'operation') AS operation,
+    json_get_string(parse_json(body), 'reason') AS reason,
+    json_get_string(parse_json(body), 'result') AS result,
+    json_get_string(parse_json(body), 'pod') AS pod,
+    body
+  FROM opentelemetry_logs
+  WHERE timestamp >= '<start>' AND timestamp < '<end>'
+    AND json_get_string(resource_attributes, 'job') = 'tuist-macos-tart-kubelet'
+    AND json_get_string(resource_attributes, 'instance') = '<host>'
+    AND body LIKE '%<scope>%'
+    AND body LIKE '%"logger":"custom-cache-volumes"%'
+  ORDER BY timestamp
   ```
+
+  `generation` is in `body`; it may be a number, so read it there rather than
+  with `json_get_string`.
 
   Searching for the 48-hex prefix from a `tuist.dev/cache-volume-<prefix>` node
   label matches the same lines. The Linux agent logs the same fields as JSON
@@ -242,7 +286,18 @@ workflow code runs in the guest. Never expose host credentials or masters.
   counts as `recent`). Hosts of every environment report it, so filter by `env`.
   Checkout HEADs in the list go to `PrefetchCheckout` (see the checkout notes) and
   are not counted there.
-  Jobs never wait on it. It is reserved and joined at stop. Unavailable responses
+  Jobs never wait on it. It is reserved and joined at stop. Every download runs
+  on a thread with throttled disk I/O (`withThrottledIO`, macOS's
+  `setiopolicy_np`, what `taskpolicy -b` does for a process), and the server's
+  HEADs (`background`) wait while a runner Pod on the host has claimed a job
+  (`claimsJob`, as staging does), for up to `customPrefetchJobWaitCap` (20
+  minutes); a master a job asked for does not wait. Cached-checkout restores
+  get the same (`Checkouts.Throttle`, and `Checkouts.Hold` for the server's
+  spare HEADs, retried on the next reconcile). The download and restore
+  must write from the calling goroutine for the policy to reach them.
+  Evidence: on 2026-11-27 rack hosts prefetched 650 to 1,500 GB a day at 100
+  to 400 MB/s, and shards extracted their test products 2 to 4 times slower
+  while their host wrote that fast. Unavailable responses
   carry a bounded `reason` and the host logs why; a 425 retried until the
   deadline is `execution_pending`, not `denied`. A Pod waits for GitHub's job
   report once: its first 425 starts one 25-second wait that its checkout and
@@ -294,8 +349,26 @@ workflow code runs in the guest. Never expose host credentials or masters.
   terminated with reason `LogdWedged` and exit code 1. The guest restarts a
   wedged logd itself (`infra/runner-image/logd-watchdog.sh`) and writes the
   file only when that fails. It cannot halt itself then, so without the stop
-  its job hangs until the job's timeout and the VM keeps its host after that. Find them with
-  `{job="tuist-macos-tart-kubelet"} |= "wedged logd"`.
+  its job hangs until the job's timeout and the VM keeps its host after that. Find them in
+  production Pulse's `opentelemetry_logs` with
+  `json_get_string(resource_attributes, 'job') = 'tuist-macos-tart-kubelet' AND body LIKE '%wedged logd%'`.
+
+- A runner guest writes how its claim's `select-xcode.sh select` went
+  (`selected`, `missing` or `failed`) to `xcode-selection` in its status
+  share. When the VM exits, before the share is deleted, the host counts it as
+  `tart_kubelet_runner_xcode_selection_total{pool,result}`
+  (`recordXcodeSelection`); any other content, or a symlink, FIFO or directory,
+  is ignored like the other guest status files. `missing` or `failed` after a
+  runner image release means the image lacks an Xcode its pool promises.
+
+- A GitHub runner's start after its claim is logged at teardown as `runner job
+  start` (`boot_timing.go`): `claimedToListener`, `listenerToJobMessage` (the
+  Listener's `MessageReceived` job request, so a long one is GitHub late to send
+  the job), `jobMessageToJobStarted` (this VM late to run it) and
+  `claimedToJobStarted`. The claim is the `claimed` heartbeat's mtime; the rest
+  are `boot-listener`, `boot-job-message` and `boot-job-started` markers
+  `dispatch-poll.sh` and its job-started hook write. An image without them logs
+  nothing.
 
 - Readiness: without a `readinessProbe`, a Pod is Ready once its VM has an IP
   (customer runner Pods stay here). An `httpGet`/`tcpSocket` probe runs in
@@ -361,6 +434,65 @@ workflow code runs in the guest. Never expose host credentials or masters.
   Run the real-tools test with `TUIST_CHECKOUT_E2E=1 go test -run CheckoutMasterEndToEnd .` in
   `infra/runner-cache`; the podagent tests cover the mailbox and collection.
 
+## GitHub Actions cache
+
+- With `--actions-cache-store` (and custom cache volumes on), `ActionsCache`
+  (`internal/podagent/actions_cache.go`) runs `runner-cache`'s
+  `ActionsCache` for this host's runner VMs on :8090, the way the Linux agent
+  does for its node's Pods. Guests reach it on the vmnet gateway
+  (`http://192.168.64.1:8090`, handed to runner Pods as
+  `TUIST_ACTIONS_CACHE_URL`), which the VM guard passes ahead of its drop to
+  the host. The listener binds every address, because the bridge exists only
+  while a VM runs, so it answers only `192.168.64.0/22`.
+- A request's caller is the running runner Pod on this Node whose PodIP (the
+  VM's address) is the source. Uploads stage under `actions-cache/` on the
+  runner cache volume, above a 20 GiB reserve; the server signs the store's
+  URLs for the host's site entrance.
+- The operator sets the flag per site from `rackFleet.actionsCacheStore` and
+  `rackFleet.sites.<site>.actionsCacheStore`, only on hosts the env owns: a
+  lent host's jobs belong to another env's server.
+
+## Node access
+
+A host is internet-facing, so its identity reaches only what its own Pods use
+(see the header of `infra/helm/tuist/templates/tart-kubelet-rbac.yaml`). It
+authenticates as `tart-kubelet-<node>` with a TokenRequest token, not a
+long-lived Secret: the operator pushes a fresh one inline in the kubeconfig,
+whose `tokenFile` (`/etc/tart-kubelet/token`) `internal/nodecred` seeds at start
+and replaces once a day (or at half its life, if sooner) with a token of the
+same lifetime the operator chose (`--node-credential-ttl`, 7 days by default).
+A pushed token whose issuer or subject differs from the file's (a rack host
+taken over from another cluster) always replaces it. client-go re-reads the
+file every minute, so rotation needs no restart. The Node's
+`tuist.dev/kubelet-credential=token-request` label tells the operator it can
+delete the host's legacy token Secret.
+
+- Secrets and ConfigMaps are readable only by name, and only those the env of
+  macOS Pods (`nodeSelector` `kubernetes.io/os=darwin`) bound to this Node
+  names; ServiceAccount tokens only for those Pods' accounts and bound to one of
+  those Pods (the `tuist-bind-token` verb the controller grants per Pod, which
+  the chart's policy checks). The CAPI provider's node access controller
+  grants them when a Pod binds, so the first reconcile can see a 403: the Pod
+  stays Pending `WaitingForNodeAccess` and is retried after 2 s, doubling up to
+  30 s while the 403 lasts. Never list or
+  watch Secrets, and never read a Secret or ConfigMap a Pod does not name.
+- ConfigMaps tart-kubelet lists itself (golden budgets, upcoming runner
+  images) must live in the runner namespace (`--custom-cache-namespace`), the
+  only namespace whose ConfigMaps a host may list.
+- The only Pods a host may create are the sandbox service's reservations: in
+  the sandbox namespace, on its own Node, naming no Secret, ConfigMap, volume
+  or token. A new Pod a host creates must fit that, or the admission policy in
+  the chart has to change with it.
+- A host writes only its own Node, as NodeRestriction holds a real kubelet. It
+  may set `kubernetes.io/os=darwin`, `kubernetes.io/arch`, its own
+  `kubernetes.io/hostname` and `tuist.dev/*` labels, with `tuist.dev/fleet` only
+  the fleet the operator registered it in (`nodefleets`/`tuist-register` in its
+  self Role), and add or remove only the `tuist.dev/macos` and
+  `tuist.dev/prewarming` taints; `tuist.dev/macos` must stay. Every other
+  label and taint, and the cordon, belong to other controllers and must be
+  written back unchanged. A new Node label or taint tart-kubelet manages must
+  fit that, or the policy has to change with it.
+
 ## macOS sandboxes
 
 For flag-controlled native sandbox placement, capacity, recovery and rollout,
@@ -402,7 +534,12 @@ What tart-kubelet relies on, checked from 2.32.1 to 2.41.1:
   `cache/content/sha256/<hex>`, and `prune --gc` deletes content under an
   exclusive `flock` on `cache/content/.gc.lock`. `tart get` opens only local
   VMs; a cached image is found in `tart list`. A Tart release that changes
-  any of this makes seeding fall back to a pull.
+  any of this makes seeding fall back to a pull. The store's image collector
+  (`collectImages` in `macosandbox/disk.go`) relies on `tart delete <image>`
+  running the same collection as `prune --gc`, which spares content a local
+  VM's manifest names and removes every digest record without an
+  `.explicitly-pulled` file that no tag links to; it writes that file into
+  each record it keeps before deleting anything.
 - `tart run` stays a foreground process for the life of the VM, so the
   `Setsid` launch and the `pgrep` liveness check are unchanged.
 - JSON: `list` and `get` print humanized sizes in text output only (2.36). JSON
@@ -411,6 +548,12 @@ What tart-kubelet relies on, checked from 2.32.1 to 2.41.1:
 - `clone` refuses an existing destination without `--overwrite` from 2.40.1,
   even one too incomplete for `tart delete` to remove, and older releases reject
   the flag. `CloneFrom` retries with it only after that refusal.
+- `run --no-audio` (both releases) gives the guest only Tart's null speaker.
+  Without it, a non-suspendable VM's sound device is bridged to the host's
+  CoreAudio (`VZHostAudioInputStreamSource`/`OutputStreamSink`), and runner
+  guests' `AVAudioPlayer.prepareToPlay()` blocked about 270 s in
+  `_TellServerAboutStreamUsage` (a customer job, 2026-11-26). Sandboxes never had the
+  bridge, because `--suspendable` drops it.
 - `pull --insecure` and image references naming a `host:port` registry, which
   the rack's image cache needs, behave the same.
 

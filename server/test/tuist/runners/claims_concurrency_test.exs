@@ -2,18 +2,26 @@ defmodule Tuist.Runners.ClaimsConcurrencyTest do
   use ExUnit.Case, async: false
 
   import Ecto.Query
+  import Mimic
   import TuistTestSupport.Fixtures.AccountsFixtures
 
   alias Ecto.Adapters.SQL.Sandbox
+  alias Tuist.Environment
   alias Tuist.Repo
   alias Tuist.Runners.Claim
   alias Tuist.Runners.Claims
   alias Tuist.Runners.ConcurrencyLimit
+  alias Tuist.Runners.GitLab
+  alias Tuist.Runners.GitLab.Client
+  alias Tuist.Runners.Jobs
   alias Tuist.Runners.WorkflowJob
   alias Tuist.Runners.WorkflowJobs
 
   @db_task_ready_timeout 5_000
+  @claim_decision_timeout 10_000
   @linux_resources %{platform: :linux, vcpus: 1, memory_gb: 1}
+
+  setup :verify_on_exit!
 
   setup do
     :ok = Sandbox.checkout(Repo, sandbox: false)
@@ -244,6 +252,145 @@ defmodule Tuist.Runners.ClaimsConcurrencyTest do
     end)
   end
 
+  for state <- ["running", "failed"] do
+    @tag poll_state: state
+    test "slow GitLab #{state} updates leave the shared database pool available", %{test: name, poll_state: state} do
+      opts = Keyword.merge(Repo.config(), name: name, pool: DBConnection.ConnectionPool, pool_size: 3)
+      start_supervised!({Repo, opts})
+      stub(Environment, :runners_available?, fn -> false end)
+      parent = self()
+
+      with_accounts(1, fn [account] ->
+        connections =
+          Enum.map(1..3, fn index ->
+            connection =
+              Repo.insert!(%GitLab.Connection{
+                account_id: account.id,
+                url: "https://gitlab-#{index}.example.com",
+                runner_token: "glrt-test",
+                enabled: state == "running"
+              })
+
+            job_id = System.unique_integer([:positive])
+
+            job =
+              Repo.insert!(%GitLab.Job{
+                account_id: account.id,
+                connection_id: connection.id,
+                url: connection.url,
+                job_id: job_id,
+                project_path: "acme/cli",
+                pipeline_id: 42,
+                payload: JSON.encode!(%{"id" => job_id, "token" => "test-token"})
+              })
+
+            :ok = WorkflowJobs.upsert_queued(lifecycle_attrs(account, job.workflow_job_id, "fleet-a"))
+            connection
+          end)
+
+        expect(Client, :update_job, 3, fn _, _, ^state, _ ->
+          send(parent, {:coordinator_wait, self()})
+          receive do: (:reply -> {:ok, %{}})
+        end)
+
+        polls =
+          Enum.map(connections, fn connection ->
+            Task.async(fn ->
+              Repo.put_dynamic_repo(name)
+              GitLab.poll(connection)
+            end)
+          end)
+
+        try do
+          for _ <- polls, do: assert_receive({:coordinator_wait, _pid}, @db_task_ready_timeout)
+
+          probe =
+            Task.async(fn ->
+              Repo.put_dynamic_repo(name)
+              Repo.query("SELECT 1")
+            end)
+
+          assert {:ok, %{rows: [[1]]}} = Task.await(probe)
+        after
+          Enum.each(polls, &send(&1.pid, :reply))
+          Task.await_many(polls)
+        end
+      end)
+    end
+  end
+
+  test "GitLab commits failure before HTTP so concurrent dispatch is rejected without blocking" do
+    with_accounts(1, fn [account] ->
+      for existing_claim? <- [true, false] do
+        job_id = System.unique_integer([:positive])
+
+        connection =
+          Repo.insert!(%GitLab.Connection{account_id: account.id, runner_token: "glrt-test", enabled: false})
+
+        job =
+          Repo.insert!(%GitLab.Job{
+            account_id: account.id,
+            connection_id: connection.id,
+            url: "https://gitlab.com",
+            job_id: job_id,
+            project_path: "acme/cli",
+            pipeline_id: 42,
+            payload: JSON.encode!(%{"id" => job_id, "token" => "test-token", "tuist_dispatched" => true})
+          })
+
+        attrs = lifecycle_attrs(account, job.workflow_job_id, "fleet-a")
+        :ok = WorkflowJobs.upsert_queued(Map.put(attrs, :provider, "gitlab"))
+
+        claim =
+          if existing_claim? do
+            {:ok, claim} = Claims.attempt(job.workflow_job_id, account.id, "fleet-a", "settling-pod", @linux_resources)
+            claim
+          end
+
+        parent = self()
+
+        expect(Client, :update_job, fn _, _, "failed", "runner_system_failure" ->
+          send(parent, {:settling, self()})
+          receive do: (:reply -> {:ok, %{}})
+        end)
+
+        poll = start_db_task(safely(fn -> GitLab.poll(connection) end))
+        assert_receive {:settling, poll_pid}, @db_task_ready_timeout
+
+        try do
+          assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "completed"
+          assert JSON.decode!(GitLab.get_job(job.workflow_job_id).payload)["tuist_settlement_pending"]
+
+          dispatch =
+            start_db_task(
+              safely(fn ->
+                if claim do
+                  Claims.mark_running(job.workflow_job_id, "settling-runner", claim.claimed_at)
+                else
+                  Claims.attempt(job.workflow_job_id, account.id, "fleet-a", "settling-pod", @linux_resources)
+                end
+              end)
+            )
+
+          if claim do
+            assert {:error, :stale_claim} = Task.await(dispatch)
+          else
+            assert {:ok, late_claim} = Task.await(dispatch)
+            assert {:error, :completed} = Jobs.record_claimed(attrs, "settling-pod", late_claim.claimed_at)
+            assert :ok = Claims.release(job.workflow_job_id, late_claim.claimed_at)
+          end
+        after
+          send(poll_pid, :reply)
+          assert {:ok, 0} = Task.await(poll)
+        end
+
+        assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "completed"
+        assert is_nil(Repo.get(Claim, "settling-pod"))
+        assert is_nil(GitLab.get_job(job.workflow_job_id).payload)
+      end
+    end)
+  end
+
   # A raise inside a linked task kills the test before `with_accounts/2`
   # cleans up, leaving committed rows behind for every later test.
   defp safely(function) do
@@ -324,7 +471,7 @@ defmodule Tuist.Runners.ClaimsConcurrencyTest do
     |> await_db_tasks(System.monotonic_time(:millisecond) + @db_task_ready_timeout)
 
     Enum.each(tasks, &send(&1.pid, :go))
-    Task.await_many(tasks, 5_000)
+    Task.await_many(tasks, @claim_decision_timeout + 5_000)
   end
 
   defp await_db_tasks(pending_pids, deadline) do
@@ -443,11 +590,25 @@ defmodule Tuist.Runners.ClaimsConcurrencyTest do
     task
   end
 
-  defp attempt_until_decided(workflow_job_id, account_id, fleet_name, pod_name, resources, retries \\ 500) do
+  # Bounded by time, not attempts: on a loaded CI runner each lock holder can
+  # keep the limit row for hundreds of milliseconds, so a fixed retry count
+  # ran out and surfaced `:account_busy` instead of the admission decision.
+  defp attempt_until_decided(
+         workflow_job_id,
+         account_id,
+         fleet_name,
+         pod_name,
+         resources,
+         deadline \\ System.monotonic_time(:millisecond) + @claim_decision_timeout
+       ) do
     case Claims.attempt(workflow_job_id, account_id, fleet_name, pod_name, resources) do
-      {:error, :account_busy} when retries > 0 ->
-        Process.sleep(2)
-        attempt_until_decided(workflow_job_id, account_id, fleet_name, pod_name, resources, retries - 1)
+      {:error, :account_busy} ->
+        if System.monotonic_time(:millisecond) < deadline do
+          Process.sleep(2)
+          attempt_until_decided(workflow_job_id, account_id, fleet_name, pod_name, resources, deadline)
+        else
+          {:error, :account_busy}
+        end
 
       result ->
         result
@@ -456,6 +617,8 @@ defmodule Tuist.Runners.ClaimsConcurrencyTest do
 
   defp with_accounts(count, function) do
     users = Enum.map(1..count, fn _index -> user_fixture(preload: [:account]) end)
+    Enum.each(users, &Tuist.Runners.Concurrency.raise_to_plan_defaults(&1.account, :pro))
+    Enum.each(users, &pin_small_paid_limits(&1.account.id))
 
     try do
       function.(Enum.map(users, & &1.account))
@@ -464,6 +627,16 @@ defmodule Tuist.Runners.ClaimsConcurrencyTest do
         Repo.delete!(user.account)
         Repo.delete!(user)
       end)
+    end
+  end
+
+  # The paid plans' limits before 20261125120000, which these tests' resource
+  # figures assume: 32 vCPU / 64 GB on Linux and 16 vCPU / 48 GB on macOS.
+  defp pin_small_paid_limits(account_id) do
+    for {platform, vcpus, memory_gb} <- [{:linux, 32, 64}, {:macos, 16, 48}] do
+      ConcurrencyLimit
+      |> where([l], l.account_id == ^account_id and l.platform == ^platform)
+      |> Repo.update_all(set: [vcpus: vcpus, memory_gb: memory_gb])
     end
   end
 end

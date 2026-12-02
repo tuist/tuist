@@ -13,9 +13,9 @@ defmodule Atlas.TuistServer do
   Feature flag inspection and mutation use `/api/internal/atlas/flags`, a
   separate allowlisted, revision-checked and audited Tuist domain API. Writes
   never retry automatically; callers must retain the same change ID when
-  reconciling an ambiguous transport outcome. Account lookup and runner
-  concurrency limits under `/api/internal/atlas/accounts` follow the same
-  revision, change ID and no-retry rules.
+  reconciling an ambiguous transport outcome. Account lookup, runner
+  concurrency limits and plan changes under `/api/internal/atlas/accounts`
+  follow the same revision, change ID and no-retry rules.
 
   Each call reads the token fresh from disk because the kubelet rotates the
   projected token file in place.
@@ -133,6 +133,52 @@ defmodule Atlas.TuistServer do
   def update_runner_concurrency_limits(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
     path = "/api/internal/atlas/accounts/#{account_id}/runner-concurrency-limits"
     request(:put, path, [json: attrs, retry: false], opts)
+  end
+
+  @doc "Read an account's effective plan, live and recent subscriptions and plan revision."
+  def get_account_plan(account_id, opts \\ []) when is_integer(account_id) do
+    request(:get, "/api/internal/atlas/accounts/#{account_id}/plan", [], opts)
+  end
+
+  @doc "Change an account's plan in Stripe with an expected revision, idempotent change ID and trusted actor metadata."
+  def update_account_plan(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
+    request(:put, "/api/internal/atlas/accounts/#{account_id}/plan", [json: attrs, retry: false], opts)
+  end
+
+  @doc "Read an account's runner trial, prepaid grants, activation and billing revision."
+  def get_runner_billing(account_id, opts \\ []) when is_integer(account_id) do
+    request(:get, "/api/internal/atlas/accounts/#{account_id}/runner-billing", [], opts)
+  end
+
+  @doc "Read a Kura fleet rollout (the active one, else the latest, when `id` is nil) with its waves, unconverged servers and recent events."
+  def get_kura_rollout(id, opts \\ []) when is_nil(id) or is_binary(id) do
+    params = if id, do: [params: [id: id]], else: []
+    request(:get, "/api/internal/atlas/kura/rollout", params, opts)
+  end
+
+  @doc "Resume a paused Kura fleet rollout, provided it is still the pause the caller read (`expected_paused_at`)."
+  def resume_kura_rollout(id, attrs, opts \\ []) when is_binary(id) and is_map(attrs) do
+    request(:post, "/api/internal/atlas/kura/rollout/#{encode_segment(id)}/resume", [json: attrs, retry: false], opts)
+  end
+
+  @doc "Activate a paid runner credit grant once; reconcile partial effects with the same change ID and payload."
+  def activate_runner_prepaid_pool(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
+    request(:put, "/api/internal/atlas/accounts/#{account_id}/runner-billing", [json: attrs, retry: false], opts)
+  end
+
+  @doc "Top up an account's live prepaid runner pool once; reconcile partial effects with the same change ID and payload."
+  def top_up_runner_prepaid_pool(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
+    request(
+      :put,
+      "/api/internal/atlas/accounts/#{account_id}/runner-billing/top-ups",
+      [json: attrs, retry: false],
+      opts
+    )
+  end
+
+  @doc "Start or cancel an account's runner trial with the runner billing revision, idempotent change ID and trusted actor metadata."
+  def update_runner_trial(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
+    request(:put, "/api/internal/atlas/accounts/#{account_id}/runner-trial", [json: attrs, retry: false], opts)
   end
 
   defp clickhouse_limit(opts) do

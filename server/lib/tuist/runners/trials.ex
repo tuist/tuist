@@ -1,7 +1,8 @@
 defmodule Tuist.Runners.Trials do
   @moduledoc """
   Runner trials: an account that uses runners without being billed for
-  them, until someone deliberately ends it.
+  them, until someone deliberately ends it or the end date set for it
+  passes.
 
   ## What a trial is
 
@@ -20,6 +21,11 @@ defmodule Tuist.Runners.Trials do
   metering path stay ignorant of commercial arrangements.
 
   ## Ending one
+
+  A trial runs until `cancel/2`, or until its `runner_trial_ends_at` when
+  one is set (`start/2` or `schedule_end/2`). `end_due/1`, run hourly,
+  cancels a trial whose end has passed as of that instant, so the billing
+  split below falls on the scheduled time rather than on when the job ran.
 
   Ending a trial adds the runner items to the account's live
   subscription, which is what makes its usage billable from then on.
@@ -65,17 +71,64 @@ defmodule Tuist.Runners.Trials do
   def on_trial?(_account), do: false
 
   @doc """
-  Puts `account` on a runner trial, open-ended until `cancel/1`.
+  Puts `account` on a runner trial, open-ended until `cancel/2` unless
+  `ends_at` schedules its end.
 
   Restarting a trial for an account whose previous one was cancelled is
-  allowed: the new start replaces both timestamps, so the account reads
+  allowed: the new start replaces the timestamps, so the account reads
   as on trial again.
   """
-  def start(%Account{} = account) do
+  def start(%Account{} = account, ends_at \\ nil) do
     transition(account, %{
       runner_trial_started_at: DateTime.utc_now(),
-      runner_trial_ended_at: nil
+      runner_trial_ended_at: nil,
+      runner_trial_ends_at: ends_at
     })
+  end
+
+  @doc """
+  Sets when `account`'s running trial ends, or with `nil` makes it
+  open-ended again. Stripe is not touched until the trial actually ends.
+
+  Returns `{:error, :not_on_trial}` when the account is not on a trial.
+  """
+  def schedule_end(%Account{} = account, ends_at) do
+    if on_trial?(account) do
+      account |> Account.runner_trial_changeset(%{runner_trial_ends_at: ends_at}) |> Repo.update()
+    else
+      {:error, :not_on_trial}
+    end
+  end
+
+  @doc """
+  Cancels every running trial whose scheduled end is at or before `now`,
+  each as of its scheduled end, and returns how many it ended.
+
+  A trial whose cancellation fails, for example because Stripe refused the
+  runner items, stays running and is retried on the next run.
+  """
+  def end_due(%DateTime{} = now \\ DateTime.utc_now()) do
+    from(a in Account,
+      where: not is_nil(a.runner_trial_started_at) and is_nil(a.runner_trial_ended_at),
+      where: a.runner_trial_ends_at <= ^now,
+      select: a.id
+    )
+    |> Repo.all()
+    |> Enum.count(fn account_id ->
+      Repo.transaction(fn ->
+        # Re-read under a lock: an operator may have cancelled or rescheduled
+        # the trial since the query above.
+        account = Repo.one!(from(a in Account, where: a.id == ^account_id, lock: "FOR UPDATE"))
+
+        with true <- on_trial?(account) and not is_nil(account.runner_trial_ends_at),
+             false <- DateTime.after?(account.runner_trial_ends_at, now),
+             {:ok, _account} <- cancel(account, account.runner_trial_ends_at) do
+          true
+        else
+          _ -> false
+        end
+      end) == {:ok, true}
+    end)
   end
 
   @doc """
@@ -84,11 +137,45 @@ defmodule Tuist.Runners.Trials do
   Returns `{:ok, account}` having stamped the end, or `{:error, reason}`
   if the account was not on a trial.
   """
-  def cancel(%Account{} = account) do
+  def cancel(%Account{} = account, ended_at \\ DateTime.utc_now()) do
     if on_trial?(account) do
-      transition(account, %{runner_trial_ended_at: DateTime.utc_now()})
+      transition(account, %{runner_trial_ended_at: ended_at, runner_trial_ends_at: nil})
     else
       {:error, :not_on_trial}
+    end
+  end
+
+  @doc """
+  Makes the runner usage of `account`, which is not on a trial, billable
+  from now by adding the runner items its subscription lacks, such as a
+  subscription that predates runner Prices on an account never put on a
+  trial.
+
+  Stamps `runner_trial_ended_at` as `cancel/1` does, because that instant
+  is where `Billing.usage_windows/3` splits the day: without it, the day's
+  usage from before the items existed would be invoiced too.
+
+  Changes nothing and returns `{:error, :runner_items_present}` when the
+  subscription already carries every runner item, or
+  `{:error, :no_subscription}` when the account has none.
+  """
+  def start_billing(%Account{} = account) do
+    if on_trial?(account) do
+      {:error, :on_trial}
+    else
+      Repo.transaction(fn ->
+        account =
+          account
+          |> Account.runner_trial_changeset(%{runner_trial_ended_at: DateTime.utc_now()})
+          |> Repo.update!()
+
+        case Billing.sync_runner_subscription_items(account) do
+          {:ok, :unchanged} -> Repo.rollback(:runner_items_present)
+          {:ok, :no_subscription} -> Repo.rollback(:no_subscription)
+          {:ok, _subscription} -> account
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end
   end
 
@@ -119,16 +206,8 @@ defmodule Tuist.Runners.Trials do
   end
 
   @doc """
-  Puts every account that can use runners onto a trial, and reports how
-  many it started.
-
-  "Can use" is the `:runners` flag, not past usage. An account holding
-  the flag that has not run a job yet is exactly the one a usage-only
-  backfill misses, and it would be billed for its very first job the
-  moment a Price is wired up. Accounts that have already run something
-  are included too, since the flag is only required in canary and
-  production and an environment that does not require it has no gates to
-  read.
+  Puts every account that has run a runner job onto a trial, and reports
+  how many it started.
 
   A migration does this once when runner trials ship, but the runner
   Price is wired up later and separately. Any account that gains access
@@ -149,40 +228,12 @@ defmodule Tuist.Runners.Trials do
       Repo.update_all(
         from(a in Account,
           where: is_nil(a.runner_trial_started_at) and is_nil(a.runner_trial_ended_at),
-          where: a.id in subquery(ran_a_job) or a.id in ^accounts_with_runner_access()
+          where: a.id in subquery(ran_a_job)
         ),
         set: [runner_trial_started_at: DateTime.utc_now()]
       )
 
     count
-  end
-
-  # Accounts the `:runners` flag is switched on for, read from its actor
-  # gates. A gate that is explicitly off is not access, and group and
-  # boolean gates are deliberately ignored: neither names an account, so
-  # neither can be turned into a list of accounts to put on trial.
-  defp accounts_with_runner_access do
-    case FunWithFlags.get_flag(:runners) do
-      %FunWithFlags.Flag{gates: gates} ->
-        gates
-        |> Enum.filter(&(&1.type == :actor and &1.enabled))
-        |> Enum.flat_map(fn gate ->
-          case gate.for do
-            "account:" <> id -> List.wrap(parse_id(id))
-            _ -> []
-          end
-        end)
-
-      _ ->
-        []
-    end
-  end
-
-  defp parse_id(id) do
-    case Integer.parse(id) do
-      {id, ""} -> id
-      _ -> nil
-    end
   end
 
   @doc """

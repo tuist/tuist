@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
+	"github.com/tuist/tuist/infra/runners-controller/internal/kvmnri"
 )
 
 const testDindImage = "docker:28-dind"
@@ -39,7 +40,7 @@ func basePool(os string) *tuistv1.RunnerPool {
 
 func build(t *testing.T, p *tuistv1.RunnerPool) *corev1.Pod {
 	t.Helper()
-	pod, err := Build(p, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "")
+	pod, err := Build(p, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", "")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -73,8 +74,8 @@ func TestBuild_MacOSGoldenAffinity(t *testing.T) {
 		t.Fatal("macOS pod is missing golden node affinity")
 	}
 	terms := aff.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
-	if len(terms) != 1 {
-		t.Fatalf("preferred terms = %d, want 1", len(terms))
+	if len(terms) != 2 {
+		t.Fatalf("preferred terms = %d, want the golden and session-free ones", len(terms))
 	}
 	exprs := terms[0].Preference.MatchExpressions
 	if len(exprs) != 1 {
@@ -86,6 +87,10 @@ func TestBuild_MacOSGoldenAffinity(t *testing.T) {
 	if exprs[0].Operator != corev1.NodeSelectorOpExists {
 		t.Fatalf("affinity operator = %q, want Exists", exprs[0].Operator)
 	}
+	// A CI job avoids hosts whose sandbox sessions can resume only there.
+	if exprs := terms[1].Preference.MatchExpressions; len(exprs) != 1 || exprs[0].Key != MacosSandboxSessionsLabel || exprs[0].Operator != corev1.NodeSelectorOpDoesNotExist {
+		t.Fatalf("second preference = %+v, want %s DoesNotExist", terms[1].Preference, MacosSandboxSessionsLabel)
+	}
 	// Soft, not required: a Pod must still schedule onto a cold host when
 	// no warm one is free.
 	if aff.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil {
@@ -95,8 +100,8 @@ func TestBuild_MacOSGoldenAffinity(t *testing.T) {
 
 func TestBuild_LinuxHasNoGoldenAffinity(t *testing.T) {
 	pod := build(t, basePool("linux"))
-	if pod.Spec.Affinity != nil {
-		t.Fatalf("linux pod got affinity %+v, want nil (no golden-base concept)", pod.Spec.Affinity)
+	if pod.Spec.Affinity.NodeAffinity != nil {
+		t.Fatalf("linux pod got node affinity %+v, want nil (no golden-base concept)", pod.Spec.Affinity.NodeAffinity)
 	}
 }
 
@@ -177,6 +182,44 @@ func TestBuild_LinuxMetricsSidecar(t *testing.T) {
 	}
 }
 
+func TestBuild_LinuxTokenHoldersRunTheSidecarImage(t *testing.T) {
+	const sidecar = "ghcr.io/tuist/tuist-linux-runner:test-sidecar"
+	pool := basePool("linux")
+	pool.Spec.Image = "ghcr.io/acme/custom:1"
+	pod, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, sidecar, "", "", "", "")
+	if err != nil {
+		t.Fatalf("Build returned error: %v", err)
+	}
+	// The job's image may be a customer's, so no container that can read
+	// the dispatch token may run it.
+	holders := 0
+	for _, c := range append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
+		for _, m := range c.VolumeMounts {
+			if m.Name != "tuist-runner-token" {
+				continue
+			}
+			holders++
+			if c.Image != sidecar {
+				t.Errorf("%s mounts the dispatch token with image %q, want %q", c.Name, c.Image, sidecar)
+			}
+		}
+	}
+	if holders != 3 {
+		t.Errorf("containers mounting the dispatch token = %d, want 3 (poller, metrics, shell)", holders)
+	}
+	// The job and the externals it ships keep the pool's image.
+	if got := pod.Spec.Containers[0].Image; got != pool.Spec.Image {
+		t.Errorf("runner image = %q, want %q", got, pool.Spec.Image)
+	}
+	if got := initContainerByName(t, pod, "dind-externals").Image; got != pool.Spec.Image {
+		t.Errorf("dind-externals image = %q, want %q", got, pool.Spec.Image)
+	}
+	// Without a sidecar image every container keeps the pool's image.
+	if got := initContainerByName(t, build(t, pool), "poller").Image; got != pool.Spec.Image {
+		t.Errorf("poller image without a sidecar image = %q, want %q", got, pool.Spec.Image)
+	}
+}
+
 func TestBuild_LinuxShellSidecar(t *testing.T) {
 	pod := build(t, basePool("linux"))
 	shell := initContainerByName(t, pod, "shell")
@@ -254,7 +297,7 @@ func TestBuild_ClusterDNSEnvOnMacOSOnly(t *testing.T) {
 	// has a cluster DNS IP; Linux Pods (CNI DNS) never do, and macOS
 	// Pods on a controller without the flag don't either — the env
 	// presence is what makes dispatch-poll.sh write /etc/resolver.
-	macPod, err := Build(basePool("macos"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "10.128.0.10", "cluster.local")
+	macPod, err := Build(basePool("macos"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", "10.128.0.10", "cluster.local", "")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -266,7 +309,7 @@ func TestBuild_ClusterDNSEnvOnMacOSOnly(t *testing.T) {
 		t.Errorf("TUIST_CLUSTER_DOMAIN = %q, want %q", got, want)
 	}
 
-	macPodNoDNS, err := Build(basePool("macos"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", "cluster.local")
+	macPodNoDNS, err := Build(basePool("macos"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", "", "cluster.local", "")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -274,7 +317,7 @@ func TestBuild_ClusterDNSEnvOnMacOSOnly(t *testing.T) {
 		t.Errorf("TUIST_CLUSTER_DNS_IP = %q on macOS without --cluster-dns-ip, want absent", got)
 	}
 
-	linuxPod, err := Build(basePool("linux"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "10.128.0.10", "cluster.local")
+	linuxPod, err := Build(basePool("linux"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "10.128.0.10", "cluster.local", "")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -282,6 +325,18 @@ func TestBuild_ClusterDNSEnvOnMacOSOnly(t *testing.T) {
 		if got := envValue(c.Env, "TUIST_CLUSTER_DNS_IP"); got != "" {
 			t.Errorf("TUIST_CLUSTER_DNS_IP = %q on linux container %s, want absent", got, c.Name)
 		}
+	}
+}
+
+func TestBuild_LinuxResolvesDottedNamesAbsoluteFirst(t *testing.T) {
+	// ndots:1 keeps external names off the cluster search path. A pod
+	// without it inherits ndots:5 and pays three NXDOMAINs per new name.
+	dns := build(t, basePool("linux")).Spec.DNSConfig
+	if dns == nil || len(dns.Options) != 1 || dns.Options[0].Name != "ndots" || dns.Options[0].Value == nil || *dns.Options[0].Value != "1" {
+		t.Errorf("linux DNSConfig = %+v, want options [ndots:1]", dns)
+	}
+	if dns := build(t, basePool("macos")).Spec.DNSConfig; dns != nil {
+		t.Errorf("macOS DNSConfig = %+v, want nil (tart-kubelet VMs use their own resolver)", dns)
 	}
 }
 
@@ -308,7 +363,7 @@ func TestBuild_RuntimeClassNameNilWhenUnset(t *testing.T) {
 	// dindImage) is allowed to fall back to the default runtime.
 	pool := basePool("linux")
 	pool.Spec.RuntimeClass = ""
-	pod, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", "")
+	pod, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", "", "", "")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -351,13 +406,13 @@ func TestBuild_LinuxDindWithoutKataFailsClosed(t *testing.T) {
 	// microVM boundary.
 	pool := basePool("linux")
 	pool.Spec.RuntimeClass = ""
-	_, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "")
+	_, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", "")
 	if err == nil {
 		t.Fatal("Build returned nil error; want refusal for Linux+dind without kata-qemu")
 	}
 
 	pool.Spec.RuntimeClass = "some-other-runtime"
-	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", ""); err == nil {
+	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", ""); err == nil {
 		t.Fatal("Build accepted non-kata runtimeClass for Linux+dind; want refusal")
 	}
 }
@@ -667,7 +722,7 @@ func TestBuild_LinuxDindRegistryMirror(t *testing.T) {
 	// --registry-mirror plus a matching --insecure-registry (the
 	// in-cluster cache is plain http).
 	const mirror = "http://registry-cache.svc:5000"
-	pod, err := Build(basePool("linux"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, mirror, "", "")
+	pod, err := Build(basePool("linux"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", mirror, "", "", "")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -677,6 +732,23 @@ func TestBuild_LinuxDindRegistryMirror(t *testing.T) {
 	}
 	if !strings.Contains(args, "--insecure-registry=registry-cache.svc:5000") {
 		t.Errorf("dind args missing --insecure-registry for the cache host (scheme must be stripped); got %v", args)
+	}
+}
+
+func TestBuild_LinuxRunnerGetsTheExecutionEndpointOnlyWhenConfigured(t *testing.T) {
+	const endpoint = "grpc://remote-execution-gateway.tuist-sandboxes.svc.cluster.local:50051"
+	pod, err := Build(basePool("linux"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", endpoint)
+	if err != nil {
+		t.Fatalf("Build returned error: %v", err)
+	}
+	if got := envValue(containerByName(t, pod, "runner").Env, "TUIST_EXECUTION_ENDPOINT"); got != endpoint {
+		t.Errorf("runner TUIST_EXECUTION_ENDPOINT = %q, want %q", got, endpoint)
+	}
+	pod = build(t, basePool("linux"))
+	for _, e := range containerByName(t, pod, "runner").Env {
+		if e.Name == "TUIST_EXECUTION_ENDPOINT" {
+			t.Errorf("runner carries TUIST_EXECUTION_ENDPOINT=%q with none configured", e.Value)
+		}
 	}
 }
 
@@ -825,13 +897,13 @@ func TestBuild_NestedVirtualizationOutsideKataFailsClosed(t *testing.T) {
 	linux := basePool("linux")
 	linux.Spec.NestedVirtualization = true
 	linux.Spec.RuntimeClass = ""
-	if _, err := Build(linux, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", ""); err == nil {
+	if _, err := Build(linux, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", "", "", ""); err == nil {
 		t.Error("Build accepted nested virtualization on a runc Linux pool; want refusal")
 	}
 
 	macos := basePool("darwin")
 	macos.Spec.NestedVirtualization = true
-	if _, err := Build(macos, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", ""); err == nil {
+	if _, err := Build(macos, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", ""); err == nil {
 		t.Error("Build accepted nested virtualization on a macOS pool; want refusal")
 	}
 }
@@ -897,16 +969,165 @@ func TestBuild_ExclusiveCPUsFailsClosed(t *testing.T) {
 		"fractional cpus": func(p *tuistv1.RunnerPool) { p.Spec.PodCPUMilli = 2500 },
 		"runc":            func(p *tuistv1.RunnerPool) { p.Spec.RuntimeClass = "" },
 		"macos":           func(p *tuistv1.RunnerPool) { p.Spec.OS = "darwin"; p.Spec.RuntimeClass = "" },
-		"nested KVM":      func(p *tuistv1.RunnerPool) { p.Spec.NestedVirtualization = true },
 	} {
 		t.Run(name, func(t *testing.T) {
 			pool := basePool("linux")
 			pool.Spec.ExclusiveCPUs = true
 			mutate(pool)
-			if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", ""); err == nil {
+			if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", ""); err == nil {
 				t.Error("Build accepted exclusive CPUs; want refusal")
 			}
 		})
+	}
+}
+
+// guestVCPUs keeps the Pod-level budget at the threads it pins (8 = four
+// two-thread cores) and only caps the CPUs the guest brings online.
+func TestBuild_GuestVCPUsCapsTheGuestNotTheBudget(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.ExclusiveCPUs = true
+	pool.Spec.PodCPUMilli = 8000
+	pool.Spec.GuestVCPUs = 4
+	pod := build(t, pool)
+
+	if got := pod.Annotations[KataKernelParamsAnnotation]; got != "psi=1 maxcpus=4" {
+		t.Errorf("kernel_params annotation = %q, want \"psi=1 maxcpus=4\"", got)
+	}
+	if got := pod.Spec.Resources.Limits.Cpu().MilliValue(); got != 8000 {
+		t.Errorf("pod cpu limit = %dm, want the 8000m the host pins", got)
+	}
+}
+
+func TestBuild_GuestVCPUsFailsClosed(t *testing.T) {
+	for name, mutate := range map[string]func(*tuistv1.RunnerPool){
+		// Without a Pod-level budget nothing pins whole cores to idle.
+		"shared cpus":      func(p *tuistv1.RunnerPool) { p.Spec.ExclusiveCPUs = false },
+		"more than pinned": func(p *tuistv1.RunnerPool) { p.Spec.GuestVCPUs = 5 },
+		"negative":         func(p *tuistv1.RunnerPool) { p.Spec.GuestVCPUs = -1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := basePool("linux")
+			pool.Spec.ExclusiveCPUs = true
+			pool.Spec.GuestVCPUs = 2
+			mutate(pool)
+			if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", ""); err == nil {
+				t.Error("Build accepted guestVCPUs; want refusal")
+			}
+		})
+	}
+}
+
+// An exclusive pool runs under a RuntimeClass sized for its guest
+// (kata-qemu-<size>, same handler, larger podFixed), and is still a Kata pool.
+func TestBuild_ExclusiveCPUsAcceptsASizedKataRuntimeClass(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.ExclusiveCPUs = true
+	pool.Spec.NestedVirtualization = true
+	pool.Spec.RuntimeClass = "kata-qemu-16g"
+	pod := build(t, pool)
+
+	if pod.Spec.RuntimeClassName == nil || *pod.Spec.RuntimeClassName != "kata-qemu-16g" {
+		t.Errorf("runtimeClassName = %v, want kata-qemu-16g", pod.Spec.RuntimeClassName)
+	}
+	if _, ok := pod.Annotations[KVMContainersAnnotation]; !ok {
+		t.Errorf("annotations = %v, want %s for the kvm-nri-plugin", pod.Annotations, KVMContainersAnnotation)
+	}
+
+	pool.Spec.RuntimeClass = "kata-qemux"
+	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", ""); err == nil {
+		t.Error("Build accepted exclusive CPUs under runtimeClass kata-qemux; want refusal")
+	}
+}
+
+func TestKVMContainersAnnotationMatchesThePlugin(t *testing.T) {
+	if KVMContainersAnnotation != kvmnri.KVMContainersAnnotation {
+		t.Errorf("podtemplate annotates %q, kvm-nri-plugin reads %q", KVMContainersAnnotation, kvmnri.KVMContainersAnnotation)
+	}
+}
+
+func TestBuild_ExclusiveCPUsWithNestedKVMGetsKVMThroughNRI(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.ExclusiveCPUs = true
+	pool.Spec.NestedVirtualization = true
+	pod := build(t, pool)
+
+	// A device-plugin resource next to a Pod-level budget is what panics the
+	// kubelet (kubernetes/kubernetes#143490).
+	if pod.Spec.Resources == nil {
+		t.Fatal("pod.Spec.Resources = nil, want the Pod-level budget")
+	}
+	if _, ok := pod.Spec.Resources.Limits[KVMResourceName]; ok {
+		t.Errorf("Pod-level budget requests %s", KVMResourceName)
+	}
+	for _, c := range append(append([]corev1.Container{}, pod.Spec.Containers...), pod.Spec.InitContainers...) {
+		if _, ok := c.Resources.Requests[KVMResourceName]; ok {
+			t.Errorf("container %q requests %s alongside the Pod-level budget", c.Name, KVMResourceName)
+		}
+	}
+	if got := pod.Annotations[KVMContainersAnnotation]; got != "poller,runner" {
+		t.Errorf("%s = %q, want poller,runner", KVMContainersAnnotation, got)
+	}
+	if got := pod.Annotations["io.katacontainers.config.hypervisor.kernel"]; got != KVMGuestKernelPath {
+		t.Errorf("kernel annotation = %q, want %q", got, KVMGuestKernelPath)
+	}
+	for _, label := range []string{KVMNodeLabel, PodLevelResourceManagersNodeLabel} {
+		if got := pod.Spec.NodeSelector[label]; got != "true" {
+			t.Errorf("nodeSelector %s = %q, want \"true\"", label, got)
+		}
+	}
+	if !strings.Contains(initContainerByName(t, pod, "dind").Args[0], "mknod /dev/kvm c 10 232") {
+		t.Error("dind no longer creates the guest's /dev/kvm for Docker")
+	}
+
+	// Run the poller command with fakes: without /dev/kvm it must exit
+	// before the externals wait and before it can claim a job.
+	poller := initContainerByName(t, pod, "poller").Command
+	if len(poller) != 3 || poller[0] != "sh" {
+		t.Fatalf("poller command = %q, want a sh -c wrapper", poller)
+	}
+	for _, kvm := range []string{"missing", "present"} {
+		t.Run("kvm "+kvm, func(t *testing.T) {
+			dir := t.TempDir()
+			script := strings.ReplaceAll(poller[2], "/usr/local/bin/dispatch-poll.sh", filepath.Join(dir, "dispatch-poll.sh"))
+			script = strings.ReplaceAll(script, externalsStagePath, dir)
+			device := "/dev/null" // a character device, as /dev/kvm is
+			if kvm == "missing" {
+				device = filepath.Join(dir, "kvm")
+			} else if err := os.WriteFile(filepath.Join(dir, externalsStagedMarker), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			script = strings.ReplaceAll(script, "/dev/kvm", device)
+			if err := os.WriteFile(filepath.Join(dir, "dispatch-poll.sh"), []byte("#!/bin/sh\ntouch "+filepath.Join(dir, "polled")+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			out, err := exec.Command("sh", "-c", script).CombinedOutput()
+			_, polled := os.Stat(filepath.Join(dir, "polled"))
+			if kvm == "missing" {
+				if err == nil || polled == nil || !strings.Contains(string(out), "kvm is missing") {
+					t.Fatalf("poller without /dev/kvm: err=%v polled=%v output=%q, want exit 1 before polling", err, polled == nil, out)
+				}
+				return
+			}
+			if err != nil || polled != nil {
+				t.Fatalf("poller with /dev/kvm did not poll: %v, %q", err, out)
+			}
+		})
+	}
+}
+
+func TestBuild_NestedKVMWithoutExclusiveCPUsKeepsTheDevicePlugin(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.NestedVirtualization = true
+	pod := build(t, pool)
+
+	if _, ok := pod.Annotations[KVMContainersAnnotation]; ok {
+		t.Errorf("pod carries %s without exclusive CPUs", KVMContainersAnnotation)
+	}
+	if quantity := containerByName(t, pod, "runner").Resources.Limits[KVMResourceName]; quantity.Value() != 1 {
+		t.Errorf("runner %s = %v, want 1", KVMResourceName, quantity)
+	}
+	if strings.Contains(strings.Join(initContainerByName(t, pod, "poller").Command, " "), "/dev/kvm") {
+		t.Error("poller checks /dev/kvm, which the device plugin gives only the runner")
 	}
 }
 
@@ -930,10 +1151,28 @@ func TestBuild_MacOSPodHasNoKataKernelParamsAnnotation(t *testing.T) {
 	}
 }
 
+func TestBuild_GuestDiskGBOnlyOnMacOSPoolsThatSetIt(t *testing.T) {
+	// tart-kubelet grows the VM's disk from this annotation; a pool
+	// without podDiskGB must keep the image's disk.
+	if _, ok := build(t, basePool("")).Annotations[GuestDiskGBAnnotation]; ok {
+		t.Errorf("macOS pod without podDiskGB carries %s", GuestDiskGBAnnotation)
+	}
+	pool := basePool("")
+	pool.Spec.PodDiskGB = 400
+	if got := build(t, pool).Annotations[GuestDiskGBAnnotation]; got != "400" {
+		t.Errorf("%s = %q, want \"400\"", GuestDiskGBAnnotation, got)
+	}
+	linux := basePool("linux")
+	linux.Spec.PodDiskGB = 400
+	if _, ok := build(t, linux).Annotations[GuestDiskGBAnnotation]; ok {
+		t.Errorf("Linux pod carries %s; only tart-kubelet reads it", GuestDiskGBAnnotation)
+	}
+}
+
 func TestBuild_LinuxPodWithoutDindImageSkipsSidecar(t *testing.T) {
 	// Empty dindImage (macOS-only install) must not produce a
 	// sidecar or DOCKER_HOST env even on a Linux pool.
-	pod, err := Build(basePool("linux"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", "")
+	pod, err := Build(basePool("linux"), "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", "", "", "", "", "", "")
 	if err != nil {
 		t.Fatalf("Build returned error: %v", err)
 	}
@@ -1230,6 +1469,11 @@ func TestCacheVolumesArePrivateAndVisibleToDocker(t *testing.T) {
 			if v.HostPath == nil || v.HostPath.Path != "/var/lib/cache/pods" {
 				t.Fatalf("wrong source: %+v", v)
 			}
+			// Kubelet must never create pods/ itself: on a fresh host it would land
+			// on the host disk before the cache filesystem is mounted over it.
+			if v.HostPath.Type == nil || *v.HostPath.Type != corev1.HostPathDirectory {
+				t.Fatalf("cache source may be created by kubelet: %+v", v.HostPath.Type)
+			}
 		}
 	}
 	if !found {
@@ -1270,7 +1514,7 @@ func TestCacheVolumesArePrivateAndVisibleToDocker(t *testing.T) {
 		}
 	}
 	pool.Spec.RuntimeClass = "runc"
-	if _, err := Build(pool, "p", "sa", "url", "", "", "", "", ""); err == nil {
+	if _, err := Build(pool, "p", "sa", "url", "", "", "", "", "", "", ""); err == nil {
 		t.Fatal("accepted cache mounts outside Kata")
 	}
 }
@@ -1320,8 +1564,35 @@ func TestCacheReadinessIsPreferredRatherThanRequired(t *testing.T) {
 	}
 	pool.Spec.CacheVolumeRoot = ""
 	pool.Spec.CacheVolumeURL = ""
-	if build(t, pool).Spec.Affinity != nil {
+	if build(t, pool).Spec.Affinity.NodeAffinity != nil {
 		t.Fatal("changed scheduling for disabled cache fleet")
+	}
+}
+
+// Small Linux runners pack onto hosts already running runners, so whole hosts
+// stay free for 16 vCPU shapes instead of every host keeping a few vCPU used.
+func TestLinuxRunnersPreferHostsWithRunners(t *testing.T) {
+	for _, cache := range []bool{true, false} {
+		pool := basePool("linux")
+		if cache {
+			pool.Spec.CacheVolumeRoot = "/var/lib/cache"
+			pool.Spec.CacheVolumeURL = "http://agent:8090"
+		}
+		affinity := build(t, pool).Spec.Affinity
+		if affinity == nil || affinity.PodAffinity == nil {
+			t.Fatalf("cache=%v: no packing preference", cache)
+		}
+		if affinity.PodAffinity.RequiredDuringSchedulingIgnoredDuringExecution != nil || affinity.PodAntiAffinity != nil {
+			t.Fatalf("cache=%v: packing must be preferred only", cache)
+		}
+		terms := affinity.PodAffinity.PreferredDuringSchedulingIgnoredDuringExecution
+		if len(terms) != 1 || terms[0].PodAffinityTerm.TopologyKey != "kubernetes.io/hostname" ||
+			terms[0].PodAffinityTerm.LabelSelector.MatchLabels["tuist.dev/runner"] != "true" {
+			t.Fatalf("cache=%v: packing term = %+v", cache, terms)
+		}
+	}
+	if affinity := build(t, basePool("darwin")).Spec.Affinity; affinity.PodAffinity != nil {
+		t.Fatal("macOS Pods are placed by golden image, not packing")
 	}
 }
 
@@ -1332,28 +1603,29 @@ func TestPreferCacheVolumeNode(t *testing.T) {
 	PreferCacheVolumeNode(pod, "b03")
 
 	terms := pod.Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution
-	if len(terms) != 2 {
-		t.Fatalf("terms = %+v, want the golden and one volume preference", terms)
+	if len(terms) != 3 {
+		t.Fatalf("terms = %+v, want the golden, session-free and one volume preference", terms)
 	}
 	if terms[0].Preference.MatchExpressions[0].Key != GoldenNodeAffinityKey(p.Spec.Image) {
 		t.Fatal("the golden preference must stay first")
 	}
-	field := terms[1].Preference.MatchFields[0]
+	field := terms[2].Preference.MatchFields[0]
 	if field.Key != "metadata.name" || field.Operator != corev1.NodeSelectorOpIn || strings.Join(field.Values, ",") != "b03" {
 		t.Fatalf("volume preference = %+v, want metadata.name In [b03]", field)
 	}
-	// A host without the golden pulls the image for minutes; one without a
-	// volume only starts that volume cold.
-	if terms[1].Weight >= terms[0].Weight {
-		t.Fatalf("volume preference weighs %d, want less than the golden %d", terms[1].Weight, terms[0].Weight)
+	// A host without the golden pulls the image for minutes; a session on a
+	// full host waits or moves cold; a host without a volume only starts that
+	// volume cold.
+	if !(terms[0].Weight > terms[1].Weight && terms[1].Weight > terms[2].Weight) {
+		t.Fatalf("weights golden %d, session-free %d, volume %d, want strictly decreasing", terms[0].Weight, terms[1].Weight, terms[2].Weight)
 	}
 }
 
 func TestPreferCacheVolumeNodeLeavesThePodAloneWithoutANode(t *testing.T) {
 	pod := build(t, basePool("linux"))
 	PreferCacheVolumeNode(pod, "")
-	if pod.Spec.Affinity != nil {
-		t.Fatalf("affinity = %+v, want none", pod.Spec.Affinity)
+	if pod.Spec.Affinity.NodeAffinity != nil {
+		t.Fatalf("node affinity = %+v, want none", pod.Spec.Affinity.NodeAffinity)
 	}
 }
 
@@ -1434,7 +1706,7 @@ func TestDockerCacheRunsDockerdUnderTheSupervisor(t *testing.T) {
 func TestDockerCacheNeedsCacheVolumes(t *testing.T) {
 	pool := basePool("linux")
 	pool.Spec.DockerCache = true
-	if _, err := Build(pool, "pod", "sa", "http://dispatch", "http://dispatch-internal", "docker:dind", "", "10.0.0.10", "cluster.local"); err == nil {
+	if _, err := Build(pool, "pod", "sa", "http://dispatch", "http://dispatch-internal", "docker:dind", "", "", "10.0.0.10", "cluster.local", ""); err == nil {
 		t.Fatal("built a Docker cache pool without cache volumes")
 	}
 }
@@ -1442,16 +1714,29 @@ func TestDockerCacheNeedsCacheVolumes(t *testing.T) {
 func TestBuild_MacOSSandboxWarmPoolHoldsNoCredentialAndNeedsAWarmHost(t *testing.T) {
 	pool := basePool("darwin")
 	pool.Labels = map[string]string{MacosSandboxWarmLabel: "true"}
+	pool.Spec.PodMemoryMB = 8192
 	pod := build(t, pool)
 
 	if pod.Labels[MacosSandboxWarmLabel] != "true" || pod.Spec.NodeSelector[MacosSandboxWarmHostLabel] != "v1" {
 		t.Fatalf("warm Pod not labelled or not pinned to warm hosts: labels=%v selector=%v", pod.Labels, pod.Spec.NodeSelector)
+	}
+	// A larger warm VM reserves more disk, so it selects the label tart-kubelet
+	// advertises only with room for that shape, never the 8 GiB one.
+	pool.Spec.PodMemoryMB = 24576
+	large := build(t, pool)
+	if large.Spec.NodeSelector["tuist.dev/macos-sandbox-warm-host-24576"] != "v1" || large.Spec.NodeSelector[MacosSandboxWarmHostLabel] != "" {
+		t.Fatalf("24 GiB warm Pod selector = %v", large.Spec.NodeSelector)
 	}
 	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
 		t.Fatal("warm Pod mounts a ServiceAccount token")
 	}
 	if len(pod.Spec.Containers[0].Env) != 0 || len(pod.Spec.Volumes) != 0 {
 		t.Fatalf("warm Pod carries dispatch env or volumes: %v %v", pod.Spec.Containers[0].Env, pod.Spec.Volumes)
+	}
+
+	// A warm VM becomes a session itself, so it need not avoid hosts holding one.
+	if terms := pod.Spec.Affinity.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution; len(terms) != 1 || terms[0].Preference.MatchExpressions[0].Key == MacosSandboxSessionsLabel {
+		t.Fatalf("warm Pod preferences = %+v, want only the golden one", terms)
 	}
 
 	ci := build(t, basePool("darwin"))

@@ -7,7 +7,7 @@ defmodule TuistWeb.RunnerVolumesLive do
   import TuistWeb.Widget
 
   alias Tuist.Authorization
-  alias Tuist.FeatureFlags
+  alias Tuist.Environment
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.DockerCache
   alias Tuist.Utilities.ByteFormatter
@@ -20,7 +20,7 @@ defmodule TuistWeb.RunnerVolumesLive do
 
   @impl true
   def mount(_params, _session, %{assigns: %{selected_account: account, current_user: user}} = socket) do
-    if !(Authorization.authorize(:runners_read, user, account) == :ok and FeatureFlags.runners_enabled?(account)) do
+    if !(Authorization.authorize(:runners_read, user, account) == :ok and Environment.runners_available?()) do
       raise NotFoundError
     end
 
@@ -276,15 +276,6 @@ defmodule TuistWeb.RunnerVolumesLive do
       max={Date.utc_today()}
     >
       <:actions>
-        <.button
-          label={dgettext("dashboard_runners", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel",
-              detail: %{id: @id}
-            )
-          }
-        />
         <.button
           label={dgettext("dashboard_runners", "Apply")}
           phx-click={

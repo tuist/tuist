@@ -2,14 +2,14 @@
 {
   "title": "Mimari",
   "titleTemplate": ":title | Önbellek | Kılavuzlar | Tuist",
-  "description": "Tuist önbellek hizmetinin mimarisi hakkında bilgi edinin."
+  "description": "Tuist önbellek hizmetinin mimarisini öğrenin."
 }
 ---
 
 # Önbellek Mimarisi {#cache-architecture}
 
 > [!NOTE]
-> Bu sayfa, Tuist önbellek hizmeti mimarisinin teknik bir özetini sunar. Hizmetin iç işleyişini anlaması gereken **kendi sunucularında barındıran kullanıcılar** ve **katkıda bulunanlar** için tasarlanmıştır. Önbelleği yalnızca kullanmak isteyen genel kullanıcıların bunu okumasına gerek yoktur.
+> Bu sayfa, Tuist önbellek hizmeti mimarisinin teknik bir özetini sunar. Öncelikle hizmetin iç işleyişini anlaması gereken **kendi sunucularında barındıran kullanıcılar** ve **katkıda bulunanlar** için hazırlanmıştır. Önbelleği yalnızca kullanmak isteyen genel kullanıcıların bunu okumasına gerek yoktur.
 
 
 Tuist önbellek hizmeti, yapı yapıtları için İçerik Adreslenebilir Depolama (CAS) ve önbellek meta verileri için bir anahtar-değer deposu sağlayan bağımsız bir hizmettir.
@@ -19,8 +19,8 @@ Tuist önbellek hizmeti, yapı yapıtları için İçerik Adreslenebilir Depolam
 Hizmet, iki katmanlı bir depolama mimarisi ve yerel SQLite meta verileri kullanır:
 
 - **Yerel disk**: Düşük gecikmeli önbellek isabetleri için birincil depolama
-- **S3**: Yapıtları kalıcı olarak saklayan ve silindikten sonra kurtarmaya olanak tanıyan dayanıklı depolama
-- **SQLite**: Yapıt erişim izleme, sahipsiz dosya temizliği, arka plan işleri ve anahtar-değer önbellek verileri için yerel meta veriler
+- **S3**: Yapıtları kalıcı olarak saklayan ve temizleme sonrası kurtarmaya olanak tanıyan dayanıklı depolama
+- **SQLite**: Yapıt erişim izleme, artık dosya temizliği, arka plan işleri ve anahtar-değer önbellek verileri için yerel meta veriler
 
 ```mermaid
 flowchart LR
@@ -35,51 +35,51 @@ flowchart LR
 
 ### Nginx {#nginx}
 
-Nginx giriş noktası olarak görev yapar ve `X-Accel-Redirect` kullanarak verimli dosya teslimatını yönetir:
+Nginx giriş noktası olarak görev yapar ve `X-Accel-Redirect` kullanarak verimli dosya teslimini yönetir:
 
-- **İndirmeler**: Önbellek hizmeti kimlik doğrulamayı doğrular, ardından bir `X-Accel-Redirect` başlığı döndürür. Nginx dosyayı doğrudan diskten veya S3 üzerinden vekil sunucu olarak sunar.
-- **Yükleme**: Nginx istekleri önbellek hizmetine vekil olarak iletir; hizmet veriyi diske aktarır.
+- **İndirmeler**: Önbellek hizmeti kimlik doğrulamayı doğrular, ardından bir `X-Accel-Redirect` başlığı döndürür. Nginx dosyayı doğrudan diskten veya S3 üzerinden proxy yaparak sunar.
+- **Yükleme**: Nginx istekleri önbellek hizmetine proxy eder; hizmet veriyi diske aktarır.
 
 ### İçerik Adreslenebilir Depolama {#cas}
 
-Yapıtlar, parçalara ayrılmış bir dizin yapısında yerel diskte depolanır:
+Yapıtlar, parçalı bir dizin yapısında yerel diskte depolanır:
 
 - **Yol**: `{account}/{project}/cas/{shard1}/{shard2}/{artifact_id}`
-- **Parçalama**: Yapıt kimliğinin ilk dört karakteri iki düzeyli bir parça oluşturur (ör. `ABCD1234` → `AB/CD/ABCD1234`)
+- **Parçalama**: Yapıt kimliğinin ilk dört karakteri iki seviyeli bir parça oluşturur (ör. `ABCD1234` → `AB/CD/ABCD1234`)
 
 ### SQLite Meta Verileri {#sqlite}
 
 Önbellek hizmeti iki SQLite veritabanı kullanır:
 
-- **Birincil meta veri veritabanı**: `cache_artifacts`, sahipsiz tarama imleçlerini, Oban işlerini ve diğer hizmet meta verilerini saklar.
+- **Birincil meta veri veritabanı**: `cache_artifacts`, artık dosya tarama imleçlerini, Oban işlerini ve diğer hizmet meta verilerini saklar.
 - **Anahtar-değer veritabanı**: `key_value_entries` ve `key_value_entry_hashes` öğelerini ayrılmış bir SQLite dosyasında saklar.
 
-Anahtar-değer deposu, yapıt meta verilerini ve sahipsiz temizleme durumunu etkilemeden SQLite artımlı otomatik vakumlama kullanabilmesi için kendi veritabanına ayrılır.
+Anahtar-değer deposu, yapıt meta verilerini ve artık dosya temizleme durumunu etkilemeden SQLite artımlı otomatik vakumlama kullanabilmesi için kendi veritabanına ayrılır.
 
 ### S3 Entegrasyonu {#s3}
 
 S3 dayanıklı depolama sağlar:
 
-- **Arka plan yüklemeleri**: Diske yazıldıktan sonra yapıtlar, her dakika çalışan bir arka plan işçisi aracılığıyla S3’e yüklenmek üzere sıraya alınır
-- **Talebe bağlı yükleme**: Yerel bir yapıt eksik olduğunda istek, yapıt yerel diske arka planda indirilmek üzere sıraya alınırken imzalı bir S3 URL’si aracılığıyla anında sunulur
+- **Arka plan yüklemeleri**: Diske yazıldıktan sonra yapıtlar, her dakika çalışan bir arka plan işçi süreci aracılığıyla S3’e yüklenmek üzere sıraya alınır
+- **Talep üzerine doldurma**: Yerel bir yapıt eksik olduğunda, istek imzalı bir S3 URL’si aracılığıyla anında karşılanırken yapıt yerel diske arka planda indirilmek üzere sıraya alınır
 
-### Disk Silme {#eviction}
+### Disk Temizleme {#eviction}
 
 Hizmet, birden çok arka plan işlemi kullanarak disk alanını yönetir:
 
-- **CAS disk silme**, `cache_artifacts` tarafından desteklenen LRU semantiğini kullanır
+- **CAS disk temizleme**, `cache_artifacts` tarafından desteklenen LRU semantiğini kullanır
 - Disk kullanımı %85’i aştığında, kullanım %70’e düşene kadar en eski yapıtlar silinir
-- Yerel silmeden sonra yapıtlar S3’te kalır
-- **KV silme**, eski anahtar-değer girdilerini tutma süresine göre kaldırır ve ayrılmış KV veritabanı yapılandırılmış boyut bütçesini aştığında onu da küçültebilir
+- Yerel temizleme sonrasında yapıtlar S3’te kalır
+- **KV temizleme**, eski anahtar-değer girdilerini saklama süresine göre kaldırır ve yapılandırılan boyut bütçesini aştığında ayrılmış KV veritabanını da küçültebilir
 
-### Sahipsiz Temizliği {#orphan-cleanup}
+### Artık Dosya Temizliği {#orphan-cleanup}
 
-Hizmet ayrıca diskteki yapıtlar için bir sahipsiz temizlik işçisi çalıştırır:
+Hizmet ayrıca disk yapıtları için bir artık dosya temizleme işçisi çalıştırır:
 
-- Diskte var olan ancak karşılık gelen bir `cache_artifacts` satırı bulunmayan dosyalar için depolama ağacını tarar.
-- Bu durum, bir dosya diske yazıldığında ancak SQLite arabellek boşaltması tamamlanmadan önce meta veri yazımı kaybolduğunda gerçekleşebilir.
-- Devam eden yüklemelerle çakışmayı önlemek için güvenlik penceresinden daha yeni olan dosyalar yoksayılır.
-- Bir sahipsiz dosya silinir ve daha sonra tekrar istenirse, sonraki önbellek ıskalaması onun yeniden yüklenmesine neden olur; böylece sistem kendini onarır.
+- Diskte mevcut olan ancak karşılık gelen bir `cache_artifacts` satırı bulunmayan dosyalar için depolama ağacını tarar.
+- Bu durum, bir dosya diske yazıldığında ancak SQLite arabellek boşaltması tamamlanmadan önce meta veri yazımı kaybolduğunda meydana gelebilir.
+- Uçuştaki yüklemelerle çakışmayı önlemek için güvenlik penceresinden daha yeni olan dosyalar yoksayılır.
+- Bir artık dosya silinir ve daha sonra tekrar istenirse, sonraki önbellek ıskalaması onun yeniden yüklenmesine neden olur; böylece sistem kendini onarır.
 
 ### Kimlik Doğrulama {#authentication}
 
@@ -135,7 +135,7 @@ sequenceDiagram
 | `/api/cache/cas/:id` | POST | CAS yapıtını yükle |
 | `/api/cache/keyvalue/:cas_id` | GET | Anahtar-değer girdisini al |
 | `/api/cache/keyvalue` | PUT | Anahtar-değer girdisini sakla |
-| `/api/cache/module/:id` | HEAD | Modül yapıtının var olup olmadığını denetle |
+| `/api/cache/module/:id` | HEAD | Modül yapıtının var olup olmadığını kontrol et |
 | `/api/cache/module/:id` | GET | Modül yapıtını indir |
 | `/api/cache/module/start` | POST | Çok parçalı yüklemeyi başlat |
 | `/api/cache/module/part` | POST | Parça yükle |

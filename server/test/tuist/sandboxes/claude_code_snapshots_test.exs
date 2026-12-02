@@ -1,0 +1,857 @@
+defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
+  use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
+
+  import Ecto.Query
+  import TuistTestSupport.Fixtures.AccountsFixtures
+  import TuistTestSupport.Fixtures.ProjectsFixtures
+  import TuistTestSupport.Fixtures.SandboxesFixtures
+
+  alias Tuist.GitHub
+  alias Tuist.Repo
+  alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.AgentEnvironment
+  alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.ClaudeCodeSnapshots
+  alias Tuist.Sandboxes.CommandCredentials
+  alias Tuist.Sandboxes.Commands
+  alias Tuist.Sandboxes.DiskSnapshot
+  alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.Query
+  alias Tuist.Sandboxes.RepositorySetups
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
+  alias Tuist.Sandboxes.Sandbox
+  alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.Workers.BuildRepositorySnapshotWorker
+  alias Tuist.VCS
+
+  @setup_script "mise install && mix compile\n"
+
+  setup do
+    account = account_fixture()
+
+    agent_environment =
+      agent_environment_fixture(
+        account: account,
+        kind: :claude_code,
+        anthropic_environment_id: "ccpool_01linux",
+        setup_script: @setup_script
+      )
+
+    test_pid = self()
+    stub(Tuist.Environment, :runners_cluster_network_platforms, fn -> [] end)
+    stub(Capacity, :place, fn _sandbox -> {:ok, "node-a"} end)
+    stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    installation = %{installation_id: "123", account_id: account.id}
+    stub(VCS, :get_github_app_installation_for_account, fn _account_id -> {:ok, installation} end)
+
+    stub(GitHub.Client, :get_repository, fn ^installation, _repository -> {:ok, %{"default_branch" => "main"}} end)
+    stub(GitHub.Client, :get_branch, fn ^installation, _repository, "main" -> {:ok, %{"commit" => %{"sha" => "c1"}}} end)
+
+    # No repository commits a `[sandbox.macos]` setup unless a test says so.
+    stub(GitHub.App, :get_installation_token, fn ^installation -> {:ok, %{token: "ghs_read"}} end)
+    stub(GitHub.Client, :get_repository_content, fn _repository, _opts -> {:error, :not_found} end)
+
+    stub(GitHub.App, :create_scoped_installation_token, fn ^installation, ["app"], %{contents: "read"} ->
+      {:ok, %{token: "ghs_secret_token", expires_at: DateTime.utc_now()}}
+    end)
+
+    {:ok, build} =
+      DiskSnapshots.start_build(agent_environment, "acme/app", ClaudeCodeSnapshots.setup_sha256(@setup_script))
+
+    %{account: account, agent_environment: agent_environment, build: build, test_pid: test_pid}
+  end
+
+  # Answers the node's commands, reporting each to the test.
+  defp stub_node(test_pid, exec_stdout \\ "") do
+    stub(Nodes, :call, fn
+      "node-a", "exec", %{env: %{"TUIST_STDOUT_OFFSET" => offset} = env}, opts ->
+        command = Repo.get!(SandboxCommand, env["TUIST_COMMAND_ID"])
+        offset = String.to_integer(offset)
+        size = byte_size(exec_stdout)
+        count = min(String.to_integer(env["TUIST_CHUNK"]), max(size - offset, 0))
+        output = binary_part(exec_stdout, min(offset, size), count)
+        opts[:on_stream].({:stdout, "#{command.status} #{command.exit_code || "-"} #{size} 0 -\n" <> output})
+        {:ok, %{"exit_code" => 0}}
+
+      "node-a", "exec", args, opts ->
+        send(test_pid, {:exec, args})
+        if exec_stdout != "", do: opts[:on_stream].({:stdout, exec_stdout})
+        {:ok, %{"exit_code" => 0}}
+
+      "node-a", command, args, _opts ->
+        send(test_pid, {String.to_atom(command), args})
+
+        {:ok,
+         case command do
+           "create" -> %{"template_tag" => "sha-new"}
+           "pause" -> %{"disks_synced" => true}
+           _other -> %{}
+         end}
+    end)
+  end
+
+  defp node_calls do
+    receive do
+      call -> [call | node_calls()]
+    after
+      0 -> []
+    end
+  end
+
+  defp finish_command(build, exit_code) do
+    Repo.update_all(from(c in SandboxCommand, where: c.id == ^build.id),
+      set: [status: :exited, exit_code: exit_code, finished_at: DateTime.utc_now(:second)]
+    )
+  end
+
+  defp advance(build), do: perform_job(BuildRepositorySnapshotWorker, %{disk_snapshot_id: build.id})
+
+  test "a build runs the script in a builder sandbox, saves its paused disks and deletes the builder", %{
+    agent_environment: agent_environment,
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid)
+
+    assert {:snooze, 30} = advance(build)
+    assert [{:create, create}, {:exec, start}] = node_calls()
+    assert create.sandbox_id == build.id
+
+    # One detached command clones as the runner's user and runs the script.
+    # The token travels only in its environment, never in the recorded command.
+    command = start.env["TUIST_COMMAND"]
+    assert command =~ "git clone --quiet"
+    assert command =~ "'/workspace/claude-code/acme/app' 'https://github.com/acme/app'"
+    assert command =~ "'mise install && mix compile\n'"
+    assert start.env["GIT_CONFIG_VALUE_0"] =~ "AUTHORIZATION: basic "
+    refute command =~ Base.encode64("x-access-token:ghs_secret_token")
+    assert start.env["TUIST_URL"] == Tuist.Environment.app_url()
+    refute Map.has_key?(start.env, "TUIST_OIDC_TOKEN")
+    assert %SandboxCommand{command: ^command, status: :running} = Repo.get!(SandboxCommand, build.id)
+
+    # The command still runs.
+    assert {:snooze, 30} = advance(build)
+    assert node_calls() == []
+
+    finish_command(build, 0)
+    assert :ok = advance(build)
+    assert [{:pause, _pause}, {:save_disks, save}, {:delete, delete}] = node_calls()
+    assert save.sandbox_id == build.id
+    refute Map.has_key?(save, :shutdown)
+    assert delete.sandbox_id == build.id
+
+    assert %DiskSnapshot{state: :ready, repository: "acme/app", template_tag: "sha-new", node_name: "node-a"} =
+             snapshot = Repo.get!(DiskSnapshot, save.snapshot_id)
+
+    assert snapshot.agent_environment_id == agent_environment.id
+    assert snapshot.setup_sha256 == build.setup_sha256
+    refute Repo.get(DiskSnapshot, build.id)
+    refute Repo.get(Sandbox, build.id)
+
+    assert {:ok, %{state: "ready", snapshot_id: snapshot_id, template_tag: "sha-new", logs_available: true}} =
+             RepositorySnapshotBuild.get(%{id: agent_environment.account_id}, build.id)
+
+    assert snapshot_id == snapshot.id
+
+    # Sessions boot from it now.
+    assert ClaudeCodeSnapshots.find(agent_environment, %{owner: "acme", name: "app"}).id == snapshot.id
+  end
+
+  test "a macOS build runs the script as the guest's user and saves the builder's disks on its host", %{
+    account: account,
+    test_pid: test_pid
+  } do
+    agent_environment =
+      agent_environment_fixture(
+        account: account,
+        kind: :claude_code,
+        anthropic_environment_id: "ccpool_01macos",
+        platform: :darwin,
+        template: "default",
+        vcpus: 8,
+        memory_mb: 8192,
+        setup_script: @setup_script
+      )
+
+    {:ok, build} =
+      DiskSnapshots.start_build(agent_environment, "acme/app", ClaudeCodeSnapshots.setup_sha256(@setup_script))
+
+    stub_node(test_pid)
+
+    assert {:snooze, 30} = advance(build)
+    assert [{:create, create}, {:hold_residency, _hold}, {:exec, start}] = node_calls()
+    assert create.sandbox_id == build.id
+    assert %Sandbox{platform: :darwin} = Repo.get!(Sandbox, build.id)
+
+    # macOS runs guest commands as `runner` already: no runuser, which the
+    # guest lacks.
+    command = start.env["TUIST_COMMAND"]
+    assert command =~ "git clone --quiet"
+    refute command =~ "runuser"
+    assert command =~ "'/Users/runner/work/claude-code/acme/app' 'https://github.com/acme/app'"
+
+    finish_command(build, 0)
+    assert :ok = advance(build)
+    calls = node_calls()
+    assert {:pause, pause} = List.keyfind(calls, :pause, 0)
+    assert {:save_disks, save} = List.keyfind(calls, :save_disks, 0)
+    assert List.keymember?(calls, :delete, 0)
+    assert pause.sync_disks
+    assert save.sandbox_id == build.id
+    # A Mac builder is shut down cleanly instead of checkpointed.
+    assert save.shutdown
+
+    assert %DiskSnapshot{state: :ready, platform: :darwin, repository: "acme/app"} =
+             snapshot = Repo.get!(DiskSnapshot, save.snapshot_id)
+
+    assert ClaudeCodeSnapshots.find(agent_environment, %{owner: "acme", name: "app"}).id == snapshot.id
+  end
+
+  test "a Mac a Linux session creates for a connected repository has its snapshot built where sync puts the worktree",
+       %{account: account, agent_environment: agent_environment, test_pid: test_pid} do
+    {:ok, agent_environment} =
+      Sandboxes.update_agent_environment(agent_environment, %{macos_setup_script: "mise install && tuist generate\n"})
+
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    stub_node(test_pid)
+
+    # The environment's own Linux snapshot of the repository, which a Mac's
+    # must leave alone.
+    {:ok, linux_snapshot} =
+      %DiskSnapshot{state: :ready}
+      |> DiskSnapshot.create_changeset(%{
+        account_id: account.id,
+        agent_environment_id: agent_environment.id,
+        repository: "acme/app",
+        setup_sha256: ClaudeCodeSnapshots.setup_sha256(@setup_script),
+        node_name: "node-a",
+        template: "default",
+        workspace_gb: agent_environment.workspace_gb,
+        last_used_at: DateTime.utc_now(:second)
+      })
+      |> Repo.insert()
+
+    # Named in another case, the repository takes its connected name.
+    assert {:ok, %{snapshot: nil, repository: "acme/app", template: "macos"} = source} =
+             ClaudeCodeSnapshots.mac_source(account, "ACME/app", %{platform: "darwin"})
+
+    assert :ok = ClaudeCodeSnapshots.request_mac_build(source)
+
+    assert %DiskSnapshot{state: :building, platform: :darwin, template: "macos"} =
+             build =
+             Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin))
+
+    assert {:snooze, 30} = advance(build)
+    assert [{:create, create}, {:hold_residency, _hold}, {:exec, start}] = node_calls()
+    assert create.template == "macos"
+    assert %Sandbox{platform: :darwin, vcpus: 8} = Repo.get!(Sandbox, build.id)
+
+    # Cloned to `$HOME/work/<name>`, sync's default path, with the macOS
+    # script, and recorded as sync records what it sent.
+    command = start.env["TUIST_COMMAND"]
+    assert command =~ "'/Users/runner/work/app' 'https://github.com/acme/app'"
+    assert command =~ "'mise install && tuist generate\n'"
+    assert command =~ ~S|state="$HOME/.tuist-sync/|
+    assert command =~ "git rev-parse HEAD > \"$state/commit\""
+
+    # Its script signs in with the CI preset on the account's cache while the
+    # build runs, so its compilation cache publishes, and the build removes
+    # the session before saving.
+    stub(Tuist.FeatureFlags, :sandboxes_enabled?, fn _account -> true end)
+    assert {:ok, %{sandbox_command: claims}} = CommandCredentials.claims(start.env["TUIST_OIDC_TOKEN"])
+    assert {:ok, %{id: account_id}, grant} = CommandCredentials.account_grant(claims)
+    assert account_id == account.id
+    assert grant == %{"all_projects" => true, "scopes" => ["ci"]}
+    # It drains the compilation cache's publications before stopping every
+    # Tuist launch agent, and fails when a record remains.
+    assert command =~ ~r/tuist-cas-proxy.* --drain .*exit 1\n  fi\ndone\nagents=\$\(launchctl list/s
+    assert command =~ ~S|rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/tuist/credentials"|
+    # It keeps DerivedData, compilation cache included, and flushes it to
+    # disk once the cache's writers, and whatever `lsof` still finds in it,
+    # have exited.
+    assert command =~
+             ~r/pgrep -x XCBBuildService.*lsof -n -w -t \+D "\$store".*find "\$derived_data" -type f -exec perl .*fcntl\(\$f, 51, 0\)/s
+
+    refute command =~ "rm -rf \"$derived_data\""
+    assert command =~ "unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT\n"
+    # It deletes the simulators the script created and keeps the image's,
+    # which a session's Mac boots.
+    assert command =~ ~r/image_devices=\$\(devices\)\n.* sh "\$script".*grep -qxF "\$device" \|\| xcrun simctl delete/s
+    refute command =~ "simctl delete all"
+
+    finish_command(build, 0)
+    assert :ok = advance(build)
+    assert {:error, :sandbox_command_not_running} = CommandCredentials.account_grant(claims)
+
+    # It records the default branch's head it cloned.
+    assert %DiskSnapshot{state: :ready, platform: :darwin, template: "macos", template_tag: "sha-new", commit_sha: "c1"} =
+             snapshot =
+             Repo.one!(from(d in DiskSnapshot, where: d.state == :ready and d.platform == :darwin))
+
+    assert Repo.get(DiskSnapshot, linux_snapshot.id)
+
+    # The next Mac of that Xcode boots from it; another Xcode's has none yet.
+    assert {:ok, %{snapshot: %DiskSnapshot{id: id}}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    assert id == snapshot.id
+
+    assert {:ok, %{snapshot: nil, template: "macos-xcode-1-2"}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin", template: "macos-xcode-1-2"})
+
+    # A Mac that boots from it builds nothing new while it is recent, and has
+    # it built again once it is older than six hours.
+    building = fn ->
+      Repo.aggregate(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin), :count)
+    end
+
+    assert {:ok, source} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+    assert :ok = ClaudeCodeSnapshots.request_mac_build(source)
+    assert building.() == 0
+
+    snapshot
+    |> Ecto.Changeset.change(inserted_at: DateTime.add(DateTime.utc_now(:second), -7, :hour))
+    |> Repo.update!()
+
+    assert {:ok, %{snapshot: %DiskSnapshot{}} = source} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    assert :ok = ClaudeCodeSnapshots.request_mac_build(source)
+    assert building.() == 1
+  end
+
+  defp commit_tuist_toml(repository, content) do
+    stub(GitHub.Client, :get_repository_content, fn
+      %{repository_full_handle: ^repository, token: "ghs_read"}, opts ->
+        assert opts[:path] == "tuist.toml"
+        {:ok, %{path: "tuist.toml", content: content}}
+
+      _other, _opts ->
+        {:error, :not_found}
+    end)
+  end
+
+  test "a repository's committed prebuild prepares its Macs, and an explicit build retries after a failure", %{
+    account: account,
+    agent_environment: agent_environment,
+    test_pid: test_pid
+  } do
+    {:ok, _environment} =
+      Sandboxes.update_agent_environment(agent_environment, %{macos_setup_script: "environment script\n"})
+
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/plain"])
+
+    commit_tuist_toml("acme/app", """
+    project = "acme/app"
+
+    [sandbox.macos]
+    prebuild = "./scripts/sandbox-prebuild"
+    boot = "scripts/sandbox-boot"
+    """)
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    stub_node(test_pid)
+
+    # The committed setup replaces the Linux environment's macOS script for
+    # its repository, in a row no agent environment list shows.
+    assert {:ok, %{agent_environment: setup, snapshot: nil} = source} =
+             ClaudeCodeSnapshots.mac_source(account, "ACME/app", %{platform: "darwin"})
+
+    assert %{kind: :repository_setup, repository: "acme/app"} = setup
+    assert source.config == %{prebuild: "scripts/sandbox-prebuild", boot: "scripts/sandbox-boot"}
+    refute Enum.any?(Sandboxes.list_agent_environments(account), &(&1.id == setup.id))
+
+    assert {:ok, [%{repository: "acme/app", prebuild: "scripts/sandbox-prebuild", commit_sha: nil}]} =
+             Query.run(:list_repository_setups, account, %{})
+
+    # A repository without one keeps the environment's script.
+    assert {:ok, %{agent_environment: %{id: environment_id}, config: nil}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/plain", %{platform: "darwin"})
+
+    assert environment_id == agent_environment.id
+
+    # The build runs the committed script from the clone, marked as a snapshot build.
+    assert :ok = ClaudeCodeSnapshots.request_mac_build(source)
+    build = Repo.one!(from(d in DiskSnapshot, where: d.agent_environment_id == ^setup.id))
+    assert %DiskSnapshot{state: :building, platform: :darwin, template: "macos", repository: "acme/app"} = build
+
+    assert {:snooze, 30} = advance(build)
+    assert [{:create, _create}, {:hold_residency, _hold}, {:exec, start}] = node_calls()
+    command = start.env["TUIST_COMMAND"]
+    assert command =~ "'/Users/runner/work/app' 'https://github.com/acme/app'"
+    assert command =~ "'export TUIST_SANDBOX_SNAPSHOT=1\nexec ./scripts/sandbox-prebuild\n'"
+    assert command =~ ~S|state="$HOME/.tuist-sync/|
+
+    assert %RepositorySnapshotBuild{platform: "darwin", template: "macos", vcpus: 8} =
+             Repo.get!(RepositorySnapshotBuild, build.id)
+
+    # An explicit build of the same snapshot conflicts while one runs...
+    assert {:error, :snapshot_build_in_progress} =
+             Query.run(:create_snapshot_build, account, %{"repository" => "acme/app", "platform" => "darwin"})
+
+    # ...and starts again at once after a failure, which otherwise holds the key for an hour.
+    :ok = DiskSnapshots.fail_build(build, "exit 1")
+
+    assert {:ok, %{state: "building", repository: "acme/app", platform: "darwin"} = retried} =
+             Query.run(:create_snapshot_build, account, %{"repository" => "acme/app"})
+
+    refute retried.id == build.id
+    refute Map.has_key?(retried, :stdout)
+
+    assert {:error, :no_repository_setup} =
+             Query.run(:create_snapshot_build, account, %{"repository" => "acme/other", "platform" => "darwin"})
+  end
+
+  test "a repository whose tuist.toml drops its prebuild loses its setup and snapshots", %{account: account} do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+
+    {:ok, setup} =
+      %AgentEnvironment{account_id: account.id}
+      |> AgentEnvironment.repository_setup_changeset(%{
+        account_id: account.id,
+        repository: "acme/app",
+        macos_setup_script: RepositorySetups.prebuild_command("scripts/old")
+      })
+      |> Repo.insert()
+
+    {:ok, _build} = DiskSnapshots.start_build(%{setup | account: account}, "acme/app", "hash", platform: :darwin)
+
+    commit_tuist_toml("acme/app", "[sandbox.macos]\nboot = \"scripts/boot\"\n")
+
+    # Only `boot` is left: no environment builds a snapshot, and the Mac still runs it.
+    assert {:ok, %{agent_environment: nil, snapshot: nil, config: %{prebuild: nil, boot: "scripts/boot"}}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    refute Repo.get(AgentEnvironment, setup.id)
+    refute Repo.exists?(from(d in DiskSnapshot, where: d.agent_environment_id == ^setup.id))
+  end
+
+  test "malformed sandbox tables and paths leaving the repository are refused" do
+    assert {:ok, nil} = RepositorySetups.parse("[project]\nname = \"app\"\n")
+
+    assert {:ok, %{prebuild: "bin/prebuild", boot: nil}} =
+             RepositorySetups.parse("[sandbox.macos]\nprebuild = \"bin/prebuild\"\n")
+
+    for content <- [
+          "[sandbox.macos]\nprebuild = \"../escape\"\n",
+          "[sandbox.macos]\nprebuild = \"/usr/bin/true\"\n",
+          "[sandbox.macos]\nboot = 1\n",
+          "[sandbox.macos\n"
+        ] do
+      assert {:error, :invalid_repository_config} = RepositorySetups.parse(content)
+    end
+  end
+
+  test "a Mac created without its repository's snapshot runs the prebuild itself, and its commands wait for it", %{
+    account: account,
+    test_pid: test_pid
+  } do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    commit_tuist_toml("acme/app", ~s([sandbox.macos]\nprebuild = "bin/prebuild"\nboot = "bin/boot"\n))
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    stub_node(test_pid)
+
+    assert {:ok, %{id: id}} =
+             Query.run(:create, account, %{"platform" => "darwin", "repository" => "acme/app"})
+
+    setup_command = Repo.get!(SandboxCommand, id)
+    assert setup_command.command =~ "'https://github.com/acme/app' '1' 'bin/prebuild' 'bin/boot'"
+    assert setup_command.command =~ ~S|state="$HOME/.tuist-sync/|
+
+    starts =
+      for {:exec, %{env: %{"TUIST_COMMAND_ID" => command_id} = env}} <- node_calls(),
+          do: {command_id, env}
+
+    {_id, setup_env} = Enum.find(starts, fn {command_id, _env} -> command_id == id end)
+    # The clone's token reaches only the setup command, which waits for nothing.
+    assert setup_env["GIT_CONFIG_VALUE_0"] =~ "AUTHORIZATION: basic"
+    # MCP callers hold no cache access, so the prebuild signs in with the Mac's own CI grant.
+    assert is_binary(setup_env["TUIST_OIDC_TOKEN"])
+    assert setup_env["TUIST_GENERATE_CACHE_PROFILE"] == "none"
+    refute setup_env["TUIST_COMMAND"] =~ "__tuist_sandbox_setup"
+
+    # The simulator boots alongside the setup; the caller's commands wait for it.
+    {_id, device_env} = Enum.find(starts, fn {command_id, _env} -> command_id != id end)
+    refute device_env["TUIST_COMMAND"] =~ "__tuist_sandbox_setup"
+
+    sandbox = Sandboxes.get_sandbox_by_id(id)
+    assert {:ok, _command} = Commands.start(sandbox, %{command: "tuist build"})
+    assert [script] = for({:exec, %{env: %{"TUIST_COMMAND" => script}}} <- node_calls(), do: script)
+    assert script =~ ~s|d="$HOME/.cache/tuist/commands/#{id}"|
+    assert String.ends_with?(script, "tuist build")
+  end
+
+  test "only a Mac for a repository connected to the account's projects has a snapshot source", %{
+    account: account,
+    agent_environment: agent_environment
+  } do
+    other_account = account_fixture()
+    project_fixture(account: other_account, vcs_connection: [repository_full_handle: "acme/secret"])
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+
+    # The environment has no macOS setup script yet.
+    assert {:ok, nil} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+
+    {:ok, _agent_environment} =
+      Sandboxes.update_agent_environment(agent_environment, %{macos_setup_script: "mise install\n"})
+
+    assert {:ok, %{repository: "acme/app"}} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+    assert {:ok, nil} = ClaudeCodeSnapshots.mac_source(account, "acme/secret", %{platform: "darwin"})
+    assert {:ok, nil} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{})
+    assert {:ok, nil} = ClaudeCodeSnapshots.mac_source(account, nil, %{platform: "darwin"})
+    assert {:error, :invalid_parameters} = ClaudeCodeSnapshots.mac_source(account, "acme", %{platform: "darwin"})
+  end
+
+  test "a Mac whose Xcode a bundle holds builds and finds its snapshot on the bundle's template", %{
+    account: account,
+    agent_environment: agent_environment
+  } do
+    {:ok, _environment} =
+      Sandboxes.update_agent_environment(agent_environment, %{macos_setup_script: "mise install && tuist generate\n"})
+
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    stub(Tuist.Environment, :macos_sandbox_xcode_versions, fn -> ["26.6", "27.2"] end)
+    stub(Tuist.Environment, :macos_sandbox_bundles, fn -> [%{name: "bundle-27", xcode_versions: ["27.2"]}] end)
+
+    stub(Nodes, :connected_nodes, fn ->
+      [
+        %{
+          name: "node-a",
+          platform: "darwin",
+          disk: %{},
+          templates: [%{name: "macos-bundle-27-xcode-27-2", ready: true, tag: "sha-b27", rootfs_bytes: 1}]
+        }
+      ]
+    end)
+
+    # The create moves to the bundle, so the build is of the bundle's template,
+    # the one its builder boots and its snapshot is saved on.
+    attrs = %{platform: "darwin", xcode_version: "27.2"}
+
+    assert {:ok, %{snapshot: nil, template: "macos-bundle-27-xcode-27-2"} = source} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", attrs)
+
+    :ok = ClaudeCodeSnapshots.request_mac_build(source)
+
+    assert %DiskSnapshot{template: "macos-bundle-27-xcode-27-2"} =
+             build = Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin))
+
+    build |> Ecto.Changeset.change(state: :ready, node_name: "node-a", template_tag: "sha-b27") |> Repo.update!()
+
+    # The next Mac of that Xcode boots from it.
+    assert {:ok, %{snapshot: %DiskSnapshot{id: id}}} = ClaudeCodeSnapshots.mac_source(account, "acme/app", attrs)
+    assert id == build.id
+  end
+
+  test "a builder another admission of the account kept out is created on a later check", %{
+    build: build,
+    test_pid: test_pid
+  } do
+    stub(Sandboxes, :create_sandbox, fn account, attrs, opts ->
+      call_original(Sandboxes, :create_sandbox, [account, attrs, opts])
+    end)
+
+    expect(Sandboxes, :create_sandbox, fn _account, _attrs, [id: id] when id == build.id ->
+      {:error, :sandbox_account_busy}
+    end)
+
+    assert {:snooze, 60} = advance(build)
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+
+    stub_node(test_pid)
+    assert {:snooze, 30} = advance(build)
+    assert [{:create, _create}, {:exec, _start}] = node_calls()
+  end
+
+  test "a builder whose host CI took before its first command is replaced on a later check", %{
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid)
+    stub(Commands, :start, fn sandbox, params -> call_original(Commands, :start, [sandbox, params]) end)
+    expect(Commands, :start, fn _sandbox, %{id: id} when id == build.id -> {:error, {:host_busy, :ci}} end)
+
+    assert {:snooze, 60} = advance(build)
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+    assert [{:create, _create}, {:delete, _delete}] = node_calls()
+
+    assert {:snooze, 30} = advance(build)
+    assert [{:create, _create}, {:exec, _start}] = node_calls()
+  end
+
+  test "a finished build saves within its builder's disk reservation and waits while the node's filesystem is full", %{
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid)
+    assert {:snooze, 30} = advance(build)
+    _calls = node_calls()
+    finish_command(build, 0)
+
+    template = %{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1}
+    node = %{name: "node-a", templates: [template]}
+    builder = Repo.get!(Sandbox, build.id)
+    connect = fn disk -> stub(Nodes, :connected_nodes, fn -> [Map.put(node, :disk, disk)] end) end
+
+    # No room on the filesystem: the finished builder stays, paused.
+    connect.(%{available_bytes: 0})
+    assert {:snooze, 60} = advance(build)
+    assert [{:pause, _pause}] = node_calls()
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+    assert %Sandbox{state: :paused} = Repo.get!(Sandbox, build.id)
+
+    # A budget that holds only the builder holds its snapshot, which
+    # replaces it.
+    connect.(%{budget_bytes: Capacity.disk_ceiling_bytes(builder, node)})
+    assert :ok = advance(build)
+    assert [{:save_disks, save}, {:delete, _delete}] = node_calls()
+    assert %DiskSnapshot{state: :ready, repository: "acme/app"} = Repo.get!(DiskSnapshot, save.snapshot_id)
+    refute Repo.get(Sandbox, build.id)
+  end
+
+  test "a failed script deletes the builder and keeps the script from building the repository for a while", %{
+    agent_environment: agent_environment,
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid, "npm ERR! missing script\n")
+    assert {:snooze, 30} = advance(build)
+    _calls = node_calls()
+
+    finish_command(build, 1)
+    assert :ok = advance(build)
+    # The output tail is read for the log before the builder goes.
+    assert [{:exec, _tail}, {:delete, _delete}] = node_calls()
+    assert %DiskSnapshot{state: :failed} = Repo.get!(DiskSnapshot, build.id)
+
+    sha = ClaudeCodeSnapshots.setup_sha256(@setup_script)
+    assert {:error, :already_building} = DiskSnapshots.start_build(agent_environment, "acme/app", sha)
+    # Another repository, or a fixed script, builds at once.
+    assert {:ok, _build} = DiskSnapshots.start_build(agent_environment, "acme/web", sha)
+    assert {:ok, _build} = DiskSnapshots.start_build(agent_environment, "acme/app", "fixed")
+
+    Repo.update_all(from(s in DiskSnapshot, where: s.id == ^build.id),
+      set: [updated_at: DateTime.add(DateTime.utc_now(:second), -61, :minute)]
+    )
+
+    DiskSnapshots.delete_expired()
+
+    assert {:ok, %{state: "failed", stdout: "npm ERR! missing script\n", logs_available: true}} =
+             RepositorySnapshotBuild.get(%{id: agent_environment.account_id}, build.id)
+
+    assert {:ok, _build} = DiskSnapshots.start_build(agent_environment, "acme/app", sha)
+  end
+
+  test "a noisy failed build retains the end of its output after cleanup", %{
+    build: build,
+    agent_environment: environment,
+    test_pid: test_pid
+  } do
+    output = String.duplicate("x", 1_048_600) <> "\nfinal setup failure\n"
+    stub_node(test_pid, output)
+    assert {:snooze, 30} = advance(build)
+    _calls = node_calls()
+    finish_command(build, 1)
+    assert :ok = advance(build)
+    assert {:ok, record} = RepositorySnapshotBuild.get(%{id: environment.account_id}, build.id)
+    assert record.state == "failed"
+    assert record.logs_truncated
+    assert record.logs_available
+    assert byte_size(record.stdout) == 1_048_576
+    assert String.ends_with?(record.stdout, "\nfinal setup failure\n")
+
+    Repo.delete!(environment)
+
+    assert {:ok, %{agent_environment_id: nil, environment_name: name}} =
+             RepositorySnapshotBuild.get(%{id: environment.account_id}, build.id)
+
+    assert name == environment.name
+  end
+
+  test "a failed builder keeps partial output when final collection cannot reach its node", %{
+    account: account,
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid, "installing dependencies\n")
+    assert {:snooze, 30} = advance(build)
+    finish_command(build, 1)
+
+    stub(Nodes, :call, fn
+      "node-a", "exec", _args, _opts -> {:error, :node_disconnected}
+      "node-a", "delete", _args, _opts -> {:ok, %{}}
+    end)
+
+    assert :ok = advance(build)
+
+    assert {:ok,
+            %{
+              state: "failed",
+              stdout: "installing dependencies\n",
+              logs_available: true,
+              logs_complete: false
+            }} = RepositorySnapshotBuild.get(account, build.id)
+  end
+
+  test "final output is collected even if the builder paused before the next poll", %{
+    account: account,
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid, "setup succeeded\n")
+    stub(Capacity, :admit, fn sandbox, _opts -> {:ok, sandbox} end)
+    assert {:snooze, 30} = advance(build)
+    finish_command(build, 0)
+    {:ok, _paused} = Sandboxes.pause(Repo.get!(Sandbox, build.id))
+    _calls = node_calls()
+    assert :ok = advance(build)
+
+    assert {:ok, %{state: "ready", stdout: "setup succeeded\n", logs_complete: true}} =
+             RepositorySnapshotBuild.get(account, build.id)
+
+    calls = node_calls()
+    assert List.keymember?(calls, :resume, 0)
+    assert List.keymember?(calls, :pause, 0)
+    assert List.keymember?(calls, :save_disks, 0)
+  end
+
+  test "terminal history expires after 30 days but active builds are kept", %{account: account, build: build} do
+    old = DateTime.add(DateTime.utc_now(:second), -31, :day)
+    RepositorySnapshotBuild.finish(build.id, "failed")
+    Repo.update_all(RepositorySnapshotBuild, set: [inserted_at: old])
+    active_environment = agent_environment_fixture(account: account)
+    {:ok, active} = DiskSnapshots.start_build(active_environment, "acme/active", "hash")
+    Repo.update_all(from(b in RepositorySnapshotBuild, where: b.id == ^active.id), set: [inserted_at: old])
+    RepositorySnapshotBuild.delete_expired()
+    assert {:error, :not_found} = RepositorySnapshotBuild.get(account, build.id)
+    assert {:ok, %{state: "building"}} = RepositorySnapshotBuild.get(account, active.id)
+  end
+
+  test "a build whose script changed is dropped with its builder", %{
+    agent_environment: agent_environment,
+    build: build,
+    test_pid: test_pid
+  } do
+    stub_node(test_pid)
+    assert {:snooze, 30} = advance(build)
+    _calls = node_calls()
+
+    {:ok, _updated} = Sandboxes.update_agent_environment(agent_environment, %{setup_script: "mise install\n"})
+    assert :ok = advance(build)
+    assert [{:delete, _delete}] = node_calls()
+    refute Repo.get(DiskSnapshot, build.id)
+
+    assert {:ok, %{state: "cancelled"}} =
+             RepositorySnapshotBuild.get(%{id: agent_environment.account_id}, build.id)
+  end
+
+  test "a build stuck past its command's deadline is dropped with its builder", %{account: account, build: build} do
+    sandbox_fixture(account: account, id: build.id, node_name: "node-a")
+
+    Repo.update_all(from(s in DiskSnapshot, where: s.id == ^build.id),
+      set: [inserted_at: DateTime.add(DateTime.utc_now(:second), -91, :minute)]
+    )
+
+    expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: id}, _opts when id == build.id -> {:ok, %{}} end)
+
+    DiskSnapshots.delete_expired()
+    refute Repo.get(DiskSnapshot, build.id)
+    refute Repo.get(Sandbox, build.id)
+  end
+
+  test "a create whose host disconnected is retried rather than failing the build", %{build: build, test_pid: test_pid} do
+    stub(Nodes, :call, fn "node-a", "create", _args, _opts -> {:error, :node_disconnected} end)
+    assert {:snooze, 60} = advance(build)
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+
+    # The next step replaces the builder the create left behind and runs.
+    stub_node(test_pid)
+    assert {:snooze, 30} = advance(build)
+    assert Repo.get(SandboxCommand, build.id)
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+  end
+
+  test "a builder archived before its command started is replaced rather than failing the build", %{
+    account: account,
+    build: build,
+    test_pid: test_pid
+  } do
+    sandbox_fixture(account: account, id: build.id, node_name: "node-a", state: :archived)
+
+    stub_node(test_pid)
+    assert {:snooze, 30} = advance(build)
+    assert [{:delete, _delete}, {:create, _create}, {:exec, _start}] = node_calls()
+    assert Repo.get(SandboxCommand, build.id)
+    assert %DiskSnapshot{state: :building} = Repo.get!(DiskSnapshot, build.id)
+  end
+
+  test "a macOS snapshot in use is rebuilt once its default branch moves", %{
+    account: account,
+    agent_environment: agent_environment
+  } do
+    {:ok, _environment} =
+      Sandboxes.update_agent_environment(agent_environment, %{macos_setup_script: "mise install && tuist generate\n"})
+
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    # A ready snapshot of the current script, built from c1 an hour ago.
+    {:ok, source} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+    :ok = ClaudeCodeSnapshots.request_mac_build(source)
+    snapshot = Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin))
+
+    snapshot
+    |> Ecto.Changeset.change(
+      state: :ready,
+      node_name: "node-a",
+      template_tag: "sha-new",
+      commit_sha: "c1",
+      inserted_at: DateTime.add(DateTime.utc_now(:second), -1, :hour)
+    )
+    |> Repo.update!()
+
+    building = fn ->
+      Repo.aggregate(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin), :count)
+    end
+
+    # The branch moved, but no Mac used the snapshot.
+    stub(GitHub.Client, :get_branch, fn _installation, "acme/app", "main" -> {:ok, %{"commit" => %{"sha" => "c2"}}} end)
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert building.() == 0
+
+    sandbox_fixture(account: account, platform: :darwin, template: "macos", repository: "acme/app")
+
+    # In use, at the head: nothing to do.
+    stub(GitHub.Client, :get_branch, fn _installation, "acme/app", "main" -> {:ok, %{"commit" => %{"sha" => "c1"}}} end)
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert building.() == 0
+
+    # In use, behind the head: rebuilt.
+    stub(GitHub.Client, :get_branch, fn _installation, "acme/app", "main" -> {:ok, %{"commit" => %{"sha" => "c2"}}} end)
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert building.() == 1
+  end
+end

@@ -78,10 +78,10 @@ on:
         description: Pre-built Swift registry image tag to deploy instead of building
         required: false
       kura_runtime_image_tag:
-        description: Pre-built Kura runtime image tag to deploy
+        description: Pre-built Kura runtime image tag to deploy. For a Kura-only rollback leave image_tag and commit_sha empty; pinning image_tag rolls the server back too
         required: false
       kura_expedite:
-        description: Expedite the Kura rollout of this deploy's runtime tag (all-at-once fan-out; for rollbacks to a tag that previously completed)
+        description: Expedite the Kura rollout of this deploy's runtime tag (all-at-once fan-out that supersedes the active rollout at once; for rollbacks to a tag that previously completed)
         required: false
         default: false
         type: boolean
@@ -126,6 +126,9 @@ on:
       macos_runner_images:
         description: JSON array of the macOS catalog runner images this deploy targets
         value: ${{ jobs.deploy.outputs.macos_runner_images }}
+      macos_line_probes:
+        description: JSON array of the macOS catalog lines this deploy moved to an image a host holds, for runner-image-line-probes.yml
+        value: ${{ jobs.deploy.outputs.macos_line_probes }}
     inputs:
       build_only:
         description: Build and publish only the server image, without deployment or cluster credentials
@@ -302,7 +305,7 @@ env:
   OBSERVABILITY_RELEASE_NAME: k8s-monitoring
   OBSERVABILITY_NAMESPACE: observability
   DEPLOY_SHA: ${{ inputs.commit_sha || github.sha }}
-  MISE_GITHUB_TOKEN: ${{ secrets.TUIST_DEPLOY_GITHUB_TOKEN || github.token }}
+  MISE_GITHUB_TOKEN: ${{ github.token }}
   MISE_GITHUB_ATTESTATIONS: 0
   # Skip mise's SLSA provenance verification for github-backend tools
   # only. Installing the repo toolset resolves github-backend tools such
@@ -320,21 +323,39 @@ jobs:
     runs-on: tuist-linux
     timeout-minutes: 5
     steps:
-      - name: Require main for production
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: inputs.environment == 'production'
+        with:
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      # The ref check alone let a run from main deploy any commit_sha, or any
+      # image a branch build pushed, to production. Overrides that are release
+      # semvers or digests (kura_runtime, macos_runner, capi, xcresult
+      # processor, CSI) cannot be traced to a commit and are not checked.
+      - name: Require main, a commit main contains, and images built from main
+        if: inputs.environment == 'production'
+        env:
+          REF: ${{ github.ref }}
+          IMAGE_TAG: ${{ inputs.image_tag }}
+          KURA_CONTROLLER_IMAGE_TAG: ${{ inputs.kura_controller_image_tag }}
+          CODEBASE_SEARCH_IMAGE_TAG: ${{ inputs.codebase_search_image_tag }}
+          REGISTRY_IMAGE_TAG: ${{ inputs.registry_image_tag }}
+          SANDBOX_TEMPLATE_IMAGE_TAG: ${{ inputs.sandbox_template_image_tag }}
+          SANDBOXD_IMAGE_TAG: ${{ inputs.sandboxd_image_tag }}
+          LINUX_RUNNER_IMAGE_TAG: ${{ inputs.linux_runner_image_tag }}
+          RUNNERS_CONTROLLER_IMAGE_TAG: ${{ inputs.runners_controller_image_tag }}
+          EGRESS_TREE_AGENT_IMAGE_TAG: ${{ inputs.egress_tree_agent_image_tag }}
         run: |
-          set -euo pipefail
-
-          if [ "${{ inputs.environment }}" != "production" ]; then
-            echo "Non-production deploy; continuing."
-            exit 0
-          fi
-
-          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
-            echo "::error::Production deploys must run from refs/heads/main. Current ref: ${{ github.ref }}"
-            exit 1
-          fi
-
-          echo "Production deploy is running from refs/heads/main."
+          bash .github/scripts/production-source-guard.sh "$REF" "$DEPLOY_SHA" \
+            "image_tag=$IMAGE_TAG" \
+            "kura_controller_image_tag=$KURA_CONTROLLER_IMAGE_TAG" \
+            "codebase_search_image_tag=$CODEBASE_SEARCH_IMAGE_TAG" \
+            "registry_image_tag=$REGISTRY_IMAGE_TAG" \
+            "sandbox_template_image_tag=$SANDBOX_TEMPLATE_IMAGE_TAG" \
+            "sandboxd_image_tag=$SANDBOXD_IMAGE_TAG" \
+            "linux_runner_image_tag=$LINUX_RUNNER_IMAGE_TAG" \
+            "runners_controller_image_tag=$RUNNERS_CONTROLLER_IMAGE_TAG" \
+            "egress_tree_agent_image_tag=$EGRESS_TREE_AGENT_IMAGE_TAG"
 
   build-sandbox-template:
     name: Publish sandbox template
@@ -368,15 +389,15 @@ jobs:
       codebase_search_image_tag: ${{ steps.tag.outputs.image_tag }}
       registry_image_tag: ${{ steps.tag.outputs.image_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           submodules: false
       - id: tag
         run: echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
       - id: buildx
-        uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -404,7 +425,7 @@ jobs:
       # exports layers, never cache-mount contents.
       - name: Restore OG image render cache
         id: og-cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             og-cache-marketing
@@ -413,7 +434,7 @@ jobs:
           restore-keys: |
             server-og-cache-
       - name: Seed OG cache mounts into BuildKit
-        uses: reproducible-containers/buildkit-cache-dance@v3.4.0
+        uses: reproducible-containers/buildkit-cache-dance@5422eac04292c961a382e0f584ea0f03ad9da723 # v3.4.0
         with:
           builder: ${{ steps.buildx.outputs.name }}
           cache-map: |
@@ -422,8 +443,11 @@ jobs:
               "og-cache-docs": { "target": "/og-cache/docs", "id": "og-docs" }
             }
           skip-extraction: ${{ steps.og-cache.outputs.cache-hit }}
-      - uses: docker/build-push-action@v6
+      # Retried once on failure, like the build-images job explains.
+      - id: build-push
         name: Build and push server image
+        continue-on-error: true
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           file: ./server/Dockerfile
@@ -448,11 +472,33 @@ jobs:
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
             MIX_ENV=prod
+      - name: Wait before retrying build and push server image
+        if: steps.build-push.outcome == 'failure'
+        run: sleep 30
+      - name: Retry build and push server image
+        if: steps.build-push.outcome == 'failure'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: ./server/Dockerfile
+          target: runner
+          build-contexts: ${{ steps.project-cache.outcome == 'success' && steps.project-cache.outputs.context || '' }}
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+          secrets: |
+            github_token=${{ secrets.GITHUB_TOKEN }}
+          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server
+          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-buildcache:server,mode=max
+          build-args: |
+            TUIST_HOSTED=1
+            TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
+            MIX_ENV=prod
       - name: Export production project builds
         id: project-export
         if: steps.project-cache.outcome == 'success'
         continue-on-error: true
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         env:
           DOCKER_BUILD_RECORD_UPLOAD: "false"
           DOCKER_BUILD_SUMMARY: "false"
@@ -502,20 +548,42 @@ jobs:
             file: ./registry/Dockerfile
             build-args: MIX_ENV=prod
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           submodules: false
       - id: tag
         run: echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      # Base images come straight from Docker Hub and gcr.io, and their
+      # metadata lookups occasionally fail (a gcr.io digest that exists has
+      # come back "not found"). One failed lookup should not stop the deploy,
+      # so a failed build waits and runs once more; the builder's layer cache
+      # makes the second attempt cheap.
+      - id: build-push
         name: Build and push ${{ matrix.name }} image
+        continue-on-error: true
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          build-contexts: certificate-trust=./infra/certificate-trust
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ matrix.image }}:${{ steps.tag.outputs.image_tag }}
+          build-args: ${{ matrix.build-args }}
+          cache-from: ${{ matrix.cache && format('type=registry,ref={0}/{1}', env.REGISTRY, matrix.cache) || '' }}
+          cache-to: ${{ matrix.cache && format('type=registry,ref={0}/{1},mode=max', env.REGISTRY, matrix.cache) || '' }}
+      - name: Wait before retrying build and push ${{ matrix.name }} image
+        if: steps.build-push.outcome == 'failure'
+        run: sleep 30
+      - name: Retry build and push ${{ matrix.name }} image
+        if: steps.build-push.outcome == 'failure'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
@@ -533,12 +601,12 @@ jobs:
     name: Build xcresult processor release
     needs: guard_production_source
     if: inputs.build_only != true && needs.guard_production_source.result == 'success' && inputs.image_tag == '' && inputs.xcresult_processor_release_digest == ''
-    runs-on: tuist-macos-27-0
+    runs-on: tuist-macos
     timeout-minutes: 30
     outputs:
       tarball_digest: ${{ steps.release.outputs.tarball-digest }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           submodules: false
@@ -592,7 +660,7 @@ jobs:
       run:
         working-directory: kura
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
       - uses: ./.github/actions/mise
@@ -620,18 +688,37 @@ jobs:
           chmod +x bin/amd64/kura
       - id: tag
         run: echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
+      # Retried once on failure, like the build-images job explains.
+      - id: build-push
         name: Build and push Kura runtime image
+        continue-on-error: true
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           # context/file are repo-root-relative regardless of the job's
           # working-directory default. Dockerfile.release bakes the prebuilt
           # bin/${TARGETARCH}/kura staged above and performs no compilation.
+          context: ./kura
+          file: ./kura/Dockerfile.release
+          build-contexts: certificate-trust=./infra/certificate-trust
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.REGISTRY }}/${{ env.KURA_RUNTIME_IMAGE_NAME }}:${{ steps.tag.outputs.image_tag }}
+          cache-from: type=gha,scope=kura-runtime
+          cache-to: type=gha,mode=max,scope=kura-runtime
+      - name: Wait before retrying build and push Kura runtime image
+        if: steps.build-push.outcome == 'failure'
+        run: sleep 30
+      - name: Retry build and push Kura runtime image
+        if: steps.build-push.outcome == 'failure'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
           context: ./kura
           file: ./kura/Dockerfile.release
           build-contexts: certificate-trust=./infra/certificate-trust
@@ -666,14 +753,14 @@ jobs:
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked helm kubectl jq yq"
           cache: "false"
-      - uses: 1password/install-cli-action@v4
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.31.1
       - name: Load kubeconfig from 1Password
@@ -700,11 +787,6 @@ jobs:
           DEPLOY_ENV: ${{ inputs.environment }}
         run: |
           set -euo pipefail
-          # Intentional legacy identifier: reject historical monitoring charts
-          # that could resurrect the old writer after new storage rollups exist.
-          legacy_name=pulso
-          yq -o=json '.' "$OBSERVABILITY_CHART_PATH/Chart.yaml" \
-            | jq -e --arg legacy "$legacy_name" 'all(.dependencies[]?; .name != $legacy)' >/dev/null
           # Backend selection follows the live workload, not a future rollout.
           # Canary/production continue to require only their existing Pulse.
           bash .github/scripts/pulse-readiness.sh
@@ -750,7 +832,7 @@ jobs:
       TAILSCALE_RELEASE_NAME: tailscale-operator
       TAILSCALE_NAMESPACE: tailscale-operator
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
       - id: check-values
@@ -771,7 +853,7 @@ jobs:
           install_args: "--locked helm kubectl"
           cache: "false"
       - if: steps.check-values.outputs.exists == 'true'
-        uses: 1password/install-cli-action@v4
+        uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.31.1
       - if: steps.check-values.outputs.exists == 'true'
@@ -861,12 +943,13 @@ jobs:
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           # Full history + tags so k8s:install-platform can resolve the
           # stable-egress-controller@<semver> image tag reachable from this commit.
           fetch-depth: 0
+          filter: blob:none
       # The versions k8s:install-platform runs with: infra/mise.toml pins its own
       # Helm. The task then runs with --skip-tools, so mise does not first
       # install the rest of the root toolset.
@@ -875,7 +958,7 @@ jobs:
           install_args: "--locked helm kubectl"
           working_directory: infra
           cache: "false"
-      - uses: 1password/install-cli-action@v4
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.31.1
       - name: Load kubeconfig from 1Password
@@ -926,6 +1009,7 @@ jobs:
     outputs:
       linux_runner_image: ${{ steps.deploy-chart.outputs.linux_runner_image }}
       macos_runner_images: ${{ steps.macos-images.outputs.macos_runner_images }}
+      macos_line_probes: ${{ steps.line-probes.outputs.macos_line_probes }}
     name: Deploy to ${{ inputs.environment == 'production' && 'tuist' || format('tuist-{0}', inputs.environment) }}
     needs: [build, build-images, build-sandbox-template, build-sandboxd, build-kura-runtime, build-xcresult-processor-release, guard_production_source, observability-install, tailscale-operator-install, platform-install]
     # `build` may be skipped when image_tag is passed in - keep running.
@@ -966,11 +1050,11 @@ jobs:
     # before its rollback can run, and the release is left wedged in
     # pending-upgrade (the bug that drove the long pending-upgrade ->
     # rollback churn: the ceiling had drifted to 50m, under helm's 60m,
-    # when helm was bumped from 30m). It also covers the smoke test and the
-    # xcresult processor rollout report (35m) that follow. 125m keeps helm <
-    # step < job so a stuck deploy fails via helm's own clean path, not this
-    # ceiling.
-    timeout-minutes: 125
+    # when helm was bumped from 30m). It also covers the smoke test, the
+    # xcresult processor rollout report (35m) and the tart-kubelet rollout
+    # (25m) that follow. 150m keeps helm < step < job so a stuck deploy fails
+    # via helm's own clean path, not this ceiling.
+    timeout-minutes: 150
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
       NAMESPACE: ${{ inputs.environment == 'production' && 'tuist' || format('tuist-{0}', inputs.environment) }}
@@ -992,12 +1076,13 @@ jobs:
       XCRESULT_PROCESSOR_RELEASE_DIGEST_INPUT: ${{ inputs.xcresult_processor_release_digest != '' && inputs.xcresult_processor_release_digest || needs.build-xcresult-processor-release.outputs.tarball_digest }}
       KURA_CONTROLLER_NAMESPACE: kura
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.DEPLOY_SHA }}
           # Full history + tags so the version-resolution step below can
           # read every `<component>@<semver>` release tag.
           fetch-depth: 0
+          filter: blob:none
       - name: Resolve fleet and runtime image versions from git tags
         # The version of each fleet/runtime image (xcresult-processor, CAPI
         # provider, runners-controller, egress-tree-agent, Kura runtime,
@@ -1122,12 +1207,25 @@ jobs:
               runner_image_stacked_digests="$(jq -c --arg xcode "$xcode" --arg digest "$digest" '. + {($xcode): $digest}' <<< "$runner_image_stacked_digests")"
             done
             echo "RUNNER_IMAGE_STACKED_DIGESTS=$runner_image_stacked_digests" >> "$GITHUB_ENV"
+
+            # The simulators each profile's image ships pre-booted, which the
+            # release recorded in its build-manifest.json, for the docs
+            # ("Pre-booted simulators"). A release without the manifest or the
+            # field leaves the chart's empty default, and the docs say so.
+            runner_image_prebooted_simulators="$(
+              gh release download "runner-image@${runner_image_semver}" --repo "$GITHUB_REPOSITORY" \
+                --pattern build-manifest.json --output - 2>/dev/null \
+                | jq -c 'map(select(.prebooted_simulators | length > 0) | {key: .xcode, value: .prebooted_simulators}) | from_entries' \
+                || echo '{}'
+            )"
+            echo "Pre-booted simulators: $runner_image_prebooted_simulators"
+            echo "RUNNER_IMAGE_PREBOOTED_SIMULATORS=$runner_image_prebooted_simulators" >> "$GITHUB_ENV"
           fi
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked helm kubectl yq"
           cache: "false"
-      - uses: 1password/install-cli-action@v4
+      - uses: 1password/install-cli-action@1a3160d5e9de1ae0803eaa08a88746f5ae3daa50 # v4.1.0
         with:
           version: 2.31.1
       - name: Load kubeconfig from 1Password
@@ -1151,10 +1249,12 @@ jobs:
       - name: Hold runner pools on images their hosts have not staged
         # A runner image release announces its images and the macOS hosts
         # pull them in the background (infra/tart-kubelet/AGENTS.md). Until
-        # the hosts serving a pool hold its new image, or an hour after the
-        # announcement, the pool keeps the digest it runs now, so no job
-        # waits on the pull. A gate that cannot read the cluster moves the
-        # pools as before, and a checkout predating the gate has none.
+        # the hosts serving a pool hold its new image (after an hour since
+        # its announcement, three quarters of them), the pool keeps the
+        # digest it runs now, so no job waits on the pull. The gate announces an image no
+        # announcement names and holds its pools. A gate that cannot read or
+        # write the cluster moves the pools as before, and a checkout
+        # predating the gate has none.
         # Canary qualifies the release, as for Linux: it waits for staging,
         # never accepts the announcement's age, and fails closed, so runners
         # acceptance runs on the images production will move to.
@@ -1434,6 +1534,7 @@ jobs:
 
           recover_release "$HELM_RELEASE_NAME"
           recover_release "$HELM_RELEASE_NAME-xcresult-processor"
+          recover_release "$HELM_RELEASE_NAME-runner-nodes"
       - name: Clean up stale migration Jobs
         # The chart's pre-upgrade migration hook is named
         # `tuist-tuist-server-migrate` (stable across revisions). Any
@@ -1462,6 +1563,12 @@ jobs:
           # so dependent pods (Pending or otherwise) go with the Job.
           echo "$stale_jobs" | xargs -r kubectl -n "$NAMESPACE" delete job \
             --ignore-not-found --cascade=foreground --timeout=2m
+      - name: Record runner pools before the upgrade
+        # For the line probes planned after the upgrade: which macOS pools
+        # this deploy moves to a new image. Without the list nothing is
+        # probed; it never blocks the deploy.
+        continue-on-error: true
+        run: kubectl get runnerpools.tuist.dev -A -o json > "$RUNNER_TEMP/runnerpools-before.json" || rm -f "$RUNNER_TEMP/runnerpools-before.json"
       - name: helm upgrade --install
         id: deploy-chart
         # App secrets never pass through --set: the chart runs in
@@ -1549,6 +1656,10 @@ jobs:
               echo "Pinning runnersFleet.runnerImageStackedDigests.$xcode=$digest"
             done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$RUNNER_IMAGE_STACKED_DIGESTS")
           fi
+          if [ -n "${RUNNER_IMAGE_PREBOOTED_SIMULATORS:-}" ] && [ "$RUNNER_IMAGE_PREBOOTED_SIMULATORS" != '{}' ]; then
+            image_sets+=(--set-json "runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS")
+            echo "Setting runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS"
+          fi
           # The explicit macos_runner_image_tag input wins over the
           # resolved runner-image@ semver for the default 26.5 pool. Used
           # to pin staging at an in-flight `:macos-26-5-<git-sha>` build
@@ -1588,6 +1699,14 @@ jobs:
                 echo "::warning::No ${linux_runner_image_version}-${os_tag} Linux runner image; its profiles have no pool this deploy."
               fi
             done
+            # The trusted image for the poller, metrics and shell sidecars.
+            # A version without it keeps them on each pool's own image.
+            if sidecar_digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-linux-runner "${linux_runner_image_version}-sidecar" 2>/dev/null)"; then
+              add_set "runnersController.sidecarImage" \
+                "ghcr.io/tuist/tuist-linux-runner@${sidecar_digest}"
+            else
+              echo "::warning::No ${linux_runner_image_version}-sidecar Linux runner image; runner sidecars run each pool's image this deploy."
+            fi
           fi
 
           helm_values_args=(
@@ -1658,8 +1777,23 @@ jobs:
             image_sets+=(--set "kuraVolumesCSI.enabled=false")
           fi
 
+          # With in-place daemon upgrades (step 2b), vmm keeps its live image
+          # unless the env's values pin one: moving it replaces every daemon
+          # Pod. The render below only needs some tag to pass the chart's check.
+          sandbox_values=$(yq ea '. as $i ireduce ({}; . * $i) | .sandboxes' \
+            "$HELM_CHART_PATH/values.yaml" "$HELM_CHART_PATH/values-managed-common.yaml" "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml" -o=json)
+          sandboxd_in_place=$(jq -r '(.enabled and .vmm.enabled and .vmm.inPlaceUpgrades) // false' <<< "$sandbox_values")
+          vmm_render_sets=()
+          if [ "$sandboxd_in_place" = true ] && [ -z "$(jq -r '.vmm.image.tag // ""' <<< "$sandbox_values")" ]; then
+            vmm_render_sets=(--set "sandboxes.vmm.image.tag=vmm-render-probe")
+          fi
+          echo "SANDBOXD_IN_PLACE=$sandboxd_in_place" >> "$GITHUB_ENV"
+
           registry_probe_tag="${REGISTRY_IMAGE_TAG:-registry-render-probe}"
           registry_render="$(mktemp)"
+          # With the sandbox DaemonSets in the runner-nodes release (below),
+          # this probe still renders them here to read their identity and
+          # images; their templates are the same in either release.
           helm template "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
             "${helm_values_args[@]}" \
             --set server.image.tag="$IMAGE_TAG" \
@@ -1667,6 +1801,8 @@ jobs:
             --set registry.image.tag="$registry_probe_tag" \
             --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
             "${image_sets[@]}" \
+            "${vmm_render_sets[@]}" \
+            --set runnerNodes.ownRelease=false \
             > "$registry_render"
 
           if grep -Eq '^[[:space:]]+app\.kubernetes\.io/component: registry$' "$registry_render"; then
@@ -1687,12 +1823,31 @@ jobs:
           sandbox_namespace=$(yq 'select(.kind == "DaemonSet" and .metadata.labels."app.kubernetes.io/component" == "sandboxd") | .metadata.namespace' "$registry_render")
           if [ -n "$sandbox_namespace" ]; then
             sandbox_name=$(yq 'select(.kind == "DaemonSet" and .metadata.labels."app.kubernetes.io/component" == "sandboxd") | .metadata.name' "$registry_render")
-            sandbox_image=$(yq 'select(.kind == "DaemonSet" and .metadata.labels."app.kubernetes.io/component" == "sandboxd") | .spec.template.spec.initContainers[] | select(.name == "template") | .image' "$registry_render")
-            sandbox_tag=$(bash .github/scripts/sandbox-live-image-tag.sh "$sandbox_namespace" "$sandbox_name" template "$sandbox_image" "$SANDBOX_TEMPLATE_IMAGE_TAG")
+            # The template installer DaemonSet carries the template. Until its
+            # first rollout the live template is still sandboxd's init container.
+            template_name=$(yq 'select(.kind == "DaemonSet" and .metadata.labels."app.kubernetes.io/component" == "sandbox-template") | .metadata.name' "$registry_render")
+            sandbox_image=$(yq 'select(.kind == "DaemonSet" and .metadata.labels."app.kubernetes.io/component" == "sandbox-template") | .spec.template.spec.initContainers[] | select(.name == "template") | .image' "$registry_render")
+            sandbox_tag=$(bash .github/scripts/sandbox-live-image-tag.sh "$sandbox_namespace" "$template_name" template "$sandbox_image" "$SANDBOX_TEMPLATE_IMAGE_TAG" 2>/dev/null ||
+              bash .github/scripts/sandbox-live-image-tag.sh "$sandbox_namespace" "$sandbox_name" template "$sandbox_image" "$SANDBOX_TEMPLATE_IMAGE_TAG")
             add_set "sandboxes.templateImage.tag" "$sandbox_tag"
             sandboxd_image=$(yq 'select(.kind == "DaemonSet" and .metadata.labels."app.kubernetes.io/component" == "sandboxd") | .spec.template.spec.containers[] | select(.name == "sandboxd") | .image' "$registry_render")
             sandboxd_tag=$(bash .github/scripts/sandbox-live-image-tag.sh "$sandbox_namespace" "$sandbox_name" sandboxd "$sandboxd_image" "$SANDBOXD_IMAGE_TAG")
             add_set "sandboxes.image.tag" "$sandboxd_tag"
+            if [ "${#vmm_render_sets[@]}" -gt 0 ]; then
+              # The first rollout to in-place upgrades replaces every Pod anyway,
+              # so vmm moves with the daemon then: an older vmm cannot hold VMs
+              # across a daemon restart.
+              live_strategy=$(kubectl -n "$sandbox_namespace" get daemonset "$sandbox_name" -o jsonpath='{.spec.updateStrategy.type}' 2>/dev/null || true)
+              if [ "$live_strategy" = OnDelete ]; then
+                vmm_image=$(yq 'select(.kind == "DaemonSet" and .metadata.labels."app.kubernetes.io/component" == "sandboxd") | .spec.template.spec.containers[] | select(.name == "vmm") | .image' "$registry_render")
+                vmm_tag=$(bash .github/scripts/sandbox-live-image-tag.sh "$sandbox_namespace" "$sandbox_name" vmm "$vmm_image" "")
+              else
+                vmm_tag=$sandboxd_tag
+              fi
+              add_set "sandboxes.vmm.image.tag" "$vmm_tag"
+            fi
+            echo "SANDBOXD_NAMESPACE=$sandbox_namespace" >> "$GITHUB_ENV"
+            echo "SANDBOXD_DAEMONSET=$sandbox_name" >> "$GITHUB_ENV"
           fi
           rm -f "$registry_render"
           echo "REGISTRY_ENABLED=$registry_enabled" >> "$GITHUB_ENV"
@@ -1886,6 +2041,62 @@ jobs:
           echo "xcresult processor objects belong to: ${xcresult_owner:-no release (processor disabled)}"
           echo "::endgroup::"
 
+          # The DaemonSets on the Linux runner boxes ship in the runner-nodes
+          # release (infra/helm/runner-nodes) when the values set
+          # `runnerNodes.ownRelease`, and nothing waits on it: Helm's wait
+          # holds a DaemonSet until every Pod it wants is Ready, so one runner
+          # box under disk pressure held this release's upgrade for its whole
+          # timeout and rolled it back (2026-11-30). Hand the live objects to
+          # the release that renders them before either upgrade, with `keep`
+          # so the release that stops rendering them leaves them running, as
+          # for the xcresult processor above; cleared once both succeeded.
+          runner_nodes_release="$HELM_RELEASE_NAME-runner-nodes"
+          runner_nodes_owned=$(yq ea '. as $i ireduce ({}; . * $i) | .runnerNodes.ownRelease // false' \
+            "$HELM_CHART_PATH/values.yaml" "$HELM_CHART_PATH/values-managed-common.yaml" "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml")
+          runner_nodes_args=(
+            --namespace "$NAMESPACE"
+            -f "$HELM_CHART_PATH/values.yaml"
+            "${helm_values_args[@]}"
+            "${image_sets[@]}"
+            --set tuistRelease="$HELM_RELEASE_NAME"
+          )
+          runner_nodes_render="$(mktemp)"
+          helm template "$runner_nodes_release" infra/helm/runner-nodes "${runner_nodes_args[@]}" \
+            --set runnerNodes.ownRelease=true |
+            yq -o=json -I=0 'select(.kind == "DaemonSet")' | jq -s . > "$runner_nodes_render"
+          mapfile -t runner_node_objects < <(jq -r '.[] | "\(.metadata.namespace) daemonset/\(.metadata.name)"' "$runner_nodes_render")
+          rm -f "$runner_nodes_render"
+          if [ "$runner_nodes_owned" = true ]; then
+            runner_nodes_owner="$runner_nodes_release"
+          else
+            runner_nodes_owner="$HELM_RELEASE_NAME"
+          fi
+          clear_runner_nodes_keep() {
+            for entry in "${runner_node_objects[@]}"; do
+              read -r object_namespace object <<< "$entry"
+              policy="$(kubectl -n "$object_namespace" get "$object" --ignore-not-found \
+                -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')"
+              if [ "$policy" = "keep" ]; then
+                kubectl -n "$object_namespace" annotate "$object" helm.sh/resource-policy-
+              fi
+            done
+          }
+          echo "::group::Runner node DaemonSets release ownership"
+          for entry in "${runner_node_objects[@]}"; do
+            read -r object_namespace object <<< "$entry"
+            current_owner="$(kubectl -n "$object_namespace" get "$object" --ignore-not-found \
+              -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')"
+            if [ -n "$current_owner" ] && [ "$current_owner" != "$runner_nodes_owner" ]; then
+              echo "Handing $object_namespace/$object from release $current_owner to $runner_nodes_owner."
+              kubectl -n "$object_namespace" annotate --overwrite "$object" \
+                "meta.helm.sh/release-name=$runner_nodes_owner" \
+                "meta.helm.sh/release-namespace=$NAMESPACE" \
+                helm.sh/resource-policy=keep
+            fi
+          done
+          echo "Runner node DaemonSets belong to: $runner_nodes_owner"
+          echo "::endgroup::"
+
           # Push the rendered release through the API server, admission
           # webhooks included, without persisting anything. A rejection fails
           # the deploy here, before the real upgrade has mutated the release,
@@ -1933,7 +2144,12 @@ jobs:
               --dry-run=server >"$preflight_log" 2>&1 &&
               helm upgrade --install "$xcresult_release" infra/helm/xcresult-processor \
                 "${xcresult_args[@]}" \
-                --dry-run=server >>"$preflight_log" 2>&1; then
+                --dry-run=server >>"$preflight_log" 2>&1 &&
+              { [ "$runner_nodes_owned" != true ] ||
+                helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
+                  "${runner_nodes_args[@]}" \
+                  --force-conflicts \
+                  --dry-run=server >>"$preflight_log" 2>&1; }; then
               rm -f "$preflight_log"
               echo "Preflight passed; the API server accepts the rendered releases."
               echo "::endgroup::"
@@ -1968,9 +2184,12 @@ jobs:
               --set codebaseSearch.image.tag="$CODEBASE_SEARCH_IMAGE_TAG" \
               --set registry.image.tag="$registry_image_tag" \
               --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
-              "${image_sets[@]}" | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$kvm_render"
+              "${image_sets[@]}" \
+              --set runnerNodes.ownRelease=false | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$kvm_render"
             if [ -f .github/scripts/runner-kvm-prepare.sh ]; then
-              bash .github/scripts/runner-kvm-prepare.sh "$kvm_render" "$HELM_RELEASE_NAME" "$NAMESPACE"
+              # Rendered with the KVM plugins' DaemonSets, which carry the
+              # release that owns them.
+              bash .github/scripts/runner-kvm-prepare.sh "$kvm_render" "$HELM_RELEASE_NAME" "$NAMESPACE" "$runner_nodes_owner"
             fi
             # Queued ahead of the provider image, the server image held its
             # rollout above for the whole pull.
@@ -2001,9 +2220,10 @@ jobs:
           # Runner-local shard storage, as its own release before the server so
           # the rolled pods read the target it publishes. Nothing waits on
           # Garage: its host may still be joining, and new plans use default
-          # storage until it serves. Staging's store is managed by hand.
+          # storage until it serves. Staging's store is managed by hand, and
+          # production retired Garage for RustFS (below), which serves its ID.
           case "$TARGET_ENVIRONMENT" in
-            canary|production)
+            canary)
               if helm upgrade --install shard-storage infra/helm/shard-storage \
                 --namespace kura \
                 -f "infra/helm/shard-storage/values-${TARGET_ENVIRONMENT}.yaml" \
@@ -2016,8 +2236,70 @@ jobs:
                 echo "::warning::Could not upgrade shard storage; the server keeps default shard storage."
               fi
               ;;
+            production)
+              # Garage is retired: its buckets were copied into RustFS, which
+              # serves gra-production-v1 as an alias. Its PVC outlives the
+              # release until it is reclaimed by hand.
+              helm uninstall shard-storage --namespace kura --ignore-not-found ||
+                echo "::warning::Could not uninstall the retired Garage store."
+              ;;
           esac
+          # Public RustFS store (s3.tuist.dev) for plans from runners other than
+          # ours. Nothing waits on it either: until it serves, the server keeps
+          # those plans on default storage.
+          if [ "$TARGET_ENVIRONMENT" = production ]; then
+            helm upgrade --install rustfs infra/helm/shard-storage-rustfs \
+              --namespace rustfs-production --create-namespace \
+              -f infra/helm/shard-storage-rustfs/values-production-gra.yaml \
+              --wait=hookOnly ||
+              echo "::warning::Could not upgrade the public RustFS store; the server keeps default shard storage."
+            # The rack Macs' store on larch-store-a. A rack is down for days at
+            # a time, so nothing waits on it: Macs keep default shard storage
+            # until it serves and its entrances are marked ready.
+            helm upgrade --install rustfs-larch infra/helm/shard-storage-rustfs \
+              --namespace rustfs-larch --create-namespace \
+              -f infra/helm/shard-storage-rustfs/values-production-larch.yaml \
+              --wait=hookOnly ||
+              echo "::warning::Could not upgrade the rack Macs' RustFS store; Macs keep default shard storage."
+          fi
 
+          # Helm's wait holds an OnDelete DaemonSet until its Pods run the new
+          # revision, which only the updater moves them to. So with in-place
+          # sandboxd upgrades the updater runs alongside: once Helm changed the
+          # DaemonSet (its generation moved past today's), it rolls the Pods and
+          # the wait completes. A deploy that leaves the DaemonSet alone never
+          # starts it here; the step after Helm then handles a config change.
+          #
+          # It rolls the Pods again each time the generation moves while Helm
+          # runs, not only the first: when the upgrade fails, `--atomic` puts
+          # the previous template back and waits on the DaemonSet once more,
+          # and Pods left on the failed revision held that rollback for the
+          # full 60 minutes (2026-11-26, a RunnerPool Kubernetes refused).
+          sandboxd_updater=""
+          sandboxd_updater_started="$RUNNER_TEMP/sandboxd-updater-started"
+          sandboxd_updater_stop="$RUNNER_TEMP/sandboxd-updater-stop"
+          rm -f "$sandboxd_updater_started" "$sandboxd_updater_stop"
+          if [ "$sandboxd_in_place" = true ]; then
+            ds_generation=$(kubectl -n "$sandbox_namespace" get daemonset "$sandbox_name" -o jsonpath='{.metadata.generation}' 2>/dev/null || echo 0)
+            (
+              set -euo pipefail
+              rolled="${ds_generation:-0}"
+              for _ in $(seq 1 360); do
+                [ ! -e "$sandboxd_updater_stop" ] || exit 0
+                ds=$(kubectl -n "$sandbox_namespace" get daemonset "$sandbox_name" -o json || echo '{}')
+                if jq -e --argjson g "$rolled" '.metadata.generation > $g
+                  and .metadata.generation == .status.observedGeneration' <<< "$ds" >/dev/null; then
+                  touch "$sandboxd_updater_started"
+                  bash .github/scripts/sandboxd-upgrade.sh "$sandbox_namespace" "$sandbox_name"
+                  rolled=$(jq -r '.metadata.generation' <<< "$ds")
+                fi
+                sleep 10
+              done
+              [ -e "$sandboxd_updater_started" ] ||
+                echo "::warning::Helm did not change the sandboxd DaemonSet within an hour; its Pods were not rolled"
+            ) &
+            sandboxd_updater=$!
+          fi
           helm upgrade --install "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
             --namespace "$NAMESPACE" --create-namespace \
             "${helm_values_args[@]}" \
@@ -2027,6 +2309,15 @@ jobs:
             --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
             "${image_sets[@]}" \
             --atomic --timeout 60m --wait
+          if [ -n "$sandboxd_updater" ]; then
+            # Helm is done: let a roll in progress finish, then stop watching.
+            touch "$sandboxd_updater_stop"
+            # Helm finished without changing the DaemonSet: nothing to roll here.
+            if [ ! -e "$sandboxd_updater_started" ]; then
+              kill "$sandboxd_updater" 2>/dev/null || true
+            fi
+            wait "$sandboxd_updater" || { [ -e "$sandboxd_updater_started" ] && exit 1; true; }
+          fi
 
           # What runs on a rack's Linux nodes (infra/helm/rack-nodes), from the
           # same values and the operator's image, as a release nothing waits
@@ -2086,6 +2377,45 @@ jobs:
             "${xcresult_args[@]}" \
             --wait=hookOnly
           clear_xcresult_keep
+
+          # The runner boxes' DaemonSets, without waiting: the DaemonSet
+          # controller rolls them out on the boxes that can take them, the
+          # "sandboxd in-place upgrade" step rolls sandboxd's OnDelete Pods,
+          # and "Runner node DaemonSets rollout" reports the rest.
+          #
+          # It applies server-side, so like rack-nodes it takes every field it
+          # renders, including ones the tuist release's client-side upgrades
+          # or runner-kvm-prepare.sh's `kubectl apply` set on these objects.
+          if [ "$runner_nodes_owned" = true ]; then
+            helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
+              "${runner_nodes_args[@]}" \
+              --force-conflicts \
+              --wait=hookOnly
+          fi
+          clear_runner_nodes_keep
+      - name: Plan runner image line probes
+        # The macOS catalog lines this deploy moved to an image some host
+        # already holds, one probe job each (runner-image-line-probes.yml,
+        # which the production cascade dispatches). Reports only.
+        id: line-probes
+        continue-on-error: true
+        env:
+          TARGET_ENVIRONMENT: ${{ inputs.environment }}
+        run: |
+          set -euo pipefail
+          plan=.github/scripts/runner-image-line-probes-plan.sh
+          [ -x "$plan" ] && [ -s "$RUNNER_TEMP/runnerpools-before.json" ] || exit 0
+          kubectl get runnerpools.tuist.dev -A -o json > "$RUNNER_TEMP/runnerpools-after.json"
+          kubectl get nodes -o json > "$RUNNER_TEMP/nodes.json"
+          # Bundle pools are labelled with the bundle's key, named as
+          # tuist.macosBundles names it.
+          yq ea '. as $i ireduce ({}; . * $i) | .runnersFleet.bundles // []' \
+            "$HELM_CHART_PATH/values.yaml" "$HELM_CHART_PATH/values-managed-common.yaml" "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml" -o=json |
+            jq -c 'map({key: (if (.osVersion // "macos-26") == "macos-26" then .name else "\(.name)-\(.osVersion)" end), value: (.xcodeVersions | map(tostring))}) | from_entries' \
+            > "$RUNNER_TEMP/bundles.json"
+          lines="$("$plan" "$RUNNER_TEMP/runnerpools-before.json" "$RUNNER_TEMP/runnerpools-after.json" "$RUNNER_TEMP/nodes.json" "$RUNNER_TEMP/bundles.json")"
+          echo "Lines to probe: $lines"
+          echo "macos_line_probes=$lines" >> "$GITHUB_OUTPUT"
       - name: Diagnostics on failure
         # `--atomic` rolls back the release on timeout, so `helm history` and
         # most cluster state reflect the rolled-back revision rather than the
@@ -2197,6 +2527,34 @@ jobs:
           kubectl -n "$NAMESPACE" get externalsecret,secretstore 2>&1 || true
           kubectl -n "$NAMESPACE" describe externalsecret 2>&1 || true
           echo "::endgroup::"
+      # The updater ran alongside Helm above; again here as a final check,
+      # which leaves current Pods alone.
+      #
+      # The server release no longer waits on sandboxd (runner-nodes release),
+      # so a box that cannot take a new Pod fails only this step. Canary
+      # keeps gating on it; elsewhere it reports, like the xcresult processor.
+      - name: sandboxd in-place upgrade
+        if: env.SANDBOXD_IN_PLACE == 'true'
+        continue-on-error: ${{ inputs.environment != 'canary' }}
+        run: bash .github/scripts/sandboxd-upgrade.sh "$SANDBOXD_NAMESPACE" "$SANDBOXD_DAEMONSET"
+      - name: Runner node DaemonSets rollout
+        # Reports, never fails: the runner-nodes release is not waited on, so
+        # a DaemonSet short of Pods (a dark or full runner box) is a warning
+        # for whoever owns the box, not a reason to fail a server deploy.
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          for ns in tuist-runners tuist-sandboxes; do
+            kubectl -n "$ns" get daemonsets -l "app.kubernetes.io/instance=$HELM_RELEASE_NAME" -o json 2>/dev/null |
+              jq -r '.items[] | select(.metadata.annotations["meta.helm.sh/release-name"] | endswith("-runner-nodes")) |
+                "\(.metadata.namespace)/\(.metadata.name) \(.status.desiredNumberScheduled) \(.status.numberAvailable // 0) \(.status.updatedNumberScheduled // 0)"'
+          done | while read -r ds desired available updated; do
+            echo "$ds: $available of $desired available, $updated updated"
+            if [ "$available" != "$desired" ] || [ "$updated" != "$desired" ]; then
+              echo "::warning title=Runner node DaemonSet short of Pods::$ds has $available of $desired Pods available and $updated updated. The server deploy did not wait on it."
+            fi
+          done
       - name: Remove the server image pre-pull
         if: always()
         run: kubectl -n "$NAMESPACE" delete daemonset tuist-server-image-prepull --ignore-not-found --wait=false || true
@@ -2257,6 +2615,55 @@ jobs:
             echo
             echo '```'
             kubectl -n "$NAMESPACE" get pods -l app.kubernetes.io/component=xcresult-processor -o wide 2>&1 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+      - name: tart-kubelet rollout
+        # tart-kubelet ships inside the CAPI operator image, and the operator's
+        # drift loop pushes it to the macOS hosts after the upgrade above has
+        # already finished, so nothing in Helm waits for it. Canary must have
+        # every serving host on the operator's binary before runners
+        # acceptance qualifies it for production; staging only reports, and
+        # production does not wait, as for the xcresult processor above. It runs
+        # after that step so canary's wait there covers the operator's pushes.
+        # The hosts converge within minutes (2026-11-13: 22 production hosts
+        # in 5); a host whose push keeps failing is retried only after the
+        # operator's 30-minute terminal cooldown, so 20 minutes fails it.
+        if: inputs.environment != 'production'
+        continue-on-error: ${{ inputs.environment != 'canary' }}
+        timeout-minutes: 25
+        run: |
+          set -uo pipefail
+          gate=.github/scripts/tart-kubelet-rollout-gate.sh
+          # A checkout predating the gate (a pinned rollback) has none.
+          [ -x "$gate" ] || exit 0
+          deadline=$((SECONDS + 1200))
+          last=""
+          while :; do
+            if pending="$("$gate" "$NAMESPACE")"; then
+              exit 0
+            fi
+            if [ "$pending" != "$last" ]; then
+              echo "Waiting for these hosts to run the operator's tart-kubelet (host, node, binary, failure):"
+              printf '%s\n' "${pending:-<the cluster could not be read>}"
+              last="$pending"
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              break
+            fi
+            sleep 20
+          done
+
+          echo "::error title=tart-kubelet not rolled out::The macOS hosts below do not run the CAPI operator's tart-kubelet after 20 minutes. The server release is deployed and was not rolled back."
+          kubectl -n "$NAMESPACE" get scalewayapplesiliconmachines,rackapplesiliconmachines,rackhostleases \
+            -o custom-columns='NAME:.metadata.name,PHASE:.status.phase,STATE:.status.state,SHA:.status.tartKubeletBinarySHA,FAILURE:.status.failureReason,LAST_FAILURE:.status.lastUpdateFailureTime' || true
+          {
+            echo "### tart-kubelet not rolled out"
+            echo
+            echo "These hosts do not run the CAPI operator's tart-kubelet after 20 minutes. The server release is deployed and was not rolled back."
+            echo
+            echo '```'
+            printf '%s\n' "${pending:-the cluster could not be read}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit 1

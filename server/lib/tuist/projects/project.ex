@@ -19,7 +19,6 @@ defmodule Tuist.Projects.Project do
   }
 
   schema "projects" do
-    field :token, :string
     field :name, :string
     field :visibility, Ecto.Enum, values: [private: 0, public: 1], default: :private
     field :default_branch, :string, default: "main"
@@ -79,7 +78,6 @@ defmodule Tuist.Projects.Project do
   def create_changeset(project \\ %__MODULE__{}, attrs) do
     project
     |> cast(attrs, [
-      :token,
       :account_id,
       :name,
       :created_at,
@@ -88,7 +86,7 @@ defmodule Tuist.Projects.Project do
       :build_system
     ])
     |> validate_inclusion(:visibility, [:private, :public])
-    |> validate_required([:token, :account_id, :name])
+    |> validate_required([:account_id, :name])
     |> validate_name()
     |> validate_inclusion(:default_previews_visibility, [:private, :public])
     |> validate_inclusion(:build_system, [:xcode, :gradle, :bazel, :once, :mix, :cargo])

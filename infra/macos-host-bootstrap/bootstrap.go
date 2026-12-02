@@ -65,6 +65,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -319,9 +320,9 @@ type Config struct {
 	// same endpoint for the xcresult processor's Tart guests.
 	//
 	// Pushed rather than pulled, and pushed there rather than straight
-	// to Grafana Cloud, for the same reason those guests do it: the
-	// tailnet ACL is the access control, so no Grafana Cloud credential
-	// ever lands on a Mac mini. Empty disables the step.
+	// to Pulse, for the same reason those guests do it: the tailnet ACL
+	// is the access control, so no Pulse ingest credential ever lands on
+	// a Mac mini. Empty disables the step.
 	LogShipURL string
 
 	// LogShipEnv is the `env` stream label (staging / canary /
@@ -449,6 +450,22 @@ type Config struct {
 	CustomCacheURL            string
 	CustomCacheNamespace      string
 	CustomCacheServiceAccount string
+	// ActionsCacheStoreURL is the store holding the host's site's GitHub
+	// Actions cache entries. Set with CustomCacheURL, tart-kubelet serves the
+	// Actions cache to the host's guests and the VM guard lets them reach it.
+	ActionsCacheStoreURL string
+
+	// HostSSHCAPublicKey is the public half of Tuist's host SSH CA
+	// (`ssh-ed25519 …`), whose private half only tuist-ops holds. Set, it
+	// lets the hidden tuist-diag user accept certificates for this host's
+	// principal (installHostSSH); empty or invalid removes that login. Not a
+	// credential, so it is fleet config and hashed.
+	HostSSHCAPublicKey string
+
+	// BlockCacheVolumes serves custom cache volumes as USB disks Tart hot-plugs
+	// (podagent.BlockVolumes in tart-kubelet). It needs a Tart built from
+	// infra/tart-build.
+	BlockCacheVolumes bool
 }
 
 // Run executes the bootstrap. Idempotent: re-running on a partially-
@@ -588,6 +605,12 @@ func Run(ctx context.Context, cfg Config) (string, error) {
 	// or failed install must never cost the host anything else.
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
+	}
+	// After everything that makes this a working Node, and best-effort: it is
+	// diagnostic access, so it must never be what stops a bootstrap or roll.
+	// A failure has already left the host without certificate login.
+	if err := installHostSSH(ctx, client, cfg); err != nil {
+		logr.FromContextOrDiscard(ctx).Error(err, "host ssh not installed; certificate login is off on this host")
 	}
 	return hk.Observed(), nil
 }
@@ -739,6 +762,10 @@ func UpdateTartKubelet(ctx context.Context, cfg Config) (fingerprint string, err
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
 	}
+	// Best-effort, as in Run.
+	if err := installHostSSH(ctx, client, cfg); err != nil {
+		logr.FromContextOrDiscard(ctx).Error(err, "host ssh not installed; certificate login is off on this host")
+	}
 	return hk.Observed(), nil
 }
 
@@ -889,6 +916,7 @@ func hostConfigMaterial(cfg Config) string {
 		{"tart-prune", renderTartPruneScript(hostTartLayout)},
 		{"ssh-reachability", renderSSHReachabilityScript()},
 		{"ssh-ingress-guard", sshGuard},
+		{"host-ssh", renderHostSSHScript(cfg)},
 	} {
 		b.WriteString(part.name)
 		b.WriteByte('\x00')
@@ -1002,6 +1030,10 @@ sudo touch /var/log/tart-kubelet.log
 sudo chown -R %[1]s:staff /var/log/tart-vms /var/lib/tart-userdata /var/lib/tart-vnc-control /var/log/tart-kubelet.log
 sudo chown %[1]s:staff /etc/tart-kubelet/kubeconfig
 sudo chmod 0600 /etc/tart-kubelet/kubeconfig
+# tart-kubelet replaces its own token in /etc/tart-kubelet/token (written to a
+# temporary file there and renamed), so the directory is the user's too.
+sudo chown %[1]s:staff /etc/tart-kubelet
+sudo chmod 0700 /etc/tart-kubelet
 
 # pid prints the launchd-tracked PID (empty when not running). settled
 # waits for a NEW pid (different from the pre-reload one) and confirms it
@@ -1170,6 +1202,12 @@ func renderLaunchdPlist(cfg Config) string {
 		runnerCacheArg += fmt.Sprintf("\n    <string>--runner-cache-budget-gib=%d</string>", cfg.RunnerCacheVolumeGiB)
 		if cfg.CustomCacheURL != "" {
 			runnerCacheArg += fmt.Sprintf("\n    <string>--custom-cache-url=%s</string>\n    <string>--custom-cache-namespace=%s</string>\n    <string>--custom-cache-service-account=%s</string>", xmlEscape(cfg.CustomCacheURL), xmlEscape(cfg.CustomCacheNamespace), xmlEscape(cfg.CustomCacheServiceAccount))
+			if cfg.ActionsCacheStoreURL != "" {
+				runnerCacheArg += fmt.Sprintf("\n    <string>--actions-cache-store=%s</string>", xmlEscape(cfg.ActionsCacheStoreURL))
+			}
+			if cfg.BlockCacheVolumes {
+				runnerCacheArg += "\n    <string>--block-cache-volumes</string>"
+			}
 		}
 	}
 	imageMirrorArgs := ""
@@ -1448,7 +1486,7 @@ done
 # which set -e turned into a bootstrap failure that named auto-login
 # and said nothing about the real cause. Rented images ship Xcode so
 # this never surfaced there; an MDM-provisioned rack host does not, and
-# it failed all 8 attempts on the BER1 prototype (2026-09-09). od is in
+# it failed all 8 attempts on the alder prototype (2026-09-09). od is in
 # the base system and needs no developer tools.
 #
 # A match exits 1, which propagates via set -e and fails the bootstrap
@@ -1968,7 +2006,13 @@ sudo launchctl bootout system/dev.tuist.pfctl-runners 2>/dev/null || true
 sudo launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.pfctl-runners.plist
 `
 	script = strings.Replace(script, "@CARVEOUT@", carveOut, 1)
-	return script + renderVMGuardScript(strings.ReplaceAll(carveOut, "pass out quick", "pass in quick")), nil
+	// tart-kubelet serves the GitHub Actions cache to its guests on the vmnet
+	// gateway, the host's own bridge address (podagent.ActionsCacheGuestURL).
+	hostIn := ""
+	if cfg.ActionsCacheStoreURL != "" {
+		hostIn = "pass in quick proto tcp from <vm_sources> to <vm_sources> port 8090 keep state\n"
+	}
+	return script + renderVMGuardScript(strings.ReplaceAll(carveOut, "pass out quick", "pass in quick"), hostIn), nil
 }
 
 // vmPrivateDestinations is everything a guest has no business reaching:
@@ -2015,20 +2059,20 @@ const vmPrivateDestinations = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64
 // Same sub-anchor trick and re-arm as installSSHIngressGuard: a
 // `com.apple/` sub-anchor is live the moment it is loaded, and the re-arm
 // restores it within a minute of a reboot or a flush.
-func renderVMGuardScript(carveOutIn string) string {
+func renderVMGuardScript(carveOutIn, hostIn string) string {
 	return fmt.Sprintf(`
 sudo tee /etc/pf.anchors/tuist.vmguard >/dev/null <<'PFCONF'
 # Tuist runner VM egress guard, on the vmnet bridge, before NAT.
 vm_bridges = "{ bridge100, bridge101, bridge102, bridge103 }"
 table <vm_sources> persist { 192.168.64.0/22 }
-table <vm_private_dst> persist { %s }
+table <vm_private_dst> persist { %[1]s }
 pass out quick from <vm_sources> to <vm_sources> flags any keep state
 pass in quick proto udp from <vm_sources> to <vm_sources> port { 53, 67 } keep state
 pass in quick proto tcp from <vm_sources> to <vm_sources> port 53 keep state
-block drop in quick from <vm_sources> to self
+%[3]sblock drop in quick from <vm_sources> to self
 block drop in quick proto udp from <vm_sources> to any port 8472
 block drop in quick proto tcp from <vm_sources> to any port { 4240, 10250 }
-%s
+%[2]s
 block drop in quick from <vm_sources> to <vm_private_dst>
 pass in quick on $vm_bridges inet6 proto { tcp, udp } to self port 53 keep state
 block drop in quick on $vm_bridges inet6 proto { tcp, udp } to self
@@ -2073,7 +2117,7 @@ sudo chown root:wheel /Library/LaunchDaemons/dev.tuist.pfctl-vmguard.plist
 sudo chmod 0644 /Library/LaunchDaemons/dev.tuist.pfctl-vmguard.plist
 sudo launchctl bootout system/dev.tuist.pfctl-vmguard 2>/dev/null || true
 sudo launchctl bootstrap system /Library/LaunchDaemons/dev.tuist.pfctl-vmguard.plist
-`, vmPrivateDestinations, carveOutIn)
+`, vmPrivateDestinations, carveOutIn, hostIn)
 }
 
 // renderVMNATScript builds the VM->cache NAT helper + its launchd
@@ -2485,7 +2529,7 @@ func validateTailscaleCredential(cfg Config) error {
 //
 // A rack mini joins standard (TailscalePersistentDevice). It is hardware we
 // keep and can sit powered off for days, and it has no public address, so
-// an ephemeral registration strands it: on 2026-09-18 the BER1 prototype came
+// an ephemeral registration strands it: on 2026-09-18 the alder prototype came
 // back from a few days unpowered with its device deleted. Retiring one for
 // good means deleting its device by hand.
 func renderTailscaleScript(cfg Config) string {
@@ -3215,9 +3259,8 @@ func renderLogShipperScript(cfg Config) string {
 // The positions file goes with it, deliberately. It records how far into
 // /var/log/tart-kubelet.log the agent had shipped, and that file keeps growing
 // while the agent is off — so a re-enable that resumed from the stale offset
-// would replay the entire disabled window in one burst, which is both the cost
-// the feature flag was flipped to avoid and a batch Grafana Cloud would reject
-// as too old. Dropping it makes a re-enable start at the end of the file, the
+// would replay the entire disabled window in one burst, which is the cost the
+// feature flag was flipped to avoid. Dropping it makes a re-enable start at the end of the file, the
 // same as a first install.
 //
 // /var/log/tuist-log-shipper.log is left in place: it holds the agent's own
