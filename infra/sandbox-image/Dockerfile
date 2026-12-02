@@ -10,6 +10,7 @@
 # Stages:
 #   builder  compiles the guest binaries (native arch, cross-compiled to amd64)
 #   guest    the filesystem the guest boots, assembled with apt
+#   tuist-cli  fetches the Tuist CLI pinned in tuist-cli.env
 #   tools    the read-only tools drive and the initramfs that mounts it
 #   kernel   fetches the guest kernel
 #   rootfs   turns the guest stage into rootfs.ext4 by running the image
@@ -37,11 +38,6 @@ ARG AMP_WAYLAND_LAYER=sha256:b58c683ff7705c1c59a29d579ff837ed87093da83c33c3a6b7f
 # sbx-worker uses this copy only when it is that exact build.
 ARG CLAUDE_CODE_VERSION=2.1.311
 ARG CLAUDE_CODE_SHA256=86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada
-# The first release that signs in with the sandbox's workload identity (#15541)
-# without `tuist auth login`; SHA-256 of tuist-linux-x86_64.tar.gz from the
-# release's SHASUMS256.txt.
-ARG TUIST_VERSION=4.220.0-canary.57
-ARG TUIST_SHA256=47bed96709aa76c422a3672d173e063f7386619456d66eff09d5c0bb1ca61ca0
 # Struo, which thread agents build and test with first; SHA-256 of
 # struo-<version>-x86_64-unknown-linux-gnu.tar.gz from the release's .sha256.
 ARG STRUO_VERSION=1.0.0
@@ -123,6 +119,19 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/ ./cmd/...
 
+# The Tuist CLI, a static musl binary, pinned in tuist-cli.env rather than here
+# so a bump leaves the rootfs source alone; the tools drive carries it.
+FROM alpine:3.21 AS tuist-cli
+RUN apk add --no-cache curl
+COPY tuist-cli.env /tmp/tuist-cli.env
+RUN set -eu; . /tmp/tuist-cli.env; mkdir -p /out; \
+    curl -fsSL --retry 3 -o /tmp/tuist.tar.gz \
+        "https://github.com/tuist/tuist/releases/download/${TUIST_VERSION}/tuist-linux-x86_64.tar.gz"; \
+    echo "${TUIST_SHA256}  /tmp/tuist.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/tuist.tar.gz -C /out tuist; \
+    chmod 0755 /out/tuist; rm /tmp/tuist.tar.gz; \
+    test "$(/out/tuist version)" = "${TUIST_VERSION}"
+
 # The read-only tools drive (tools.ext4, labelled sbx-tools) carrying the
 # guest binaries at their guest paths, and the initramfs whose /init,
 # sbx-boot, binds them over the rootfs (internal/toolsdrive). sandboxd attaches
@@ -132,10 +141,11 @@ FROM alpine:3.21 AS tools
 RUN apk add --no-cache e2fsprogs libarchive-tools
 COPY --from=builder /out/sbx-boot /out/sbx-initrd /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /tmp/bin/
 COPY scripts/template-prepare.sh /tmp/bin/sbx-template-prepare
+COPY --from=tuist-cli /out/tuist /tmp/bin/tuist
 RUN set -eu; \
     mkdir -p /tools/sbin /tools/usr/local/bin /out; \
     install -m 0755 /tmp/bin/sbx-init /tools/sbin/sbx-init; \
-    for bin in sbx-agent sbx-worker sbx-executor sbx-template-prepare; do \
+    for bin in sbx-agent sbx-worker sbx-executor sbx-template-prepare tuist; do \
         install -m 0755 "/tmp/bin/$bin" "/tools/usr/local/bin/$bin"; \
     done; \
     used_mib="$(du -sm /tools | cut -f1)"; \
@@ -266,15 +276,9 @@ RUN npm install -g "agent-browser@${AGENT_BROWSER_VERSION}" \
 # Agents read the project's Tuist data with no setup: the Tuist CLI, which signs
 # in with the sandbox's own identity, and a skill for when to use it. Amp also
 # loads skills from ~/.claude/skills. No MCP server is preinstalled: users and
-# projects that want Tuist's MCP add it themselves.
-ARG TUIST_VERSION
-ARG TUIST_SHA256
-RUN curl -fsSL --retry 3 -o /tmp/tuist.tar.gz \
-        "https://github.com/tuist/tuist/releases/download/${TUIST_VERSION}/tuist-linux-x86_64.tar.gz" \
-    && echo "${TUIST_SHA256}  /tmp/tuist.tar.gz" | sha256sum -c - \
-    && tar -xzf /tmp/tuist.tar.gz -C /usr/local/bin tuist \
-    && chown root:root /usr/local/bin/tuist && chmod 0755 /usr/local/bin/tuist && rm /tmp/tuist.tar.gz \
-    && test "$(tuist version)" = "${TUIST_VERSION}"
+# projects that want Tuist's MCP add it themselves. The tools drive binds its
+# own copy over this one; the rootfs keeps it for nodes without the drive.
+COPY --from=tuist-cli --chown=root:root --chmod=0755 /out/tuist /usr/local/bin/tuist
 # Struo for builds and tests (`Tuist.Threads.Agent`). It reports a build's
 # progress to the file `STRUO_PROGRESS` names, which every sandbox command sets
 # (`Tuist.Sandboxes.Commands`). Its binary links libasound for `--sound`.
