@@ -150,6 +150,11 @@ with new configuration (a Pod's environment cannot change).
 {{- $vmm := .Values.sandboxes.vmm.enabled }}
 {{- $inPlace := and $vmm .Values.sandboxes.vmm.inPlaceUpgrades }}
 {{- $vmmImageTag := .Values.sandboxes.vmm.image.tag | default $imageTag }}
+{{- $encrypted := .Values.sandboxes.encryptedData.enabled }}
+{{- $dataKeyPublic := .Values.sandboxes.encryptedData.keyServicePublicKey | default .Values.kuraVolumesCSI.keyServicePublicKey }}
+{{- if and $encrypted (or (lt (int .Values.sandboxes.encryptedData.sizeGB) 64) (not $dataKeyPublic)) }}
+{{- fail "sandboxes.encryptedData needs sizeGB (at least 64) and a keyServicePublicKey (or kuraVolumesCSI.keyServicePublicKey)." }}
+{{- end }}
 {{- if and $inPlace (not .Values.sandboxes.vmm.image.tag) }}
 {{- fail "sandboxes.vmm.image.tag is required with sandboxes.vmm.inPlaceUpgrades: vmm holds Firecracker under the running VMs, so a daemon upgrade must not move it." }}
 {{- end }}
@@ -165,6 +170,9 @@ with new configuration (a Pod's environment cannot change).
 {{- end }}
 {{- if $checkoutAgent }}
 {{- $daemonOnlyPorts = append $daemonOnlyPorts 8090 }}
+{{- end }}
+{{- if .Values.sandboxes.encryptedData.enabled }}
+{{- $daemonOnlyPorts = append $daemonOnlyPorts (int .Values.sandboxes.encryptedData.kubeAPIServerPort) }}
 {{- end }}
 {{- $config := dict
   "SERVER_URL" $serverURL
@@ -303,11 +311,62 @@ spec:
       {{- with .Values.sandboxes.tolerations }}
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- if and $checkoutAgent .Values.sandboxes.cacheImagesGiB }}
-      # The daemon writes copied masters into CACHE_IMAGE_DIR but does not
-      # create it. Done here rather than in the daemon so nodes without cache
-      # grants keep their daemon image, and with it their running sandboxes.
+      {{- if or $encrypted (and $checkoutAgent .Values.sandboxes.cacheImagesGiB) }}
       initContainers:
+      {{- end }}
+      {{- if $encrypted }}
+        # Opens the node's encrypted /data/sandboxes before anything writes
+        # there: fetches the node's key from the server and runs
+        # provision-sandbox-filesystem, which creates the LUKS2 volume on the
+        # first start and reopens it after a reboot. The mount propagates to
+        # the host, so the daemon's hostPath below lands on it.
+        - name: data-key
+          # vmm's tag, so a daemon upgrade leaves the Pod spec unchanged.
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
+          command:
+            - /usr/local/bin/sandbox-data-key
+            - /usr/local/bin/provision-sandbox-filesystem
+            - /data/sandboxes
+            - {{ .Values.sandboxes.encryptedData.sizeGB | quote }}
+          env:
+            - name: TUIST_URL
+              value: {{ $serverURL | quote }}
+            - name: KEY_SERVICE_PUBLIC_KEY
+              value: {{ $dataKeyPublic | quote }}
+            - name: SERVICE_ACCOUNT_NAME
+              value: {{ $name | quote }}
+            - name: KUBE_TOKEN_DIR
+              value: /var/run/secrets/tuist-kube
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_UID
+              valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+            - name: POD_NAMESPACE
+              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+          securityContext:
+            # Loop devices, dm-crypt and a mount that propagates to the host.
+            privileged: true
+            runAsUser: 0
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - name: host-data
+              mountPath: /data
+              mountPropagation: Bidirectional
+            - name: dev
+              mountPath: /dev
+            - name: kube-api-token
+              mountPath: /var/run/secrets/tuist-kube
+              readOnly: true
+      {{- end }}
+      {{- if and $checkoutAgent .Values.sandboxes.cacheImagesGiB }}
+        # The daemon writes copied masters into CACHE_IMAGE_DIR but does not
+        # create it. Done here rather than in the daemon so nodes without cache
+        # grants keep their daemon image, and with it their running sandboxes.
         - name: cache-image-dir
           # vmm's tag, so a daemon upgrade leaves the Pod spec unchanged.
           image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
@@ -572,6 +631,30 @@ spec:
                   audience: tuist-sandboxes
                   expirationSeconds: 3600
                   path: token
+        {{- if $encrypted }}
+        - name: host-data
+          hostPath:
+            path: /data
+            type: Directory
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
+        # For the data-key init container's TokenRequest only: the daemon
+        # itself still has no Kubernetes API access.
+        - name: kube-api-token
+          projected:
+            defaultMode: 0400
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: 600
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        {{- end }}
         {{- if $vmm }}
         - name: vmm
           emptyDir:
@@ -648,6 +731,26 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       initContainers:
+        {{- if $encrypted }}
+        # Seeds nothing until the daemon Pod has opened the node's encrypted
+        # /data/sandboxes: a template written before would sit in plaintext
+        # under the mount, and the volume refuses a non-empty directory.
+        - name: wait-for-encrypted-data
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
+          command:
+            - /bin/sh
+            - -c
+            - until [ "$(findmnt -n -o SOURCE --mountpoint /data/sandboxes)" = /dev/mapper/tuist-sandboxes ]; do sleep 2; done
+          resources:
+            requests: {cpu: 1m, memory: 8Mi}
+            limits: {memory: 32Mi}
+          volumeMounts:
+            - name: host-data
+              mountPath: /data
+              readOnly: true
+              mountPropagation: HostToContainer
+        {{- end }}
         - name: template
           image: "{{ .Values.sandboxes.templateImage.repository }}:{{ $templateTag }}"
           imagePullPolicy: {{ .Values.sandboxes.templateImage.pullPolicy }}
@@ -701,6 +804,120 @@ spec:
           hostPath:
             path: /data/sandboxes
             type: DirectoryOrCreate
+        {{- if $encrypted }}
+        - name: host-data
+          hostPath:
+            path: /data
+            type: Directory
+        {{- end }}
+{{- end }}
+{{- if and $encrypted (ne .Chart.Name "runner-nodes") }}
+---
+# The data-key init container mints a token for its own Pod (TokenRequest),
+# bound to the Pod and minted for an audience naming the request's key, so a
+# token replayed with another key fails at the server.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandboxes
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [{{ $name | quote }}]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+---
+# The sandboxd identity may mint only short-lived tokens bound to its own Pod
+# for one node-key request, as Kura CSI's (kura-volumes-csi-admission.yaml).
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-token-requests") }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      resources: [serviceaccounts/token]
+      operations: [CREATE]
+  matchConditions:
+  - name: sandboxd-only
+    expression: request.userInfo.username == 'system:serviceaccount:{{ $namespace }}:{{ $name }}'
+  variables:
+  - name: podName
+    expression: "'authentication.kubernetes.io/pod-name' in request.userInfo.extra
+      && size(request.userInfo.extra['authentication.kubernetes.io/pod-name']) ==
+      1 ? request.userInfo.extra['authentication.kubernetes.io/pod-name'][0] : ''"
+  - name: podUID
+    expression: "'authentication.kubernetes.io/pod-uid' in request.userInfo.extra
+      && size(request.userInfo.extra['authentication.kubernetes.io/pod-uid']) ==
+      1 ? request.userInfo.extra['authentication.kubernetes.io/pod-uid'][0] : ''"
+  validations:
+  - expression: variables.podName != '' && variables.podUID != ''
+    message: sandboxd requires a pod-bound identity to mint tokens.
+  - expression: has(object.spec.boundObjectRef) && object.spec.boundObjectRef.kind ==
+      'Pod' && object.spec.boundObjectRef.apiVersion == 'v1' && object.spec.boundObjectRef.name
+      == variables.podName && has(object.spec.boundObjectRef.uid) && object.spec.boundObjectRef.uid
+      == variables.podUID
+    message: sandboxd can mint tokens only bound to its own pod.
+  - expression: size(object.spec.audiences) == 1 && object.spec.audiences[0].matches('^sandbox-node-keys[.]tuist[.]dev/v1/[0-9a-f]{64}$')
+    message: sandboxd can mint tokens only for one node-key request.
+  - expression: has(object.spec.expirationSeconds) && object.spec.expirationSeconds <= 600
+    message: sandboxd tokens must expire within ten minutes.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-token-requests") }}
+spec:
+  policyName: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-token-requests") }}
+  validationActions: [Deny]
+{{- if .Values.sandboxes.networkPolicy.enabled }}
+---
+# The data-key init container's TokenRequest. Guests are NAT'd to the Pod IP,
+# so sandboxd drops their traffic to the `kubernetes` Service and to this
+# port (DAEMON_ONLY_TCP_PORTS); only the daemon Pod's own traffic passes.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}-kube-apiserver
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandboxes
+spec:
+  endpointSelector:
+    matchLabels:
+      tuist.dev/sandboxd: "true"
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: {{ .Values.sandboxes.encryptedData.kubeAPIServerPort | quote }}
+              protocol: TCP
+{{- end }}
 {{- end }}
 {{- if ne .Chart.Name "runner-nodes" }}
 {{- if .Values.sandboxes.admin.enabled }}

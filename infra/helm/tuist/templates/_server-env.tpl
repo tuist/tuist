@@ -278,6 +278,12 @@ environment.
             # on the sandboxd node connection's TokenReview.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            {{- if .Values.sandboxes.encryptedData.enabled }}
+            # The only identity POST /_internal/sandboxes/node-key releases
+            # node keys to (Tuist.Sandboxes.NodeKeys).
+            - name: TUIST_SANDBOXD_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Values.sandboxes.namespace | default "tuist-sandboxes" }}:{{ include "tuist.componentName" (dict "root" . "component" "sandboxd") }}"
+            {{- end }}
             {{- with .Values.sandboxes.billingStartsAt }}
             # When sandbox usage starts being billed (Tuist.Sandboxes.Pricing).
             - name: TUIST_SANDBOXES_BILLING_STARTS_AT

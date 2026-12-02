@@ -3041,6 +3041,27 @@ sandboxes:
   # headroom free for the next pause. 0 disables the budget and leaves only
   # that free-space floor.
   diskGiB: 200
+  # Encrypts the node's /data/sandboxes at rest (guest disks, memory images,
+  # command output): a LUKS2 volume in a preallocated /data/sandboxes.img,
+  # opened by the daemon Pod's first init container with a per-node key the
+  # server releases (POST /_internal/sandboxes/node-key, Tuist.Sandboxes.NodeKeys)
+  # and never written to the node. Off by default. Turning it on needs every
+  # node drained first (an existing plaintext /data/sandboxes is refused) and
+  # the server's Kura root and transport keys. See
+  # infra/sandboxd/scripts/provision-sandbox-filesystem.sh.
+  encryptedData:
+    enabled: false
+    # Size of the volume, fixed when it is created. Keep it above diskGiB.
+    sizeGB: 0
+    # Base64 X25519 key that authenticates the server's responses. Defaults
+    # to kuraVolumesCSI.keyServicePublicKey: both sides use the same
+    # transport keys.
+    keyServicePublicKey: ""
+    # Port of the API server's endpoints (the `kubernetes` Service's
+    # targets), which the init container reaches for its TokenRequest.
+    # Guest traffic to it is dropped on every address, as is guest traffic
+    # to the Service itself; guests could not reach it before either.
+    kubeAPIServerPort: 6443
   # With Linux cache volumes on, the daemon keeps a prepared workspace image
   # per repository from the first seed of its checkout master on the node,
   # and a fresh sandbox's first worker starts from a reflink of it instead of
