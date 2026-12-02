@@ -386,6 +386,19 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Default-off account enrollment in the rack's snapshot store
+  (`Tuist.Snapshots.RackStorage`): rack Macs upload and download snapshot
+  images there, and the comparison reads it first.
+  """
+  def snapshots_rack_storage_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :snapshots_rack_storage,
+      account,
+      flag_enabled?(:snapshots_rack_storage, account, flags)
+    )
+  end
+
+  @doc """
   Hosted snapshot testing (`Tuist.Snapshots`): on outside canary and
   production, and behind the `:snapshots` account flag there while it is in
   early access.

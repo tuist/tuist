@@ -38,16 +38,20 @@ defmodule Tuist.Snapshots do
   """
   import Ecto.Query
 
+  alias Tuist.Accounts.Account
   alias Tuist.GitHistory
+  alias Tuist.Projects.Project
   alias Tuist.Repo
   alias Tuist.Snapshots.Build
   alias Tuist.Snapshots.Commit
   alias Tuist.Snapshots.Diff
   alias Tuist.Snapshots.Image
+  alias Tuist.Snapshots.RackStorage
   alias Tuist.Snapshots.Thumbnail
   alias Tuist.Snapshots.Workers.CheckRunWorker
   alias Tuist.Snapshots.Workers.ProcessBuildWorker
   alias Tuist.Snapshots.Workers.StoreThumbnailsWorker
+  alias Tuist.Snapshots.Workers.SyncRackWorker
   alias Tuist.Storage
 
   require Logger
@@ -206,17 +210,42 @@ defmodule Tuist.Snapshots do
     )
   end
 
-  def upload_url(project, content_hash) do
-    Storage.generate_upload_url(blob_key(project, content_hash), project.account, expires_in: 3600)
+  @doc """
+  Presigned upload URLs by content hash: for a rack Mac presenting its
+  runner `grant`, signed for the rack store's entrance at its site
+  (`Tuist.Snapshots.RackStorage`), otherwise for the account's storage.
+  """
+  def upload_urls(project, content_hashes, grant \\ nil) do
+    store = RackStorage.runner_target(project, grant) || project.account
+
+    Map.new(content_hashes, fn hash ->
+      {hash, Storage.generate_upload_url(blob_key(project, hash), store, expires_in: 3600)}
+    end)
   end
 
-  def download_url(project, content_hash) do
-    Storage.generate_download_url(blob_key(project, content_hash), project.account, expires_in: 3600)
+  @doc """
+  Presigned download URLs by content hash. A rack Mac downloads the images
+  the rack store holds from its entrance, which one listing of the project's
+  blobs tells, and the rest from the account's storage.
+  """
+  def download_urls(project, content_hashes, grant \\ nil) do
+    {rack, in_rack} =
+      case RackStorage.runner_target(project, grant) do
+        nil -> {nil, MapSet.new()}
+        target -> {target, RackStorage.keys(target, blobs_prefix(project))}
+      end
+
+    Map.new(content_hashes, fn hash ->
+      key = blob_key(project, hash)
+      store = if MapSet.member?(in_rack, key), do: rack, else: project.account
+      {hash, Storage.generate_download_url(key, store, expires_in: 3600)}
+    end)
   end
 
-  def blob_key(project, content_hash) do
-    "#{String.downcase(project.account.name)}/#{String.downcase(project.name)}/snapshots/blobs/#{content_hash}.png"
-  end
+  defp blobs_prefix(project),
+    do: "#{String.downcase(project.account.name)}/#{String.downcase(project.name)}/snapshots/blobs/"
+
+  def blob_key(project, content_hash), do: "#{blobs_prefix(project)}#{content_hash}.png"
 
   defp thumbnail_key(project, content_hash) do
     "#{String.downcase(project.account.name)}/#{String.downcase(project.name)}/snapshots/thumbnails/#{content_hash}.webp"
@@ -246,12 +275,161 @@ defmodule Tuist.Snapshots do
   end
 
   defp store_thumbnail(project, content_hash) do
-    with binary when is_binary(binary) <- Storage.get_object_as_string(blob_key(project, content_hash), project.account),
+    with {:ok, binary} <- RackStorage.read(project, blob_key(project, content_hash)),
          {:ok, png} <- Thumbnail.render(binary) do
       Storage.put_object(thumbnail_key(project, content_hash), png, project.account)
     else
       error -> Logger.warning("Snapshot thumbnail #{content_hash} not stored: #{inspect(error)}")
     end
+  end
+
+  @doc """
+  After a build's verdict, copies the objects it added to the rack
+  (`RackStorage`) to the account's storage: the images no earlier build of
+  the project uploaded, and its diffs. A default-branch build's images the
+  rack lacks are copied into it, so the next pull requests compare with a
+  warm baseline.
+  """
+  def sync_rack(%Build{} = build) do
+    project = Repo.preload(build, project: :account).project
+
+    with %{} = target <- RackStorage.target() do
+      hashes =
+        Repo.all(
+          from(i in Image,
+            where: i.build_id == ^build.id and not is_nil(i.content_hash),
+            distinct: true,
+            select: i.content_hash
+          )
+        )
+
+      earlier =
+        Repo.all(
+          from(i in Image,
+            join: b in Build,
+            on: b.id == i.build_id,
+            where:
+              b.project_id == ^project.id and b.id != ^build.id and b.inserted_at < ^build.inserted_at and
+                i.content_hash in ^hashes,
+            distinct: true,
+            select: i.content_hash
+          )
+        )
+
+      diffs = Repo.all(from(i in Image, where: i.build_id == ^build.id and not is_nil(i.diff_key), select: i.diff_key))
+
+      (hashes -- earlier)
+      |> Enum.map(&blob_key(project, &1))
+      |> Enum.concat(diffs)
+      |> run_storage(&RackStorage.copy_out(project, target, &1))
+      |> raise_failed("copied out of the rack")
+
+      if build.git_branch == project.default_branch and RackStorage.write_target(project) do
+        in_rack = RackStorage.keys(target, blobs_prefix(project))
+
+        hashes
+        |> Enum.map(&blob_key(project, &1))
+        |> Enum.reject(&MapSet.member?(in_rack, &1))
+        |> run_storage(&RackStorage.warm(project, target, &1))
+        |> raise_failed("warmed in the rack")
+      end
+    end
+
+    :ok
+  end
+
+  @doc """
+  Deletes rack objects older than `RackStorage.retention_days/0` that no
+  current baseline uses (the newest processed default-branch build of each
+  set), copying each to the account's storage first, so it is read from
+  there. Objects of a deleted project are deleted without a copy. Returns
+  how many objects it deleted.
+  """
+  def evict_rack(now \\ DateTime.utc_now()) do
+    case RackStorage.target() do
+      nil ->
+        0
+
+      target ->
+        {:ok, objects} = RackStorage.list(target, "")
+        cutoff = DateTime.add(now, -RackStorage.retention_days(), :day)
+        keep = current_baseline_keys()
+        projects = snapshot_projects_by_prefix()
+
+        expired =
+          for %{key: key} = object <- objects, modified_before?(object, cutoff), not MapSet.member?(keep, key), do: key
+
+        {copied, failed} =
+          run_storage(expired, fn key ->
+            case projects[key |> String.split("/", parts: 3) |> Enum.take(2) |> Enum.join("/")] do
+              nil -> :ok
+              project -> RackStorage.copy_out(project, target, key)
+            end
+          end)
+
+        if failed != [], do: Logger.warning("Kept #{length(failed)} rack snapshot objects the copy out failed for")
+        :ok = Storage.delete_objects(copied, target)
+        length(copied)
+    end
+  end
+
+  # Runs a storage call for each key, 16 at a time, and returns the keys it
+  # succeeded and failed for.
+  defp run_storage(keys, fun) do
+    keys
+    |> Task.async_stream(&{&1, fun.(&1)}, max_concurrency: 16, timeout: 120_000, on_timeout: :kill_task)
+    |> Enum.zip(keys)
+    |> Enum.reduce({[], []}, fn
+      {{:ok, {key, :ok}}, _key}, {done, failed} -> {[key | done], failed}
+      {_result, key}, {done, failed} -> {done, [key | failed]}
+    end)
+  end
+
+  defp raise_failed({_done, []}, _what), do: :ok
+  defp raise_failed({_done, failed}, what), do: raise("#{length(failed)} snapshot objects could not be #{what}")
+
+  defp modified_before?(%{last_modified: %DateTime{} = modified}, cutoff), do: DateTime.before?(modified, cutoff)
+
+  defp modified_before?(%{last_modified: modified}, cutoff) when is_binary(modified) do
+    case DateTime.from_iso8601(modified) do
+      {:ok, datetime, _offset} -> DateTime.before?(datetime, cutoff)
+      _ -> false
+    end
+  end
+
+  defp modified_before?(_object, _cutoff), do: false
+
+  defp current_baseline_keys do
+    baselines =
+      from(b in Build,
+        join: p in Project,
+        on: p.id == b.project_id,
+        where: b.state == "processed" and b.git_branch == p.default_branch,
+        distinct: [b.project_id, b.set_name],
+        order_by: [asc: b.project_id, asc: b.set_name, desc: b.inserted_at, desc: b.id],
+        select: b.id
+      )
+
+    from(i in Image,
+      join: b in Build,
+      on: b.id == i.build_id,
+      join: p in Project,
+      on: p.id == b.project_id,
+      join: a in Account,
+      on: a.id == p.account_id,
+      where: i.build_id in subquery(baselines) and not is_nil(i.content_hash),
+      distinct: true,
+      select:
+        fragment("lower(?) || '/' || lower(?) || '/snapshots/blobs/' || ? || '.png'", a.name, p.name, i.content_hash)
+    )
+    |> Repo.all()
+    |> MapSet.new()
+  end
+
+  defp snapshot_projects_by_prefix do
+    from(p in Project, where: p.id in subquery(from(b in Build, distinct: true, select: b.project_id)), preload: :account)
+    |> Repo.all()
+    |> Map.new(&{"#{String.downcase(&1.account.name)}/#{String.downcase(&1.name)}", &1})
   end
 
   defp diff_key(project, build, image) do
@@ -482,7 +660,7 @@ defmodule Tuist.Snapshots do
 
     missing =
       (hashes -- stored_hashes(project, hashes, build.id))
-      |> Task.async_stream(&{&1, Storage.object_exists?(blob_key(project, &1), project.account)},
+      |> Task.async_stream(&{&1, RackStorage.exists?(project, blob_key(project, &1))},
         max_concurrency: 20,
         timeout: 30_000
       )
@@ -704,6 +882,8 @@ defmodule Tuist.Snapshots do
 
       if build.git_branch == project.default_branch,
         do: %{build_id: build.id} |> StoreThumbnailsWorker.new() |> Oban.insert!()
+
+      if RackStorage.write_target(project), do: %{build_id: build.id} |> SyncRackWorker.new() |> Oban.insert!()
 
       build
     end
@@ -936,8 +1116,8 @@ defmodule Tuist.Snapshots do
       baseline_height: baseline.height
     }
 
-    head_binary = Storage.get_object_as_string(blob_key(project, image.content_hash), project.account)
-    baseline_binary = Storage.get_object_as_string(blob_key(project, baseline.content_hash), project.account)
+    head_binary = blob(project, image.content_hash)
+    baseline_binary = blob(project, baseline.content_hash)
 
     case Diff.compare(head_binary, baseline_binary) do
       # Different bytes can decode to the same pixels (another PNG encoder,
@@ -949,9 +1129,16 @@ defmodule Tuist.Snapshots do
       # page, but the image doesn't count as changed.
       {:ok, %{ratio: ratio, diff_png: diff_png}} ->
         key = diff_key(project, build, image)
-        :ok = Storage.put_object(key, diff_png, project.account)
+        :ok = RackStorage.put(project, key, diff_png)
         status = if ratio > (image.diff_threshold || 0.0), do: "changed", else: "unchanged"
         {image, Map.merge(attrs, %{status: status, diff_ratio: ratio, diff_key: key})}
+    end
+  end
+
+  defp blob(project, content_hash) do
+    case RackStorage.read(project, blob_key(project, content_hash)) do
+      {:ok, binary} -> binary
+      {:error, :not_found} -> nil
     end
   end
 
@@ -1474,10 +1661,5 @@ defmodule Tuist.Snapshots do
 
   defp read(_project, nil), do: {:error, :not_found}
 
-  defp read(project, key) do
-    case Storage.get_object_as_string(key, project.account) do
-      nil -> {:error, :not_found}
-      binary -> {:ok, binary}
-    end
-  end
+  defp read(project, key), do: RackStorage.read(project, key)
 end

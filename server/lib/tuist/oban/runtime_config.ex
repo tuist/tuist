@@ -62,6 +62,7 @@ defmodule Tuist.Oban.RuntimeConfig do
     {"@hourly", Tuist.Shards.Workers.PruneRecentShardPlansWorker},
     {"*/5 * * * *", Tuist.IdempotentRequests.Workers.PruneWorker},
     {"* * * * *", Tuist.Snapshots.Workers.RecoverStalledBuildsWorker},
+    {"50 3 * * *", Tuist.Snapshots.Workers.EvictRackWorker},
     {"30 4 * * *", Tuist.Push.Workers.PruneWorker}
   ]
 
