@@ -1165,8 +1165,13 @@ socket, the poller and the caller share a replica:
   calls included, because sandboxes run arbitrary commands. MCP does not
   expose `exec`. Its device tools (`Tuist.Sandboxes.Devices`) run fixed
   scripts through `exec` with user values only in environment variables; keep
-  it that way. Script exit codes 3–6 map to `devices_unsupported`,
-  `device_not_booted`, `device_not_found` and `app_not_found`. They are named
+  it that way. Script exit codes 3–8 map to `devices_unsupported`,
+  `device_not_booted`, `device_not_found`, `app_not_found`,
+  `input_unavailable` (an image without AXe) and `element_not_found`. Input
+  and the accessibility tree go through AXe, which the runner image pins at
+  `/opt/axe/axe` (GPL-3.0-only: call it as a process, never link its code)
+  and which needs a UDID, so those scripts resolve the device among the booted
+  ones first; typed text reaches AXe through stdin. They are named
   for devices, not simulators, so Android emulators can join as another
   `platform`; a Linux sandbox answers `devices_unsupported` before any exec. The
   screenshot is a scaled JPEG because synchronous exec caps stdout at 1 MiB.

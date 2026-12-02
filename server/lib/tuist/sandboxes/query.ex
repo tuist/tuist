@@ -126,6 +126,14 @@ defmodule Tuist.Sandboxes.Query do
     with {:ok, found} <- find(account, params), do: Devices.open_url(found, params["url"], params["device"])
   end
 
+  def run(:device_input, account, params) do
+    with {:ok, found} <- find(account, params), do: Devices.input(found, params)
+  end
+
+  def run(:device_ui, account, params) do
+    with {:ok, found} <- find(account, params), do: Devices.describe_ui(found, params["device"])
+  end
+
   def run(:screenshot, account, params) do
     target = if params["target"] == "screen", do: :screen, else: :device
 
@@ -424,6 +432,18 @@ defmodule Tuist.Sandboxes.Query do
       {:not_found, "app_not_found",
        "The app is not installed on the device, or `app_path` is not an .app in the sandbox. Build it there, for example with `tuist sandbox exec`, and pass the built .app's path as `app_path`."}
 
+  defp describe(:input_unavailable),
+    do:
+      {:conflict, "input_unavailable",
+       "This sandbox's image predates simulator input. Create a new macOS sandbox, whose image includes it."}
+
+  defp describe(:element_not_found),
+    do:
+      {:not_found, "element_not_found",
+       "No element with that accessibility `id` or `label` appeared within 5 seconds. Read the screen with `get_sandbox_device_ui` and tap by an `id` or `label` it lists, or by `x` and `y`."}
+
+  defp describe({:invalid_input, message}), do: {:bad_request, "invalid_input", message}
+
   defp describe({:simulator_failed, output}) do
     output = output |> String.trim() |> String.slice(-4000, 4000)
     {:bad_gateway, "simulator_failed", if(output == "", do: "simctl failed.", else: "simctl failed: #{output}")}
@@ -439,7 +459,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed repository_not_connected no_repository_setup snapshot_build_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found input_unavailable element_not_found invalid_input simulator_failed repository_not_connected no_repository_setup snapshot_build_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)
