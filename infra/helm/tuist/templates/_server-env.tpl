@@ -1,32 +1,40 @@
 {{/*
+Shard storage targets (rack and public stores). The server and the
+processor both read and write snapshot blobs through them.
+*/}}
+{{- define "tuist.shardStorageEnv" -}}
+{{- if .Values.server.externalSecrets.shardStorage.item }}
+- name: TUIST_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "tuist.componentName" (dict "root" . "component" "server-external-secrets") }}
+      key: shard-storage-targets
+{{- else if .Values.server.externalSecrets.shardStorage.secret }}
+# Published by the separate shard-storage release; absent until it syncs.
+- name: TUIST_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.server.externalSecrets.shardStorage.secret }}
+      key: targets.json
+      optional: true
+{{- end }}
+{{- with .Values.server.externalSecrets.shardStorage.publicSecret }}
+# Published by the separate public (RustFS) store release.
+- name: TUIST_PUBLIC_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: targets.json
+      optional: true
+{{- end }}
+{{- end }}
+
+{{/*
 The server container's database, vault, ClickHouse, cluster and integration
 environment.
 */}}
 {{- define "tuist.serverContainerEnv" }}{{- $objectStorageAccessKey := include "tuist.objectStorageAccessKey" . }}{{- $objectStorageSecretKey := include "tuist.objectStorageSecretKey" . }}{{- $registryRuntimeSecretName := .Values.registry.runtimeSecretName | default (include "tuist.componentName" (dict "root" . "component" "registry-runtime")) }}{{- $secretName := include "tuist.componentName" (dict "root" . "component" "app-secrets") }}
-            {{- if .Values.server.externalSecrets.shardStorage.item }}
-            - name: TUIST_SHARD_STORAGE_TARGETS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "tuist.componentName" (dict "root" . "component" "server-external-secrets") }}
-                  key: shard-storage-targets
-            {{- else if .Values.server.externalSecrets.shardStorage.secret }}
-            # Published by the separate shard-storage release; absent until it syncs.
-            - name: TUIST_SHARD_STORAGE_TARGETS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.server.externalSecrets.shardStorage.secret }}
-                  key: targets.json
-                  optional: true
-            {{- end }}
-            {{- with .Values.server.externalSecrets.shardStorage.publicSecret }}
-            # Published by the separate public (RustFS) store release.
-            - name: TUIST_PUBLIC_SHARD_STORAGE_TARGETS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ . }}
-                  key: targets.json
-                  optional: true
-            {{- end }}
+            {{- include "tuist.shardStorageEnv" . | trim | nindent 12 }}
             {{- if eq .Values.postgresql.mode "cnpg" }}
             # Managed CNPG uses the least-privilege runtime role
             # (`tuist_web` by default). Self-hosted chart installs without
