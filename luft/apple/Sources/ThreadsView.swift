@@ -178,6 +178,10 @@ struct ThreadsView: View {
             // answers or finishes changes its row and section without a pull to refresh.
             // Where threads are off or need a new sign-in, there is nothing to follow.
             guard scenePhase == .active, available, !signInRequired else { return }
+            // This task is cancelled on leaving the inbox; an in-flight GET may
+            // finish warming SQLite, but never holds up navigation or local reads.
+            let prefetch = Task { await client.prefetchThreads() }
+            defer { prefetch.cancel() }
             // The server starts the Live Activity for work that begins meanwhile, so these
             // refreshes leave it alone: one the person dismissed stays dismissed.
             await client.live("inbox") { await inbox.reload(client, announce: false) }

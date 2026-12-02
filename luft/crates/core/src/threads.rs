@@ -27,6 +27,122 @@ pub trait Transport {
     fn send(&mut self, method: &str, url: Url, body: Option<Value>) -> Result<(u64, Value)>;
 }
 
+/// Thread-specific cache and navigation policy, registered with the shared engine.
+pub(crate) struct Sync;
+
+impl crate::sync::Feature for Sync {
+    fn operations(&self) -> &'static [&'static str] {
+        &["threads", "thread"]
+    }
+
+    fn load(
+        &self,
+        server: &Url,
+        account: &str,
+        request: &crate::sync::Request,
+        _now: i64,
+        transport: &mut dyn Transport,
+    ) -> Result<Value> {
+        Threads::new().call(
+            server,
+            account,
+            &request.operation,
+            &request.args,
+            transport,
+        )
+    }
+
+    fn prepare(
+        &self,
+        store: &mut crate::store::Store,
+        request: &mut crate::sync::Request,
+    ) -> Result<crate::sync::Preparation> {
+        let mut prepared = crate::sync::Preparation::default();
+        if request.operation == "threads" {
+            prepared.version = Some(store.begin_inbox_read());
+        } else {
+            let id = store.resolve(text(&request.args, "id")?)?;
+            if store.unsent(&id)? {
+                prepared.response = Some(Err(crate::store::OFFLINE));
+            }
+            request.args["id"] = json!(id);
+        }
+        Ok(prepared)
+    }
+
+    fn cached(
+        &self,
+        store: &mut crate::store::Store,
+        account: &str,
+        request: &crate::sync::Request,
+        now: i64,
+    ) -> Result<Value> {
+        let mut view = if request.operation == "threads" {
+            store.inbox(account)?
+        } else {
+            store.conversation(text(&request.args, "id")?)?
+        };
+        present_stored(&mut view, now);
+        Ok(view)
+    }
+
+    fn record(
+        &self,
+        store: &mut crate::store::Store,
+        account: &str,
+        request: &crate::sync::Request,
+        result: Result<Value>,
+        now: i64,
+        version: Option<u64>,
+    ) -> Result<Value> {
+        let mut view = crate::store::record(
+            store,
+            &request.operation,
+            account,
+            &request.args,
+            result,
+            now,
+            version,
+        )?;
+        present_stored(&mut view, now);
+        Ok(view)
+    }
+
+    fn candidates(
+        &self,
+        context: &mut crate::sync::Context<'_>,
+    ) -> Result<Vec<crate::sync::Candidate>> {
+        let navigation = context.navigation;
+        if navigation.tab != "threads"
+            || navigation.thread_id.is_some()
+            || navigation.compose.is_some()
+            || context.store.unavailable_inboxes.contains(context.account)
+        {
+            return Ok(Vec::new());
+        }
+        let inbox = context.store.inbox(context.account)?;
+        let mut candidates = Vec::new();
+        for row in inbox["threads"].as_array().into_iter().flatten().take(3) {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            if row["pending"] == true || row["section"] == "archived" || row["section"] == "snoozed"
+            {
+                continue;
+            }
+            candidates.push(crate::sync::Candidate {
+                request: crate::sync::Request {
+                    operation: "thread".into(),
+                    args: json!({"id":id}),
+                },
+                cached_at: context.store.cached(id)?.map(|(_, at)| at),
+                max_age_seconds: 60,
+            });
+        }
+        Ok(candidates)
+    }
+}
+
 /// One person's thread operations. Keep one per process or session: it holds
 /// the idempotency key of a request that has not succeeded yet, so that
 /// retrying the same text never posts it twice.

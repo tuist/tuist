@@ -216,11 +216,11 @@ version_name = "0.1.0"
 launch_activity = ".MainActivity"
 signing = "debug"
 
-# The Android WebSocket client uses only the JDK, so its framing and handshake run on the host JVM.
+# Android WebSocket framing and bridge executor ownership use only the JDK.
 [[target]]
 name = "LuftAndroidWebSocketTests"
 kind = "kotlin_jvm_test"
-srcs = ["android/src/dev/tuist/guild/WebSocket.kt", "android/test/**/*.kt"]
+srcs = ["android/src/dev/tuist/guild/WebSocket.kt", "android/src/dev/tuist/guild/AppCoreExecutors.kt", "android/test/**/*.kt"]
 [target.attrs]
 labels = ["unit"]
 

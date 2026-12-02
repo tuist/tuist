@@ -20,6 +20,7 @@ mod prompts;
 mod releases;
 mod socket;
 mod subscriptions;
+mod sync;
 mod threads;
 
 use lounges::{LoungesPanel, Scope};
@@ -142,6 +143,7 @@ pub struct Workspace {
     server: SharedString,
     scroll: ScrollHandle,
     threads: Entity<ThreadsPanel>,
+    _sync: Entity<sync::ReadSync>,
     home: Entity<home::HomePanel>,
     lounges: Entity<LoungesPanel>,
     dms: Entity<LoungesPanel>,
@@ -169,6 +171,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         let handle = account.handle.clone();
+        let sync = cx.new(|cx| {
+            sync::ReadSync::new(
+                session.clone(),
+                handle.clone(),
+                navigation.clone(),
+                window,
+                cx,
+            )
+        });
         let home = cx.new(|cx| {
             home::HomePanel::new(
                 session.clone(),
@@ -202,7 +213,14 @@ impl Workspace {
             panel
         });
         let threads = cx.new(|cx| {
-            let mut panel = ThreadsPanel::new(session, handle, navigation.clone(), window, cx);
+            let mut panel = ThreadsPanel::new(
+                session,
+                handle,
+                navigation.clone(),
+                sync.clone(),
+                window,
+                cx,
+            );
             panel.bind_scope(scope, cx);
             panel
         });
@@ -220,6 +238,7 @@ impl Workspace {
             server,
             scroll,
             threads,
+            _sync: sync,
             home,
             lounges,
             dms,

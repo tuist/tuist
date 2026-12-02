@@ -1,7 +1,6 @@
 package dev.tuist.guild
 
 import org.json.JSONObject
-import java.util.concurrent.Executors
 
 object AppCore {
     init {
@@ -40,8 +39,7 @@ object AppCore {
         return 0xFF000000.toInt() or (hex.removePrefix("#").toIntOrNull(16) ?: 0)
     }
 
-    // All engine and host work is serialized, including Activity recreation and cancellation.
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executors = AppCoreExecutors()
 
     // Browser coordination lives as long as the Rust engine, not a particular Activity.
     @Volatile var browserPending = false
@@ -55,7 +53,7 @@ object AppCore {
     }
 
     fun submit(operation: String, args: JSONObject, host: AppHost, completion: (JSONObject) -> Unit) {
-        executor.execute {
+        executors.submit(operation) {
             val result = try {
                 JSONObject(request(JSONObject().put("operation", operation).put("args", args).toString(), host))
             } catch (_: Exception) {

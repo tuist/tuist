@@ -1,5 +1,103 @@
 # Mobile core contract
 
+## Local-first thread navigation
+
+Render `cached_threads` or `cached_thread` before requesting the online version.
+The C/JNI bridge prepares `threads`, `thread`, `home` and each prefetch GET under
+the client lock, runs their authenticated GET outside it, and reacquires it to
+validate the session and record the response. Native edges must dispatch those
+calls independently of their serial command queue. Each concurrent C caller
+needs its own host callback buffer; HTTP connection pools may be shared.
+Token refresh, vault persistence, live-diff application and SQLite writes remain
+serialized. A response from a replaced account cannot populate its successor's
+store. Each inbox GET reserves a version in its Store before HTTP starts, under
+the same lock used to record responses. Newer GETs and successful mutations
+(including outbox replay) supersede older snapshots. Versions are process-wide,
+so reopening the database during an in-flight GET cannot reuse its token.
+Both mobile and GPUI return the current cached inbox for a superseded response
+without rewriting its rows,
+cursor or freshness timestamp. Thread snapshots retain the store's revision guard
+against older responses.
+
+Once an inbox is visible, call `prefetch_threads` with its `if_generation` and
+navigation `if_revision`. Rust owns the entire burst and returns `{prefetched:N}`;
+edges do not receive or iterate candidate IDs. The core considers only its first
+three rows, skips archived, snoozed and locally queued threads, and omits
+conversations cached less than 60 seconds ago. Its shared Rust scheduler fetches
+sequentially, suppresses duplicate bursts and stops on navigation, session changes
+or a failed/offline answer. Forward suspension/task cancellation as `cancel_prefetch`
+with the same generation and revision. An in-flight GET may still warm its original
+account's store; it never holds up local navigation or starts another GET after
+cancellation. These are read-only operations: they do not navigate, send messages
+or flush the outbox. Opening a prefetched conversation still
+revalidates it and connects its existing revision-based live stream.
+
+Apple and Android use their durable profile stores for this path. GPUI uses
+the same SQLite storage and prefetch policy in memory for the current account;
+its warm conversations do not survive quitting or changing accounts. A durable
+desktop store needs profile-bound paths and sign-out deletion before it can
+replace that session-local cache.
+
+## Registering sync features
+
+`sync::Feature` is the Rust extension point for read synchronization. Register a
+feature once in `sync::Engine::default` for all frontends, or with
+`MobileClient::register_sync_feature` / `Engine::register` during Rust startup.
+Registration rejects overlapping read operation names atomically.
+
+Each feature supplies:
+
+- `operations` and `load`: its read-only API and response validation.
+- `cached`: local-only presentation, without HTTP.
+- `prepare`: request normalization and optional cache-version reservation before
+  HTTP, under the cache lock. Use `Store::begin_read` with a feature-namespaced
+  resource key; `Store::is_current_read` rejects stale or replaced-store tokens.
+- `present`: feature-specific presentation of preparation/transport failures,
+  after session identity validation. Home maps authentication refusal to its
+  sign-in-required state, but leaves transient network/server failures as errors.
+- `record`: reconciliation, offline fallback and stale-response protection under
+  the same lock. Successful writes/live events must invalidate the feature's
+  outstanding reservations. Versions must remain unique across store reopen.
+- `candidates`: navigation-aware requests in priority order, each with its cached
+  timestamp and freshness lifetime. Do not fetch while planning candidates.
+
+The shared engine filters fresh candidates, deduplicates operation/argument
+pairs, and allows at most three requests **across all features**, in registration
+order. It runs one GET at a time and stops on cancellation or a failed request,
+even if that failure can be presented from offline cache. Future-dated cache
+timestamps are revalidated. A canceled job cannot cancel its replacement.
+The shared `ReadOnly` transport refuses mutations on mobile and GPUI.
+
+Native edges use stable envelopes for new features; they never need to add a
+feature's operation to the platform executor allowlist:
+
+| Operation | Arguments |
+| --- | --- |
+| `cached` | `{operation: "feature_read", args: {...}, if_generation: G}` |
+| `read` | `{operation: "feature_read", args: {...}, if_generation: G}` |
+| `prefetch` | `{if_generation: G, if_revision: R}` |
+| `cancel_prefetch` | `{if_generation: G, if_revision: R}` |
+
+Render `cached`, then call `read`; forward visible-screen and suspension
+lifecycle events to `prefetch` / `cancel_prefetch`. Existing direct thread
+operations and `prefetch_threads` remain compatible. The bridge validates the
+account before invoking `record`, independent of feature-specific policy.
+
+GPUI's workspace owns a session-scoped `ReadSync` coordinator. Navigation and
+window activation evaluate registered policies independently of Threads loading
+or availability; inbox updates also trigger reevaluation. Account changes cancel
+old work and replace its authorization guard and cache. Local planning runs on
+the background executor. Threads eligibility stays in its own candidate policy.
+On Android, generic `cached` calls have a local executor separate from blocking
+HTTP workers; mutation/platform commands keep their existing serial ordering.
+
+Threads owns its first-three-rows policy, 60-second lifetime, revision checks and
+offline outbox. Home registers reads but opts out of store access and prefetch.
+The registry does not invent storage schemas, write replay, conflict resolution,
+or a replacement server sync protocol: those semantics belong to each feature.
+Production feature objects should be stateless policies; persist customer data
+only in the profile-bound store, not in shared registry objects.
+
 ## Native release review
 
 Profile → Releases → Release review uses the shell's existing native stack.

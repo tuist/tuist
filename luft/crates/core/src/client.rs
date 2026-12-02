@@ -70,9 +70,10 @@ struct RecordContext {
 
 mod releases;
 pub use releases::ReleaseReviews;
+mod reads;
 mod resources;
 
-/// Independent instances support regression tests; the ABI uses one serialized instance.
+/// Independent instances support regression tests; the ABI shares one state-locked instance.
 #[derive(Default)]
 pub struct MobileClient {
     builder_preview: crate::builder_preview::BuilderPreview,
@@ -93,6 +94,7 @@ pub struct MobileClient {
     live: crate::live::Live,
     /// The open local store and the profile it belongs to.
     store: Option<(String, Store)>,
+    prefetch: crate::sync::Engine,
     /// The newer preview `preview_update` last suggested installing, so edges prompt once per build.
     suggested_preview: Option<String>,
     /// The last `lounges` answer and the generation it belongs to, which `palette` searches.
@@ -105,6 +107,14 @@ pub struct MobileClient {
 impl MobileClient {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Register shared read/cache/prefetch behavior at Rust application startup.
+    pub fn register_sync_feature(
+        &mut self,
+        feature: std::sync::Arc<dyn crate::sync::Feature>,
+    ) -> Result<()> {
+        self.prefetch.register(feature)
     }
 
     pub fn call(&mut self, input: &str, host: &mut dyn Host) -> String {
@@ -122,6 +132,33 @@ impl MobileClient {
         {
             return self.workspace.call(&request, host).to_string();
         }
+        if let Some(batch) = self.prepare_prefetch(input, host) {
+            return match batch {
+                Ok(batch) => {
+                    let warmed = batch.job.run(|_, request| {
+                        let Some(Ok(read)) =
+                            self.prefetch_read(request, batch.generation, batch.revision, host)
+                        else {
+                            return false;
+                        };
+                        let result = read.execute(host);
+                        let available = result.is_ok();
+                        self.apply_read(read, result, host).is_ok() && available
+                    });
+                    self.prefetch_response(warmed)
+                }
+                Err(error) => self.read_error(error),
+            };
+        }
+        if let Some(read) = self.prepare_read(input, host) {
+            return match read {
+                Ok(read) => {
+                    let result = read.execute(host);
+                    self.finish_read(read, result, host)
+                }
+                Err(error) => self.read_error(error),
+            };
+        }
         let result = self.run(input, host).and_then(|data| {
             if let Some(profile) = self.vault.profiles.iter().find(|p| {
                 Some(&p.id) == self.vault.active_profile_id.as_ref()
@@ -132,6 +169,10 @@ impl MobileClient {
             }
             Ok(data)
         });
+        self.response(result)
+    }
+
+    fn response(&self, result: Result<Value>) -> String {
         let (data, error) = match result {
             Ok(data) => (data, None),
             Err(error) => (Value::Null, Some(error)),
@@ -314,6 +355,30 @@ impl MobileClient {
                 self.thread_call(index, &account, "ship_preview", args, host)
             }
             // Answer from the store without the network, so screens render at once.
+            "cached" => {
+                if args
+                    .get("if_generation")
+                    .is_some_and(|v| v.as_u64() != Some(self.vault.generation))
+                {
+                    return Err("The account changed. Load again.");
+                }
+                let operation = text(args, "operation")?;
+                let feature = self
+                    .prefetch
+                    .feature(operation)
+                    .ok_or("Unknown sync read")?;
+                let index = self.active()?;
+                let account = self.account(index).to_owned();
+                feature.cached(
+                    self.store(index, host)?,
+                    &account,
+                    &crate::sync::Request {
+                        operation: operation.into(),
+                        args: args["args"].clone(),
+                    },
+                    now()?,
+                )
+            }
             op @ ("cached_threads" | "cached_thread") => {
                 let index = self.active()?;
                 let account = self.account(index).to_string();
@@ -332,6 +397,18 @@ impl MobileClient {
                 };
                 crate::threads::present_stored(&mut view, now()?);
                 Ok(view)
+            }
+            "cancel_prefetch" => {
+                if args["if_generation"].as_u64() != Some(self.vault.generation) {
+                    return Err("The account changed. Load again.");
+                }
+                if args
+                    .get("if_revision")
+                    .is_none_or(|v| v.as_u64() == Some(self.navigation.revision))
+                {
+                    self.prefetch.cancel();
+                }
+                Ok(Value::Null)
             }
             "snooze_options" => Ok(crate::threads::snooze_options(
                 now()?,
@@ -768,6 +845,11 @@ impl MobileClient {
         }
         let index = self.active()?;
         let account = self.account(index).to_string();
+        let inbox_read = if op == "threads" {
+            self.store(index, host).ok().map(Store::begin_inbox_read)
+        } else {
+            None
+        };
         let mut args = args.clone();
         let mut unsent = false;
         if let Some(id) = args.get("id").and_then(Value::as_str)
@@ -820,7 +902,7 @@ impl MobileClient {
         }
         let now = now()?;
         let recorded = match self.store(index, host) {
-            Ok(store) => store::record(store, op, &account, &args, result.clone(), now),
+            Ok(store) => store::record(store, op, &account, &args, result.clone(), now, inbox_read),
             Err(error) => Err(error),
         };
         match (recorded, result) {
@@ -953,6 +1035,7 @@ impl MobileClient {
         }
         candidate.generation = self.vault.generation + 1;
         write(host, &candidate)?;
+        self.prefetch.cancel();
         self.record_context = None;
         self.record_workspace = Default::default();
         self.releases = Default::default();
