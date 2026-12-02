@@ -2781,6 +2781,13 @@ macosFleet:
     # operator's credential mints. Required when enabled; per-env
     # overlays set it.
     proxyTags: ""
+  # macOS sandbox port forwarding (`tuist sandbox port-forward`): each
+  # host's tart-kubelet takes ticketed connections on the egress
+  # Service's `sandbox-ports` port (infra/tart-kubelet/macos-sandboxes.md).
+  # Needs tailscaleEgress. Turning it on changes every host's config
+  # hash, so the operator re-pushes host config across the fleet: turn
+  # it on one environment at a time.
+  sandboxPortRelay: false
   # Runner-cache carve-out in the Mac minis' VM egress firewall
   # (infra/macos-host-bootstrap installVMEgressFirewall). By default
   # Tart VMs are blocked from all RFC1918 destinations; these knobs

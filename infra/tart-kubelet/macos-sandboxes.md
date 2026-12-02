@@ -366,7 +366,13 @@ sends its SHA-256 with `open_port {sandbox_id, port, ticket_sha256,
 expires_at_ms}`; the host resumes a paused sandbox, keeps only the hash (for at
 most five minutes) and answers with the relay address, under `--vnc-relay-host`
 when set, so the server dials it through the per-Mac egress Service like the
-VNC relay (the port must be on that Service and in `infra/tailscale/acls.json`).
+VNC relay. The CAPI operator renders the flag with port 5910
+(`SandboxPortRelayPort`) when the chart's `macosFleet.sandboxPortRelay` is on
+(`--sandbox-port-relay`); every egress Service declares that port as
+`sandbox-ports`, and `infra/tailscale/acls.json` grants `tcp:5910`, which must
+be applied to the tailnet by hand before the server can reach it. Turning the
+value on changes every host's config hash, so enable it one environment at a
+time.
 The server bridges the API's WebSocket
 (`GET /api/accounts/:h/sandboxes/:id/ports/:port/connect`) to it. The caller dials it and
 sends `tuist-port-ticket <ticket>\n`, the VNC relay's preface shape. The host

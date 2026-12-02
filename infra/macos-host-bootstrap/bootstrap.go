@@ -366,6 +366,12 @@ type Config struct {
 	// the host (the per-Mac Tailscale egress Service).
 	VNCRelayPortCount int
 
+	// SandboxPortRelayPort is where tart-kubelet listens for macOS sandbox
+	// port forwards (`--sandbox-port-relay-port`), advertised under
+	// VNCRelayHost like the VNC relay. 0 renders no flag, which leaves
+	// forwarding off and the host's config hash unchanged.
+	SandboxPortRelayPort int
+
 	// NodeLabels is the set of labels tart-kubelet stamps on the
 	// Node it registers. The bootstrap layer is generic — fleet
 	// membership is just one entry the caller adds (typically
@@ -1184,6 +1190,9 @@ func renderLaunchdPlist(cfg Config) string {
 		if cfg.VNCRelayPortCount > 1 {
 			vncRelayPortArg += fmt.Sprintf("\n    <string>--vnc-relay-port-count=%d</string>", cfg.VNCRelayPortCount)
 		}
+	}
+	if cfg.SandboxPortRelayPort > 0 {
+		vncRelayPortArg += fmt.Sprintf("\n    <string>--sandbox-port-relay-port=%d</string>", cfg.SandboxPortRelayPort)
 	}
 	// Same rule, and the threshold is 1 rather than 0 because that is
 	// tart-kubelet's own default: a single-guest host resolves this to

@@ -294,6 +294,14 @@ func TestRenderLaunchdPlist_RendersVNCRelayAddress(t *testing.T) {
 	if !strings.Contains(out, "<string>--vnc-relay-port=5900</string>") {
 		t.Fatalf("expected --vnc-relay-port flag in plist\n%s", out)
 	}
+	// Sandbox port forwarding stays off, and the plist unchanged, until a fleet turns it on.
+	if strings.Contains(out, "--sandbox-port-relay-port") {
+		t.Fatalf("expected no --sandbox-port-relay-port flag without a port\n%s", out)
+	}
+	out = renderLaunchdPlist(Config{NodeName: "n1", SSHUser: "m1", SandboxPortRelayPort: 5910})
+	if !strings.Contains(out, "<string>--sandbox-port-relay-port=5910</string>") {
+		t.Fatalf("expected --sandbox-port-relay-port flag in plist\n%s", out)
+	}
 }
 
 func TestRenderLaunchdPlist_RendersFleetLabel(t *testing.T) {
