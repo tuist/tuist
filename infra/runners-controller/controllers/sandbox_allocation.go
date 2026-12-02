@@ -62,6 +62,8 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	}
 	// A failed taint write must not hold up the grants, which expire.
 	taintErr := r.markSandboxGrowthNodes(ctx, nodes.Items, daemons, r.now())
+	closed := sandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet))
+	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, closed))
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		for _, daemon := range daemons {
@@ -69,6 +71,9 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 				continue
 			}
 			allocation := planSandboxAllocation(node, daemon, pods.Items, fleet)
+			if closed[node.Name] != "" {
+				allocation = closeToNewSandboxes(allocation, daemon)
+			}
 			allocation.ObservedAt = observed
 			allocation.SiblingMemoryBytes = siblingMemory(daemon, daemons)
 			if err := r.SignalsClient.PublishSandboxAllocation(ctx, allocation); err != nil {

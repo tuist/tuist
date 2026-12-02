@@ -89,7 +89,8 @@ func (r *AutoscalerReconciler) executionWorkers(ctx context.Context, pool *tuist
 	included := map[string]bool{}
 	for i := range nodes.Items {
 		if nodeFilterReason(&nodes.Items[i]) == "" {
-			included[nodes.Items[i].Name] = isReserved(&nodes.Items[i])
+			node := &nodes.Items[i]
+			included[node.Name] = isReserved(node) || node.Annotations[sandboxClosedForAnnotation] != ""
 		}
 	}
 	daemons, err := r.sandboxDaemons(ctx)
@@ -100,7 +101,7 @@ func (r *AutoscalerReconciler) executionWorkers(ctx context.Context, pool *tuist
 }
 
 // executionWorkersOf takes the fleet's included nodes, each mapped to
-// whether it is reserved for a runner.
+// whether it is reserved for a runner or held for a protected warm floor.
 func executionWorkersOf(daemons []sandboxDaemon, nodes map[string]bool, slot int64) []executionWorker {
 	var workers []executionWorker
 	for _, d := range daemons {

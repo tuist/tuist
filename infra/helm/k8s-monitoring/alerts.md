@@ -3432,6 +3432,9 @@ fires:
 3. Sandbox CPU per host: agent `sandboxd` and `remote-execution-workers`
    Pods in `tuist-sandboxes`. A reservation cannot clear a host whose
    sandboxes hold more than one CPU; the job waits until one shrinks or ends.
+   Hosts annotated `tuist.dev/sandbox-closed-for=<pool>` take no new sandbox
+   work and empty for the pool's unseated floor; if none is annotated while
+   the floor is short, no host can seat the shape even without sandboxes.
 
 ### Runner fleet out of macOS capacity
 
