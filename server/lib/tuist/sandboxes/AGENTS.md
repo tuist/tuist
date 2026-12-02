@@ -76,8 +76,15 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   included, so the exclusive use a node reserves is lower still.
   Rows decide the state rather than the report, which lags: a delete frees
   its reservation at once. A resume also needs room for its next pause on
-  the filesystem. `admission/2` is the check the poller runs on a work
-  item: it dispatches an admissible item at once and otherwise
+  the filesystem. A new sandbox or execution VM also needs the filesystem's
+  free space above the kubelet's 15% line to hold its whole ceiling plus
+  the ceilings of rows placed on the node that its report does not list
+  yet (`filesystem_room?/2`, under the node's lock; refusal reason
+  `:filesystem`). A runner host's agent daemon and execution worker each
+  have a budget but share one filesystem with the runner cache and the
+  Kata pool, so only free space bounds both (2026-12-02: 470 GiB of
+  budgets against about 213 GiB of room). Resumes skip this check. `admission/2` is the check the
+  poller runs on a work item: it dispatches an admissible item at once and otherwise
   acknowledges it and enqueues
   `Tuist.Sandboxes.Workers.DispatchWorkItemWorker` (secret Vault-encrypted
   in the args), which rechecks every 5 s and dispatches once it passes,

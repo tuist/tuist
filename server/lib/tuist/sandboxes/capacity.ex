@@ -830,6 +830,49 @@ defmodule Tuist.Sandboxes.Capacity do
 
   def disk_space?(_node, _sandbox), do: true
 
+  @doc """
+  Whether the filesystem has room for a new sandbox's whole ceiling above
+  the kubelet's eviction line, after the ceilings of the sandboxes placed
+  on the node since its last report. A runner host's agent daemon and
+  remote execution worker each have their own budget but share one
+  filesystem, and the runner cache and the Kata pool take most of it, so
+  only its free space bounds what both may still write. On 2026-12-02
+  their budgets promised 470 GiB against about 213 GiB of free space above
+  the kubelet's line. Resumes are not checked: refusing one strands the
+  sandbox, and its jail already holds most of what it writes.
+  """
+  def filesystem_room?(%{disk: %{available_bytes: available}} = node, sandbox) when is_integer(available) do
+    available >=
+      unreported_disk_bytes(node) + disk_ceiling_bytes(sandbox, node) + @disk_headroom_bytes + kubelet_free_bytes(node)
+  end
+
+  def filesystem_room?(_node, _sandbox), do: true
+
+  # A new sandbox's ceiling against its daemon's budget and the host's free space.
+  defp new_disk_room?(node, sandbox), do: disk_room?(node, sandbox) and filesystem_room?(node, sandbox)
+
+  # Sandboxes placed on the node that its report does not list yet: a
+  # placement's `available_bytes` does not count them, and a burst of them
+  # (a cold build's dozens of VMs) lands within one report interval.
+  defp unreported_disk_bytes(%{name: node_name} = node) do
+    reported_ids =
+      for %{id: id} <- Map.get(node, :sandboxes, []), {:ok, uuid} <- [Ecto.UUID.cast(id)], do: uuid
+
+    from(s in Sandbox,
+      where: s.node_name == ^node_name and s.state in ^@charged_states and s.id not in ^reported_ids,
+      select: %{
+        workspace_gb: s.workspace_gb,
+        memory_mb: s.memory_mb,
+        memory_limit_mb: s.memory_limit_mb,
+        metered_memory_bytes: s.metered_memory_bytes,
+        template: s.template
+      }
+    )
+    |> Repo.all()
+    |> Enum.map(&disk_ceiling_bytes(&1, node))
+    |> Enum.sum()
+  end
+
   # A daemon that reports no filesystem size (an older one) keeps only the
   # headroom above.
   defp kubelet_free_bytes(%{disk: %{total_bytes: total}}) when is_integer(total),
@@ -925,7 +968,7 @@ defmodule Tuist.Sandboxes.Capacity do
   defp execution_fits?(node, sandbox) do
     Sandbox.guaranteed_cpu_milli(sandbox) <= execution_cpu_room_milli(node) and
       disk_space?(node, sandbox) and
-      disk_room?(node, sandbox)
+      new_disk_room?(node, sandbox)
   end
 
   defp execution_cpu_room_milli(node),
@@ -1066,7 +1109,8 @@ defmodule Tuist.Sandboxes.Capacity do
       |> Nodes.await(Nodes.presence_wait_ms())
       |> Enum.filter(node_filter)
 
-    candidates = Enum.filter(ready, &(disk_space?(&1, sandbox) and disk_room?(&1, sandbox) and cpu_room?(&1, sandbox)))
+    candidates =
+      Enum.filter(ready, &(disk_space?(&1, sandbox) and new_disk_room?(&1, sandbox) and cpu_room?(&1, sandbox)))
 
     cond do
       ready == [] ->
@@ -1103,7 +1147,7 @@ defmodule Tuist.Sandboxes.Capacity do
         {:error, :no_node}
 
       nodes ->
-        case Enum.filter(nodes, &(disk_space?(&1, sandbox) and disk_room?(&1, sandbox) and cpu_room?(&1, sandbox))) do
+        case Enum.filter(nodes, &(disk_space?(&1, sandbox) and new_disk_room?(&1, sandbox) and cpu_room?(&1, sandbox))) do
           [] -> {:error, :no_capacity}
           candidates -> place_on(candidates, sandbox)
         end
@@ -1113,8 +1157,9 @@ defmodule Tuist.Sandboxes.Capacity do
   @doc """
   Why each of `node_names` cannot take the sandbox, read right after a
   placement on them was refused, for its log: `:not_ready`, `:disk_budget`,
-  `:disk_space`, the grant's outcome when the runners controller does not
-  allow the memory (`:ci_reclaim`, `:allocation_limit`, `:expired`,
+  `:disk_space`, `:filesystem` when free space above the kubelet's
+  eviction line cannot take its whole ceiling (`filesystem_room?/2`), the
+  grant's outcome when the runners controller does not allow the memory (`:ci_reclaim`, `:allocation_limit`, `:expired`,
   `:missing_grant`, `:replaced_pod`), `:cpu` when it cannot hold the sandbox's CPU guarantee (`cpu_room?/2`), `:ceiling` when the carve-out cannot
   grow that far, `:growth_failed` when the grant allowed a growth that did
   not land (the kubelet deferred it), and `:room` when the node has room
@@ -1157,6 +1202,7 @@ defmodule Tuist.Sandboxes.Capacity do
     cond do
       not disk_room?(node, sandbox) -> :disk_budget
       not disk_space?(node, sandbox) -> :disk_space
+      not filesystem_room?(node, sandbox) -> :filesystem
       not cpu_room?(node, sandbox) -> :cpu
       true -> nil
     end
@@ -1174,7 +1220,7 @@ defmodule Tuist.Sandboxes.Capacity do
 
     reserve = fn node ->
       reserve(node, charge, fn -> set_node(sandbox, node.name) end, fn ->
-        disk_room?(node, sandbox) and cpu_room?(node, sandbox)
+        new_disk_room?(node, sandbox) and cpu_room?(node, sandbox)
       end)
     end
 
