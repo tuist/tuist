@@ -419,3 +419,73 @@ first if 'Retire' or 'Revoke' already ran). Commits 1 and 2 are inert without
 commit 3; reverting either rolls the affected control planes again. Revert
 commit 4 and re-apply commit 1's ClusterSecretStore together: the charts
 return to the env-wide store, which must list their namespaces again.
+
+### Staging qualification branch (do not merge)
+
+`fix/staging-eso-allowlist` is a standalone commit based on main adding only
+`rustfs-staging` and `symptoms-staging` to the shared store's conditions. It
+retains `observability` and all the other existing consumers. Landing it does
+not apply the store to a live workload cluster: a person must do that after
+auditing live ExternalSecret namespaces as above.
+
+`qualify-staging-oidc` starts from that commit and carries the workflow
+migration, but not the canary/production/Atlas trust values or the per-app
+store migration. Its final commit is qualification-only: do not merge it to
+main. It allows Pulse dispatches from exactly that branch, only for staging,
+with reset and cross-namespace reader inspection disabled. The qualification
+script also refuses every other branch, repository and environment.
+
+Before publishing or dispatching, get explicit approval. The staging RBAC at
+`eb1271d556e9eb45f8cbf15558b236f297f48c6c` and all four admission policies
+must be live, the shared store must cover its current consumers, and
+`server-k8s-staging` must require reviewer approval with admin bypass disabled.
+No step needs a stored admin kubeconfig or a 1Password credential in CI.
+
+Pulse's Helm release history must already be in ConfigMaps before dispatching
+with the Secret-read-restricted OIDC identity. A person with privileged access
+must first run `.github/scripts/helm-storage-to-configmap.sh observability
+pulse pulse-grafana-staging` against staging, or let a privileged deployment
+perform the migration before applying the narrowed Secret RBAC. The workflow
+keeps `HELM_DRIVER=configmap` and checks the migration after authenticating:
+already-migrated releases require no Secret reads; an installed, unmigrated
+release fails rather than widening the deployer's permissions. If narrowed
+RBAC is already live, use the one-time privileged migration, not an RBAC
+rollback. The script retains the old Secret history for rollback.
+
+Once the branch is published and dispatch is approved, a person can run these
+from their Mac (do not use the restore workflow without `qualify_oidc=true`):
+
+```bash
+gh workflow run cnpg-restore-drill.yml --repo tuist/tuist \
+  --ref qualify-staging-oidc -f environment=staging -f qualify_oidc=true
+gh workflow run pulse-deployment.yml --repo tuist/tuist \
+  --ref qualify-staging-oidc -f environment=staging \
+  -f dashboard=false -f verify_telemetry=false -f inspect_readers=false -f reset=false
+gh run list --repo tuist/tuist --branch qualify-staging-oidc --limit 10
+```
+
+Approve each staging environment gate after reviewing the exact branch SHA.
+The CNPG qualification job checks the expected OIDC identity and cluster-admin
+authorization and reads node names; it does not run a restore or read Secrets.
+The normal restore job is main-only on this branch.
+
+Pulse checks its exact identity, namespace permissions, denied impersonation,
+token minting and ephemeral-container writes, and admission denials for a
+non-Pulse object, host networking and an admin-kubeconfig ExternalSecret.
+Those admission probes are server dry-runs and create no objects.
+
+To prove refresh in one Helm process, Pulse installs a separate
+`pulse-oidc-refresh-<run>-<attempt>` release in `observability`. Its tiny
+post-install Job sleeps beyond the initial signed token's expiry. An exec
+wrapper records only invocation timestamps and cache deadlines, never tokens;
+the check requires a later invocation past the first signed expiry before
+Helm completes. The Job has no ServiceAccount token or host access, has a
+bounded lifetime and resources, and the script removes its release and Job
+on success or failure. A force-cancel or lost runner can leave that dedicated
+release behind; inspect and remove that exact release before retrying.
+
+After these probes, Pulse proceeds with its normal staging deployment, with
+reset disabled. This is not a read-only run: it creates the disposable Job and
+updates Pulse. Require both workflow runs and Pulse's full deployment to pass
+before enabling trust elsewhere or retiring the old credentials. Preparing
+this branch locally is not evidence of live OIDC success.

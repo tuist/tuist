@@ -159,7 +159,11 @@ jobs:
           retention-days: 7
 
   deploy:
-    if: inputs.environment && github.ref == 'refs/heads/main' && github.repository == 'tuist/tuist'
+    if: >-
+      inputs.environment && github.repository == 'tuist/tuist' &&
+      (github.ref == 'refs/heads/main' ||
+       (github.ref == 'refs/heads/qualify-staging-oidc' && github.event_name == 'workflow_dispatch' &&
+        inputs.environment == 'staging' && !inputs.reset && !inputs.inspect_readers))
     needs: validate
     runs-on: tuist-linux
     permissions:
@@ -227,6 +231,9 @@ jobs:
           cluster: tuist-${{ env.DEPLOY_ENV }}
       - name: Keep Helm release history in ConfigMaps
         run: bash .github/scripts/helm-storage-to-configmap.sh observability pulse pulse-grafana-staging
+      - name: Qualify staging OIDC and in-process Helm refresh
+        if: github.ref == 'refs/heads/qualify-staging-oidc'
+        run: bash .github/scripts/qualify-staging-oidc.sh pulse-deployment.yml
       - name: Inspect staging reader identity without changing enrollment
         if: inputs.inspect_readers
         run: |

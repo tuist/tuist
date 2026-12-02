@@ -13,9 +13,7 @@ name: CNPG Restore Drill
 # never touches the live cluster (read-only baseline query) or its backup
 # path (the recovery cluster has no backup stanza, so it doesn't archive).
 #
-# Required secrets: OP_SERVICE_ACCOUNT_TOKEN per GitHub Environment
-# server-k8s-<env> (read-only on the tuist-k8s-<env> vault, where the
-# cluster kubeconfig is stored as `kubeconfig: tuist-<env>`).
+# Cluster authentication uses GitHub OIDC; no stored kubeconfig is read.
 
 on:
   schedule:
@@ -31,14 +29,49 @@ on:
           - staging
           - canary
           - production
+      qualify_oidc:
+        description: Qualify staging OIDC only, without starting a restore
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
+  qualify-oidc:
+    if: >-
+      github.repository == 'tuist/tuist' && github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/qualify-staging-oidc' && inputs.qualify_oidc && inputs.environment == 'staging'
+    runs-on: tuist-linux
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    environment:
+      name: server-k8s-staging
+    env:
+      DEPLOY_ENV: staging
+      KUBECONFIG: ${{ github.workspace }}/.kube/oidc-qualification
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked kubectl jq"
+          cache: "false"
+      - uses: ./.github/actions/kube-oidc
+        with:
+          cluster: tuist-staging
+      - name: Qualify cluster-admin OIDC identity without restoring a database
+        run: bash .github/scripts/qualify-staging-oidc.sh cnpg-restore-drill.yml
+      - name: Remove qualification kubeconfig
+        if: always()
+        run: rm -f "$KUBECONFIG"
+
   restore-drill:
     name: Restore drill (${{ inputs.environment || 'staging' }})
-    if: github.repository == 'tuist/tuist'
+    if: github.repository == 'tuist/tuist' && !inputs.qualify_oidc && github.ref == 'refs/heads/main'
     runs-on: tuist-linux
     permissions:
       contents: read
