@@ -2003,6 +2003,17 @@ rackFleet:
               minWarmPoolFloor: 0
               maxLearnedWarmPoolFloor: 3
               maxReplicas: 26
+      # The Tahoe Xcode 26 bundle (26.0.1, 26.1.1, 26.3, 26.5, 26.6), in
+      # rollout behind `runner_xcode_bundle_rollout`. It keeps one runner so
+      # a host keeps its ~200 GiB image: at floor 0 no host held it, and
+      # tuist's first 11 jobs on 2026-12-01 waited 85 to 92 minutes for the
+      # cold pull. Later jobs started in 1 to 5 s.
+      "bundle-26":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 1
+          maxLearnedWarmPoolFloor: 8
+          maxReplicas: 52
     shapes:
       16vcpu-48gb:
         autoscaling:
