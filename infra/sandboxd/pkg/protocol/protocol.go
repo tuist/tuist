@@ -44,6 +44,11 @@ const (
 	// runs; a pause or OpReleaseResidency with the same work ID ends it.
 	OpHoldResidency    = "hold_residency"
 	OpReleaseResidency = "release_residency"
+	// OpOpenPort admits one connection to a guest loopback port: the node
+	// accepts it on its port relay listener from a caller that presents the
+	// ticket whose SHA-256 the command carries. The answer is an
+	// OpenPortResult.
+	OpOpenPort = "open_port"
 )
 
 const (
@@ -548,6 +553,23 @@ type CreateResult struct {
 	// the grant's, or an older one of its lineage when the node's agent kept
 	// only that.
 	CacheGeneration int64 `json:"cache_generation,omitempty"`
+}
+
+// OpenPortArgs admits one connection to Port on the sandbox's guest loopback.
+// TicketSHA256 is the hex SHA-256 of the ticket the caller sends as its
+// preface; the node keeps only the hash and honours it once, before
+// ExpiresAtMs (Unix milliseconds).
+type OpenPortArgs struct {
+	SandboxID    string `json:"sandbox_id"`
+	Port         int    `json:"port"`
+	TicketSHA256 string `json:"ticket_sha256"`
+	ExpiresAtMs  int64  `json:"expires_at_ms"`
+}
+
+// OpenPortResult is where the caller dials to present the ticket.
+type OpenPortResult struct {
+	RelayHost string `json:"relay_host"`
+	RelayPort int    `json:"relay_port"`
 }
 
 type ResumeResult struct {

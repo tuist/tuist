@@ -178,6 +178,12 @@ type Manager struct {
 
 	cpuMu sync.Mutex
 	cpu   map[string]cpuReading
+
+	// PortRelay is the host:port the server dials with a port ticket
+	// (ports.go); empty disables port forwarding.
+	PortRelay string
+	portsMu   sync.Mutex
+	ports     map[string]portTicket
 }
 
 // cpuReading integrates sampled guest CPU use into a monotonic total, the
@@ -951,8 +957,20 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protocol.Stream)) (protocol.ExecResult, error) {
+	r, done, err := m.startGuestWork(ctx, a.SandboxID)
+	if err != nil {
+		return protocol.ExecResult{}, err
+	}
+	defer done()
+	return m.Runtime.Exec(ctx, r, a, out)
+}
+
+// startGuestWork resumes a paused sandbox and counts guest work on it until done, so
+// eviction waits for the work and the idle clock starts when it ends. It
+// returns a copy of the record for the runtime.
+func (m *Manager) startGuestWork(ctx context.Context, id string) (*Record, func(), error) {
 	m.Gate.Lock()
-	r, err := m.get(a.SandboxID)
+	r, err := m.get(id)
 	// Only a resume takes capacity, and resume asks for the grant. A running VM
 	// already holds its charge, so its commands work while CI holds the grant;
 	// eviction waits for them (active work).
@@ -964,22 +982,21 @@ func (m *Manager) Exec(ctx context.Context, a protocol.ExecArgs, out func(protoc
 	}
 	if err != nil {
 		m.Gate.Unlock()
-		return protocol.ExecResult{}, err
+		return nil, nil, err
 	}
-	m.active[a.SandboxID]++
+	m.active[id]++
 	copy := *r
 	m.Gate.Unlock()
-	defer func() {
+	return &copy, func() {
 		m.Gate.Lock()
 		defer m.Gate.Unlock()
-		m.active[a.SandboxID]--
-		if m.records[a.SandboxID] != r {
+		m.active[id]--
+		if m.records[id] != r {
 			return
 		}
 		r.IdleAt = time.Now().UTC()
 		_ = m.persist(r)
-	}()
-	return m.Runtime.Exec(ctx, &copy, a, out)
+	}, nil
 }
 func (m *Manager) Worker(ctx context.Context, id, action string, env map[string]string) (WorkerStatus, error) {
 	return m.worker(ctx, id, action, env, nil)

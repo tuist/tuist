@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -60,11 +61,14 @@ type Service struct {
 	CIStore string
 	// Checkouts is the runner cache's checkout masters, nil without it.
 	Checkouts Checkouts
-	mu        sync.Mutex
-	manager   *Manager
-	capacity  *KubeCapacity
-	ready     bool
-	err       error
+	// PortRelayAddr is where the host listens for port forwards (ports.go)
+	// and PortRelayAdvertised where the server dials it; empty disables them.
+	PortRelayAddr, PortRelayAdvertised string
+	mu                                 sync.Mutex
+	manager                            *Manager
+	capacity                           *KubeCapacity
+	ready                              bool
+	err                                error
 }
 
 func (s *Service) NeedLeaderElection() bool { return false }
@@ -103,6 +107,17 @@ func (s *Service) Start(ctx context.Context) error {
 		s.reconcileWarm(reconcileCtx)
 	}()
 	defer func() { stopReconcile(); <-reconcileDone; <-sampleDone; <-warmDone }()
+	if s.PortRelayAddr != "" {
+		l, err := net.Listen("tcp", s.PortRelayAddr)
+		if err != nil {
+			return err
+		}
+		go ServePorts(reconcileCtx, l, func() *Manager {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			return s.manager
+		})
+	}
 	var cancel context.CancelFunc
 	var controlUID string
 	defer func() {
@@ -319,7 +334,7 @@ func (s *Service) tick(ctx, parent context.Context, controlUID *string, cancel *
 		cap := &KubeCapacity{Kube: s.Kube, Node: s.Node, NodeUID: string(node.UID), Namespace: Namespace, ControlUID: controlID}
 		// No template is prepared until a control Pod's preparation below.
 		templates := NewTemplates(nil)
-		m = &Manager{Root: filepath.Join(s.Root, "records"), NodeUID: string(node.UID), Templates: templates, RuntimePath: binary, ToolsPath: s.Tools, Capacity: cap, Checkouts: s.Checkouts, Runtime: &TartRuntime{Client: c, Templates: templates, Tools: s.Tools, CIStore: s.CIStore, Checkouts: s.Checkouts}}
+		m = &Manager{Root: filepath.Join(s.Root, "records"), NodeUID: string(node.UID), Templates: templates, RuntimePath: binary, ToolsPath: s.Tools, Capacity: cap, Checkouts: s.Checkouts, PortRelay: s.PortRelayAdvertised, Runtime: &TartRuntime{Client: c, Templates: templates, Tools: s.Tools, CIStore: s.CIStore, Checkouts: s.Checkouts}}
 		if err = m.Load(ctx); err != nil {
 			return err
 		}
@@ -674,6 +689,11 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		err = m.Hold(ctx, args.SandboxID, args.WorkID, time.Duration(args.HoldMs)*time.Millisecond)
 	case protocol.OpReleaseResidency:
 		err = m.Release(args.SandboxID, args.WorkID)
+	case protocol.OpOpenPort:
+		var a protocol.OpenPortArgs
+		if err = json.Unmarshal(cmd.Args, &a); err == nil {
+			data, err = m.OpenPort(ctx, a)
+		}
 	case protocol.OpStatus:
 		for _, info := range m.Snapshot() {
 			if info.ID == args.SandboxID {

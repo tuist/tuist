@@ -3,8 +3,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
@@ -89,5 +91,52 @@ func TestStartReusesOnlyARunningWorkerWithTheSameID(t *testing.T) {
 func TestRejectsMalformedEnvironmentBeforeSpawn(t *testing.T) {
 	if _, err := command(request{Cmd: []string{"/usr/bin/true"}, Env: map[string]string{"BAD=KEY": "secret"}}); err == nil {
 		t.Fatal("invalid environment accepted")
+	}
+}
+
+func TestConnectSplicesLoopbackPortAndReportsClosedPorts(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		data, _ := io.ReadAll(conn)
+		_, _ = conn.Write(append([]byte("echo:"), data...))
+	}()
+	port := listener.Addr().(*net.TCPAddr).Port
+	var out bytes.Buffer
+	if err = connect(port, strings.NewReader("GET / HTTP/1.1\r\n\r\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "{\"type\":\"connected\",\"running\":false,\"exit_code\":0}\necho:GET / HTTP/1.1\r\n\r\n"
+	if out.String() != want {
+		t.Fatalf("out=%q", out.String())
+	}
+
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := closed.Addr().(*net.TCPAddr).Port
+	closed.Close()
+	out.Reset()
+	if err = connect(closedPort, strings.NewReader(""), &out); err == nil || out.Len() != 0 {
+		t.Fatalf("err=%v out=%q", err, out.String())
+	}
+	if err = connect(70000, strings.NewReader(""), &out); err == nil {
+		t.Fatal("accepted an invalid port")
+	}
+
+	// The request line's newline is not stream data, but a stream that
+	// starts with a blank line keeps it.
+	rest, _ := io.ReadAll(afterRequestLine(strings.NewReader("\r\n\nGET")))
+	if string(rest) != "\nGET" {
+		t.Fatalf("rest=%q", rest)
 	}
 }
