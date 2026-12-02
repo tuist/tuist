@@ -1031,17 +1031,31 @@ page's campaign parameters along links within the site.
   identifier, so they cannot be tied to a person and are not part of a personal
   export. Rows expire after 730 days. A `site` column says which site the visit
   landed on: `tuist.dev`, or `struo.run`, whose campaign entrances are reported
-  by its pageview beacon with the same fields and no identifier.
+  by its pageview beacon with the same fields and no identifier (its daily
+  visitor hash is stored on the pageview row only).
 - Public site pageviews (`marketing_pageviews`, ClickHouse): one row per page a
   browser rendered on tuist.dev's marketing and documentation pages or on
   struo.run, sent by a cookieless beacon (`POST /api/marketing/pageviews`) on
   Tuist-hosted deployments only. Each row holds the site, the unlocalized path
   and its locale, whether it entered the site from outside, the external
-  referring host, the campaign fields of the page URL and the time. The IP
-  address is read only to key a rate limit and the user agent only to drop
-  declared crawlers; neither is stored, and no cookie, storage, session or
-  account identifier is used, so rows cannot be tied to a person and are not
-  part of a personal export. Rows expire after 730 days.
+  referring host, the campaign fields of the page URL, the time and
+  `visitor_hash`, used to count approximate unique visitors per UTC day. The
+  hash is the first 16 bytes, hex-encoded, of SHA-256 over a random salt of
+  the UTC day, the site, the client IP address and the user agent. The IP
+  address and user agent are otherwise read only to key a rate limit and drop
+  declared crawlers; neither is stored or logged. The salt is created once
+  per day in shared Redis (key `marketing_pageview_salt-<YYYY-MM-DD>`, written
+  with `SET NX` so every server instance uses the same one) and expires ten
+  minutes after its day ends; it is never written anywhere else. Once it has
+  expired, a hash can no longer be recomputed from a known address, and the
+  same browser hashes differently on another day, so a hash links only views
+  of one browser and address within one UTC day. When shared Redis is
+  unavailable the view is stored with an empty hash rather than a salt of one
+  instance. Rows before the column was added also hold an empty hash. No
+  cookie, storage, session or account identifier is used. Because nobody
+  holds the salt after its day, a person's rows cannot be found from their
+  address, so rows are not part of a personal export. Rows expire after 730
+  days.
 
 Atlas reads these through its read-only Tuist database access and joins
 signups with subscriptions; it stores none of this data itself.

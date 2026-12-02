@@ -2,8 +2,10 @@ defmodule Tuist.Marketing.Attribution.Pageview do
   @moduledoc """
   A page a browser rendered on one of the public sites (tuist.dev or
   struo.run). `entrance` marks the first page of a visit: one reached from
-  another site or without a `Referer`. Anonymous: no IP address, user agent
-  or identifier.
+  another site or without a `Referer`. No IP address or user agent is
+  stored; `visitor_hash` (see `Tuist.Marketing.Attribution.visitor_hash/4`)
+  only tells whether two views of the same UTC day came from the same browser
+  and address, and is '' when the day's salt was unavailable.
   """
   use Ecto.Schema
   use Tuist.Ingestion.Bufferable
@@ -20,6 +22,7 @@ defmodule Tuist.Marketing.Attribution.Pageview do
     field :medium, Ch, type: "LowCardinality(String)"
     field :campaign, Ch, type: "String"
     field :content, Ch, type: "String"
+    field :visitor_hash, Ch, type: "String"
     field :inserted_at, Ch, type: "DateTime64(6)"
   end
 end

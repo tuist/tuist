@@ -3,13 +3,14 @@ defmodule TuistWeb.Marketing.PageviewController do
   Receives the cookieless pageview beacon of the public sites, tuist.dev's
   marketing and documentation pages and struo.run (see
   `assets/shared/js/pageviews.mjs`), and counts it through
-  `Tuist.Marketing.Attribution.record_pageview/5`.
+  `Tuist.Marketing.Attribution.record_pageview/1`.
 
   The beacon sends the page URL and `document.referrer` as a `text/plain`
-  body, so a cross-site page needs no CORS preflight. Nothing about the
-  visitor is stored: the IP address only keys a rate limit and the user agent
-  only filters out declared crawlers. Every request is answered 204, counted
-  or not, so the response tells a caller nothing.
+  body, so a cross-site page needs no CORS preflight. The IP address and user
+  agent are never stored or logged: the address keys a rate limit, the user
+  agent filters out declared crawlers, and both go only into the daily visitor
+  hash (`Tuist.Marketing.Attribution.visitor_hash/4`). Every request is
+  answered 204, counted or not, so the response tells a caller nothing.
   """
   use TuistWeb, :controller
 
@@ -48,9 +49,11 @@ defmodule TuistWeb.Marketing.PageviewController do
            URI.parse(url),
          site when is_binary(site) <- Attribution.pageview_site(host),
          true <- from_site?(conn, site),
-         true <- conn |> get_req_header("user-agent") |> List.first() |> Attribution.human_user_agent?(),
+         user_agent = conn |> get_req_header("user-agent") |> List.first(),
+         true <- Attribution.human_user_agent?(user_agent),
+         ip = RemoteIp.get(conn),
          {:allow, _count} <-
-           RateLimit.hit("pageview:#{RemoteIp.get(conn)}",
+           RateLimit.hit("pageview:#{ip}",
              limit: @views_per_client_per_hour,
              window: to_timeout(hour: 1)
            ) do
@@ -66,7 +69,8 @@ defmodule TuistWeb.Marketing.PageviewController do
         locale: locale,
         entrance: entrance,
         referrer_host: referrer_host,
-        attribution: attribution
+        attribution: attribution,
+        visitor_hash: Attribution.visitor_hash(site, ip, user_agent)
       })
 
       if site == "struo.run" and entrance, do: maybe_record_landing(conn, attribution, page, referrer_host)

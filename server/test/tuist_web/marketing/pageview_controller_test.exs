@@ -1,9 +1,12 @@
 defmodule TuistWeb.Marketing.PageviewControllerTest do
   use TuistTestSupport.Cases.ConnCase, async: false
+  use Mimic
 
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.KeyValueStore
+  alias Tuist.Marketing.Attribution
   alias Tuist.Marketing.Attribution.Landing
   alias Tuist.Marketing.Attribution.Pageview
 
@@ -92,6 +95,38 @@ defmodule TuistWeb.Marketing.PageviewControllerTest do
 
     assert [%{entrance: true, campaign: ^campaign}] = "/about" |> views() |> Enum.filter(&(&1.campaign == campaign))
     assert landings(campaign) == []
+  end
+
+  test "stores a daily visitor hash, never the address or user agent it was made from", %{conn: conn, host: host} do
+    salt = :crypto.strong_rand_bytes(32)
+    stub(KeyValueStore, :put_new, fn ["marketing_pageview_salt", _day], _new, _opts -> {:ok, salt} end)
+
+    path = "/pv-hash-#{System.unique_integer([:positive])}"
+    ip = conn.remote_ip |> :inet.ntoa() |> to_string()
+
+    beacon(conn, "https://#{host}#{path}", "")
+    beacon(conn, "https://#{host}#{path}", "https://#{host}/pricing")
+    beacon(%{conn | remote_ip: {10, 78, 0, 1}}, "https://#{host}#{path}", "")
+
+    rows = views(path)
+    hash = Attribution.visitor_hash(host, ip, @browser)
+
+    assert hash =~ ~r/\A[0-9a-f]{32}\z/
+    # Two views from this visitor, one from another address.
+    assert rows |> Enum.map(& &1.visitor_hash) |> Enum.frequencies() |> Map.values() |> Enum.sort() == [1, 2]
+    assert Enum.count(rows, &(&1.visitor_hash == hash)) == 2
+
+    stored = rows |> Enum.flat_map(&(&1 |> Map.from_struct() |> Map.values())) |> Enum.filter(&is_binary/1)
+    refute Enum.any?(stored, &(&1 =~ ip or &1 =~ "Mozilla"))
+  end
+
+  test "still counts the view, without a hash, when shared Redis is down", %{conn: conn, host: host} do
+    stub(KeyValueStore, :put_new, fn _key, _new, _opts -> {:error, %Redix.ConnectionError{reason: :closed}} end)
+
+    path = "/pv-no-redis-#{System.unique_integer([:positive])}"
+
+    assert conn |> beacon("https://#{host}#{path}", "") |> response(204)
+    assert [%{visitor_hash: "", entrance: true}] = views(path)
   end
 
   test "ignores other sites, foreign origins, missing origins and crawlers", %{conn: conn, host: host} do

@@ -16,8 +16,10 @@ defmodule Tuist.Marketing.Attribution do
     * `Tuist.Marketing.Attribution.Pageview`: one anonymous ClickHouse row per
       page a browser rendered on tuist.dev's marketing and documentation pages
       or struo.run, reported by a cookieless beacon after the page rendered,
-      so CDN-cached pages are counted too. No visitor identifier, so it
-      counts pageviews and visits (entrances), never unique people.
+      so CDN-cached pages are counted too. It stores no IP address or user
+      agent, only a daily visitor hash (`visitor_hash/4`) that changes every
+      UTC day, so it counts pageviews, visits (entrances) and unique visitors
+      per day, never unique people across days.
     * `Tuist.Marketing.Attribution.SignupAttribution`: the first-touch
       campaign or referring site of a user who signed up in the browser,
       stored with the user and deleted with them.
@@ -45,6 +47,8 @@ defmodule Tuist.Marketing.Attribution do
 
   # Long enough to choose a username after the identity provider returns.
   @held_ttl to_timeout(hour: 1)
+
+  @salt_grace_seconds 600
 
   def campaign_param_names, do: Map.keys(@campaign_params) ++ ["ref"]
 
@@ -156,11 +160,12 @@ defmodule Tuist.Marketing.Attribution do
 
   @doc """
   Counts a page a browser rendered on one of `pageview_site/1`'s sites:
-  `%{site, path, locale, entrance, referrer_host, attribution}`. `entrance`
-  marks the first page of a visit (no `Referer`, or one from another site),
-  `referrer_host` is that other site, and `attribution` is the campaign the
-  page's URL carried (`from_params/1`), which links carry along every page of
-  the visit. Buffered into ClickHouse; nothing identifies the visitor.
+  `%{site, path, locale, entrance, referrer_host, attribution, visitor_hash}`.
+  `entrance` marks the first page of a visit (no `Referer`, or one from
+  another site), `referrer_host` is that other site, `attribution` is the
+  campaign the page's URL carried (`from_params/1`), which links carry along
+  every page of the visit, and `visitor_hash` is `visitor_hash/4`'s, nil when
+  it was unavailable. Buffered into ClickHouse.
   """
   def record_pageview(%{site: site, path: path} = view) when is_binary(site) and is_binary(path) do
     attribution = view[:attribution] || %{}
@@ -176,10 +181,63 @@ defmodule Tuist.Marketing.Attribution do
       medium: attribution[:medium] || "",
       campaign: attribution[:campaign] || "",
       content: attribution[:content] || "",
+      visitor_hash: to_string(view[:visitor_hash]),
       inserted_at: NaiveDateTime.utc_now()
     })
 
     :ok
+  end
+
+  @doc """
+  The daily visitor hash of a pageview on `site` from `ip` with `user_agent`
+  on the UTC day `date`, or nil when the day's salt is unavailable.
+
+  It is the first 16 bytes, hex-encoded, of SHA-256 over a random salt of the
+  day, the site, the address and the user agent, the model Plausible and
+  Fathom use. Neither the address nor the user agent is stored, and the salt
+  is created once per day in shared Redis (`SET NX`, so every server instance
+  uses the winner's) and expires shortly after the day ends. Once it is gone,
+  nobody can recompute the hash from a guessed address, and the same browser
+  hashes differently on the next day, so hashes count unique visitors per day
+  only.
+
+  Without shared Redis there is no salt every instance agrees on, and a salt
+  of one instance would count one visitor once per instance, so the pageview
+  is recorded without a hash instead.
+  """
+  def visitor_hash(site, ip, user_agent, date \\ Date.utc_today())
+
+  def visitor_hash(site, ip, user_agent, date) when is_binary(site) and is_binary(ip) and is_binary(user_agent) do
+    case daily_salt(date) do
+      {:ok, salt} ->
+        :sha256
+        |> :crypto.hash([salt, 0, site, 0, ip, 0, user_agent])
+        |> binary_part(0, 16)
+        |> Base.encode16(case: :lower)
+
+      {:error, _reason} ->
+        nil
+    end
+  end
+
+  def visitor_hash(_site, _ip, _user_agent, _date), do: nil
+
+  defp daily_salt(date) do
+    # Kept until a while after the day ends, so a view sent just before
+    # midnight still finds it.
+    expires_at = DateTime.new!(Date.add(date, 1), ~T[00:00:00], "Etc/UTC")
+    ttl = max(DateTime.diff(expires_at, DateTime.utc_now()), 0) + @salt_grace_seconds
+
+    case KeyValueStore.put_new(
+           ["marketing_pageview_salt", Date.to_iso8601(date)],
+           :crypto.strong_rand_bytes(32),
+           ttl: to_timeout(second: ttl),
+           persist_across_deployments: true
+         ) do
+      {:ok, salt} when is_binary(salt) and byte_size(salt) == 32 -> {:ok, salt}
+      {:ok, _other} -> {:error, :invalid_salt}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
   @doc """
