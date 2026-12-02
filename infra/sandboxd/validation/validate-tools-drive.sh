@@ -86,7 +86,7 @@ sudo test -s "$tdir/tools.ext4"
 [[ $(sudo blkid -s LABEL -o value "$tdir/tools.ext4") == sbx-tools ]]
 
 echo '== the drive carries the guest binaries; delete them from the rootfs'
-binaries=(sbin/sbx-init usr/local/bin/sbx-agent usr/local/bin/sbx-worker usr/local/bin/sbx-executor usr/local/bin/sbx-template-prepare)
+binaries=(sbin/sbx-init usr/local/bin/sbx-agent usr/local/bin/sbx-worker usr/local/bin/sbx-executor usr/local/bin/sbx-template-prepare usr/local/bin/tuist)
 mkdir -p "$work/drive"
 for rel in "${binaries[@]}"; do
   out="$work/drive/$(basename "$rel")"
@@ -103,7 +103,7 @@ mkdir -p "$work/rootfs"
 sudo mount -o loop "$tdir/rootfs.ext4" "$work/rootfs"
 for rel in "${binaries[@]}"; do sudo rm -f "$work/rootfs/$rel"; done
 left=$(sudo find "$work/rootfs/sbin/" "$work/rootfs/usr/sbin/" "$work/rootfs/usr/local/bin/" -maxdepth 1 \
-  \( -name sbx-init -o -name sbx-agent -o -name sbx-worker -o -name sbx-executor -o -name sbx-template-prepare \))
+  \( -name sbx-init -o -name sbx-agent -o -name sbx-worker -o -name sbx-executor -o -name sbx-template-prepare -o -name tuist \))
 sudo umount "$work/rootfs"
 if [[ -n "$left" ]]; then echo "the rootfs still holds: $left"; exit 1; fi
 fsck=$(sudo e2fsck -fn "$tdir/rootfs.ext4" 2>&1) || { echo "$fsck"; exit 1; }
@@ -181,7 +181,7 @@ check() {
 [[ -n \$tools && \$tools != *\$'\n'* ]] || { echo \"want one sbx-tools disk, got: \$tools\"; exit 1; }
 echo \"tools drive: \$tools\"
 init=\$(readlink -f /sbin/sbx-init)
-bins=(\"\$init\" /usr/local/bin/sbx-agent /usr/local/bin/sbx-worker /usr/local/bin/sbx-executor /usr/local/bin/sbx-template-prepare)
+bins=(\"\$init\" /usr/local/bin/sbx-agent /usr/local/bin/sbx-worker /usr/local/bin/sbx-executor /usr/local/bin/sbx-template-prepare /usr/local/bin/tuist)
 for b in \"\${bins[@]}\"; do
   line=\$(findmnt -rn -o TARGET,SOURCE,OPTIONS --target \"\$b\")
   echo \"mount: \$line\"

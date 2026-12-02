@@ -75,7 +75,8 @@ test('the rootfs source ignores the tools drive binaries and the Tuist CLI pin',
   const sha = commit(dir, 'infra/sandbox-image/Dockerfile', 'FROM scratch');
   for (const path of ['infra/sandbox-image/cmd/sbx-agent/main.go', 'infra/sandbox-image/cmd/sbx-worker/main.go',
     'infra/sandbox-image/internal/guest/guest_linux.go', 'infra/sandbox-image/internal/toolsdrive/toolsdrive.go',
-    'infra/sandbox-image/cmd/sbx-imagebuild/main_test.go', 'infra/sandbox-image/AGENTS.md', 'infra/amp-orbs/Dockerfile']) {
+    'infra/sandbox-image/cmd/sbx-imagebuild/main_test.go', 'infra/sandbox-image/AGENTS.md', 'infra/amp-orbs/Dockerfile',
+    'infra/sandbox-image/tuist-cli.env']) {
     commit(dir, path, path);
     assert.equal(version(dir, rootfsSourceScript), `sha-${sha.slice(0, 12)}`, path);
   }
