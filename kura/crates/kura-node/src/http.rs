@@ -4439,6 +4439,15 @@ async fn serve_file(
     } else {
         tracing::Span::none()
     };
+    // A mapping costs a map, a residency probe and an unmap, all under the
+    // process-wide mapping lock, before it saves a copy. Below one mapped
+    // chunk the reader's copy out of the page cache is the cheaper of the
+    // two, and it reads only the requested range of a larger artifact.
+    if range.length < MMAP_RESPONSE_CHUNK_BYTES as u64 {
+        open_span.record("kura.store.serving_path", "reader");
+        open_span.record("kura.store.result", "ok");
+        return serve_file_reader(state, manifest, range, attribution).await;
+    }
     let mmap_result = state
         .store
         .try_mmap_artifact_bytes(manifest)
@@ -8393,6 +8402,78 @@ mod tests {
         assert!(metrics.contains("producer=\"xcode\""));
         assert!(metrics.contains("result=\"ok\""));
         assert!(metrics.contains(&format!("{}", payload.len() * 2)));
+    }
+
+    // Mapping pays off only once a body spans a mapped chunk: anything
+    // shorter, including a short range of a large artifact, is read.
+    #[tokio::test]
+    async fn artifact_get_reads_bodies_shorter_than_a_mapped_chunk() {
+        let context = test_context(|_| {}).await;
+        let app = router(context.state.clone());
+        let payload: Vec<u8> = (0..MMAP_RESPONSE_CHUNK_BYTES * 2)
+            .map(|index| (index % 239) as u8)
+            .collect();
+        let small = &payload[..MMAP_RESPONSE_CHUNK_BYTES - 1];
+
+        for (id, body) in [("small", small), ("large", payload.as_slice())] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!(
+                            "/api/cache/cas/{id}?tenant_id=acme&namespace_id=ios"
+                        ))
+                        .header("content-type", "application/octet-stream")
+                        .body(Body::from(body.to_vec()))
+                        .expect("failed to build put request"),
+                )
+                .await
+                .expect("put request failed");
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
+
+        let get = |id: &str, range: Option<&str>| {
+            let mut request = Request::builder().uri(format!(
+                "/api/cache/cas/{id}?tenant_id=acme&namespace_id=ios"
+            ));
+            if let Some(range) = range {
+                request = request.header("range", range);
+            }
+            app.clone()
+                .oneshot(request.body(Body::empty()).expect("failed to build get"))
+        };
+        let whole = get("small", None).await.expect("get request failed");
+        assert_eq!(whole.status(), StatusCode::OK);
+        let whole = whole.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(whole.as_ref(), small);
+
+        let ranged = get("large", Some("bytes=1048000-1049999"))
+            .await
+            .expect("ranged get request failed");
+        assert_eq!(ranged.status(), StatusCode::PARTIAL_CONTENT);
+        let ranged = ranged.into_body().collect().await.unwrap().to_bytes();
+        assert_eq!(ranged.as_ref(), &payload[1_048_000..1_050_000]);
+
+        let metrics = context.state.metrics.render();
+        assert!(metrics.contains("path=\"streaming\""));
+        assert!(
+            !metrics.contains("path=\"mmap\""),
+            "bodies shorter than a mapped chunk must not map the artifact"
+        );
+
+        // The control: a resident body that spans a mapped chunk still maps.
+        // The first read makes it resident where the upload left it cold.
+        for _ in 0..2 {
+            let large = get("large", None).await.expect("get request failed");
+            assert_eq!(large.status(), StatusCode::OK);
+            let large = large.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(large.as_ref(), payload.as_slice());
+        }
+        assert!(
+            context.state.metrics.render().contains("path=\"mmap\""),
+            "a resident body of at least one mapped chunk is served from the mapping"
+        );
     }
 
     #[tokio::test]

@@ -13,6 +13,38 @@ use crate::io::PersistentFile;
 
 const READ_CHUNK_BYTES: usize = 512 * 1024;
 
+/// Bytes a runtime worker copies out of the page cache before the reader it is
+/// running yields. A cold chunk hands the worker's queue to another thread,
+/// but a cached one runs on the worker itself, so a caller that loops over
+/// resident bytes without another await would otherwise hold that worker for
+/// as long as the loop runs.
+const CACHED_READ_YIELD_BYTES: usize = 2 * READ_CHUNK_BYTES;
+
+thread_local! {
+    /// Bytes this thread's readers have copied out of the page cache since
+    /// one of them last yielded. The budget belongs to the thread, not to a
+    /// reader: a chunked blob is read through one short reader per chunk, and
+    /// a budget each of them started afresh would never be spent.
+    static CACHED_BYTES_SINCE_YIELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Charges `bytes` of cached reading to this thread and yields to the
+/// scheduler once it has spent [`CACHED_READ_YIELD_BYTES`].
+async fn yield_after_cached_read(bytes: usize) {
+    let spent = CACHED_BYTES_SINCE_YIELD.with(|spent| {
+        let total = spent.get().saturating_add(bytes);
+        spent.set(if total >= CACHED_READ_YIELD_BYTES {
+            0
+        } else {
+            total
+        });
+        total
+    });
+    if spent >= CACHED_READ_YIELD_BYTES {
+        tokio::task::yield_now().await;
+    }
+}
+
 pub struct SegmentReader {
     handle: Arc<PersistentFile>,
     offset: u64,
@@ -55,18 +87,121 @@ impl SegmentReader {
             .min(max_bytes as u64)
             .min(READ_CHUNK_BYTES as u64) as usize;
         let offset = self.offset;
-        let read = || read_chunk_from_file(self.handle.as_std(), offset, len);
-        let bytes = match tokio::runtime::Handle::current().runtime_flavor() {
-            tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(read),
-            _ => read(),
-        }
-        .map_err(io::Error::other)?;
+        // A chunk that is already in the page cache is copied out on this
+        // worker: the kernel refuses that read rather than wait for disk, so
+        // only a cold chunk pays the hand-off below. Both reads fill the same
+        // allocation, which becomes the caller's chunk.
+        let bytes = match read_cached_chunk(&self.handle, offset, len) {
+            Ok(bytes) => {
+                yield_after_cached_read(bytes.len()).await;
+                bytes
+            }
+            Err(buffer) => {
+                let read = || read_chunk_into(self.handle.as_std(), offset, len, buffer);
+                match tokio::runtime::Handle::current().runtime_flavor() {
+                    tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(read),
+                    _ => read(),
+                }
+                .map_err(io::Error::other)?
+            }
+        };
         if bytes.is_empty() {
             return Err(truncated_segment_error(self.remaining));
         }
         self.offset = self.offset.saturating_add(bytes.len() as u64);
         self.remaining = self.remaining.saturating_sub(bytes.len() as u64);
         Ok(bytes)
+    }
+
+    /// Hands out the next chunk of the range without reading it, for a
+    /// caller that reads it into its own buffer ([`FileChunk::read_into`]).
+    /// That read may run on a runtime worker, so the chunk is charged to the
+    /// thread's cached-read budget here, where the reader can still yield.
+    pub async fn next_file_chunk(&mut self, max_bytes: usize) -> io::Result<Option<FileChunk>> {
+        if max_bytes == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "segment read chunk size must be non-zero",
+            ));
+        }
+        if self.pending_read.is_some() || self.buffered.is_some() {
+            return Err(io::Error::other(
+                "owned segment reads cannot follow a pending buffered read",
+            ));
+        }
+        if self.remaining == 0 {
+            return Ok(None);
+        }
+        let len = self
+            .remaining
+            .min(max_bytes as u64)
+            .min(READ_CHUNK_BYTES as u64) as usize;
+        // Yield before the range advances, so a caller that drops this
+        // future at the yield and asks again is handed the same chunk.
+        yield_after_cached_read(len).await;
+        let chunk = FileChunk {
+            handle: self.handle.clone(),
+            offset: self.offset,
+            len,
+        };
+        self.offset = self.offset.saturating_add(len as u64);
+        self.remaining -= len as u64;
+        Ok(Some(chunk))
+    }
+}
+
+/// One chunk of a file-backed range that has not been read yet. Whoever
+/// frames the response reads it straight into the frame, so resident bytes
+/// are copied once out of the page cache rather than into a vector and from
+/// there into the frame.
+pub struct FileChunk {
+    handle: Arc<PersistentFile>,
+    offset: u64,
+    len: usize,
+}
+
+impl FileChunk {
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Appends the chunk's bytes to `dst`, all of them or an error. A
+    /// resident chunk is copied where this runs; anything else takes the
+    /// blocking read, like [`SegmentReader::read_chunk_owned`].
+    pub fn read_into(&self, dst: &mut impl bytes::BufMut) -> io::Result<()> {
+        let spare = dst.chunk_mut();
+        // SAFETY: `spare` is at least `self.len` writable bytes that `dst`
+        // owns, and nothing reads them before `advance_mut` below.
+        if spare.len() >= self.len
+            && unsafe { read_cached(&self.handle, self.offset, spare.as_mut_ptr(), self.len) }
+        {
+            // SAFETY: the kernel initialized `self.len` bytes of `spare`.
+            unsafe { dst.advance_mut(self.len) };
+            return Ok(());
+        }
+
+        let (mut offset, mut remaining) = (self.offset, self.len);
+        while remaining > 0 {
+            let read = || read_chunk_into(self.handle.as_std(), offset, remaining, Vec::new());
+            let bytes = match tokio::runtime::Handle::try_current()
+                .map(|handle| handle.runtime_flavor())
+            {
+                Ok(tokio::runtime::RuntimeFlavor::MultiThread) => tokio::task::block_in_place(read),
+                _ => read(),
+            }
+            .map_err(io::Error::other)?;
+            if bytes.is_empty() {
+                return Err(truncated_segment_error(remaining as u64));
+            }
+            dst.put_slice(&bytes);
+            offset = offset.saturating_add(bytes.len() as u64);
+            remaining -= bytes.len();
+        }
+        Ok(())
     }
 }
 
@@ -146,9 +281,20 @@ fn read_chunk(handle: Arc<PersistentFile>, offset: u64, len: usize) -> Result<Ve
     read_chunk_from_file(handle.as_std(), offset, len)
 }
 
-#[cfg(unix)]
 fn read_chunk_from_file(file: &std::fs::File, offset: u64, len: usize) -> Result<Vec<u8>, String> {
-    let mut bytes = Vec::with_capacity(len);
+    read_chunk_into(file, offset, len, Vec::new())
+}
+
+/// Reads up to `len` bytes at `offset` into `bytes`, which must be empty, and
+/// returns it holding what was read.
+#[cfg(unix)]
+fn read_chunk_into(
+    file: &std::fs::File,
+    offset: u64,
+    len: usize,
+    mut bytes: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    bytes.reserve_exact(len);
     rustix::io::pread(file, rustix::buffer::spare_capacity(&mut bytes), offset)
         .map_err(|error| format!("failed to read segment at offset {offset}: {error}"))?;
     bytes.truncate(len);
@@ -156,12 +302,130 @@ fn read_chunk_from_file(file: &std::fs::File, offset: u64, len: usize) -> Result
 }
 
 #[cfg(windows)]
-fn read_chunk_from_file(file: &std::fs::File, offset: u64, len: usize) -> Result<Vec<u8>, String> {
-    let mut bytes = vec![0; len];
+fn read_chunk_into(
+    file: &std::fs::File,
+    offset: u64,
+    len: usize,
+    mut bytes: Vec<u8>,
+) -> Result<Vec<u8>, String> {
+    bytes.resize(len, 0);
     let read = read_at(file, &mut bytes, offset)
         .map_err(|error| format!("failed to read segment at offset {offset}: {error}"))?;
     bytes.truncate(read);
     Ok(bytes)
+}
+
+/// Set once the kernel refuses `RWF_NOWAIT` outright, so later chunks of
+/// every file skip a system call that cannot succeed.
+#[cfg(target_os = "linux")]
+static CACHED_READS_UNSUPPORTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Reads `len` bytes at `offset` only when every one of them is already in
+/// the page cache, without waiting for disk (`RWF_NOWAIT`). Anything else
+/// (a cold or partly cold range, end of file, an error, a kernel or file
+/// system without the flag) returns the unused allocation, and the caller's
+/// blocking read decides what the chunk is and reports any failure.
+///
+/// A kernel without the flag is remembered for the process and a file system
+/// without it for the file, since one node can keep its segments and its
+/// spool on different file systems.
+fn read_cached_chunk(file: &PersistentFile, offset: u64, len: usize) -> Result<Vec<u8>, Vec<u8>> {
+    let mut bytes = Vec::<u8>::with_capacity(len);
+    // SAFETY: the vector owns `len` bytes of capacity and nothing else
+    // aliases them.
+    if unsafe { read_cached(file, offset, bytes.as_mut_ptr(), len) } {
+        // SAFETY: `read_cached` reported that all `len` bytes are initialized.
+        unsafe { bytes.set_len(len) };
+        Ok(bytes)
+    } else {
+        Err(bytes)
+    }
+}
+
+/// Fills `len` bytes at `dst` from the page cache and returns whether it did;
+/// on `false` those bytes are in an unspecified state.
+///
+/// # Safety
+///
+/// `dst` must be valid for writes of `len` bytes that nothing else reads or
+/// writes during the call.
+#[cfg(target_os = "linux")]
+unsafe fn read_cached(file: &PersistentFile, offset: u64, dst: *mut u8, len: usize) -> bool {
+    use std::{os::fd::AsRawFd as _, sync::atomic::Ordering};
+
+    if CACHED_READS_UNSUPPORTED.load(Ordering::Relaxed) || file.cached_reads_unsupported() {
+        return false;
+    }
+    let Ok(file_offset) = libc::off_t::try_from(offset) else {
+        return false;
+    };
+    let iov = libc::iovec {
+        iov_base: dst.cast(),
+        iov_len: len,
+    };
+    // SAFETY: the caller vouches for the `len` bytes `iov` describes; the
+    // kernel writes at most that many.
+    let read = unsafe {
+        libc::preadv2(
+            file.as_std().as_raw_fd(),
+            &iov,
+            1,
+            file_offset,
+            libc::RWF_NOWAIT,
+        )
+    };
+    if usize::try_from(read) == Ok(len) {
+        return true;
+    }
+    if read < 0 {
+        match io::Error::last_os_error().raw_os_error() {
+            Some(libc::ENOSYS | libc::EINVAL) => {
+                CACHED_READS_UNSUPPORTED.store(true, Ordering::Relaxed);
+                warn_cached_reads_unsupported(file, true);
+            }
+            Some(libc::EOPNOTSUPP) => {
+                file.mark_cached_reads_unsupported();
+                warn_cached_reads_unsupported(file, false);
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Logs that resident chunks are taking the blocking read, once per process
+/// for the kernel and once for the first file whose file system refuses:
+/// nothing else distinguishes that node from one whose reads are cold.
+#[cfg(target_os = "linux")]
+fn warn_cached_reads_unsupported(file: &PersistentFile, refused_by_kernel: bool) {
+    static KERNEL: std::sync::Once = std::sync::Once::new();
+    static FILE_SYSTEM: std::sync::Once = std::sync::Once::new();
+    let (once, refused_by) = if refused_by_kernel {
+        (&KERNEL, "kernel")
+    } else {
+        (&FILE_SYSTEM, "file system")
+    };
+    once.call_once(|| {
+        let path = std::fs::read_link(format!(
+            "/proc/self/fd/{}",
+            std::os::fd::AsRawFd::as_raw_fd(file.as_std())
+        ))
+        .ok();
+        tracing::warn!(
+            refused_by,
+            path = ?path,
+            "page-cache-only reads (RWF_NOWAIT) are not supported here; resident chunks of the files concerned use blocking reads"
+        );
+    });
+}
+
+/// # Safety
+///
+/// Never writes to `dst`; unsafe only to match the Linux signature.
+#[cfg(not(target_os = "linux"))]
+unsafe fn read_cached(_: &PersistentFile, _: u64, _: *mut u8, _: usize) -> bool {
+    false
 }
 
 fn truncated_segment_error(remaining: u64) -> io::Error {
@@ -183,6 +447,251 @@ mod tests {
     use std::{os::unix::fs::FileExt as _, sync::Arc, time::Duration};
 
     use super::*;
+
+    async fn persistent_file(bytes: &[u8]) -> (tempfile::TempDir, Arc<PersistentFile>) {
+        let directory = tempfile::tempdir().expect("create temp dir");
+        let controller = crate::io::IoController::new(
+            crate::metrics::Metrics::new("eu-west".into(), "acme".into()),
+            1,
+            Duration::from_secs(1),
+            vec![directory.path().to_path_buf()],
+        )
+        .expect("controller should initialize");
+        let path = directory.path().join("segment");
+        std::fs::write(&path, bytes).expect("write segment");
+        let file = controller
+            .open_persistent_read_file(&path)
+            .await
+            .expect("segment should open");
+        (directory, Arc::new(file))
+    }
+
+    fn patterned(len: usize) -> Vec<u8> {
+        (0..len).map(|index| (index * 31 % 251) as u8).collect()
+    }
+
+    async fn read_to_end(reader: &mut SegmentReader, max_bytes: usize) -> io::Result<Vec<u8>> {
+        let mut read = Vec::new();
+        loop {
+            let chunk = reader.read_chunk_owned(max_bytes).await?;
+            if chunk.is_empty() {
+                return Ok(read);
+            }
+            assert!(chunk.len() <= max_bytes.min(READ_CHUNK_BYTES));
+            read.extend_from_slice(&chunk);
+        }
+    }
+
+    // Long enough to cross the cached-read yield budget more than once, with
+    // an unaligned start and a ragged final chunk.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn owned_reads_return_exactly_their_range_in_order() {
+        let bytes = patterned(5 * READ_CHUNK_BYTES + 1_234);
+        let (_directory, file) = persistent_file(&bytes).await;
+        let (start, end) = (4_099, bytes.len() - 77);
+
+        let mut reader = SegmentReader::new(file.clone(), start as u64, (end - start) as u64);
+        assert_eq!(
+            read_to_end(&mut reader, READ_CHUNK_BYTES).await.unwrap(),
+            bytes[start..end]
+        );
+        let mut reader = SegmentReader::new(file, start as u64, (end - start) as u64);
+        assert_eq!(
+            read_to_end(&mut reader, 10_007).await.unwrap(),
+            bytes[start..end]
+        );
+    }
+
+    /// Whether page-cache-only reads work where the test's files live. The
+    /// file must be resident, which a file that was just written is. tmpfs
+    /// on older kernels refuses the flag; a run there covers only the
+    /// blocking read and says so, since it would otherwise pass without
+    /// having run what it is named for. Point `TMPDIR` at a disk to cover it.
+    #[cfg(target_os = "linux")]
+    fn cached_reads_are_supported(file: &PersistentFile) -> bool {
+        let supported = read_cached_chunk(file, 0, 1).is_ok();
+        if !supported {
+            eprintln!(
+                "skipped: the temporary directory's file system refuses page-cache-only reads"
+            );
+        }
+        supported
+    }
+
+    #[cfg(target_os = "linux")]
+    fn drop_cached_pages(file: &PersistentFile, offset: usize, len: usize) {
+        rustix::fs::fsync(file.as_std()).expect("sync segment");
+        rustix::fs::fadvise(
+            file.as_std(),
+            offset as u64,
+            std::num::NonZeroU64::new(len as u64),
+            rustix::fs::Advice::DontNeed,
+        )
+        .expect("drop cached pages");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn cached_reads_return_resident_chunks_and_nothing_else() {
+        let bytes = patterned(2 * READ_CHUNK_BYTES);
+        let (_directory, file) = persistent_file(&bytes).await;
+        if !cached_reads_are_supported(&file) {
+            return;
+        }
+
+        assert_eq!(
+            read_cached_chunk(&file, 4_099, READ_CHUNK_BYTES),
+            Ok(bytes[4_099..4_099 + READ_CHUNK_BYTES].to_vec()),
+            "a resident chunk is read without the blocking fallback"
+        );
+        // A chunk that runs past the end of the file is the blocking read's
+        // to report, not a short chunk.
+        assert_eq!(
+            read_cached_chunk(&file, READ_CHUNK_BYTES as u64 + 1, READ_CHUNK_BYTES)
+                .map_err(|buffer| buffer.len()),
+            Err(0)
+        );
+
+        // Drop a few pages from the middle of a chunk. The kernel may keep
+        // pages it was asked to drop, so the chunk is either refused whole or
+        // returned whole; a prefix of it is never passed off as the chunk.
+        drop_cached_pages(&file, 64 * 4_096, 16 * 4_096);
+        match read_cached_chunk(&file, 0, READ_CHUNK_BYTES) {
+            Ok(chunk) => assert_eq!(chunk, bytes[..READ_CHUNK_BYTES]),
+            Err(buffer) => assert!(buffer.is_empty()),
+        }
+        let mut reader = SegmentReader::new(file, 0, bytes.len() as u64);
+        assert_eq!(
+            read_to_end(&mut reader, READ_CHUNK_BYTES).await.unwrap(),
+            bytes
+        );
+    }
+
+    // Pages the kernel has dropped take the blocking read, alternating with
+    // chunks that are still resident.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn owned_reads_return_the_same_bytes_after_their_pages_are_dropped() {
+        let bytes = patterned(3 * READ_CHUNK_BYTES + 5);
+        let (_directory, file) = persistent_file(&bytes).await;
+        let mut reader = SegmentReader::new(file.clone(), 0, bytes.len() as u64);
+        assert_eq!(
+            read_to_end(&mut reader, READ_CHUNK_BYTES).await.unwrap(),
+            bytes
+        );
+
+        for chunk in [0, 2] {
+            drop_cached_pages(&file, chunk * READ_CHUNK_BYTES, READ_CHUNK_BYTES);
+        }
+        let mut reader = SegmentReader::new(file, 0, bytes.len() as u64);
+        assert_eq!(
+            read_to_end(&mut reader, READ_CHUNK_BYTES).await.unwrap(),
+            bytes
+        );
+    }
+
+    // The framer's read: every byte of the chunk or an error, whether the
+    // chunk is resident, dropped, or the destination has no room to read into.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn unread_chunks_are_read_whole_into_the_callers_buffer() {
+        let bytes = patterned(2 * READ_CHUNK_BYTES + 300);
+        let (_directory, file) = persistent_file(&bytes).await;
+        let chunks = |file: Arc<PersistentFile>, range_len: usize| async move {
+            let mut reader = SegmentReader::new(file, 100, range_len as u64);
+            let mut chunks = Vec::new();
+            while let Some(chunk) = reader.next_file_chunk(READ_CHUNK_BYTES).await.unwrap() {
+                assert!(!chunk.is_empty() && chunk.len() <= READ_CHUNK_BYTES);
+                chunks.push(chunk);
+            }
+            chunks
+        };
+
+        for drop_pages in [false, true] {
+            if drop_pages {
+                drop_cached_pages(&file, READ_CHUNK_BYTES, READ_CHUNK_BYTES);
+            }
+            let mut framed = bytes::BytesMut::from(&b"head"[..]);
+            let mut unreserved = Vec::new();
+            for chunk in chunks(file.clone(), bytes.len() - 100).await {
+                framed.reserve(chunk.len());
+                chunk.read_into(&mut framed).unwrap();
+                chunk.read_into(&mut unreserved).unwrap();
+            }
+            assert_eq!(framed[..4], b"head"[..]);
+            assert_eq!(framed[4..], bytes[100..]);
+            assert_eq!(unreserved, bytes[100..]);
+        }
+
+        let past_the_end = chunks(file, bytes.len() + 4_096).await;
+        let mut framed = Vec::new();
+        let error = past_the_end
+            .iter()
+            .find_map(|chunk| chunk.read_into(&mut framed).err())
+            .expect("a range past the end of the file is a truncated segment");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    // A chunked blob is read through one short reader per chunk with nothing
+    // else to await in between, so the yield budget has to span readers. On
+    // this single-threaded runtime the other task runs only when the reading
+    // one yields.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn resident_reads_through_many_short_readers_yield_to_other_tasks() {
+        const READER_BYTES: usize = 64 * 1_024;
+        let bytes = patterned(8 * CACHED_READ_YIELD_BYTES);
+        let (_directory, file) = persistent_file(&bytes).await;
+        if !cached_reads_are_supported(&file) {
+            return;
+        }
+        let polls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let other_task = tokio::spawn({
+            let polls = polls.clone();
+            async move {
+                loop {
+                    polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    tokio::task::yield_now().await;
+                }
+            }
+        });
+
+        let mut read = Vec::with_capacity(bytes.len());
+        for offset in (0..bytes.len()).step_by(READER_BYTES) {
+            let mut reader = SegmentReader::new(file.clone(), offset as u64, READER_BYTES as u64);
+            read.extend(reader.read_chunk_owned(READER_BYTES).await.unwrap());
+        }
+        other_task.abort();
+
+        assert_eq!(read, bytes);
+        // One yield per budget of resident bytes, less the pages the kernel
+        // may have dropped under the test.
+        assert!(
+            polls.load(std::sync::atomic::Ordering::Relaxed) >= 4,
+            "reading {} resident bytes let the other task run only {} times",
+            bytes.len(),
+            polls.load(std::sync::atomic::Ordering::Relaxed)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn owned_reads_report_a_file_shorter_than_their_range() {
+        let bytes = patterned(READ_CHUNK_BYTES + 100);
+        let (_directory, file) = persistent_file(&bytes).await;
+        let mut reader = SegmentReader::new(file, 0, bytes.len() as u64 + 4_096);
+
+        let first = reader.read_chunk_owned(READ_CHUNK_BYTES).await.unwrap();
+        assert_eq!(first, bytes[..READ_CHUNK_BYTES]);
+        // The rest of the file is shorter than the chunk asked for: it comes
+        // back as what the file holds, never padded to the requested length.
+        let tail = reader.read_chunk_owned(READ_CHUNK_BYTES).await.unwrap();
+        assert_eq!(tail, bytes[READ_CHUNK_BYTES..]);
+        let error = reader
+            .read_chunk_owned(READ_CHUNK_BYTES)
+            .await
+            .expect_err("a range past the end of the file is a truncated segment");
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 16)]
     #[ignore = "performance benchmark run manually"]

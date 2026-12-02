@@ -64,7 +64,9 @@ use crate::{
     multipart::{error::MultipartError, part::MultipartPart, upload::MultipartUpload},
     reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_key, recipe_referenced_blob_keys},
     segment::{
-        generation::SegmentGeneration, reader::SegmentReader, reference::SegmentReference,
+        generation::SegmentGeneration,
+        reader::{FileChunk, SegmentReader},
+        reference::SegmentReference,
         state::SegmentState,
     },
     startup::RecoveryError,
@@ -521,7 +523,67 @@ pub enum ArtifactReader {
     FileRange(SegmentReader),
 }
 
+/// One chunk of an artifact on its way into a response frame: bytes already
+/// in memory, or a file range the framer reads itself.
+pub enum ArtifactChunk {
+    Owned(Vec<u8>),
+    File(FileChunk),
+}
+
+impl ArtifactChunk {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Owned(bytes) => bytes.len(),
+            Self::File(chunk) => chunk.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Appends the chunk's bytes to `dst`, reading a file range straight
+    /// into it. `dst` needs [`ArtifactChunk::len`] bytes of spare capacity
+    /// for that read to skip the intermediate copy.
+    pub fn write_into(&self, dst: &mut impl bytes::BufMut) -> std::io::Result<()> {
+        match self {
+            Self::Owned(bytes) => {
+                dst.put_slice(bytes);
+                Ok(())
+            }
+            Self::File(chunk) => chunk.read_into(dst),
+        }
+    }
+
+    pub fn into_bytes(self) -> std::io::Result<Vec<u8>> {
+        match self {
+            Self::Owned(bytes) => Ok(bytes),
+            Self::File(chunk) => {
+                let mut bytes = Vec::with_capacity(chunk.len());
+                chunk.read_into(&mut bytes)?;
+                Ok(bytes)
+            }
+        }
+    }
+}
+
 impl ArtifactReader {
+    /// The next chunk of at most `max_bytes`, or `None` at the end. Unlike
+    /// [`ArtifactReader::read_chunk_owned`], a file-backed chunk is left for
+    /// the caller to read into the buffer it is filling.
+    pub async fn next_chunk(&mut self, max_bytes: usize) -> std::io::Result<Option<ArtifactChunk>> {
+        match self {
+            Self::Inline { .. } => {
+                let bytes = self.read_chunk_owned(max_bytes).await?;
+                Ok((!bytes.is_empty()).then_some(ArtifactChunk::Owned(bytes)))
+            }
+            Self::FileRange(reader) => Ok(reader
+                .next_file_chunk(max_bytes)
+                .await?
+                .map(ArtifactChunk::File)),
+        }
+    }
+
     pub async fn read_chunk_owned(&mut self, max_bytes: usize) -> std::io::Result<Vec<u8>> {
         if max_bytes == 0 {
             return Err(std::io::Error::new(
@@ -2905,13 +2967,8 @@ impl Store {
         let pending: Vec<usize> = if self.segment_ring_is_aging() {
             (0..keys.len()).collect()
         } else {
-            (0..keys.len())
-                .filter(|&index| {
-                    let cached = self.existence_cache_contains(id(index));
-                    present[index] = cached;
-                    !cached
-                })
-                .collect()
+            self.existence_cache.contains_many(id, &mut present);
+            (0..keys.len()).filter(|&index| !present[index]).collect()
         };
 
         let manifests = self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
@@ -2972,11 +3029,63 @@ impl Store {
             .collect()
     }
 
+    /// Batched [`Store::fetch_artifact_for_serving`] for `BatchReadBlobs`,
+    /// answering the same per key: one manifest-cache lock and one RocksDB
+    /// multi-get resolve the batch, and one segment-state snapshot queues the
+    /// promotion of every blob served from an Old segment.
+    ///
+    /// Unlike the presence scan, rows read from RocksDB are admitted to the
+    /// manifest cache, as the per-key path admits them: these are the blobs a
+    /// client is reading.
+    pub fn fetch_artifacts_for_serving(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        keys: &[&str],
+    ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
+        let ids: Vec<[u8; 64]> = keys
+            .iter()
+            .map(|key| {
+                let mut id = [0_u8; 64];
+                artifact_storage_id_in(&mut id, producer, &self.tenant_id, namespace_id, key);
+                id
+            })
+            .collect();
+        let manifests = self.manifests_retained_batch_with(
+            ids.iter().map(artifact_id_str),
+            ManifestBatchAdmission::Admit,
+        )?;
+        let segment_state = self.segment_state_snapshot();
+        for manifest in manifests.iter().flatten() {
+            if let Some(segment_id) = manifest.segment_id.as_deref()
+                && segment_state.generations.get(segment_id) == Some(&SegmentGeneration::Old)
+            {
+                self.enqueue_promotion(&manifest.artifact_id, RefreshTrigger::Serve);
+            }
+        }
+        Ok(manifests)
+    }
+
     /// [`Store::manifest_retained`] for many ids under one manifest-cache lock
     /// and one RocksDB multi-get, without admitting the rows it reads.
     fn manifests_retained_batch<'a>(
         &self,
         artifact_ids: impl ExactSizeIterator<Item = &'a str>,
+    ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
+        self.manifests_retained_batch_with(artifact_ids, ManifestBatchAdmission::Skip)
+    }
+
+    /// Resolves many manifests under one manifest-cache lock and one RocksDB
+    /// multi-get, in request order.
+    ///
+    /// Counts each id the cache could not answer as one miss, repeats of an
+    /// id included, but reads and admits a repeated id once. Nothing is
+    /// admitted when the read fails, and an admitting lookup counts nothing
+    /// either, so its caller's per-key retry does not count the batch twice.
+    fn manifests_retained_batch_with<'a>(
+        &self,
+        artifact_ids: impl ExactSizeIterator<Item = &'a str>,
+        admission: ManifestBatchAdmission,
     ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
         let mut manifests = Vec::with_capacity(artifact_ids.len());
         let mut misses = Vec::new();
@@ -2993,24 +3102,79 @@ impl Store {
                 manifests.push(manifest);
             }
         }
-        let metrics = self.io.metrics();
-        metrics.record_manifest_cache_lookups("hit", (manifests.len() - misses.len()) as u64);
-        metrics.record_manifest_cache_lookups("miss", misses.len() as u64);
+        let (hits, missed) = (manifests.len() - misses.len(), misses.len());
+        let record_lookups = || {
+            let metrics = self.io.metrics();
+            metrics.record_manifest_cache_lookups("hit", hits as u64);
+            metrics.record_manifest_cache_lookups("miss", missed as u64);
+        };
         if misses.is_empty() {
+            record_lookups();
             return Ok(manifests);
         }
 
+        // Repeats of a missed id take the first occurrence's row.
+        let mut first_miss = HashMap::with_capacity_and_hasher(misses.len(), ArtifactIdBuildHasher);
+        let mut repeats = Vec::new();
+        misses.retain(
+            |&(index, artifact_id)| match first_miss.entry(artifact_id) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(index);
+                    true
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    repeats.push((index, *entry.get()));
+                    false
+                }
+            },
+        );
         let rows = self.db.batched_multi_get_cf(
             self.cf(ROCKSDB_CF_MANIFESTS),
             misses.iter().map(|(_, artifact_id)| artifact_id.as_bytes()),
             false,
         );
-        for ((index, artifact_id), row) in misses.into_iter().zip(rows) {
-            let row =
-                row.map_err(|error| format!("failed to read manifest from RocksDB: {error}"))?;
-            if let Some(bytes) = row {
-                manifests[index] = Some(Arc::new(decode_manifest_record(artifact_id, &bytes)?));
+        let mut read = Vec::new();
+        let decoded = misses.into_iter().zip(rows).try_for_each(
+            |((index, artifact_id), row)| -> Result<(), String> {
+                let row =
+                    row.map_err(|error| format!("failed to read manifest from RocksDB: {error}"))?;
+                if let Some(bytes) = row {
+                    manifests[index] = Some(Arc::new(decode_manifest_record(artifact_id, &bytes)?));
+                    read.push(index);
+                }
+                Ok(())
+            },
+        );
+        if let Err(error) = decoded {
+            // A presence scan fails as a whole, so its lookups are counted
+            // here. A serving lookup is retried per key, which counts them.
+            if admission == ManifestBatchAdmission::Skip {
+                record_lookups();
             }
+            return Err(error);
+        }
+        for (index, first) in repeats {
+            manifests[index] = manifests[first].clone();
+        }
+        record_lookups();
+        if admission == ManifestBatchAdmission::Admit && !read.is_empty() {
+            if !self.memory.allow_manifest_cache_admission() {
+                for _ in &read {
+                    self.record_manifest_cache_pressure_skip();
+                }
+                return Ok(manifests);
+            }
+            let mut cache = self
+                .manifest_cache
+                .lock()
+                .expect("manifest cache lock poisoned");
+            for index in read {
+                if let Some(manifest) = &manifests[index] {
+                    let result = cache.insert_retained(manifest.clone());
+                    self.record_manifest_cache_insert(result);
+                }
+            }
+            self.record_manifest_cache_state(&cache);
         }
         Ok(manifests)
     }
@@ -11640,24 +11804,8 @@ impl LinkedAccessOrder {
 
     fn touch(&mut self, key: Arc<str>, previous: Option<u64>) -> u64 {
         if let Some(id) = previous {
-            let tail = self.tail;
-            let entry = self.node_mut(id);
-            entry.key = Some(key);
-            if id == tail {
-                return id;
-            }
-            let previous = entry.previous;
-            let next = entry.next;
-            entry.previous = tail;
-            entry.next = 0;
-            if previous == 0 {
-                self.head = next;
-            } else {
-                self.node_mut(previous).next = next;
-            }
-            self.node_mut(next).previous = previous;
-            self.node_mut(self.tail).next = id;
-            self.tail = id;
+            self.node_mut(id).key = Some(key);
+            self.touch_existing(id);
             return id;
         }
         let id = self.allocate(key);
@@ -11668,6 +11816,28 @@ impl LinkedAccessOrder {
         }
         self.tail = id;
         id
+    }
+
+    /// Marks a linked node as most recently used without replacing its key,
+    /// so a cache hit neither clones nor drops the shared key.
+    fn touch_existing(&mut self, id: u64) {
+        let tail = self.tail;
+        if id == tail {
+            return;
+        }
+        let entry = self.node_mut(id);
+        let previous = entry.previous;
+        let next = entry.next;
+        entry.previous = tail;
+        entry.next = 0;
+        if previous == 0 {
+            self.head = next;
+        } else {
+            self.node_mut(previous).next = next;
+        }
+        self.node_mut(next).previous = previous;
+        self.node_mut(tail).next = id;
+        self.tail = id;
     }
 
     fn unlink(&mut self, id: u64) -> Option<Arc<str>> {
@@ -11832,8 +12002,35 @@ impl ShardedExistenceCache {
         }
     }
 
+    fn shard_index(artifact_id: &str) -> usize {
+        // The map inside a shard indexes with the low bits and tags with the
+        // top seven, so the shard takes bits from neither.
+        ((artifact_id_hash(artifact_id) >> 40) % EXISTENCE_CACHE_SHARDS as u64) as usize
+    }
+
     fn shard(&self, artifact_id: &str) -> &StdMutex<ExistenceCache> {
-        &self.shards[(stripe_hash(artifact_id) % EXISTENCE_CACHE_SHARDS as u64) as usize]
+        &self.shards[Self::shard_index(artifact_id)]
+    }
+
+    /// [`ShardedExistenceCache::contains`] for a batch: `present[index]`
+    /// receives the answer for `id(index)`. A batch spreads over every shard,
+    /// so answering it id by id moved each shard's lock between cores once per
+    /// id; this takes each shard's lock once and answers that shard's ids in
+    /// request order, which leaves every shard's recency order as it was.
+    fn contains_many<'a>(&self, id: impl Fn(usize) -> &'a str, present: &mut [bool]) {
+        let mut by_shard: Vec<(usize, usize)> = (0..present.len())
+            .map(|index| (Self::shard_index(id(index)), index))
+            .collect();
+        by_shard.sort_unstable();
+        let now = Instant::now();
+        for shard_ids in by_shard.chunk_by(|left, right| left.0 == right.0) {
+            let mut shard = self.shards[shard_ids[0].0]
+                .lock()
+                .expect("existence cache lock poisoned");
+            for &(_, index) in shard_ids {
+                present[index] = shard.contains_at(id(index), now);
+            }
+        }
     }
 
     fn contains(&self, artifact_id: &str) -> bool {
@@ -11873,10 +12070,58 @@ impl ShardedExistenceCache {
 }
 
 struct ExistenceCache {
-    entries: HashMap<Arc<str>, CachedExistence>,
-    access: AccessOrder,
+    entries: HashMap<Arc<str>, CachedExistence, ArtifactIdBuildHasher>,
+    access: LinkedAccessOrder,
     capacity: usize,
     ttl: Duration,
+}
+
+/// Hashes artifact storage ids eight bytes at a time, without a key. Every id
+/// is the hex of a SHA-256 over the producer, this node's tenant, the
+/// namespace and the key (`artifact_storage_id`), so ids spread evenly on
+/// their own and the keyed SipHash the default hasher runs over all 64 bytes
+/// cost more than the lookup it protected. A writer can still search offline
+/// for keys whose ids share a bucket; what that buys is slower lookups in one
+/// shard, whose size the cache's capacity bounds.
+#[derive(Clone, Copy, Default)]
+struct ArtifactIdBuildHasher;
+
+impl std::hash::BuildHasher for ArtifactIdBuildHasher {
+    type Hasher = ArtifactIdHasher;
+
+    fn build_hasher(&self) -> ArtifactIdHasher {
+        ArtifactIdHasher(0)
+    }
+}
+
+struct ArtifactIdHasher(u64);
+
+impl std::hash::Hasher for ArtifactIdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_le_bytes(chunk.try_into().expect("chunk is eight bytes"));
+            self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+        for &byte in chunks.remainder() {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    // Multiplication only carries upwards, so fold the high half down for the
+    // low bits the map indexes with.
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+fn artifact_id_hash(artifact_id: &str) -> u64 {
+    use std::hash::Hasher as _;
+
+    let mut hasher = ArtifactIdHasher(0);
+    hasher.write(artifact_id.as_bytes());
+    hasher.finish()
 }
 
 struct CachedExistence {
@@ -11888,6 +12133,14 @@ struct CachedManifest {
     manifest: Arc<ArtifactManifest>,
     size_bytes: usize,
     access_order: u64,
+}
+
+/// Whether a batched manifest lookup admits the rows it read from RocksDB to
+/// the manifest cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManifestBatchAdmission {
+    Admit,
+    Skip,
 }
 
 enum ManifestCacheInsertResult {
@@ -12032,44 +12285,44 @@ fn row_budget_bytes(limit_bytes: usize) -> usize {
 impl ExistenceCache {
     fn new(capacity: usize, ttl: Duration) -> Self {
         Self {
-            entries: HashMap::new(),
-            access: AccessOrder::new(),
+            entries: HashMap::default(),
+            access: LinkedAccessOrder::new(),
             capacity,
             ttl,
         }
     }
 
     fn contains(&mut self, artifact_id: &str) -> bool {
-        let Some((key, inserted_at, previous_order)) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, entry)| (key.clone(), entry.inserted_at, entry.access_order))
-        else {
+        self.contains_at(artifact_id, Instant::now())
+    }
+
+    fn contains_at(&mut self, artifact_id: &str, now: Instant) -> bool {
+        let Some(entry) = self.entries.get(artifact_id) else {
             return false;
         };
-        if Instant::now().duration_since(inserted_at) > self.ttl {
+        let access_order = entry.access_order;
+        if now.saturating_duration_since(entry.inserted_at) > self.ttl {
             self.entries.remove(artifact_id);
-            self.access.forget(previous_order);
+            self.access.forget(access_order);
             return false;
         }
-        let access_order = self.access.touch(key, Some(previous_order));
-        if let Some(entry) = self.entries.get_mut(artifact_id) {
-            entry.access_order = access_order;
-        }
+        self.access.touch_existing(access_order);
         true
     }
 
     fn insert(&mut self, artifact_id: &str) {
-        let (key, previous_order) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, entry)| (key.clone(), Some(entry.access_order)))
-            .unwrap_or_else(|| (Arc::from(artifact_id), None));
-        let access_order = self.access.touch(key.clone(), previous_order);
+        let inserted_at = Instant::now();
+        if let Some(entry) = self.entries.get_mut(artifact_id) {
+            entry.inserted_at = inserted_at;
+            self.access.touch_existing(entry.access_order);
+            return;
+        }
+        let key: Arc<str> = Arc::from(artifact_id);
+        let access_order = self.access.touch(key.clone(), None);
         self.entries.insert(
             key,
             CachedExistence {
-                inserted_at: Instant::now(),
+                inserted_at,
                 access_order,
             },
         );
@@ -15455,6 +15708,94 @@ mod tests {
         }
     }
 
+    // A batch answers, and refreshes recency, exactly as its ids looked up
+    // one at a time would.
+    #[test]
+    fn existence_cache_batch_lookup_matches_per_id_lookups() {
+        let ids: Vec<String> = (0..256)
+            .map(|index| {
+                artifact_storage_id(
+                    ArtifactProducer::Reapi,
+                    "tenant",
+                    "ios",
+                    &format!("blob/{index}"),
+                )
+            })
+            .collect();
+        let caches = [(); 2].map(|()| {
+            ShardedExistenceCache::new(EXISTENCE_CACHE_SHARDS * 3, Duration::from_secs(60))
+        });
+        let [batched, per_id] = &caches;
+        for cache in &caches {
+            for id in ids.iter().step_by(2) {
+                cache.insert(id);
+            }
+        }
+
+        // Every id, present or not, then some of them again.
+        let lookups: Vec<&str> = ids.iter().chain(&ids[..40]).map(String::as_str).collect();
+        let mut present = vec![false; lookups.len()];
+        batched.contains_many(|index| lookups[index], &mut present);
+        let expected: Vec<bool> = lookups.iter().map(|id| per_id.contains(id)).collect();
+        assert_eq!(present, expected);
+        assert!(present.contains(&true) && present.contains(&false));
+
+        // The lookups left both caches evicting in the same order.
+        for cache in &caches {
+            for id in ids.iter().skip(1).step_by(2).take(96) {
+                cache.insert(id);
+            }
+        }
+        // Entries past their lifetime are dropped by a batch as they are by
+        // a lookup, and nothing else is.
+        for cache in &caches {
+            for id in ids.iter().step_by(3) {
+                let mut shard = cache.shard(id).lock().expect("existence cache lock");
+                if let Some(entry) = shard.entries.get_mut(id.as_str()) {
+                    entry.inserted_at = entry
+                        .inserted_at
+                        .checked_sub(Duration::from_secs(120))
+                        .expect("the monotonic clock is older than two lifetimes");
+                }
+            }
+        }
+        let lookups: Vec<&str> = ids.iter().step_by(5).map(String::as_str).collect();
+        let mut present = vec![false; lookups.len()];
+        batched.contains_many(|index| lookups[index], &mut present);
+        let expected: Vec<bool> = lookups.iter().map(|id| per_id.contains(id)).collect();
+        assert_eq!(present, expected);
+        for id in &ids {
+            assert_eq!(batched.contains(id), per_id.contains(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn existence_cache_reinsert_refreshes_recency_and_ttl() {
+        let ttl = Duration::from_secs(1);
+        let mut cache = ExistenceCache::new(3, ttl);
+        for id in ["a", "b", "c"] {
+            cache.insert(id);
+        }
+        // Age every entry past its lifetime without sleeping.
+        for entry in cache.entries.values_mut() {
+            entry.inserted_at = entry
+                .inserted_at
+                .checked_sub(ttl * 2)
+                .expect("the monotonic clock is older than two lifetimes");
+        }
+        // Noting "a" again makes "b" the least recently used and restarts
+        // "a"'s lifetime.
+        cache.insert("a");
+        cache.insert("d");
+        assert!(!cache.contains("b"), "LRU entry should have been evicted");
+        assert!(
+            cache.contains("a"),
+            "a re-noted entry outlives its first TTL"
+        );
+        assert!(!cache.contains("c"), "an entry noted once still expires");
+        assert_eq!(cache.access.len, cache.entries.len());
+    }
+
     #[test]
     #[ignore = "performance benchmark run manually"]
     fn existence_cache_shared_key_benchmark() {
@@ -15540,7 +15881,7 @@ mod tests {
         }
         assert_eq!(cache.entries.len(), capacity);
         assert_eq!(
-            cache.access.order.len(),
+            cache.access.len,
             cache.entries.len(),
             "access-order index must mirror the entry map exactly"
         );
@@ -19298,6 +19639,179 @@ mod tests {
             vec![false],
             "a blob whose segment left the ring must not be vouched for"
         );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_matches_the_per_key_answer() {
+        let (_temp_dir, _config, store) = temp_store();
+        store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/segment",
+                "application/octet-stream",
+                b"segment",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store
+            .persist_inline_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/inline",
+                "application/octet-stream",
+                b"inline",
+            )
+            .await
+            .expect("failed to persist inline artifact");
+        let keys = [
+            "blob/segment",
+            "blob/absent",
+            "blob/inline",
+            "blob/segment",
+            "blob/absent",
+        ];
+
+        for manifest_cache_is_warm in [false, true] {
+            if !manifest_cache_is_warm {
+                store.trim_manifest_cache_to(0, "test");
+            }
+            let batched = store
+                .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "ios", &keys)
+                .expect("batched lookup should succeed");
+            let mut per_key = Vec::new();
+            for key in keys {
+                per_key.push(
+                    store
+                        .fetch_artifact_for_serving_retained(ArtifactProducer::Reapi, "ios", key)
+                        .await
+                        .expect("per-key lookup should succeed"),
+                );
+            }
+            assert_eq!(
+                batched
+                    .iter()
+                    .map(|manifest| manifest.is_some())
+                    .collect::<Vec<_>>(),
+                vec![true, false, true, true, false]
+            );
+            assert_eq!(batched, per_key);
+        }
+        assert!(
+            store
+                .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "android", &keys)
+                .expect("batched lookup should succeed")
+                .iter()
+                .all(Option::is_none),
+            "another namespace's keys must not resolve"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_admits_the_manifests_it_reads() {
+        let (_temp_dir, _config, store) = temp_store();
+        let manifest = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/served",
+                "application/octet-stream",
+                b"served",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store.trim_manifest_cache_to(0, "test");
+
+        let served = store
+            .fetch_artifacts_for_serving(
+                ArtifactProducer::Reapi,
+                "ios",
+                &["blob/served", "blob/served"],
+            )
+            .expect("batched lookup should succeed");
+
+        assert!(
+            Arc::ptr_eq(
+                served[0].as_ref().expect("first occurrence"),
+                served[1].as_ref().expect("repeat")
+            ),
+            "a repeated digest is read once"
+        );
+        assert_eq!(
+            store.manifest_cache_get(&manifest.artifact_id),
+            Some(manifest),
+            "a served manifest is cached, as the per-key serving lookup caches it"
+        );
+        let metrics = store.io.metrics().render();
+        assert!(
+            !metrics.lines().any(|line| {
+                line.starts_with("kura_manifest_cache_admissions")
+                    && line.contains("result=\"updated\"")
+            }),
+            "a repeated digest is admitted once, not admitted and then replaced"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_skips_admission_under_memory_pressure() {
+        let (_temp_dir, _config, store) =
+            temp_store_at_pressure(crate::memory::MemoryPressure::Constrained);
+        let manifest = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/served",
+                "application/octet-stream",
+                b"served",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store.trim_manifest_cache_to(0, "test");
+
+        let served = store
+            .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "ios", &["blob/served"])
+            .expect("batched lookup should succeed");
+
+        assert_eq!(served[0].as_deref(), Some(&manifest));
+        assert!(
+            store.manifest_cache_get(&manifest.artifact_id).is_none(),
+            "a node under memory pressure answers without growing the manifest cache"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_queues_the_promotion_of_aged_blobs() {
+        let (_temp_dir, _config, store) = temp_store();
+        let aged_id = store_with_one_aged_blob(&store).await;
+        store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-live",
+                "application/octet-stream",
+                b"live",
+            )
+            .await
+            .expect("failed to persist artifact");
+
+        let served = store
+            .fetch_artifacts_for_serving(
+                ArtifactProducer::Reapi,
+                "ios",
+                &["blob-aged", "blob-absent", "blob-live", "blob-aged"],
+            )
+            .expect("batched lookup should succeed");
+
+        assert_eq!(
+            served
+                .iter()
+                .map(|manifest| manifest.is_some())
+                .collect::<Vec<_>>(),
+            vec![true, false, true, true]
+        );
+        let queue = store.promotion_queue.lock().expect("queue lock");
+        assert_eq!(queue.depth(), 1, "only the aged blob is queued, once");
+        assert_eq!(queue.pending.get(&aged_id), Some(&RefreshTrigger::Serve));
     }
 
     #[tokio::test]
