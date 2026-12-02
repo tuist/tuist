@@ -9,7 +9,7 @@ the workflow never merges it automatically.
 ## Access
 
 - Create a dedicated Atlas inference token bound to a profile that supports
-  non-streaming OpenAI-compatible Chat Completions and JSON-array output. Do not
+  non-streaming OpenAI-compatible Chat Completions and strict JSON-schema array responses. Do not
   use Atlas's internal `inference` role token: its 1,200-token output cap is too
   small for whole gettext, Apple strings, and Android catalogs.
 - Store that token as the GitHub repository secret `L10N_ATLAS_API_KEY`. Never put
@@ -32,6 +32,10 @@ Optional translation caching through Struo is disabled in this workflow; root
 `struo.toml` remains the Atlas application's build-cache configuration and is not
 reused for translations. The completion timeout defaults to 600 seconds and can
 be overridden with `L10N_REQUEST_TIMEOUT_SECONDS`.
+
+The workflow enables `L10N_STRUCTURED_OUTPUT=true` for Atlas to constrain each
+response to the requested batch length. l10n still validates the response and
+catalog before accepting it; existing validated memory remains reusable.
 
 On translation failure, the workflow retains the plan and validated unit-cache
 JSON as a seven-day diagnostic artifact. These contain only translations of this

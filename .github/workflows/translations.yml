@@ -27,6 +27,7 @@ jobs:
       pull-requests: write
     env:
       L10N_API_URL: https://atlas.tuist.dev/inference/v1
+      L10N_STRUCTURED_OUTPUT: 'true'
       L10N_VERIFIED_MODEL: ${{ inputs.verified_model }}
     steps:
       - uses: actions/checkout@v7
@@ -80,9 +81,9 @@ jobs:
 
       - name: Translate and open PR
         id: translate
-        uses: tuist/l10n@0.1.6
+        uses: tuist/l10n@0.1.7
         with:
-          version: 0.1.6
+          version: 0.1.7
           api-url: ${{ env.L10N_API_URL }}
           api-key: ${{ !inputs.verified_model && secrets.L10N_ATLAS_API_KEY || '' }}
           # Translation memory/build caching is separate from Atlas inference.
