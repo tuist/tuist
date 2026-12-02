@@ -182,6 +182,8 @@ jobs:
         run: bash infra/helm/k8s-monitoring/test-runner-queue-time-alert.sh
       - name: Test runner 16 vCPU queue alert
         run: bash infra/helm/k8s-monitoring/test-runner-16vcpu-queue-alert.sh
+      - name: Test Linux sandbox refusal alert
+        run: bash infra/helm/k8s-monitoring/test-sandbox-refusal-alert.sh
       - name: Test remote execution alerts
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
       - name: Test threat indicator alerts

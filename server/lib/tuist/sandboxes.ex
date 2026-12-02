@@ -880,6 +880,8 @@ defmodule Tuist.Sandboxes do
           refusals: restore_refusals(sandbox, reason)
         )
 
+        count_refusal(sandbox, :restore, reason)
+
         {:ok, _} =
           sandbox
           |> Repo.reload!()
@@ -896,6 +898,7 @@ defmodule Tuist.Sandboxes do
       # as `create_sandbox/3` records no `created` one (see its docs).
       {:error, :no_capacity} ->
         Logger.info("sandboxes: no node had room for the sandbox", sandbox_id: sandbox.id)
+        count_refusal(sandbox, :create, :no_capacity)
 
         sandbox
         |> Repo.reload!()
@@ -1543,6 +1546,15 @@ defmodule Tuist.Sandboxes do
   end
 
   defp restore_refusals(_sandbox, _reason), do: nil
+
+  # A create or archive restore every node or host refused for room, for the
+  # "Linux sandboxes refused for room fleet-wide" alert. On 2026-12-02 every Linux node refused
+  # restores on its disk budget for two hours and nothing paged.
+  defp count_refusal(%Sandbox{platform: platform}, operation, :no_capacity) do
+    :telemetry.execute([:tuist, :sandboxes, :refused], %{count: 1}, %{platform: platform, operation: operation})
+  end
+
+  defp count_refusal(_sandbox, _operation, _reason), do: :ok
 
   # `avoid`: the node the archive was written from and the nodes still
   # loading another restore (`Archives.restoring_nodes/0`).
