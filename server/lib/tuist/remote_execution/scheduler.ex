@@ -42,6 +42,11 @@ defmodule Tuist.RemoteExecution.Scheduler do
   # for its preparation.
   @size_memory_ms 86_400_000
   @initial_prepare_ms 50
+  # Reserves and placements of one account run at most this many at a time.
+  # Each waits for the account's advisory lock, then a node's, holding a
+  # pooled database connection: on 2026-12-02 a burst left the scheduler's
+  # pod none of its 15 free, and prepares took nine times as long.
+  @max_preparing 6
   # A VM is assigned only while its last renewal leaves most of the lease.
   @fresh_lease_ms 40_000
   # A cached project credential must outlive the longest action it is given to.
@@ -835,8 +840,9 @@ defmodule Tuist.RemoteExecution.Scheduler do
   # Charges each queued operation's wait since its last mark to what it was
   # waiting on, then records what it waits on now: a VM of its size being
   # prepared (`vm_preparing`), the account's limits (`account_limit`), node
-  # room (`node_capacity`) or the backoff after unavailable nodes
-  # (`prepare_backoff`). Time before the first mark is `scheduling`. Oldest operations claim the VMs on the way first.
+  # room (`node_capacity`), the backoff after unavailable nodes
+  # (`prepare_backoff`) or the scheduler's limit on prepares in flight
+  # (`prepare_limit`). Time before the first mark is `scheduling`. Oldest operations claim the VMs on the way first.
   # While placements find no node with room, or one waits for a carve-out
   # to grow, a VM on the way is waiting for room, not for its preparation,
   # so it is charged to `node_capacity`.
@@ -844,13 +850,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
   defp mark_waits(state) do
     now = now_ms()
 
-    blocked =
-      cond do
-        state.blocked_on == :node -> :node_capacity
-        state.blocked_on == :cap -> :account_limit
-        now < state.prepare_after -> :prepare_backoff
-        true -> :account_limit
-      end
+    blocked = blocked_cause(state, now)
 
     {ops, _coming} =
       state.queue
@@ -874,17 +874,32 @@ defmodule Tuist.RemoteExecution.Scheduler do
     %{state | ops: ops}
   end
 
+  # What a queued operation without a VM on the way waits on.
+  defp blocked_cause(state, now) do
+    cond do
+      state.blocked_on == :node -> :node_capacity
+      state.blocked_on == :cap -> :account_limit
+      now < state.prepare_after -> :prepare_backoff
+      preparing(state) >= @max_preparing -> :prepare_limit
+      true -> :account_limit
+    end
+  end
+
   defp charge_wait(op, now),
     do: %{op | waits: Map.update(op.waits, op.wait_cause, now - op.wait_mark, &(&1 + now - op.wait_mark)), wait_mark: now}
 
   # Prepares VMs of the wanted sizes in order while the account's limits hold
   # them. A size that does not fit waits for capacity instead of letting later,
   # smaller ones take it. For queued work, ready VMs no queued action needs,
-  # warm ones included, make room.
+  # warm ones included, make room. Past `@max_preparing` in flight the rest
+  # wait for one to finish.
   defp prepare(state, [], _demand), do: state
 
   defp prepare(state, [{size, reason} | wanted], demand) do
     cond do
+      preparing(state) >= @max_preparing ->
+        state
+
       fits?(state, size) ->
         state |> start_prepare(size) |> prepare(wanted, demand)
 
@@ -925,6 +940,8 @@ defmodule Tuist.RemoteExecution.Scheduler do
     |> Enum.sort_by(fn {_size, cause} -> cause == :node_capacity end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
+
+  defp preparing(state), do: Enum.count(Map.values(state.vms), &(&1.state == :reserving))
 
   defp coming_sizes(state) do
     state.vms

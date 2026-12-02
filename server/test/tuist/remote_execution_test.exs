@@ -323,6 +323,59 @@ defmodule Tuist.RemoteExecutionTest do
     assert Map.get(waits, "vm_preparing", 0) < 100
   end
 
+  test "a burst prepares at most six VMs at a time and charges the rest to the limit", %{project: project} do
+    {:ok, _settings} = configure(project, max_concurrency: 12)
+    test = self()
+    # {placing now, most at once, holding}
+    {:ok, placing} = Agent.start_link(fn -> {0, 0, true} end)
+
+    # Placements hold until released, the way they queue on a node's lock.
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow ->
+      hold = Agent.get_and_update(placing, fn {now, most, hold} -> {hold, {now + 1, max(most, now + 1), hold}} end)
+
+      if hold do
+        send(test, {:placing, self()})
+        receive do: (:release -> :ok)
+      end
+
+      Agent.update(placing, fn {now, most, hold} -> {now - 1, most, hold} end)
+      {:ok, "reserved-linux"}
+    end)
+
+    stub_node()
+
+    ids =
+      for size <- 1..10 do
+        assert {:ok, %{done: false, id: id}} = submit(project, %{"size" => size}, wait: 50)
+        id
+      end
+
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) == 6 end)
+    Process.sleep(200)
+    assert {6, 6, true} = Agent.get(placing, & &1)
+
+    Agent.update(placing, fn {now, most, _hold} -> {now, most, false} end)
+
+    for _ <- 1..6 do
+      assert_receive {:placing, pid}
+      send(pid, :release)
+    end
+
+    waits =
+      for id <- ids do
+        assert {:ok, op} = RemoteExecution.await(project, id, "queued", wait: 5_000)
+
+        assert {:ok, %{done: true, queue_waits_ms: waits}} =
+                 if(op.done, do: {:ok, op}, else: RemoteExecution.await(project, id, "executing", wait: 5_000))
+
+        waits
+      end
+
+    assert elem(Agent.get(placing, & &1), 1) <= 6
+    assert Enum.any?(waits, &(Map.get(&1, "prepare_limit", 0) > 0))
+    refute Enum.any?(waits, &Map.has_key?(&1, "account_limit"))
+  end
+
   test "a placement that waits for a carve-out to grow is charged to node capacity", %{project: project} do
     # The placement finds no room until a carve-out grows, which takes 300 ms.
     stub(Capacity, :place_execution, fn sandbox, tag, on_grow ->

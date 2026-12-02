@@ -42,40 +42,43 @@ defmodule Tuist.RemoteExecution.VMs do
   def reserve(account_id, %Settings{} = settings, memory_gb \\ Settings.default_memory_gb()) do
     shape = Settings.shape(memory_gb)
 
-    Repo.transaction(fn ->
-      lock_account(account_id)
+    step(:reserve, fn ->
+      Repo.transaction(fn ->
+        step(:account_lock, fn -> lock_account(account_id) end)
 
-      %{cpu_milli: cpu_milli, memory_mb: memory_mb} =
-        Repo.one(
-          from(s in Sandbox,
-            where: s.account_id == ^account_id and s.purpose == :remote_execution,
-            select: %{
-              # A bursting VM charges the guarantee it was reserved with, not
-              # the vCPUs it boots with.
-              cpu_milli: coalesce(sum(coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000)), 0),
-              memory_mb: coalesce(sum(s.memory_mb), 0)
-            }
+        %{cpu_milli: cpu_milli, memory_mb: memory_mb} =
+          Repo.one(
+            from(s in Sandbox,
+              where: s.account_id == ^account_id and s.purpose == :remote_execution,
+              select: %{
+                # A bursting VM charges the guarantee it was reserved with, not
+                # the vCPUs it boots with.
+                cpu_milli: coalesce(sum(coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000)), 0),
+                memory_mb: coalesce(sum(s.memory_mb), 0)
+              }
+            )
           )
+
+        if cpu_milli + shape.vcpus * 1000 > settings.vcpus * 1000 or
+             memory_mb + shape.memory_mb > settings.memory_gb * 1024,
+           do: Repo.rollback(:busy)
+
+        %Sandbox{}
+        |> Sandbox.create_changeset(%{
+          account_id: account_id,
+          purpose: :remote_execution,
+          template: "bazel",
+          vcpus: shape.vcpus,
+          memory_mb: shape.memory_mb,
+          workspace_gb: Settings.vm_workspace_gb()
+        })
+        |> Ecto.Changeset.change(
+          template_tag: settings.image_tag,
+          execution_lease_expires_at: DateTime.add(now(), @reserved_lease_seconds, :second)
         )
-
-      if cpu_milli + shape.vcpus * 1000 > settings.vcpus * 1000 or memory_mb + shape.memory_mb > settings.memory_gb * 1024,
-        do: Repo.rollback(:busy)
-
-      %Sandbox{}
-      |> Sandbox.create_changeset(%{
-        account_id: account_id,
-        purpose: :remote_execution,
-        template: "bazel",
-        vcpus: shape.vcpus,
-        memory_mb: shape.memory_mb,
-        workspace_gb: Settings.vm_workspace_gb()
-      })
-      |> Ecto.Changeset.change(
-        template_tag: settings.image_tag,
-        execution_lease_expires_at: DateTime.add(now(), @reserved_lease_seconds, :second)
-      )
-      |> burst(settings, memory_gb, shape)
-      |> Repo.insert!()
+        |> burst(settings, memory_gb, shape)
+        |> Repo.insert!()
+      end)
     end)
   end
 
@@ -96,7 +99,7 @@ defmodule Tuist.RemoteExecution.VMs do
   when no node has room until a carve-out grows (`Capacity.place_execution/3`).
   """
   def prepare(%Sandbox{} = sandbox, %Settings{} = settings, on_grow \\ fn -> :ok end) do
-    case Capacity.place_execution(sandbox, sandbox.template_tag, on_grow) do
+    case step(:place, fn -> Capacity.place_execution(sandbox, sandbox.template_tag, on_grow) end) do
       {:ok, node} ->
         sandbox = %{sandbox | node_name: node}
         deadline = DateTime.add(now(), @create_deadline_seconds, :second)
@@ -114,7 +117,7 @@ defmodule Tuist.RemoteExecution.VMs do
           cpu_guarantee_milli: Sandbox.guaranteed_cpu_milli(sandbox)
         }
 
-        case Nodes.call(node, "create", args, timeout: @node_timeout_ms) do
+        case step(:create, fn -> Nodes.call(node, "create", args, timeout: @node_timeout_ms) end) do
           {:ok, _} ->
             Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id), set: [state: :running])
             preconnect(sandbox, settings.cas_endpoint)
@@ -132,12 +135,14 @@ defmodule Tuist.RemoteExecution.VMs do
   # Optional image capability: a transport connection only. No action input or
   # credential reaches the guest before an action is assigned to it.
   defp preconnect(sandbox, endpoint) do
-    Nodes.call(
-      sandbox.node_name,
-      "exec",
-      %{sandbox_id: sandbox.id, cmd: ["/usr/local/bin/sbx-executor", "--prepare-cas", endpoint], timeout_ms: 5000},
-      timeout: 6000
-    )
+    step(:preconnect, fn ->
+      Nodes.call(
+        sandbox.node_name,
+        "exec",
+        %{sandbox_id: sandbox.id, cmd: ["/usr/local/bin/sbx-executor", "--prepare-cas", endpoint], timeout_ms: 5000},
+        timeout: 6000
+      )
+    end)
   end
 
   @doc """
@@ -405,6 +410,22 @@ defmodule Tuist.RemoteExecution.VMs do
       from(s in Sandbox, where: s.account_id == ^account_id and s.purpose == :remote_execution),
       :count
     )
+  end
+
+  # Times one step of a VM's preparation; the account and node locks wait
+  # while holding a pooled connection, so these split a slow prepare into
+  # lock waits, placement and the node's calls.
+  defp step(name, fun) do
+    started = System.monotonic_time()
+    result = fun.()
+
+    :telemetry.execute(
+      [:tuist, :remote_execution, :prepare_step],
+      %{duration: System.monotonic_time() - started},
+      %{step: name, outcome: if(match?({:error, _}, result), do: "error", else: "ok")}
+    )
+
+    result
   end
 
   defp lock_account(id), do: Repo.query!("SELECT pg_advisory_xact_lock(7303, $1::integer)", [id])
