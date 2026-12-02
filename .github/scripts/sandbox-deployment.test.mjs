@@ -57,6 +57,18 @@ test('unrelated server changes reuse the published template version', (t) => {
   assert.equal(version(dir), `sha-${sha.slice(0, 12)}`);
 });
 
+test('documentation changes reuse the template, guest skills do not', (t) => {
+  const dir = repository(t);
+  const sha = commit(dir, 'infra/sandbox-image/Dockerfile', 'FROM scratch');
+  for (const path of ['infra/sandbox-image/AGENTS.md', 'infra/sandbox-image/CLAUDE.md', 'infra/amp-orbs/README.md',
+    'infra/claude-code-runners/README.md', 'infra/sandbox-image/remote-execution.md']) {
+    commit(dir, path, path);
+    assert.equal(version(dir), `sha-${sha.slice(0, 12)}`, path);
+  }
+  const skill = commit(dir, 'infra/sandbox-image/agent-home/skills/example/SKILL.md', 'skill');
+  assert.equal(version(dir), `sha-${skill.slice(0, 12)}`);
+});
+
 test('image, bootstrap and publisher changes each select a new template', (t) => {
   const dir = repository(t);
   for (const path of ['infra/sandbox-image/Dockerfile', 'infra/sandbox-image/orb-bootstrap.sh', 'infra/amp-orbs/Dockerfile', 'infra/claude-code-runners/Dockerfile',
