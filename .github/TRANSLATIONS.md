@@ -33,6 +33,12 @@ Optional translation caching through Struo is disabled in this workflow; root
 reused for translations. The completion timeout defaults to 600 seconds and can
 be overridden with `L10N_REQUEST_TIMEOUT_SECONDS`.
 
+On translation failure, the workflow retains the plan and validated unit-cache
+JSON as a seven-day diagnostic artifact. These contain only translations of this
+public repository's sources, not provider credentials. Together with the checked
+out commit and logged restored-cache key, they allow reproducing the missing-unit
+batches without discarding successful translation memory.
+
 ## Lock migration and manual edits
 
 The original `.glossia/` locks move byte-for-byte to `.10n/`. Their output hashes,

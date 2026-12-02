@@ -71,14 +71,30 @@ jobs:
 
       - name: Translate and open PR
         id: translate
-        uses: tuist/l10n@0.1.5
+        uses: tuist/l10n@0.1.6
         with:
-          version: 0.1.5
+          version: 0.1.6
           api-url: ${{ env.L10N_API_URL }}
           api-key: ${{ secrets.L10N_ATLAS_API_KEY }}
           # Translation memory/build caching is separate from Atlas inference.
           # Do not reuse the root Struo manifest's tuist/atlas build cache.
           cache: 'false'
+
+      - name: Capture failed translation plan
+        if: failure() && steps.translate.outcome == 'failure'
+        run: l10n plan > .l10n/plan.json
+
+      - name: Preserve translation failure evidence
+        if: failure() && steps.translate.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: l10n-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          # Only public-source translation memory and its plan, never credentials.
+          path: |
+            .l10n/plan.json
+            .l10n/cache/*.json
+          include-hidden-files: true
+          retention-days: 7
 
       - name: Verify unchanged inputs need no completions
         shell: bash
