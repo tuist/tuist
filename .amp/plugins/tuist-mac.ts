@@ -227,7 +227,7 @@ export default async function (amp: PluginAPI) {
 					String(workspaceGB),
 				]
 				// A Mac for the worktree's github.com repository boots from its ready snapshot when the
-				// account set the repository up (`tuist sandbox setup set`), and bare otherwise. When every
+				// repository's tuist.toml names a `[sandbox.macos]` prebuild, and bare otherwise. When every
 				// Mac is busy (they are shared with CI), wait a few minutes for one instead of failing after
 				// the server's 25 seconds. CLIs before --repository or --wait-timeout create without them.
 				const repository = await githubRepository(cwd)

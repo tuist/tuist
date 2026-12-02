@@ -1481,24 +1481,6 @@ components:
       type: object
       x-struct:
       x-validate:
-    RepositorySetupDeleted:
-      additionalProperties: false
-      properties:
-        deleted:
-          type: boolean
-          x-struct:
-          x-validate:
-        repository:
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - deleted
-        - repository
-      title: RepositorySetupDeleted
-      type: object
-      x-struct:
-      x-validate:
     WriteSandboxCommandStdin:
       properties:
         close:
@@ -1537,7 +1519,7 @@ components:
       additionalProperties: false
       properties:
         platform:
-          description: "`darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
+          description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
           enum:
             - darwin
             - linux
@@ -3066,21 +3048,6 @@ components:
       type: object
       x-struct:
       x-validate:
-    PutRepositorySetup:
-      properties:
-        setup_script:
-          description: Bash, run in the clone of the default branch at `$HOME/work/<name>` on a builder Mac, signed in to the account's cache. Build the project here (for the simulator the session will use) so the Macs boot with its build products.
-          maxLength: 65536
-          minLength: 1
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - setup_script
-      title: PutRepositorySetup
-      type: object
-      x-struct:
-      x-validate:
     CoverageRunRow:
       properties:
         coverage:
@@ -4225,57 +4192,6 @@ components:
       minimum: 1
       title: GradleBuildsIndexPageSize
       type: integer
-      x-struct:
-      x-validate:
-    RepositorySetups:
-      additionalProperties: false
-      properties:
-        repository_setups:
-          items:
-            additionalProperties: false
-            properties:
-              inserted_at:
-                format: date-time
-                type: string
-                x-struct:
-                x-validate:
-              platform:
-                description: '`darwin`: repository setups prepare Macs.'
-                type: string
-                x-struct:
-                x-validate:
-              repository:
-                description: The github.com `owner/name` the setup prepares Macs for.
-                type: string
-                x-struct:
-                x-validate:
-              setup_script:
-                description: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
-                type: string
-                x-struct:
-                x-validate:
-              updated_at:
-                format: date-time
-                type: string
-                x-struct:
-                x-validate:
-            required:
-              - inserted_at
-              - platform
-              - repository
-              - setup_script
-              - updated_at
-            title: RepositorySetup
-            type: object
-            x-struct:
-            x-validate:
-          type: array
-          x-struct:
-          x-validate:
-      required:
-        - repository_setups
-      title: RepositorySetups
-      type: object
       x-struct:
       x-validate:
     CoverageCommitRow:
@@ -16282,7 +16198,7 @@ components:
           x-struct:
           x-validate:
         repository:
-          description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the repository has a setup (`PUT .../sandboxes/repository-setups/:owner/:repo`), or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; a repository nothing prepares boots bare."
+          description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
           pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
           type: string
           x-struct:
@@ -18141,44 +18057,6 @@ components:
         - enqueued_at
         - updated_at
       title: RunnerJobDetail
-      type: object
-      x-struct:
-      x-validate:
-    RepositorySetup:
-      additionalProperties: false
-      properties:
-        inserted_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-        platform:
-          description: '`darwin`: repository setups prepare Macs.'
-          type: string
-          x-struct:
-          x-validate:
-        repository:
-          description: The github.com `owner/name` the setup prepares Macs for.
-          type: string
-          x-struct:
-          x-validate:
-        setup_script:
-          description: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
-          type: string
-          x-struct:
-          x-validate:
-        updated_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - inserted_at
-        - platform
-        - repository
-        - setup_script
-        - updated_at
-      title: RepositorySetup
       type: object
       x-struct:
       x-validate:
@@ -25459,7 +25337,7 @@ paths:
                   x-struct:
                   x-validate:
                 repository:
-                  description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the repository has a setup (`PUT .../sandboxes/repository-setups/:owner/:repo`), or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; a repository nothing prepares boots bare."
+                  description: "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
                   pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
                   type: string
                   x-struct:
@@ -41084,335 +40962,6 @@ paths:
       summary: 'Get one Pulse error issue: its summary, occurrences and latest scrubbed event.'
       tags:
         - Pulse
-  /api/accounts/{account_handle}/sandboxes/repository-setups/{owner}/{repo}:
-    delete:
-      callbacks: {}
-      operationId: deleteRepositorySetup
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The repository's GitHub owner.
-          in: path
-          name: owner
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The repository's name.
-          in: path
-          name: repo
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  deleted:
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                  repository:
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - deleted
-                  - repository
-                title: RepositorySetupDeleted
-                type: object
-                x-struct:
-                x-validate:
-          description: Deleted
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The repository has no setup
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Delete a repository's setup and its snapshots.
-      tags:
-        - Sandboxes
-    get:
-      callbacks: {}
-      operationId: getRepositorySetup
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The repository's GitHub owner.
-          in: path
-          name: owner
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The repository's name.
-          in: path
-          name: repo
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  platform:
-                    description: '`darwin`: repository setups prepare Macs.'
-                    type: string
-                    x-struct:
-                    x-validate:
-                  repository:
-                    description: The github.com `owner/name` the setup prepares Macs for.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  setup_script:
-                    description: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - inserted_at
-                  - platform
-                  - repository
-                  - setup_script
-                  - updated_at
-                title: RepositorySetup
-                type: object
-                x-struct:
-                x-validate:
-          description: Setup
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The repository has no setup
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Get a repository's setup.
-      tags:
-        - Sandboxes
-    put:
-      callbacks: {}
-      description: "Macs created for the repository through the sandbox API (`repository` on create, MCP `create_sandbox`, the Tuist Mac plugin) boot from its ready snapshot for their Xcode: the default branch cloned to `$HOME/work/<name>`, this script run there and its build products in place. Setting it starts building the default Xcode's snapshot; other Xcodes build theirs when a Mac first asks. Replaces a Linux Claude Code environment's macOS setup script for this repository. Requires account administration."
-      operationId: putRepositorySetup
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The repository's GitHub owner.
-          in: path
-          name: owner
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-        - description: The repository's name.
-          in: path
-          name: repo
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              properties:
-                setup_script:
-                  description: Bash, run in the clone of the default branch at `$HOME/work/<name>` on a builder Mac, signed in to the account's cache. Build the project here (for the simulator the session will use) so the Macs boot with its build products.
-                  maxLength: 65536
-                  minLength: 1
-                  type: string
-                  x-struct:
-                  x-validate:
-              required:
-                - setup_script
-              title: PutRepositorySetup
-              type: object
-              x-struct:
-              x-validate:
-        description: Setup
-        required: false
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  platform:
-                    description: '`darwin`: repository setups prepare Macs.'
-                    type: string
-                    x-struct:
-                    x-validate:
-                  repository:
-                    description: The github.com `owner/name` the setup prepares Macs for.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  setup_script:
-                    description: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                required:
-                  - inserted_at
-                  - platform
-                  - repository
-                  - setup_script
-                  - updated_at
-                title: RepositorySetup
-                type: object
-                x-struct:
-                x-validate:
-          description: Setup
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The repository is not connected to a project
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Set a repository's setup script for ready Macs.
-      tags:
-        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/xcode/builds/{build_id}/cache-tasks:
     get:
       callbacks: {}
@@ -48527,7 +48076,7 @@ paths:
         - Sandboxes
     post:
       callbacks: {}
-      description: Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the repository setup (`PUT .../repository-setups/:owner/:repo`) for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
+      description: "Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one."
       operationId: createRepositorySnapshotBuild
       parameters:
         - description: ''
@@ -48545,7 +48094,7 @@ paths:
               additionalProperties: false
               properties:
                 platform:
-                  description: "`darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
+                  description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
                   enum:
                     - darwin
                     - linux
@@ -49788,105 +49337,6 @@ paths:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
       summary: Archive a paused sandbox.
-      tags:
-        - Sandboxes
-  /api/accounts/{account_handle}/sandboxes/repository-setups:
-    get:
-      callbacks: {}
-      operationId: listRepositorySetups
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  repository_setups:
-                    items:
-                      additionalProperties: false
-                      properties:
-                        inserted_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                        platform:
-                          description: '`darwin`: repository setups prepare Macs.'
-                          type: string
-                          x-struct:
-                          x-validate:
-                        repository:
-                          description: The github.com `owner/name` the setup prepares Macs for.
-                          type: string
-                          x-struct:
-                          x-validate:
-                        setup_script:
-                          description: The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved.
-                          type: string
-                          x-struct:
-                          x-validate:
-                        updated_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                      required:
-                        - inserted_at
-                        - platform
-                        - repository
-                        - setup_script
-                        - updated_at
-                      title: RepositorySetup
-                      type: object
-                      x-struct:
-                      x-validate:
-                    type: array
-                    x-struct:
-                    x-validate:
-                required:
-                  - repository_setups
-                title: RepositorySetups
-                type: object
-                x-struct:
-                x-validate:
-          description: Setups
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: List the account's repository setups.
       tags:
         - Sandboxes
   /api/projects/{account_handle}/{project_handle}/previews/start:

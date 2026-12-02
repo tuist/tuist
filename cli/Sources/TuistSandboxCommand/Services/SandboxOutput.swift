@@ -59,17 +59,6 @@ enum SandboxOutput {
         ].joined(separator: "\n")
     }
 
-    static func setup(_ setup: ServerRepositorySetup) -> String {
-        [
-            "Repository setup".bold(),
-            "Repository: \(setup.repository)",
-            "Platform: \(platform(setup.platform))",
-            "Updated: \(Formatters.formatDate(setup.updated_at))",
-            "Setup script:",
-            setup.setup_script,
-        ].joined(separator: "\n")
-    }
-
     static func buildRow(_ build: RepositorySnapshotBuildsPage.buildsPayloadPayload) -> [String] {
         [
             build.id, build.repository ?? "-", platform(build.platform), build.state.capitalized,
