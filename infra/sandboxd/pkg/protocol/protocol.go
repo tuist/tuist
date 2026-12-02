@@ -136,6 +136,11 @@ type TemplateInfo struct {
 	// template gets a clone of: the most a sandbox's rootfs can ever take on
 	// the node, which the server reserves against the disk budget.
 	RootfsBytes int64 `json:"rootfs_bytes"`
+	// RootfsSource names what the rootfs is built from apart from the tools
+	// drive's binaries, reported only by a daemon whose guests boot through
+	// the drive. A create from a disk snapshot with the same source boots
+	// this tag's kernel, initramfs and tools drive (CreateArgs.RootfsSource).
+	RootfsSource string `json:"rootfs_source,omitempty"`
 	// Warm lists the shapes (`<vcpus>x<memory_mb>`) of booted macOS VMs a
 	// create of this template claims instead of cold-booting, one per VM.
 	Warm []string `json:"warm,omitempty"`
@@ -350,6 +355,13 @@ type CreateArgs struct {
 	// FromArchive downloads the sandbox's archived disks and kernel from
 	// object storage instead. The sandbox cold boots on them.
 	FromArchive *ArchiveSource `json:"from_archive,omitempty"`
+	// RootfsSource is the source the server recorded for the disk snapshot
+	// a cold boot (FromDiskSnapshot, or an archive without memory) starts
+	// from. When the node's current template of that name reports the same
+	// TemplateInfo.RootfsSource, the sandbox boots that template's kernel,
+	// initramfs and tools drive and takes its tag, instead of the ones the
+	// snapshot was saved with.
+	RootfsSource string `json:"rootfs_source,omitempty"`
 	// CacheImage names an ext4 image in the daemon's cache image directory.
 	// A private writable clone of it is attached as the guest's third drive
 	// (/dev/vdc) and discarded with the sandbox; disk snapshots and archives

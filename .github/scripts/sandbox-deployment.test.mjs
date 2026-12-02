@@ -11,6 +11,7 @@ const root = join(scripts, '../..');
 const versionScript = join(scripts, 'sandbox-image-version.sh');
 const daemonVersionScript = join(scripts, 'sandboxd-image-version.sh');
 const tagScript = join(scripts, 'sandbox-live-image-tag.sh');
+const rootfsSourceScript = join(scripts, 'sandbox-rootfs-source.sh');
 const image = 'ghcr.io/tuist/tuist-sandbox-template';
 const daemonImage = 'ghcr.io/tuist/sandboxd';
 const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' };
@@ -67,6 +68,22 @@ test('documentation changes reuse the template, guest skills do not', (t) => {
   }
   const skill = commit(dir, 'infra/sandbox-image/agent-home/skills/example/SKILL.md', 'skill');
   assert.equal(version(dir), `sha-${skill.slice(0, 12)}`);
+});
+
+test('the rootfs source ignores the tools drive binaries and the Tuist CLI pin', (t) => {
+  const dir = repository(t);
+  const sha = commit(dir, 'infra/sandbox-image/Dockerfile', 'FROM scratch');
+  for (const path of ['infra/sandbox-image/cmd/sbx-agent/main.go', 'infra/sandbox-image/cmd/sbx-worker/main.go',
+    'infra/sandbox-image/internal/guest/guest_linux.go', 'infra/sandbox-image/internal/toolsdrive/toolsdrive.go',
+    'infra/sandbox-image/cmd/sbx-imagebuild/main_test.go', 'infra/sandbox-image/AGENTS.md', 'infra/amp-orbs/Dockerfile']) {
+    commit(dir, path, path);
+    assert.equal(version(dir, rootfsSourceScript), `sha-${sha.slice(0, 12)}`, path);
+  }
+  for (const path of ['infra/sandbox-image/Dockerfile', 'infra/sandbox-image/agent-home/skills/x/SKILL.md',
+    'infra/sandbox-image/internal/imagebuild/build.go', 'infra/sandbox-image/ci-guest-image']) {
+    const changed = commit(dir, path, `${path} changed`);
+    assert.equal(version(dir, rootfsSourceScript), `sha-${changed.slice(0, 12)}`, path);
+  }
 });
 
 test('image, bootstrap and publisher changes each select a new template', (t) => {

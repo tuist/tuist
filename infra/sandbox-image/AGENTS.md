@@ -170,6 +170,15 @@ The rootfs keeps its own copies of the binaries until every node boots this
 way; sbx-imagebuild still writes them. `validate-tools-drive.sh` in sandboxd
 deletes them from the rootfs and boots on KVM.
 
+`metadata.json`'s `rootfs_source` (`sbx-imagebuild -rootfs-source`, from
+`.github/scripts/sandbox-rootfs-source.sh`) is the last commit that changed
+the rootfs's inputs, leaving out the binaries the drive binds over it, tests
+and documentation. A repository disk snapshot of an older tag with the same
+source boots the current tag's drive (sandboxd's `create`), so a guest
+binary change no longer makes those snapshots unusable. A binary that needs
+something new in the rootfs has to change an input the script counts, such
+as the Dockerfile.
+
 ## Image builder
 
 `cmd/sbx-imagebuild` (`internal/imagebuild`) makes the same `rootfs.ext4` and

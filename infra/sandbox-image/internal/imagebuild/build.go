@@ -38,6 +38,10 @@ type Options struct {
 	OutDir           string // receives rootfs.ext4 and metadata.json
 	TemplateName     string
 	Kernel           string // recorded in metadata.json, e.g. 6.1.155
+	// RootfsSource names what the rootfs is built from apart from the
+	// guest binaries the tools drive shadows (the publisher passes the last
+	// commit that changed it). Recorded in metadata.json when set.
+	RootfsSource string
 	GuestFiles       []GuestFile
 	EmbeddedExecutor bool
 	Mkfs             string // mkfs.ext4 built with libarchive (e2fsprogs 1.47.1+)
@@ -53,6 +57,9 @@ type Metadata struct {
 	RunnerUID   int    `json:"runner_uid"`
 	RunnerGID   int    `json:"runner_gid"`
 	ImageDigest string `json:"image_digest"`
+	// RootfsSource: a sandbox booted through the tools drive may move a
+	// disk snapshot of this rootfs to any template with the same source.
+	RootfsSource string `json:"rootfs_source,omitempty"`
 }
 
 var templateName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
@@ -106,7 +113,7 @@ func Build(opts Options) (*Metadata, error) {
 
 	meta := &Metadata{
 		Name: opts.TemplateName, Kernel: opts.Kernel, BuiltAt: opts.Now.Format(time.RFC3339),
-		RunnerUID: agentUID, RunnerGID: agentUID, ImageDigest: img.digest,
+		RunnerUID: agentUID, RunnerGID: agentUID, ImageDigest: img.digest, RootfsSource: opts.RootfsSource,
 	}
 	raw, _ := json.Marshal(meta)
 	if err := os.WriteFile(filepath.Join(opts.OutDir, "metadata.json"), append(raw, '\n'), 0o644); err != nil {

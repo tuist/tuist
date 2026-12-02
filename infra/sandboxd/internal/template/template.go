@@ -140,6 +140,24 @@ func (t Template) RunnerOwner() (uid, gid int, ok bool) {
 	return owner.UID, owner.GID, true
 }
 
+// RootfsSource names what the template's rootfs is built from apart from
+// the binaries its tools drive binds over it (metadata.json's rootfs_source,
+// .github/scripts/sandbox-rootfs-source.sh). Templates built without it
+// report "".
+func (t Template) RootfsSource() string {
+	data, err := os.ReadFile(filepath.Join(t.Dir, MetadataFile))
+	if err != nil {
+		return ""
+	}
+	var meta struct {
+		RootfsSource string `json:"rootfs_source"`
+	}
+	if json.Unmarshal(data, &meta) != nil {
+		return ""
+	}
+	return meta.RootfsSource
+}
+
 func (t Template) Kernel() string { return filepath.Join(t.Dir, KernelFile) }
 func (t Template) Rootfs() string { return filepath.Join(t.Dir, RootfsFile) }
 func (t Template) Initrd() string { return filepath.Join(t.Dir, InitrdFile) }

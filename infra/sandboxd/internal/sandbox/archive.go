@@ -91,6 +91,38 @@ func linkKernel(src, dst string) error {
 	return nil
 }
 
+// adoptCurrentBoot replaces the kernel and boot files a cold boot found in
+// root, those of template tag `tag`, with the ones of the node's current
+// template of that name when the server says the disks were saved from a
+// rootfs of the same source (CreateArgs.RootfsSource) and the guest boots
+// through the tools drive. The sandbox then runs the current guest binaries
+// on its saved rootfs, and the returned tag is the one it boots.
+func (m *Manager) adoptCurrentBoot(root, name, tag, source string, log *slog.Logger) (string, error) {
+	if source == "" || !m.cfg.ToolsDrive {
+		return tag, nil
+	}
+	current, err := m.resolveTemplate(name, "")
+	if err != nil || current.Tag == tag || !current.HasTools() || current.RootfsSource() != source {
+		return tag, nil
+	}
+	links := map[string]string{
+		firecracker.KernelPath: current.Kernel(),
+		firecracker.InitrdPath: current.Initrd(),
+		firecracker.ToolsPath:  current.Tools(),
+	}
+	for name, src := range links {
+		dst := filepath.Join(root, name)
+		if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return tag, err
+		}
+		if err := vm.HardLink(src, dst); err != nil {
+			return tag, err
+		}
+	}
+	log.Info("disk snapshot boots the current template's boot files", "saved_tag", tag, "tag", current.Tag, "rootfs_source", source)
+	return current.Tag, nil
+}
+
 func defaultHTTPClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
@@ -451,8 +483,16 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 			return res, err
 		}
 	}
+	// After the chown above: the adopted files are the template's own.
+	// A memory image needs the kernel it was saved with.
+	tag := header.Tag
+	if header.Memory == nil {
+		if tag, err = m.adoptCurrentBoot(sb.root, template, header.Tag, args.RootfsSource, log); err != nil {
+			return res, err
+		}
+	}
 	sb.mu.Lock()
-	sb.meta.Tag = header.Tag
+	sb.meta.Tag = tag
 	sb.mu.Unlock()
 	log = log.With("slot", slot, "from_archive", true)
 	// Create took a cache image only for an archive without memory, which

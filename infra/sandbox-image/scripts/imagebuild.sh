@@ -11,7 +11,8 @@
 # an image reference pinned by digest. Needs docker with a buildx builder that
 # exports OCI layouts (docker-container driver). WORK_DIR holds the image
 # layout while the builder reads it and is removed afterwards. The buildx
-# cache is pruned.
+# cache is pruned. ROOTFS_SOURCE, when set, is recorded in metadata.json
+# (.github/scripts/sandbox-rootfs-source.sh).
 set -euo pipefail
 template=$1 guest=$2 work=$3 out=$4
 context=$(cd "$(dirname "$0")/.." && pwd)
@@ -40,7 +41,7 @@ echo "::endgroup::"
 echo "::group::sbx-imagebuild $template"
 start=$(date +%s)
 docker run --rm --network none -v "$work/layout:/layout:ro" -v "$out:/out" sbx-imagebuild:local \
-  -layout /layout -out /out -template "$template" -kernel "$kernel"
+  -layout /layout -out /out -template "$template" -kernel "$kernel" -rootfs-source "${ROOTFS_SOURCE:-}"
 echo "sbx-imagebuild took $(( $(date +%s) - start ))s"
 rm -rf "$work/layout"
 cat "$out/metadata.json"

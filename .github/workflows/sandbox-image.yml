@@ -18,6 +18,7 @@ on:
       - .github/workflows/sandbox-image.yml
       - .github/scripts/sandbox-image-*.sh
       - .github/scripts/sandbox-live-image-tag.sh
+      - .github/scripts/sandbox-rootfs-source.sh
       - .github/scripts/sandboxd-image-version.sh
       - .github/workflows/sandboxd-image.yml
       - .github/scripts/sandbox-deployment.test.mjs
@@ -201,7 +202,10 @@ jobs:
       # final stage packs its output with the kernel and installer.
       - name: Build template rootfs
         if: steps.existing.outputs.exists != 'true'
-        run: bash infra/sandbox-image/scripts/imagebuild.sh default guest "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-default"
+        run: |
+          set -euo pipefail
+          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
+            bash infra/sandbox-image/scripts/imagebuild.sh default guest "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-default"
       - uses: docker/build-push-action@v6
         if: steps.existing.outputs.exists != 'true'
         with:
@@ -233,7 +237,8 @@ jobs:
         run: |
           set -euo pipefail
           rm -rf "$RUNNER_TEMP/template-default"
-          bash infra/sandbox-image/scripts/imagebuild.sh ci "$GUEST_IMAGE" "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-ci"
+          ROOTFS_SOURCE=$(bash .github/scripts/sandbox-rootfs-source.sh) \
+            bash infra/sandbox-image/scripts/imagebuild.sh ci "$GUEST_IMAGE" "$RUNNER_TEMP/imagebuild-work" "$RUNNER_TEMP/template-ci"
       - name: Publish ci template
         if: steps.existing-ci.outputs.exists != 'true'
         uses: docker/build-push-action@v6

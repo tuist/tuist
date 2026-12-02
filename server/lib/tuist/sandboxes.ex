@@ -812,6 +812,7 @@ defmodule Tuist.Sandboxes do
       |> create_args(hostname)
       |> with_xcode_version(sandbox)
       |> with_cache(sandbox, source, cache)
+      |> with_rootfs_source(source)
 
     deadline = System.monotonic_time(:millisecond) + capacity_wait_ms
 
@@ -1005,6 +1006,14 @@ defmodule Tuist.Sandboxes do
     do: Map.put(args, :cache, cache)
 
   defp with_cache(args, _sandbox, _source, _cache), do: args
+
+  # A Linux node booting a repository disk snapshot of an older template tag
+  # takes its current kernel and tools drive when the snapshot's rootfs has
+  # the same source (sandboxd's `CreateArgs.RootfsSource`).
+  defp with_rootfs_source(args, %DiskSnapshot{platform: :linux, rootfs_source: source}) when is_binary(source),
+    do: Map.put(args, :rootfs_source, source)
+
+  defp with_rootfs_source(args, _source), do: args
 
   # The host selects a macOS sandbox's Xcode in the guest before handing it
   # over, as a CI runner does at its claim. The template names it, so a create

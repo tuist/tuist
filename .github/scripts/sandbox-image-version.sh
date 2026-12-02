@@ -12,6 +12,7 @@ source_sha=$(git log -1 --format=%H HEAD -- \
   infra/claude-code-runners \
   .github/workflows/sandbox-image.yml \
   .github/scripts/sandbox-image-version.sh \
+  .github/scripts/sandbox-rootfs-source.sh \
   ':(exclude,glob)**/AGENTS.md' \
   ':(exclude,glob)**/CLAUDE.md' \
   ':(exclude,glob)**/README.md' \

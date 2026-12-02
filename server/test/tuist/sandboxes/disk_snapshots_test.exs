@@ -100,7 +100,7 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
             default_template_tag: "sha-new",
             templates: [
               %{name: "default", ready: true, tag: "sha-old", rootfs_bytes: 1},
-              %{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1}
+              %{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1, rootfs_source: "src-new"}
             ]
           },
           %{name: "node-b", disk: %{}, templates: [%{name: "default", ready: true, tag: "sha-b", rootfs_bytes: 1}]}
@@ -150,6 +150,33 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
       assert DiskSnapshots.find_ready_for_repository(agent_environment, "acme/app", "s1") == nil
     end
 
+    test "find_ready_for_repository/3 takes a snapshot of an older tag whose rootfs source a node's current template has",
+         %{account: account, agent_environment: agent_environment} do
+      stub(Nodes, :connected_nodes, fn ->
+        [
+          %{
+            name: "node-a",
+            disk: %{},
+            default_template: "default",
+            default_template_tag: "sha-new",
+            templates: [
+              %{name: "default", ready: true, tag: "sha-old", rootfs_bytes: 1, rootfs_source: "src-0"},
+              %{name: "default", ready: true, tag: "sha-new", rootfs_bytes: 1, rootfs_source: "src-1"}
+            ]
+          }
+        ]
+      end)
+
+      same_source =
+        repository_snapshot(account, agent_environment, template_tag: "sha-gone", rootfs_source: "src-1", age_seconds: 20)
+
+      # Newer, but its rootfs is the old tag's, which the node no longer creates with.
+      _old_source = repository_snapshot(account, agent_environment, template_tag: "sha-gone", rootfs_source: "src-0")
+      _no_source = repository_snapshot(account, agent_environment, template_tag: "sha-gone", age_seconds: 1)
+
+      assert DiskSnapshots.find_ready_for_repository(agent_environment, "acme/app", "s1").id == same_source.id
+    end
+
     test "save_build/2 saves the builder's paused disks and replaces the environment's older snapshots of the repository",
          %{account: account, agent_environment: agent_environment} do
       older = repository_snapshot(account, agent_environment, setup_sha256: "s0", age_seconds: 60)
@@ -174,7 +201,14 @@ defmodule Tuist.Sandboxes.DiskSnapshotsTest do
 
       expect(Nodes, :call, fn "node-a", "delete_disks", %{snapshot_id: id}, _opts when id == older.id -> {:ok, %{}} end)
 
-      assert {:ok, %DiskSnapshot{state: :ready, repository: "acme/app", setup_sha256: "s1", template_tag: "sha-new"}} =
+      assert {:ok,
+              %DiskSnapshot{
+                state: :ready,
+                repository: "acme/app",
+                setup_sha256: "s1",
+                template_tag: "sha-new",
+                rootfs_source: "src-new"
+              }} =
                DiskSnapshots.save_build(build, sandbox)
 
       refute Repo.reload(build)

@@ -303,6 +303,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
         tag: template["tag"],
         ready: template["ready"] == true,
         rootfs_bytes: template["rootfs_bytes"],
+        rootfs_source: if(is_binary(template["rootfs_source"]), do: template["rootfs_source"]),
         warm: for(shape <- List.wrap(template["warm"]), is_binary(shape), do: shape)
       }
     end
