@@ -64,7 +64,7 @@ struct SandboxPortForward {
 
     /// Binds 127.0.0.1:`port`, or a free port for 0, and returns the socket and the port it got.
     static func listen(port: Int) throws -> (socket: Int32, port: Int) {
-        #if canImport(Darwin)
+        #if canImport(Darwin) || canImport(Musl)
             let fd = socket(AF_INET, SOCK_STREAM, 0)
         #else
             let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
