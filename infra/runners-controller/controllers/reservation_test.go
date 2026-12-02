@@ -1270,6 +1270,56 @@ func TestReservation_FirstInLineTakesTheReservation(t *testing.T) {
 	}
 }
 
+// A queued job does not wait behind a sibling whose unplaced Pods are only
+// warm spares. On 2026-12-02 a 16 vCPU warm floor short since 08:25 held the
+// fleet's one reservation ahead of a queued job on the other 16 vCPU shape.
+// A sibling with a queued job of its own still goes first.
+func TestReservation_AQueuedJobDoesNotYieldToAWarmFloor(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		siblingQueued int32
+		want          bool
+	}{
+		{name: "sibling only short of warm spares", siblingQueued: 0, want: true},
+		{name: "sibling has a queued job", siblingQueued: 1, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			small := starvedSince(linuxSmallPool(), 90*time.Minute)
+			small.Spec.Replicas = 1
+			large := starvedSince(linuxLargePool(), 45*time.Minute)
+			large.Spec.Replicas = 1
+			starved := pendingPod("large-0", large.Name, 45*time.Minute)
+
+			r := reservationReconciler(large, small, ax162Node("ax-0"), ax162Node("ax-1"), starved,
+				pendingPod("small-warm", small.Name, 90*time.Minute),
+				placedPod("small-0", small.Name, "ax-0", "acme"),
+			)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				queued := int32(1)
+				if req.URL.Query().Get("fleet") == small.Name {
+					queued = tc.siblingQueued
+				}
+				_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: queued})
+			}))
+			defer server.Close()
+			token := filepath.Join(t.TempDir(), "token")
+			if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			r.SignalsClient = scaling.NewClient(server.URL)
+			r.SignalsClient.TokenPath = token
+			if err := r.reconcileReservation(context.Background(), large, []corev1.Pod{*starved}); err != nil {
+				t.Fatalf("reconcileReservation: %v", err)
+			}
+
+			got := isReserved(nodeByName(t, r, "ax-0")) || isReserved(nodeByName(t, r, "ax-1"))
+			if got != tc.want {
+				t.Fatalf("reserved = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Yielding must not become its own starvation. A shape no host can seat
 // even empty never stops being starved, so a pool must step over it
 // rather than queue behind it forever.

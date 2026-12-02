@@ -221,7 +221,8 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 	// pool holding the fleet-wide provisioning budget while the default
 	// shape was admitted nothing and the deploy cascade queued behind
 	// it — and a size-ordered rule would have made that one worse.
-	ahead, err := r.longerStarvedPool(ctx, pool, nodes, now)
+	backed := r.reservationBacked(ctx, pool, pods)
+	ahead, err := r.longerStarvedPool(ctx, pool, nodes, now, backed)
 	if err != nil {
 		return err
 	}
@@ -263,7 +264,6 @@ func (r *RunnerPoolReconciler) reconcileReservation(
 		return nil
 	}
 
-	backed := r.reservationBacked(ctx, pool, pods)
 	target, clearsAtOnce, err := r.pickReservationTarget(ctx, pool, fresh, pods, now, backed)
 	if err != nil {
 		return err
@@ -523,11 +523,20 @@ func unplacedPodName(pods []corev1.Pod) string {
 // longerStarvedPool names a sibling on this fleet that has been unable
 // to place for longer than this pool and could still use a reservation.
 // Empty when this pool is first in line.
+//
+// A pool with a queued job (backed) does not yield to a sibling whose
+// unplaced Pods are only warm spares: a warm floor that stays short keeps
+// its starvation clock running for hours, and would otherwise hold the
+// fleet's one reservation ahead of every job on other shapes. On
+// 2026-12-02 the 16vcpu-32gb floor had been short since 08:25, so a
+// 16vcpu-64gb job queued at 10:17 never reserved, and at 10:31 the freed
+// host went to a 16vcpu-32gb warm runner.
 func (r *RunnerPoolReconciler) longerStarvedPool(
 	ctx context.Context,
 	pool *tuistv1.RunnerPool,
 	nodes []corev1.Node,
 	now time.Time,
+	backed bool,
 ) (string, error) {
 	mine := pool.Status.UnplaceableSince
 	if mine == nil {
@@ -572,6 +581,15 @@ func (r *RunnerPoolReconciler) longerStarvedPool(
 			memoryMB: sibling.Spec.PodMemoryMB,
 		}) {
 			continue
+		}
+		if backed {
+			var siblingPods corev1.PodList
+			if err := r.List(ctx, &siblingPods, client.InNamespace(pool.Namespace), client.MatchingLabels{"tuist.dev/runner-pool": sibling.Name}); err != nil {
+				return "", fmt.Errorf("list pods of %s for reservation arbitration: %w", sibling.Name, err)
+			}
+			if !r.reservationBacked(ctx, sibling, siblingPods.Items) {
+				continue
+			}
 		}
 		return sibling.Name, nil
 	}
