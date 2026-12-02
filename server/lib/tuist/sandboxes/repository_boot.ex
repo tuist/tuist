@@ -56,7 +56,9 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   fi
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
   cd "$path"
-  if [ -n "$prebuild" ]; then /bin/bash -l -c 'exec ./"$1"' prebuild "$prebuild"; fi
+  # The command's login shell already set the environment; another login would
+  # reorder PATH (`ClaudeCodeSnapshots`' macOS build script explains why).
+  if [ -n "$prebuild" ]; then /bin/bash -c 'exec ./"$1"' prebuild "$prebuild"; fi
   """
 
   @doc """

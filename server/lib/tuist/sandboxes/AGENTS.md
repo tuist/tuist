@@ -577,7 +577,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   one `Commands` command with the build's id too (an hour at most) that
   clones as `user` with a contents-read token in its environment, unsets
   it and runs the script as `user` in a login shell with
-  `Sandboxes.tuist_env/2`. Exit 0 pauses the builder (syncing its disks),
+  `Sandboxes.tuist_env/2`. On a Mac that is the command's own login shell,
+  never a nested one: a second login reruns `path_helper`, which reorders
+  PATH, and SwifterPM's manifest cache (keyed on PATH) would then miss in
+  every session. Exit 0 pauses the builder (syncing its disks),
   saves and deletes it. The snapshot takes over the builder's disk
   reservation (`Capacity.reserve_disk_snapshot/4`'s `releases:`): nodes run
   near their budget, and a second ceiling on top of the builder's would be

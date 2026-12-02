@@ -14,7 +14,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   One detached command (`Tuist.Sandboxes.Commands`, at most an hour, with
   the build's id too) clones the default branch to where the runner keeps
   its clone and runs the script there as the runner's user in a Bash login
-  shell, its output teed to `~/.claude-code-setup.log`. `advance/1`, which
+  shell (on a Mac, the command's own, as sessions' commands run), its output teed to `~/.claude-code-setup.log`. `advance/1`, which
   `Tuist.Sandboxes.Workers.BuildRepositorySnapshotWorker` runs until the
   build ends, follows it. When the command exits 0, it pauses the builder,
   which syncs its disks, saves them (`DiskSnapshots.save_build/2`) and
@@ -109,7 +109,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   exec runuser -u #{@user} -- /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script"
   """
 
-  # A macOS guest runs every command as the runner's user already.
+  # A macOS guest runs every command as the runner's user already, in a
+  # login shell (`Tuist.Sandboxes.Commands`), so the script runs in that
+  # shell's environment, as a session's commands do. A second login shell
+  # would run macOS's `path_helper` again, which moves the mise shims behind
+  # the system paths, and SwifterPM keys its manifest cache on PATH: the
+  # sessions' `tuist install` would miss everything the build cached.
   @macos_build_script """
   set -eu
   path=$1 url=$2 script=$3
@@ -119,7 +124,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   mv "$path.sbx-clone" "$path"
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0
   cd "$path"
-  exec /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script"
+  exec /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -c "$1" setup' sh "$script"
   """
 
   # Resets the tracked files a script changed and records the clone as
@@ -204,7 +209,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
                            cd "$path"
                            devices() { xcrun simctl list devices 2>/dev/null | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sort -u || true; }
                            image_devices=$(devices)
-                           /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -l -c "$1" setup' sh "$script"
+                           /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -c "$1" setup' sh "$script"
                            derived_data="$HOME/Library/Developer/Xcode/DerivedData"
                            cas_client=$(command -v tuist-cas-proxy 2>/dev/null || echo /opt/tuist/tuist-cas-proxy)
                            for spool in $(find "$derived_data/CompilationCache.noindex" -type d -name tuist-spool 2>/dev/null); do
