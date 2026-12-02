@@ -36,7 +36,7 @@ public protocol CASAnalyticsDatabasing: Sendable {
 ///
 /// The cache proxy performs the per-operation analytics writes; this Swift type
 /// owns the canonical schema (`migrate`) that the proxy writes into and the
-/// server reads, plus the WAL checkpoint the build-report upload relies on. The
+/// server reads, plus the snapshot used by the build-report upload. The
 /// store methods are synchronous fire-and-forget appends: rows buffer in the
 /// actor and are persisted in batched transactions. The actor runs on its own
 /// dispatch-queue executor, so SQLite work never occupies a Swift-concurrency
@@ -57,13 +57,15 @@ public struct CASAnalyticsDatabase: CASAnalyticsDatabasing {
         writer = try Writer(path: Self.path.pathString)
     }
 
-    /// Folds the WAL into the main database file so a plain file copy of
-    /// `cas_analytics.db` observes every row flushed so far. Used by the
-    /// build-report upload, which copies the `.db` file, not the WAL.
-    public static func checkpoint(at path: AbsolutePath) throws {
-        let db = try Connection(path.pathString)
-        db.busyTimeout = 5
-        try db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    /// Captures committed transfers including WAL pages still in use by other clients.
+    public static func snapshot(from sourcePath: AbsolutePath, to destinationPath: AbsolutePath) throws {
+        let source = try Connection(sourcePath.pathString, readonly: true)
+        let destination = try Connection(destinationPath.pathString)
+        source.busyTimeout = 5
+        let backup = try source.backup(usingConnection: destination)
+        try backup.step()
+        // The uploaded archive contains just the database. Its reader must not need WAL sidecars.
+        try destination.execute("PRAGMA journal_mode=DELETE")
     }
 
     public func migrate() async throws {

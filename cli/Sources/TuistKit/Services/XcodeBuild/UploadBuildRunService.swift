@@ -228,13 +228,16 @@ public struct UploadBuildRunService: UploadBuildRunServicing {
 
         let casAnalyticsDatabasePath = CASAnalyticsDatabase.path
         if try await fileSystem.exists(casAnalyticsDatabasePath) {
-            // The proxy batches analytics writes into the WAL; fold it into the
-            // main db file so this plain file copy observes every flushed row.
-            try? CASAnalyticsDatabase.checkpoint(at: casAnalyticsDatabasePath)
-            try await fileSystem.copy(
-                casAnalyticsDatabasePath,
-                to: buildDirectory.appending(component: "cas_analytics.db")
-            )
+            let snapshot = tempDirectory.appending(component: CASAnalyticsDatabase.databaseName)
+            do {
+                try CASAnalyticsDatabase.snapshot(from: casAnalyticsDatabasePath, to: snapshot)
+                try await fileSystem.move(from: snapshot, to: buildDirectory.appending(component: snapshot.basename))
+            } catch {
+                Logger.current
+                    .warning(
+                        "Could not include compilation cache transfer metrics in the build report: \(error.localizedDescription)"
+                    )
+            }
         }
 
         if let casLogPath = casLogPath(), try await fileSystem.exists(casLogPath) {

@@ -1,3 +1,6 @@
+import CASAnalyticsDatabase
+import FileSystem
+import FileSystemTesting
 import Foundation
 import Testing
 import TuistEnvironment
@@ -14,6 +17,25 @@ struct CASAnalyticsDatabaseTests {
         Environment.$current.withValue(client) {
             #expect(CASAnalyticsDatabase.path == expected)
         }
+    }
+
+    @Test(.inTemporaryDirectory)
+    func snapshot_includes_committed_wal_rows_while_another_reader_keeps_its_snapshot() throws {
+        let directory = try #require(FileSystem.temporaryTestDirectory)
+        let source = directory.appending(component: "source.db")
+        let destination = directory.appending(component: "snapshot.db")
+        let writer = try Connection(source.pathString)
+        try writer.execute("PRAGMA journal_mode=WAL; CREATE TABLE samples (value INTEGER); INSERT INTO samples VALUES (1)")
+        let reader = try Connection(source.pathString, readonly: true)
+        try reader.execute("BEGIN")
+        #expect(try reader.scalar("SELECT count(*) FROM samples") as? Int64 == 1)
+        try writer.execute("INSERT INTO samples VALUES (2)")
+
+        try CASAnalyticsDatabase.snapshot(from: source, to: destination)
+
+        let snapshot = try Connection(destination.pathString, readonly: true)
+        #expect(try snapshot.scalar("SELECT count(*) FROM samples") as? Int64 == 2)
+        #expect(try reader.scalar("SELECT count(*) FROM samples") as? Int64 == 1)
     }
 
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
