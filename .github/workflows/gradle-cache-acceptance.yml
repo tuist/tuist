@@ -160,30 +160,38 @@ jobs:
       - name: Start Kura cache node
         run: |
           # A single Kura node with authorization off (no KURA_AUTH_TUIST_URL),
-          # serving the same Gradle cache API the hosted nodes do.
-          docker run -d --name kura -p 4000:4000 \
-            -e KURA_PORT=4000 \
-            -e KURA_INTERNAL_PORT=7443 \
-            -e KURA_TENANT_ID=default \
-            -e KURA_REGION=local \
-            -e KURA_TMP_DIR=/var/cache/kura/tmp \
-            -e KURA_DATA_DIR=/var/cache/kura \
-            -e KURA_NODE_URL=http://localhost:7443 \
-            -e KURA_MEMORY_SOFT_LIMIT_BYTES=536870912 \
-            -e KURA_MEMORY_HARD_LIMIT_BYTES=805306368 \
-            -e KURA_OTEL_SERVICE_NAME=kura-gradle-acceptance \
-            -e KURA_OTEL_DEPLOYMENT_ENVIRONMENT=ci \
-            ghcr.io/tuist/kura:latest
+          # serving the same Gradle cache API the hosted nodes do. Kura refuses
+          # to serve without cgroup memory accounting, which containers started
+          # by this runner's nested Docker do not get, so copy the binary out
+          # of the image and run it in the runner's own cgroup instead.
+          docker create --name kura-image ghcr.io/tuist/kura:latest >/dev/null
+          docker cp kura-image:/usr/local/bin/kura /tmp/kura
+          docker rm kura-image >/dev/null
+          mkdir -p /tmp/kura-data/tmp
+          KURA_PORT=4000 \
+          KURA_INTERNAL_PORT=7443 \
+          KURA_TENANT_ID=default \
+          KURA_REGION=local \
+          KURA_TMP_DIR=/tmp/kura-data/tmp \
+          KURA_DATA_DIR=/tmp/kura-data \
+          KURA_NODE_URL=http://localhost:7443 \
+          KURA_MEMORY_SOFT_LIMIT_BYTES=536870912 \
+          KURA_MEMORY_HARD_LIMIT_BYTES=805306368 \
+          KURA_OTEL_SERVICE_NAME=kura-gradle-acceptance \
+          KURA_OTEL_DEPLOYMENT_ENVIRONMENT=ci \
+            nohup /tmp/kura >/tmp/kura.log 2>&1 &
+          disown
           # /up answers during startup recovery; /ready waits for it to finish.
           for i in {1..90}; do
             if curl -fsS http://localhost:4000/ready >/dev/null 2>&1; then
-              echo "Kura is up after ${i} attempts"
+              echo "Kura is ready after ${i} attempts"
               exit 0
             fi
             sleep 2
           done
-          echo "Kura never came up" >&2
-          docker logs kura 2>&1 | tail -50 >&2
+          echo "Kura never became ready" >&2
+          ls /sys/fs/cgroup >&2 || true
+          tail -50 /tmp/kura.log >&2
           exit 1
       - name: Run Gradle cache acceptance test
         env:
