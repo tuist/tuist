@@ -7,6 +7,7 @@ resources:
   - custom-firewall-rules.yaml
   - luft-work-cache-rule.yaml
   - public-pages-rate-limit.yaml
+  - skip-managed-waf-sandbox-commands.yaml
   - skip-sbfm-api-paths.yaml
   - skip-sbfm-marketing-pages.yaml
   - verified-crawlers-rate-limit.yaml

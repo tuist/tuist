@@ -322,3 +322,28 @@ test('all expressions fit Cloudflare limits', () => {
     assert.ok(Buffer.byteLength(rule) <= 4096);
   }
 });
+
+const sandboxRule = expression('skip-managed-waf-sandbox-commands.yaml');
+
+function sandboxExempt(path, method = 'POST') {
+  return evaluate(sandboxRule, { [field]: path, 'http.request.method': method, 'http.host': 'tuist.dev' });
+}
+
+test('sandbox command endpoints alone skip the managed WAF', () => {
+  const base = '/api/accounts/trademe/sandboxes/0193c3b2-7c1e-7a51-b2f4-1a2b3c4d5e6f';
+  for (const path of [`${base}/exec`, `${base}/commands`, `${base}/commands/0193c3b2-0000-7000-8000-000000000001/stdin`]) {
+    assert.equal(sandboxExempt(path), true, path);
+    for (const method of ['GET', 'HEAD', 'PUT', 'PATCH', 'DELETE']) assert.equal(sandboxExempt(path, method), false, `${method} ${path}`);
+  }
+  for (const path of [`${base}`, `${base}/uploads`, `${base}/pause`, `${base}/commands/x/cancel`, `${base}/commands/x/logs`,
+    `${base}/commands/x`, `${base}/exec/`, `${base}/exec/extra`, `${base}/commands/x/stdin/extra`,
+    '/api/accounts/trademe/sandboxes', '/api/accounts/trademe/sandboxes/amp-orbs/orb-1',
+    '/api/accounts/trademe/sandboxes/agent-sessions/x/messages', '/api/accounts/trademe/sandboxes//exec',
+    '/api/accounts//sandboxes/x/exec', '/api/accounts/a/b/sandboxes/x/exec', '/api/projects/a/b/sandboxes/x/exec',
+    '/trademe/sandboxes/x/exec', '/api/auth/oidc/token', '/mcp', '/webhooks/github']) {
+    assert.equal(sandboxExempt(path), false, path);
+  }
+  const content = readFileSync(new URL('skip-managed-waf-sandbox-commands.yaml', import.meta.url), 'utf8');
+  assert.match(content, /phases:\n\s+- http_request_firewall_managed\n(?!\s+- )/);
+  assert.ok(Buffer.byteLength(sandboxRule) <= 4096);
+});
