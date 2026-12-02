@@ -1011,7 +1011,8 @@ func (b *baseSource) Close() error { return b.file.Close() }
 // memory is all in the jail's memory file. The VM was loaded with dirty-page
 // tracking, so every page the guest wrote since is in the Diff; pages the
 // restore installed match the file. A VM paused meanwhile keeps its Full
-// snapshot: its pause already replaced the file.
+// snapshot: its pause already replaced the file, or failed after clearing
+// the dirty log.
 func (m *Manager) trackFromBase(sb *Sandbox, base *baseSource) {
 	if base.failed.Load() {
 		m.log.Warn("writing the memory base for diff snapshots failed; the next pause takes a full one", "sandbox", sb.meta.ID)
@@ -1019,7 +1020,10 @@ func (m *Manager) trackFromBase(sb *Sandbox, base *baseSource) {
 	}
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	if sb.meta.State != protocol.StateRunning || sb.inst == nil {
+	// A snapshot asked for meanwhile, even one that failed, cleared the
+	// dirty log, so pages changed before it are in neither the base nor
+	// a later Diff.
+	if sb.meta.State != protocol.StateRunning || sb.inst == nil || sb.snapshotted == sb.inst {
 		return
 	}
 	sb.meta.MemoryTracked = true

@@ -1922,3 +1922,83 @@ func TestResumeSucceedsOnAGuestWhoseRootFilesystemIsFull(t *testing.T) {
 		t.Fatalf("after the cold boot: %+v", meta)
 	}
 }
+
+func lastSnapshotType(inst *fakevm.Instance) any {
+	var got any
+	for _, c := range inst.Calls() {
+		if c.Method == http.MethodPut && c.Path == "/snapshot/create" {
+			got = c.Body["snapshot_type"]
+		}
+	}
+	return got
+}
+
+// A snapshot Firecracker was asked for cleared KVM's dirty log even when
+// sandboxd never installs it, so the VM's next pause must be Full: a Diff
+// merged onto the old base would miss what the guest wrote before the
+// failed one. The flag is cleared on disk too, for the next daemon.
+func TestDiffSnapshotsAfterAFailedSnapshotTakeAFullOne(t *testing.T) {
+	h := newHarness(t)
+	h.m.cfg.DiffSnapshots = true
+	ctx := context.Background()
+	h.create(t, testID, 1)
+	inst := h.launcher.Last()
+	inst.FailSnapshotCreate = true
+	if _, err := h.m.Pause(ctx, testID); err == nil {
+		t.Fatal("expected snapshot failure")
+	}
+	if got := lastSnapshotType(inst); got != "Diff" {
+		t.Fatalf("the failed snapshot was %v, want Diff (a tracked VM)", got)
+	}
+	if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, testID)); meta.MemoryTracked {
+		t.Fatal("a VM whose snapshot was not installed is still tracked on disk")
+	}
+	inst.FailSnapshotCreate = false
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if got := lastSnapshotType(inst); got != "Full" {
+		t.Fatalf("pause after a failed snapshot took %v, want Full", got)
+	}
+	// The restore from that full image is tracked again.
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	next := h.launcher.Last()
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastSnapshotType(next); got != "Diff" {
+		t.Fatalf("pause after a full restore took %v, want Diff", got)
+	}
+}
+
+// A daemon cannot know whether the one before it asked for a snapshot of a
+// VM it hands over, so the adopted VM's first pause is Full.
+func TestDiffSnapshotsAfterAnAdoptTakeAFullOne(t *testing.T) {
+	h := newHarness(t)
+	h.m.cfg.DiffSnapshots = true
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h.create(t, testID, 1)
+	inst := h.launcher.Last()
+	if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, testID)); !meta.MemoryTracked {
+		t.Fatal("a VM created from the template should be tracked")
+	}
+	h.m.Handover(ctx)
+	next := h.restart(t)
+	next.m.cfg.DiffSnapshots = true
+	next.net.Existing = []string{"sbx-" + testID}
+	if err := next.m.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if inst.Attaches.Load() != 1 {
+		t.Fatalf("attached %d times", inst.Attaches.Load())
+	}
+	if _, err := next.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if got := lastSnapshotType(inst); got != "Full" {
+		t.Fatalf("an adopted VM's first pause took %v, want Full", got)
+	}
+}

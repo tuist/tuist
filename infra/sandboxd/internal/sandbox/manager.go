@@ -209,6 +209,10 @@ type Sandbox struct {
 	// node and released (uffd.Options.Release). It cannot outlive the
 	// daemon until then.
 	memoryServed vm.Instance
+	// snapshotted is the instance a pause last asked for a snapshot of.
+	// Any snapshot clears KVM's dirty log, even one this process never
+	// installs, so that VM can never take a Diff again (trackFromBase).
+	snapshotted vm.Instance
 }
 
 var (
@@ -1392,6 +1396,28 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 	memNew := filepath.Join(sb.root, "mem.new")
 	snapNew := filepath.Join(sb.root, "snapshot.new")
 	snapshotType := m.snapshotBase(sb, memNew)
+	// Firecracker clears KVM's dirty log with every snapshot it writes,
+	// Diff or Full, so once one is asked for, pages the guest changed
+	// since the jail's mem are only in mem.new. If that file is not
+	// installed (the snapshot fails, this request is cancelled after
+	// Firecracker finished it, or the daemon stops and the next one adopts
+	// the VM), a later Diff merged onto mem would miss them and restore a
+	// corrupted guest. So the VM stops counting as tracked, on disk too,
+	// before the snapshot; only a successful install replaces mem.
+	sb.mu.Lock()
+	sb.snapshotted = inst
+	sb.meta.MemoryTracked = false
+	saveErr := sb.meta.Save(sb.root)
+	sb.mu.Unlock()
+	if saveErr != nil {
+		_ = os.Remove(memNew)
+		resumeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if resumeErr := api.PatchVMState(resumeCtx, firecracker.VMResumed); resumeErr != nil {
+			return res, fmt.Errorf("saving metadata failed (%v) and the vm could not be resumed: %w", saveErr, resumeErr)
+		}
+		return res, fmt.Errorf("saving metadata before the snapshot: %w", saveErr)
+	}
 	writeStart := time.Now()
 	if err := api.CreateSnapshot(ctx, firecracker.SnapshotCreateParams{
 		SnapshotType: snapshotType,
@@ -2173,6 +2199,11 @@ func (m *Manager) adopt(ctx context.Context, sb *Sandbox, attacher vm.Attacher) 
 	epoch := sb.epoch
 	sb.inst, sb.agent = inst, agent
 	sb.meta.Handover = nil
+	// The previous daemon may have asked for a snapshot it never
+	// installed, which cleared the dirty log a Diff relies on (a daemon
+	// before this check kept MemoryTracked through that). Without knowing,
+	// the first pause takes a Full snapshot.
+	sb.meta.MemoryTracked = false
 	err = sb.meta.Save(sb.root)
 	sb.mu.Unlock()
 	go m.watch(sb, inst, epoch)
