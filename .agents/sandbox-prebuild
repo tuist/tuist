@@ -25,7 +25,21 @@ tuist install
   echo "--- swiftc $(xcrun --find swiftc)"
   /usr/bin/swift --version 2>&1
 } > "$HOME/.tuist-sandbox-prebuild-install.env" 2>&1 || true
+# The environment SwifterPM actually hands `swift package dump-package`, after
+# mise's shim and Tuist's filtering, read from the first dump with ps.
+dumps="$HOME/.tuist-sandbox-prebuild-dump.env"
+(
+  set +e
+  until [ -s "$dumps" ]; do
+    pid=$(pgrep -f "swift-package .*dump-package" | head -1)
+    [ -n "$pid" ] && ps -E -ww -o command= -p "$pid" |
+      sed -E 's/(TOKEN|SECRET|PASSWORD|KEY|GRANT)([A-Z_]*)=[^ ]*/\1\2=<redacted>/g' > "$dumps"
+    sleep 0.05
+  done
+) &
+capture=$!
 tuist install
+kill "$capture" 2> /dev/null || true
 destination="platform=iOS Simulator,name=iPhone 18 Pro"
 tuist generate TuistApp --no-open
 xcodebuild build -workspace Tuist.xcworkspace -scheme TuistApp -destination "$destination" CODE_SIGNING_ALLOWED=NO
