@@ -155,8 +155,16 @@ function runScript(script, jobs, conclusion = 'success', env = {}, annotations =
 set -euo pipefail
 run="$(cat "$TEST_WORK/run" 2>/dev/null || echo 1)"
 case "$*" in
-  'workflow run '*) echo "$*" >> "$TEST_WORK/dispatched" ;;
-  'run list '*) wc -l < "$TEST_WORK/dispatched" | tr -d ' ' | tee "$TEST_WORK/run" ;;
+  'workflow run '*)
+    echo "$*" >> "$TEST_WORK/dispatched"
+    if [ -n "\${PRINT_RUN_URL:-}" ]; then
+      n="$(wc -l < "$TEST_WORK/dispatched" | tr -d ' ')"
+      echo "$n" > "$TEST_WORK/run"
+      echo "https://github.com/tuist/tuist/actions/runs/$n"
+    fi ;;
+  'run list '*)
+    [ -z "\${LIST_FAILS:-}" ] || exit 1
+    wc -l < "$TEST_WORK/dispatched" | tr -d ' ' | tee "$TEST_WORK/run" ;;
   *'--jq .status') echo completed ;;
   *'--jq .conclusion') cat "$TEST_WORK/conclusion-$run" ;;
   'run cancel '*) touch "$TEST_WORK/cancelled" ;;
@@ -187,6 +195,11 @@ esac
 
 test('gate accepts a complete successful run', () => {
   assert.equal(runScript('gate.sh', successfulJobs).status, 0);
+});
+test('gate takes the run from the dispatch URL without listing runs', () => {
+  const result = runScript('gate.sh', successfulJobs, 'success', { PRINT_RUN_URL: '1', LIST_FAILS: '1' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /actions\/runs\/1\b/);
 });
 for (const prefix of ['Linux native ', 'Linux container ', ...dockerPhases.map(phase => `Linux Docker cache ${phase} / Build`)]) {
   for (const state of ['missing', 'skipped', 'failure']) {
