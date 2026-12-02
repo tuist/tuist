@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# The [sandbox.macos] prebuild in tuist.toml: Tuist runs it on a builder Mac in
+# a clone of main (TUIST_SANDBOX_SNAPSHOT=1) and saves the disks as the snapshot
+# agents' Macs for this repository boot from, and a Mac that finds no snapshot
+# runs it itself. It builds what agents build first, so their first build only
+# compiles what they changed. See
+# https://docs.tuist.dev/en/guides/features/sandboxes#ready-macs
+set -euo pipefail
+mise trust --quiet mise.toml
+MISE_YES=1 mise install --quiet
+# With a cold cache the first install resolves through SwiftPM and leaves
+# SwifterPM's caches empty; the second fills them.
+tuist install
+tuist install
+destination="platform=iOS Simulator,name=iPhone 18 Pro"
+tuist generate TuistApp --no-open
+xcodebuild build -workspace Tuist.xcworkspace -scheme TuistApp -destination "$destination" CODE_SIGNING_ALLOWED=NO
+cd app
+tuist generate --no-open
+for scheme in TuistNavigation TuistPreviews TuistAppSnapshots TuistNotifications; do
+  xcodebuild build-for-testing -workspace TuistApp.xcworkspace -scheme "$scheme" -destination "$destination" CODE_SIGNING_ALLOWED=NO
+done

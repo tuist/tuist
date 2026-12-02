@@ -1,0 +1,3 @@
+# Only read for the sandbox setup below: on macOS the CLI reads Tuist.swift.
+[sandbox.macos]
+    prebuild = ".agents/sandbox-prebuild"
