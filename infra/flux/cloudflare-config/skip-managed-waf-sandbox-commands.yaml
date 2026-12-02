@@ -23,9 +23,10 @@
 # rules, so rule order does not matter.
 # https://developers.cloudflare.com/waf/custom-rules/skip/options/
 #
-# The rule starts in `read_only`: the operator reports the proposed create
-# in status.proposedChanges and writes nothing. Switch to `active` in a
-# separate, approved change once that create is the only proposed change.
+# Security Events confirmed the cause: Ray ID a6399f1adb3b80f2 (POST
+# .../sandboxes/:id/commands, 2026-12-02) was blocked by managed rule
+# 64fa151963064ea09fc8a7df851d2f71, "Command Injection - Common Attack
+# Commands", which blocked other sandbox command POSTs the same way.
 apiVersion: cloudflare.tuist.dev/v1alpha1
 kind: CloudflareCustomRule
 metadata:
@@ -40,6 +41,6 @@ spec:
     phases:
       - http_request_firewall_managed
   enabled: true
-  mode: read_only
+  mode: active
   createNewRule: true
   retainOnDelete: false
