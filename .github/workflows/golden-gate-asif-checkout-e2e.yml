@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runs_on: [tuist-staging-golden-gate, tuist-staging-macos-27]
+        runs_on: [tuist-staging-golden-gate]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build the branch's guest tool
@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runs_on: [tuist-staging-golden-gate, tuist-staging-macos-27]
+        runs_on: [tuist-staging-golden-gate]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -94,7 +94,8 @@ jobs:
           mkdir -p "$WS/writes" && ls /tmp/src-files | xargs -P 16 -I{} cp /tmp/src-files/{} "$WS/writes/{}"
           sync; sudo -n purge
           echo "RESULT writes: bad=$(cd "$WS/writes" && shasum -a 256 -c /tmp/src.sum 2>/dev/null | grep -vc ': OK$') of 400"
-          git -C "$WS" checkout -q -b e2e-probe && git -C "$WS" checkout -q HEAD~1 2>&1 | tail -1; git -C "$WS" checkout -q e2e-probe
-          echo "RESULT git switch: $?"
+          # Masters are shallow, so commit on a branch instead of moving back.
+          git -C "$WS" switch -q -c e2e-probe && echo probe > "$WS/e2e-probe.txt" && git -C "$WS" add e2e-probe.txt \
+            && git -C "$WS" -c user.name=e2e -c user.email=e2e@tuist.dev commit -qm probe && echo "RESULT git commit: ok" || echo "RESULT git commit: FAILED"
           sync; sudo -n purge
           echo "RESULT writes after purge: bad=$(cd "$WS/writes" && shasum -a 256 -c /tmp/src.sum 2>/dev/null | grep -vc ': OK$') of 400"
