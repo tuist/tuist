@@ -73,6 +73,9 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  cacheS3:
+    bucket: tuist-cas-production
+    xcodeCacheBucket: tuist-xcode-cache-production
   # The Symptoms evaluator (infra/helm/symptoms, release `symptoms` in
   # `symptoms-production`) trusts this server's exact ServiceAccount principal.
   symptoms:
@@ -858,15 +861,6 @@ objectStorage:
   external:
     buckets:
       default: tuist-prod-storage
-
-cache:
-  extraEnv:
-    - name: XCODE_DATABASE_INTERACTIONS_ENABLED
-      value: "false"
-  s3:
-    bucket: tuist-cas-production
-    xcodeCacheBucket: tuist-xcode-cache-production
-    registryBucket: tuist-registry
 
 # Docker Hub pull-through cache, stored in the RustFS store's docker-mirror
 # bucket in-cluster (infra/helm/shard-storage-rustfs, `dockerMirror`), whose

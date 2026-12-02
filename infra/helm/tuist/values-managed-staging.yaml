@@ -120,6 +120,9 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  cacheS3:
+    bucket: tuist-stag-storage
+    xcodeCacheBucket: tuist-xcode-cache-staging
   # The Symptoms evaluator (infra/helm/symptoms, release `symptoms` in
   # `symptoms-staging`) trusts this server's exact ServiceAccount principal.
   symptoms:
@@ -499,15 +502,6 @@ clickhouse:
     # on it. Staging's dataset is a few GiB, so a full costs almost nothing.
     backup:
       enabled: true
-
-cache:
-  extraEnv:
-    - name: XCODE_DATABASE_INTERACTIONS_ENABLED
-      value: "false"
-  s3:
-    bucket: tuist-stag-storage
-    xcodeCacheBucket: tuist-xcode-cache-staging
-    registryBucket: ""
 
 # Docker Hub pull-through cache. Reuses the staging object-storage bucket
 # under a `docker-mirror` prefix.

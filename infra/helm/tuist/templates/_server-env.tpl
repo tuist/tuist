@@ -499,14 +499,14 @@ environment.
                   name: {{ $secretName }}
                   key: object-storage-secret-key
             {{- end }}
-            {{- if or .Values.cache.enabled .Values.server.cacheEndpointUrl }}
+            {{- with .Values.server.cacheEndpointUrl }}
             - name: TUIST_CACHE_ENDPOINTS
-              value: {{ .Values.server.cacheEndpointUrl | default (printf "http://%s:%v" (include "tuist.componentName" (dict "root" . "component" "cache")) .Values.cache.service.port) | quote }}
+              value: {{ . | quote }}
             {{- end }}
             - name: TUIST_CACHE_S3_BUCKET_NAME
-              value: {{ .Values.cache.s3.bucket | quote }}
+              value: {{ .Values.server.cacheS3.bucket | quote }}
             - name: TUIST_CACHE_XCODE_S3_BUCKET_NAME
-              value: {{ .Values.cache.s3.xcodeCacheBucket | quote }}
+              value: {{ .Values.server.cacheS3.xcodeCacheBucket | quote }}
             {{- with .Values.kuraVolumesCSI.lvmRegions }}
             - name: TUIST_KURA_LVM_REGIONS
               value: {{ join "," . | quote }}

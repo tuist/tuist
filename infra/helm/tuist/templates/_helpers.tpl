@@ -514,16 +514,6 @@ Call with the component's `s3` values:
 {{- end -}}
 
 {{/*
-Cache app's DATABASE_URL. The pinned cache image (0.29.x) uses SQLite on the
-pod's /data volume and does not consume DATABASE_URL, so the helper returns
-empty and the deployment omits the env var. Kept as a helper (rather than
-deleting it inline) so a future cache image that reintroduces an external
-database only needs to change one composition site.
-*/}}
-{{- define "tuist.cacheDatabaseUrl" -}}
-{{- end -}}
-
-{{/*
 CNPG generates `<cluster-name>-app` for the owner / migration role from
 `bootstrap.initdb.owner`. Managed runtime roles use the password Secret
 names declared in `managed.roles[].passwordSecret.name`.
@@ -912,41 +902,6 @@ License env vars. Resolves to one mutually exclusive source:
       key: server-license-certificate-base64
       {{- end }}
 {{- end }}
-{{- end -}}
-
-{{/*
-Cache application secret source. Resolves to either the chart-managed
-app-secrets Secret (default) or a caller-managed Secret named by
-cache.existingSecret, in which case every cache.apiKey / secretKeyBase /
-guardianSecretKey inline value must be empty. Fields (env var → key) come
-from cache.existingSecretKeys when set, else the app-secrets defaults.
-*/}}
-{{- define "tuist.cacheSecretName" -}}
-{{- $existingSecret := .Values.cache.existingSecret | default "" -}}
-{{- if ne $existingSecret "" -}}
-{{- if or (ne (.Values.cache.apiKey | default "") "") (ne (.Values.cache.secretKeyBase | default "") "") (ne (.Values.cache.guardianSecretKey | default "") "") -}}
-{{- fail "cache.existingSecret is mutually exclusive with cache.{apiKey,secretKeyBase,guardianSecretKey}; clear the inline values or unset cache.existingSecret." -}}
-{{- end -}}
-{{- $existingSecret -}}
-{{- else -}}
-{{- include "tuist.componentName" (dict "root" . "component" "app-secrets") -}}
-{{- end -}}
-{{- end -}}
-
-{{- define "tuist.cacheSecretKey" -}}
-{{- $field := .field -}}
-{{- $default := .default -}}
-{{- $existingSecret := .root.Values.cache.existingSecret | default "" -}}
-{{- if ne $existingSecret "" -}}
-{{- $keys := .root.Values.cache.existingSecretKeys | default dict -}}
-{{- $override := get $keys $field | default "" -}}
-{{- if eq $override "" -}}
-{{- fail (printf "cache.existingSecretKeys.%s is required when cache.existingSecret is set" $field) -}}
-{{- end -}}
-{{- $override -}}
-{{- else -}}
-{{- $default -}}
-{{- end -}}
 {{- end -}}
 
 {{- define "tuist.serverHeadlessServiceName" -}}

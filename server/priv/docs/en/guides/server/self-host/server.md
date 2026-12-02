@@ -14,13 +14,6 @@ We offer a self-hosted version of the Tuist server for organizations that requir
 >
 > Self-hosting Tuist requires a legally valid paid license. The on-premise version of Tuist is available only for organizations on the Enterprise plan. If you are interested in this version, please reach out to [contact@tuist.dev](mailto:contact@tuist.dev).
 
-> [!WARNING]
-> **Legacy cache service**
->
-> The old self-hosted cache-node technology is deprecated for new installations. Use the <.localized_link href="/guides/features/cache/self-hosting">self-hosted cache guide</.localized_link> for current self-hosted cache infrastructure.
->
-> Existing deployments can still reference the legacy source documentation in GitHub's markdown viewer: [cache nodes](https://github.com/tuist/tuist/blob/main/server/priv/docs/en/guides/cache/self-host.md) and [cache architecture](https://github.com/tuist/tuist/blob/main/server/priv/docs/en/guides/cache/architecture.md).
-
 ## Release cadence {#release-cadence}
 
 The Tuist server and the Kura cache server ship through three GHCR image channels: **canary** (every commit to `main`), **release candidate** (cut every Monday, soaks a week), and **stable** (promoted the following Monday). Only stable releases move `:latest` and are resolved by default; canaries and release candidates are GitHub prereleases you opt into by pinning their tag. Server and Kura ride the same weekly train, in lockstep with the <.localized_link href="/cli/release/channels">Tuist CLI's release schedule</.localized_link>.
@@ -858,7 +851,7 @@ docker compose down -v
 
 ## Kubernetes with Helm {#kubernetes-with-helm}
 
-Tuist provides an official Helm chart for deploying on Kubernetes. The chart packages the Tuist server and cache service, along with embedded infrastructure dependencies that you can swap for external providers as needed.
+Tuist provides an official Helm chart for deploying on Kubernetes. The chart packages the Tuist server along with embedded infrastructure dependencies that you can swap for external providers as needed. For caching, deploy Kura nodes with their own chart and point the server at them with `server.cacheEndpointUrl`, as the <.localized_link href="/guides/features/cache/self-hosting">self-hosted cache guide</.localized_link> describes. The chart no longer deploys the legacy cache service; remove any `cache:` block from your values when upgrading.
 
 ### Installing the chart {#installing-the-chart}
 
@@ -966,16 +959,15 @@ Use these settings when you need to:
 The chart scopes service accounts per application workload so you can grant identity only where it is needed:
 
 - `server.serviceAccount` applies to the Tuist server deployment and migration job
-- `cache.serviceAccount` applies to the cache deployment
 
-For example, when the cache uses an external S3 bucket on EKS, you can enable IRSA for the cache workload without also attaching the same IAM role to the embedded databases:
+For example, when the server uses an external S3 bucket on EKS, you can enable IRSA for the server workload without also attaching the same IAM role to the embedded databases:
 
 ```yaml
-cache:
+server:
   serviceAccount:
     create: true
     annotations:
-      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/tuist-cache
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/tuist-server
 ```
 
 ### Compatibility overrides {#helm-compatibility-overrides}
@@ -983,10 +975,6 @@ cache:
 The chart keeps storage- and mesh-specific tweaks opt-in so the defaults stay portable:
 
 ```yaml
-cache:
-  podSecurityContext:
-    fsGroup: 990
-
 clickhouse:
   embedded:
     service:
@@ -999,7 +987,6 @@ clickhouse:
 
 Use these overrides only when your cluster requires them:
 
-- `cache.podSecurityContext` is empty by default. Set `fsGroup` if your storage class or CSI driver needs shared group ownership on mounted volumes.
 - `clickhouse.embedded.service.nativePort` defaults to ClickHouse's standard `9000` native service port and can be changed when a service mesh or platform reserve conflicts with that port.
 - `clickhouse.embedded.systemLogs.ttlDays` is empty by default, leaving ClickHouse's unbounded retention on the embedded internal log tables such as `system.text_log`, `system.query_log`, `system.trace_log`, `system.metric_log`, and `system.part_log`. Setting it supersedes those tables once, so adopt it alongside `supersededTables: delete` — see <.localized_link href="/guides/server/self-host/server#capping-operational-log-retention">capping operational log retention</.localized_link>.
 - `clickhouse.embedded.systemLogs.level` defaults to `information` for the embedded ClickHouse server logger and `system.text_log`. Unlike `ttlDays`, it is not part of any table definition, so changing it never supersedes a table.

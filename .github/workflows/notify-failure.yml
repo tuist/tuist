@@ -5,8 +5,6 @@ on:
     workflows:
       - Android
       - App
-      - Cache
-      - Cache Release
       - CLI
       - CLI Cache EE
       - CLI Canary Release

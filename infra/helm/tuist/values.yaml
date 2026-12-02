@@ -1092,6 +1092,11 @@ server:
     endpoint: ""
     serviceVersion: "2020-12-06"
   cacheEndpointUrl: ""
+  # Object-storage buckets the server reads and writes cache artifacts in:
+  # module cache (`bucket`) and Xcode compilation cache (`xcodeCacheBucket`).
+  cacheS3:
+    bucket: tuist-cache
+    xcodeCacheBucket: tuist-xcode-cache
   # Kura endpoint URLs advertised by this server when clients request the
   # Kura cache technology. Self-hosted installs can point this at Kura
   # instances running in the same cluster or network.
@@ -3883,116 +3888,6 @@ runnersController:
       cpu: 500m
       memory: 256Mi
   nodeSelector: {}
-# The standalone cache service is deprecated for new deployments. Hosted
-# Tuist has moved cache serving into Kura (see kuraController / kuraRuntime)
-# and disables this workload (`cache.enabled: false` in
-# values-managed-common.yaml). It is kept for existing self-hosted installs
-# that still rely on it; new deployments should skip it and plan on Kura.
-cache:
-  enabled: true
-  replicaCount: 1
-  serviceAccount:
-    # Workload identity / Kubernetes API identity for cache pods.
-    # Set annotations (for example, eks.amazonaws.com/role-arn) for IRSA on external S3.
-    create: false
-    name: ""
-    annotations: {}
-  podSecurityContext: {}
-  # ghcr.io/tuist/cache is published as a single-arch linux/amd64 image (see
-  # .github/workflows/cache-release.yml — the build does not pass `platforms`
-  # to buildx). arm64 is not planned: the service is on the deprecation path
-  # in favor of Kura, and every managed environment runs on Hetzner amd64
-  # nodes (cx/cpx/ccx) so arm64 has never been on the roadmap for this
-  # image. The chart currently has no cache-specific scheduling fields;
-  # constrain the pod through `global.nodeSelector` / `global.tolerations`
-  # (applied to every workload in the release), or through cluster-level
-  # scheduling (a runtimeClass, admission policy, or dedicated node pool)
-  # rather than expecting a multi-arch tag.
-  image:
-    repository: ghcr.io/tuist/cache
-    tag: "0.29.0"
-    pullPolicy: IfNotPresent
-  nginx:
-    enabled: true
-    # Keep this aligned with the cache application's module part size limit.
-    clientMaxBodySize: "10m"
-    # Explicit upstream timeouts for upload/download paths. Defaults mirror
-    # NGINX defaults; override in values-managed-<env>.yaml for slower links
-    # or larger payloads.
-    proxyConnectTimeout: "60s"
-    proxyReadTimeout: "60s"
-    proxySendTimeout: "60s"
-    # Sidecar resources are separate from cache.resources because NGINX is a
-    # distinct container in the same pod.
-    resources: {}
-    image:
-      repository: nginx
-      tag: "1.29-alpine"
-      pullPolicy: IfNotPresent
-  service:
-    type: ClusterIP
-    port: 80
-    targetPort: 80
-  resources: {}
-  extraEnv: []
-  publicHost: cache.local
-  serverUrl: ""
-  apiKey: ""
-  secretKeyBase: ""
-  guardianSecretKey: ""
-  # Name of an existing Kubernetes Secret backing the cache's three inline
-  # secrets (Tuist API key, Phoenix SECRET_KEY_BASE, Guardian SECRET_KEY).
-  # Use this when those values live in a Secret populated out-of-band
-  # (Vault, sealed-secrets, an ExternalSecret targeting a store other than
-  # 1Password, etc.) and you do not want the chart to render them into its
-  # own app-secrets Secret. Mutually exclusive with `cache.apiKey`,
-  # `cache.secretKeyBase`, and `cache.guardianSecretKey`. All three keys
-  # must be present in the referenced Secret; override `existingSecretKeys`
-  # if their names differ.
-  existingSecret: ""
-  existingSecretKeys:
-    apiKey: cache-api-key
-    secretKeyBase: cache-secret-key-base
-    guardianSecretKey: cache-guardian-secret-key
-  # Unused by the pinned cache image (0.29.x). The cache app writes its state
-  # to a SQLite database on the pod's own /data volume; there is no external
-  # Postgres to point at. Leave empty — the value is ignored and the
-  # historical embedded-Postgres composition has been removed so the chart no
-  # longer emits a DATABASE_URL that Exqlite would try to open as a file path
-  # ("Exqlite.Error: database_open_failed"). The cache service itself is
-  # deprecated for hosted use in favor of Kura (see kuraController).
-  databaseUrl: ""
-  embedded:
-    # Deprecated: the cache image no longer uses Postgres, so this field has
-    # no effect. Retained to preserve the values-file schema across upgrades.
-    database: tuist_cache
-  storage:
-    pvc:
-      create: true
-      storageClassName: ""
-      accessModes:
-        - ReadWriteOnce
-      size: 50Gi
-  data:
-    pvc:
-      create: true
-      storageClassName: ""
-      accessModes:
-        - ReadWriteOnce
-      size: 20Gi
-  socket:
-    pvc:
-      create: false
-      storageClassName: ""
-      accessModes:
-        - ReadWriteOnce
-      size: 1Gi
-  s3:
-    region: auto
-    bucket: tuist-cache
-    xcodeCacheBucket: tuist-xcode-cache
-    registryBucket: tuist-registry
-
 # Docker Hub pull-through cache for the Linux runner fleet. Disabled by
 # default; flip `enabled: true` per environment (staging first) once it's
 # validated. Pointing the runner dind sidecars at this mirror is a

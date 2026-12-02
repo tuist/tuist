@@ -18,14 +18,12 @@ on:
       - .xcode-version-releases
       # Components with their own release workflows (extracted from this
       # pipeline) so a change to them alone does not spin up the monorepo run.
-      - cache/**
       - gradle/**
       - skills/**
       - infra/hetzner-robot-controller/**
       - infra/mdm/**
       - infra/helm/mdm/**
       - infra/runner-image/**
-      - .github/workflows/cache-release.yml
       - .github/workflows/gradle-release.yml
       - .github/workflows/noora-release.yml
       - .github/workflows/skills-release.yml

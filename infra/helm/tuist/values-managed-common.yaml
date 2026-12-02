@@ -509,8 +509,6 @@ kuraRuntime:
 
 # Everything below = external. The managed deployment never runs embedded
 # Postgres / ClickHouse / object storage / observability stacks.
-cache:
-  enabled: false
 
 # CloudNativePG-managed in-cluster Postgres for the managed envs. Each
 # env overlay tunes instance count + storage size; the rest of the
