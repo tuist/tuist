@@ -10,6 +10,8 @@ const root = path.resolve(__dirname, '../../..');
 const workflow = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/runners-acceptance.yml'), 'utf8'));
 const cascade = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/server-production-deployment.yml'), 'utf8'));
 const deployment = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/server-deployment.yml'), 'utf8'));
+const canaryStage = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/server-canary-stage.yml'), 'utf8'));
+const productionStage = yaml.load(fs.readFileSync(path.join(root, '.github/workflows/server-production-stage.yml'), 'utf8'));
 
 test('native Linux ImageOS matches the actual Ubuntu release, not a fixed profile', () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-image-os-'));
@@ -112,10 +114,17 @@ for (const [environment, label, count, dockerCache] of [['canary', 'tuist-canary
 }
 
 test('production promotion requires canary runners acceptance', () => {
-  assert.ok(cascade.jobs['runners-acceptance'].needs.includes('canary'));
-  assert.ok(cascade.jobs.production.needs.includes('runners-acceptance'));
-  assert.match(cascade.jobs.production.if, /needs\.runners-acceptance\.result == 'success'/);
-  const step = cascade.jobs['runners-acceptance'].steps.find(step => step.run?.includes('runners-acceptance/gate.sh'));
+  // The gate runs inside the canary stage, which fails when it fails, and the
+  // production stage runs only after the canary stage succeeded for this run.
+  assert.equal(canaryStage.jobs['runners-acceptance'].needs, 'canary');
+  assert.equal(canaryStage.jobs['runners-acceptance']['continue-on-error'], undefined);
+  assert.equal(cascade.jobs.canary.uses, './.github/workflows/server-canary-stage.yml');
+  assert.equal(cascade.jobs.production.uses, './.github/workflows/server-production-stage.yml');
+  assert.ok(cascade.jobs.production.needs.includes('canary'));
+  assert.match(cascade.jobs.production.if, /needs\.canary\.result == 'success'/);
+  assert.match(cascade.jobs.production.if, /needs\.canary\.outputs\.deployed == 'true'/);
+  assert.equal(productionStage.jobs.production.with.environment, 'production');
+  const step = canaryStage.jobs['runners-acceptance'].steps.find(step => step.run?.includes('runners-acceptance/gate.sh'));
   assert.equal(step.env.ENVIRONMENT, 'canary');
 });
 
@@ -213,8 +222,9 @@ test('gate dispatches the Docker cache chain by default', () => {
   assert.match(result.dispatchedArgs, /-f docker_cache=true/);
 });
 test('the cascade runs the Docker cache chain only when its paths changed', () => {
-  const gate = cascade.jobs['runners-acceptance'].steps.find(step => step.run?.endsWith('gate.sh'));
-  assert.equal(gate.env.DOCKER_CACHE, "${{ needs.check-releases.outputs.docker-cache-changed != 'false' }}");
+  const gate = canaryStage.jobs['runners-acceptance'].steps.find(step => step.run?.endsWith('gate.sh'));
+  assert.equal(gate.env.DOCKER_CACHE, '${{ inputs.docker_cache }}');
+  assert.equal(cascade.jobs.canary.with.docker_cache, "${{ needs.check-releases.outputs.docker-cache-changed != 'false' }}");
   assert.equal(cascade.jobs['check-releases'].outputs['docker-cache-changed'], '${{ steps.deployable.outputs.docker-cache-changed }}');
 });
 
@@ -287,14 +297,14 @@ test('candidate digest flows from the intended deploy image through the gate', (
   assert.equal(deployment.jobs.deploy.outputs.linux_runner_image, '${{ steps.deploy-chart.outputs.linux_runner_image }}');
   const helm = deployment.jobs.deploy.steps.find(step => step.id === 'deploy-chart');
   assert.match(helm.run, /echo "linux_runner_image=ghcr.io\/tuist\/tuist-linux-runner@\$\{linux_runner_image_digest\}" >> "\$GITHUB_OUTPUT"/);
-  const gate = cascade.jobs['runners-acceptance'].steps.find(step => step.run?.endsWith('gate.sh'));
+  const gate = canaryStage.jobs['runners-acceptance'].steps.find(step => step.run?.endsWith('gate.sh'));
   assert.equal(gate.env.EXPECTED_LINUX_IMAGE, '${{ needs.canary.outputs.linux_runner_image }}');
 });
 
 test('macOS digests flow from canary to the probe, which rejects any other image', () => {
   assert.equal(deployment.on.workflow_call.outputs.macos_runner_images.value, '${{ jobs.deploy.outputs.macos_runner_images }}');
   assert.equal(deployment.jobs.deploy.outputs.macos_runner_images, '${{ steps.macos-images.outputs.macos_runner_images }}');
-  const gate = cascade.jobs['runners-acceptance'].steps.find(step => step.run?.endsWith('gate.sh'));
+  const gate = canaryStage.jobs['runners-acceptance'].steps.find(step => step.run?.endsWith('gate.sh'));
   assert.equal(gate.env.EXPECTED_MACOS_IMAGES, '${{ needs.canary.outputs.macos_runner_images }}');
   const step = workflow.jobs.macos.steps.find(step => step.name === 'Runner');
   assert.equal(step.env.EXPECTED_MACOS_IMAGES, '${{ inputs.expected_macos_images }}');

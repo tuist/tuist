@@ -133,6 +133,20 @@ run of this workflow in HEAD's history with a successful `… / Deploy to tuist`
 job. Do not use the deployments API: other workflows record deployments to the
 same environment. When the base cannot be resolved, the push deploys.
 
+Consecutive runs overlap: there is no workflow-level lock. The release stage
+(`server-release-stage.yml`, lock `release-workflow-main-release`) recomputes
+versions inside its lock, since they come from the latest tags; builds run
+beside it. The canary stage (`server-canary-stage.yml`, lock
+`release-workflow-main-canary`) holds canary from the deploy until every gate
+finishes. The production stage (`server-production-stage.yml`, lock
+`release-workflow-main-production`, shared by the hotfix leg) spans the server
+deploy and remote execution. Inside the canary and production locks,
+`scripts/cascade-order-guard.sh` skips a run whose commit does not contain the
+environment's last deploy, so a slower older run never rolls one back; Helm CI
+runs its `.test.sh`. A push whose run a newer push's run already follows stops
+in `check-releases` (`superseded`). Keep gates inside the canary stage and
+every production write inside the production stage.
+
 tart-kubelet (with its embedded macOS sandbox tools) ships inside the
 `capi-scaleway@` operator image, and the operator's drift loop pushes it to the
 macOS hosts after the Helm upgrade. Canary's deploy waits up to 20 minutes for

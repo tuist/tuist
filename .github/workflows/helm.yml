@@ -42,6 +42,7 @@ on:
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
       - .github/scripts/trusted-proxies-preflight*
+      - .github/scripts/cascade-order-guard*
       - .github/scripts/sandboxd-upgrade*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
@@ -64,6 +65,7 @@ on:
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
       - .github/scripts/trusted-proxies-preflight*
+      - .github/scripts/cascade-order-guard*
       - .github/scripts/sandboxd-upgrade*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
@@ -352,6 +354,8 @@ jobs:
         run: |
           mise use -g yq@4.52.5
           bash .github/scripts/trusted-proxies-preflight.test.sh
+      - name: Overlapping cascade runs never deploy an older commit over a newer one
+        run: bash .github/scripts/cascade-order-guard.test.sh
       - name: In-place sandboxd upgrades hand over only to an armed daemon
         run: bash .github/scripts/sandboxd-upgrade.test.sh
       # The xcresult processor chart renders the tuist chart's processor

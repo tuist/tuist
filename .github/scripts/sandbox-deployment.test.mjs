@@ -248,7 +248,15 @@ test('all production legs require publication and promote the same template and 
     assert.equal(jobs[name].with.sandboxd_image_tag, '${{ needs.build-sandboxd.outputs.image_tag }}', name);
   }
   assert.ok(jobs.production.needs.includes('canary'));
-  assert.ok(jobs.production.needs.includes('acceptance-tests'));
+  // Each stage hands the same tags to every deploy inside it.
+  const canary = workflow('server-canary-stage.yml').jobs;
+  const production = workflow('server-production-stage.yml').jobs;
+  for (const leg of [canary.canary, canary['remote-execution-canary'], production.production, production['remote-execution']]) {
+    const tag = leg.with.sandbox_template_image_tag ?? leg.with.template_image_tag;
+    assert.equal(tag, '${{ inputs.sandbox_template_image_tag }}');
+    assert.equal(leg.with.sandboxd_image_tag, '${{ inputs.sandboxd_image_tag }}');
+  }
+  assert.equal(canary['acceptance-tests'].needs, 'canary');
   const deploy = workflow('server-deployment.yml');
   assert.ok(deploy.on.workflow_dispatch.inputs.sandbox_template_image_tag);
   assert.ok(deploy.on.workflow_call.inputs.sandbox_template_image_tag);
