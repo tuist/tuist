@@ -2770,6 +2770,18 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  The TokenReview username of the Linux sandbox daemon's ServiceAccount, the
+  only identity `Tuist.Sandboxes.NodeKeys` releases node keys to. Unset
+  refuses every request.
+  """
+  def sandboxd_service_account_username do
+    case System.get_env("TUIST_SANDBOXD_SERVICE_ACCOUNT_USERNAME") do
+      username when is_binary(username) and username != "" -> username
+      _ -> nil
+    end
+  end
+
+  @doc """
   Username of the ServiceAccount the Kura volumes CSI node plugin presents to
   `POST /_internal/kura/volume-keys` (`TUIST_KURA_VOLUMES_CSI_NODE_USERNAME`).
   """

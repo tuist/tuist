@@ -380,6 +380,7 @@ defmodule Tuist do
       Sandboxes.Anthropic.Federation,
       Sandboxes.Analytics,
       Sandboxes.Concurrency,
+      Sandboxes.NodeKeys,
       Sandboxes.Nodes,
       Sandboxes.Pricing,
       RemoteExecution.Usage,

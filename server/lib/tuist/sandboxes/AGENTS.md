@@ -1047,6 +1047,14 @@ socket, the poller and the caller share a replica:
   `X-Tuist-Node-Name` that must equal the node the token's pod is bound
   to, WebSocket upgrade to `TuistWeb.SandboxNodeWebSock` with a 120 s
   idle timeout (nodes report every 30 s).
+- `TuistWeb.Internal.SandboxNodeKeysController`
+  (`POST /_internal/sandboxes/node-key`, `Tuist.Sandboxes.NodeKeys`): releases
+  a Linux node's key for its encrypted `/data/sandboxes` (chart
+  `sandboxes.encryptedData`) to the sandboxd ServiceAccount
+  (`TUIST_SANDBOXD_SERVICE_ACCOUNT_USERNAME`; unset refuses), the node taken
+  from the pod-bound token only. Kura's transport and root keys seal and wrap
+  it. One key per node, not per account: one filesystem holds every
+  account's sandboxes there.
 - `TuistWeb.Plugs.RequireSandboxesPlug` gates both account APIs on
   `FeatureFlags.sandboxes_enabled?/1` (on canary and production, any of
   `:sandboxes`, `:linux_sandboxes` or `:macos_sandboxes`), and the poller

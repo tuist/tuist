@@ -1604,6 +1604,7 @@ defmodule TuistWeb.Router do
     get "/kura/mesh/peers", KuraMeshController, :peers
     post "/kura/mesh/registrations", KuraMeshController, :register
     post "/kura/volume-keys", KuraVolumeKeysController, :create
+    post "/sandboxes/node-key", SandboxNodeKeysController, :create
   end
 
   scope "/oauth2", TuistWeb.Oauth do
