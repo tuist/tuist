@@ -32,6 +32,7 @@ defmodule TuistWeb.API.SandboxesController do
     :create,
     :show,
     :exec,
+    :connect_port,
     :start_command,
     :index_commands,
     :show_command,
@@ -50,6 +51,7 @@ defmodule TuistWeb.API.SandboxesController do
   # The actions that run code in the guest, read what ran there or hand it files.
   @guest_actions [
     :exec,
+    :connect_port,
     :start_command,
     :index_commands,
     :show_command,
@@ -664,6 +666,52 @@ defmodule TuistWeb.API.SandboxesController do
       case Sandboxes.exec(sandbox, ["/bin/bash", "-lc", body_params.command], opts) do
         {:ok, result} -> json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
         {:error, reason} -> sandbox_error(conn, reason)
+      end
+    end)
+  end
+
+  operation(:connect_port,
+    summary: "Forward a TCP connection to a port in a sandbox.",
+    description:
+      "Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.",
+    operation_id: "connectSandboxPort",
+    parameters:
+      @sandbox_parameters ++
+        [
+          port: [
+            in: :path,
+            type: %Schema{type: :integer, minimum: 1, maximum: 65_535},
+            required: true,
+            description: "The guest port."
+          ]
+        ],
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        switching_protocols: "The WebSocket carrying the connection",
+        bad_request: {"The sandbox forwards no ports (`ports_unsupported`)", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error}
+      })
+  )
+
+  def connect_port(
+        %{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, port: port}} = conn,
+        _params
+      ) do
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      case Sandboxes.open_port(sandbox, port) do
+        {:ok, relay} ->
+          log_guest_command(conn, sandbox, "port #{port} forward")
+
+          conn
+          |> WebSockAdapter.upgrade(TuistWeb.SandboxPortWebSock, %{sandbox: sandbox, port: port, relay: relay},
+            timeout: to_timeout(minute: 65)
+          )
+          |> halt()
+
+        {:error, reason} ->
+          sandbox_error(conn, reason)
       end
     end)
   end

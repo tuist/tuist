@@ -1096,6 +1096,7 @@ defmodule TuistWeb.Router do
         post "/", SandboxesController, :create
         get "/:sandbox_id", SandboxesController, :show
         post "/:sandbox_id/exec", SandboxesController, :exec
+        get "/:sandbox_id/ports/:port/connect", SandboxesController, :connect_port
         post "/:sandbox_id/commands", SandboxesController, :start_command
         get "/:sandbox_id/commands", SandboxesController, :index_commands
         get "/:sandbox_id/commands/:command_id", SandboxesController, :show_command

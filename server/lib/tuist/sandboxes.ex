@@ -70,6 +70,8 @@ defmodule Tuist.Sandboxes do
   # A rolling deploy can close a node's socket once per replacement replica.
   @macos_create_reconnects 3
   @exec_default_timeout_ms 60_000
+  # The caller dials the node's port relay right after `open_port/2`.
+  @port_ticket_ttl_seconds 60
   @exec_max_timeout_ms 600_000
   # sandboxd ends an exec `timeout_ms` plus 10 s after it starts, then
   # takes up to 5 s more to kill the guest process (a macOS host 5 s in
@@ -2150,6 +2152,46 @@ defmodule Tuist.Sandboxes do
         {:error, reason}
     end
   end
+
+  @doc """
+  Admits one TCP connection to `port` on a macOS sandbox's guest loopback,
+  resuming the sandbox first. Returns the node's port relay address and a
+  single-use `ticket` to send there as `tuist-port-ticket <ticket>\\n`
+  within `expires_at`; the node holds only the ticket's hash
+  (`infra/tart-kubelet/macos-sandboxes.md`). Linux sandboxes answer
+  `:ports_unsupported`.
+  """
+  def open_port(%Sandbox{platform: :darwin} = sandbox, port) when is_integer(port) and port in 1..65_535 do
+    ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
+
+    args = %{
+      sandbox_id: sandbox.id,
+      port: port,
+      ticket_sha256: :sha256 |> :crypto.hash(ticket) |> Base.encode16(case: :lower),
+      expires_at_ms: DateTime.to_unix(expires_at, :millisecond)
+    }
+
+    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
+         {:ok, %{"relay_host" => host, "relay_port" => relay_port}} when is_binary(host) and host != "" <-
+           node_call(running, "open_port", args, []) do
+      record_activity(running)
+      {:ok, %{relay_host: host, relay_port: relay_port, ticket: ticket, expires_at: expires_at}}
+    else
+      {:ok, %Sandbox{}} -> {:error, :no_node}
+      {:ok, _answer} -> {:error, :ports_unsupported}
+      # Hosts that predate port forwarding, or run without a port relay.
+      {:error, "unsupported macOS sandbox operation" <> _} -> {:error, :ports_unsupported}
+      {:error, "port forwarding is not enabled" <> _} -> {:error, :ports_unsupported}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  def open_port(%Sandbox{platform: :darwin}, _port), do: {:error, :invalid_port}
+  def open_port(%Sandbox{}, _port), do: {:error, :ports_unsupported}
+
+  @doc "Restarts the idle clock after a forwarded connection ends."
+  def port_closed(%Sandbox{} = sandbox), do: record_activity(sandbox)
 
   # A sandbox on a shared node is paused as soon as it is idle
   # (`schedule_pause/1`), and its row says running until the node's snapshot

@@ -1187,6 +1187,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       [
         {:post, "#{sandbox.id}/exec", %{command: "cat /proc/*/environ"}},
+        {:get, "#{sandbox.id}/ports/3200/connect", %{}},
         {:post, "#{sandbox.id}/commands", %{command: "env"}},
         {:get, "#{sandbox.id}/commands", %{}},
         {:get, "#{sandbox.id}/commands/#{command}", %{}},
@@ -1634,6 +1635,64 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       conn = %Plug.Conn{assigns: %{current_subject: sandboxes_only}}
       {env, _log} = create_repository_mac(mcp_create.(conn), snapshot)
       refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+    end
+  end
+
+  describe "port forwarding" do
+    defp websocket(conn) do
+      %{conn | host: "www.example.com", req_headers: [{"host", "www.example.com"} | conn.req_headers]}
+      |> put_req_header("connection", "upgrade")
+      |> put_req_header("upgrade", "websocket")
+      |> put_req_header("sec-websocket-key", 16 |> :crypto.strong_rand_bytes() |> Base.encode64())
+      |> put_req_header("sec-websocket-version", "13")
+    end
+
+    test "admits one connection to a Mac's port with a ticket the node holds only the hash of", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      test = self()
+
+      expect(Nodes, :call, fn "node-a", "open_port", args, _opts ->
+        send(test, {:open_port, args})
+        {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800}}
+      end)
+
+      conn = conn |> websocket() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect")
+
+      assert conn.state == :upgraded
+      assert_received {:open_port, %{sandbox_id: id, port: 3200, ticket_sha256: hash, expires_at_ms: expires_at_ms}}
+      assert id == sandbox.id
+      assert hash =~ ~r/^[0-9a-f]{64}$/
+      assert (expires_at_ms - System.system_time(:millisecond)) in 1..60_000
+    end
+
+    test "a Linux sandbox forwards no ports", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      reject(&Nodes.call/4)
+
+      assert %{"code" => "ports_unsupported"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect")
+               |> json_response(:bad_request)
+    end
+
+    test "a host without a port relay forwards no ports", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+      expect(Nodes, :call, fn "node-a", "open_port", _args, _opts ->
+        {:error, "unsupported macOS sandbox operation \"open_port\""}
+      end)
+
+      assert %{"code" => "ports_unsupported"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect")
+               |> json_response(:bad_request)
     end
   end
 end
