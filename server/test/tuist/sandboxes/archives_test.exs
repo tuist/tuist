@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
   alias Tuist.Accounts.Account
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.Kura
   alias Tuist.Repo
   alias Tuist.Runners.Sites
@@ -655,6 +656,82 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert %Sandbox{state: :archived, archive_memory: %{"lazy_disks" => true, "node" => "node-a"}} =
                Repo.reload!(sandbox)
+    end
+
+    test "seals an opted-in account's archive on a node that seals, and restores it with the same key",
+         %{account: account} do
+      sandbox = paused_orb(account)
+      root_key = :crypto.strong_rand_bytes(32)
+      stub(Environment, :kura_volume_root_keys, fn -> [{"root-a", root_key}] end)
+      stub(FeatureFlags, :sandbox_sealed_archives_enabled?, fn %Account{id: id} -> id == account.id end)
+      stub(Nodes, :connected_nodes, fn -> [Map.put(@node, :sealed_archives, true)] end)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+      expect(Nodes, :call, fn "node-a", "archive", %{seal: %{key: key, id: id}}, _opts ->
+        send(self(), {:sealed_with, Base.decode64!(key), id})
+        {:ok, data} = archive_result()
+        {:ok, Map.put(data, "sealed", true)}
+      end)
+
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      expect(Storage, :object_exists?, fn _key, _account -> true end)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
+      stub(Storage, :generate_download_url, fn _key, _actor, _opts -> "https://archive" end)
+
+      Archives.run()
+
+      assert_received {:sealed_with, key, id}
+      assert byte_size(key) == 32
+      # The upload's ID, not the object key an offload replaces.
+      assert id == "#{account.id}/upload-1"
+      archived = Repo.reload!(sandbox)
+      assert %Sandbox{state: :archived, archive_seal: %{"id" => ^id, "key_version" => 1}} = archived
+      assert {:ok, %{seal: %{key: restore_key, id: ^id}}} = Archives.restore_source(archived)
+      assert Base.decode64!(restore_key) == key
+      assert Archives.sealed?(archived)
+    end
+
+    test "records no seal when the node archived without one", %{account: account} do
+      sandbox = paused_orb(account)
+      root_key = :crypto.strong_rand_bytes(32)
+      stub(Environment, :kura_volume_root_keys, fn -> [{"root-a", root_key}] end)
+      stub(FeatureFlags, :sandbox_sealed_archives_enabled?, fn _account -> true end)
+      stub(Nodes, :connected_nodes, fn -> [Map.put(@node, :sealed_archives, true)] end)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+      # An older daemon ignores the seal and answers no `sealed`.
+      expect(Nodes, :call, fn "node-a", "archive", %{seal: _}, _opts -> archive_result() end)
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      expect(Storage, :object_exists?, fn _key, _account -> true end)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
+      stub(Storage, :generate_download_url, fn _key, _actor, _opts -> "https://archive" end)
+
+      Archives.run()
+
+      archived = Repo.reload!(sandbox)
+      assert %Sandbox{state: :archived, archive_seal: nil} = archived
+      assert {:ok, source} = Archives.restore_source(archived)
+      refute Map.has_key?(source, :seal)
+    end
+
+    test "sends no seal to a node that does not seal, or for an account without the flag", %{account: account} do
+      root_key = :crypto.strong_rand_bytes(32)
+      stub(Environment, :kura_volume_root_keys, fn -> [{"root-a", root_key}] end)
+
+      for {sealing_node?, flag?} <- [{false, true}, {true, false}] do
+        paused_orb(account)
+        stub(FeatureFlags, :sandbox_sealed_archives_enabled?, fn _account -> flag? end)
+        stub(Nodes, :connected_nodes, fn -> [Map.put(@node, :sealed_archives, sealing_node?)] end)
+        expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+        expect(Nodes, :call, fn "node-a", "archive", args, _opts ->
+          refute Map.has_key?(args, :seal)
+          {:error, :timeout}
+        end)
+
+        stub(Storage, :multipart_abort, fn _key, _id, _account -> :ok end)
+        Archives.run()
+        Repo.update_all(Sandbox, set: [state: :deleted])
+      end
     end
 
     test "does nothing but clean up while no threshold is configured", %{account: account} do

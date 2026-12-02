@@ -232,6 +232,18 @@ defmodule Tuist.FeatureFlags do
     for {name, true} <- [{"luft", luft_enabled?(user)}], do: name
   end
 
+  @doc """
+  Default-off opt-in to sealing the account's sandbox archives on their node
+  with a key derived from its tenant key (`Tuist.Sandboxes.Archives`).
+  """
+  def sandbox_sealed_archives_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_sealed_archives,
+      account,
+      flag_enabled?(:sandbox_sealed_archives, account, flags)
+    )
+  end
+
   @doc "Default-off opt-in to automatic sandbox concurrency growth (`Tuist.Sandboxes.ConcurrencySizing`)."
   def sandbox_concurrency_growth_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(

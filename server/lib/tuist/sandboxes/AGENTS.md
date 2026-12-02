@@ -361,7 +361,8 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   and is created with `from_disk_snapshot`. While the archive tier is on, a
   ready snapshot is also uploaded (`archive_disks`, `ArchiveDiskSnapshotWorker`
   on the `sandbox_archives` queue, retried by `Archives.run/0` after a
-  five-minute failure backoff, under `sandbox-archives/<account>/disk-snapshots/`) and keeps its
+  five-minute failure backoff, under `sandbox-archives/<account>/disk-snapshots/`; sealed like an
+  Orb archive, see below) and keeps its
   node copy; when the node cannot take the Orb, lost the copy or the clone
   fails, an archived snapshot is created `from_archive` on any node with room
   (boot source `disk_snapshot_archive`), else the template boots. A copy the
@@ -697,7 +698,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   sets `lazy_disks` is asked to archive with `lazy_disks` too: the disks
   are chunked like the memory and served by range on restore, so the guest
   runs before they arrive; such an archive (`archive_memory.lazy_disks`)
-  is placed, warm or cold, only on nodes that set `lazy_disks`. The
+  is placed, warm or cold, only on nodes that set `lazy_disks`. For an
+  account with `FeatureFlags.sandbox_sealed_archives_enabled?/2`, on a
+  node whose hello sets `sealed_archives`, `with_seal/3` sends a `seal`
+  key derived from the account's Kura tenant key
+  (`VolumeKeys.derive_key/4`, salt `tuist-sandbox-archive/v1`, ID
+  `<account_id>/<upload_id>`, which survives an offload); the row records
+  `archive_seal` (`id`, `key_version`, never the key) only when the node
+  answers `sealed`, and restores rederive the key for `restore_source/1`
+  and go only to nodes that set `sealed_archives`. Without a key the
+  archive goes unsealed, so sealing never blocks archiving. The
   object is deleted once the restored sandbox runs (`delete_restored/1`),
   after a warm restore only once its node reports `memory_loaded` (or two
   hours later), with the sandbox, or with the account. A warm restore's row

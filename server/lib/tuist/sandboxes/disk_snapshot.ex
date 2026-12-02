@@ -53,6 +53,8 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :archive_upload_id, :string
     field :archive_bytes, :integer
     field :archive_sha256, :string
+    # `%{"key_version" => v, "id" => id}` of a sealed archive (`Archives`).
+    field :archive_seal, :map
     field :archived_at, :utc_datetime
     field :archive_attempted_at, :utc_datetime
     field :repository, :string
@@ -141,6 +143,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :archive_upload_id,
       :archive_bytes,
       :archive_sha256,
+      :archive_seal,
       :archived_at,
       :archive_attempted_at
     ])

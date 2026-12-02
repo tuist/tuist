@@ -1492,7 +1492,7 @@ defmodule Tuist.Sandboxes do
   defp place_restore(sandbox, archive, prefer) do
     subject = archive || sandbox
     site = Archives.restore_site(subject)
-    on_site = restore_nodes(site, Archives.lazy_disks?(subject))
+    on_site = restore_nodes(site, Archives.lazy_disks?(subject), Archives.sealed?(subject))
 
     case Archives.memory_compat(subject) do
       nil when is_nil(site) and prefer == [] ->
@@ -1531,11 +1531,13 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  # An archive with lazy disks restores only on nodes that read them.
-  defp restore_nodes(site, lazy_disks?) do
+  # An archive with lazy disks, or a sealed one, restores only on nodes
+  # that read them.
+  defp restore_nodes(site, lazy_disks?, sealed?) do
     fn node ->
       (is_nil(site) or Sites.shard_storage_site(node.name) == site) and
-        (not lazy_disks? or Map.get(node, :lazy_disks) == true)
+        (not lazy_disks? or Map.get(node, :lazy_disks) == true) and
+        (not sealed? or Map.get(node, :sealed_archives) == true)
     end
   end
 

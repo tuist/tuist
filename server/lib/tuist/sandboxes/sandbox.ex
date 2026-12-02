@@ -119,6 +119,8 @@ defmodule Tuist.Sandboxes.Sandbox do
     # the snapshot compatibility of nodes that can resume it warm, and
     # `loading_since` marks a warm restore still reading memory from it.
     field :archive_memory, :map
+    # `%{"key_version" => v, "id" => id}` of a sealed archive (`Archives`).
+    field :archive_seal, :map
     field :archive_attempted_at, :utc_datetime
     field :archived_at, :utc_datetime
     # The runner cache volume and saved generation the sandbox's cache drive
@@ -342,6 +344,7 @@ defmodule Tuist.Sandboxes.Sandbox do
       :archive_bytes,
       :archive_sha256,
       :archive_memory,
+      :archive_seal,
       :archive_attempted_at,
       :archived_at,
       :cache_volume_id,
