@@ -299,7 +299,12 @@ installs into the jail's `mem` (zero chunks stay holes), and becomes
 `memory_tracked` once all are written (`trackFromBase`), so its first pause
 is a `Diff` too; one paused before then, or whose writes failed, takes a full
 snapshot. Cold boots and VMs restored before the flag was on keep taking
-full snapshots.
+full snapshots. Every snapshot Firecracker writes, Diff or Full, clears KVM's
+dirty log, so a pause clears `memory_tracked` on disk before asking for one:
+a snapshot that fails or is never installed (a cancelled request, a daemon
+stopped mid-pause) leaves the VM untracked, and an adopted VM is untracked
+too. Their next pause is full. A Diff merged onto the old `mem` after a lost
+snapshot misses the pages that snapshot took and restores a corrupted guest.
 
 ## Network
 
