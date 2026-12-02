@@ -1,0 +1,100 @@
+# Temporary: validates cached checkouts on macOS 27 guests from ASIF masters
+# on staging, with the branch's guest tool. The first job exports a checkout,
+# from which the host builds the lineage's ASIF master once its VM stops; the
+# second mounts a clone of it (a USB disk on Golden Gate) and checks the tree,
+# its ownership and that writes survive. Tahoe runs the same jobs to check the
+# share path did not change.
+name: Golden Gate ASIF checkout e2e
+
+on:
+  push:
+    branches: [golden-gate-asif-checkouts-e2e]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WS: /Users/runner/ggco/tuist
+
+jobs:
+  seed:
+    name: seed / ${{ matrix.runs_on }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runs_on: [tuist-staging-golden-gate, tuist-staging-macos-27]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the branch's guest tool
+        run: |
+          sw_vers
+          (cd infra/linux-runner-image && mise x go@1.26.10 -- go build -o /tmp/tcv ./cmd/tuist-cache-volume)
+      - name: Ask for the cached checkout
+        id: ask
+        run: |
+          rm -rf "$HOME/ggco"; mkdir -p "$WS"
+          start=$(python3 -c 'import time; print(time.time())')
+          result=$(/tmp/tcv --checkout "$WS" | tee /dev/stderr | sed -n 's/^Tuist cached checkout: //p')
+          echo "RESULT checkout: $result in $(python3 -c "import time; print(round(time.time()-$start, 2))") s"
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+          cat "/Volumes/My Shared Files/custom-cache/"*/.attach-error 2>/dev/null || true
+      - name: Check out into the workspace and export
+        if: ${{ !startsWith(steps.ask.outputs.result, 'reused') }}
+        run: |
+          cp -R "$GITHUB_WORKSPACE"/. "$WS"/
+          git -C "$WS" rev-parse HEAD
+          echo "RESULT export: $(/tmp/tcv --checkout-export)"
+
+  warm:
+    name: warm / ${{ matrix.runs_on }}
+    needs: seed
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runs_on: [tuist-staging-golden-gate, tuist-staging-macos-27]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: src
+      - name: Build the branch's guest tool
+        run: |
+          sw_vers
+          (cd src/infra/linux-runner-image && mise x go@1.26.10 -- go build -o /tmp/tcv ./cmd/tuist-cache-volume)
+      # The host builds the master once the seed job's VM stops.
+      - name: Mount the cached checkout
+        run: |
+          for attempt in $(seq 1 20); do
+            rm -rf "$HOME/ggco"; mkdir -p "$WS"
+            start=$(python3 -c 'import time; print(time.time())')
+            result=$(/tmp/tcv --checkout "$WS" | sed -n 's/^Tuist cached checkout: //p')
+            echo "RESULT attempt $attempt: $result in $(python3 -c "import time; print(round(time.time()-$start, 2))") s"
+            case "$result" in reused*) break ;; esac
+            cat "/Volumes/My Shared Files/custom-cache/"*/.attach-error 2>/dev/null || true
+            sleep 30
+          done
+          case "$result" in reused*) ;; *) exit 1 ;; esac
+      - name: Check the tree, its owners and writes
+        run: |
+          set -uo pipefail
+          mount | grep ggco || true
+          diskutil info "$(dirname "$WS")" | grep -E "Device Node|Protocol|Owners|File System Personality" || true
+          echo "RESULT head: $(git -C "$WS" rev-parse HEAD) (src $(git -C src rev-parse HEAD))"
+          echo "RESULT dirty: $(git -C "$WS" status --porcelain | wc -l | tr -d ' ')"
+          git -C "$WS" status --porcelain | head -5
+          git -C "$WS" fsck --connectivity-only --no-progress >/dev/null 2>&1 && echo "RESULT fsck: ok" || echo "RESULT fsck: FAILED"
+          ls -ld "$WS" "$WS/.git"; ls -la "$(dirname "$WS")"
+          touch "$WS/.owner-probe" && rm "$WS/.owner-probe" && echo "RESULT writable: yes" || echo "RESULT writable: NO"
+          mkdir -p /tmp/src-files && for i in $(seq 1 400); do head -c $((RANDOM % 6000 + 20)) /dev/urandom > "/tmp/src-files/f$i"; done
+          (cd /tmp/src-files && shasum -a 256 f*) > /tmp/src.sum
+          mkdir -p "$WS/writes" && ls /tmp/src-files | xargs -P 16 -I{} cp /tmp/src-files/{} "$WS/writes/{}"
+          sync; sudo -n purge
+          echo "RESULT writes: bad=$(cd "$WS/writes" && shasum -a 256 -c /tmp/src.sum 2>/dev/null | grep -vc ': OK$') of 400"
+          git -C "$WS" checkout -q -b e2e-probe && git -C "$WS" checkout -q HEAD~1 2>&1 | tail -1; git -C "$WS" checkout -q e2e-probe
+          echo "RESULT git switch: $?"
+          sync; sudo -n purge
+          echo "RESULT writes after purge: bad=$(cd "$WS/writes" && shasum -a 256 -c /tmp/src.sum 2>/dev/null | grep -vc ': OK$') of 400"
