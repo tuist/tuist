@@ -12,6 +12,7 @@ defmodule Tuist.RemoteExecution.VMs do
   import Ecto.Query
 
   alias Tuist.Cache
+  alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Projects
   alias Tuist.RemoteExecution.Settings
   alias Tuist.RemoteExecution.Usage
@@ -19,6 +20,8 @@ defmodule Tuist.RemoteExecution.VMs do
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
+
+  require Logger
 
   @lease_seconds 60
   # The node refuses a create after its deadline. A reserved row's first lease
@@ -323,19 +326,62 @@ defmodule Tuist.RemoteExecution.VMs do
     :ok
   end
 
-  @doc "Deletes VMs whose scheduler stopped renewing them. Failures retry on the next run."
+  @doc """
+  Deletes VMs whose scheduler stopped renewing them. Failures retry on the
+  next run. A row whose node left the cluster is dropped without a delete:
+  no node will ever acknowledge one, and the row would otherwise charge its
+  account's limits for good (2026-12-02: six such rows held 10 vCPUs and
+  20 GB of the tuist account for up to 19 days).
+  """
   def reap do
     cutoff = DateTime.add(now(), -@skew_seconds, :second)
 
-    from(s in Sandbox,
-      where: s.purpose == :remote_execution,
-      where: is_nil(s.execution_lease_expires_at) or s.execution_lease_expires_at < ^cutoff,
-      order_by: [asc: s.execution_lease_expires_at],
-      limit: 100
-    )
-    |> Repo.all()
+    rows =
+      Repo.all(
+        from(s in Sandbox,
+          where: s.purpose == :remote_execution,
+          where: is_nil(s.execution_lease_expires_at) or s.execution_lease_expires_at < ^cutoff,
+          order_by: [asc: s.execution_lease_expires_at],
+          limit: 100
+        )
+      )
+
+    removed = rows |> Enum.map(& &1.node_name) |> Enum.uniq() |> Enum.filter(&node_removed?/1) |> MapSet.new()
+    {orphaned, placed} = Enum.split_with(rows, &MapSet.member?(removed, &1.node_name))
+    Enum.each(orphaned, &drop_orphan(&1, cutoff))
+
+    placed
     |> Task.async_stream(&destroy/1, max_concurrency: 8, timeout: @node_timeout_ms + 10_000, on_timeout: :kill_task)
     |> Stream.run()
+  end
+
+  # Gone means disconnected and its Kubernetes Node answers 404, as for agent
+  # sandboxes (`Sandboxes.release_removed_nodes/0`); any other answer keeps the row.
+  defp node_removed?(nil), do: false
+
+  defp node_removed?(node_name) do
+    not Nodes.connected?(node_name) and
+      node_name
+      |> String.replace_suffix(Nodes.execution_daemon_suffix(), "")
+      |> KubernetesClient.get_node(timeout: 5_000) == {:error, :not_found}
+  end
+
+  defp drop_orphan(sandbox, cutoff) do
+    {dropped, _} =
+      Repo.delete_all(
+        from(s in Sandbox,
+          where: s.id == ^sandbox.id and s.purpose == :remote_execution and s.node_name == ^sandbox.node_name,
+          where: is_nil(s.execution_lease_expires_at) or s.execution_lease_expires_at < ^cutoff
+        )
+      )
+
+    if dropped > 0 do
+      Logger.warning("remote execution: dropped a VM row whose node left the cluster",
+        sandbox_id: sandbox.id,
+        account_id: sandbox.account_id,
+        node: sandbox.node_name
+      )
+    end
   end
 
   @doc """

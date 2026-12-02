@@ -8,6 +8,7 @@ defmodule Tuist.RemoteExecutionTest do
 
   alias Tuist.Cache
   alias Tuist.FeatureFlags
+  alias Tuist.Kubernetes.Client
   alias Tuist.Kura
   alias Tuist.RemoteExecution
   alias Tuist.RemoteExecution.Scheduler
@@ -638,12 +639,44 @@ defmodule Tuist.RemoteExecutionTest do
     |> Repo.update!()
 
     stub_node()
+    stub(Client, :get_node, fn "reserved-linux", _ -> {:ok, %{}} end)
     RemoteExecution.maintain()
 
     assert_received {:node, "delete", %{sandbox_id: id}}
     assert id == lapsed.id
     assert [%{id: live_id}] = vm_rows(project)
     assert live_id == live.id
+  end
+
+  test "reaping drops a lapsed row whose node left the cluster without asking any node", %{project: project} do
+    {:ok, settings} = configure(project, max_concurrency: 2)
+    {:ok, orphaned} = VMs.reserve(project.account_id, settings)
+    {:ok, cordoned} = VMs.reserve(project.account_id, settings)
+    past = DateTime.add(DateTime.utc_now(:second), -60)
+
+    for {row, node} <- [{orphaned, "gone-linux.remote-execution"}, {cordoned, "rebooting-linux.remote-execution"}] do
+      row |> Ecto.Changeset.change(node_name: node, execution_lease_expires_at: past) |> Repo.update!()
+    end
+
+    test = self()
+
+    stub(Nodes, :call, fn node, command, _args, _opts ->
+      send(test, {:node, node, command})
+      {:error, :not_connected}
+    end)
+
+    # Only a 404 for the Node itself means the host is gone.
+    stub(Client, :get_node, fn
+      "gone-linux", _ -> {:error, :not_found}
+      "rebooting-linux", _ -> {:ok, %{}}
+    end)
+
+    RemoteExecution.maintain()
+
+    refute_received {:node, "gone-linux.remote-execution", _}
+    assert_received {:node, "rebooting-linux.remote-execution", "delete"}
+    assert [%{id: kept}] = vm_rows(project)
+    assert kept == cordoned.id
   end
 
   test "renewal extends leases of existing rows only", %{project: project} do
