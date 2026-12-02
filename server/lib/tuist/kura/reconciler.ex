@@ -654,7 +654,7 @@ defmodule Tuist.Kura.Reconciler do
         order_by: [desc: s.inserted_at, desc: s.id]
       )
 
-    servers =
+    present_intent =
       Server
       |> where([s], s.status in ^@present_intent_statuses)
       # Move rows are driven by the move paths (moving_in via the deployment
@@ -662,10 +662,24 @@ defmodule Tuist.Kura.Reconciler do
       # projection: a moving_in has no public host to probe, and a moving_out's
       # updated_at must stay at its promotion time to clock the drain window.
       |> where([s], s.move_phase == :none)
+
+    batch =
+      present_intent
       |> order_by([s], asc: s.updated_at, asc: s.id)
       |> limit(^@reconcile_batch_size)
-      |> preload([s], account: [subscriptions: ^active_subscriptions_query])
       |> Repo.all()
+
+    # Servers in observed private regions join every tick, past the batch:
+    # dispatch drops their endpoint once its heartbeat is two minutes old, and
+    # each heartbeat bumps `updated_at`, so the oldest-first batch alone skips
+    # them for as long as present-intent servers outnumber it.
+    heartbeat =
+      present_intent
+      |> where([s], s.region in ^observed_endpoint_region_ids())
+      |> where([s], s.id not in ^Enum.map(batch, & &1.id))
+      |> Repo.all()
+
+    servers = Repo.preload(batch ++ heartbeat, account: [subscriptions: active_subscriptions_query])
 
     latest = latest_deployments(Enum.map(servers, & &1.id))
 
@@ -970,6 +984,10 @@ defmodule Tuist.Kura.Reconciler do
         _ -> true
       end
     end
+  end
+
+  defp observed_endpoint_region_ids do
+    for region <- Regions.all(), Regions.observed_private_endpoint?(region), do: region.id
   end
 
   defp observed_endpoint_region?(%Server{region: region_id}) do
