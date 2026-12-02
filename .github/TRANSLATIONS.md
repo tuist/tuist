@@ -61,6 +61,13 @@ generated branch without an API credential or local memory, and asserts zero
 changed paths, translated units, and cached units. This checks lock reuse, not
 just a warm translation cache.
 
+After a successful run, dispatch the full workflow with `verified_model` set to
+the resolved Atlas alias (currently `Translator`). This mode supplies no provider
+credential to either profile resolution or translation, makes no model-discovery
+request, and requires the first pass to report zero changed paths, translated
+units, and cached units too. A stale or incorrect alias fails rather than making
+completions. Leave this input empty for normal translation runs.
+
 The l10n action restores an open translation PR's outputs and locks before
 translating. Its isolated three-way merge preserves newer main changes and
 rejects ownership changes or conflicts without modifying the checkout. Restored

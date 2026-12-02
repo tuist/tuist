@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      verified_model:
+        description: 'Verify unchanged translations without provider credentials using this previously resolved Atlas alias'
+        required: false
+        type: string
 
 concurrency:
   group: translations
@@ -22,6 +27,7 @@ jobs:
       pull-requests: write
     env:
       L10N_API_URL: https://atlas.tuist.dev/inference/v1
+      L10N_VERIFIED_MODEL: ${{ inputs.verified_model }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,7 +36,7 @@ jobs:
 
       - name: Resolve Atlas profile
         env:
-          L10N_API_KEY: ${{ secrets.L10N_ATLAS_API_KEY }}
+          L10N_API_KEY: ${{ !inputs.verified_model && secrets.L10N_ATLAS_API_KEY || '' }}
         shell: bash
         run: |
           python3 - <<'PY'
@@ -44,29 +50,32 @@ jobs:
               def redirect_request(self, request, fp, code, message, headers, new_url):
                   return None
 
-          token = os.environ["L10N_API_KEY"]
-          if not token:
-              raise SystemExit("Configure the dedicated L10N_ATLAS_API_KEY repository secret")
-          request = urllib.request.Request(
-              os.environ["L10N_API_URL"] + "/models",
-              headers={"Authorization": "Bearer " + token},
-          )
-          try:
-              with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
-                  models = json.load(response)["data"]
-          except urllib.error.HTTPError as error:
-              raise SystemExit(f"Atlas model discovery returned HTTP {error.code}") from None
-          except (urllib.error.URLError, ValueError, KeyError):
-              raise SystemExit("Atlas model discovery failed") from None
-          if len(models) != 1 or not isinstance(models[0].get("id"), str) or not models[0]["id"]:
-              raise SystemExit("Expected exactly one token-bound Atlas profile")
+          model = os.environ["L10N_VERIFIED_MODEL"]
+          if not model:
+              token = os.environ["L10N_API_KEY"]
+              if not token:
+                  raise SystemExit("Configure the dedicated L10N_ATLAS_API_KEY repository secret")
+              request = urllib.request.Request(
+                  os.environ["L10N_API_URL"] + "/models",
+                  headers={"Authorization": "Bearer " + token},
+              )
+              try:
+                  with urllib.request.build_opener(NoRedirect).open(request, timeout=30) as response:
+                      models = json.load(response)["data"]
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f"Atlas model discovery returned HTTP {error.code}") from None
+              except (urllib.error.URLError, ValueError, KeyError):
+                  raise SystemExit("Atlas model discovery failed") from None
+              if len(models) != 1 or not isinstance(models[0].get("id"), str) or not models[0]["id"]:
+                  raise SystemExit("Expected exactly one token-bound Atlas profile")
+              model = models[0]["id"]
           # l10n reads its model from frontmatter. Discover the token's allowed
           # alias instead of guessing an upstream model ID. This configuration
           # change is not among the action's staged translation output paths.
           path = pathlib.Path("L10N.md")
           text = path.read_text()
           assert text.startswith("---\n"), "Expected root L10N.md frontmatter"
-          path.write_text("---\nmodel: " + json.dumps(models[0]["id"]) + "\n" + text[4:])
+          path.write_text("---\nmodel: " + json.dumps(model) + "\n" + text[4:])
           PY
 
       - name: Translate and open PR
@@ -75,7 +84,7 @@ jobs:
         with:
           version: 0.1.6
           api-url: ${{ env.L10N_API_URL }}
-          api-key: ${{ secrets.L10N_ATLAS_API_KEY }}
+          api-key: ${{ !inputs.verified_model && secrets.L10N_ATLAS_API_KEY || '' }}
           # Translation memory/build caching is separate from Atlas inference.
           # Do not reuse the root Struo manifest's tuist/atlas build cache.
           cache: 'false'
@@ -104,6 +113,9 @@ jobs:
           TRANSLATION_PR: ${{ steps.translate.outputs.pull-request-url }}
         run: |
           cp .l10n/report.json "$RUNNER_TEMP/l10n-first-report.json"
+          if [[ -n "$L10N_VERIFIED_MODEL" ]]; then
+            jq -e '.changed == [] and .translated_units == 0 and .cached_units == 0' .l10n/report.json
+          fi
           # create-pull-request restores main's working tree. Verify the generated
           # branch in a fresh worktree, with neither credentials nor local memory.
           ref=HEAD
