@@ -1,0 +1,176 @@
+name: Container Image Scan
+
+# Scans the container images that actually ship with Trivy. server.yml's
+# `docker_build` job only scans a fresh build on pull requests, and most
+# changes reach main without one, so this workflow scans what main builds
+# and deploys, and rescans it weekly for vulnerabilities published since:
+#
+#   * After each Server Production Deployment run: the hosted stack it
+#     built (`ghcr.io/tuist/{tuist,registry,codebase-search,kura-controller}:sha-<12>`)
+#     and the Kura runtime it pins (the newest `kura@*-canary.*` it contains).
+#   * Weekly: the images of the newest successful deploy, plus the `:latest`
+#     images self-hosting customers pull.
+#
+# The scan does not gate the deploy: it runs after it, only reads images
+# from ghcr.io, and an upstream CVE never blocks a hotfix. It fails on fixable HIGH and CRITICAL findings that
+# `.trivyignore` does not explain, which alerts Slack through
+# notify-failure.yml. Every finding lands in the repository's Security tab
+# (Code scanning, one category per image) and the full JSON report is kept
+# as an artifact. Triage follows the handbook's vulnerability scanning
+# policy: rebuild or upgrade, or add the CVE to `.trivyignore` with a reason.
+
+on:
+  workflow_run:
+    workflows: [Server Production Deployment]
+    branches: [main]
+    types: [completed]
+  schedule:
+    - cron: "0 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      server_sha:
+        description: Commit whose hosted images to scan; empty scans the deployed ones and the :latest images
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-image-scan-${{ github.event.workflow_run.head_sha || github.run_id }}
+  cancel-in-progress: false
+
+env:
+  TRIVY_VERSION: "0.69.3"
+  TRIVY_SHA256: "1816b632dfe529869c740c0913e36bd1629cb7688bd5634f4a858c1d57c88b75"
+  # See server.yml: ghcr.io first, because a mirror.gcr.io 404 is only
+  # recoverable when it is not the first repository.
+  TRIVY_DB_REPOSITORY: "ghcr.io/aquasecurity/trivy-db:2,mirror.gcr.io/aquasec/trivy-db:2"
+
+jobs:
+  targets:
+    name: Resolve images
+    if: github.repository == 'tuist/tuist' && (github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: tuist-linux
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      matrix: ${{ steps.resolve.outputs.matrix }}
+    steps:
+      # Full history and tags, without blobs, to resolve the Kura tag the
+      # deployed commit contains.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github/scripts
+          fetch-depth: 0
+          fetch-tags: true
+          filter: blob:none
+      - id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_SERVER_SHA: ${{ inputs.server_sha }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME" in
+            workflow_run)
+              export SERVER_SHA="$RUN_SHA"
+              ;;
+            workflow_dispatch)
+              export SERVER_SHA="$INPUT_SERVER_SHA"
+              if [ -z "$SERVER_SHA" ]; then
+                export RESOLVE_DEPLOYED=1 RELEASES=1
+              fi
+              ;;
+            schedule)
+              export RESOLVE_DEPLOYED=1 RELEASES=1
+              ;;
+          esac
+          matrix="$(bash .github/scripts/container-image-scan-targets.sh)"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "$matrix" | jq -r '"Images to scan:", (.[] | "- `\(.image)`")' >> "$GITHUB_STEP_SUMMARY"
+
+  scan:
+    name: Scan ${{ matrix.target.name }}
+    needs: targets
+    if: needs.targets.outputs.matrix != '' && needs.targets.outputs.matrix != '[]'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(needs.targets.outputs.matrix) }}
+    env:
+      IMAGE: ${{ matrix.target.image }}
+      # Pulls bill to the token instead of the runner's shared egress IP.
+      TRIVY_USERNAME: ${{ github.actor }}
+      TRIVY_PASSWORD: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .trivyignore
+          sparse-checkout-cone-mode: false
+      - name: Install Trivy
+        run: |
+          curl -sfL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz" -o /tmp/trivy.tar.gz
+          echo "${TRIVY_SHA256}  /tmp/trivy.tar.gz" | sha256sum -c -
+          sudo tar xzf /tmp/trivy.tar.gz -C /usr/local/bin trivy
+          rm /tmp/trivy.tar.gz
+      - name: Scan image
+        run: |
+          set -euo pipefail
+          mkdir -p trivy-report
+          # Full record of every finding, for evidence and later triage.
+          trivy image --quiet --scanners vuln --format json --output trivy-report/all.json "$IMAGE"
+          # The policy gate, the same one server.yml applies to pull requests.
+          # The second run reuses the first one's cached layer analysis.
+          # Use the absolute path: `trivy image` in 0.69.3 does not resolve a
+          # relative --ignorefile against the working directory.
+          trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+            --ignorefile "$GITHUB_WORKSPACE/.trivyignore" \
+            --format json --output trivy-report/gate.json "$IMAGE"
+          trivy convert --format sarif --output trivy-report/gate.sarif trivy-report/gate.json
+      - name: Upload findings to code scanning
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy-report/gate.sarif
+          category: container-image/${{ matrix.target.name }}
+          ref: refs/heads/main
+          sha: ${{ matrix.target.sha || github.sha }}
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: trivy-${{ matrix.target.name }}
+          path: trivy-report/
+          retention-days: 90
+      - name: Summarize and enforce
+        run: |
+          set -euo pipefail
+          count="$(jq '[.Results[]?.Vulnerabilities[]?] | length' trivy-report/gate.json)"
+          all="$(jq -r '[.Results[]?.Vulnerabilities[]?.Severity] | group_by(.) | map("\(.[0]): \(length)") | join(", ")' trivy-report/all.json)"
+          {
+            echo "### \`$IMAGE\`"
+            echo
+            echo "All findings, fixed or not and before \`.trivyignore\`: ${all:-none}."
+            echo
+            echo "Fixable HIGH/CRITICAL findings that \`.trivyignore\` does not explain: **$count**."
+            if [ "$count" -gt 0 ]; then
+              echo
+              echo "| Severity | Vulnerability | Package | Installed | Fixed |"
+              echo "| --- | --- | --- | --- | --- |"
+              jq -r '[.Results[]?.Vulnerabilities[]?] | unique_by([.VulnerabilityID, .PkgName]) | sort_by(.Severity, .PkgName)[]
+                | "| \(.Severity) | \(.VulnerabilityID) | \(.PkgName) | \(.InstalledVersion) | \(.FixedVersion) |"' trivy-report/gate.json | head -200
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$count" -gt 0 ]; then
+            echo "::error title=Vulnerable image::$IMAGE has $count fixable HIGH/CRITICAL findings. Rebuild or upgrade the affected packages, or add each CVE to .trivyignore with a reason."
+            exit 1
+          fi

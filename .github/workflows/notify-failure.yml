@@ -12,6 +12,7 @@ on:
       - CLI Release Candidate
       - Cloudflare IP Ranges
       - CNPG Restore Drill
+      - Container Image Scan
       - Gradle
       - Gradle Cache Acceptance
       - Gradle Release
