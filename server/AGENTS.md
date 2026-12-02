@@ -109,6 +109,11 @@ The marketing site lives under `lib/tuist_web/marketing/` and is a single design
 - A single parameter is capped at 128 KiB (roughly 3,000 UUIDs). Chunk lists
   whose size depends on data or on the client, as `all_by_uuid_chunks/2` in
   `Tuist.Tests` does, and never build an `or` of per-row equalities.
+- The same module makes every repository query, Ecto-built or raw, send its
+  parameters in a `multipart/form-data` body: in the URL, a list near that cap
+  exceeds proxy request-line limits (Envoy's is 60 KiB). Do not pass
+  `multipart: false`. A statement with parameters is a form field too, so keep
+  such statements under 128 KiB; one without parameters stays the plain body.
 
 ## CI build reuse
 
