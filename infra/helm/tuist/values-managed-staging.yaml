@@ -977,10 +977,10 @@ sandboxes:
       tag: sha-0095bbee039e
   # Qualifying sandbox encryption at rest on the one runners-linux node. The
   # volume is fully reserved on /data, which remote execution shares, so it
-  # stays small: 70 GB, with diskGiB below it, leaves the host about 60 GB.
+  # stays small: 72 GB, with diskGiB below it, leaves the host about 60 GB.
   encryptedData:
     enabled: true
-    sizeGB: 70
+    sizeGB: 72
   prebuildShapes: "16x16384"
   # Memory bursting prototype: measure how much memory guests return.
   balloonFreePageReporting: true

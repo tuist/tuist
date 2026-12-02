@@ -62,7 +62,9 @@ if [[ ! -f "$image" ]]; then
   }
   trap cleanup EXIT
   # Fully reserved, so the encrypted volume can never run the host out of space.
-  fallocate -l "$((size_gb * 1000000000))" "$image.new"
+  # Whole MiB: LUKS2 with 4096-byte sectors refuses a device that is not a
+  # multiple of them, which most decimal GB sizes are not (70 GB is not).
+  fallocate -l "$((size_gb * 1000000000 / 1048576 * 1048576))" "$image.new"
   chmod 600 "$image.new"
   new_loop=$(losetup --find --show --direct-io=on "$image.new")
   # The key is already uniformly random, so PBKDF2 at 1000 iterations, as Kura's volumes.
