@@ -15,15 +15,13 @@
         label={TuistWeb.UsageLive.period_label(@selected_period)}
         secondary_text={dgettext("dashboard_usage", "Billing period:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={period <- @periods}
           value={TuistWeb.UsageLive.period_param(period)}
           label={TuistWeb.UsageLive.period_label(period)}
           patch={TuistWeb.UsageLive.period_patch(@uri, period)}
-          data-selected={period == @selected_period}
-        >
-          <:right_icon :if={period == @selected_period}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={period == @selected_period}
+        />
       </.dropdown>
     </div>
   </div>
@@ -45,15 +43,13 @@
         }
         secondary_text={dgettext("dashboard_usage", "Group by:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={option <- TuistWeb.UsageLive.runner_group_by_options()}
           value={option.value}
           label={option.label}
           patch={TuistWeb.UsageLive.runner_group_by_patch(@uri, option.value)}
-          data-selected={option.value == @runner_group_by}
-        >
-          <:right_icon :if={option.value == @runner_group_by}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={option.value == @runner_group_by}
+        />
       </.dropdown>
     </:actions>
     <.card_section data-part="usage-summary-section">

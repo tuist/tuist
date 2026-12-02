@@ -205,8 +205,8 @@ defmodule TuistWeb.IntegrationsLiveTest do
              )
 
       assert origin_element?(lv, "#origin-project-dropdown.noora-dropdown")
-      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
-      refute origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/mirror")
+      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
+      refute origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/mirror")
       refute origin_element?(lv, "#origin-installation-dropdown")
       refute has_element?(lv, "[data-part=origin-card-section] select")
       refute has_element?(lv, "[data-part=origin-card-section] input[name=repository]")
@@ -362,7 +362,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
       {:ok, lv, _} = live(conn, ~p"/#{organization.account.name}/settings/integrations")
       render_async(lv)
-      refute origin_element?(lv, "#origin-project-dropdown-content-portal .noora-dropdown-item", project.name)
+      refute origin_element?(lv, "#origin-project-dropdown-content-portal .noora-menu-item", project.name)
       render_hook(lv, "select-origin-project", %{"project_id" => to_string(project.id)})
       render_hook(lv, "select-origin-repository", %{"repository" => "acme/native"})
       render_click(lv, "connect-origin-project")
@@ -441,7 +441,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       refute has_element?(lv, "[data-value='#{installation.id}']")
       render_hook(lv, "select-origin-installation", %{"installation_id" => installation.id})
       assert Repo.get!(OriginInstallation, installation.id).account_id == other.account.id
-      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
+      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
       refute origin_element?(lv, "#origin-installation-dropdown")
     end
 
@@ -460,7 +460,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       render_click(lv, "retry-origin-details")
       render_async(lv)
       refute origin_element?(lv, ".noora-alert", "Could not load Origin repositories")
-      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
+      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
     end
 
     test "shows loading feedback and prevents creation until repository discovery completes", %{
@@ -493,7 +493,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
 
       render_async(lv)
       refute origin_element?(lv, ".noora-alert", "Loading repositories...")
-      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
+      assert origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
     end
 
     test "switching connected Origin accounts clears the repository and uses the selected installation", %{
@@ -532,7 +532,7 @@ defmodule TuistWeb.IntegrationsLiveTest do
       render_hook(lv, "select-origin-installation", %{"installation_id" => second.id})
       assert origin_element?(lv, "#origin-installation-dropdown-label-portal", "second")
       assert origin_element?(lv, "button[phx-click=connect-origin-project][disabled]")
-      refute origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-dropdown-item", "acme/native")
+      refute origin_element?(lv, "#origin-repository-dropdown-content-portal .noora-menu-item", "acme/native")
       render_hook(lv, "select-origin-repository", %{"repository" => "second/native"})
       render_click(lv, "connect-origin-project")
       assert Repo.get_by!(Projects.VCSConnection, project_id: project.id).origin_app_installation_id == second.id

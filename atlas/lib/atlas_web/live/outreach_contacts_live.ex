@@ -474,15 +474,15 @@ defmodule AtlasWeb.OutreachContactsLive do
                   phx-click="enroll_candidate"
                   phx-value-id={candidate.id}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     id={"reject-outreach-candidate-#{candidate.id}"}
                     value="dismiss"
                     label={gettext("Dismiss")}
                     on_click="reject_candidate"
                     phx-value-id={candidate.id}
                   >
-                    <:left_icon><.circle_x /></:left_icon>
-                  </.dropdown_item>
+                    <:icon><.circle_x /></:icon>
+                  </.menu_item>
                 </.button_dropdown>
               </div>
             </:col>

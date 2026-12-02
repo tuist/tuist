@@ -1026,17 +1026,15 @@ defmodule TuistWeb.BuildEntityLive do
         label={Labels.environment(@environment)}
         secondary_text={dgettext("dashboard_builds", "Environment:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={value <- ~w(any ci local)}
           value={value}
           label={Labels.environment(value)}
           patch={
             patch(assigns, %{"environment" => value, "page" => nil, "after" => nil, "before" => nil})
           }
-          data-selected={@environment == value}
-        >
-          <:right_icon><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@environment == value}
+        />
       </.dropdown>
       <.date_picker
         id="entity-period"

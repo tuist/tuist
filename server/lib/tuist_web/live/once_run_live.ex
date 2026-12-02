@@ -770,14 +770,14 @@ defmodule TuistWeb.OnceRunLive do
               label={dgettext("dashboard_projects", "Filter")}
             >
               <:icon><.icon name="filter" /></:icon>
-              <.dropdown_item
+              <.menu_item
                 :for={outcome <- cache_outcomes_for_view(@selected_cache_view)}
                 value={outcome}
                 label={cache_outcome_display_name(outcome)}
                 phx-click="filter_cache_outcome"
                 phx-value-outcome={outcome}
               />
-              <.dropdown_item
+              <.menu_item
                 value="all"
                 label={dgettext("dashboard_projects", "All outcomes")}
                 phx-click="filter_cache_outcome"

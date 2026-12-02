@@ -115,10 +115,6 @@
     }
   }
 
-  & .noora-dropdown-item:not([data-selected]) [data-part="right-icon"] svg {
-    visibility: hidden;
-  }
-
   & [data-part="title-group"],
   & [data-part="exception"] {
     display: flex;

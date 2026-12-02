@@ -745,14 +745,14 @@ defmodule TuistWeb.IntegrationsLive do
           id={@actions_id}
           label={dgettext("dashboard_integrations", "Manage")}
         >
-          <.dropdown_item
+          <.menu_item
             label={dgettext("dashboard_integrations", "Remove connection")}
             value="remove"
             phx-click="delete-connection"
             phx-value-connection_id={@connection.id}
           >
-            <:left_icon><.trash /></:left_icon>
-          </.dropdown_item>
+            <:icon><.trash /></:icon>
+          </.menu_item>
         </.inline_dropdown>
       </div>
     </.card_section>

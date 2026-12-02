@@ -366,15 +366,13 @@ defmodule TuistWeb.OnceRunsLive do
           label={@analytics_environment_label}
           secondary_text={dgettext("dashboard_tests", "Environment:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={environment <- ~w(any local ci)}
             value={environment}
             label={analytics_environment_label(environment)}
             patch={"?#{Query.put(@uri.query, "analytics-environment", environment)}"}
-            data-selected={@analytics_environment == environment}
-          >
-            <:right_icon :if={@analytics_environment == environment}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@analytics_environment == environment}
+          />
         </.dropdown>
         <.build_status_dropdown
           :if={@once_resource_kind != :tests}
@@ -641,15 +639,13 @@ defmodule TuistWeb.OnceRunsLive do
             label={insights_dimension_label(@configuration_insights_dimension)}
             secondary_text={dgettext("dashboard_builds", "Type:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={dimension <- ~w(version host environment)}
               value={dimension}
               label={insights_dimension_label(dimension)}
               patch={"?#{Query.put(@uri.query, "configuration-insights-type", dimension)}"}
-              data-selected={@configuration_insights_dimension == dimension}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@configuration_insights_dimension == dimension}
+            />
           </.dropdown>
         </:actions>
         <.card_section
@@ -836,15 +832,13 @@ defmodule TuistWeb.OnceRunsLive do
               label={invocations_sort_label(@invocations_sort_by)}
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={column <- ~w(duration ran-at failure-category)}
                 value={column}
                 label={invocations_sort_label(column)}
                 patch={column_patch_sort(assigns, column)}
-                data-selected={@invocations_sort_by == column}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@invocations_sort_by == column}
+              />
             </.dropdown>
             <.filter_dropdown
               id="once-invocations-filter-dropdown"

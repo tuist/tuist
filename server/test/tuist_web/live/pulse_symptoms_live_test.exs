@@ -345,7 +345,7 @@ defmodule TuistWeb.PulseSymptomsLiveTest do
   # Dropdown items render in a portal template, which selectors don't reach.
   defp selected?(view, dropdown, item) do
     html = view |> element("##{dropdown}-content-portal") |> render()
-    html =~ ~r/<span[^>]* id="#{item}"[^>]* data-selected/
+    html =~ ~r/<div(?=[^>]* id="#{item}")[^>]* data-selected/
   end
 
   test "confirms the outcome from the detail page", ctx do

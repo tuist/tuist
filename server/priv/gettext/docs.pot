@@ -158,7 +158,7 @@ msgstr ""
 msgid "Menu"
 msgstr ""
 
-#: lib/tuist_web/docs/components/toc.html.heex:39
+#: lib/tuist_web/docs/components/toc.html.heex:37
 #: lib/tuist_web/docs/layouts/root.html.heex:377
 #, elixir-autogen, elixir-format
 msgid "On this page"
@@ -250,14 +250,14 @@ msgstr ""
 msgid "Videos"
 msgstr ""
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:93
-#: lib/tuist_web/docs/components/toc.html.heex:24
+#: lib/tuist_web/docs/components/page_layout.html.heex:92
+#: lib/tuist_web/docs/components/toc.html.heex:23
 #, elixir-autogen, elixir-format
 msgid "View as Markdown"
 msgstr ""
 
-#: lib/tuist_web/docs/components/page_layout.html.heex:94
-#: lib/tuist_web/docs/components/toc.html.heex:25
+#: lib/tuist_web/docs/components/page_layout.html.heex:93
+#: lib/tuist_web/docs/components/toc.html.heex:24
 #, elixir-autogen, elixir-format
 msgid "View this page as plain text"
 msgstr ""

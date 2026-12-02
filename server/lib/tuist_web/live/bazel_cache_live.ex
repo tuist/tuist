@@ -799,7 +799,7 @@ defmodule TuistWeb.BazelCacheLive do
 
   defp split_dropdown_item(assigns) do
     ~H"""
-    <.dropdown_item
+    <.menu_item
       value={@value}
       phx-click={@event_name}
       phx-value-type={@value}
@@ -811,7 +811,7 @@ defmodule TuistWeb.BazelCacheLive do
         <span data-part="separator">-</span>
         <span data-part="value">{@metric || dgettext("dashboard", "N/A")}</span>
       </div>
-    </.dropdown_item>
+    </.menu_item>
     """
   end
 end

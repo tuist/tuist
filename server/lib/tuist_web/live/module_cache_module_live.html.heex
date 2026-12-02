@@ -35,7 +35,7 @@
         label={environment_label(@analytics_environment)}
         secondary_text={dgettext("dashboard_cache", "Environment:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={
             {value, label} <- [
               {"any", dgettext("dashboard_cache", "Any")},
@@ -46,10 +46,8 @@
           value={value}
           label={label}
           patch={"?#{Query.put(@uri.query, "analytics-environment", value)}"}
-          data-selected={@analytics_environment == value}
-        >
-          <:right_icon :if={@analytics_environment == value}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@analytics_environment == value}
+        />
       </.dropdown>
       <.date_picker
         id="module-detail-date-range-picker"
@@ -167,7 +165,7 @@
         selected={@analytics_selected_widget == "miss_reasons"}
       >
         <:select>
-          <.dropdown_item
+          <.menu_item
             :for={
               {value, label, color} <- [
                 {"all", dgettext("dashboard_cache", "All"), "amber"},
@@ -192,7 +190,7 @@
                   else: dgettext("dashboard_cache", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
+          </.menu_item>
         </:select>
       </.widget>
     </div>
@@ -440,24 +438,20 @@
           label={builds_branch_label(@builds_branch)}
           secondary_text={dgettext("dashboard_cache", "Branch:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="any"
             label={dgettext("dashboard_cache", "Any")}
             patch={builds_filter_patch(@uri, "builds-branch", "any")}
-            data-selected={@builds_branch == "any"}
-          >
-            <:right_icon :if={@builds_branch == "any"}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@builds_branch == "any"}
+          />
           <%= if @cache_branches.ok? do %>
-            <.dropdown_item
+            <.menu_item
               :for={branch <- @cache_branches.result}
               value={branch}
               label={branch}
               patch={builds_filter_patch(@uri, "builds-branch", branch)}
-              data-selected={@builds_branch == branch}
-            >
-              <:right_icon :if={@builds_branch == branch}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@builds_branch == branch}
+            />
           <% end %>
         </.dropdown>
         <.dropdown
@@ -465,15 +459,13 @@
           label={builds_reason_label(@builds_reason)}
           secondary_text={dgettext("dashboard_cache", "Reason:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={value <- ~w(any hit changed upstream cold evicted)}
             value={value}
             label={builds_reason_label(value)}
             patch={builds_filter_patch(@uri, "builds-reason", value)}
-            data-selected={@builds_reason == value}
-          >
-            <:right_icon :if={@builds_reason == value}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@builds_reason == value}
+          />
         </.dropdown>
       </div>
 

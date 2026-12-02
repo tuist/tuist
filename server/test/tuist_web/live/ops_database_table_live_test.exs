@@ -21,7 +21,7 @@ defmodule TuistWeb.OpsDatabaseTableLiveTest do
     sort_items =
       document |> Floki.find(~s(a[data-part=item][href*="sort="])) |> Enum.flat_map(&Floki.attribute(&1, "data-value"))
 
-    filter_items = document |> Floki.find("span[data-part=item]") |> Enum.flat_map(&Floki.attribute(&1, "data-value"))
+    filter_items = document |> Floki.find("div[data-part=item]") |> Enum.flat_map(&Floki.attribute(&1, "data-value"))
 
     for items <- [sort_items, filter_items] do
       assert "email" in items

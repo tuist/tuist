@@ -247,17 +247,15 @@ defmodule TuistWeb.CargoBuildsLive do
   defp build_filter(assigns) do
     ~H"""
     <.dropdown id={@id} label={category_label(@value)} secondary_text={@label}>
-      <.dropdown_item
+      <.menu_item
         :for={value <- ["any" | @choices]}
         value={value}
         label={
           if value == "any", do: dgettext("dashboard_builds", "Any"), else: category_label(value)
         }
         patch={"?#{Query.put(@uri.query, @key, value)}"}
-        data-selected={@value == value}
-      >
-        <:right_icon :if={@value == value}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@value == value}
+      />
     </.dropdown>
     """
   end

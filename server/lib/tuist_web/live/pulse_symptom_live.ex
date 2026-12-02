@@ -163,7 +163,7 @@ defmodule TuistWeb.PulseSymptomLive do
               )
             }
           >
-            <.dropdown_item
+            <.menu_item
               :for={{duration, label} <- @mute_durations}
               value={duration}
               label={label}
@@ -177,17 +177,15 @@ defmodule TuistWeb.PulseSymptomLive do
             size="medium"
             label={outcome_label(@detail.outcome)}
           >
-            <.dropdown_item
+            <.menu_item
               :for={{value, label} <- outcome_options()}
               id={"pulse-symptom-outcome-#{value}"}
               value={value}
               label={label}
               on_click="confirm_outcome"
               phx-value-outcome={value}
-              data-selected={!!@detail.outcome && Atom.to_string(@detail.outcome.outcome) == value}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={!!@detail.outcome && Atom.to_string(@detail.outcome.outcome) == value}
+            />
           </.dropdown>
         </div>
       </div>

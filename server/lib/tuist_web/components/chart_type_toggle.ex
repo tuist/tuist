@@ -39,15 +39,13 @@ defmodule TuistWeb.Components.ChartTypeToggle do
         }
         secondary_text={gettext("Group by:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={option <- @group_by_options}
           value={option.value}
           label={option.label}
           patch={"?#{Query.put(@uri.query, @group_by_query_param, option.value)}"}
-          data-selected={@selected_group_by == option.value}
-        >
-          <:right_icon :if={@selected_group_by == option.value}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@selected_group_by == option.value}
+        />
       </.dropdown>
       <.button_group size="medium">
         <.button_group_item

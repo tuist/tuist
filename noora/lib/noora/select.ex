@@ -14,8 +14,8 @@ defmodule Noora.Select do
   """
   use Phoenix.Component
 
-  import Noora.Dropdown
   import Noora.Icon
+  import Noora.Menu, only: [menu_item: 1]
 
   alias Phoenix.HTML.FormField
 
@@ -91,17 +91,12 @@ defmodule Noora.Select do
         </div>
       </button>
       <div data-part="positioner">
-        <div class="noora-dropdown-content" data-part="content">
-          <.dropdown_item
-            :for={item <- @item}
-            data-part="item"
-            value={item.value}
-            label={item.label}
-            class="noora-dropdown-item"
-          >
-            <:left_icon :if={Map.has_key?(item, :icon)}><.icon name={item.icon} /></:left_icon>
-            {item.label}
-          </.dropdown_item>
+        <div class="noora-dropdown-content noora-menu-panel" data-part="content">
+          <div data-part="items">
+            <.menu_item :for={item <- @item} value={item.value} label={item.label}>
+              <:icon :if={item[:icon]}><.icon name={item.icon} /></:icon>
+            </.menu_item>
+          </div>
         </div>
       </div>
       <span :if={@hint} data-part="hint">

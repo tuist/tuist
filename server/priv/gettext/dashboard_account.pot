@@ -38,8 +38,8 @@ msgstr ""
 msgid "Add payment method"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:175
-#: lib/tuist_web/live/members_live.ex:831
+#: lib/tuist_web/live/members_live.ex:171
+#: lib/tuist_web/live/members_live.ex:817
 #, elixir-autogen, elixir-format
 msgid "Admin"
 msgstr ""
@@ -73,7 +73,7 @@ msgstr ""
 msgid "Are you sure you want to delete this?"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:242
+#: lib/tuist_web/live/members_live.ex:230
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to remove %{name} from this organization?"
 msgstr ""
@@ -102,13 +102,13 @@ msgstr ""
 #: lib/tuist_web/live/cache_live.ex:441
 #: lib/tuist_web/live/create_organization_live.ex:84
 #: lib/tuist_web/live/create_organization_live.ex:90
-#: lib/tuist_web/live/members_live.ex:204
-#: lib/tuist_web/live/members_live.ex:252
-#: lib/tuist_web/live/members_live.ex:512
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:467
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:565
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:679
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:784
+#: lib/tuist_web/live/members_live.ex:192
+#: lib/tuist_web/live/members_live.ex:240
+#: lib/tuist_web/live/members_live.ex:498
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:465
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:563
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:677
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:782
 #: lib/tuist_web/live/webhook_live.html.heex:334
 #: lib/tuist_web/live/webhooks_live.html.heex:111
 #, elixir-autogen, elixir-format
@@ -192,7 +192,7 @@ msgstr ""
 #: lib/tuist/billing.ex:96
 #: lib/tuist_web/live/billing_live.ex:483
 #: lib/tuist_web/live/billing_live.html.heex:181
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:411
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:409
 #: lib/tuist_web/live/webhook_live.ex:253
 #, elixir-autogen, elixir-format
 msgid "Custom"
@@ -330,12 +330,12 @@ msgstr ""
 msgid "E-mail"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:328
+#: lib/tuist_web/live/members_live.ex:316
 #, elixir-autogen, elixir-format
 msgid "Email"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:477
+#: lib/tuist_web/live/members_live.ex:465
 #, elixir-autogen, elixir-format
 msgid "Email address"
 msgstr ""
@@ -448,17 +448,17 @@ msgstr ""
 msgid "Invitations"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:426
+#: lib/tuist_web/live/members_live.ex:414
 #, elixir-autogen, elixir-format
 msgid "Invite member"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:430
+#: lib/tuist_web/live/members_live.ex:418
 #, elixir-autogen, elixir-format
 msgid "Invite members"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:389
+#: lib/tuist_web/live/members_live.ex:377
 #, elixir-autogen, elixir-format
 msgid "Invite members to your organization"
 msgstr ""
@@ -474,7 +474,7 @@ msgid "Like, totally free: All features, no credit card required"
 msgstr ""
 
 #: lib/tuist_web/live/members_live.ex:138
-#: lib/tuist_web/live/members_live.ex:282
+#: lib/tuist_web/live/members_live.ex:270
 #, elixir-autogen, elixir-format
 msgid "Manage role"
 msgstr ""
@@ -502,10 +502,10 @@ msgstr ""
 #: lib/tuist_web/live/cache_live.ex:354
 #: lib/tuist_web/live/cache_live.ex:395
 #: lib/tuist_web/live/create_organization_live.ex:66
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:74
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:160
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:427
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:520
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:72
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:158
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:425
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:518
 #: lib/tuist_web/live/webhook_endpoint_form.ex:64
 #: lib/tuist_web/live/webhooks_live.html.heex:134
 #, elixir-autogen, elixir-format
@@ -517,12 +517,12 @@ msgstr ""
 msgid "No credit card required"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:386
+#: lib/tuist_web/live/members_live.ex:374
 #, elixir-autogen, elixir-format
 msgid "No invitations created"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:308
+#: lib/tuist_web/live/members_live.ex:296
 #, elixir-autogen, elixir-format
 msgid "No members found"
 msgstr ""
@@ -576,7 +576,7 @@ msgstr ""
 msgid "Payments for your subscription are made using the default card."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:827
+#: lib/tuist_web/live/members_live.ex:813
 #, elixir-autogen, elixir-format
 msgid "Pending"
 msgstr ""
@@ -619,15 +619,15 @@ msgstr ""
 msgid "Region"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:260
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:715
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:796
+#: lib/tuist_web/live/members_live.ex:248
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:713
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:794
 #, elixir-autogen, elixir-format
 msgid "Remove"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:225
-#: lib/tuist_web/live/members_live.ex:292
+#: lib/tuist_web/live/members_live.ex:213
+#: lib/tuist_web/live/members_live.ex:280
 #, elixir-autogen, elixir-format
 msgid "Remove member"
 msgstr ""
@@ -670,7 +670,7 @@ msgstr ""
 msgid "Reset your password"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:364
+#: lib/tuist_web/live/members_live.ex:352
 #, elixir-autogen, elixir-format
 msgid "Revoke invite"
 msgstr ""
@@ -678,17 +678,17 @@ msgstr ""
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1005
 #: lib/tuist_web/live/members_live.ex:132
 #: lib/tuist_web/live/members_live.ex:156
-#: lib/tuist_web/live/members_live.ex:331
-#: lib/tuist_web/live/members_live.ex:481
+#: lib/tuist_web/live/members_live.ex:319
+#: lib/tuist_web/live/members_live.ex:469
 #, elixir-autogen, elixir-format
 msgid "Role"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:212
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:254
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:478
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:576
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:690
+#: lib/tuist_web/live/members_live.ex:200
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:252
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:476
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:574
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:688
 #, elixir-autogen, elixir-format
 msgid "Save"
 msgstr ""
@@ -734,7 +734,7 @@ msgid "Standard support: Via Slack and email"
 msgstr ""
 
 #: lib/tuist_web/live/cache_live.ex:495
-#: lib/tuist_web/live/members_live.ex:334
+#: lib/tuist_web/live/members_live.ex:322
 #: lib/tuist_web/live/webhook_event_live.html.heex:28
 #: lib/tuist_web/live/webhook_live.ex:265
 #: lib/tuist_web/live/webhook_live.html.heex:265
@@ -775,8 +775,8 @@ msgstr ""
 msgid "Total"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:309
-#: lib/tuist_web/live/members_live.ex:378
+#: lib/tuist_web/live/members_live.ex:297
+#: lib/tuist_web/live/members_live.ex:366
 #, elixir-autogen, elixir-format
 msgid "Try changing your search term"
 msgstr ""
@@ -883,7 +883,7 @@ msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1008
 #: lib/tuist_web/live/members_live.ex:163
-#: lib/tuist_web/live/members_live.ex:833
+#: lib/tuist_web/live/members_live.ex:819
 #, elixir-autogen, elixir-format
 msgid "User"
 msgstr ""
@@ -1065,11 +1065,11 @@ msgid "Okta domain"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:287
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:163
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:396
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:402
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:526
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:533
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:161
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:394
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:400
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:524
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:531
 #, elixir-autogen, elixir-format
 msgid "Provider"
 msgstr ""
@@ -1259,7 +1259,7 @@ msgstr ""
 #: lib/tuist_web/live/account_tokens_live.html.heex:244
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1190
 #: lib/tuist_web/live/cache_live.ex:368
-#: lib/tuist_web/live/members_live.ex:504
+#: lib/tuist_web/live/members_live.ex:490
 #: lib/tuist_web/live/webhook_live.html.heex:395
 #: lib/tuist_web/live/webhooks_live.html.heex:104
 #, elixir-autogen, elixir-format
@@ -1745,7 +1745,7 @@ msgstr ""
 msgid "You were added to the %{organization_name} Tuist organization"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:377
+#: lib/tuist_web/live/members_live.ex:365
 #, elixir-autogen, elixir-format
 msgid "No invitations found"
 msgstr ""
@@ -1771,8 +1771,8 @@ msgstr ""
 msgid "Copy client secret"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:356
-#: lib/tuist_web/live/members_live.ex:467
+#: lib/tuist_web/live/members_live.ex:344
+#: lib/tuist_web/live/members_live.ex:455
 #, elixir-autogen, elixir-format
 msgid "Copy invite link"
 msgstr ""
@@ -1802,12 +1802,12 @@ msgstr ""
 msgid "Generate one to authorize your self-hosted nodes."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:439
+#: lib/tuist_web/live/members_live.ex:427
 #, elixir-autogen, elixir-format
 msgid "Invitation link"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:519
+#: lib/tuist_web/live/members_live.ex:505
 #, elixir-autogen, elixir-format
 msgid "Invite"
 msgstr ""
@@ -1900,7 +1900,7 @@ msgstr ""
 msgid "Self-hosted nodes reporting in via registration heartbeats. The CLI routes cache traffic to each node's endpoint, and a node drops off this list when it stops heartbeating."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:449
+#: lib/tuist_web/live/members_live.ex:437
 #, elixir-autogen, elixir-format
 msgid "Share this link with %{email} so they can join. You'll also find it in the invitations list."
 msgstr ""
@@ -1910,12 +1910,12 @@ msgstr ""
 msgid "Tenant-scoped credentials your nodes present to Tuist. A credential only authorizes this account's traffic."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:443
+#: lib/tuist_web/live/members_live.ex:431
 #, elixir-autogen, elixir-format
 msgid "We've emailed this invitation to %{email}. You can also share the link directly. It stays in the invitations list."
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:825
+#: lib/tuist_web/live/members_live.ex:811
 #, elixir-autogen, elixir-format
 msgid "Expired"
 msgstr ""
@@ -1925,7 +1925,7 @@ msgstr ""
 msgid "Invitation expired"
 msgstr ""
 
-#: lib/tuist_web/live/members_live.ex:346
+#: lib/tuist_web/live/members_live.ex:334
 #, elixir-autogen, elixir-format
 msgid "Resend invitation"
 msgstr ""
@@ -2561,8 +2561,8 @@ msgid "See the breakdown"
 msgstr ""
 
 #: lib/tuist_web/live/authentication_settings_live.html.heex:1009
-#: lib/tuist_web/live/members_live.ex:187
-#: lib/tuist_web/live/members_live.ex:832
+#: lib/tuist_web/live/members_live.ex:179
+#: lib/tuist_web/live/members_live.ex:818
 #, elixir-autogen, elixir-format
 msgid "Viewer"
 msgstr ""
@@ -3207,49 +3207,49 @@ msgstr ""
 msgid "Cache volume storage:"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:77
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:436
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:75
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:434
 #, elixir-autogen, elixir-format
 msgid "API base URL"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:38
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:451
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:36
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:449
 #, elixir-autogen, elixir-format
 msgid "API key"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:205
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:203
 #, elixir-autogen, elixir-format
 msgid "Add a model to make it available to organization workflows."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:200
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:198
 #, elixir-autogen, elixir-format
 msgid "Add a provider before adding a model."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:130
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:128
 #, elixir-autogen, elixir-format
 msgid "Add a provider to get started."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:148
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:497
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:575
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:146
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:495
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:573
 #, elixir-autogen, elixir-format
 msgid "Add model"
 msgstr ""
 
 #: lib/tuist_web/live/organization_ai_settings_live.html.heex:21
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:47
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:370
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:477
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:45
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:368
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:475
 #, elixir-autogen, elixir-format
 msgid "Add provider"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:140
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:138
 #, elixir-autogen, elixir-format
 msgid "Add the models your organization can use, then choose a default model below."
 msgstr ""
@@ -3259,7 +3259,7 @@ msgstr ""
 msgid "Check the provider details and enter a valid API key. Changing the provider or API base URL requires entering the key again."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:535
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:533
 #, elixir-autogen, elixir-format
 msgid "Choose a provider"
 msgstr ""
@@ -3269,20 +3269,20 @@ msgstr ""
 msgid "Create sandboxes and run commands in them."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:218
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:241
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:216
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "Default model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:175
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:498
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:173
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:496
 #, elixir-autogen, elixir-format
 msgid "Edit model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:94
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:371
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:92
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Edit provider"
 msgstr ""
@@ -3292,36 +3292,36 @@ msgstr ""
 msgid "Enter a name and model ID, and select a provider. The model ID must be unique for the provider."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:235
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:302
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:654
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:661
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:233
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:300
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:652
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:659
 #, elixir-autogen, elixir-format
 msgid "Model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:166
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:547
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:164
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:545
 #, elixir-autogen, elixir-format
 msgid "Model ID"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:139
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:137
 #, elixir-autogen, elixir-format
 msgid "Models"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:243
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:241
 #, elixir-autogen, elixir-format
 msgid "No default model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:196
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:194
 #, elixir-autogen, elixir-format
 msgid "No models yet"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:129
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "No providers yet"
 msgstr ""
@@ -3331,27 +3331,27 @@ msgstr ""
 msgid "Providers"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:438
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:436
 #, elixir-autogen, elixir-format
 msgid "Public HTTPS endpoint for an OpenAI-compatible API. Include any /v1 prefix; requests append /chat/completions."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:712
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:710
 #, elixir-autogen, elixir-format
 msgid "Remove %{name}?"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:183
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:181
 #, elixir-autogen, elixir-format
 msgid "Remove model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:115
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:113
 #, elixir-autogen, elixir-format
 msgid "Remove provider"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:774
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:772
 #, elixir-autogen, elixir-format
 msgid "Requests already sent may finish."
 msgstr ""
@@ -3361,7 +3361,7 @@ msgstr ""
 msgid "Sandboxes write"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:453
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:451
 #, elixir-autogen, elixir-format
 msgid "Stored encrypted. Leave blank to keep the current key, unless changing the provider or API base URL. Changes affect all models using this provider."
 msgstr ""
@@ -3371,7 +3371,7 @@ msgstr ""
 msgid "That model is no longer available. Choose another model."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:549
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:547
 #, elixir-autogen, elixir-format
 msgid "The model ID from your provider, including any account or model prefix."
 msgstr ""
@@ -3456,7 +3456,7 @@ msgstr ""
 msgid "Connect AI providers using your organization's API keys, or link your Claude organization so Anthropic bills it directly. Each provider can be used by multiple models."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:80
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Linked Claude organization"
 msgstr ""
@@ -3466,7 +3466,7 @@ msgstr ""
 msgid "Linked your Claude organization."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:103
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "Manage spend limit"
 msgstr ""
@@ -3481,8 +3481,8 @@ msgstr ""
 msgid "The Claude linking request is invalid or has expired."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:114
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:795
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:112
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:793
 #, elixir-autogen, elixir-format
 msgid "Unlink"
 msgstr ""
@@ -3497,41 +3497,41 @@ msgstr ""
 msgid "Your Claude organization wasn't linked. Linking needs an Admin or Billing role in a Claude organization that pays Anthropic directly."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:704
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:702
 #, elixir-autogen, elixir-format
 msgid "Unlink your Claude organization?"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:341
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:339
 #, elixir-autogen, elixir-format
 msgid "Add a model before adding a route."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:271
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:596
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:689
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:269
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:594
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:687
 #, elixir-autogen, elixir-format
 msgid "Add route"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:735
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:733
 #, elixir-autogen, elixir-format
 msgid "Anthropic stops billing your Claude organization for Tuist, and models using it are removed, along with their task routes. If one is the default, tasks without a route stop sending requests until you select another."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:296
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:617
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:624
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:294
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:615
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:622
 #, elixir-autogen, elixir-format
 msgid "Category"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:663
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:661
 #, elixir-autogen, elixir-format
 msgid "Choose a model"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:644
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:642
 #, elixir-autogen, elixir-format
 msgid "Choose a task"
 msgstr ""
@@ -3541,18 +3541,18 @@ msgstr ""
 msgid "Choose a task and a model. Each task can have only one route."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:219
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:217
 #, elixir-autogen, elixir-format
 msgid "Choose the model for organization AI tasks without a task route. Without a default, only routed tasks send requests. Personal AI subscriptions are not affected."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:316
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:597
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:314
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:595
 #, elixir-autogen, elixir-format
 msgid "Edit route"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:350
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:348
 #, elixir-autogen, elixir-format
 msgid "Every task uses the default model."
 msgstr ""
@@ -3567,79 +3567,79 @@ msgstr ""
 msgid "Name and explain symptoms"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:285
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:283
 #, elixir-autogen, elixir-format
 msgid "No default model is selected, so tasks without a route don't send requests."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:754
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:752
 #, elixir-autogen, elixir-format
 msgid "No default model is selected, so this task stops sending requests until you add a route or select a default."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:337
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:335
 #, elixir-autogen, elixir-format
 msgid "No task routes yet"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:324
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:322
 #, elixir-autogen, elixir-format
 msgid "Remove route"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:707
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:705
 #, elixir-autogen, elixir-format
 msgid "Remove the route for %{name}?"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:263
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:261
 #, elixir-autogen, elixir-format
 msgid "Send a specific task to a different model. Tasks without a route use the default model."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:299
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:635
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:642
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:297
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:633
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:640
 #, elixir-autogen, elixir-format
 msgid "Task"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:262
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:260
 #, elixir-autogen, elixir-format
 msgid "Task routing"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:760
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:758
 #, elixir-autogen, elixir-format
 msgid "This task uses the default model instead."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:344
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:342
 #, elixir-autogen, elixir-format
 msgid "Add a route or select a default model to send requests."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:748
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:746
 #, elixir-autogen, elixir-format
 msgid "This deletes the stored key, all models using this provider and their task routes. Those tasks fall back to the default model, and if no default remains, they and other tasks without a route stop sending requests until you select one. Revoke the key at the provider to revoke access there."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:766
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:764
 #, elixir-autogen, elixir-format
 msgid "This removes the configured model, not its provider, and its task routes. Those tasks fall back to the default model, and if no default remains, they and other tasks without a route stop sending requests until you select one."
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:30
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:29
 #, elixir-autogen, elixir-format
 msgid "Anthropic bills your Claude organization directly"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:28
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "Claude organization"
 msgstr ""
 
-#: lib/tuist_web/live/organization_ai_settings_live.html.heex:40
+#: lib/tuist_web/live/organization_ai_settings_live.html.heex:38
 #, elixir-autogen, elixir-format
 msgid "Use your organization's key for any provider"
 msgstr ""

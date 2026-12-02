@@ -382,30 +382,26 @@ defmodule TuistWeb.TestSelection.RunTab do
             label={decision_filter_label(@filters.decision)}
             secondary_text={dgettext("dashboard_tests", "Decision:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={decision <- ~w(any selected skipped)}
               value={decision}
               label={decision_filter_label(decision)}
               patch={filter_patch(@uri, "selection-decision", decision)}
-              data-selected={@filters.decision == decision}
-            >
-              <:right_icon :if={@filters.decision == decision}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@filters.decision == decision}
+            />
           </.dropdown>
           <.dropdown
             id="selection-reason-dropdown"
             label={reason_filter_label(@filters.reason)}
             secondary_text={dgettext("dashboard_tests", "Reason:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={reason <- ["any" | reasons(@selection_run)]}
               value={reason}
               label={reason_filter_label(reason)}
               patch={filter_patch(@uri, "selection-reason", reason)}
-              data-selected={@filters.reason == reason}
-            >
-              <:right_icon :if={@filters.reason == reason}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@filters.reason == reason}
+            />
           </.dropdown>
           <.dropdown
             :if={@plan}
@@ -413,23 +409,19 @@ defmodule TuistWeb.TestSelection.RunTab do
             label={shard_filter_label(@filters.shard)}
             secondary_text={dgettext("dashboard_tests", "Shard:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="any"
               label={shard_filter_label(nil)}
               patch={"?#{@uri.query |> Query.drop("selection-shard") |> Query.drop("selection-page")}"}
-              data-selected={is_nil(@filters.shard)}
-            >
-              <:right_icon :if={is_nil(@filters.shard)}><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={is_nil(@filters.shard)}
+            />
+            <.menu_item
               :for={index <- 0..(@plan.shard_count - 1)//1}
               value={to_string(index)}
               label={shard_filter_label(index)}
               patch={filter_patch(@uri, "selection-shard", index)}
-              data-selected={@filters.shard == index}
-            >
-              <:right_icon :if={@filters.shard == index}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@filters.shard == index}
+            />
           </.dropdown>
         </div>
 
@@ -528,15 +520,13 @@ defmodule TuistWeb.TestSelection.RunTab do
             label={tracked_filter_label(@filters.tracked)}
             secondary_text={dgettext("dashboard_tests", "Files:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={tracked <- ~w(any true)}
               value={tracked}
               label={tracked_filter_label(tracked)}
               patch={filter_patch(@uri, "selection-tracked", tracked)}
-              data-selected={@filters.tracked == tracked}
-            >
-              <:right_icon :if={@filters.tracked == tracked}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@filters.tracked == tracked}
+            />
           </.dropdown>
         </div>
 

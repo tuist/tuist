@@ -381,18 +381,18 @@ msgid "p99 Time to start"
 msgstr ""
 
 #: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:106
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:80
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr ""
 
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:73
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:71
 #, elixir-autogen, elixir-format
 msgid "Page %{page} of %{total}"
 msgstr ""
 
 #: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:99
-#: lib/tuist_web/live/sandbox_instances_live.html.heex:66
+#: lib/tuist_web/live/sandbox_instances_live.html.heex:64
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr ""

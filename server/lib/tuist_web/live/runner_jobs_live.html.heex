@@ -5,23 +5,19 @@
       label={TuistWeb.RunnerJobsLive.platform_label(@platform)}
       secondary_text={dgettext("dashboard_runners", "Platform:")}
     >
-      <.dropdown_item
+      <.menu_item
         value="any"
         label={dgettext("dashboard_runners", "Any")}
         patch={TuistWeb.RunnerJobsLive.platform_patch(@uri, "any")}
-        data-selected={@platform == "any"}
-      >
-        <:right_icon :if={@platform == "any"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@platform == "any"}
+      />
+      <.menu_item
         :for={p <- TuistWeb.RunnerJobsLive.platforms()}
         value={p}
         label={TuistWeb.RunnerJobsLive.platform_label(p)}
         patch={TuistWeb.RunnerJobsLive.platform_patch(@uri, p)}
-        data-selected={@platform == p}
-      >
-        <:right_icon :if={@platform == p}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@platform == p}
+      />
     </.dropdown>
     <.dropdown
       id="jobs-repository-dropdown"
@@ -35,23 +31,19 @@
           data-part="search-input"
         />
       </:search>
-      <.dropdown_item
+      <.menu_item
         value="any"
         label={dgettext("dashboard_runners", "Any")}
         patch={TuistWeb.RunnerJobsLive.repository_patch(@uri, "any")}
-        data-selected={@repository == "any"}
-      >
-        <:right_icon :if={@repository == "any"}><.check /></:right_icon>
-      </.dropdown_item>
-      <.dropdown_item
+        selected={@repository == "any"}
+      />
+      <.menu_item
         :for={repository <- @repositories}
         value={repository}
         label={repository}
         patch={TuistWeb.RunnerJobsLive.repository_patch(@uri, repository)}
-        data-selected={@repository == repository}
-      >
-        <:right_icon :if={@repository == repository}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@repository == repository}
+      />
     </.dropdown>
     <.date_picker
       id="jobs-analytics-date-range-picker"
@@ -141,7 +133,7 @@
         trend_label={@analytics_trend_label}
       >
         <:select>
-          <.dropdown_item
+          <.menu_item
             value="total"
             phx-click="select_jobs_breakdown"
             phx-value-type="total"
@@ -157,8 +149,8 @@
                   else: dgettext("dashboard_runners", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
-          <.dropdown_item
+          </.menu_item>
+          <.menu_item
             value="passed"
             phx-click="select_jobs_breakdown"
             phx-value-type="passed"
@@ -174,8 +166,8 @@
                   else: dgettext("dashboard_runners", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
-          <.dropdown_item
+          </.menu_item>
+          <.menu_item
             value="failed"
             phx-click="select_jobs_breakdown"
             phx-value-type="failed"
@@ -191,7 +183,7 @@
                   else: dgettext("dashboard_runners", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
+          </.menu_item>
         </:select>
       </.widget>
       <.percentile_dropdown_widget
@@ -515,38 +507,30 @@
           label={TuistWeb.RunnerJobsLive.sort_by_label(@sort_by)}
           secondary_text={dgettext("dashboard_runners", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             value="enqueued"
             label={dgettext("dashboard_runners", "Enqueued at")}
             patch={TuistWeb.RunnerJobsLive.column_sort_patch(assigns, "enqueued")}
-            data-selected={@sort_by == "enqueued"}
-          >
-            <:right_icon :if={@sort_by == "enqueued"}><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@sort_by == "enqueued"}
+          />
+          <.menu_item
             value="job"
             label={dgettext("dashboard_runners", "Job")}
             patch={TuistWeb.RunnerJobsLive.column_sort_patch(assigns, "job")}
-            data-selected={@sort_by == "job"}
-          >
-            <:right_icon :if={@sort_by == "job"}><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@sort_by == "job"}
+          />
+          <.menu_item
             value="workflow"
             label={dgettext("dashboard_runners", "Workflow")}
             patch={TuistWeb.RunnerJobsLive.column_sort_patch(assigns, "workflow")}
-            data-selected={@sort_by == "workflow"}
-          >
-            <:right_icon :if={@sort_by == "workflow"}><.check /></:right_icon>
-          </.dropdown_item>
-          <.dropdown_item
+            selected={@sort_by == "workflow"}
+          />
+          <.menu_item
             value="duration"
             label={dgettext("dashboard_runners", "Duration")}
             patch={TuistWeb.RunnerJobsLive.column_sort_patch(assigns, "duration")}
-            data-selected={@sort_by == "duration"}
-          >
-            <:right_icon :if={@sort_by == "duration"}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@sort_by == "duration"}
+          />
         </.dropdown>
       </div>
       <div :if={Enum.any?(@active_filters)} data-part="active-filters">

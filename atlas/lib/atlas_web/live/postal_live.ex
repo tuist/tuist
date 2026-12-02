@@ -346,16 +346,17 @@ defmodule AtlasWeb.PostalLive do
                     phx-value-id={letter.id}
                   >
                     <:icon_left><.file /></:icon_left>
-                    <.dropdown_item
+                    <.menu_item
                       :if={letter.status == "awaiting_delivery_confirmation"}
                       value="confirm_delivery"
                       label={gettext("Send letter")}
                       on_click="open_letter_action"
+                      phx-value-data="confirm_delivery"
                       phx-value-id={letter.id}
                     >
-                      <:left_icon><.cube_send /></:left_icon>
-                    </.dropdown_item>
-                    <.dropdown_item
+                      <:icon><.cube_send /></:icon>
+                    </.menu_item>
+                    <.menu_item
                       :if={letter.pingen_letter_id}
                       id={"postal-letter-check-delivery-#{letter.id}"}
                       value="check_delivery"
@@ -363,8 +364,8 @@ defmodule AtlasWeb.PostalLive do
                       on_click="check_letter_delivery"
                       phx-value-id={letter.id}
                     >
-                      <:left_icon><.reload /></:left_icon>
-                    </.dropdown_item>
+                      <:icon><.reload /></:icon>
+                    </.menu_item>
                   </.button_dropdown>
                   <.button
                     :if={not letter_action_available?(letter)}

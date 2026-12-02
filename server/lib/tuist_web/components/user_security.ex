@@ -36,22 +36,22 @@ defmodule TuistWeb.Components.UserSecurity do
               aria-label={dgettext("dashboard_auth", "Actions")}
             >
               <:icon><.dots_vertical /></:icon>
-              <.dropdown_item
+              <.menu_item
                 label={dgettext("dashboard_auth", "Rename")}
                 value="rename"
                 on_click="open-security-modal"
                 phx-value-id={"rename-passkey-#{passkey.id}"}
               >
-                <:left_icon><.pencil /></:left_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                <:icon><.pencil /></:icon>
+              </.menu_item>
+              <.menu_item
                 label={dgettext("dashboard_auth", "Remove")}
                 value="remove"
                 on_click="open-security-modal"
                 phx-value-id={"remove-passkey-#{passkey.id}"}
               >
-                <:left_icon><.trash /></:left_icon>
-              </.dropdown_item>
+                <:icon><.trash /></:icon>
+              </.menu_item>
             </.dropdown>
             <.modal
               id={"rename-passkey-#{passkey.id}"}
@@ -176,7 +176,7 @@ defmodule TuistWeb.Components.UserSecurity do
           phx-click="open-security-modal"
           phx-value-id="regenerate-recovery-modal"
         >
-          <.dropdown_item
+          <.menu_item
             label={dgettext("dashboard_auth", "Disable")}
             value="disable"
             on_click="open-security-modal"
