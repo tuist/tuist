@@ -7743,7 +7743,8 @@ mod tests {
                     request_timeout: Duration::from_millis(50),
                     verifier: Some(crate::auth::tuist::JwtVerifier {
                         algorithm: jsonwebtoken::Algorithm::HS256,
-                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET).expect("a usable secret"),
+                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET)
+                            .expect("a usable secret"),
                         issuer: None,
                         audiences: Vec::new(),
                     }),
@@ -7832,7 +7833,8 @@ mod tests {
                     request_timeout: Duration::from_millis(50),
                     verifier: Some(crate::auth::tuist::JwtVerifier {
                         algorithm: jsonwebtoken::Algorithm::HS256,
-                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET).expect("a usable secret"),
+                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET)
+                            .expect("a usable secret"),
                         issuer: None,
                         audiences: Vec::new(),
                     }),

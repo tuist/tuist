@@ -588,7 +588,8 @@ fn guardian_jwt(claims: Value) -> String {
     jsonwebtoken::encode(
         &jsonwebtoken::Header::new(Algorithm::HS512),
         &Value::Object(claims),
-        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes()).expect("a usable secret"),
+        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes())
+            .expect("a usable secret"),
     )
     .expect("failed to sign guardian test token")
 }
@@ -1924,7 +1925,8 @@ async fn an_expired_credential_is_refused_without_asking_the_backend() {
             "iss": "tuist",
             "exp": seconds_since_epoch() - 3600,
         }),
-        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes()).expect("a usable secret"),
+        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes())
+            .expect("a usable secret"),
     )
     .expect("sign an expired token");
 
@@ -2197,7 +2199,8 @@ async fn a_credential_inside_the_verifier_leeway_still_reaches_the_backend() {
             "exp": seconds_since_epoch() - 30,
             "cache_grants": cache_grants_payload(&[], &[], &["acme/ios"], &["acme/ios"]),
         }),
-        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes()).expect("a usable secret"),
+        &jsonwebtoken::EncodingKey::from_secret(GUARDIAN_SECRET.as_bytes())
+            .expect("a usable secret"),
     )
     .expect("sign a just-expired token");
 
