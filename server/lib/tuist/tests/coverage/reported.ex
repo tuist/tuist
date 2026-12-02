@@ -129,16 +129,11 @@ defmodule Tuist.Tests.Coverage.Reported do
       skipping = skipping(context, {runs, hits, skips, clean})
       skipping = %{skipping | gaps: skipping.gaps ++ uninstrumented(project.id, runs)}
 
-      # The hit targets that hold no tests, which a selective run's
-      # checkpoint records as carried without copying a row
-      # (`Tuist.TestImpactAnalysis.Snapshots.record/3`).
-      empty = Map.get(skipping, :empty, [])
-
       if skipping.skipped == [] and skipping.gaps == [] do
-        observed |> result("measured", [], [], {0, []}, []) |> Map.put(:empty_targets, empty)
+        result(observed, "measured", [], [], {0, []}, [])
       else
         context = Map.merge(context, skipping)
-        context |> carry({run_ids, covered_schemes}, observed, excluded) |> Map.put(:empty_targets, empty)
+        carry(context, {run_ids, covered_schemes}, observed, excluded)
       end
     end
   end
@@ -550,23 +545,16 @@ defmodule Tuist.Tests.Coverage.Reported do
 
     ran = ran(project.id, Enum.map(runs, & &1.test_run_id))
 
-    {empty, unlisted} =
-      hits |> Enum.reject(&Map.has_key?(inventory, &1.name)) |> Enum.split_with(&empty?(&1, listed, list_gaps))
+    # A hit target `baseline_lists/4` found without tests leaves no gap.
+    unlisted =
+      Enum.reject(hits, &(Map.has_key?(inventory, &1.name) or match?({:ok, nil}, Map.fetch(list_gaps, &1.name))))
 
     %{
       skipped: candidates |> Enum.uniq_by(& &1.test_case_id) |> Enum.reject(&MapSet.member?(ran, &1.test_case_id)),
       gaps: unlisted |> Enum.map(&Map.get(list_gaps, &1.name, :target_without_history)) |> Enum.uniq(),
-      empty: empty |> Enum.map(&%{module: &1.name, hash: &1.hash}) |> Enum.uniq(),
       baseline: baseline
     }
   end
-
-  # A hit target that holds no tests: `baseline_lists/4` found it empty, or
-  # the baseline's checkpoint copied it under its hash without a row, which
-  # a checkpoint only does for a target a run skipped empty: a copied target
-  # with tests is copied whole.
-  defp empty?(hit, listed, list_gaps),
-    do: match?({:ok, nil}, Map.fetch(list_gaps, hit.name)) or match?({:checkpoint, _id}, listed[hit.name])
 
   # The commit's baseline: for each scheme and platform its runs ran (a run
   # without a scheme, as Mix's usually are, has the empty one, which any
@@ -629,12 +617,8 @@ defmodule Tuist.Tests.Coverage.Reported do
   # others have none. The tests a target held at the baseline still hold
   # unless one of its test files changed since, or a file was added beside
   # them; without both commits' listings that can't be told, and they are
-  # taken as they were. A target the baseline's checkpoint copied from an
-  # earlier one (`carried_targets`) under the hash the commit skipped it
-  # with is listed from the checkpoint's rows (`{:checkpoint, id}`): its
-  # runs never executed it, and the same hash means the same tests. A target
-  # without tests (`empty_targets/5`) has none to list and no reason either
-  # (`nil`).
+  # taken as they were. A target without tests (`empty_targets/5`) has none
+  # to list and no reason either (`nil`).
   defp baseline_lists(_project_id, _commit, _baseline, {[], _skipped_in, _hashes}), do: {%{}, %{}}
 
   defp baseline_lists(_project_id, _commit, [], {modules, _skipped_in, _hashes}),
@@ -665,22 +649,14 @@ defmodule Tuist.Tests.Coverage.Reported do
         {from_sha, changes(repository_id, from_sha, sha, directories |> Enum.concat() |> Enum.uniq())}
       end)
 
-    copied = copied_targets(baseline)
     empty = empty_targets(project_id, by_id, Enum.reject(modules, &Map.has_key?(executed, &1)), skipped_in, hashes)
 
     Enum.reduce(modules, {%{}, %{}}, fn module, {listed, gaps} ->
       case executed[module] do
         nil ->
-          cond do
-            checkpoint_id = copied[{module, hashes[module]}] ->
-              {Map.put(listed, module, {:checkpoint, checkpoint_id}), gaps}
-
-            MapSet.member?(empty, module) ->
-              {listed, Map.put(gaps, module, nil)}
-
-            true ->
-              {listed, Map.put(gaps, module, :target_without_history)}
-          end
+          if MapSet.member?(empty, module),
+            do: {listed, Map.put(gaps, module, nil)},
+            else: {listed, Map.put(gaps, module, :target_without_history)}
 
         run_id ->
           if changed_tests?(Map.get(test_files, {run_id, module}, []), changes[by_id[run_id].git_commit_sha]),
@@ -722,21 +698,6 @@ defmodule Tuist.Tests.Coverage.Reported do
           ),
         into: MapSet.new(),
         do: id
-  end
-
-  # The baseline's checkpoint that copied each target under each hash,
-  # nearest first.
-  defp copied_targets(baseline) do
-    baseline
-    |> Enum.uniq_by(& &1.checkpoint.id)
-    |> Enum.sort_by(& &1.depth, :desc)
-    |> Enum.flat_map(fn %{checkpoint: checkpoint} ->
-      Enum.map(checkpoint.carried_targets, fn key ->
-        [module, hash] = String.split(key, "\u001F", parts: 2)
-        {{module, hash}, checkpoint.id}
-      end)
-    end)
-    |> Map.new()
   end
 
   # The test files each of the given runs compiled into the given targets'
@@ -907,28 +868,8 @@ defmodule Tuist.Tests.Coverage.Reported do
   defp inventory(project_id, sources) do
     sources
     |> Enum.group_by(&elem(&1, 1), &elem(&1, 0))
-    |> Enum.flat_map(fn
-      {{:checkpoint, checkpoint_id}, modules} -> checkpoint_tests(project_id, checkpoint_id, modules)
-      {run_id, run_modules} -> run_tests(project_id, run_id, run_modules)
-    end)
+    |> Enum.flat_map(fn {run_id, run_modules} -> run_tests(project_id, run_id, run_modules) end)
     |> Enum.group_by(& &1.module_name)
-  end
-
-  # A checkpoint's tests of the given targets, named from `test_cases`.
-  defp checkpoint_tests(project_id, checkpoint_id, modules) do
-    """
-    SELECT DISTINCT toString(t.test_case_id), t.module_name, t.suite_name, c.name
-    FROM test_impact_snapshot_tests AS t FINAL
-    LEFT JOIN (
-      SELECT DISTINCT id, name FROM test_cases
-      WHERE project_id = {project_id:Int64} AND module_name IN {modules:Array(String)}
-    ) AS c ON c.id = t.test_case_id
-    WHERE t.project_id = {project_id:Int64} AND t.snapshot_id = {snapshot_id:UUID} AND t.module_name IN {modules:Array(String)}
-    """
-    |> Snapshots.query!(%{project_id: project_id, snapshot_id: checkpoint_id, modules: modules})
-    |> Enum.map(fn [test_case_id, module_name, suite_name, name] ->
-      %{test_case_id: test_case_id, module_name: module_name, suite_name: suite_name, name: name}
-    end)
   end
 
   defp run_tests(project_id, run_id, modules) do

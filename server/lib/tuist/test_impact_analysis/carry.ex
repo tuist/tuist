@@ -410,29 +410,9 @@ defmodule Tuist.TestImpactAnalysis.Carry do
       end
 
     then = Map.merge(context.run_blobs.(layers.checkpoint.test_run_ids), overlay_blobs)
-    then = Map.merge(copied_blobs(context, layers.checkpoint, then), then)
     missing = then |> Map.keys() |> Enum.reject(&Map.has_key?(context.blobs, &1))
     now = Map.merge(context.blobs_now.(missing), context.blobs)
     for {path, blob} <- then, now[path] != blob, do: path
-  end
-
-  # The blobs of a checkpoint's files its runs didn't report: those of the
-  # targets it copied from an earlier snapshot (`carried_targets`), which
-  # its runs never executed. Their hash was the same at its commit, so their
-  # files are read at that commit.
-  defp copied_blobs(_context, %Snapshot{carried_targets: []}, _reported), do: %{}
-
-  defp copied_blobs(context, checkpoint, reported) do
-    missing =
-      """
-      SELECT DISTINCT path FROM test_impact_snapshot_files
-      WHERE project_id = {project_id:Int64} AND snapshot_id = {snapshot_id:UUID}
-      """
-      |> Snapshots.query!(%{project_id: context.project.id, snapshot_id: checkpoint.id})
-      |> Enum.map(&hd/1)
-      |> Enum.reject(&Map.has_key?(reported, &1))
-
-    context.blobs_then.(checkpoint.commit_sha, missing)
   end
 
   # Decided tests

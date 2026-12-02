@@ -113,7 +113,7 @@ Step 5 doesn't search history: it reads the test maps of the baseline and of the
 
 | Need | From the baseline |
 | --- | --- |
-| Step 2, a skipped target's tests, or for `Module` and `Module/Suite` identifiers | the tests the baseline ran in that target, while its test files are unchanged; for a target the checkpoint copied under the hash it was skipped with (`carried_targets`), the checkpoint's own rows of it, none for one it listed without tests |
+| Step 2, a skipped target's tests, or for `Module` and `Module/Suite` identifiers | the tests the baseline ran in that target, while its test files are unchanged; none for a target its runs built without tests |
 | Step 5, a skipped test selection didn't decide | the baseline's checkpoint |
 | Step 5, explaining a test without evidence | what the baseline collected |
 
