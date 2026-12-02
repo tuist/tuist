@@ -70,7 +70,9 @@ defmodule Atlas.MCP.OAuth do
       |> maybe_put_client_id(client.client_id)
       |> maybe_put_client_secret(client.client_secret)
 
-    token_request(server, body)
+    server
+    |> token_request(body)
+    |> within_max_scopes(server)
   end
 
   def refresh_token(_server, _refresh_token, _client), do: {:error, :missing_refresh_token}
@@ -130,9 +132,24 @@ defmodule Atlas.MCP.OAuth do
       |> maybe_put_client_id(client.client_id)
       |> maybe_put_client_secret(client.client_secret)
 
-    token_request(server, body)
+    server
+    |> token_request(body)
+    |> within_max_scopes(server)
     |> with_client(client)
   end
+
+  # Some upstreams grant whatever their consent page submits, not what Atlas
+  # asked for. With `max_scopes`, a token must report its scopes and hold none
+  # outside the list, or it is refused before it is stored or used.
+  defp within_max_scopes({:ok, attrs}, %Server{max_scopes: [_ | _] = max_scopes}) do
+    case {attrs.scopes, attrs.scopes -- max_scopes} do
+      {[], _} -> {:error, :scope_not_reported}
+      {_granted, []} -> {:ok, attrs}
+      {_granted, extra} -> {:error, {:scope_exceeded, extra}}
+    end
+  end
+
+  defp within_max_scopes(result, _server), do: result
 
   defp token_request(%Server{} = server, body) do
     request =

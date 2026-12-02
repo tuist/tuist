@@ -615,6 +615,18 @@ case System.get_env("MCP_PROXY_SERVERS") do
       # governs anything beyond their memberships.
       tuist_mcp_base_url = System.get_env("TUIST_MCP_BASE_URL") || "https://tuist.dev"
 
+      # Identity, account discovery and refresh (required by the server), plus
+      # zone, analytics (GraphQL, Security Events) and WAF/ruleset reads.
+      cloudflare_read_scopes = [
+        "user:read",
+        "account:read",
+        "offline_access",
+        "zone.read",
+        "analytics.read",
+        "zone-waf.read",
+        "account-rulesets.read"
+      ]
+
       config :atlas, :mcp_proxy,
         servers: [
           %{
@@ -738,6 +750,28 @@ case System.get_env("MCP_PROXY_SERVERS") do
             token_url: "https://mcp.vultr.com/token",
             registration_url: "https://mcp.vultr.com/register",
             read_only: true
+          },
+          # Cloudflare's API MCP server (search/execute over the whole Cloudflare
+          # API), with each person's own Cloudflare login, for Security Events
+          # (GraphQL `firewallEventsAdaptive`: which rule acted on a Ray ID),
+          # traffic analytics and reading WAF rulesets on tuist.dev.
+          #
+          # `execute` runs code that may call any endpoint, so read-only rests on
+          # the token: Cloudflare enforces the OAuth scopes on every API call.
+          # Its consent page lets the person tick more scopes than Atlas asks
+          # for, so `max_scopes` refuses (at sign-in and on every refresh) a
+          # grant holding anything outside these reads. Zone configuration stays
+          # in git (infra/flux/cloudflare-config); never widen this to writes.
+          %{
+            name: "cloudflare",
+            url: "https://mcp.cloudflare.com/mcp",
+            auth_type: "oauth2",
+            authorization_url: "https://mcp.cloudflare.com/authorize",
+            token_url: "https://mcp.cloudflare.com/token",
+            registration_url: "https://mcp.cloudflare.com/register",
+            scopes: cloudflare_read_scopes,
+            max_scopes: cloudflare_read_scopes,
+            tool_allowlist: ["search", "execute", "docs", "whoami"]
           },
           # Stripe's hosted MCP server, reached with each person's own Stripe
           # login: Stripe's consent screen picks the accounts and sandboxes

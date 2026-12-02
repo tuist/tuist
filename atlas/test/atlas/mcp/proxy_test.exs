@@ -188,13 +188,13 @@ defmodule Atlas.MCP.ProxyTest do
     assert message =~ "not available"
   end
 
-  # The bare-metal providers' reads describe the production fleet, so a
+  # The bare-metal providers' and Cloudflare's reads describe production, so a
   # restricted session without the observability toggle must not reach them.
-  test "gates the bare-metal provider upstreams on observability access" do
+  test "gates the bare-metal provider and Cloudflare upstreams on observability access" do
     stub(Config, :get, fn ->
       [
         servers:
-          for name <- ["ovh-servers", "vultr-compute"] do
+          for name <- ["ovh-servers", "vultr-compute", "cloudflare"] do
             %{"name" => name, "url" => "https://#{name}.example/mcp", "bearer_token" => "t"}
           end
       ]
@@ -205,6 +205,11 @@ defmodule Atlas.MCP.ProxyTest do
     assert Proxy.list_hoisted_tools(conn) == []
 
     assert {:error, message} = Proxy.call_hoisted_tool(conn, "vultr-compute__vultr_compute_baremetal_list", %{})
+    assert message =~ "not available"
+
+    assert {:error, message} =
+             Proxy.call_hoisted_tool(conn, "cloudflare__execute", %{"code" => "async () => null"})
+
     assert message =~ "not available"
   end
 

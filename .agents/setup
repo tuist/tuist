@@ -355,6 +355,11 @@ other_guidance=""
   `vultr-compute__*`, which run as your own Vultr login and cannot write. Tagging a box
   into a fleet stays a human step in the Vultr console; never ask for or use the
   fleet's `VULTR_API` key.
+- Cloudflare Security Events (which rule acted on a Ray ID) and traffic analytics go
+  through the Atlas MCP tools `cloudflare__*` (`execute` a GraphQL query on
+  `firewallEventsAdaptive`), which run as your own Cloudflare login with a read-only grant. Zone configuration
+  changes go through `infra/flux/cloudflare-config`; never ask for or use the
+  Cloudflare operator's API token.
 EOF
 } >"$guidance.tmp"
 mv "$guidance.tmp" "$guidance"

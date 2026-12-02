@@ -29,8 +29,10 @@ defmodule Atlas.MCP.Proxy do
   # The Tuist server's tools read production customer data, so they sit in the
   # same "observability" ("Production systems") group as the Grafana and Tuist
   # database tools — granted by the same identity toggle. OVH's and
-  # Vultr's reads describe the production fleet, so they belong there too.
+  # Vultr's reads describe the production fleet, so they belong there too, as
+  # do Cloudflare's security events and traffic analytics of the edge.
   @server_tool_groups %{
+    "cloudflare" => "observability",
     "grafana" => "observability",
     "tuist" => "observability",
     "ovh-servers" => "observability",
@@ -252,6 +254,7 @@ defmodule Atlas.MCP.Proxy do
           client_id: get_config(raw, :client_id),
           client_secret: get_config(raw, :client_secret),
           scopes: normalize_scopes(get_config(raw, :scopes, [])),
+          max_scopes: normalize_scopes(get_config(raw, :max_scopes, [])),
           authorization_params: normalize_map(get_config(raw, :authorization_params, %{})),
           token_headers: normalize_headers(get_config(raw, :token_headers, [])),
           shared_oauth: truthy?(get_config(raw, :shared_oauth, false)),
