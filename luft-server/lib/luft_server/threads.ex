@@ -86,6 +86,15 @@ defmodule LuftServer.Threads do
     end
   end
 
+  @doc "Whether the scope may read the thread, without loading its history."
+  def readable?(%Scope{} = scope, id) do
+    with :ok <- authorize_reader(scope), {:ok, id} <- uuid(id) do
+      Repo.exists?(from t in readable_query(scope), where: t.id == ^id)
+    else
+      _ -> false
+    end
+  end
+
   @doc "Account-bound thread visibility for reads, including private derived views."
   def readable_query(%Scope{} = scope) do
     shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id

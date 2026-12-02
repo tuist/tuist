@@ -279,6 +279,8 @@ defmodule LuftServer.Threads.StorageTest do
                ["thread_messages", "thread_id", "threads", "c"],
                ["thread_messages", "author_session_id", "sessions", "n"],
                ["thread_participants", "thread_id", "threads", "c"],
+               ["thread_mcp_server_shares", "thread_id", "threads", "c"],
+               ["thread_mcp_server_shares", "server_id", "mcp_servers", "c"],
                ["thread_ship_approvals", "thread_id", "threads", "c"],
                ["thread_runs", "thread_id", "threads", "c"],
                ["thread_runs", "message_id", "thread_messages", "n"],
