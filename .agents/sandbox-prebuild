@@ -11,6 +11,20 @@ MISE_YES=1 mise install --quiet
 # With a cold cache the first install resolves through SwiftPM and leaves
 # SwifterPM's caches empty; the second fills them.
 tuist install
+# What the install that fills SwifterPM's caches sees, so a session's install
+# can be compared with it: SwifterPM keys its manifest cache on the
+# environment and the toolchain. Credential values are hashed, never written.
+{
+  for name in $(compgen -e | LC_ALL=C sort); do
+    case "$name" in
+      *TOKEN* | *SECRET* | *PASSWORD* | *KEY* | *GRANT*) echo "$name=sha256:$(printf %s "${!name}" | shasum -a 256 | cut -c1-12)" ;;
+      *) echo "$name=${!name}" ;;
+    esac
+  done
+  echo "--- tuist $(command -v tuist) $(tuist version)"
+  echo "--- swiftc $(xcrun --find swiftc)"
+  /usr/bin/swift --version 2>&1
+} > "$HOME/.tuist-sandbox-prebuild-install.env" 2>&1 || true
 tuist install
 destination="platform=iOS Simulator,name=iPhone 18 Pro"
 tuist generate TuistApp --no-open
