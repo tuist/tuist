@@ -190,10 +190,9 @@ struct CargoReporting {
 
     func tests(
         report: CargoTestReport, metadata: [String: Any], failed: Bool, shardID: String? = nil, shardIndex: Int? = nil,
-        coverage: CargoCoverage.Report? = nil
+        testImpactRunID: String? = nil, coverage: CargoCoverage.Report? = nil
     ) async {
         var payload = metadata
-        let label = environment["TUIST_SCHEME"].flatMap { $0.isEmpty ? nil : $0 }
         payload.merge(
             [
                 "id": UUID().uuidString,
@@ -201,11 +200,12 @@ struct CargoReporting {
                 "duration": report.duration,
                 "status": failed ? "failure" : "success",
                 "test_modules": report.modules,
-                "scheme": label.map { "cargo test · \($0)" } ?? "cargo test",
+                "scheme": CargoTestReport.scheme(label: environment["TUIST_SCHEME"]),
             ],
             uniquingKeysWith: { _, new in new }
         )
         if let shardID { payload["shard_plan_id"] = shardID; payload["shard_index"] = shardIndex }
+        if let testImpactRunID { payload["test_impact_run_id"] = testImpactRunID }
         await submitTests(payload, coverage: coverage)
     }
 

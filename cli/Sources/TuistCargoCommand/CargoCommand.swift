@@ -58,9 +58,35 @@ public struct CargoCommand: AsyncParsableCommand {
             + (project.map { ["--full-handle", $0] } ?? []) + options
     }
 
-    /// Runs a per-compiler hook (`__compiler`, `__native`, `__script`) without ArgumentParser: Cargo starts one for
-    /// every compiler process, and parsing a command looks up protocol conformances across the whole binary.
+    /// The names of the links `CargoProcess.installLink` gives Tuist for the programs Cargo starts, and the hook each
+    /// one runs. Like nextest, which starts its own executable rather than a shell, so what Cargo sets reaches them.
+    static let links: [String: String] = [
+        "tuist-cargo-rustc": "__compiler",
+        "tuist-cargo-test-runner": "__test",
+        CargoTestRunner.rustdocLinkName: CargoTestRunner.rustdocHook,
+        CargoCoverage.runnerName: CargoCoverage.recordHook,
+    ]
+
+    /// Tells the module it runs in Tuist's executable, so it can give Cargo links to it (`links`). Only Tuist's entry
+    /// point calls it, before anything else.
+    public static func runsInTuistExecutable() {
+        CargoProcess.startsLinks = true
+    }
+
+    /// The hook command line of a Tuist started through one of its links (`links`), or `nil` for any other start.
+    public static func hookArguments(in arguments: [String]) -> [String]? {
+        guard let name = arguments.first.map({ URL(fileURLWithPath: $0).lastPathComponent }), let hook = links[name]
+        else { return nil }
+        return [hook] + arguments.dropFirst()
+    }
+
+    /// Runs a per-compiler hook (`__compiler`, `__native`, `__script`) or the test runner (`__test`) without
+    /// ArgumentParser: Cargo starts one for every compiler process and test binary, and parsing a command looks up
+    /// protocol conformances across the whole binary.
     public static func runHook(_ arguments: [String]) async -> Int32 {
+        if arguments.first == "__test" { return CargoTestRunner.run(Array(arguments.dropFirst())) }
+        if arguments.first == CargoTestRunner.rustdocHook { CargoTestRunner.rustdoc(Array(arguments.dropFirst())) }
+        if arguments.first == CargoCoverage.recordHook { CargoCoverage.record(Array(arguments.dropFirst())) }
         do {
             try await CargoCommandService().run(arguments: arguments)
             return 0
@@ -81,7 +107,7 @@ public struct CargoCommand: AsyncParsableCommand {
             FileHandle.standardOutput.write(Data(Self.testBuildHelp.utf8))
             return
         }
-        let hook = ["__compiler", "__native", "__script"].contains(arguments.first ?? "")
+        let hook = ["__compiler", "__native", "__script", "__test"].contains(arguments.first ?? "")
         // `tuist cargo` skips the CLI's completion output, which prints collected warnings; stdout is Cargo's.
         defer {
             if !hook {

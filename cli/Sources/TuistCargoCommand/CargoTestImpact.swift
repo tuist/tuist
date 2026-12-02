@@ -4,14 +4,15 @@ import TuistAlert
 import TuistGit
 import TuistServer
 
-/// Coverage-based test selection for `tuist cargo nextest run`: asks the server which tests a change can't affect,
-/// from the per-test evidence earlier nextest runs recorded, and leaves them out of the run. A port of the Xcode
-/// client's `TestImpactSelector`, against the same endpoints, as Mix's is.
+/// Coverage-based test selection for `tuist cargo test` and `tuist cargo nextest run`: asks the server which tests a
+/// change can't affect, from the per-test evidence earlier runs recorded, and leaves them out of the run. A port of
+/// the Xcode client's `TestImpactSelector`, against the same endpoints, as Mix's is.
 ///
 /// The project opts in with `[selective_testing] strategy = "coverage"` (in `tuist.toml`, or under
 /// `[workspace.metadata.tuist]` in `Cargo.toml`); a run selects only when it collects coverage, which keeps the
-/// evidence fresh, and never with `TUIST_TEST_SELECTIVE_TESTING=0`. Only nextest selects: plain `cargo test` runs a
-/// binary's tests in one process, so its runs record no per-test evidence and the server would select every test.
+/// evidence fresh, and never with `TUIST_TEST_SELECTIVE_TESTING=0`. Both run each test in a process of its own,
+/// nextest itself and plain `cargo test` through Tuist's runner (`CargoTestRunner`), which reads the skip list from
+/// its plan file. Each records evidence and selects within its own scope, the scheme its runs report.
 ///
 /// Cargo has no module hashing, so every test binary is in scope, none skipped, and the server decides every test.
 /// The module is the nextest binary ID (`<package>`, `<package>::<target>`), as runs report it, and a test's suite
@@ -47,18 +48,23 @@ struct CargoTestImpact {
     var createRunService: CreateTestImpactRunServicing = CreateTestImpactRunService()
 
     /// Whether the invocation selects: the project opts in, the run collects coverage, and the switch that turns
-    /// selective testing off for `tuist test` (`TUIST_TEST_SELECTIVE_TESTING`) isn't false. A shard archive's build
-    /// (`test-build`) collects no coverage itself, its shards do, so it selects when the project uploads coverage.
+    /// selective testing off for `tuist test` (`TUIST_TEST_SELECTIVE_TESTING`) isn't false. A shard plan's build
+    /// (`test-build`, or `test --no-run` with shard counts) collects no coverage itself, its shards do, so it selects
+    /// when the project uploads coverage.
     static func applies(_ context: CargoExecutionContext) -> Bool {
         guard context.reporting.selectionTrackedFiles != nil,
               !["0", "false", "no"].contains(context.environment["TUIST_TEST_SELECTIVE_TESTING"]?.lowercased() ?? "")
         else { return false }
-        return context.coverage != nil
-            || (CargoInvocation(context.arguments).command == "test-build" && context.reporting.uploadsCoverage)
+        let plansShards = CargoInvocation(context.arguments).command == "test-build" || !context.shardOptions.isEmpty
+        return context.coverage != nil || (plansShards && context.reporting.uploadsCoverage)
     }
 
-    /// The scope a nextest run's baselines must have: the scheme its test reports carry.
-    var scope: String { CargoNextestRun.scheme(label: context.environment["TUIST_SCHEME"]) }
+    /// The scope a run's baselines must have: the scheme its test reports carry.
+    var scope: String {
+        ["test", "t"].contains(CargoInvocation(context.arguments).command ?? "")
+            ? CargoTestReport.scheme(label: context.environment["TUIST_SCHEME"])
+            : CargoNextestRun.scheme(label: context.environment["TUIST_SCHEME"])
+    }
 
     // swiftlint:disable:next function_body_length
     func decide(modules: [String]) async -> Decision {

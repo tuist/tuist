@@ -16,15 +16,18 @@ import TuistAlert
 /// where the run's processes say which test executed what, `coverage_evidence`.
 ///
 /// The build is instrumented with `-C instrument-coverage`. Every test process is started through a target runner
-/// (`runnerScript`) that records its arguments and points `LLVM_PROFILE_FILE` at a profile of its own, so each
-/// profile is known to belong to one test binary and, under nextest, which runs each test in its own process, to one
-/// test. Plain `cargo test` runs a binary's tests together in one process, so its tests are overlapped and give no
-/// evidence. Once the tests ran, `llvm-profdata` and `llvm-cov` (the `llvm-tools` rustup component) read the profiles
-/// against the test binaries: all of them for the run, a test's for its `test` scope.
+/// (`record`) that records its arguments and points `LLVM_PROFILE_FILE` at a profile of its own, so each
+/// profile is known to belong to one test binary and, under nextest or Tuist's test runner (`CargoTestRunner`), which
+/// run each test in its own process, to one test. Plain `cargo test` without the runner runs a binary's tests together
+/// in one process, so its tests are overlapped and give no evidence. Once the tests ran, `llvm-profdata` and `llvm-cov`
+/// (the `llvm-tools` rustup component) read the profiles against the test binaries: all of them for the run, a test's
+/// for its `test` scope.
 struct CargoCoverage {
     static let uploadVariable = "TUIST_COVERAGE_UPLOAD"
     static let directoryVariable = "TUIST_CARGO_COVERAGE_DIR"
     static let nextRunnerVariable = "TUIST_CARGO_COVERAGE_NEXT"
+    static let runnerName = "tuist-coverage-runner-v2"
+    static let recordHook = "__coverage-record"
     static let flag = ["-C", "instrument-coverage"]
 
     let directory: URL
@@ -186,11 +189,50 @@ struct CargoCoverage {
     }
 
     /// Records each test process's arguments in `$TUIST_CARGO_COVERAGE_DIR/processes/<id>` and writes its profile
-    /// beside it. The script has a stable path, so the runner Cargo sees, and keys compilations with, stays the
-    /// same from one run to the next.
-    static let runnerScript = """
+    /// beside it, then runs it through the runner the environment set before (`TUIST_CARGO_COVERAGE_NEXT`, split on
+    /// whitespace as Cargo splits a runner). Cargo starts it as the target runner through a link to Tuist
+    /// (`runnerName`), not a shell, so the process gets every variable Cargo sets (`CARGO_BIN_EXE_<bin-name>`).
+    static func record(
+        _ arguments: [String], environment inherited: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Never {
+        var environment = inherited
+        if let directory = inherited[directoryVariable], !directory.isEmpty {
+            var template = Array("\(directory)/processes/XXXXXXXX".utf8CString)
+            let descriptor = mkstemp(&template)
+            if descriptor >= 0 {
+                let record = String(cString: template)
+                let data = Data(arguments.map { $0 + "\u{0}" }.joined().utf8)
+                FileHandle(fileDescriptor: descriptor, closeOnDealloc: true).write(data)
+                environment["LLVM_PROFILE_FILE"] = "\(record)-%p-%m.profraw"
+            }
+        }
+        let next = (inherited[nextRunnerVariable] ?? "").split(whereSeparator: \.isWhitespace).map(String.init)
+        guard !(next + arguments).isEmpty else {
+            FileHandle.standardError.write(Data("error: Tuist's coverage runner needs a program to run.\n".utf8))
+            exit(1)
+        }
+        CargoTestRunner.execute(next + arguments, environment: environment)
+    }
+
+    /// The target runner (`record`): a link to Tuist at a stable path, so the runner Cargo sees, and keys compilations
+    /// with, stays the same from one run to the next. A host that isn't Tuist's executable, such as a unit test, gets
+    /// the same recorder as a script, which `/bin/sh` runs without the variables it drops.
+    static func installRunner(in directory: URL) throws -> URL {
+        let runner = directory.appendingPathComponent(runnerName)
+        if CargoProcess.startsLinks { return try CargoProcess.installLink(at: runner) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let staging = directory.appendingPathComponent(".\(runnerName)-\(UUID().uuidString)")
+        try runnerScript.write(to: staging, atomically: false, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
+        guard rename(staging.path, runner.path) == 0 else {
+            try? FileManager.default.removeItem(at: staging)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return runner
+    }
+
+    private static let runnerScript = """
     #!/bin/sh
-    # Tuist: records each test process for code coverage, then runs it.
     dir="${TUIST_CARGO_COVERAGE_DIR:-}"
     if [ -n "$dir" ] && record=$(mktemp "$dir/processes/XXXXXXXX" 2>/dev/null); then
         printf '%s\\000' "$@" > "$record"
@@ -203,21 +245,6 @@ struct CargoCoverage {
     exec "$@"
 
     """
-
-    static func installRunner(in directory: URL) throws -> URL {
-        let script = directory.appendingPathComponent("tuist-coverage-runner-v1")
-        if (try? String(contentsOf: script, encoding: .utf8)) != runnerScript {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let staging = directory.appendingPathComponent(".tuist-coverage-runner-\(UUID().uuidString)")
-            try runnerScript.write(to: staging, atomically: false, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staging.path)
-            if rename(staging.path, script.path) != 0 {
-                try? FileManager.default.removeItem(at: staging)
-                throw CocoaError(.fileWriteUnknown)
-            }
-        }
-        return script
-    }
 }
 
 // MARK: - What the run left out

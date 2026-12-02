@@ -195,18 +195,11 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 environment["RUSTC_WRAPPER"] = client.path
                 environment["CARGO_BUILD_RUSTC_WRAPPER"] = nil
             } else if innerWrapper == nil {
-                let wrapper = root.appendingPathComponent("rustc-observer")
-                try "#!/bin/sh\nexec \(CargoInvocation.shellQuote(try CargoProcess.ownExecutable())) cargo __compiler \"$@\"\n"
-                    .write(
-                        to: wrapper,
-                        atomically: true,
-                        encoding: .utf8
-                    )
-                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
+                let wrapper = try CargoProcess.installLink(at: root.appendingPathComponent("tuist-cargo-rustc"))
                 environment["RUSTC_WRAPPER"] = wrapper.path
                 environment["CARGO_BUILD_RUSTC_WRAPPER"] = nil
             }
-            // Hooks in other processes (the shell wrapper) share this process's connection through a file broker;
+            // Hooks in other processes (the wrapper link) share this process's connection through a file broker;
             // served hooks use it directly.
             let broker = root.appendingPathComponent("cache-broker")
             var brokerReady = false
@@ -381,11 +374,23 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
                 }
                 if invocation.executesTests {
                     let quarantine = await CargoTestQuarantine.fetch(context)
+                    let planned = CargoTestRunner.applies(context)
                     if context.environment["TUIST_SHARD_INDEX"] != nil || !quarantine.muted.isEmpty || !quarantine.skipped
                         .isEmpty
                     {
                         selectsCargoTests = true
-                        try await CargoTestSelection(runner: runner).execute(context, quarantine: quarantine) { cargoTests = $0 }
+                        try await CargoTestSelection(runner: runner).execute(
+                            context, quarantine: quarantine, root: planned ? root : nil
+                        ) { cargoTests = $0 }
+                    } else if planned {
+                        let selection = await CargoTestSelection(runner: runner).select(context)
+                        let tested = try await CargoTestSelection(runner: runner).planned(
+                            context, root: root, quarantine: [], skipped: selection.skippedTests
+                        )
+                        try await CargoTestService(runner: runner).execute(tested) {
+                            cargoTests = $0
+                            cargoTests?.selection = selection
+                        }
                     } else if CargoTestService.observes(invocation, environment: context.environment) {
                         try await CargoTestService(runner: runner).execute(context) { cargoTests = $0 }
                     } else {
@@ -434,12 +439,15 @@ public struct CargoCommandService { // swiftlint:disable:this type_body_length
             await context.reporting.tests(run: nextest, metadata: metadata, failed: executionError != nil, coverage: coverage)
         }
         if let report = cargoTests?.report {
+            let selection = cargoTests?.selection ?? .none
             let coverage = await coverageReport(
-                context, binaries: report.binaries, modules: report.modules, failed: executionError != nil
+                context, binaries: report.binaries, modules: report.modules, failed: executionError != nil,
+                selectionSkipped: !selection.skippedTests.isEmpty
             )
             await context.reporting.tests(
                 report: report, metadata: metadata, failed: executionError != nil,
-                shardID: cargoTests?.shardID, shardIndex: cargoTests?.shardIndex, coverage: coverage
+                shardID: cargoTests?.shardID, shardIndex: cargoTests?.shardIndex, testImpactRunID: selection.runID,
+                coverage: coverage
             )
         }
         await settling.value

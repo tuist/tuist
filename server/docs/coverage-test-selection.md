@@ -39,7 +39,7 @@ When the project isn't enabled, the baseline request answers `not_enabled`, the 
 | **`affected_modules`** | Which test modules a changed file can affect, from a build graph. | [The generated graph or XcodeGraphMapper](#rule-inputs-on-xcode) |
 | **Applying a skip list** | How whole modules and single tests are kept from running. | [Pruning, `-skip-testing` and a skip file](#applying-the-selection-on-xcode) |
 
-**Cargo** supplies every hook but module hashing, which it doesn't have: `tuist.toml` or `Cargo.toml` configuration, `test` evidence from `tuist cargo nextest run` (plain `cargo test` records no test-scoped evidence, so it never selects), the target triple as platform, the generic `scope` (the nextest scheme) instead of a block, its tracked files, `affected_modules` from the workspace's packages, and nextest filtersets. See [Cargo](#cargo).
+**Cargo** supplies every hook but module hashing, which it doesn't have: `tuist.toml` or `Cargo.toml` configuration, `test` evidence from `tuist cargo test` and `tuist cargo nextest run`, which both run each test in a process of its own, the target triple as platform, the generic `scope` (the run's scheme) instead of a block, its tracked files, `affected_modules` from the workspace's packages, and a skip list applied as a plan file or a nextest filterset. See [Cargo](#cargo).
 
 **Mix** supplies every hook but module hashing, which it doesn't have: `mix.exs` configuration, `test` evidence from ExUnit tests that run alone, no platform, the `mix` block (scheme, OTP application), its tracked files, `affected_modules` from the project's layout, and ExUnit filters. See [Mix](#mix).
 
@@ -680,7 +680,7 @@ strategy = "coverage"
 tracked_files = ["tests/fixtures/**"]
 ```
 
-- **Only `tuist cargo nextest run` selects, and only with coverage.** Nextest runs each test in its own process, so every test records `test` evidence. Plain `cargo test` runs a binary's tests in one process, so no test of it records evidence and every one would be `no_evidence`; it asks nothing and runs every test. Its runs report the scheme `cargo test`, a scope of their own, so they never become a nextest run's baseline either.
+- **`tuist cargo test` and `tuist cargo nextest run` select, only with coverage.** Nextest runs each test in its own process. Plain `cargo test` runs its libtest binaries through Tuist's test runner, Cargo's target runner, which lists each binary and runs each test as `<binary> --exact <name>`, so every test of both records `test` evidence. Doctests run in rustdoc's processes, record none and are never in scope. A plain run that can't use the runner (a caller's target runner, harness options it doesn't replicate, uncaptured output) asks nothing and runs every test. Plain runs report the scheme `cargo test` and nextest runs theirs, scopes of their own, so neither becomes the other's baseline.
 - **Turning it off** is `TUIST_TEST_SELECTIVE_TESTING=0`, the variable behind `tuist test --no-selective-testing`, since `tuist cargo` forwards its arguments to Cargo unchanged. Nothing is skipped and no impact run is created; the run still records evidence.
 
 ### No hashing step
@@ -689,7 +689,7 @@ As on Mix, coverage decides every test: the unit is the nextest binary ID (`<pac
 
 ### Scope, platform and build context
 
-- **The scope** is the run's nextest scheme (`TUIST_SCHEME`, `nextest` by default), sent as the generic `scope` in both requests and stored as `build_context`'s `scheme`. There's no `cargo` block.
+- **The scope** is the run's scheme: `cargo test` (or `cargo test · <TUIST_SCHEME>`) for plain runs, the nextest scheme (`TUIST_SCHEME`, `nextest` by default) for nextest runs, sent as the generic `scope` in both requests and stored as `build_context`'s `scheme`. There's no `cargo` block.
 - **The platform** is the target triple every coverage upload records, so a baseline is a run on the same target.
 
 ### Rule inputs on Cargo
@@ -700,11 +700,11 @@ As on Mix, coverage decides every test: the unit is the nextest binary ID (`<pac
 
 ### Applying the selection on Cargo
 
-The skip list becomes a nextest filterset: `binary_id(=<module>)` for a whole binary, `test(=<suite>::<name>)` for a test (a test's suite and name split its Rust path at its last `::`), and `test(/^<suite>::/)` for a suite. `not (…)` of it is intersected with the run's own `-E` filtersets, which nextest unites when repeated, and `--no-tests pass` is added so a selection of nothing passes. A test the server hasn't seen runs because nothing names it.
+Under plain `cargo test` the skip list goes into the runner's plan file (`TUIST_CARGO_TEST_PLAN`, in the session directory), never Cargo's command line, which a long list would outgrow: a whole binary, a suite (and its sub-suites) or a test, matched after libtest's own filters, and reported as filtered out. Under nextest it becomes a filterset: `binary_id(=<module>)` for a whole binary, `test(=<suite>::<name>)` for a test (a test's suite and name split its Rust path at its last `::`), and `test(/^<suite>::/)` for a suite. `not (…)` of it is intersected with the run's own `-E` filtersets, which nextest unites when repeated, and `--no-tests pass` is added so a selection of nothing passes. A test the server hasn't seen runs because nothing names it.
 
 - **The run's coverage is partial** when the skip list holds anything, so the fold writes an overlay rather than a checkpoint.
-- **Shards.** `tuist cargo test-build` decides once and plans only the binaries with something selected (all of them when nothing is), with `test_impact_run_id`; each shard applies the run's whole list from the shard read to its binaries and reports the run.
-- `test_impact_run_id` goes on every nextest test upload of the invocation, a run with a reason included.
+- **Shards.** `tuist cargo test --no-run --shard-*` and `tuist cargo test-build` decide once and plans only the binaries with something selected (all of them when nothing is), with `test_impact_run_id`; each shard applies the run's whole list from the shard read to its binaries and reports the run.
+- `test_impact_run_id` goes on every test upload of the invocation, a run with a reason included.
 
 **Output**, on standard error: `Tuist: coverage-based test selection: N of R tests selected, S skipped`, then the binaries with nothing selected, or `Tuist: coverage-based test selection not applied:` with the reason and matched path.
 

@@ -474,7 +474,7 @@ struct CargoCoverageTests {
             executables: ["tool", "cov-fixture"]
         )]
 
-        // Plain `cargo test`: a binary's tests share its process, so each binary gets target evidence only.
+        // Plain `cargo test` without Tuist's test runner: a binary's tests share its process, so none gets evidence.
         let session = root.appendingPathComponent("session")
         let prepared = await CargoCoverage.prepare(
             invocation: CargoInvocation(["test"]), environment: environment, directory: directory, root: session,
