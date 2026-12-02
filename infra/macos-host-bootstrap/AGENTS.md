@@ -78,7 +78,9 @@ removes all but the account.
   all`; the install fails if the admin's `sshd -T` changes, so the stock
   config after the `Include` keeps applying to everyone else.
 - Nothing of tuist-diag's outlives the grant: its home is root's and
-  recreated empty, cron and at deny it, and `dev.tuist.diag-guard` reloads the
+  recreated empty, cron and at deny it where `/private/var/at` lets a root
+  SSH shell write (the rack hosts refuse it, and the install carries on), and
+  `dev.tuist.diag-guard` reloads the
   `com.apple/tuist.diag` pf anchor (`block ... user 480`) and boots out its
   launchd domain and kills its processes unless one of them has a root
   `sshd-session` parent younger than `hostSSHMaxSessionSeconds`. pf's `user`

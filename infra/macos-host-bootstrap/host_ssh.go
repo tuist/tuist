@@ -240,9 +240,15 @@ if dscl . -read /Groups/com.apple.access_ssh >/dev/null 2>&1; then
 fi
 # No scheduled jobs: cron and at read their deny files when there is no
 # allow file, and an allow file without the user refuses it as well.
+# They live in /private/var/at, which macOS protects from a root shell
+# without Full Disk Access (as on the rack hosts: "Operation not
+# permitted"). Then the deny is skipped: the same protection keeps crontab
+# from installing a table, and the guard kills anything cron or at starts
+# for tuist-diag, since its parent is not a root sshd.
 for deny in /usr/lib/cron/cron.deny /usr/lib/cron/at.deny; do
   if ! grep -qxF "$DIAG_USER" "$deny" 2>/dev/null; then
-    printf '%s\n' "$DIAG_USER" | sudo tee -a "$deny" >/dev/null
+    printf '%s\n' "$DIAG_USER" | sudo tee -a "$deny" >/dev/null 2>&1 ||
+      echo "host ssh: $deny is not writable here; relying on the guard" >&2
   fi
 done
 
@@ -399,7 +405,10 @@ for want in "trustedusercakeys $CA_FILE" "authorizedprincipalsfile $PRINCIPALS_D
     # What decides it, for the operator's event: the config lines that
     # include files, open Match blocks or set these options.
     CONFIG_LINES="$(sudo grep -nIiE '^[[:space:]]*(include|match|trustedusercakeys|authorizedprincipalsfile|authorizedkeysfile|disableforwarding)[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null | tr '\n' ';' || true)"
-    fail "sshd does not apply \"$want\" from $DROPIN to $DIAG_USER (config: ${CONFIG_LINES:-none})"
+    # And what sshd -T printed for them, out of how many lines, and said.
+    EFFECTIVE_SET="$(printf '%s\n' "$EFFECTIVE" | grep -E '^(trustedusercakeys|authorizedprincipalsfile|authorizedkeysfile|disableforwarding|permituserrc) ' | tr '\n' ';' || true)"
+    SSHD_STDERR="$(sudo /usr/sbin/sshd -T -C "user=$DIAG_USER,host=$MACHINE,addr=100.64.0.1" 2>&1 >/dev/null | head -n 3 | tr '\n' ';' || true)"
+    fail "sshd does not apply \"$want\" from $DROPIN to $DIAG_USER (effective: ${EFFECTIVE_SET:-none} of $(printf '%s\n' "$EFFECTIVE" | wc -l | tr -d ' ') lines; stderr: ${SSHD_STDERR:-none}; config: ${CONFIG_LINES:-none})"
   fi
 done
 ADMIN_AFTER="$(admin_config)" || fail "sshd -T failed"

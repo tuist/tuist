@@ -22,6 +22,8 @@ const (
 r="$STUB_ROOT"
 case "$1" in
   tee)
+    # Like a rack host, where /private/var/at refuses a root shell.
+    case "$3" in /usr/lib/cron/*) [ -n "$STUB_CRON_EPERM" ] && { echo "tee: $3: Operation not permitted" >&2; exit 1; } ;; esac
     if [ "$2" = -a ]; then mkdir -p "$r$(dirname "$3")"; cat >>"$r$3"; else mkdir -p "$r$(dirname "$2")"; cat >"$r$2"; fi ;;
   rm) shift; case "$1" in -f|-rf) shift ;; esac; for f in "$@"; do rm -rf "$r$f"; done ;;
   mkdir) shift; [ "$1" = -p ] && shift; for d in "$@"; do mkdir -p "$r$d"; done ;;
@@ -200,6 +202,22 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 
 // Every allowed command is a full path, and each that has write
 // subcommands is pinned to exact arguments. Nothing reads file contents.
+// The rack hosts refuse writes to /private/var/at from a root shell over
+// SSH. Certificate login must not depend on the cron and at deny files.
+func TestHostSSH_InstallsWhereTheCronDenyFilesAreProtected(t *testing.T) {
+	for _, shell := range loginShells(t) {
+		t.Run(shell, func(t *testing.T) {
+			run := runHostSSHScript(t, shell, renderHostSSHScript(hostSSHConfig()), t.TempDir(), "STUB_CRON_EPERM=1")
+			if run.err != nil {
+				t.Fatalf("%v\n%s", run.err, run.out)
+			}
+			if _, ok := run.file(t, hostSSHDropIn); !ok {
+				t.Errorf("no drop-in:\n%s", run.out)
+			}
+		})
+	}
+}
+
 func TestHostSSH_SudoAllowlistIsReadOnlyInspection(t *testing.T) {
 	run := runHostSSHScript(t, "/bin/sh", renderHostSSHScript(hostSSHConfig()), t.TempDir())
 	if run.err != nil {
