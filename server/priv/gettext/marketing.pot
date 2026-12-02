@@ -226,7 +226,7 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:18
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:386
 #: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:118
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:388
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:402
 #: lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:109
 #: lib/tuist_web/marketing/live/marketing_previews_live/previews.html.heex:638
 #, elixir-autogen, elixir-format
@@ -520,7 +520,7 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:36
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:392
 #: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:124
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:394
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:408
 #: lib/tuist_web/marketing/live/marketing_customers_live/customers.html.heex:115
 #: lib/tuist_web/marketing/live/marketing_previews_live/previews.html.heex:644
 #, elixir-autogen, elixir-format
@@ -623,9 +623,9 @@ msgstr ""
 msgid "Turn projects defined with a Swift-DSL into Xcode workspaces and projects."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:116
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:117
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:118
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:120
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:121
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:122
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:99
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:100
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:101
@@ -770,10 +770,10 @@ msgid "Your platform team, as a service"
 msgstr ""
 
 #: lib/tuist_web/marketing/controllers/marketing_html.ex:36
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:51
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:70
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:85
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:104
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:55
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:74
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:89
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:108
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:54
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:80
 #, elixir-autogen, elixir-format
@@ -1258,11 +1258,6 @@ msgstr ""
 msgid "Run unit tests"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:175
-#, elixir-autogen, elixir-format
-msgid "Runners that spin up in seconds and scale with your team and your agents."
-msgstr ""
-
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:192
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:355
 #, elixir-autogen, elixir-format
@@ -1431,7 +1426,7 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:24
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:383
 #: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:113
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:385
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:399
 #: lib/tuist_web/marketing/live/marketing_previews_live/previews.html.heex:635
 #, elixir-autogen, elixir-format
 msgid "What are you waiting for?"
@@ -1695,22 +1690,17 @@ msgstr ""
 msgid "with us"
 msgstr ""
 
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:344
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:358
 #, elixir-autogen, elixir-format
 msgid "Accelerate builds with caching designed around how your projects actually compile."
 msgstr ""
 
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:225
-#, elixir-autogen, elixir-format
-msgid "Artifacts are served from the region closest to your developers, CI, and agent environments for fast access wherever builds run."
-msgstr ""
-
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:342
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:356
 #, elixir-autogen, elixir-format
 msgid "Built for your build system"
 msgstr ""
 
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:280
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:294
 #, elixir-autogen, elixir-format
 msgid "Built-in observability"
 msgstr ""
@@ -1725,7 +1715,7 @@ msgstr ""
 msgid "Low latency, everywhere"
 msgstr ""
 
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:282
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:296
 #, elixir-autogen, elixir-format
 msgid "See cache hits, misses, and build performance so you can understand what's being reused and where builds can improve."
 msgstr ""
@@ -1792,7 +1782,7 @@ msgstr ""
 msgid "Pricing plans"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:110
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:114
 #, elixir-autogen, elixir-format
 msgid "Speed up test runs by skipping test suites (test targets) whose tests are not impacted by the changes."
 msgstr ""
@@ -2257,7 +2247,7 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1050
 #: lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:131
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:384
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:386
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:400
 #: lib/tuist_web/marketing/live/marketing_previews_live/previews.html.heex:636
 #, elixir-autogen, elixir-format
 msgid "Supercharge your development"
@@ -2283,8 +2273,8 @@ msgstr ""
 msgid "Tuist is an amazing tool for iOS developers. Since adopting this tool, I haven't had to face conflicts in Xcode projects. Overall, Tuist has reduced build time, so I can use more time on meaningful tasks. Thankfully, Tuist is receiving feedback from Korean users in local social communities. They are always there for you."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:99
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:101
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:103
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:105
 #, elixir-autogen, elixir-format
 msgid "5M passing test cases"
 msgstr ""
@@ -2299,17 +2289,7 @@ msgstr ""
 msgid "Cache requests"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:23
-#, elixir-autogen, elixir-format
-msgid "Data downloaded from the Module, Xcode, Gradle, and Bazel caches. Uploads and storage are free."
-msgstr ""
-
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:41
-#, elixir-autogen, elixir-format
-msgid "Downloads served from any of your caches."
-msgstr ""
-
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:44
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:48
 #, elixir-autogen, elixir-format
 msgid "Each download from a cache is one request. Every cache shares one allowance each billing period, and requests from Tuist Runners count at half."
 msgstr ""
@@ -2324,7 +2304,7 @@ msgstr ""
 msgid "Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:42
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:46
 #, elixir-autogen, elixir-format
 msgid "How are requests counted?"
 msgstr ""
@@ -2339,22 +2319,22 @@ msgstr ""
 msgid "Is usage on Tuist Runners billed differently?"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:94
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:98
 #, elixir-autogen, elixir-format
 msgid "Only passing test cases are billed. Failed and skipped test cases, and tests run on Tuist Runners, are free."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:108
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:112
 #, elixir-autogen, elixir-format
 msgid "Selective Testing"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:89
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:93
 #, elixir-autogen, elixir-format
 msgid "Test Insights"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:91
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:95
 #, elixir-autogen, elixir-format
 msgid "Track test results over time and catch flaky tests before they slow your team down."
 msgstr ""
@@ -2364,7 +2344,7 @@ msgstr ""
 msgid "What counts as cache egress and requests?"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:92
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:96
 #, elixir-autogen, elixir-format
 msgid "Which test cases are billed?"
 msgstr ""
@@ -2374,7 +2354,7 @@ msgstr ""
 msgid "Yes. Cache egress and requests from Tuist Runners count at half, and test cases run on Tuist Runners are free."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:50
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:54
 #, elixir-autogen, elixir-format
 msgid "per additional 1,000"
 msgstr ""
@@ -2384,7 +2364,7 @@ msgstr ""
 msgid "per additional GB"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:102
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:106
 #, elixir-autogen, elixir-format
 msgid "per additional million"
 msgstr ""
@@ -2597,53 +2577,53 @@ msgstr ""
 msgid "How are Tuist Runners billed?"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:174
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:178
 #, elixir-autogen, elixir-format
 msgid "Yearly and volume discounts"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:165
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:169
 #, elixir-autogen, elixir-format
 msgid "100 GB of cache volumes free"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:61
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:63
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:65
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:67
 #, elixir-autogen, elixir-format
 msgid "100 macOS minutes"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:57
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:61
 #, elixir-autogen, elixir-format
 msgid "Managed macOS and Linux runners next to your cache, billed per minute of job time."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:59
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:63
 #, elixir-autogen, elixir-format
 msgid "See every machine and rate"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:55
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:59
 #, elixir-autogen, elixir-format
 msgid "Tuist Runners"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:65
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:69
 #, elixir-autogen, elixir-format
 msgid "+ from %{macos}/min on macOS and %{linux}/min on Linux"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:175
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:179
 #, elixir-autogen, elixir-format
 msgid "Commit for a year or run at higher volume and we'll lower your rate."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:167
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:171
 #, elixir-autogen, elixir-format
 msgid "Keep dependencies and build outputs between jobs. Beyond 100 GB per account, storage is %{price} per GB-month."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:157
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:161
 #, elixir-autogen, elixir-format
 msgid "100 free macOS and 2,500 free Linux minutes every month"
 msgstr ""
@@ -2684,7 +2664,7 @@ msgstr ""
 msgid "Compare Tuist"
 msgstr ""
 
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:289
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:303
 #, elixir-autogen, elixir-format
 msgid "Diagnose slow builds"
 msgstr ""
@@ -2719,7 +2699,7 @@ msgstr ""
 msgid "Rising CI costs"
 msgstr ""
 
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:351
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:365
 #, elixir-autogen, elixir-format
 msgid "See how Tuist works with your build system"
 msgstr ""
@@ -2752,11 +2732,6 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_controller.ex:997
 #, elixir-autogen, elixir-format
 msgid "Air includes community support through the forum. Pro includes standard support through Slack and email. Enterprise includes priority support through Slack and email."
-msgstr ""
-
-#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:135
-#, elixir-autogen, elixir-format
-msgid "A cache lookup and download take time. Compare that overhead with the work avoided on a representative cold and repeat build. The chart is illustrative, not a benchmark."
 msgstr ""
 
 #: lib/tuist_web/marketing/controllers/marketing_controller.ex:493
@@ -3013,11 +2988,6 @@ msgstr ""
 msgid "Runners"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:422
-#, elixir-autogen, elixir-format
-msgid "Runners sit next to the Tuist cache your team's machines and agents already share, and cache volumes keep directories like DerivedData and Gradle caches between jobs, so repeat runs skip work."
-msgstr ""
-
 #: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:261
 #, elixir-autogen, elixir-format
 msgid "See each runner job next to its build performance, cache activity, and CPU and memory usage in the Tuist dashboard. The detail available depends on your CI integration."
@@ -3044,7 +3014,7 @@ msgstr ""
 msgid "macOS and Linux CI runners · Tuist"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:74
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:78
 #, elixir-autogen, elixir-format
 msgid "Remote execution"
 msgstr ""
@@ -3074,7 +3044,7 @@ msgstr ""
 msgid "Runners only"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:81
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:85
 #, elixir-autogen, elixir-format
 msgid "See shared compute rates"
 msgstr ""
@@ -3084,13 +3054,13 @@ msgstr ""
 msgid "≈ %{price} per hour of compute time"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:159
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:163
 #, elixir-autogen, elixir-format
 msgid "Included for runners on every plan, Air too. Linux minutes are counted on a 2 vCPU / 8 GB machine, so a smaller one runs longer."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:83
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:84
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:87
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:88
 #, elixir-autogen, elixir-format
 msgid "Linux compute rates"
 msgstr ""
@@ -3100,7 +3070,7 @@ msgstr ""
 msgid "Run CI jobs and remote actions next to your cache. Linux runners and remote execution share the same per-minute rates for equivalent CPU and memory. macOS rates apply to runners only."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:76
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:80
 #, elixir-autogen, elixir-format
 msgid "Run individual build and test actions in isolated Linux microVMs at the same rates as Linux runners."
 msgstr ""
@@ -3118,4 +3088,44 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "Managed runners with a build cache on the same network. Change one line in your pipeline; there is no fleet to maintain."
+msgstr ""
+
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:238
+#, elixir-autogen, elixir-format
+msgid "Explore Enterprise cache nodes"
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:422
+#, elixir-autogen, elixir-format
+msgid "Runners access your team's shared Tuist cache on the same private network, reducing network overhead for cache lookups and restores. The cache mesh replicates outputs between locations over time. Cache volumes also keep directories like DerivedData and Gradle caches between jobs."
+msgstr ""
+
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:135
+#, elixir-autogen, elixir-format
+msgid "A cache lookup and download take time. Compare that overhead with the work avoided on representative cold and repeat builds. Include compute minutes and cache traffic when comparing total build cost; runner compute is billed separately. The chart is illustrative, not a benchmark."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:42
+#, elixir-autogen, elixir-format
+msgid "Cache downloads, with same-network access on Tuist Runners. Runner requests count at half."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:23
+#, elixir-autogen, elixir-format
+msgid "Cache downloads. Egress from Tuist Runners counts at half. Uploads and storage are free."
+msgstr ""
+
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:231
+#, elixir-autogen, elixir-format
+msgid "Enterprise teams can also place cache nodes near their own compute."
+msgstr ""
+
+#: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:225
+#, elixir-autogen, elixir-format
+msgid "Reuse outputs from nearby cache regions, replicated across locations over time. On Tuist Runners, your cache is on the same private network for low-overhead lookups and restores."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:175
+#, elixir-autogen, elixir-format
+msgid "Runners that start in seconds, scale with your team, and access your shared cache on the same private network."
 msgstr ""

@@ -22,7 +22,7 @@ defmodule TuistWeb.Marketing.MarketingHTML do
         description:
           dgettext(
             "marketing",
-            "Data downloaded from the Module, Xcode, Gradle, and Bazel caches. Uploads and storage are free."
+            "Cache downloads. Egress from Tuist Runners counts at half. Uploads and storage are free."
           ),
         hint: dgettext("marketing", "How is egress measured?"),
         hint_text:
@@ -38,7 +38,11 @@ defmodule TuistWeb.Marketing.MarketingHTML do
       },
       %{
         name: dgettext("marketing", "Cache requests"),
-        description: dgettext("marketing", "Downloads served from any of your caches."),
+        description:
+          dgettext(
+            "marketing",
+            "Cache downloads, with same-network access on Tuist Runners. Runner requests count at half."
+          ),
         hint: dgettext("marketing", "How are requests counted?"),
         hint_text:
           dgettext(

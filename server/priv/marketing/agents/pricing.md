@@ -23,6 +23,12 @@ The tables below show standard public pricing, not an account-specific quote. Ex
 
 {{pricing_tables}}
 
+## Cache placement and total build cost
+
+Hosted [Tuist Cache](/marketing-markdown/cache) serves outputs from the closest cache region and replicates them between nodes with eventual consistency. Your existing machines can use it without moving jobs. [Tuist Runners](/marketing-markdown/runners) access the shared cache on the same private network, reducing network overhead for lookups and restores. Their cache egress and requests count at half; runner compute is billed separately at the rates above.
+
+Compare lookup and restore time alongside traffic charges and compute minutes for representative builds. A lower traffic rate alone does not establish a lower total build cost. Enterprise teams can also place [self-hosted cache nodes](/en/docs-markdown/guides/features/cache/self-hosting) near their own compute; include the cost of operating those nodes.
+
 ## How to estimate cost
 
 1. List the features and toolchains you will use.

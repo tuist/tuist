@@ -57,7 +57,7 @@ Keep the build systems that fit the organization and use one productivity platfo
 
 - **One platform without a build-system monoculture.** Give diverse engineering teams a shared productivity solution with toolchain-native depth rather than a separate Bazel, Gradle, or Xcode product.
 - **Understand the work, not just the machine.** Toolchain-aware insights give developers and agents evidence for graph, task, and test changes before paying for more compute. Insights do not automatically optimize a project.
-- **Reuse outputs across environments.** Regional cache endpoints serve compatible local, CI, and agent builds without requiring Tuist Runners.
+- **Reuse outputs across environments.** Regional cache endpoints and replicated outputs let local, CI, and agent builds share work without requiring Tuist Runners. On Tuist Runners, builds access that shared cache on the same private network, reducing network overhead for lookups and restores. Compare those timings alongside compute and cache charges when evaluating total build cost.
 - **Inspect and contribute.** Public [source](https://github.com/tuist/tuist), [issues](https://github.com/tuist/tuist/issues), and [pull requests](https://github.com/tuist/tuist/pulls) make implementation and fixes visible; component licenses and deployment terms differ.
 - **Adopt toolchain-native integrations and agent access.** Documented integrations and authorized [MCP tools](/en/docs-markdown/guides/features/agentic-coding/mcp) let agents investigate real project data, not just guess from source code.
 
