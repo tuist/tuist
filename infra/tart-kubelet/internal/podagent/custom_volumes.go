@@ -418,7 +418,7 @@ func (c *CustomVolumes) report(slot cachevolumes.Slot, gone bool) (string, error
 		Action      string `json:"action"`
 		ColdPublish bool   `json:"cold_publish"`
 	}
-	_, err := c.request(ctx, "report", map[string]any{"id": slot.ID, "node_name": c.Node, "state": slot.State, "gone": gone, "warm": slot.Warm, "size_bytes": slot.SizeBytes, "capacity_bytes": slot.CapacityBytes, "attach_ms": nil, "mounted_generation": mountedGeneration(slot)}, &result)
+	_, err := c.request(ctx, "report", map[string]any{"id": slot.ID, "node_name": c.Node, "state": slot.State, "gone": gone, "warm": slot.Warm, "size_bytes": slot.SizeBytes, "capacity_bytes": slot.CapacityBytes, "attach_ms": nil, "mounted_generation": mountedGeneration(slot), "cold_reason": coldReason(slot)}, &result)
 	// Only an explicit server decision lets a branch that started empty replace
 	// the saved version; a plain seal keeps withholding it.
 	if result.Action == "seal" && result.ColdPublish {
@@ -733,6 +733,15 @@ func mountedGeneration(slot cachevolumes.Slot) any {
 		return nil
 	}
 	return slot.MountedGeneration
+}
+
+// coldReason is why a cold branch started empty, as the Linux agent reports
+// it, or nil when the host recorded none.
+func coldReason(slot cachevolumes.Slot) any {
+	if slot.ColdReason == "" {
+		return nil
+	}
+	return slot.ColdReason
 }
 
 // attachError reads the reason the guest recorded for a mount that failed.
