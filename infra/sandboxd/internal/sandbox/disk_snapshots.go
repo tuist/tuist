@@ -336,8 +336,12 @@ func (m *Manager) createFromDiskSnapshot(ctx context.Context, sb *Sandbox, args 
 	if err != nil {
 		return res, err
 	}
+	tag, err := m.adoptCurrentBoot(sb.root, template, snap.Tag, args.RootfsSource, log)
+	if err != nil {
+		return res, err
+	}
 	sb.mu.Lock()
-	sb.meta.Tag = snap.Tag
+	sb.meta.Tag = tag
 	sb.mu.Unlock()
 	if args.CacheImage != "" {
 		if err := m.attachCacheImage(args.CacheImage, sb.root, uid); err != nil {

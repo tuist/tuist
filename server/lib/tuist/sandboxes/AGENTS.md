@@ -452,8 +452,11 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   paused builder sandbox (`save_build/2`), and replaces the environment's
   older ready snapshots of the repository. `find_ready_for_repository/3`
   only returns one whose `template_tag` a connected node creates new
-  sandboxes with, so a template rollout (which ships `sbx-worker`) is not
-  held back by snapshots. A build is a row of the key in state `building`
+  sandboxes with, or whose `rootfs_source` (recorded at save from the node's
+  `templates[]`) that template reports: such a node boots the snapshot with
+  the current tag's tools drive (`with_rootfs_source/2` in the create), so a
+  template rollout (which ships `sbx-worker`) is not held back by snapshots
+  and a rollout that changed only guest binaries keeps them usable. A build is a row of the key in state `building`
   (no node, so it reserves no disk), `failed` once it failed; a partial
   unique index keeps one of either per key, so concurrent sessions start
   one build and a failed script waits an hour. `delete_expired/0` drops

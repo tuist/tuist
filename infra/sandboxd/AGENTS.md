@@ -181,7 +181,13 @@ memory image until they cold boot.
   name and workspace size must match the snapshot), then cold boot like a
   `cold_boot` resume. No template shape snapshot is needed, and the guest
   keeps its workspace. The first pause writes the sandbox's own memory
-  image.
+  image. With `TOOLS_DRIVE`, `rootfs_source` (the server's record of the
+  snapshot's rootfs) equal to the `rootfs_source` the node's current
+  template of that name reports (`templates[]`, from its `metadata.json`)
+  replaces the snapshot's kernel, initramfs and tools drive with that
+  template's and gives the sandbox its tag, so the guest runs the current
+  binaries on the saved rootfs (`adoptCurrentBoot`). A create from an
+  archive without memory does the same; one with memory keeps its kernel.
 - `archive {sandbox_id, part_size, part_urls, memory, lazy_disks}`: refuse unless the
   sandbox is paused with `disks_synced`, so a cold restore of the disks
   alone is always possible, or its current memory image travels with it

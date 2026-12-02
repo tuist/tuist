@@ -51,7 +51,12 @@ type Config struct {
 	// never make the default ambiguous. SetDefaultTemplateTag moves it when
 	// the installer completes a newer tag.
 	DefaultTemplateTag string
-	BootTimeout        time.Duration
+	// ToolsDrive: templates boot through their initramfs and tools drive
+	// (template.Builder.ToolsDrive), so a guest runs the drive's binaries
+	// whatever rootfs it boots, and a cold boot of a disk snapshot may take
+	// the current template's boot files (adoptCurrentBoot).
+	ToolsDrive  bool
+	BootTimeout time.Duration
 	WorkerPath         string
 	StopWorkerGrace    time.Duration
 	// AllowedShapes, when set, is the only set of shapes Create accepts.
@@ -1883,7 +1888,14 @@ func (m *Manager) Templates() []protocol.TemplateInfo {
 		for _, s := range t.ReadyShapes() {
 			shapes = append(shapes, s.String())
 		}
-		infos = append(infos, protocol.TemplateInfo{Name: t.Name, Tag: t.Tag, Ready: true, Shapes: shapes, RootfsBytes: vm.FileSize(t.Rootfs())})
+		info := protocol.TemplateInfo{Name: t.Name, Tag: t.Tag, Ready: true, Shapes: shapes, RootfsBytes: vm.FileSize(t.Rootfs())}
+		// Only a guest booted through the tools drive runs binaries that do
+		// not come from its rootfs, so only then does the source say which
+		// disk snapshots a create of this template can take.
+		if m.cfg.ToolsDrive && t.HasTools() {
+			info.RootfsSource = t.RootfsSource()
+		}
+		infos = append(infos, info)
 	}
 	return infos
 }
