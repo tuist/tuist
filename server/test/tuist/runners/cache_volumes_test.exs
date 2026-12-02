@@ -2297,6 +2297,19 @@ defmodule Tuist.Runners.CacheVolumesTest do
       assert volume(account).platform == "macos"
     end
 
+    test "keeps a macOS 27 guest's ASIF checkout on a lineage of its own", %{params: params} do
+      {:ok, sparse} = CacheVolumes.allocate_checkout(params)
+      assert {:ok, disk} = CacheVolumes.allocate_checkout(Map.merge(params, %{"pod_uid" => "mac-uid-2", "format" => "asif"}))
+
+      assert disk.format == "asif"
+      refute sparse.format
+      assert disk.scope != sparse.scope
+      assert disk.volume_key != sparse.volume_key
+      assert Repo.get!(Volume, Repo.get!(Usage, disk.id).volume_id).format == "asif"
+      assert Repo.get!(Volume, Repo.get!(Usage, sparse.id).volume_id).format == "sparse"
+      assert {:error, :unavailable} = CacheVolumes.allocate_checkout(Map.put(params, "format", "raw"))
+    end
+
     test "allocates a Linux job's checkout volume on its own platform and architecture", %{
       account: account,
       job: job,

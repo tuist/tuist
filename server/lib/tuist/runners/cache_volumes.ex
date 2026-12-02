@@ -134,17 +134,22 @@ defmodule Tuist.Runners.CacheVolumes do
   default branch, the job's commit, whether the job ran on the default branch,
   and whether its commit may start a master while the volume has no HEAD.
   """
-  def allocate_checkout(%{
-        "pod_name" => pod,
-        "pod_uid" => uid,
-        "node_name" => node,
-        "architecture" => arch,
-        "uid" => user_id
-      }) do
+  def allocate_checkout(
+        %{
+          "pod_name" => pod,
+          "pod_uid" => uid,
+          "node_name" => node,
+          "architecture" => arch,
+          "uid" => user_id
+        } = params
+      ) do
     with true <- arch in ["amd64", "arm64"],
          true <- is_integer(user_id) and user_id >= 0 and user_id <= 2_147_483_647,
          true <- is_binary(uid) and Regex.match?(~r/^[a-zA-Z0-9-]{1,128}$/, uid),
          {:ok, %WorkflowJob{provider: "github"} = job, platform} <- executing_job(pod, node),
+         # A macOS 27 guest's checkout is an ASIF master's clone, on a lineage of
+         # its own: a Tahoe guest loses writes to an ASIF image on its share.
+         {:ok, format} <- volume_format(params["format"], platform),
          profile = Profiles.get_for_dispatch_label(job.account_id, job.requested_dispatch_label),
          true <- cached_checkouts?(profile),
          {:ok, installation} <- VCS.get_github_app_installation_for_account(job.account_id),
@@ -159,6 +164,7 @@ defmodule Tuist.Runners.CacheVolumes do
              pod_uid: uid,
              node_name: node,
              key: @checkout_key,
+             format: format,
              architecture: arch,
              platform: to_string(platform),
              uid: user_id
@@ -1525,7 +1531,8 @@ defmodule Tuist.Runners.CacheVolumes do
         clone_url: "https://github.com/" <> volume.repository,
         default_branch: branch,
         uid: volume.uid,
-        volume_key: checkout_volume_key(volume.id)
+        volume_key: checkout_volume_key(volume.id),
+        format: if(volume.format == "asif", do: "asif")
       })
     end
   end

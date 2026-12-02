@@ -368,3 +368,41 @@ func TestCheckoutHostDeniesALineageItRefusedToStart(t *testing.T) {
 		t.Fatalf("the denied use was not ended: %v", *reports)
 	}
 }
+
+func TestBlockCheckoutNeedsUSBDisksAndAnASIFLineage(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		disks   bool
+		granted string
+	}{
+		{name: "host without USB disks"},
+		{name: "server granted a share lineage", disks: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "host-pod", Namespace: "runners", UID: "host-uid"}}
+			share := checkoutRequest(t, root, pod)
+			if err := os.WriteFile(filepath.Join(share, "checkout.request"), []byte(`{"checkout":true,"uid":501,"block":true}`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			checkouts := preparedCheckouts(t, t.TempDir())
+			checkouts.Disks = &cachevolumes.ASIFCheckoutImages{APFSCheckoutImages: cachevolumes.APFSCheckoutImages{Run: fakeCheckoutRun}}
+			c, store, reports := checkoutAgent(t, root, checkoutGrantJSON(0), checkouts)
+			if tc.disks {
+				c.Disks = &USBDisks{Root: t.TempDir(), Shares: root}
+			}
+			if err := c.requests(context.Background(), pod); err != nil {
+				t.Fatal(err)
+			}
+			if data, _ := os.ReadFile(filepath.Join(share, "checkout.request.response")); !strings.Contains(string(data), `"denied"`) {
+				t.Fatal(string(data))
+			}
+			if slots, _ := store.Snapshot(); len(slots) != 0 {
+				t.Fatalf("journaled %+v", slots)
+			}
+			if tc.disks && (len(*reports) != 1 || (*reports)[0]["state"] != "deleted") {
+				t.Fatalf("the granted use was not ended: %v", *reports)
+			}
+		})
+	}
+}

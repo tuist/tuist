@@ -564,7 +564,7 @@ func (c *CustomVolumes) requests(ctx context.Context, pod *corev1.Pod) error {
 		if input.Checkout {
 			response := map[string]any{"error": "unavailable", "reason": "error"}
 			if c.Checkouts != nil {
-				response = c.checkout(acquireCtx, pod, input.UID, asked)
+				response = c.checkout(acquireCtx, pod, input.UID, input.Block, asked)
 			}
 			cancel()
 			if response == nil {

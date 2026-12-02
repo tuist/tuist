@@ -340,7 +340,7 @@ func TestMacCheckoutMountsAtTheWorkspaceParent(t *testing.T) {
 	result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), func(args ...string) error {
 		attached = args
 		return nil
-	})
+	}, nil)
 	if result != "reused" {
 		t.Fatal(result)
 	}
@@ -352,6 +352,72 @@ func TestMacCheckoutMountsAtTheWorkspaceParent(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(workspace); len(entries) != 0 {
 		t.Fatal("wrote into the workspace")
+	}
+}
+
+func TestMacBlockCheckoutMountsTheUSBVolumeAtTheWorkspaceParent(t *testing.T) {
+	share := t.TempDir()
+	workspace := filepath.Join(t.TempDir(), "repo", "repo")
+	response := macResponse{Directory: digest("checkout"), ID: "lease", Warm: true, Volume: "TuistCheckout"}
+	data, _ := json.Marshal(response)
+	makeShare(t, share, response.Directory)
+	asked := make(chan map[string]any, 1)
+	go func() {
+		for {
+			paths, _ := filepath.Glob(filepath.Join(share, "*.request"))
+			for _, path := range paths {
+				var request map[string]any
+				body, _ := os.ReadFile(path)
+				if json.Unmarshal(body, &request) == nil {
+					asked <- request
+					_ = os.WriteFile(path+".response", data, 0600)
+					return
+				}
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	var mounted []string
+	result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), func(args ...string) error {
+		t.Fatalf("attached an image in the share: %v", args)
+		return nil
+	}, func(volume, mountPoint string) error {
+		mounted = []string{volume, mountPoint}
+		writeFile(t, filepath.Join(mountPoint, "README.md"), "readme")
+		writeFile(t, filepath.Join(mountPoint, ".metadata_never_index"), "")
+		return nil
+	})
+	if result != "reused" {
+		t.Fatal(result)
+	}
+	if request := <-asked; request["checkout"] != true || request["block"] != true {
+		t.Fatalf("asked for %v", request)
+	}
+	if strings.Join(mounted, ",") != "TuistCheckout,"+filepath.Dir(workspace) {
+		t.Fatal(mounted)
+	}
+	if _, err := os.Stat(filepath.Join(workspace, "README.md")); err != nil {
+		t.Fatal("the tree did not move into the workspace")
+	}
+	if _, err := os.Stat(filepath.Join(workspace, ".metadata_never_index")); err == nil {
+		t.Fatal("the volume's Spotlight marker moved into the workspace")
+	}
+}
+
+func TestMacBlockCheckoutWithoutAVolumeLeavesTheWorkspaceAlone(t *testing.T) {
+	share := t.TempDir()
+	workspace := filepath.Join(t.TempDir(), "repo", "repo")
+	response := macResponse{Directory: digest("checkout"), ID: "lease"}
+	data, _ := json.Marshal(response)
+	respondMac(t, share, data)
+	makeShare(t, share, response.Directory)
+	never := func(...string) error { t.Fatal("attached an image in the share"); return nil }
+	result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never, func(string, string) error {
+		t.Fatal("mounted a volume the host never named")
+		return nil
+	})
+	if result != "unavailable (attach)" {
+		t.Fatal(result)
 	}
 }
 
@@ -371,7 +437,7 @@ func TestMacCheckoutMovesTheTreeIntoTheWorkspace(t *testing.T) {
 		writeFile(t, filepath.Join(root, "repo", "Sources", "App.swift"), "app")
 		writeFile(t, filepath.Join(root, ".fseventsd", "fseventsd-uuid"), "")
 		return nil
-	})
+	}, nil)
 	if result != "reused" {
 		t.Fatal(result)
 	}
@@ -399,7 +465,7 @@ func TestMacCheckoutSkipsAWorkspaceWhoseParentHoldsMore(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(parent, "other", "file"), "")
 	never := func(...string) error { t.Fatal("mounted over the workspace's parent"); return nil }
-	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never); result != "skipped (workspace parent is not empty)" {
+	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never, nil); result != "skipped (workspace parent is not empty)" {
 		t.Fatal(result)
 	}
 	if requests, _ := filepath.Glob(filepath.Join(share, "*.request")); len(requests) != 0 {
@@ -424,7 +490,7 @@ func TestMacCheckoutDetachesWhenTheTreeCannotMove(t *testing.T) {
 		}
 		// A volume that vanishes under the move fails it for any user, root included.
 		return os.RemoveAll(args[len(args)-1])
-	})
+	}, nil)
 	if result != "unavailable (layout)" {
 		t.Fatal(result)
 	}
@@ -444,7 +510,7 @@ func TestMacCheckoutLeavesTheWorkspaceAloneWhenUnavailable(t *testing.T) {
 	workspace := filepath.Join(t.TempDir(), "repo")
 	respondMac(t, share, []byte(`{"error":"unavailable","reason":"cold"}`))
 	never := func(...string) error { t.Fatal("attached without a checkout"); return nil }
-	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never); result != "unavailable (cold)" {
+	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never, nil); result != "unavailable (cold)" {
 		t.Fatal(result)
 	}
 	if _, err := os.Stat(workspace); !os.IsNotExist(err) {
@@ -457,10 +523,10 @@ func TestMacCheckoutNeverMountsOverExistingContent(t *testing.T) {
 	workspace := t.TempDir()
 	_ = os.WriteFile(filepath.Join(workspace, "file"), nil, 0644)
 	never := func(...string) error { t.Fatal("mounted over a workspace"); return nil }
-	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never); !strings.HasPrefix(result, "skipped") {
+	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), never, nil); !strings.HasPrefix(result, "skipped") {
 		t.Fatal(result)
 	}
-	if result := checkoutMacAt(context.Background(), "relative/path", share, filepath.Join(t.TempDir(), "state.json"), never); !strings.HasPrefix(result, "skipped") {
+	if result := checkoutMacAt(context.Background(), "relative/path", share, filepath.Join(t.TempDir(), "state.json"), never, nil); !strings.HasPrefix(result, "skipped") {
 		t.Fatal(result)
 	}
 }
@@ -469,7 +535,7 @@ func TestMacCheckoutTimesOutWithoutAnAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
 	never := func(...string) error { t.Fatal("attached without an answer"); return nil }
-	if result := checkoutMacAt(ctx, filepath.Join(t.TempDir(), "repo"), t.TempDir(), filepath.Join(t.TempDir(), "state.json"), never); result != "unavailable (timeout)" {
+	if result := checkoutMacAt(ctx, filepath.Join(t.TempDir(), "repo"), t.TempDir(), filepath.Join(t.TempDir(), "state.json"), never, nil); result != "unavailable (timeout)" {
 		t.Fatal(result)
 	}
 }
@@ -478,7 +544,7 @@ func TestMacCheckoutSanitizesHostReasons(t *testing.T) {
 	share := t.TempDir()
 	respondMac(t, share, []byte(`{"error":"unavailable","reason":"::error::injected"}`))
 	never := func(...string) error { return errors.New("unexpected") }
-	if result := checkoutMacAt(context.Background(), filepath.Join(t.TempDir(), "repo"), share, filepath.Join(t.TempDir(), "state.json"), never); result != "unavailable (error)" {
+	if result := checkoutMacAt(context.Background(), filepath.Join(t.TempDir(), "repo"), share, filepath.Join(t.TempDir(), "state.json"), never, nil); result != "unavailable (error)" {
 		t.Fatal(result)
 	}
 }

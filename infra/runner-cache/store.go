@@ -116,8 +116,8 @@ func (i Identity) RestoreBytes(defaultBytes int64) int64 {
 
 const KindCheckout = "checkout"
 
-// FormatASIF is a custom volume kept as an ASIF image, which Tart hot-plugs into
-// its VM as a USB disk (see APFSImages.Disks).
+// FormatASIF is a custom or checkout volume kept as an ASIF image, which Tart
+// hot-plugs into its VM as a USB disk (see APFSImages.Disks).
 const FormatASIF = "asif"
 
 // CheckoutGrowthBytes is what a checkout clone is admitted with: it shares the
@@ -244,7 +244,7 @@ func valid(identity Identity, pod, uid string, maxVolumeBytes int64) bool {
 	return idPattern.MatchString(identity.ID) && identity.Account > 0 && scopePattern.MatchString(identity.Scope) && component.MatchString(pod) && component.MatchString(uid) && (identity.ParentID == "" || idPattern.MatchString(identity.ParentID)) && identity.UID >= 0 && identity.VolumeBytes >= 0 && identity.VolumeBytes <= kindMaxVolumeBytes(identity, maxVolumeBytes) && identity.HeadSizeBytes >= 0 && validHead(identity) && validKind(identity)
 }
 func validKind(identity Identity) bool {
-	if identity.Format != "" && (identity.Format != FormatASIF || identity.Kind != "") {
+	if identity.Format != "" && (identity.Format != FormatASIF || (identity.Kind != "" && identity.Kind != KindCheckout)) {
 		return false
 	}
 	switch identity.Kind {

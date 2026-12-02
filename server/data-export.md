@@ -1298,6 +1298,9 @@ The archive contains everything needed to understand the account's complete data
   LFS objects the job's checkout added (`<runner-cache-root>/custom/checkouts/.incoming/<pod>`,
   removed once the host has built from it, within about an hour at most; Linux runners stream
   it to the host's cache agent, which unpacks it to `<cache filesystem>/checkouts/.incoming/<pod>`).
+  Jobs on macOS 27 guests use a second `checkout` volume of the repository, with `format`
+  `asif`, whose master is `master.asif` (an ASIF image the host attaches to the job's VM as a
+  USB disk) and holds the same content.
   The host keeps `master.sparseimage` on macOS or `master.img` on Linux (an APFS or ext4 image holding a working tree at a default-branch commit, the
   `.git` with the objects of the jobs it built from, those jobs' commits from the last 14
   days under `refs/tuist/recent/`, and the Git LFS objects they reference) and `master.json`

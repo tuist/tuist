@@ -89,7 +89,7 @@ func TestMacCheckoutRetriesATransientAttachFailure(t *testing.T) {
 			}
 		}
 		return nil
-	})
+	}, nil)
 	if result != "reused" || attaches != 2 {
 		t.Fatal(result, attaches)
 	}
