@@ -44,6 +44,19 @@ defmodule Atlas.WebTraffic do
   # entrances are bots or mirrors, not people choosing Tuist.
   @scraper_hosts ["coder.social", "githubhelp.com", "git.chanpinqingbaoju.com", "pandabuygo.com"]
 
+  # Anyone can send the beacon, so rankings list only values shaped like what
+  # they name: a page path, a host name, a campaign value. The Tuist server
+  # drops anything else before storing it (`Tuist.Marketing.Attribution`); this
+  # keeps free text stored before it did out of the rankings too. Totals still
+  # count those rows.
+  @plain_path "match(path, '^/[A-Za-z0-9._~/-]*$')"
+  @plain_host "match(referrer_host, '^([a-z0-9-]+([.][a-z0-9-]+)*)?$')"
+  @plain_campaign Enum.map_join(
+                    ~w(source medium campaign content),
+                    " AND ",
+                    &"match(#{&1}, '^[\\\\p{L}\\\\p{M}\\\\p{N} ._~+:/@|-]*$')"
+                  )
+
   @sites ["tuist.dev", "struo.run"]
   @default_limit 25
   @max_limit 100
@@ -192,7 +205,7 @@ defmodule Atlas.WebTraffic do
              countIf(NOT current) AS previous_pageviews,
              toString(min(inserted_at)) AS first_seen
       FROM rows
-      WHERE noise = '' #{filter}
+      WHERE noise = '' AND #{@plain_path} #{filter}
       GROUP BY site, path
       HAVING pageviews > 0
       ORDER BY pageviews DESC, visits DESC, site, path
@@ -207,7 +220,7 @@ defmodule Atlas.WebTraffic do
              countIf(current) AS visits,
              countIf(NOT current) AS previous_visits
       FROM rows
-      WHERE noise = '' AND entrance
+      WHERE noise = '' AND entrance AND #{@plain_host}
       GROUP BY site, referrer_host
       HAVING visits > 0
       ORDER BY visits DESC, site, referrer_host
@@ -222,7 +235,7 @@ defmodule Atlas.WebTraffic do
              countIf(current) AS visits,
              countIf(NOT current) AS previous_visits
       FROM rows
-      WHERE noise = '' AND entrance AND source != ''
+      WHERE noise = '' AND entrance AND source != '' AND #{@plain_campaign}
       GROUP BY site, source, medium, campaign, content
       HAVING visits > 0
       ORDER BY visits DESC, site, source, campaign, content

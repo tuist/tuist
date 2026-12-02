@@ -87,6 +87,17 @@ defmodule Atlas.WebTrafficTest do
     assert pages_opts[:params]["limit"] == 100
   end
 
+  test "ranks only paths, referrers and campaigns shaped like one, never stored free text" do
+    WebTraffic.report(@range, ch_query: ch_query(self()), configured?: fn -> true end)
+
+    sqls = for _ <- 1..7, do: assert_received({:sql, sql, _opts}) && sql
+    [pages, blog_posts, referrers, campaigns] = Enum.take(sqls, -4)
+
+    for sql <- [pages, blog_posts], do: assert(sql =~ "match(path, '^/[A-Za-z0-9._~/-]*$')")
+    assert referrers =~ "match(referrer_host, '^([a-z0-9-]+([.][a-z0-9-]+)*)?$')"
+    for field <- ~w(source medium campaign content), do: assert(campaigns =~ "match(#{field}, '^[\\\\p{L}")
+  end
+
   test "is unavailable without a Tuist server" do
     assert {:error, :not_configured} = WebTraffic.report(@range, configured?: fn -> false end)
   end
