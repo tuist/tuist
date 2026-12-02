@@ -166,13 +166,17 @@ impl TokenProvider {
     /// The current bearer, fetching one lazily if the cache is empty. Concurrent
     /// cold callers coalesce onto a single `tuist` invocation.
     fn current(&self) -> Option<String> {
-        if let Some(cached) = self.cached.lock().unwrap().as_ref() {
-            if cached.value.is_some()
-                || cached
-                    .expiry
-                    .is_some_and(|expiry| SystemTime::now() < expiry)
-            {
-                return cached.value.clone();
+        {
+            let mut cached = self.cached.lock().unwrap();
+            if let Some(token) = cached.as_ref() {
+                if self.fetch.is_none()
+                    || token.expiry.is_none_or(|expiry| SystemTime::now() < expiry)
+                {
+                    return token.value.clone();
+                }
+                // The maintenance loop can be delayed. An expired credential must
+                // not serve requests while the shared refresh gate backs off.
+                *cached = None;
             }
         }
         self.refresh(Some(Duration::ZERO));
@@ -676,6 +680,37 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
             Some("")
         );
         assert_eq!(machine.current().as_deref(), Some("machine-bearer"));
+    }
+
+    #[test]
+    fn request_refreshes_an_expired_project_bearer_before_the_next_maintenance_tick() {
+        let cli = FakeCli::new();
+        let provider = cli.provider().for_instance("acme/one");
+        *provider.cached.lock().unwrap() = Some(CachedToken::new(make_jwt(r#"{"exp":1}"#)));
+        assert_eq!(
+            provider
+                .current_for_endpoint("https://acme.cache.tuist.dev")
+                .unwrap()
+                .as_deref(),
+            Some("acme/one")
+        );
+    }
+
+    #[test]
+    fn failed_request_refresh_discards_an_expired_bearer_and_backs_off() {
+        let cli = FakeCli::new();
+        let provider = cli.provider().for_instance("acme/forbidden");
+        *provider.cached.lock().unwrap() = Some(CachedToken::new(make_jwt(r#"{"exp":1}"#)));
+        for _ in 0..2 {
+            assert_eq!(
+                provider
+                    .current_for_endpoint("https://acme.cache.tuist.dev")
+                    .unwrap()
+                    .as_deref(),
+                Some("")
+            );
+        }
+        assert!(provider.refreshing.lock().unwrap().retry_at.is_some());
     }
 
     #[test]
