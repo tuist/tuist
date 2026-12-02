@@ -1218,6 +1218,31 @@ build {
     ]
   }
 
+  # GitHub's SSH host keys in the system known_hosts, as GitHub-hosted macOS
+  # images ship them. Without them an SSH fetch from github.com stops at the
+  # "continue connecting (yes/no)?" prompt, and the Buildkite agent runs steps
+  # under a PTY, so the prompt waits until the job times out. A customer job
+  # whose `url.git@github.com:.insteadOf https://github.com/` sent its SwiftPM
+  # and script fetches over SSH hung silently for 60 minutes (2026-12-02).
+  # With the keys the same fetch fails at once with `Permission denied
+  # (publickey)` when the job has no key. The keys come from GitHub's meta API
+  # over TLS, so a rebuild follows a rotation; /etc/ssh/ssh_known_hosts is read
+  # whatever HOME a step sets.
+  #
+  # The check asserts the behaviour: as `runner`, with no key, ssh in batch
+  # mode (which refuses an unknown host key instead of prompting) must get as
+  # far as GitHub refusing the key.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "keys=$(curl -fsSL --retry 3 https://api.github.com/meta | /opt/homebrew/bin/jq -r '.ssh_keys[] | \"github.com \" + .')",
+      "printf '%s\\n' \"$keys\" | grep -q '^github.com ssh-ed25519 ' || { echo 'GitHub meta API returned no ed25519 SSH host key' >&2; exit 1; }",
+      "printf '%s\\n' \"$keys\" | sudo tee -a /etc/ssh/ssh_known_hosts >/dev/null",
+      "sudo chmod 644 /etc/ssh/ssh_known_hosts",
+      "sudo -u runner -H /bin/zsh -lc 'out=$(ssh -o BatchMode=yes -o ConnectTimeout=20 -T git@github.com </dev/null 2>&1 || true); case \"$out\" in *\"Permission denied (publickey)\"*|*\"successfully authenticated\"*) ;; *) echo \"sanity check: ssh to github.com did not pass host key verification for runner: $out\" >&2; exit 1;; esac'"
+    ]
+  }
+
   # Workflows mount tuist/cache-volume over ~/.local/share/mise, which requires
   # the path to be absent or an empty directory. Build steps that run mise as
   # runner (the Tuist wrapper's pin check, for one) leave its bookkeeping
