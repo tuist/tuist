@@ -283,8 +283,10 @@ type RunnerPoolAutoscaling struct {
 	// runners on Linux from being reclaimed by sandbox carve-outs: they are
 	// not reported as reclaimable CPU or memory and are never retired for a
 	// carve-out's growth. A runner that fills a whole host then holds that
-	// host whole, so the shape always has seats for its floor. Warm runners
-	// above the floor stay reclaimable.
+	// host whole, so the shape always has seats for its floor. Each floor
+	// seat no idle runner holds yet marks a host for the server to place new
+	// sandbox work on last (annotation tuist.dev/sandbox-avoid-for) until a
+	// runner seats. Warm runners above the floor stay reclaimable.
 	// +optional
 	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
 
