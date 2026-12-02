@@ -191,6 +191,34 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, ^origin} = Capacity.place(new_sandbox(template), fn _node -> true end, avoid: [origin])
     end
 
+    test "packs onto a node the runners controller asks to avoid only once no other node has room", %{template: template} do
+      avoided = connect(node_name(), template)
+      other = connect(node_name(), template)
+      # The avoided node runs the most sandboxes, which packing would pick.
+      sandbox_fixture(template: template, state: :running, node_name: avoided, residency_work_id: "work", memory_mb: 4096)
+
+      Repo.insert!(%SandboxNode{
+        name: avoided,
+        pod_name: "sandboxd-#{avoided}",
+        memory_limit_bytes: 20 * @gib,
+        allocation_observed_at: DateTime.utc_now(),
+        allocation_reclaim: false,
+        allocation_memory_bytes: 20 * @gib,
+        allocation_free_bytes: 20 * @gib,
+        allocation_avoid: true
+      })
+
+      assert {:ok, ^other} = Capacity.place(new_sandbox(template))
+
+      # (4096 + 8192 + 4096 + 3 x 64) MiB leaves no room for another 4 GiB on the
+      # other node's 19.5 GiB budget, and its residents are busy.
+      sandbox_fixture(template: template, state: :running, node_name: other, residency_work_id: "work", memory_mb: 8192)
+      sandbox_fixture(template: template, state: :running, node_name: other, residency_work_id: "work", memory_mb: 4096)
+      reject(&Nodes.call/4)
+
+      assert {:ok, ^avoided} = Capacity.place(new_sandbox(template))
+    end
+
     test "answers no_node when no connected node has the template ready", %{template: template} do
       connect(node_name(), template, %{templates: [%{name: template, tag: "sha-1", ready: false}]})
       connect(node_name(), "other-#{template}")
