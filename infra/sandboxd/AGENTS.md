@@ -361,7 +361,7 @@ Requests:
 Responses (streamed for `exec`):
 
 ```
-{"id":"r1","type":"pong","uptime_s":12.3,"agent_version":"..."}
+{"id":"r1","type":"pong","uptime_s":12.3,"agent_version":"...","protocol_version":1}
 {"id":"r1","type":"ok"}
 {"id":"r1","type":"started","exec_id":"e1"}
 {"id":"r1","type":"stdout","data_b64":"..."}
@@ -378,6 +378,18 @@ because the guest clock is stale by exactly the pause length until then.
 mounts the disk only if nothing is mounted there yet. The flush matters
 because the template VM saw an empty disk at the same path and the block
 layer may have cached its first sectors.
+
+`pong`'s `protocol_version` (sbx-agent's `protocol.ProtocolVersion`, its
+history beside the constant) says which ops and fields the agent supports;
+agents that predate it omit it, which reads as 0. A paused or archived
+sandbox keeps the agent it booted with while the daemon moves on, so raise it
+with any op, field or reply the daemon starts to depend on, and keep the
+daemon able to drive older agents. `validation/agent-compat.sh` runs
+`internal/vsock`'s `TestAgentCompat` (ping, write_file, exec with its output,
+exit code and timeout, kill) against the working tree's agent and the last
+three that changed, on loopback TCP; `sandboxd-image.yml` runs it on pull
+requests. It covers the wire protocol, not a guest: `set_time` and
+`configure` need one.
 
 ## Guest to host: blob cache
 
