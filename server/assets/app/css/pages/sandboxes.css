@@ -254,18 +254,18 @@
 
   & dd {
     margin: var(--noora-spacing-2) 0 0;
-    overflow-wrap: anywhere;
     color: var(--noora-surface-label-primary);
     font: var(--noora-font-body-medium);
+    overflow-wrap: anywhere;
   }
 
   & pre {
-    max-height: 480px;
-    padding: var(--noora-spacing-5);
-    overflow: auto;
-    direction: ltr;
     background: var(--noora-surface-background-secondary);
+    padding: var(--noora-spacing-5);
+    max-height: 480px;
+    overflow: auto;
     color: var(--noora-surface-label-primary);
     font: var(--noora-font-code-small);
+    direction: ltr;
   }
 }
