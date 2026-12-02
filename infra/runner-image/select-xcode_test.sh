@@ -155,6 +155,43 @@ test_the_warm_up_stops_at_the_claim() {
   [[ "${out}" == *"warm-up stopped: claimed"* ]] || fail "unexpected output: ${out}"
 }
 
+test_a_select_reports_its_outcome_when_asked() {
+  setup
+  install_xcode 26.6
+  XCODE_SELECTION_REPORT="${work}/report"
+  select_xcode 26.6 >/dev/null || fail "select failed"
+  eq selected "$(cat "${work}/report")"
+  # A later select overwrites the earlier report rather than appending.
+  select_xcode 27.2 >/dev/null && fail "selected an Xcode the image lacks"
+  eq missing "$(cat "${work}/report")"
+  XCODE_SELECTION_REPORT=
+}
+
+test_a_failed_switch_reports_failed() {
+  setup
+  install_xcode 26.6
+  XCODE_SELECTION_REPORT="${work}/report"
+  sudo() { return 1; }
+  select_xcode 26.6 >/dev/null && fail "a refused xcode-select succeeded"
+  eq failed "$(cat "${work}/report")"
+  unset -f sudo
+  sudo() {
+    [ "$1" = -n ] || fail "sudo without -n: $*"
+    shift
+    echo "sudo $*" >>"${work}/calls"
+    "$@"
+  }
+  XCODE_SELECTION_REPORT=
+}
+
+test_a_select_without_a_report_path_writes_nothing() {
+  setup
+  install_xcode 26.6
+  XCODE_SELECTION_REPORT=
+  select_xcode 26.6 >/dev/null || fail "select failed"
+  [ ! -e "${work}/report" ] || fail "wrote a report without a path"
+}
+
 for test in $(declare -F | awk '{print $3}' | grep '^test_'); do
   "$test"
   echo "ok: $test"

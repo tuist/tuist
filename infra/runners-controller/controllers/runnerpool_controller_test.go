@@ -2121,3 +2121,29 @@ func TestReconcile_CacheMountRollPreservesClaimedPods(t *testing.T) {
 		}
 	}
 }
+
+func TestRunnerTerminationOutcome(t *testing.T) {
+	// A macOS guest that never reported its exit code publishes
+	// TartRunExited with code 0; counting that as clean would hide exactly
+	// the runner deaths an image rollout is watched for.
+	for _, tc := range []struct {
+		name string
+		in   *corev1.ContainerStateTerminated
+		want string
+	}{
+		{"no terminated state", nil, "unreported"},
+		{"macOS guest without a report", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "TartRunExited"}, "unreported"},
+		{"macOS guest reported 0", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}, "clean"},
+		{"macOS guest reported a failure", &corev1.ContainerStateTerminated{ExitCode: 2, Reason: "Error"}, "error"},
+		{"macOS wedged logd", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "LogdWedged"}, "logd_wedged"},
+		{"macOS tart run failed", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "TartRunFailed"}, "tart_failed"},
+		{"Linux clean exit", &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed"}, "clean"},
+		{"Linux cgroup OOM", &corev1.ContainerStateTerminated{ExitCode: 137, Reason: "OOMKilled"}, "oom_killed"},
+		{"Linux killed by signal", &corev1.ContainerStateTerminated{ExitCode: 137, Signal: 9, Reason: "Error"}, "signal"},
+		{"Linux crash", &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error"}, "error"},
+	} {
+		if got := runnerTerminationOutcome(tc.in); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

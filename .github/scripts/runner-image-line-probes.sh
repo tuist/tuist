@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Runs runner-image-line-probes.yml on the lines a deploy moved and waits for
+# it, re-raising each line's failure as this job's own. It runs as its own
+# workflow run so its dispatch watchdog can cancel a probe no runner picks up
+# without cancelling the caller.
+#
+# Env: GH_TOKEN, GITHUB_REPOSITORY, ENVIRONMENT, LINES (the JSON array
+# runner-image-line-probes-plan.sh printed; empty or `[]` probes nothing), and
+# optionally REF and PROBE_MINUTES.
+set -euo pipefail
+source "$(dirname "$0")/runners-acceptance/lib.sh"
+
+if [ -z "${LINES:-}" ] || [ "$(jq length <<< "${LINES}")" = 0 ]; then
+  pass "No macOS runner image line moved to an image a host holds; nothing to probe."
+  exit 0
+fi
+
+correlation="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-${ENVIRONMENT}-$(date +%s)"
+deadline=$(($(date +%s) + ${PROBE_MINUTES:-50} * 60))
+gh workflow run runner-image-line-probes.yml --repo "${GITHUB_REPOSITORY}" --ref "${REF:-main}" \
+  -f environment="${ENVIRONMENT}" -f lines="$(jq -c . <<< "${LINES}")" -f correlation_id="${correlation}"
+
+run_id=""
+for _ in $(seq 1 36); do
+  run_id="$(gh_retry gh run list --repo "${GITHUB_REPOSITORY}" --workflow runner-image-line-probes.yml --event workflow_dispatch \
+    --limit 30 --json databaseId,displayTitle \
+    --jq "[.[] | select(.displayTitle | contains(\"${correlation}\"))][0].databaseId // empty")"
+  [ -n "${run_id}" ] && break
+  sleep 5
+done
+[ -n "${run_id}" ] || fail "Runner image lines" "the dispatched probe run (${correlation}) never appeared"
+url="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${run_id}"
+echo "Runner image line probes on ${ENVIRONMENT}: ${url}"
+
+while [ "$(gh_retry gh run view "${run_id}" --repo "${GITHUB_REPOSITORY}" --json status --jq .status)" != completed ]; do
+  if [ "$(date +%s)" -ge "${deadline}" ]; then
+    gh run cancel "${run_id}" --repo "${GITHUB_REPOSITORY}" || true
+    fail "Runner image lines" "the probe run did not finish within ${PROBE_MINUTES:-50} minutes: ${url}"
+  fi
+  sleep 20
+done
+
+conclusion="$(gh_retry gh run view "${run_id}" --repo "${GITHUB_REPOSITORY}" --json conclusion --jq .conclusion)"
+jobs="$(gh_retry gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=100")"
+printf '### Runner image line probes on %s: %s\n\n[Probe run](%s)\n\n' "${ENVIRONMENT}" "${conclusion}" "${url}" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+jq -r '.jobs[] | "- \(.name): \(.conclusion // .status)"' <<< "${jobs}" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+jq -r '.jobs[] | select(.conclusion == "failure") | "\(.id)\t\(.name)"' <<< "${jobs}" |
+  while IFS=$'\t' read -r job_id name; do
+    gh_retry gh api "repos/${GITHUB_REPOSITORY}/check-runs/${job_id}/annotations" \
+      --jq '.[] | select(.annotation_level == "failure" and (.title // "") != "") | "\(.title)\t\(.message)"' |
+      while IFS=$'\t' read -r title message; do
+        echo "::error title=${title} (${ENVIRONMENT})::${name}: ${message}"
+      done
+  done
+
+[ "${conclusion}" = success ] || fail "Runner image lines" "a macOS line is broken on its new image on ${ENVIRONMENT} (${conclusion}): ${url}"

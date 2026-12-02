@@ -1170,7 +1170,11 @@ while true; do
       # hand-picked image sends none and keeps the image's selection.
       xcode_version=$("${JQ}" -r '.xcode_version // empty' /tmp/dispatch.json 2>/dev/null)
       if [ -n "${xcode_version}" ] && [ -x "${XCODE_TOOL}" ]; then
-        "${XCODE_TOOL}" select "${xcode_version}" || true
+        # The outcome goes into the status share for tart-kubelet to count
+        # per pool; without a share there is nowhere to report it.
+        selection_report=""
+        [ -d "${STATUS_SHARE:-}" ] && selection_report="${STATUS_SHARE}/xcode-selection"
+        XCODE_SELECTION_REPORT="${selection_report}" "${XCODE_TOOL}" select "${xcode_version}" || true
       fi
       # Optional: route the job's Tuist cache at the account's private
       # runner-cache Kura node (in-cluster, near this runner) when the

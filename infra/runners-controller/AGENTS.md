@@ -800,6 +800,14 @@ cancellable and leaves the reserve intact. See
   a sandbox failed to come up, while this means one failed to go down and
   may still be holding its node.
 
+  `tuist_runners_pool_runner_terminations_total{pool,outcome}` counts each
+  terminal runner Pod once, when the reap succeeds, by how its runner
+  ended (`runnerTerminationOutcome`): `clean` (exit 0), `error`, `signal`,
+  `oom_killed`, `tart_failed`, `logd_wedged`, or `unreported` when the
+  runtime gave no reason. A job's own failure still exits 0, so a rise in
+  the non-clean share on a pool that just moved to a new runner image
+  points at the image (Runners dashboard, "Runner image rollout" row).
+
   Alongside it, `tuist_runners_pool_oldest_pending_pod_age_seconds{pool}`
   is how long the pool's oldest un-`Running` Pod has been waiting (0 when
   none). **darwin pools only.** On a Tart pool a Pod is `Pending` from

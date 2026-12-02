@@ -33,6 +33,7 @@ on:
       - .github/workflows/runner-image-release.yml
       - .github/scripts/runner-image-staging-gate*
       - .github/scripts/runner-image-release-plan*
+      - .github/scripts/runner-image-line-probes-plan*
       - .github/actions/reclaim-tart-disk/**
   workflow_dispatch:
     inputs:
@@ -102,6 +103,7 @@ jobs:
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - run: bash .github/scripts/runner-image-staging-gate.test.sh
       - run: bash .github/scripts/runner-image-release-plan.test.sh
+      - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
 
   plan:
     name: Plan runner image release

@@ -7,7 +7,11 @@
 #     runner profile (or the sandbox create) names. dispatch-poll.sh runs it
 #     on the claim path, so it never launches `xcodebuild`; measured on a
 #     fresh clone, the switch takes about 50 ms. Exits 1 and changes nothing
-#     when the image has no such Xcode.
+#     when the image has no such Xcode. With XCODE_SELECTION_REPORT set, it
+#     also writes the outcome there (`selected`, `missing` or `failed`):
+#     dispatch-poll.sh points it at the status share, and tart-kubelet counts
+#     it per pool (`tart_kubelet_runner_xcode_selection_total`), which is how
+#     a runner image release that dropped or misnamed an Xcode shows up.
 #
 #   select-xcode.sh warm [<preferred-version>]
 #     Launches each Xcode once while the VM is idle (`xcodebuild -version`
@@ -31,8 +35,16 @@ set -uo pipefail
 XCODE_APPS_DIR="${XCODE_APPS_DIR:-/Applications}"
 XCODE_WARM_ALL_MAX="${XCODE_WARM_ALL_MAX:-3}"
 XCODE_WARM_STOP_FILE="${XCODE_WARM_STOP_FILE:-}"
+XCODE_SELECTION_REPORT="${XCODE_SELECTION_REPORT:-}"
 
 xcode_log() { echo "$(date -u +%FT%TZ) select-xcode: $*"; }
+
+# report_selection writes a select's outcome for the host. Best-effort: a
+# report that cannot be written never changes the selection or its exit code.
+report_selection() {
+  [ -n "${XCODE_SELECTION_REPORT}" ] || return 0
+  printf '%s' "$1" >"${XCODE_SELECTION_REPORT}" 2>/dev/null || true
+}
 
 # resolved prints a path with every symlink resolved, so an alias
 # (`Xcode_26.4.app`) and its bundle compare equal.
@@ -72,12 +84,15 @@ select_xcode() {
   local version=$1 app link
   if ! app=$(xcode_app "${version}"); then
     xcode_log "WARNING no Xcode ${version} in ${XCODE_APPS_DIR}; keeping $(xcode-select -p 2>/dev/null)"
+    report_selection missing
     return 1
   fi
   if ! sudo -n xcode-select -s "${app}"; then
     xcode_log "WARNING xcode-select -s ${app} failed; keeping $(xcode-select -p 2>/dev/null)"
+    report_selection failed
     return 1
   fi
+  report_selection selected
   # Scripts that hard-code /Applications/Xcode.app follow the selection. A
   # real bundle at that path is the image's own and is left alone.
   link="${XCODE_APPS_DIR}/Xcode.app"

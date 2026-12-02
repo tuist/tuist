@@ -1997,6 +1997,34 @@ jobs:
       install_tailscale_operator: ${{ needs.check-releases.outputs.tailscale-operator-changed != 'false' }}
     secrets: inherit
 
+  # Runs one job on each macOS catalog line the production deploy moved to a
+  # new runner image (runner-image-line-probes.yml), so a release that broke
+  # one Xcode fails here, named by its line, rather than in customers' jobs.
+  # It reports only: nothing needs it, and the deploy is already done.
+  runner-image-line-probes:
+    name: Runner image line probes (production)
+    needs: production
+    if: ${{ always() && needs.production.result == 'success' && needs.production.outputs.macos_line_probes != '' && needs.production.outputs.macos_line_probes != '[]' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Probe each moved line
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT: production
+          REF: ${{ github.ref_name }}
+          PROBE_MINUTES: 55
+          LINES: ${{ needs.production.outputs.macos_line_probes }}
+        run: .github/scripts/runner-image-line-probes.sh
+
   # Hotfix fast-path: "(hotfix)" in the commit subject ships production without
   # waiting for canary + acceptance tests. Kept independent of the cascade so a
   # flaky acceptance test can't block an urgent fix; canary is skipped above on

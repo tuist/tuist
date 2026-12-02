@@ -353,6 +353,14 @@ workflow code runs in the guest. Never expose host credentials or masters.
   production Pulse's `opentelemetry_logs` with
   `json_get_string(resource_attributes, 'job') = 'tuist-macos-tart-kubelet' AND body LIKE '%wedged logd%'`.
 
+- A runner guest writes how its claim's `select-xcode.sh select` went
+  (`selected`, `missing` or `failed`) to `xcode-selection` in its status
+  share. When the VM exits, before the share is deleted, the host counts it as
+  `tart_kubelet_runner_xcode_selection_total{pool,result}`
+  (`recordXcodeSelection`); any other content, or a symlink, FIFO or directory,
+  is ignored like the other guest status files. `missing` or `failed` after a
+  runner image release means the image lacks an Xcode its pool promises.
+
 - A GitHub runner's start after its claim is logged at teardown as `runner job
   start` (`boot_timing.go`): `claimedToListener`, `listenerToJobMessage` (the
   Listener's `MessageReceived` job request, so a long one is GitHub late to send

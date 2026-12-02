@@ -191,7 +191,12 @@ before any agent starts:
 there is left alone), about 25 ms on a rack guest and no `xcodebuild` on the
 claim path. It does not export `DEVELOPER_DIR`, which would override a
 workflow's own `xcode-select -s` (setup-xcode, fastlane). A version the image
-lacks logs `WARNING no Xcode` and keeps the image's selection. After the first
+lacks logs `WARNING no Xcode` and keeps the image's selection; the outcome
+(`selected`, `missing`, `failed`) goes to `xcode-selection` in the status share,
+which tart-kubelet counts per pool (`tart_kubelet_runner_xcode_selection_total`).
+After a deploy moves a catalog line to a new image, the production cascade runs
+`runner-image-line-probes.yml`, one job per moved line that selects each of its
+Xcodes the same way and builds with it. After the first
 idle poll, `select-xcode.sh warm` launches each Xcode once (`xcodebuild
 -version` and `-showsdks`, `xcrun --find swift`, `swift --version`, plus the boot's first
 `sudo`/`xcode-select`) and stops at the claim marker: every Xcode in an image

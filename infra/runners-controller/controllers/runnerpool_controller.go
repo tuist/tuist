@@ -480,7 +480,8 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 			// handshake, not a death), 137 + reason=OOMKilled = host
 			// cgroup OOM, 137 + reason=Error = guest-internal OOM or in-VM
 			// kill, signal 15 = SIGTERM/deletion, other = crash.
-			if t := runnerTerminated(p); t != nil {
+			t := runnerTerminated(p)
+			if t != nil {
 				logger.Info("runner pod terminated",
 					"pod", p.Name,
 					"phase", string(p.Status.Phase),
@@ -493,6 +494,8 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 				logger.Error(err, "reap terminal runner; will retry", "pod", p.Name)
 				return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 			}
+			// Counted after the reap, so a retried reap counts the Pod once.
+			metrics.RecordRunnerTermination(pool.Name, runnerTerminationOutcome(t))
 			reaped++
 		}
 	}
@@ -1163,6 +1166,32 @@ func runnerTerminated(pod *corev1.Pod) *corev1.ContainerStateTerminated {
 		return cs.LastTerminationState.Terminated
 	}
 	return nil
+}
+
+// runnerTerminationOutcome buckets how a finished runner ended for
+// `tuist_runners_pool_runner_terminations_total`. The reasons are the ones
+// the container runtime (Linux) and tart-kubelet (macOS, see
+// `runnerExitReason*` in infra/tart-kubelet/internal/podagent) publish. A
+// macOS guest that halted without reporting its exit code reads as
+// `TartRunExited` with code 0, which is not evidence of a clean runner, so
+// it is `unreported`, as is a Pod with no terminated state at all.
+func runnerTerminationOutcome(t *corev1.ContainerStateTerminated) string {
+	switch {
+	case t == nil, t.Reason == "TartRunExited":
+		return "unreported"
+	case t.Reason == "LogdWedged":
+		return "logd_wedged"
+	case t.Reason == "TartRunFailed":
+		return "tart_failed"
+	case t.Reason == "OOMKilled":
+		return "oom_killed"
+	case t.Signal != 0:
+		return "signal"
+	case t.ExitCode == 0:
+		return "clean"
+	default:
+		return "error"
+	}
 }
 
 // isStaleRunner reports whether an alive Pod needs controlled
