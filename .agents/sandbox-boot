@@ -9,4 +9,4 @@
 set -euo pipefail
 mise trust --quiet mise.toml
 MISE_YES=1 mise install --quiet
-echo "Ready: $(xcodebuild -version | head -1), tuist $(mise exec -- tuist version), checkout $(git rev-parse --short HEAD)"
+echo "Ready: $(xcodebuild -version | head -1), tuist $(mise exec -- tuist version), checkout $(git rev-parse --short HEAD 2> /dev/null || echo unknown)"
