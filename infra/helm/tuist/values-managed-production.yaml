@@ -2523,6 +2523,10 @@ sandboxes:
   # for those guests. Full snapshots would make every pause of a 16 GiB
   # bursting guest write all of it.
   diffSnapshots: true
+  # New sandboxes run the guest binaries from the template's read-only tools
+  # drive instead of its rootfs (custom images, step 2), after canary built
+  # its default and ci shape snapshots with it.
+  toolsDrive: true
   # What the daemons were started with, so raising maxCpu (read by the
   # server) restarts none of them.
   daemonMaxCpu: "250m"
