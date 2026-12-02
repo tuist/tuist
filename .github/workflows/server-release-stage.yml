@@ -674,13 +674,14 @@ jobs:
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
-      # The Helm release creates its tag at github.sha through the API. When
-      # main has moved past this run's commit with workflow changes, that
-      # needs the workflows permission, which GITHUB_TOKEN never has (403
-      # "Resource not accessible by integration"). The other components'
-      # tags already exist (tag-infra-releases), so they keep the job token.
+      # Every release here is created at github.sha through the API. When
+      # main has moved past this run's commit with workflow changes, GitHub
+      # refuses that without the workflows permission, which GITHUB_TOKEN
+      # never has (403 "Resource not accessible by integration"), even for
+      # a tag tag-infra-releases already pushed: run 46921488821 lost its
+      # capi-scaleway release that way. Overlapping runs make main move
+      # mid-release often, so every release step uses the App token.
       - id: release-token
-        if: needs.check-releases.outputs.helm-should-release == 'true' && needs.release-helm.result == 'success'
         uses: ./.github/actions/github-app-token
         with:
           op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
@@ -727,6 +728,7 @@ jobs:
         if: needs.tag-infra-releases.outputs.capi-scaleway-tagged == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          token: ${{ steps.release-token.outputs.token }}
           draft: false
           repository: tuist/tuist
           target_commitish: ${{ github.sha }}
@@ -741,6 +743,7 @@ jobs:
         if: needs.tag-infra-releases.outputs.runners-controller-tagged == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          token: ${{ steps.release-token.outputs.token }}
           draft: false
           repository: tuist/tuist
           target_commitish: ${{ github.sha }}
@@ -755,6 +758,7 @@ jobs:
         if: needs.tag-infra-releases.outputs.stable-egress-controller-tagged == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          token: ${{ steps.release-token.outputs.token }}
           draft: false
           repository: tuist/tuist
           target_commitish: ${{ github.sha }}
@@ -769,6 +773,7 @@ jobs:
         if: needs.tag-infra-releases.outputs.egress-tree-agent-tagged == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          token: ${{ steps.release-token.outputs.token }}
           draft: false
           repository: tuist/tuist
           target_commitish: ${{ github.sha }}
@@ -783,6 +788,7 @@ jobs:
         if: needs.tag-infra-releases.outputs.xcresult-processor-image-tagged == 'true'
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
+          token: ${{ steps.release-token.outputs.token }}
           draft: false
           repository: tuist/tuist
           target_commitish: ${{ github.sha }}
