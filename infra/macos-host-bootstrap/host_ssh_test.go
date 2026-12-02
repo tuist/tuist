@@ -44,11 +44,18 @@ case "$1" in
         # Like sshd: the drop-in's Match block applies to tuist-diag only.
         case "$4" in user=tuist-diag,*) all=1 ;; *) all= ;; esac
         if [ -z "$STUB_NO_INCLUDE" ] && [ -f "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf" ]; then
-          awk -v all="$all" '/^Match/ { inmatch = ($2 != "all"); next } !/^#/ && (all || !inmatch) { print tolower($1), $2 }' "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf"
+          if [ -n "$STUB_SSHD_T_STDERR" ]; then
+            # Like the Scaleway Macs: the dump on stderr, in sshd_config's case.
+            awk -v all="$all" '/^Match/ { inmatch = ($2 != "all"); next } !/^#/ && (all || !inmatch) { print $1, $2 }' "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf" >&2
+          else
+            awk -v all="$all" '/^Match/ { inmatch = ($2 != "all"); next } !/^#/ && (all || !inmatch) { print tolower($1), $2 }' "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf"
+          fi
         fi
         ;;
     esac
     ;;
+  /usr/local/libexec/tuist-diag-guard)
+    [ -z "$STUB_GUARD_ERR" ] || { echo "$STUB_GUARD_ERR" >&2; exit 1; } ;;
 esac
 `
 	hostSSHStubDscl = `#!/bin/sh
@@ -202,19 +209,29 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 
 // Every allowed command is a full path, and each that has write
 // subcommands is pinned to exact arguments. Nothing reads file contents.
-// The rack hosts refuse writes to /private/var/at from a root shell over
-// SSH. Certificate login must not depend on the cron and at deny files.
-func TestHostSSH_InstallsWhereTheCronDenyFilesAreProtected(t *testing.T) {
-	for _, shell := range loginShells(t) {
-		t.Run(shell, func(t *testing.T) {
-			run := runHostSSHScript(t, shell, renderHostSSHScript(hostSSHConfig()), t.TempDir(), "STUB_CRON_EPERM=1")
-			if run.err != nil {
-				t.Fatalf("%v\n%s", run.err, run.out)
-			}
-			if _, ok := run.file(t, hostSSHDropIn); !ok {
-				t.Errorf("no drop-in:\n%s", run.out)
-			}
-		})
+// Quirks of real fleet hosts that certificate login must install through.
+func TestHostSSH_InstallsThroughHostQuirks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  string
+	}{
+		// The rack hosts refuse writes to /private/var/at from a root shell
+		// over SSH.
+		{name: "protected cron and at deny files", env: "STUB_CRON_EPERM=1"},
+		// The Scaleway Macs print sshd -T's dump on stderr, in sshd_config's case.
+		{name: "sshd -T on stderr", env: "STUB_SSHD_T_STDERR=1"},
+	} {
+		for _, shell := range loginShells(t) {
+			t.Run(tc.name+"/"+shell, func(t *testing.T) {
+				run := runHostSSHScript(t, shell, renderHostSSHScript(hostSSHConfig()), t.TempDir(), tc.env)
+				if run.err != nil {
+					t.Fatalf("%v\n%s", run.err, run.out)
+				}
+				if _, ok := run.file(t, hostSSHDropIn); !ok {
+					t.Errorf("no drop-in:\n%s", run.out)
+				}
+			})
+		}
 	}
 }
 
@@ -267,6 +284,7 @@ func TestHostSSH_FailsClosed(t *testing.T) {
 		{name: "sshd_config.d is not included", env: []string{"STUB_NO_INCLUDE=1"}},
 		{name: "visudo rejects the allowlist", env: []string{"STUB_VISUDO_FAIL=1"}},
 		{name: "a step fails on its own", env: []string{"STUB_MV_FAIL=1"}},
+		{name: "the guard fails", env: []string{"STUB_GUARD_ERR=pfctl: DIOCADDRULE: Invalid argument"}},
 		{name: "the UID belongs to another account", env: []string{"STUB_EXTRA_UID=_other 480"}},
 		{name: "the user is an admin", env: []string{"STUB_DIAG_EXISTS=1", "STUB_ADMIN=1"}},
 		{name: "no NodeName", cfg: func(c *Config) { c.NodeName = "" }},
@@ -288,6 +306,12 @@ func TestHostSSH_FailsClosed(t *testing.T) {
 				run := runHostSSHScript(t, shell, renderHostSSHScript(cfg), root, tc.env...)
 				if run.err == nil || !strings.Contains(run.out, "certificate login is off") {
 					t.Fatalf("err = %v, want a deliberate failure:\n%s", run.err, run.out)
+				}
+				// The guard's own error reaches the operator's log.
+				for _, e := range tc.env {
+					if msg, ok := strings.CutPrefix(e, "STUB_GUARD_ERR="); ok && !strings.Contains(run.out, msg) {
+						t.Errorf("output lacks the guard's error %q:\n%s", msg, run.out)
+					}
 				}
 				for _, f := range []string{hostSSHDropIn, hostSSHCAFile, "/etc/ssh/tuist-principals/tuist-diag"} {
 					if _, ok := run.file(t, f); ok {

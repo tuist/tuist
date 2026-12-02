@@ -330,7 +330,7 @@ load_daemon "$GUARD_LABEL" <<PLIST
 </dict>
 </plist>
 PLIST
-sudo "$GUARD" || fail "$GUARD failed"
+GUARD_ERR="$(sudo "$GUARD" 2>&1 >/dev/null)" || fail "$GUARD failed: $(printf '%s' "$GUARD_ERR" | tr '\n' ';')"
 sudo /sbin/pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || fail "pf is not enabled"
 sudo /sbin/pfctl -a "$PF_ANCHOR" -sr 2>/dev/null | grep -q "user = $DIAG_UID" ||
   fail "pf does not block tuist-diag's egress"
@@ -374,8 +374,8 @@ PLIST
 # from the CA and principals, the drop-in must leave the admin user's config
 # as it was.
 admin_config() {
-  sudo /usr/sbin/sshd -T -C "user=$ADMIN_USER,host=$MACHINE,addr=100.64.0.1" 2>/dev/null |
-    grep -vE '^(trustedusercakeys|authorizedprincipalsfile) '
+  sudo /usr/sbin/sshd -T -C "user=$ADMIN_USER,host=$MACHINE,addr=100.64.0.1" 2>&1 |
+    grep -viE '^(trustedusercakeys|authorizedprincipalsfile) '
 }
 ADMIN_BEFORE="$(admin_config)" || fail "sshd -T failed before the drop-in"
 printf '%s\n' "$CA_KEY" | sudo tee "$CA_FILE" >/dev/null
@@ -397,16 +397,19 @@ sudo chmod 0644 "$DROPIN"
 if ! sudo /usr/sbin/sshd -t; then
   fail "sshd -t rejected the drop-in"
 fi
-EFFECTIVE="$(sudo /usr/sbin/sshd -T -C "user=$DIAG_USER,host=$MACHINE,addr=100.64.0.1" 2>/dev/null)" ||
+# Both streams, matched without case: on the Scaleway Macs (macOS 26.3)
+# part of sshd -T's dump arrives on stderr in sshd_config's own case
+# ("Port 22"), and TrustedUserCAKeys was never among the stdout lines.
+EFFECTIVE="$(sudo /usr/sbin/sshd -T -C "user=$DIAG_USER,host=$MACHINE,addr=100.64.0.1" 2>&1)" ||
   fail "sshd -T failed"
 for want in "trustedusercakeys $CA_FILE" "authorizedprincipalsfile $PRINCIPALS_DIR/%u" \
   "authorizedkeysfile none" "disableforwarding yes" "permituserrc no"; do
-  if ! printf '%s\n' "$EFFECTIVE" | grep -qxF "$want"; then
+  if ! printf '%s\n' "$EFFECTIVE" | grep -qixF "$want"; then
     # What decides it, for the operator's event: the config lines that
     # include files, open Match blocks or set these options.
     CONFIG_LINES="$(sudo grep -nIiE '^[[:space:]]*(include|match|trustedusercakeys|authorizedprincipalsfile|authorizedkeysfile|disableforwarding)[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null | tr '\n' ';' || true)"
     # And what sshd -T printed for them, out of how many lines, and said.
-    EFFECTIVE_SET="$(printf '%s\n' "$EFFECTIVE" | grep -E '^(trustedusercakeys|authorizedprincipalsfile|authorizedkeysfile|disableforwarding|permituserrc) ' | tr '\n' ';' || true)"
+    EFFECTIVE_SET="$(printf '%s\n' "$EFFECTIVE" | grep -iE '^(trustedusercakeys|authorizedprincipalsfile|authorizedkeysfile|disableforwarding|permituserrc) ' | tr '\n' ';' || true)"
     SSHD_STDERR="$(sudo /usr/sbin/sshd -T -C "user=$DIAG_USER,host=$MACHINE,addr=100.64.0.1" 2>&1 >/dev/null | head -n 3 | tr '\n' ';' || true)"
     fail "sshd does not apply \"$want\" from $DROPIN to $DIAG_USER (effective: ${EFFECTIVE_SET:-none} of $(printf '%s\n' "$EFFECTIVE" | wc -l | tr -d ' ') lines; stderr: ${SSHD_STDERR:-none}; config: ${CONFIG_LINES:-none})"
   fi
@@ -422,8 +425,9 @@ fi
 const hostSSHGuardBody = `status=0
 # Loaded every pass, so a pf reload that dropped the anchor is back within
 # the interval. The stock pf.conf evaluates every com.apple/* anchor.
-/sbin/pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || /sbin/pfctl -E >/dev/null 2>&1 || status=1
-/sbin/pfctl -q -a "$PF_ANCHOR" -f "$PF_RULES" 2>/dev/null || status=1
+# pfctl's own errors go to stderr, which the install reports.
+/sbin/pfctl -s info 2>/dev/null | grep -q '^Status: Enabled' || /sbin/pfctl -E >/dev/null || status=1
+/sbin/pfctl -q -a "$PF_ANCHOR" -f "$PF_RULES" || status=1
 rm -f "/private/var/at/tabs/$DIAG_USER"
 find /private/var/at/jobs -maxdepth 1 -type f -user "$DIAG_UID" -delete 2>/dev/null
 # A session is a tuist-diag process whose parent is root's sshd-session (or
