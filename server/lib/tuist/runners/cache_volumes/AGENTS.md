@@ -14,16 +14,18 @@ these schemas persist volume identities and per-job uses.
 - `prefetch_heads/4` lists, for a macOS host of a class or a Linux host of a
   fleet (Linux job shapes share its nodes), first up to 32
   `prewarm` HEADs (volumes at least two workflow runs used in the last seven
-  days and unused for four hours) and then up to 8 `recent` HEADs (used in the
+  days and unused for four hours) and then up to 64 `recent` HEADs (used in the
   last day). Each list takes the accounts in turn, most recently active first,
   and each account's volumes most recently used first. An idle volume's HEAD
   cannot change before its next job, so one download per host covers the whole
   idle period, including a weekend. Two runs leave out keys one run made for
-  itself (every `e2e-reuse-*` key). Hosts download only into free space. Each
+  itself (every `e2e-reuse-*` key). Hosts download into free space, making room
+  only from lineages their listing leaves out, which they also evict first. Each
   host gets only the repositories `VolumePlacement` places on it: every volume of
   an account's repository goes to the same hosts, half again as many as the
   repository's jobs ran on at once over the week (rounded up) and at least two,
-  since holders also run other repositories' jobs, picked by rendezvous
+  since holders also run other repositories' jobs; an account with no job on the
+  fleet for four days gets only the two, so its copies elsewhere give way. Picked by rendezvous
   hashing weighted by advertised cache capacity, and the caps apply per host.
   Dispatch then leaves a young job to an idle holder (`VolumeAffinities`). A
   schedule learned per

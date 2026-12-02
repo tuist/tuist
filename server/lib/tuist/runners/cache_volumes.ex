@@ -49,12 +49,17 @@ defmodule Tuist.Runners.CacheVolumes do
   @prewarm_idle_seconds 4 * 60 * 60
   @prewarm_limit 32
   @recent_use_seconds 24 * 60 * 60
+  # An account with no job on the fleet for this long keeps its repositories on
+  # VolumePlacement's minimum of Nodes, so the copies it left on the others give
+  # way to accounts that run. Longer than a weekend, so an account's Monday
+  # starts on as many holders as its Friday ended on.
+  @idle_account_seconds 4 * 24 * 60 * 60
   # A Node's recent list covers every repository placed on it, and one
   # repository's jobs can attach 14 volumes. With 8, the rack's 23 Nodes, each
   # holding 23 to 46 recent volumes, listed none of one account's on any of
   # its holders (2026-12-02). Hosts skip a HEAD whose lineage they hold and
-  # download only into free space, so a longer list costs one download per new
-  # lineage per Node.
+  # make room only from lineages left off their list, so a longer list costs one
+  # download per new lineage per Node.
   @recent_limit 64
   @checkout_limit 16
   @checkout_reserved_bytes 8_000_000_000
@@ -1064,7 +1069,10 @@ defmodule Tuist.Runners.CacheVolumes do
   # reasons. Only a known reason on a cold report is kept; anything else is
   # ignored rather than failing an otherwise valid report.
   @cold_reasons ~w(downloading not_on_host) ++
-                  Enum.map(~w(idle in_use speculative superseded expired no_metadata head_conflict), &("evicted_" <> &1))
+                  Enum.map(
+                    ~w(idle in_use speculative superseded unlisted expired no_metadata head_conflict),
+                    &("evicted_" <> &1)
+                  )
 
   defp cold_reason(%Usage{base_generation: base}, %{"warm" => false, "cold_reason" => reason})
        when is_integer(base) and base > 0 and reason in @cold_reasons, do: reason
@@ -1378,7 +1386,8 @@ defmodule Tuist.Runners.CacheVolumes do
   the same Nodes, and the caps apply to that Node's lists. A repository is held
   by half again as many Nodes as its jobs ran on at once over the week
   (`VolumePlacement.replicas/2`), chosen by `weights` (Node name to weight,
-  equal when absent).
+  equal when absent). An account with no job on `node_names` for four days
+  keeps its repositories on the minimum of Nodes.
   """
   def prefetch_heads(platform, node_names, %DateTime{} = now, opts \\ []) when platform in ["macos", "linux"] do
     now = DateTime.truncate(now, :second)
@@ -1407,7 +1416,9 @@ defmodule Tuist.Runners.CacheVolumes do
       case Keyword.fetch(opts, :node) do
         {:ok, node} ->
           weights = Keyword.get_lazy(opts, :weights, fn -> Map.new(node_names, &{&1, 1}) end)
-          placed_on(candidates, node, weights, peak_concurrency(platform, node_names, since, now))
+          peaks = peak_concurrency(platform, node_names, since, now)
+          active = active_accounts(candidates, DateTime.add(now, -@idle_account_seconds, :second))
+          placed_on(candidates, node, weights, peaks, active)
 
         :error ->
           candidates
@@ -1426,12 +1437,20 @@ defmodule Tuist.Runners.CacheVolumes do
       )
   end
 
-  defp placed_on(candidates, node, weights, peaks) do
+  defp placed_on(candidates, node, weights, peaks, active) do
     Enum.filter(candidates, fn %{volume: volume} ->
       group = {volume.account_id, volume.repository}
-      count = VolumePlacement.replicas(Map.get(peaks, group, 0), map_size(weights))
+      peak = if MapSet.member?(active, volume.account_id), do: Map.get(peaks, group, 0), else: 0
+      count = VolumePlacement.replicas(peak, map_size(weights))
       node in VolumePlacement.holders(placement_key(group), weights, count)
     end)
+  end
+
+  defp active_accounts(candidates, active_since) do
+    for %{volume: volume, last_used_at: last_used_at} <- candidates,
+        DateTime.compare(last_used_at, active_since) != :lt,
+        into: MapSet.new(),
+        do: volume.account_id
   end
 
   @doc "The key `VolumePlacement` places an account's repository by."

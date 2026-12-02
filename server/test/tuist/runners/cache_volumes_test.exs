@@ -740,7 +740,33 @@ defmodule Tuist.Runners.CacheVolumesTest do
   test "places a repository whose jobs ran concurrently on half again as many Nodes as they ran on", %{job: job} do
     now = DateTime.utc_now()
     [volume_id] = published_mac_volumes(job, ~w(xcode))
-    start = now |> DateTime.add(-3 * 60 * 60, :second) |> DateTime.truncate(:second)
+    concurrent_uses(volume_id, DateTime.add(now, -3 * 60 * 60, :second))
+
+    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
+  end
+
+  test "keeps an account idle for four days on the fewest Nodes until it runs again", %{job: job} do
+    now = DateTime.utc_now()
+    [volume_id] = published_mac_volumes(job, ~w(xcode))
+    published_at = now |> DateTime.add(-6 * 24 * 60 * 60, :second) |> DateTime.truncate(:second)
+
+    Repo.update_all(from(u in Usage, where: u.volume_id == ^volume_id),
+      set: [inserted_at: published_at, finished_at: %{DateTime.add(published_at, 60, :second) | microsecond: {0, 6}}]
+    )
+
+    concurrent_uses(volume_id, DateTime.add(now, -5 * 24 * 60 * 60, :second))
+
+    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 2
+
+    other_job = %{job | repository: "org/other", workflow_job_id: job.workflow_job_id + 1}
+    [other] = published_mac_volumes(other_job, ~w(other-xcode))
+    used_hours_ago(other, now, [72])
+
+    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
+  end
+
+  defp concurrent_uses(volume_id, start) do
+    start = DateTime.truncate(start, :second)
 
     for minute <- 0..2 do
       at = DateTime.add(start, minute * 60, :second)
@@ -759,8 +785,6 @@ defmodule Tuist.Runners.CacheVolumesTest do
         finished_at: %{DateTime.add(at, 10 * 60, :second) | microsecond: {0, 6}}
       })
     end
-
-    assert Enum.count(@peers, &MapSet.member?(placed_volumes(&1, now), volume_id)) == 5
   end
 
   test "records the older generation a host mounted, and only that", %{job: job} do
@@ -797,13 +821,13 @@ defmodule Tuist.Runners.CacheVolumesTest do
     assert evicted.base_generation == 1
 
     assert {:ok, _} =
-             CacheVolumes.report("node", evicted.id, Map.put(report("active", false), "cold_reason", "evicted_idle"))
+             CacheVolumes.report("node", evicted.id, Map.put(report("active", false), "cold_reason", "evicted_unlisted"))
 
     # A later report never replaces the reason the attach recorded.
     assert {:ok, _} =
              CacheVolumes.report("node", evicted.id, Map.put(report("active", false), "cold_reason", "not_on_host"))
 
-    assert %Usage{cold_reason: "evicted_idle"} = evicted = Repo.get!(Usage, evicted.id)
+    assert %Usage{cold_reason: "evicted_unlisted"} = evicted = Repo.get!(Usage, evicted.id)
     assert CacheVolumes.cold_reason_description(evicted) =~ "removed its copy to free disk space"
 
     for reason <- ["evicted_", "evicted_anything", "", 1] do
