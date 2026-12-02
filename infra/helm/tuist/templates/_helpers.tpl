@@ -1704,6 +1704,29 @@ the golden budget, which has to hold them all.
 {{- end -}}
 
 {{/*
+The image key a macOS sandbox of Xcode `xcodeVersion` boots: the name of the
+rendered, unflagged Tahoe bundle that holds it (`tuist.macosBundles`), since a
+bundled Xcode has no image of its own, or else the Xcode itself. A template
+of this key selects no Xcode in the guest, so the Xcode has to be the bundle's
+`xcode-select` default, its last (`infra/macos-xcode-image/AGENTS.md`); other
+Xcodes of a bundle boot its `macos-<bundle>-xcode-*` templates
+(`sandboxes.macos.bundles`).
+*/}}
+{{- define "tuist.macosSandboxImageKey" -}}
+{{- $xcodeVersion := .xcodeVersion | toString -}}
+{{- $key := $xcodeVersion -}}
+{{- range (include "tuist.macosBundles" .root | fromJsonArray) -}}
+{{- if and (not .flagged) (eq .osVersion "macos-26") (has $xcodeVersion .xcodeVersions) -}}
+{{- if ne $xcodeVersion (last .xcodeVersions) -}}
+{{- fail (printf "sandboxes.macos: Xcode %s is in %s but is not its default (%s), so a template booting %s's image would run the wrong Xcode; serve it through sandboxes.macos.bundles instead" $xcodeVersion .name (last .xcodeVersions) .name) -}}
+{{- end -}}
+{{- $key = .name -}}
+{{- end -}}
+{{- end -}}
+{{- $key -}}
+{{- end -}}
+
+{{/*
 The stacked runner image for a catalog Xcode version:
 `<runnersFleet.runnerImageRepository>@<digest>` with the digest
 `runnersFleet.runnerImageStackedDigests` resolves for it, or empty when it has

@@ -195,8 +195,10 @@ jobs:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
           # bundle-26's five Xcodes and 21 simulator runtimes use about 194 GiB
           # (release 46606175821), so it takes 330 GB, leaving a job about 113 GiB.
+          # bundle-prerelease holds one Xcode while it is built on that Xcode's
+          # own base, so it keeps a single Xcode's disk.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
@@ -299,8 +301,10 @@ jobs:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
           # bundle-26's five Xcodes and 21 simulator runtimes use about 194 GiB
           # (release 46606175821), so it takes 330 GB, leaving a job about 113 GiB.
+          # bundle-prerelease holds one Xcode while it is built on that Xcode's
+          # own base, so it keeps a single Xcode's disk.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \

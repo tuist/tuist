@@ -65,8 +65,8 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   is keyed `bundle-27-macos-27`, with pools `…-b27-macos-27`.
   A bundle marked `flagged` in `runnersFleet.bundles` is in rollout: only
   accounts on `runner_xcode_bundle_rollout` route to it, and its Xcodes keep
-  their own pools (and sandbox images) for everyone else. Drop `flagged` to
-  move every account, then retire the per-Xcode pools.
+  their own pools (and sandbox images) for everyone else. Dropping `flagged`
+  moves every account and retires those pools in the same deploy.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.

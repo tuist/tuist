@@ -70,15 +70,15 @@ Helm-installed resource; publishing it is a separate rollout step.
   under 10 s, and a pool without one starts every job cold (scale-up plus VM
   boot, 10 to 75 s), while a floor on an image without jobs holds a slot
   other images' bursts wait for. Images with a job in most weekday working
-  hours keep one: on the alder rack 27.0 keeps two and 26.6, 26.3 and 26.0.1
-  one (`rackFleet.runners.xcodeOverrides`, default 0). The catalog
-  default is 27.2, but it only seeds new accounts' protected `macos`
-  profile; existing accounts' `tuist-macos` stays on 26.6, so 26.6 keeps
-  its floors and the rack also keeps one 27.2 runner for new accounts.
+  hours keep one: every Tahoe Xcode runs on a bundle, and bundle-27 and
+  bundle-26 keep one each (`rackFleet.runners.xcodeOverrides`, default 0).
+  The catalog default is 27.2, but it only seeds new accounts' protected
+  `macos` profile; existing accounts' `tuist-macos` stays on 26.6, which
+  bundle-26 holds.
   Re-measure from `tuist.runner_jobs` before changing them.
   The 12 vCPU shape pools stay at 0, because an idle one holds a whole host.
   Staging and canary run one lent rack host with two slots: staging warms
-  26.6 and 27.1, and canary keeps its slots free for the runners acceptance
+  bundle-26 and bundle-27, and canary keeps its slots free for the runners acceptance
   probe. How warm runners give way to queued jobs is in
   `../runners-controller/AGENTS.md` ("Fleet-capacity awareness").
 

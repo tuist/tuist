@@ -269,7 +269,9 @@ images the sandbox templates are cloned from.
 */}}
 {{- $sandboxXcodeVersions := list }}
 {{- if .Values.sandboxes.macos.enabled }}
-{{- $sandboxXcodeVersions = include "tuist.macosSandboxXcodeVersions" . | fromJsonArray }}
+{{- range (include "tuist.macosSandboxXcodeVersions" . | fromJsonArray) }}
+{{- $sandboxXcodeVersions = append $sandboxXcodeVersions (include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" .)) }}
+{{- end }}
 {{- range (include "tuist.macosSandboxBundles" . | fromJsonArray) }}
 {{- $sandboxXcodeVersions = append $sandboxXcodeVersions .name }}
 {{- end }}
