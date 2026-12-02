@@ -39,14 +39,21 @@ use tuist_cas_plugin::upstream_path;
 fn a_ci_put_returns_with_its_upload_still_spooled() {
     const CHILD: &str = "TUIST_BACKGROUND_UPLOAD_TEST";
     if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        // Captured, not inherited: the child's own libtest summary in the parent's
+        // stdout would make the run's report ambiguous for test reporting.
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "a_ci_put_returns_with_its_upload_still_spooled", "--nocapture"])
             .env(CHILD, "1")
             .env("CI", "1")
             .env_remove("TUIST_CAS_DRAINED_STORE")
-            .status()
+            .output()
             .expect("run CI upload test");
-        assert!(status.success());
+        assert!(
+            output.status.success(),
+            "CI upload test failed:\n{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
         return;
     }
     let Some(env) = Fixture::new("background-upload") else { return };
