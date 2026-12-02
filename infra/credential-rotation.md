@@ -672,9 +672,12 @@ cluster.
 ## API server audit log
 
 The workload clusters can record **who read which Secret and who requested
-which ServiceAccount token**, at Metadata level: user, groups, source IP, verb,
-object name and response code, never the object body. Nothing else is
-recorded. Both halves default off:
+which ServiceAccount token**, who exec'd, attached or added an ephemeral
+container to a pod, who changed RBAC or admission policy, and every request a
+GitHub Actions deployer made (its user extras name the run, commit, actor,
+event, ref and calling workflow), at Metadata level: user, groups,
+impersonated user, source IP, verb, object name and response code, never the
+object body. Nothing else is recorded. Both halves default off:
 
 1. **Policy (ClusterClass).** Set the `apiServerAuditLog` variable to `true` on
    one Cluster CR (`infra/k8s/clusters/workloads/<cluster>/cluster.yaml`,
