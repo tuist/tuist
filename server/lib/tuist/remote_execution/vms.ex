@@ -338,6 +338,22 @@ defmodule Tuist.RemoteExecution.VMs do
     |> Stream.run()
   end
 
+  @doc """
+  What the account's rows whose lease lapsed charge against its limits, as
+  `{cpu_milli, memory_mb}`. No live scheduler renews them, so its own VMs never
+  count here: they are rows a stopped scheduler handed to the reaper, or ones
+  the reaper cannot delete yet, which `reserve/3` still charges.
+  """
+  def lapsed_charge(account_id) do
+    Repo.one(
+      from(s in Sandbox,
+        where: s.account_id == ^account_id and s.purpose == :remote_execution,
+        where: is_nil(s.execution_lease_expires_at) or s.execution_lease_expires_at < ^now(),
+        select: {coalesce(sum(coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000)), 0), coalesce(sum(s.memory_mb), 0)}
+      )
+    )
+  end
+
   def count(account_id) do
     Repo.aggregate(
       from(s in Sandbox, where: s.account_id == ^account_id and s.purpose == :remote_execution),

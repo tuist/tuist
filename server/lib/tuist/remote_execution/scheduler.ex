@@ -156,6 +156,10 @@ defmodule Tuist.RemoteExecution.Scheduler do
              tasks: %{},
              tokens: %{},
              blocked_on: nil,
+             # `{cpu_milli, memory_mb}` the account's rows with a lapsed lease
+             # still charge (`VMs.lapsed_charge/1`): no VM here, but
+             # `VMs.reserve/3` counts them until the reaper deletes them.
+             lapsed: {0, 0},
              # Whether the last placement found no node with room. Until one
              # succeeds, the placements on the way wait on node room too.
              short_of_room: false,
@@ -344,7 +348,9 @@ defmodule Tuist.RemoteExecution.Scheduler do
     Process.send_after(self(), :renew, @renew_ms)
     ids = for {id, %{sandbox: %{}}} <- state.vms, do: id
     sent_at = now_ms()
-    {:noreply, start_task(state, {:renew, ids, sent_at}, fn -> VMs.renew(ids) end)}
+    account_id = state.account_id
+
+    {:noreply, start_task(state, {:renew, ids, sent_at}, fn -> {VMs.renew(ids), VMs.lapsed_charge(account_id)} end)}
   end
 
   def handle_info(:refresh, state) do
@@ -680,9 +686,11 @@ defmodule Tuist.RemoteExecution.Scheduler do
         |> put_vm(%{id: sandbox.id, sandbox: sandbox, state: :retiring, renewed_at: now_ms(), memory_gb: memory_gb})
         |> retire(sandbox.id, not_before)
 
-      # At the cap: other VMs of the account are still being deleted.
-      :busy ->
-        %{state | blocked_on: :cap}
+      # At the cap: other VMs of the account are still being deleted, or rows
+      # this scheduler does not hold charge it. Learning their charge keeps
+      # `fits?/2` from starting reserves the database refuses on every deletion.
+      {:busy, lapsed} ->
+        %{state | blocked_on: :cap, lapsed: lapsed}
 
       _ ->
         state
@@ -701,7 +709,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
     state
   end
 
-  defp handle_task({:renew, ids, sent_at}, renewed, state) when is_list(renewed) do
+  defp handle_task({:renew, ids, sent_at}, {renewed, lapsed}, state) when is_list(renewed) do
     renewed = MapSet.new(renewed)
 
     vms =
@@ -712,7 +720,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
         end
       end)
 
-    reconcile(%{state | vms: vms})
+    reconcile(%{state | vms: vms, lapsed: lapsed})
   end
 
   defp handle_task({:renew, _ids, _sent_at}, _error, state), do: state
@@ -925,14 +933,17 @@ defmodule Tuist.RemoteExecution.Scheduler do
     |> Enum.frequencies_by(& &1.memory_gb)
   end
 
-  # Every VM the scheduler holds charges the account until its deletion is
-  # acknowledged, the same rule `VMs.reserve/3` enforces. A busy bursting VM
-  # charges its action's guarantee (`guarantee/3`), the others their shape's vCPUs.
+  # What `VMs.reserve/3` charges: every VM the scheduler holds, at its shape,
+  # until its deletion is acknowledged, plus the rows with a lapsed lease. A
+  # busy bursting VM's action guarantee (`guarantee/3`) does not change what
+  # its row charges, so it does not count here: below the shape, reserves
+  # the database refuses would be started on every deletion (2026-12-02:
+  # 39,629 refusals in a 4-build burst).
   defp fits?(state, size) do
     {cpu_milli, memory_mb} =
-      Enum.reduce(Map.values(state.vms), {0, 0}, fn vm, {cpu_milli, memory_mb} ->
+      Enum.reduce(Map.values(state.vms), state.lapsed, fn vm, {cpu_milli, memory_mb} ->
         shape = Settings.shape(vm.memory_gb)
-        {cpu_milli + (Map.get(vm, :guarantee_milli) || shape.vcpus * 1000), memory_mb + shape.memory_mb}
+        {cpu_milli + shape.vcpus * 1000, memory_mb + shape.memory_mb}
       end)
 
     shape = Settings.shape(size)
@@ -989,7 +1000,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
     |> start_task({:prepare, placeholder}, fn ->
       case VMs.reserve(account_id, settings, memory_gb) do
         {:ok, sandbox} -> VMs.prepare(sandbox, settings, fn -> send(scheduler, {:growing, placeholder}) end)
-        {:error, :busy} -> :busy
+        {:error, :busy} -> {:busy, VMs.lapsed_charge(account_id)}
       end
     end)
   end
@@ -1015,7 +1026,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
         {:ok, _sandbox} -> "ok"
         {:error, _sandbox, nil} -> "no_node"
         {:error, _sandbox, _not_before} -> "unavailable"
-        :busy -> "at_capacity"
+        {:busy, _lapsed} -> "at_capacity"
         _ -> "failed"
       end
 

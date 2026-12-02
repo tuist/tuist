@@ -694,6 +694,36 @@ defmodule Tuist.RemoteExecutionTest do
       assert duration >= queue and queue >= 0
     end
 
+    test "a row the scheduler does not hold is refused once, not on every deletion", %{project: project} do
+      {:ok, settings} = configure(project, max_concurrency: 2)
+      # A row whose lease lapsed and that the reaper has not deleted yet still
+      # holds half the account.
+      {:ok, lapsed} = VMs.reserve(project.account_id, settings)
+
+      lapsed
+      |> Ecto.Changeset.change(execution_lease_expires_at: DateTime.add(DateTime.utc_now(:second), -60))
+      |> Repo.update!()
+
+      stub_node()
+
+      for size <- 10..13, do: assert({:ok, %{done: true}} = submit(project, %{"size" => size}))
+      Process.sleep(200)
+
+      refusals =
+        fn ->
+          receive do
+            {:telemetry, [:tuist, :remote_execution, :prepare], _, %{outcome: "at_capacity"}} -> true
+          after
+            0 -> nil
+          end
+        end
+        |> Stream.repeatedly()
+        |> Enum.take_while(& &1)
+        |> length()
+
+      assert refusals <= 1
+    end
+
     test "joining an in-flight action and a full queue are reported", %{project: project} do
       {:ok, _} = configure(project, max_concurrency: 1)
       stub_node(%{"response" => Base.encode64(<<10, 0>>), "cacheable" => true}, hold: true)
