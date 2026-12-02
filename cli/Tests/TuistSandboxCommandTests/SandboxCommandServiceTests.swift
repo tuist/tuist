@@ -420,39 +420,6 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
-    func setsARepositorysSetupFromAFile() async throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("setup-\(UUID().uuidString).sh")
-        try "mise install\ntuist generate --no-open\n".write(to: file, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: file) }
-        given(repositorySnapshotsService).putRepositorySetup(
-            accountHandle: .value("resolved-account"),
-            serverURL: .value(Self.serverURL),
-            repository: .value("acme/app"),
-            setupScript: .value("mise install\ntuist generate --no-open\n")
-        ).willReturn(try Self.decode(
-            """
-            {"repository":"acme/app","setup_script":"mise install\\ntuist generate --no-open\\n","platform":"darwin",
-             "inserted_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:00:00Z"}
-            """
-        ))
-
-        let command = try SandboxSetupSetCommand.parse(["acme/app", "--script-file", file.path])
-        try await subject().setSetup(
-            options: Self.values(),
-            repository: command.repository.repository,
-            script: command.script,
-            scriptFile: command.scriptFile
-        )
-
-        #expect(ui().contains("Macs created for acme/app boot from its ready snapshot"))
-        #expect(throws: (any Error).self) { try SandboxSetupSetCommand.parse(["acme/app"]) }
-        #expect(throws: (any Error).self) {
-            try SandboxSetupSetCommand.parse(["acme/app", "--script", "a", "--script-file", "b"])
-        }
-        #expect(throws: (any Error).self) { try SandboxSetupDeleteCommand.parse(["acme/app"]) }
-    }
-
-    @Test(.withMockedEnvironment(), .withMockedNoora)
     func buildsARepositorysSnapshotOnDemandAndShowsItsOutput() async throws {
         let buildID = "0b6f1e5c-55a8-4b3e-9a51-8a9d2a1c3f00"
         let build = """

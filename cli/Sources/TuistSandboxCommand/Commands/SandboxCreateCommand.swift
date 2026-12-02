@@ -48,8 +48,8 @@ public struct SandboxCreateCommand: AsyncParsableCommand, NooraReadyCommand {
         name: .long,
         help: """
         macOS: the github.com repository (owner/name) the sandbox is for, connected to one of the account's projects. \
-        When the repository has a setup (`tuist sandbox setup set`), the sandbox boots from its ready snapshot: the \
-        default branch cloned to ~/work/<name>, the setup script run there and its build products in place. \
+        When its tuist.toml names a [sandbox.macos] prebuild script, the sandbox boots from its ready snapshot: the \
+        default branch cloned to ~/work/<name>, the script run there and its build products in place. \
         Implies --platform macos.
         """
     )
