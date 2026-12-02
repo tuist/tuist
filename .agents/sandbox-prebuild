@@ -6,6 +6,9 @@
 # compiles what they changed. See
 # https://docs.tuist.dev/en/guides/features/sandboxes#ready-macs
 set -euo pipefail
+# Nothing here reads it, and SwifterPM's and Tuist's manifest caches key on the
+# environment, so with it set no agent's session would match what this builds.
+unset TUIST_SANDBOX_SNAPSHOT
 mise trust --quiet mise.toml
 MISE_YES=1 mise install --quiet
 # With a cold cache the first install resolves through SwiftPM and leaves
