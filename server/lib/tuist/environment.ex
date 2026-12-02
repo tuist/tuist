@@ -1747,7 +1747,7 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  The keys the cache webhooks accept a signature from: the Kamal cache's
+  The keys the cache webhooks accept a signature from: the legacy cache service's
   `cache_api_key/1`, then Kura's own keys from
   `TUIST_KURA_ANALYTICS_SIGNING_KEYS` (comma-separated, so a new one is
   accepted before Kura signs with it). Kura used to sign with the cache API key

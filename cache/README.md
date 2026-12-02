@@ -120,17 +120,4 @@ The cache service is optimized for the **read path**, specifically for handling 
 
 ## Deployment
 
-The service is deployed via Kamal to NixOS servers:
-- **Kamal** deploys the Phoenix app as a Docker container (see `config/deploy.yml` and `config/deploy.staging.yml`)
-- **NixOS** provides the server infrastructure configured via `platform/` directory:
-  - nginx configured via `platform/nginx.nix`
-  - Docker runtime for the Phoenix container
-  - ACME/Let's Encrypt for TLS certificates
-  - `/storage` directory for persistent artifact storage
-  - Optimized kernel and network settings
-
-Deploy with:
-```bash
-kamal deploy -c config/deploy.yml          # Production
-kamal deploy -c config/deploy.staging.yml  # Staging
-```
+The service ships as the `ghcr.io/tuist/cache` image, published by `.github/workflows/cache-release.yml`, and runs as the `cache` component of the Tuist Helm chart (`infra/helm/tuist`) for self-hosted installs. The Tuist-hosted fleet that ran it with Kamal on NixOS hosts was retired on 2026-12-02 in favor of Kura.

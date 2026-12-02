@@ -93,7 +93,7 @@ Managed environments enable `kuraController.analytics.enabled`. The chart
 syncs Kura's webhook signing key into `kura-shared-secrets` as
 `KURA_ANALYTICS_SIGNING_KEY`: the first entry of the `keys` field of the
 `kuraController.analytics.signingKeyItem` 1Password item, which the server
-accepts alongside the Kamal cache's `CACHE_API_KEY` (as
+accepts alongside the legacy cache service's `CACHE_API_KEY` (as
 `TUIST_KURA_ANALYTICS_SIGNING_KEYS`), or `CACHE_API_KEY/password` itself
 while that value is unset. It is synced alongside
 `KURA_ANALYTICS_SERVER_URL` pointing to the server's internal Service in

@@ -1,7 +1,10 @@
 # Cache service
 
-Elixir/Phoenix service with nginx-authenticated file serving. See `cache/README.md`
-for the storage and request paths; `cache/platform/` contains NixOS/nginx config.
+Elixir/Phoenix service with nginx-authenticated file serving, shipped as the
+`ghcr.io/tuist/cache` image for self-hosted installs (the Helm chart's `cache`
+component). The Tuist-hosted fleet that ran it on Kamal was retired on
+2026-12-02; Kura serves hosted cache traffic. See `cache/README.md` for the
+storage and request paths.
 Use `server/AGENTS.md` for shared Elixir and testing conventions.
 
 Run from `cache/`: `mise run install`, `mise run test`,

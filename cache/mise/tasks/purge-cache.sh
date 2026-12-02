@@ -70,7 +70,7 @@ print_rclone_setup_instructions() {
     cat >&2 <<EOF
 [cache:purge] ERROR: rclone remote "${RCLONE_REMOTE}" is not configured.
 
-Set it up with the production cache Tigris credentials from 1Password/Kamal secrets:
+Set it up with the production cache Tigris credentials from 1Password (vault `cache`):
   export S3_ACCESS_KEY_ID='...'
   export S3_SECRET_ACCESS_KEY='...'
   export S3_HOST='fly.storage.tigris.dev'

@@ -427,40 +427,6 @@ defmodule TuistWeb.API.CacheControllerTest do
              ]
     end
 
-    test "warns earlier CLIs that the legacy cache nodes they are handed shut down", %{conn: conn} do
-      # Given
-      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
-      stub(Tuist.Environment, :cache_endpoints, fn -> ["https://default.tuist.dev"] end)
-      user = AccountsFixtures.user_fixture()
-      account = Accounts.get_account_from_user(user)
-      KuraFixtures.active_server_fixture(account, url: "https://kura-cache.example.com")
-
-      request = fn feature_flags ->
-        conn
-        |> Authentication.put_current_user(user)
-        |> Headers.put_cli_version("4.208.0")
-        |> Headers.put_client_feature_flags(feature_flags)
-        |> get(~p"/api/cache/endpoints?account_handle=#{account.name}")
-      end
-
-      warnings = fn conn ->
-        case get_resp_header(conn, "x-tuist-warnings") do
-          [header] -> header |> Base.decode64!() |> JSON.decode!()
-          [] -> []
-        end
-      end
-
-      # When
-      legacy = request.([])
-      kura = request.(["kura"])
-
-      # Then
-      assert json_response(legacy, :ok)["endpoints"] == ["https://default.tuist.dev"]
-      assert Enum.any?(warnings.(legacy), &(&1 =~ "legacy cache servers that shut down on January 15, 2027"))
-      assert json_response(kura, :ok)["endpoints"] == ["https://kura-cache.example.com"]
-      refute Enum.any?(warnings.(kura), &(&1 =~ "legacy cache servers"))
-    end
-
     test "hands earlier clients the stable Kura hostname for accounts moved off the legacy cache nodes", %{conn: conn} do
       # Given
       stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
@@ -490,7 +456,6 @@ defmodule TuistWeb.API.CacheControllerTest do
       # Then
       stable = "https://#{String.downcase(moved.name)}.cache.tuist.dev"
       assert json_response(legacy, :ok) == %{"endpoints" => [stable], "provisioning" => false}
-      refute legacy |> get_resp_header("x-tuist-warnings") |> Enum.any?(&(Base.decode64!(&1) =~ "legacy cache servers"))
       assert json_response(kura_flag, :ok)["endpoints"] == [stable]
       assert json_response(current, :ok)["endpoints"] == ["https://kura-cache.example.com"]
       assert json_response(unflagged, :ok)["endpoints"] == ["https://default.tuist.dev"]

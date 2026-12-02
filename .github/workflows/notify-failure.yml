@@ -6,7 +6,6 @@ on:
       - Android
       - App
       - Cache
-      - Cache Deploy
       - Cache Release
       - CLI
       - CLI Cache EE

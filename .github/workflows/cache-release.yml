@@ -1,8 +1,9 @@
 name: Cache Release
 
-# Releases the Tuist cache service image. Extracted from release.yml: the cache
-# is a separate service (deployed by cache-deploy.yml), independent of the
-# server, so it gets its own lane and is never queued behind a server deploy.
+# Releases the Tuist cache service image for self-hosted installs (the Helm
+# chart's `cache` component). The Tuist-hosted fleet that ran it was retired
+# in favor of Kura, so nothing deploys this image for tuist.dev. It gets its
+# own lane, independent of the server.
 # Its cache@ tag + GitHub Release used to be created by release.yml's shared
 # publish-releases job; that creation moved here so the tag still advances.
 
