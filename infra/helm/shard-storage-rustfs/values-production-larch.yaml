@@ -29,6 +29,12 @@ privateNetwork:
 actionsCache:
   bucket: actions-cache
   maxGB: 500
+# Snapshot images rack Macs upload and the current baselines they compare
+# with, reached through the entrances too. The server keeps every image in
+# the account's storage as well and evicts what no baseline uses after a week.
+snapshots:
+  bucket: snapshots
+  maxGB: 500
 runnerEntrances:
   - site: larch
     host: s3-larch.tuist.dev
@@ -72,7 +78,7 @@ resources:
 metricsEndpoint: http://k8s-monitoring-alloy-receiver.observability.svc.cluster.local:4318/v1/metrics
 gateway:
   replicas: 1
-  buckets: [shards, actions-cache]
+  buckets: [shards, actions-cache, snapshots]
 ingress:
   enabled: false
   # The rack gateways are host-network: on this node they arrive as host,

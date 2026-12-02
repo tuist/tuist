@@ -12,6 +12,9 @@
 {{- if and .Values.actionsCache.bucket (le (int64 .Values.actionsCache.maxGB) 0) }}
 {{- fail "actionsCache.bucket needs a maxGB quota" }}
 {{- end }}
+{{- if and .Values.snapshots.bucket (le (int64 .Values.snapshots.maxGB) 0) }}
+{{- fail "snapshots.bucket needs a maxGB quota" }}
+{{- end }}
 {{- $reader := printf "%s-target-reader" .Release.Name }}
 {{- $inCluster := printf "http://%s-s3.%s.svc.cluster.local:9000" .Release.Name .Release.Namespace }}
 {{- /* Without a public ingress the store is private: the server and the runners
@@ -38,6 +41,9 @@
 {{- with .Values.actionsCache.bucket }}
 {{- $_ := set $config "actions_cache_bucket" . }}
 {{- $_ := set $config "actions_cache_bytes" (mul (int64 $.Values.actionsCache.maxGB) 1000000000) }}
+{{- end }}
+{{- with .Values.snapshots.bucket }}
+{{- $_ := set $config "snapshots_bucket" . }}
 {{- end }}
 {{- end }}
 {{- /* Every entrance at once: a plan placed at the store's site is read by shard

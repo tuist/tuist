@@ -73,6 +73,13 @@ archiveBudgetGiB: 100
 actionsCache:
   bucket: ""
   maxGB: 0
+# Snapshot images rack Macs upload (Tuist.Snapshots.RackStorage), capped by a
+# hard RustFS quota of maxGB (decimal). A cache in front of the account's
+# storage: the server copies every image there after the verdict and deletes
+# what no current baseline uses after a week, so nothing expires here.
+snapshots:
+  bucket: ""
+  maxGB: 0
 # Bucket for the main chart's Docker Hub pull-through cache (registryCache),
 # capped by a hard RustFS quota of maxGB (decimal). It gets its own user, whose
 # credentials are copied to Secret <release>-docker-mirror in serverNamespace;
