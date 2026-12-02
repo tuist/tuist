@@ -163,7 +163,10 @@ jobs:
           # serving the same Gradle cache API the hosted nodes do. Kura refuses
           # to serve without cgroup memory accounting, which containers started
           # by this runner's nested Docker do not get, so copy the binary out
-          # of the image and run it in the runner's own cgroup instead.
+          # of the image and run it in the runner's own cgroup instead. Kura
+          # then measures memory pressure for the whole runner (server,
+          # ClickHouse, Gradle), so leave its watermarks to derive from the
+          # runner's limit; fixed container-sized ones make it shed writes.
           docker create --name kura-image ghcr.io/tuist/kura:latest >/dev/null
           docker cp kura-image:/usr/local/bin/kura /tmp/kura
           docker rm kura-image >/dev/null
@@ -175,8 +178,6 @@ jobs:
           KURA_TMP_DIR=/tmp/kura-data/tmp \
           KURA_DATA_DIR=/tmp/kura-data \
           KURA_NODE_URL=http://localhost:7443 \
-          KURA_MEMORY_SOFT_LIMIT_BYTES=536870912 \
-          KURA_MEMORY_HARD_LIMIT_BYTES=805306368 \
           KURA_OTEL_SERVICE_NAME=kura-gradle-acceptance \
           KURA_OTEL_DEPLOYMENT_ENVIRONMENT=ci \
             nohup /tmp/kura >/tmp/kura.log 2>&1 &
