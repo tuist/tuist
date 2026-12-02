@@ -10046,16 +10046,21 @@ impl Store {
         // Every key with version >= from sorts below prefix ++ !(from - 1),
         // i.e. below prefix ++ (!from + 1); `from == 0` wants the whole
         // keyspace.
+        let from_start = match (!from_version_ms).checked_add(1) {
+            Some(bound) => {
+                let mut key = prefix.to_vec();
+                key.extend_from_slice(&bound.to_be_bytes());
+                key
+            }
+            None => backfill_index_prefix_upper_bound(),
+        };
+        // Resume from whichever of the cursor and `from` is further along:
+        // the requester's watermark can pass its cursor (a sibling's
+        // watermark row lands between pages), and starting at the stale
+        // cursor would stop on its first row below `from` and list nothing.
         let start = match after {
-            Some(after) => after.to_vec(),
-            None => match (!from_version_ms).checked_add(1) {
-                Some(bound) => {
-                    let mut key = prefix.to_vec();
-                    key.extend_from_slice(&bound.to_be_bytes());
-                    key
-                }
-                None => backfill_index_prefix_upper_bound(),
-            },
+            Some(after) if after < from_start.as_slice() => after.to_vec(),
+            _ => from_start,
         };
         let mut read_options = ReadOptions::default();
         read_options.fill_cache(false);

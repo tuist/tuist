@@ -1634,3 +1634,48 @@ async fn an_unreachable_gateway_does_not_read_as_caught_up() {
         )
         .await;
 }
+
+// A sibling's watermark row can move the region watermark past the region
+// link's page cursor between pages; the next read must still list from the
+// watermark rather than stop on the cursor's next, older row.
+#[tokio::test]
+async fn ascending_index_read_resumes_from_a_watermark_past_the_cursor() {
+    let context = test_context(|_| {}).await;
+    let store = &context.state.store;
+    let base = now_ms() - 10_000;
+    for offset in 1..=6_u64 {
+        store
+            .apply_replicated_inline_artifact_from_bytes_with(
+                ApplyProvenance {
+                    origin_region: Some("local"),
+                    content_sha256: None,
+                    sync_feed_row: true,
+                },
+                ArtifactProducer::Xcode,
+                "ios",
+                &format!("k{offset}"),
+                "application/octet-stream",
+                b"v",
+                base + offset,
+                None,
+                None,
+            )
+            .await
+            .expect("apply");
+    }
+    let first = store
+        .backfill_index_page_ascending(base, None, 2, now_ms(), Some("local"))
+        .expect("page");
+    let cursor = first.next_after.expect("more to come");
+
+    let page = store
+        .backfill_index_page_ascending(base + 4, Some(&cursor), 10, now_ms(), Some("local"))
+        .expect("page");
+    assert_eq!(
+        page.entries
+            .iter()
+            .map(|row| row.version_ms - base)
+            .collect::<Vec<_>>(),
+        vec![4, 5, 6]
+    );
+}
