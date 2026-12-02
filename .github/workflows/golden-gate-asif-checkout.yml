@@ -1,0 +1,128 @@
+# Temporary: can a Tahoe (macOS 26) guest use an ASIF checkout clone from its
+# virtio-fs share, the way it uses today's sparseimage clone? If it attaches
+# as fast and keeps every write, every checkout master can be ASIF: Golden
+# Gate guests get it as a USB disk, Tahoe guests keep the share, and a repo
+# needs one master instead of one per format.
+#
+# Each round attaches a clone of a master holding this repository's checkout,
+# as `checkoutMacAt` does (hdiutil attach -owners off -nobrowse -mountpoint),
+# checks git sees a clean tree, writes 400 files concurrently, detaches,
+# reattaches and checks every file. sparseimage runs next to ASIF as the
+# control.
+name: Golden Gate ASIF checkout on Tahoe
+
+on:
+  push:
+    branches: [golden-gate-asif-checkout]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tahoe:
+    name: ${{ matrix.runs_on }}
+    runs-on: ${{ matrix.runs_on }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runs_on: [tuist-staging-macos-27]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 200
+      - name: Report the guest
+        run: |
+          sw_vers
+          sysctl -n hw.ncpu hw.memsize
+          du -sh "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/.git"
+      - name: Get a share-backed volume
+        run: |
+          set -euo pipefail
+          (cd infra/linux-runner-image && mise x go@1.26.10 -- go build -o /tmp/tcv ./cmd/tuist-cache-volume)
+          mkdir -p "$HOME/volwrap" && cd "$HOME/volwrap"
+          /tmp/tcv --key "asif-checkout-${{ github.run_id }}" --path ./vol
+          target="$(readlink ./vol)"; echo "vol -> $target"
+          id="$(basename "$(dirname "$target")")"
+          share="/Volumes/My Shared Files/custom-cache/$id"
+          ls -la "$share"
+          echo "SHARE=$share" >> "$GITHUB_ENV"
+      - name: Test helpers
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/h
+          cat > /tmp/h/xcopy.swift <<'EOF2'
+          import Foundation
+          let src = URL(fileURLWithPath: CommandLine.arguments[1]), dst = URL(fileURLWithPath: CommandLine.arguments[2])
+          let fm = FileManager.default
+          try? fm.createDirectory(at: dst, withIntermediateDirectories: true)
+          let names = try! fm.contentsOfDirectory(atPath: src.path).filter { $0.hasPrefix("f") }
+          DispatchQueue.concurrentPerform(iterations: names.count) { i in
+            try! fm.copyItem(at: src.appendingPathComponent(names[i]), to: dst.appendingPathComponent(names[i]))
+          }
+          EOF2
+          swiftc -O /tmp/h/xcopy.swift -o /tmp/h/xcopy
+          mkdir -p /tmp/h/src
+          for i in $(seq 1 400); do head -c $((RANDOM % 6000 + 20)) /dev/urandom > "/tmp/h/src/f$i"; done
+          (cd /tmp/h/src && shasum -a 256 f*) > /tmp/h/src.sum
+      - name: Build the masters on the share
+        run: |
+          set -uo pipefail
+          ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
+          cd "$SHARE"
+          t=$(ms); hdiutil create -size 20000m -type SPARSE -fs APFS -volname TuistCheckout -quiet master.sparseimage; echo "TIMING create sparse $(( $(ms) - t )) ms"
+          t=$(ms); diskutil image create blank --fs APFS --format ASIF --size 20G --volumeName TuistCheckout master.asif; rc=$?; echo "TIMING create asif $(( $(ms) - t )) ms rc=$rc"
+          for f in master.sparseimage master.asif; do
+            [ -f "$f" ] || { echo "RESULT $f: missing"; continue; }
+            mnt="/tmp/m-$f"; mkdir -p "$mnt"
+            if hdiutil attach "$f" -owners off -nobrowse -noautoopen -quiet -mountpoint "$mnt"; then
+              t=$(ms); rsync -a "$GITHUB_WORKSPACE/" "$mnt/"; echo "TIMING populate $f $(( $(ms) - t )) ms"
+              git -C "$mnt" rev-parse HEAD
+              hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force
+            else
+              echo "RESULT $f: hdiutil attach of the master failed"
+            fi
+          done
+          ls -lsh "$SHARE"
+      - name: Attach clones like checkoutMacAt
+        run: |
+          set -uo pipefail
+          ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
+          check() {
+            local bad
+            bad=$(cd "$1" && shasum -a 256 -c /tmp/h/src.sum 2>/dev/null | grep -vc ': OK$' || true)
+            echo "RESULT $2: bad=$bad of 400"
+          }
+          head=$(git -C "$GITHUB_WORKSPACE" rev-parse HEAD)
+          for round in 1 2 3; do
+            for f in master.sparseimage master.asif; do
+              [ -f "$SHARE/$f" ] || continue
+              ext="${f##*.}"; clone="$SHARE/clone-$round.$ext"
+              t=$(ms); cp -c "$SHARE/$f" "$clone" 2>/dev/null && how=clonefile || { cp "$SHARE/$f" "$clone"; how=copy; }
+              echo "TIMING r$round $ext clone($how) $(( $(ms) - t )) ms"
+              mnt="/tmp/w-$round-$ext"; mkdir -p "$mnt"
+              t=$(ms)
+              if ! out=$(hdiutil attach "$clone" -owners off -nobrowse -mountpoint "$mnt" 2>&1); then
+                echo "RESULT r$round $ext: hdiutil attach failed: $out"
+                continue
+              fi
+              echo "TIMING r$round $ext attach $(( $(ms) - t )) ms"
+              t=$(ms); dirty=$(git -C "$mnt" status --porcelain | wc -l | tr -d ' '); echo "TIMING r$round $ext git-status $(( $(ms) - t )) ms"
+              echo "RESULT r$round $ext: head=$([ "$(git -C "$mnt" rev-parse HEAD)" = "$head" ] && echo same || echo DIFFERENT) dirty=$dirty"
+              git -C "$mnt" fsck --connectivity-only --no-progress >/dev/null 2>&1 && echo "RESULT r$round $ext: fsck ok" || echo "RESULT r$round $ext: fsck FAILED"
+              t=$(ms); /tmp/h/xcopy /tmp/h/src "$mnt/writes"; git -C "$mnt" checkout -q HEAD~50 && git -C "$mnt" checkout -q "$head"; echo "TIMING r$round $ext writes $(( $(ms) - t )) ms"
+              check "$mnt/writes" "r$round $ext before detach"
+              sync
+              t=$(ms); hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force; echo "TIMING r$round $ext detach $(( $(ms) - t )) ms"
+              hdiutil attach "$clone" -owners off -nobrowse -readonly -quiet -mountpoint "$mnt" || { echo "RESULT r$round $ext: reattach failed"; continue; }
+              check "$mnt/writes" "r$round $ext after reattach"
+              echo "RESULT r$round $ext: after reattach dirty=$(git -C "$mnt" status --porcelain | wc -l | tr -d ' ')"
+              hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force
+              rm -f "$clone"
+            done
+          done
+      - name: Clean up
+        if: always()
+        run: |
+          rm -rf "${SHARE:?}"/master.* "${SHARE:?}"/clone-* || true
