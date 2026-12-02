@@ -7743,7 +7743,7 @@ mod tests {
                     request_timeout: Duration::from_millis(50),
                     verifier: Some(crate::auth::tuist::JwtVerifier {
                         algorithm: jsonwebtoken::Algorithm::HS256,
-                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET),
+                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET).expect("a usable secret"),
                         issuer: None,
                         audiences: Vec::new(),
                     }),
@@ -7764,7 +7764,7 @@ mod tests {
                 "cache_origin": "NL",
                 "exp": 4_102_444_800_u64,
             }),
-            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).expect("a usable secret"),
         )
         .expect("mint a policy token");
         let context = crate::test_support::test_context_with_auth(
@@ -7832,7 +7832,7 @@ mod tests {
                     request_timeout: Duration::from_millis(50),
                     verifier: Some(crate::auth::tuist::JwtVerifier {
                         algorithm: jsonwebtoken::Algorithm::HS256,
-                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET),
+                        keys: crate::auth::tuist::JwtVerifier::secret_keys(SECRET).expect("a usable secret"),
                         issuer: None,
                         audiences: Vec::new(),
                     }),
@@ -7855,7 +7855,7 @@ mod tests {
                 } },
                 "exp": 4_102_444_800_u64,
             }),
-            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(SECRET.as_bytes()).expect("a usable secret"),
         )
         .expect("mint a policy token");
         let context = crate::test_support::test_context_with_auth(|_| {}, Some(auth)).await;

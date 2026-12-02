@@ -46,8 +46,10 @@ impl JwtVerifier {
     /// A shared secret verifies and signs alike, so a node holding one could
     /// mint the tokens it verifies. Only a deployment whose nodes and server
     /// are the same trust boundary should use this.
-    pub fn secret_keys(secret: &str) -> Vec<DecodingKey> {
-        vec![DecodingKey::from_secret(secret.as_bytes())]
+    pub fn secret_keys(secret: &str) -> Result<Vec<DecodingKey>, String> {
+        DecodingKey::from_secret(secret.as_bytes())
+            .map(|key| vec![key])
+            .map_err(|error| format!("JWT secret is not a usable HMAC key: {error}"))
     }
 
     /// The public halves of the cache-token keypair, as one or more
