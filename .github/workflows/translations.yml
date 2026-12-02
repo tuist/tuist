@@ -12,7 +12,7 @@ on:
 
 concurrency:
   group: translations
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
