@@ -1,8 +1,8 @@
 project = "tuist/cas-plugin"
 
-# `tuist cargo test` reports each test's coverage, and on pull requests skips the tests
-# whose coverage on the baseline touches none of the changed files. CI runs main without
-# selection (`TUIST_TEST_SELECTIVE_TESTING=0`), so each main run records the baseline.
+# `tuist cargo test` reports each test's coverage and skips the tests whose coverage on the
+# baseline touches none of the changed files. CI's daily scheduled run turns selection off
+# (`TUIST_TEST_SELECTIVE_TESTING=0`) and runs every test, so it records the baseline.
 [test_insights.coverage]
 upload = true
 
