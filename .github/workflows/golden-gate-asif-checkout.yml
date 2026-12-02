@@ -68,18 +68,36 @@ jobs:
           (cd /tmp/h/src && shasum -a 256 f*) > /tmp/h/src.sum
       - name: Build the masters on the share
         run: |
+          diskutil image attach --help 2>&1 | head -30 || true
           set -uo pipefail
           ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
+          # hdiutil refuses ASIF on Tahoe, so ASIF goes through diskutil:
+          # attach without mounting, then mount the APFS volume with owners off.
+          attach() {
+            local image="$1" mnt="$2"; shift 2
+            case "$image" in
+              *.asif)
+                local out dev ro=""
+                [ "${1:-}" = "-readonly" ] && ro="--readOnly"
+                out=$(diskutil image attach $ro --noMount "$image" 2>&1) || { echo "$out"; return 1; }
+                dev=$(echo "$out" | awk '/Apple_APFS_Volume|APFS Volume|TuistCheckout/ {print $1}' | tail -1)
+                [ -n "$dev" ] || dev=$(diskutil list | awk '/TuistCheckout/ {print "/dev/"$NF}' | tail -1)
+                echo "attach: $out" | tr '\n' ' '; echo " -> $dev"
+                sudo -n mount -t apfs -o nobrowse,noowners${ro:+,rdonly} "$dev" "$mnt" ;;
+              *) hdiutil attach "$image" -owners off -nobrowse -noautoopen -quiet -mountpoint "$mnt" "$@" ;;
+            esac
+          }
+          detach() { hdiutil detach "$1" -quiet || diskutil eject "$1" || hdiutil detach "$1" -force; }
           cd "$SHARE"
           t=$(ms); hdiutil create -size 20000m -type SPARSE -fs APFS -volname TuistCheckout -quiet master.sparseimage; echo "TIMING create sparse $(( $(ms) - t )) ms"
           t=$(ms); diskutil image create blank --fs APFS --format ASIF --size 20G --volumeName TuistCheckout master.asif; rc=$?; echo "TIMING create asif $(( $(ms) - t )) ms rc=$rc"
           for f in master.sparseimage master.asif; do
             [ -f "$f" ] || { echo "RESULT $f: missing"; continue; }
             mnt="/tmp/m-$f"; mkdir -p "$mnt"
-            if hdiutil attach "$f" -owners off -nobrowse -noautoopen -quiet -mountpoint "$mnt"; then
+            if attach "$f" "$mnt"; then
               t=$(ms); rsync -a "$GITHUB_WORKSPACE/" "$mnt/"; echo "TIMING populate $f $(( $(ms) - t )) ms"
               git -C "$mnt" rev-parse HEAD
-              hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force
+              detach "$mnt"
             else
               echo "RESULT $f: hdiutil attach of the master failed"
             fi
@@ -89,6 +107,23 @@ jobs:
         run: |
           set -uo pipefail
           ms() { python3 -c 'import time; print(int(time.time()*1000))'; }
+          # hdiutil refuses ASIF on Tahoe, so ASIF goes through diskutil:
+          # attach without mounting, then mount the APFS volume with owners off.
+          attach() {
+            local image="$1" mnt="$2"; shift 2
+            case "$image" in
+              *.asif)
+                local out dev ro=""
+                [ "${1:-}" = "-readonly" ] && ro="--readOnly"
+                out=$(diskutil image attach $ro --noMount "$image" 2>&1) || { echo "$out"; return 1; }
+                dev=$(echo "$out" | awk '/Apple_APFS_Volume|APFS Volume|TuistCheckout/ {print $1}' | tail -1)
+                [ -n "$dev" ] || dev=$(diskutil list | awk '/TuistCheckout/ {print "/dev/"$NF}' | tail -1)
+                echo "attach: $out" | tr '\n' ' '; echo " -> $dev"
+                sudo -n mount -t apfs -o nobrowse,noowners${ro:+,rdonly} "$dev" "$mnt" ;;
+              *) hdiutil attach "$image" -owners off -nobrowse -noautoopen -quiet -mountpoint "$mnt" "$@" ;;
+            esac
+          }
+          detach() { hdiutil detach "$1" -quiet || diskutil eject "$1" || hdiutil detach "$1" -force; }
           check() {
             local bad
             bad=$(cd "$1" && shasum -a 256 -c /tmp/h/src.sum 2>/dev/null | grep -vc ': OK$' || true)
@@ -103,8 +138,8 @@ jobs:
               echo "TIMING r$round $ext clone($how) $(( $(ms) - t )) ms"
               mnt="/tmp/w-$round-$ext"; mkdir -p "$mnt"
               t=$(ms)
-              if ! out=$(hdiutil attach "$clone" -owners off -nobrowse -mountpoint "$mnt" 2>&1); then
-                echo "RESULT r$round $ext: hdiutil attach failed: $out"
+              if ! out=$(attach "$clone" "$mnt" 2>&1); then
+                echo "RESULT r$round $ext: attach failed: $out"
                 continue
               fi
               echo "TIMING r$round $ext attach $(( $(ms) - t )) ms"
@@ -114,11 +149,11 @@ jobs:
               t=$(ms); /tmp/h/xcopy /tmp/h/src "$mnt/writes"; git -C "$mnt" checkout -q HEAD~50 && git -C "$mnt" checkout -q "$head"; echo "TIMING r$round $ext writes $(( $(ms) - t )) ms"
               check "$mnt/writes" "r$round $ext before detach"
               sync
-              t=$(ms); hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force; echo "TIMING r$round $ext detach $(( $(ms) - t )) ms"
-              hdiutil attach "$clone" -owners off -nobrowse -readonly -quiet -mountpoint "$mnt" || { echo "RESULT r$round $ext: reattach failed"; continue; }
+              t=$(ms); detach "$mnt"; echo "TIMING r$round $ext detach $(( $(ms) - t )) ms"
+              attach "$clone" "$mnt" -readonly || { echo "RESULT r$round $ext: reattach failed"; continue; }
               check "$mnt/writes" "r$round $ext after reattach"
               echo "RESULT r$round $ext: after reattach dirty=$(git -C "$mnt" status --porcelain | wc -l | tr -d ' ')"
-              hdiutil detach "$mnt" -quiet || hdiutil detach "$mnt" -force
+              detach "$mnt"
               rm -f "$clone"
             done
           done
