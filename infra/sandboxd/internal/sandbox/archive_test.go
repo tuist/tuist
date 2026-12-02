@@ -3,6 +3,7 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -779,6 +780,16 @@ func TestUnsyncedPauseArchivesOnlyWithItsMemory(t *testing.T) {
 }
 
 func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
+	testArchiveWithLazyDisks(t, nil)
+}
+
+// A sealed archive restores the same ways, holds none of the guest's bytes
+// in the clear, and opens only with its own key and ID.
+func TestSealedArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
+	testArchiveWithLazyDisks(t, &protocol.ArchiveSeal{Key: bytes.Repeat([]byte{7}, 32), ID: "2/9f1c"})
+}
+
+func testArchiveWithLazyDisks(t *testing.T, seal *protocol.ArchiveSeal) {
 	if !fakevm.UserfaultfdSupported() {
 		t.Skip("this kernel has no unprivileged userfaultfd")
 	}
@@ -806,6 +817,14 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Incompressible, so an unsealed object holds it as written.
+	marker := make([]byte, 4096)
+	if _, err := rand.Read(marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.WriteAt(marker, 8<<20); err != nil {
+		t.Fatal(err)
+	}
 	workspace.Close()
 	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "src", SyncDisks: true}); err != nil {
 		t.Fatal(err)
@@ -814,13 +833,21 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 	wantRootfs, _ := os.ReadFile(filepath.Join(root, "rootfs.ext4"))
 
 	archiveArgs := archiveArgs(server, "src")
-	archiveArgs.Memory, archiveArgs.LazyDisks = true, true
+	archiveArgs.Memory, archiveArgs.LazyDisks, archiveArgs.Seal = true, true, seal
 	res, err := h.m.Archive(ctx, archiveArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !res.LazyDisks || res.TailOffset <= 0 {
 		t.Fatalf("archive result %+v does not describe lazy disks", res)
+	}
+	if res.Sealed != (seal != nil) {
+		t.Fatalf("archive result says sealed %v for seal %v", res.Sealed, seal != nil)
+	}
+	// What the guest wrote is in an unsealed object and nowhere in a
+	// sealed one.
+	if found := bytes.Contains(store.object(), marker[:256]); found != (seal == nil) {
+		t.Fatalf("the workspace's bytes in the object: %v, sealed: %v", found, seal != nil)
 	}
 	// The disk stream holds the kernel, the VM state and the indexes, not
 	// the disks.
@@ -830,7 +857,23 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 	if err := h.m.Delete(ctx, "src"); err != nil {
 		t.Fatal(err)
 	}
-	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256, LazyDisks: true}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256, LazyDisks: true, Seal: seal}
+	if seal != nil {
+		otherKey := *seal
+		otherKey.Key = bytes.Repeat([]byte{8}, 32)
+		otherID := *seal
+		otherID.ID = "3/9f1c"
+		for name, wrong := range map[string]*protocol.ArchiveSeal{"no seal": nil, "another key": &otherKey, "another ID": &otherID} {
+			bad := *source
+			bad.Seal = wrong
+			restore := args
+			restore.SandboxID, restore.FromArchive = "wrong", &bad
+			_, err := node("zen5").m.Create(ctx, restore)
+			if !errors.Is(err, archive.ErrInvalid) {
+				t.Fatalf("a sealed archive restored with %s: %v, want archive.ErrInvalid", name, err)
+			}
+		}
+	}
 
 	// "stuck" is a guest that never answers once its memory loaded: its
 	// synced disks cold boot instead.
@@ -883,6 +926,9 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 		}
 	}
 
+	if seal != nil {
+		return
+	}
 	// A daemon that does not know the archive has lazy disks finds no disks
 	// in its stream and refuses it.
 	old := node("zen5")

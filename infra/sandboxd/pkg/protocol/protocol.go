@@ -230,6 +230,9 @@ type Hello struct {
 	// LazyDisks: the daemon restores archives written with lazy disks
 	// (ArchiveArgs.LazyDisks), serving their disks by range.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// SealedArchives: the daemon seals archives when their command carries
+	// an ArchiveSeal, and opens sealed ones (ArchiveSource.Seal).
+	SealedArchives bool `json:"sealed_archives,omitempty"`
 	// CPUGuarantees: each VM runs in its own cgroup whose CPU weight is
 	// its CreateArgs.CPUGuaranteeMilli, so a sandbox keeps its guaranteed
 	// share against the node's other sandboxes, not only against other Pods.
@@ -414,6 +417,17 @@ type ArchiveArgs struct {
 	// the guest touches them. Only daemons whose hello sets LazyDisks can
 	// restore such an archive; the answer's LazyDisks says it was written so.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// Seal asks for the archive to be sealed (archive.Seal). Only daemons
+	// whose hello sets SealedArchives do; the answer's Sealed says it was.
+	Seal *ArchiveSeal `json:"seal,omitempty"`
+}
+
+// ArchiveSeal is the key the server derived for one archive from its
+// account's tenant key, and the archive's ID, which the sealed bytes are
+// bound to and which outlives the object's key.
+type ArchiveSeal struct {
+	Key []byte `json:"key"`
+	ID  string `json:"id"`
 }
 
 // ArchiveDisksArgs asks for a disk snapshot's kernel and disks to be
@@ -423,6 +437,8 @@ type ArchiveDisksArgs struct {
 	SnapshotID string   `json:"snapshot_id"`
 	PartSize   int64    `json:"part_size"`
 	PartURLs   []string `json:"part_urls"`
+	// Seal is ArchiveArgs.Seal.
+	Seal *ArchiveSeal `json:"seal,omitempty"`
 }
 
 // CopyDisksArgs asks for a disk snapshot to be filled from its archive. The
@@ -453,6 +469,8 @@ type ArchiveSource struct {
 	// LazyDisks: the disk stream holds the disks' chunk indexes, not the
 	// disks, which are read from the object by range.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// Seal opens an archive written sealed (ArchiveResult.Sealed).
+	Seal *ArchiveSeal `json:"seal,omitempty"`
 }
 
 type ExecArgs struct {
@@ -622,6 +640,8 @@ type ArchiveResult struct {
 	MemoryBytes int64  `json:"memory_bytes,omitempty"`
 	// LazyDisks: the disks were chunked (ArchiveArgs.LazyDisks).
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// Sealed: the archive was sealed with ArchiveArgs.Seal.
+	Sealed bool `json:"sealed,omitempty"`
 }
 
 type ExecResult struct {

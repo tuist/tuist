@@ -204,7 +204,15 @@ memory image until they cold boot.
   parts' ETags, the object's `bytes` and `sha256`, `stored_bytes` and
   `disks_synced`, and with memory the disk stream's `tail_offset` and
   `tail_sha256`, the node's `compat`, `memory_bytes` and `lazy_disks`.
-  Hello's `lazy_disks` says the daemon restores such archives. The sandbox stays paused on the node;
+  Hello's `lazy_disks` says the daemon restores such archives. With
+  `seal {key, id}` (Hello's `sealed_archives` says the daemon takes it) the
+  memory and lazy-disk chunks and the disk stream are sealed with
+  `archive.Seal` (`pkg/archive/seal.go`: AES-256-GCM under HKDF keys of
+  `key`; `id` is the archive's own ID, which survives an offload), so the
+  object holds no plaintext; the answer then says `sealed: true`, and every
+  later read (`create`/`copy_disks` `from_archive`, lazy disks, warm memory)
+  needs the same `seal`, failing with `archive.ErrInvalid` without it or
+  with another key or ID. `archive_disks` takes `seal` the same way. The sandbox stays paused on the node;
   the server deletes it once the upload is complete. A `resume` or `delete`
   cancels an archive in flight instead of waiting for it, and so does the end
   of the connection that carried it: the server then aborts the upload. Transport errors

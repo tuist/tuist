@@ -81,6 +81,10 @@ func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, worksp
 			ld.close()
 		}
 	}()
+	seal, err := archiveSeal(src.Seal)
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range lazyDiskNames {
 		indexPath := filepath.Join(sb.root, archive.DiskIndexName(name))
 		data, err := os.ReadFile(indexPath)
@@ -97,7 +101,7 @@ func (m *Manager) openLazyDisks(sb *Sandbox, src *protocol.ArchiveSource, worksp
 		if name == firecracker.RootfsPath && index.Size > maxRootfsBytes {
 			return nil, fmt.Errorf("%w: rootfs image is %d bytes", archive.ErrInvalid, index.Size)
 		}
-		remote, err := archive.NewRemoteMemory(m.http, src.URL, index)
+		remote, err := archive.NewRemoteMemorySealed(m.http, src.URL, index, seal)
 		if err != nil {
 			return nil, err
 		}

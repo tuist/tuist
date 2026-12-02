@@ -621,6 +621,7 @@ func main() {
 					DirectExecEndpoint:     directExecEndpoint,
 					SnapshotCompat:         snapshotCompat,
 					LazyDisks:              true,
+					SealedArchives:         true,
 					CPUGuarantees:          vmCgroups != nil,
 					CacheGrants:            cacheImages != nil,
 					CacheDriveInTemplate:   cacheDriveInTemplate,
