@@ -665,7 +665,8 @@ a guest without the pinned binary downloads and checksums it first.
   plus 1 GiB headroom) is skipped too, as is one whose `disk.budget_bytes`
   cannot take the new sandbox's ceiling on top of the ceilings of every
   sandbox placed there, including errored ones whose jail it still reports;
-  a paused sandbox counts at the `disk_bytes` its report carries, plus one
+  a paused or errored sandbox counts at the `disk_bytes` its report carries
+  (an errored one with no growth), plus one
   resume's growth per node (server `Capacity.reserved_disk_bytes/1`). A sandbox's ceiling is its rootfs
   image (`templates[].rootfs_bytes`), its workspace image (`workspace_gb`)
   and its memory image, all fixed-size files it can never write past, so

@@ -60,7 +60,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   image, all fixed-size files, plus 64 MiB): a new sandbox only goes to a
   node whose disk budget holds its ceiling on top of the ceilings of the
   rows placed there (creating, running, resuming) and of errored rows
-  whose jail the node still reports, checked under the node's lock. A
+  whose jail the node still reports, checked under the node's lock. An
+  errored row the node reports with `disk_bytes` holds that measured use
+  (its VM is gone, so it cannot grow) instead of its ceiling. A
   paused row the node reports paused with `disk_bytes` (its jail's
   exclusive bytes, measured after the pause) reserves that use instead,
   and the node keeps the largest growth one of its paused rows could make

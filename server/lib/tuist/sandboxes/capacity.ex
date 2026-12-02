@@ -661,6 +661,7 @@ defmodule Tuist.Sandboxes.Capacity do
       for %{id: id} <- Map.get(node, :sandboxes, []), {:ok, uuid} <- [Ecto.UUID.cast(id)], do: uuid
 
     paused_use = node |> paused_disk_use() |> Map.delete(resuming)
+    error_use = errored_disk_use(node)
     reserved_error = dynamic([s], s.purpose == :remote_execution or s.id in ^reported_ids)
     reserved = dynamic([s], s.state in ^@placed_states or (s.state == :error and ^reserved_error))
 
@@ -679,7 +680,7 @@ defmodule Tuist.Sandboxes.Capacity do
         }
       )
       |> Repo.all()
-      |> Enum.map(&held_disk_bytes(&1, disk_ceiling_bytes(&1, node), paused_use))
+      |> Enum.map(&held_disk_bytes(&1, disk_ceiling_bytes(&1, node), paused_use, error_use))
       |> Enum.unzip()
 
     growth = if resuming, do: 0, else: Enum.max(growths, fn -> 0 end)
@@ -693,13 +694,28 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # The bytes the node measured each errored sandbox's jail holding.
+  defp errored_disk_use(node) do
+    for %{id: id, state: "error", disk_bytes: bytes} <- Map.get(node, :sandboxes, []), is_integer(bytes), into: %{} do
+      {id, bytes}
+    end
+  end
+
   # What a sandbox holds against the budget and how far it can still grow.
-  defp held_disk_bytes(%{state: :paused, id: id}, ceiling, paused_use) when is_map_key(paused_use, id) do
+  defp held_disk_bytes(%{state: :paused, id: id}, ceiling, paused_use, _error_use) when is_map_key(paused_use, id) do
     used = min(paused_use[id], ceiling)
     {used, ceiling - used}
   end
 
-  defp held_disk_bytes(_sandbox, ceiling, _paused_use), do: {ceiling, 0}
+  # An errored jail's VM is gone and nothing runs it again (placed errored
+  # rows are kept only for repair), so it holds what the node measured and
+  # cannot grow. On 2026-12-02, while every Linux node refused restores on
+  # its disk budget, ten Orbs whose Firecracker died on 12-01 reserved up
+  # to a 38 GiB ceiling each on six nodes.
+  defp held_disk_bytes(%{state: :error, id: id}, ceiling, _paused_use, error_use) when is_map_key(error_use, id),
+    do: {min(error_use[id], ceiling), 0}
+
+  defp held_disk_bytes(_sandbox, ceiling, _paused_use, _error_use), do: {ceiling, 0}
 
   @doc """
   The most disk a disk snapshot can take: full copies of its rootfs and
@@ -795,7 +811,10 @@ defmodule Tuist.Sandboxes.Capacity do
   defp released_disk_bytes(nil, _node), do: 0
 
   defp released_disk_bytes(sandbox, node),
-    do: sandbox |> held_disk_bytes(disk_ceiling_bytes(sandbox, node), paused_disk_use(node)) |> elem(0)
+    do:
+      sandbox
+      |> held_disk_bytes(disk_ceiling_bytes(sandbox, node), paused_disk_use(node), errored_disk_use(node))
+      |> elem(0)
 
   @doc """
   Whether the filesystem has room for the sandbox's next pause, which

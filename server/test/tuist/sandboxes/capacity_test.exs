@@ -328,6 +328,33 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:error, :no_capacity} = Capacity.place(new_sandbox(template))
     end
 
+    test "reserves an errored jail the node measured at its measured bytes, with no growth", %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+
+      node =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: %{available_bytes: 500 * @gib, budget_bytes: 50 * @gib}
+        })
+
+      sandbox_fixture(template: template, state: :running, node_name: node, memory_mb: 4096, workspace_gb: 10)
+
+      errored =
+        sandbox_fixture(template: template, state: :error, node_name: node, memory_mb: 4096, workspace_gb: 10)
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+
+      info =
+        info
+        |> Map.put(:name, node)
+        |> Map.put(:sandboxes, [
+          %{id: errored.id, state: "error", disk_bytes: 3 * @gib, template: template, memory_mb: 4096, workspace_gb: 10}
+        ])
+
+      ceiling = 8 * @gib + 10 * @gib + 4 * @gib + 64 * @mib
+      assert Capacity.reserved_disk_bytes(info) == ceiling + 3 * @gib
+    end
+
     test "reserves a bursting sandbox's memory image at its request or its VM's use, never at the guest's size",
          %{template: template} do
       templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
