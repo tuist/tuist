@@ -354,7 +354,23 @@ func sameCreate(a, b protocol.CreateArgs) bool {
 	a.FromArchive, b.FromArchive = nil, nil
 	return a == b
 }
+
+// restorePreparer is a Runtime that fetches the image a restore clones before
+// the host gate is taken.
+type restorePreparer interface {
+	PrepareRestore(ctx context.Context, template, tag string) error
+}
+
 func (m *Manager) Create(ctx context.Context, a protocol.CreateArgs) error {
+	// A restore of an archive made on an earlier image first pulls that image,
+	// which took 23 minutes on ber1 b03 on 2026-12-02. CI launches need the
+	// gate (LaunchGuard), so under it the host refused every CI runner that
+	// long. The pull reserves nothing; under the gate it is only a cache check.
+	if p, ok := m.Runtime.(restorePreparer); ok && a.FromArchive != nil {
+		if err := p.PrepareRestore(ctx, a.Template, a.TemplateTag); err != nil {
+			return err
+		}
+	}
 	m.Gate.Lock()
 	defer m.Gate.Unlock()
 	if !validID(a.SandboxID) || a.VCPUs != 8 || (a.MemoryMB != 8192 && a.MemoryMB != 16384 && a.MemoryMB != 24576) || a.WorkspaceGB < 1 || a.WorkspaceGB > 100 {

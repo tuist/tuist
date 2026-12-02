@@ -187,6 +187,28 @@ func (t *TartRuntime) restore(ctx context.Context, r *Record) error {
 	return err
 }
 
+// PrepareRestore pulls the earlier image an archive of template made on tag
+// needs, outside the host gate (Manager.Create). Holding images keeps
+// collectImages from deleting it mid-pull. A collection between this and the
+// clone only means cloneArchived pulls it again; an archive this host cannot
+// restore is left for cloneArchived to refuse.
+func (t *TartRuntime) PrepareRestore(ctx context.Context, template, tag string) error {
+	t.images.RLock()
+	defer t.images.RUnlock()
+	current, ok := t.Templates.Image(template)
+	if !ok {
+		return nil
+	}
+	image, err := restoreImage(current, tag)
+	if err != nil || image == current {
+		return nil
+	}
+	if err := ensureImage(ctx, t.Client, t.CIStore, image, current); err != nil {
+		return fmt.Errorf("preparing archived image %s: %w", image, err)
+	}
+	return nil
+}
+
 // cloneArchived clones the image an archive was made on into vm, then puts
 // the archived files in place of the clone's: the VM a restore boots and a
 // disk snapshot copy keeps. It answers the archive's header, the image and

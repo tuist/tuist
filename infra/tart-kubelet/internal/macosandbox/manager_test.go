@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -36,6 +37,15 @@ type fakeRuntime struct {
 	mu          sync.Mutex
 	cpuPermille int64
 	snapshots   map[string]protocol.DiskSnapshotInfo
+	// prepare, when set, runs as a restore's PrepareRestore.
+	prepare func(template, tag string) error
+}
+
+func (f *fakeRuntime) PrepareRestore(_ context.Context, template, tag string) error {
+	if f.prepare == nil {
+		return nil
+	}
+	return f.prepare(template, tag)
 }
 
 func (f *fakeRuntime) Create(_ context.Context, r *Record) error {
@@ -771,6 +781,45 @@ func TestRetriedRestoreMatchesItsJournalWhateverItsURL(t *testing.T) {
 	other.FromArchive = &protocol.ArchiveSource{URL: "https://store/archive?sig=1", Bytes: 1024, SHA256: "def"}
 	if m.Create(ctx, other) == nil {
 		t.Fatal("a different archive matched")
+	}
+}
+
+// A restore's image pull runs before the host gate: CI launches need the gate,
+// and on 2026-12-02 a 23-minute pull under it kept CI off ber1 b03.
+func TestRestorePreparesItsImageOutsideTheGate(t *testing.T) {
+	m, runtime, _, a := harness(t)
+	a.TemplateTag = "ghcr.io/tuist/tuist-runner@sha256:" + strings.Repeat("a", 64)
+	a.FromArchive = &protocol.ArchiveSource{URL: "https://store/archive", Bytes: 1024, SHA256: "abc"}
+	var prepared []string
+	runtime.prepare = func(template, tag string) error {
+		if !m.Gate.TryLock() {
+			t.Error("the image was prepared under the host gate")
+		} else {
+			m.Gate.Unlock()
+		}
+		prepared = append(prepared, template+" "+tag)
+		return nil
+	}
+	if err := m.Create(t.Context(), a); err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared) != 1 || prepared[0] != a.Template+" "+a.TemplateTag || runtime.creates != 1 {
+		t.Fatalf("prepared %v, creates %d", prepared, runtime.creates)
+	}
+
+	// A failed preparation reserves and journals nothing.
+	other := a
+	other.SandboxID = uuid.NewString()
+	runtime.prepare = func(string, string) error { return ErrCapacity }
+	if err := m.Create(t.Context(), other); !errors.Is(err, ErrCapacity) || m.records[other.SandboxID] != nil || runtime.creates != 1 {
+		t.Fatalf("failed preparation: %v, creates %d", err, runtime.creates)
+	}
+
+	// A cold create pulls nothing first.
+	cold, coldRuntime, _, coldArgs := harness(t)
+	coldRuntime.prepare = runtime.prepare
+	if err := cold.Create(t.Context(), coldArgs); err != nil {
+		t.Fatalf("cold create: %v", err)
 	}
 }
 
