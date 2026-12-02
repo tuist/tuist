@@ -3432,6 +3432,10 @@ fires:
 3. Sandbox CPU per host: agent `sandboxd` and `remote-execution-workers`
    Pods in `tuist-sandboxes`. A reservation cannot clear a host whose
    sandboxes hold more than one CPU; the job waits until one shrinks or ends.
+   Hosts annotated `tuist.dev/sandbox-avoid-for=<pool>` take new sandbox
+   work only when no other host can and empty for the pool's unseated floor;
+   if they still hold sessions, the rest of the fleet is out of sandbox room
+   (usually the disk budget).
 
 ### Linux sandboxes refused for room fleet-wide
 

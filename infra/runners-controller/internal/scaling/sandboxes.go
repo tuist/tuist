@@ -43,6 +43,11 @@ type SandboxAllocation struct {
 	// two cannot grow into the same free memory between observations. Nil
 	// when the host runs only one carve-out.
 	SiblingMemoryBytes *int64 `json:"sibling_memory_bytes,omitempty"`
+	// Avoid asks the server to place new sandboxes and remote execution VMs
+	// on this host only when no other host can take them: it is kept whole
+	// for a protected warm floor whose runner needs nearly all of it. The
+	// grant's room is otherwise unchanged, so placement never fails for it.
+	Avoid bool `json:"avoid,omitempty"`
 }
 
 func (c *Client) PublishSandboxAllocation(ctx context.Context, allocation SandboxAllocation) error {

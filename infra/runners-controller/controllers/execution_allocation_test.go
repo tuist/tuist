@@ -76,6 +76,18 @@ func TestExecutionWarmSlotsPacksTheFloorAndSkipsReservedHosts(t *testing.T) {
 	if got := executionWarmSlots(floored, 0); !maps.Equal(got, map[string]int32{"a.remote-execution": 1, "b.remote-execution": 0}) {
 		t.Fatalf("chart floors: got %v", got)
 	}
+	// b, which holds the most, is kept whole for a protected floor: the
+	// floor fills a first and reaches b only once a is full.
+	avoided := executionWorkersOf(daemons[:3], map[string]bool{"a": false, "b": false, "c": false}, defaultExecutionSlotBytes)
+	for i := range avoided {
+		avoided[i].avoided = avoided[i].daemon.node == "b"
+	}
+	if got := executionWarmSlots(avoided, 3); !maps.Equal(got, map[string]int32{"a.remote-execution": 3, "b.remote-execution": 0, "c.remote-execution": 0}) {
+		t.Fatalf("avoided host before others are full: got %v", got)
+	}
+	if got := executionWarmSlots(avoided, 9); !maps.Equal(got, map[string]int32{"a.remote-execution": 4, "b.remote-execution": 1, "c.remote-execution": 4}) {
+		t.Fatalf("avoided host after others are full: got %v", got)
+	}
 }
 
 // A worker with a vmm container keeps its carve-out bounds in its ConfigMap,
