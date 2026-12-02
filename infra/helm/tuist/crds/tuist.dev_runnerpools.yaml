@@ -262,11 +262,8 @@ spec:
                         runners from being reclaimed by sandbox carve-outs:
                         they are not reported as reclaimable and never
                         retired for a carve-out's growth, so a runner that
-                        fills a host keeps it whole. Each floor seat no idle
-                        runner holds yet closes a host to new sandbox work
-                        (annotation tuist.dev/sandbox-closed-for) until a
-                        runner seats. Warm runners above the floor stay
-                        reclaimable.
+                        fills a host keeps it whole. Warm runners above the
+                        floor stay reclaimable.
                     maxReplicas:
                       type: integer
                       default: 0

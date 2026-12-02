@@ -219,14 +219,7 @@ cancellable and leaves the reserve intact. See
     `autoscaling.protectFloorFromSandboxes` keeps its `minWarmPoolFloor`
     longest-standing idle runners out of both the retirement and the grant's
     reclaimable CPU and memory (`sandboxProtectedRunners`), so a shape that
-    fills a host (16 vCPU on 15 dedicated cores) keeps that many hosts whole.
-    For each floor seat no idle runner holds yet, the sandbox reporter closes
-    a host to new sandbox work (`controllers/sandbox_floor_hosts.go`): the
-    one with the least sandbox CPU that could seat the shape, annotated
-    `tuist.dev/sandbox-closed-for=<pool>`. Its grants keep the carve-outs at
-    what they hold and offer no CPU, and remote execution puts no warm slot
-    there, so the host empties as its sessions end. The annotation comes off
-    once the floor is seated. Retired runners are
+    fills a host (16 vCPU on 15 dedicated cores) keeps that many hosts whole. Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
     would otherwise retire another runner for it. While a growth waits, and
