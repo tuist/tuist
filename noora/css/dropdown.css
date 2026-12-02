@@ -19,13 +19,31 @@
     box-shadow: var(--noora-button-border-secondary);
     border: 0;
     border-radius: var(--noora-radius-3);
-    /* Primary at rest and while open, secondary under the pointer, and
-       tertiary when disabled. */
-    background: var(--noora-surface-background-primary);
+    /* The secondary Button's backgrounds: its resting one at rest and while
+       open, its hover one under the pointer, and its disabled one. */
+    background: var(--noora-button-background-secondary);
     padding: var(--noora-spacing-3) var(--noora-spacing-4);
     color: var(--noora-surface-label-primary);
     font: var(--noora-font-body-medium);
-    transition: background 150ms var(--noora-ease-hover);
+
+    /* The hover background fades in over the resting one, under the label
+       and icons, as on Button: a gradient can't animate into another, a
+       layer's opacity can. It starts 1px down so the top highlight, an inset
+       shadow painted under it, stays visible. */
+    position: relative;
+    isolation: isolate;
+
+    &::before {
+      position: absolute;
+      inset: 1px 0 0;
+      z-index: -1;
+      opacity: 0;
+      transition: opacity 150ms var(--noora-ease-hover);
+      pointer-events: none;
+      border-radius: inherit;
+      background: var(--noora-button-background-secondary-hover);
+      content: "";
+    }
 
     &[data-icon-only] {
       box-sizing: content-box;
@@ -63,7 +81,7 @@
 
     &:disabled {
       cursor: not-allowed;
-      background: var(--noora-surface-background-tertiary);
+      background: var(--noora-button-background-disabled);
       box-shadow: var(--noora-button-border-disabled);
 
       & [data-part="icon"] {
@@ -84,12 +102,15 @@
     }
 
     &:not(:disabled):hover {
-      background: var(--noora-surface-background-secondary);
       box-shadow: var(--noora-button-border-secondary);
+
+      &::before {
+        opacity: 1;
+      }
     }
 
-    &[data-state="open"]:not(:disabled) {
-      background: var(--noora-surface-background-primary);
+    &[data-state="open"]:not(:disabled)::before {
+      opacity: 0;
     }
 
     /* No ring when the trigger was focused after a click (see
@@ -153,10 +174,10 @@
   }
 
   /* The dark hover border outranks the rules above, so it leaves a keyboard
-     focus ring in place. */
+     focus ring, and a disabled trigger's border, in place. */
   html[data-theme="dark"]
     &
-    [data-part="trigger"]:not(:where(.noora-button)):hover:not(
+    [data-part="trigger"]:not(:where(.noora-button)):not(:disabled):hover:not(
       :focus-visible:not([data-pointer-focus])
     ) {
     box-shadow: var(--noora-button-border-secondary-hover);
@@ -238,9 +259,10 @@
       }
     }
 
+    /* The chevron sits a step behind the label and icon, as on Dropdown. */
     & [data-part="indicator"] {
       display: inline-flex;
-      color: var(--noora-surface-label-secondary);
+      color: var(--noora-surface-label-tertiary);
 
       & > div {
         display: inline-flex;

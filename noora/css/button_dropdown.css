@@ -21,7 +21,9 @@
   background: var(--noora-button-background-secondary);
   transition: box-shadow 150ms var(--noora-ease-hover);
 
-  html[data-theme="dark"] &:hover {
+  /* A disabled button keeps its disabled border under the pointer. */
+  html[data-theme="dark"]
+    &:hover:not(:has([data-part="main-button"]:disabled)) {
     box-shadow: var(--noora-button-border-secondary-hover);
   }
 
