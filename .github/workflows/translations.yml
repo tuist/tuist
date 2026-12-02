@@ -71,9 +71,9 @@ jobs:
 
       - name: Translate and open PR
         id: translate
-        uses: tuist/l10n@0.1.3
+        uses: tuist/l10n@0.1.4
         with:
-          version: 0.1.3
+          version: 0.1.4
           api-url: ${{ env.L10N_API_URL }}
           api-key: ${{ secrets.L10N_ATLAS_API_KEY }}
           # Translation memory/build caching is separate from Atlas inference.

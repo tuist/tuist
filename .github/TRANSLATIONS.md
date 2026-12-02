@@ -26,9 +26,12 @@ the workflow never merges it automatically.
 - Disable the Glossia app's translation automation for this repository before
   enabling this workflow so two engines cannot write the same catalogs.
 
-Atlas is only the inference relay. Translation memory through Struo is disabled
-in this workflow; root `struo.toml` remains the Atlas application's build-cache
-configuration and is not reused for translations.
+Atlas is only the inference relay. The action restores and saves `.l10n/cache`
+through GitHub Actions, including validated units when a later translation fails.
+Optional translation caching through Struo is disabled in this workflow; root
+`struo.toml` remains the Atlas application's build-cache configuration and is not
+reused for translations. The completion timeout defaults to 600 seconds and can
+be overridden with `L10N_REQUEST_TIMEOUT_SECONDS`.
 
 ## Lock migration and manual edits
 
@@ -52,7 +55,7 @@ generated branch without an API credential or local memory, and asserts zero
 changed paths, translated units, and cached units. This checks lock reuse, not
 just a warm translation cache.
 
-The l10n 0.1.3 action restores an open translation PR's outputs and locks before
+The l10n action restores an open translation PR's outputs and locks before
 translating. Its isolated three-way merge preserves newer main changes and
 rejects ownership changes or conflicts without modifying the checkout. Restored
 paths, including deletions, are included when updating the PR. An unchanged fresh
