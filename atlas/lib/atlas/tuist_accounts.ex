@@ -127,8 +127,10 @@ defmodule Atlas.TuistAccounts do
     "type" => "object",
     "properties" => %{
       "account_id" => @account_id,
-      "operation" => %{"type" => "string", "enum" => ~w(start cancel add_runner_items)},
-      # Only for cancel, when the account has no paid plan and so falls back to Air's caps.
+      "operation" => %{"type" => "string", "enum" => ~w(start cancel add_runner_items schedule_end)},
+      # Optional for start, required for schedule_end (null clears the end): when the trial ends on its own.
+      "ends_at" => %{"type" => ["string", "null"], "format" => "date-time"},
+      # For a cancel, or an ends_at, on an account with no paid plan, which then falls back to Air's caps.
       "confirm_air_limits" => %{"type" => "boolean"},
       "expected_revision" => %{"type" => "string", "minLength" => 1},
       "reason" => %{"type" => "string", "minLength" => 1, "maxLength" => 1000},
@@ -186,7 +188,8 @@ defmodule Atlas.TuistAccounts do
     trial_properties = %{
       "active" => %{"type" => "boolean"},
       "started_at" => nullable_string,
-      "ended_at" => nullable_string
+      "ended_at" => nullable_string,
+      "ends_at" => nullable_string
     }
 
     grant_properties = %{
@@ -219,7 +222,8 @@ defmodule Atlas.TuistAccounts do
       "runner_trial" => %{
         "type" => "object",
         "properties" => trial_properties,
-        "required" => Map.keys(trial_properties),
+        # A server that predates scheduled trial ends does not return ends_at.
+        "required" => Map.keys(trial_properties) -- ["ends_at"],
         "additionalProperties" => false
       },
       "prepaid_grants" => %{
@@ -491,7 +495,7 @@ defmodule Atlas.TuistAccounts do
 
     metadata =
       if is_map(args),
-        do: Map.take(args, ~w(operation confirm_air_limits expected_revision reason change_id)),
+        do: Map.take(args, ~w(operation ends_at confirm_air_limits expected_revision reason change_id)),
         else: %{}
 
     record("tuist_runner_trial.updated", user, account_id(args), metadata, result, opts)
