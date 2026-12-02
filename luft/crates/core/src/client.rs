@@ -297,13 +297,24 @@ impl MobileClient {
                 Ok(Value::Null)
             }
             "sign_out" => {
-                self.presence.disconnect(&mut HostSocket { host });
-                let push_unregister_failed = !self.push_unregister(host);
-                let profile = self.vault.active_profile_id.clone();
-                self.remove_active(host)?;
-                if let Some(profile) = profile {
-                    self.clear_store(&profile, host)?;
+                let index = match args.get("profile_id") {
+                    None => self
+                        .vault
+                        .profiles
+                        .iter()
+                        .position(|p| Some(&p.id) == self.vault.active_profile_id.as_ref()),
+                    Some(_) => Some(self.profile(args)?),
+                };
+                let Some(index) = index else {
+                    return Ok(json!({"push_unregister_failed":false}));
+                };
+                let profile = self.vault.profiles[index].id.clone();
+                if self.vault.active_profile_id.as_ref() == Some(&profile) {
+                    self.presence.disconnect(&mut HostSocket { host });
                 }
+                let push_unregister_failed = !self.push_unregister(index, host);
+                self.remove_profile(&profile, host)?;
+                self.clear_store(&profile, host)?;
                 Ok(json!({"push_unregister_failed":push_unregister_failed}))
             }
             "organizations" => self.organizations(host),
@@ -441,7 +452,7 @@ impl MobileClient {
             // by a handle the edge picks for each. Opening one refreshes the
             // bearer first, which the edge needs to open it.
             "live_connect" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
                 let id = text(args, "id")?;
                 // `inbox` follows the whole inbox: the server pushes when any
                 // of the person's threads in the account changes.
@@ -467,7 +478,7 @@ impl MobileClient {
             // A `diff` is stored here and never reaches the edge: `changed`
             // says the stored thread changed, so the edge reads it again.
             "live_receive" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
                 let account = self.account(index).to_string();
                 let mut out = self.live.receive(
                     text(args, "socket")?,
@@ -668,7 +679,7 @@ impl MobileClient {
                 {
                     return Err("The account changed. Reopen Saved Prompts.");
                 }
-                let index = self.active()?;
+                let index = self.profile(args)?;
                 let server = server_url(&self.vault.profiles[index].server)?;
                 crate::prompts::call(
                     &server,
@@ -688,7 +699,8 @@ impl MobileClient {
             "live_activity_starter_unregister" => self.live_activity_starter_unregister(args, host),
             "open_notification" => self.open_notification(args, host),
             "delete_account" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
+                let profile = self.vault.profiles[index].id.clone();
                 let handle = &self.vault.profiles[index].handle;
                 if !segment(handle) {
                     return Err("Invalid account");
@@ -698,7 +710,7 @@ impl MobileClient {
                     &format!("api/accounts/{handle}"),
                 );
                 self.api(index, "DELETE", url, host)?;
-                self.remove_active(host)?;
+                self.remove_profile(&profile, host)?;
                 Ok(Value::Null)
             }
             _ => Err("Unknown operation"),
@@ -1068,16 +1080,31 @@ impl MobileClient {
         Ok(())
     }
 
-    fn remove_active(&mut self, host: &mut dyn Host) -> Result<()> {
+    fn remove_profile(&mut self, profile: &str, host: &mut dyn Host) -> Result<()> {
         let mut next = self.vault.clone();
-        next.profiles
-            .retain(|p| Some(&p.id) != next.active_profile_id.as_ref());
-        next.active_profile_id = next
-            .profiles
-            .iter()
-            .find(|p| !p.rejected && !p.memberships_rejected)
-            .map(|p| p.id.clone());
+        next.profiles.retain(|p| p.id != profile);
+        if next.active_profile_id.as_deref() == Some(profile) {
+            next.active_profile_id = next
+                .profiles
+                .iter()
+                .find(|p| !p.rejected && !p.memberships_rejected)
+                .map(|p| p.id.clone());
+        }
         self.commit(next, host)
+    }
+
+    /// Settings may target a saved account without selecting it as the workspace.
+    fn profile(&self, args: &Value) -> Result<usize> {
+        match args.get("profile_id") {
+            None => self.active(),
+            Some(Value::String(id)) => self
+                .vault
+                .profiles
+                .iter()
+                .position(|p| p.id == *id)
+                .ok_or("Unknown profile"),
+            Some(_) => Err("Invalid profile"),
+        }
     }
 
     fn active(&self) -> Result<usize> {
@@ -1444,9 +1471,9 @@ impl MobileClient {
     }
 
     /// The person's AI subscriptions (`crate::ai_subscriptions`) with the
-    /// active profile's session.
+    /// selected settings profile's session (the active one by default).
     fn ai_subscriptions(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
-        let index = self.active()?;
+        let index = self.profile(args)?;
         let server = server_url(&self.vault.profiles[index].server)?;
         crate::ai_subscriptions::call(
             &server,
@@ -1460,11 +1487,11 @@ impl MobileClient {
         )
     }
 
-    /// MCP servers (`crate::mcp_servers`) with the active profile's session. A
+    /// MCP servers (`crate::mcp_servers`) with the selected profile's session. A
     /// sign-in started in another profile can't complete in this one, and
     /// stays pending for that profile unless this one starts its own.
     fn mcp_servers(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
-        let index = self.active()?;
+        let index = self.profile(args)?;
         let profile = self.vault.profiles[index].id.clone();
         let server = server_url(&self.vault.profiles[index].server)?;
         let mine = matches!(&self.mcp_authorization, Some((owner, _)) if *owner == profile);
@@ -1734,10 +1761,7 @@ impl MobileClient {
     /// registration the server wasn't told about stays live for as long as the
     /// grant could be refreshed. Returns whether this device is unregistered,
     /// so the edge can invalidate its device token when it isn't.
-    fn push_unregister(&mut self, host: &mut dyn Host) -> bool {
-        let Ok(index) = self.active() else {
-            return true;
-        };
+    fn push_unregister(&mut self, index: usize, host: &mut dyn Host) -> bool {
         let Some(installation) = self.vault.profiles[index].push_installation.clone() else {
             return true;
         };

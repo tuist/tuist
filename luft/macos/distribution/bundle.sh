@@ -34,6 +34,7 @@ ditto "$app_source" "$app"
 xcrun vtool -show-build "$app/Contents/MacOS/Luft" | grep -Eq 'platform MACOS$' || fail "Expected a macOS build"
 # Keep preview versions increasing without putting delivery metadata in cached outputs.
 "$plist" -c "Set :CFBundleVersion $(date +%s)" "$app/Contents/Info.plist"
+"$plist" -c 'Add :LuftPreviewUpdatesEnabled bool true' "$app/Contents/Info.plist"
 
 # Provider diagnostics may echo credentials; keep them in this private directory.
 op read 'op://tuist-apple-signing/Developer ID Application Certificate/certificate.p12' --out-file "$tmp/certificate.p12" > "$tmp/vault.log" 2>&1 || fail 'Could not read the Developer ID certificate'

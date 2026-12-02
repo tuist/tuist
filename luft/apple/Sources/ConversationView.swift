@@ -719,6 +719,10 @@ struct ConversationView: View {
                                 }
                             }
                             .foregroundStyle(Noora.labelPrimary)
+                            #if os(macOS)
+                                .frame(maxWidth: 360)
+                                .fixedSize(horizontal: false, vertical: true)
+                            #endif
                             #if os(iOS)
                             .padding(.horizontal, 20).padding(.vertical, 6)
                             .frame(minHeight: 44)
@@ -729,9 +733,7 @@ struct ConversationView: View {
                         .accessibilityHint("Session details")
                         .accessibilityIdentifier("session-details")
                     }
-                    #if os(iOS)
                     .sharedBackgroundHidden()
-                    #endif
                 }
             }
             .task { await snoozeChoices.follow(client) }

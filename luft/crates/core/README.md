@@ -408,6 +408,13 @@ list only the personal account. Generation advances on durable profile/selection
 membership commits, not on token rotation. Always render the returned view even
 when an operation reports an error.
 
+Account settings may pass an optional `profile_id` to all AI subscription, MCP,
+and organization prompt operations, `delete_account`, and `live_connect`/`live_receive`. It selects the
+saved identity's credentials without switching the workspace or navigation;
+omitting it preserves active-profile behavior. Unknown or invalid IDs fail rather
+than falling back to another account. Pass the same ID through authorization
+callbacks and live subscription refreshes.
+
 | Operation | Args | Data |
 | --- | --- | --- |
 | `snapshot` | none | null |
@@ -422,7 +429,7 @@ when an operation reports an error.
 | `cancel_sign_in` | none | null |
 | `switch_profile` | `id` | null |
 | `select_organization` | profile `id`, `name` (null or account handle selects personal account) | null |
-| `sign_out` | none | `{push_unregister_failed}`; unregisters the profile's push installation, best effort, then removes the active profile and selects the first eligible fallback. `push_unregister_failed` is true when the server couldn't be told, so the edge invalidates its device token |
+| `sign_out` | optional `profile_id` | `{push_unregister_failed}`; unregisters the profile's push installation, best effort, then removes that profile (the active one by default). Only removing the active profile selects the first eligible fallback. Expired profiles can be removed; signing out with no active profile is a no-op. `push_unregister_failed` is true when the server couldn't be told, so the edge invalidates its device token |
 | `organizations` | none | `[{id:<profile ID>,response:<raw organizations response>},…]` |
 | `threads` | optional nonempty `cursor` | `{available,reason,freshness,threads:[{…,state,section},…],next_cursor}`. `threads` is the whole stored inbox with threads started offline first (`pending: true`), and `freshness.state` is `live`, or `cached` (with `as_of`) or `never_loaded` when the network is unreachable. `thread`, `start_thread` and `send_message` answer from the store the same way offline; the two writes queue and return the conversation with `freshness.state` `queued`. Results come from `/api/accounts/{account}/threads`, where the account is the selected organization or, when none is selected, the personal account (as are `start_thread`, `thread` and `send_message`); `state` is `queued`, `running` (also `compacting` and `shipping`), `completed` (the server's `idle`), `failed` (also `interrupted`), `outcome_unknown` or null for statuses the core doesn't know, and `section` is `in_progress`, `recent` or `archived`; a repeated cursor ends paging; a first page without a cursor keeps the threads loaded after it and returns the stored `next_cursor` that continues after them (a thread that changed moves into the first page), unless the first page is the whole inbox, which replaces it; a 404 returns `available:false`, `reason:"disabled"` and no threads, and a 401/403 returns `available:false`, `reason:"sign_in_required"` (sign in again for expired/rejected credentials or newly required upstream scopes); neither replaces the stored inbox |
 | `cached_threads` | none | the selected account's inbox from the local store, without the network, shaped like `threads` |

@@ -9,6 +9,49 @@ struct PaletteItem: Decodable, Equatable {
     /// The internal route `navigate` opens.
     let url: String
     let unread: Int?
+
+    var icon: String {
+        switch (kind, id) {
+        case ("destination", "home"): "house"
+        case ("destination", "threads"): "bubble.left.and.bubble.right"
+        case ("destination", "lounges"), ("lounge", _): "number"
+        case ("destination", "dms"): "bubble.left.and.text.bubble.right"
+        case ("destination", "ops"): "square.stack.3d.up"
+        case ("destination", _): "person.crop.circle"
+        case ("action", _): "plus"
+        case ("dm", _): "person.2"
+        default: "bubble.left"
+        }
+    }
+
+    var kindLabel: LocalizedStringKey {
+        switch kind {
+        case "thread": "Thread"
+        case "lounge": "Lounge"
+        case "dm": "DM"
+        case "action": "Action"
+        default: "Go to"
+        }
+    }
+}
+
+extension AppClient {
+    /// Both native iOS search and the Mac palette use the core's matching and routing.
+    func searchWorkspace(_ query: String) async throws -> [PaletteItem] {
+        let labels = [
+            "home": String(localized: "Home"),
+            "threads": String(localized: "Threads"),
+            "lounges": String(localized: "Lounges"),
+            "dms": String(localized: "DMs"),
+            "profile": String(localized: "Profile"),
+            "ops": String(localized: "Ops"),
+            "new_conversation": String(localized: "New conversation"),
+        ]
+        let data = try await call("palette", ["query": query, "labels": labels])
+        return try JSONDecoder().decode(
+            [PaletteItem].self, from: JSONSerialization.data(withJSONObject: data["items"] ?? [])
+        )
+    }
 }
 
 /// ⌘K, as in Slack and the Tuist dashboard: type to jump to a destination, a thread,
@@ -16,8 +59,6 @@ struct PaletteItem: Decodable, Equatable {
 struct CommandPalette: View {
     let client: AppClient
     let close: () -> Void
-    /// Something was opened from the palette, as opposed to the palette being dismissed.
-    var picked: () -> Void = {}
     @State private var query = ""
     @State private var items: [PaletteItem] = []
     @State private var selection: String?
@@ -62,12 +103,13 @@ struct CommandPalette: View {
                     .frame(maxHeight: 380)
                     .fixedSize(horizontal: false, vertical: true)
                     .onChange(of: selection) { _, url in
-                        if let url { proxy.scrollTo(url) }
+                        if let url {
+                            proxy.scrollTo(url)
+                        }
                     }
                 }
             }
         }
-        // Full width less the margins on iPhone, where Search in the sidebar opens it.
         .frame(maxWidth: 580)
         .background(Noora.backgroundPrimary, in: RoundedRectangle(cornerRadius: 14))
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Noora.border))
@@ -92,7 +134,7 @@ struct CommandPalette: View {
         let selected = item.url == selection
         return Button { open(item) } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon(item))
+                Image(systemName: item.icon)
                     .frame(width: 20)
                     .foregroundStyle(selected ? Noora.labelPrimary : Noora.labelSecondary)
                 Text(verbatim: item.title ?? String(localized: "Untitled"))
@@ -107,7 +149,7 @@ struct CommandPalette: View {
                         .padding(.vertical, 1)
                         .background(Noora.primary, in: Capsule())
                 }
-                Text(kind(item))
+                Text(item.kindLabel)
                     .font(.callout)
                     .foregroundStyle(Noora.labelSecondary)
             }
@@ -117,32 +159,12 @@ struct CommandPalette: View {
             .background(selected ? Noora.backgroundTertiary : .clear, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
-        .onHover { if $0 { selection = item.url } }
+        .onHover {
+            if $0 {
+                selection = item.url
+            }
+        }
         .accessibilityAddTraits(selected ? .isSelected : [])
-    }
-
-    private func icon(_ item: PaletteItem) -> String {
-        switch (item.kind, item.id) {
-        case ("destination", "home"): "house"
-        case ("destination", "threads"): "bubble.left.and.bubble.right"
-        case ("destination", "lounges"), ("lounge", _): "number"
-        case ("destination", "dms"): "bubble.left.and.text.bubble.right"
-        case ("destination", "ops"): "square.stack.3d.up"
-        case ("destination", _): "person.crop.circle"
-        case ("action", _): "plus"
-        case ("dm", _): "person.2"
-        default: "bubble.left"
-        }
-    }
-
-    private func kind(_ item: PaletteItem) -> LocalizedStringKey {
-        switch item.kind {
-        case "thread": "Thread"
-        case "lounge": "Lounge"
-        case "dm": "DM"
-        case "action": "Action"
-        default: "Go to"
-        }
     }
 
     private func move(_ step: Int) -> KeyPress.Result {
@@ -154,18 +176,7 @@ struct CommandPalette: View {
 
     private func search() async {
         let query = query
-        let labels = [
-            "home": String(localized: "Home"),
-            "threads": String(localized: "Threads"),
-            "lounges": String(localized: "Lounges"),
-            "dms": String(localized: "DMs"),
-            "profile": String(localized: "Profile"),
-            "ops": String(localized: "Ops"),
-            "new_conversation": String(localized: "New conversation"),
-        ]
-        guard let data = try? await client.call("palette", ["query": query, "labels": labels]),
-              let list = data["items"],
-              let next = try? JSONDecoder().decode([PaletteItem].self, from: JSONSerialization.data(withJSONObject: list)),
+        guard let next = try? await client.searchWorkspace(query),
               // A slower answer for an earlier keystroke must not replace a newer one.
               !Task.isCancelled, query == self.query
         else { return }
@@ -176,7 +187,6 @@ struct CommandPalette: View {
     private func open(_ item: PaletteItem?) {
         guard let item else { return }
         close()
-        picked()
         if item.id == "new_conversation" {
             client.startConversation()
         } else {
