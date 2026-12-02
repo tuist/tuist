@@ -56,10 +56,10 @@ defmodule Tuist.Runners.VolumeAffinities do
   The prefetch listing places each repository's volumes on a few hosts
   (`VolumePlacement`), so the host that polls first is often not a holder. A
   poll that finds no work marks its Node idle for its pool (`note_idle/2`), and
-  one that is handed a job marks it busy. A non-holder then leaves a young job
-  to a holder with an idle runner, which takes it on its next poll, two seconds
-  later at most. With no idle holder the job goes out at once, so this never
-  makes a job wait for a busy host.
+  one that is handed a job marks it busy. A Node then leaves a young job to a
+  Node with an idle runner that holds more of the job's volumes, which takes it
+  on its next poll, two seconds later at most. With no such Node the job goes
+  out at once, so this never makes a job wait for a busy host.
   """
   alias Tuist.Environment
   alias Tuist.KeyValueStore
@@ -178,9 +178,9 @@ defmodule Tuist.Runners.VolumeAffinities do
   the head for far longer than the tolerance. Bounding head age from now caps
   the head's worst-case delay at `:tolerance_seconds`.
 
-  With `:fleet_name`, a job younger than the tolerance whose volumes this Node
-  holds none of is first left out while another Node of the pool that holds them
-  has an idle runner (`note_idle/2`), which takes it on its next poll.
+  With `:fleet_name`, a job younger than the tolerance is first left out while
+  another Node of the pool that holds more of its volumes than this one has an
+  idle runner (`note_idle/2`), which takes it on its next poll.
 
   Returns `nil` for an empty list or when every job was left out, else
   `{candidate, outcome}`. The outcome is
@@ -245,21 +245,25 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   defp idle_key(fleet_name, node_name), do: [:runner_idle_node, fleet_name, node_name]
 
-  # Drops the jobs, younger than the tolerance, that this Node holds none of the
-  # volumes of while another Node of the pool that does has an idle runner: that
-  # runner takes them on its next poll, warm.
+  # Drops the jobs, younger than the tolerance, of which another Node of the pool
+  # with an idle runner holds more volumes than this Node: that runner takes them
+  # on its next poll, with fewer of them cold. A Node that ran a repository's jobs
+  # without being placed to hold it keeps only the volumes those jobs downloaded,
+  # so holding some of a job's volumes does not make it the best Node for it.
   defp leave_to_idle_holders(candidates, _node_name, _custom, nil, _tolerance_seconds), do: candidates
 
   defp leave_to_idle_holders(candidates, node_name, custom, fleet_name, tolerance_seconds) do
     {kept, _idle_holders} =
       Enum.flat_map_reduce(candidates, nil, fn candidate, idle_holders ->
-        if head_overdue?(candidate, tolerance_seconds) or custom_resident?(custom, candidate) or
-             predicted_label_scopes(candidate) == [] do
+        scopes = MapSet.new(predicted_label_scopes(candidate))
+        held = held_count(custom, scopes)
+
+        if head_overdue?(candidate, tolerance_seconds) or held == MapSet.size(scopes) do
           {[candidate], idle_holders}
         else
           idle_holders = idle_holders || idle_holders(fleet_name, node_name)
 
-          if Enum.any?(idle_holders, &custom_resident?(&1, candidate)),
+          if Enum.any?(idle_holders, &(held_count(&1, scopes) > held)),
             do: {[], idle_holders},
             else: {[candidate], idle_holders}
         end
@@ -267,6 +271,8 @@ defmodule Tuist.Runners.VolumeAffinities do
 
     kept
   end
+
+  defp held_count(custom, scopes), do: custom |> MapSet.intersection(scopes) |> MapSet.size()
 
   defp idle_holders(fleet_name, node_name) do
     for node <- fleet_nodes(fleet_name),
@@ -452,8 +458,18 @@ defmodule Tuist.Runners.VolumeAffinities do
 
   # The head is overdue once it has been queued longer than the tolerance,
   # measured from now. Past that point affinity must stop passing it over.
-  defp head_overdue?(%{enqueued_at: %DateTime{} = head_enqueued_at}, tolerance_seconds) do
-    DateTime.diff(DateTime.utc_now(), head_enqueued_at, :second) > tolerance_seconds
+  # Queued means since the later of `enqueued_at` and the row's insertion: a
+  # Buildkite step that waited on earlier steps carries its build's
+  # `scheduled_at`, so it would otherwise arrive already overdue and never be
+  # left to a holder.
+  defp head_overdue?(%{enqueued_at: %DateTime{} = head_enqueued_at} = head, tolerance_seconds) do
+    queued_at =
+      case head do
+        %{inserted_at: %DateTime{} = inserted_at} -> Enum.max([head_enqueued_at, inserted_at], DateTime)
+        _ -> head_enqueued_at
+      end
+
+    DateTime.diff(DateTime.utc_now(), queued_at, :second) > tolerance_seconds
   end
 
   # Defensive: a head with no enqueue time can't be aged, so never treat it as
