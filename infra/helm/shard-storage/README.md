@@ -20,8 +20,9 @@ daemons that upload and restore archives. Never rename the bucket or delete
 it on an existing target, and include it in any store replacement.
 
 `archiveBudgetGiB` sets this store's shared budget for completed Orb and disk
-snapshot archives across all accounts: 500 GiB in production and 100 GiB in
-canary (the default). It is published to the server as `archive_budget_bytes`
+snapshot archives across all accounts: 100 GiB in canary (the default). The
+production Gravelines RustFS store (`shard-storage-rustfs`) sets 1,250 GiB
+with the same value. It is published to the server as `archive_budget_bytes`
 in the target JSON. Targets without that field keep the 100 GiB default.
 At the budget, new archives use account storage (Tigris by default); restores
 and deletes keep using the store recorded on the archive. This is a soft

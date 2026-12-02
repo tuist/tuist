@@ -599,7 +599,7 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   in the archive bucket of the in-rack store at the node's site (a shard
   storage target with an `archive_bucket`, recorded in `archive_store`), or
   in the account's storage when there is none available, the store's shared
-  `archive_budget_bytes` is reached (100 GiB by default, production 500 GiB,
+  `archive_budget_bytes` is reached (100 GiB by default, production Gravelines 1,250 GiB,
   canary 100 GiB), or the account has its own
   S3 storage. The sandboxd NetworkPolicy lets the daemon reach the store
   and the daemon drops guest traffic to its port. The row
