@@ -80,6 +80,7 @@ defmodule Tuist.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.0", override: true},
       {:jason, "~> 1.2"},
+      {:toml, "~> 0.7"},
       {:libcluster, "~> 3.5"},
       {:bandit, "~> 1.15", override: true},
       # Keep the production WebSocket adapter while qualifying storage changes;

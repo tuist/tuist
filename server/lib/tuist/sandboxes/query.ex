@@ -12,6 +12,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.RepositoryBoot
   alias Tuist.Sandboxes.RepositorySetups
   alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
@@ -60,23 +61,9 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
-  def run(:list_repository_setups, account, _params),
-    do: {:ok, %{repository_setups: account |> RepositorySetups.list() |> Enum.map(&RepositorySetups.serialize/1)}}
-
-  def run(:show_repository_setup, account, params) do
-    with {:ok, setup} <- repository_setup(account, params), do: {:ok, RepositorySetups.serialize(setup)}
-  end
-
-  def run(:put_repository_setup, account, params) do
-    with {:ok, setup} <- RepositorySetups.put(account, params["repository"], params["setup_script"]),
-         do: {:ok, RepositorySetups.serialize(setup)}
-  end
-
-  def run(:delete_repository_setup, account, params) do
-    with {:ok, setup} <- repository_setup(account, params),
-         {:ok, _deleted} <- RepositorySetups.delete(setup),
-         do: {:ok, %{repository: setup.repository, deleted: true}}
-  end
+  # The repositories whose committed `[sandbox.macos]` setup the server has
+  # read, for the dashboard.
+  def run(:list_repository_setups, account, _params), do: {:ok, RepositorySetups.list(account)}
 
   def run(:list, %Account{} = account, params) do
     with {:ok, page, size} <- pagination(params),
@@ -249,7 +236,12 @@ defmodule Tuist.Sandboxes.Query do
            ) do
       ClaudeCodeSnapshots.request_mac_build(source)
       held = kept(created)
-      if source, do: boot_device_in_background(held, started_by)
+
+      if source do
+        start_repository_setup(account, held, source, started_by)
+        boot_device_in_background(held, started_by)
+      end
+
       {:ok, sandbox(held)}
     end
   end
@@ -281,11 +273,6 @@ defmodule Tuist.Sandboxes.Query do
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
 
-  defp describe(:repository_setup_not_found),
-    do:
-      {:not_found, "not_found",
-       "The repository has no setup. Set one with PUT .../sandboxes/repository-setups/:owner/:repo."}
-
   defp describe(:repository_not_connected),
     do:
       {:unprocessable_entity, "repository_not_connected",
@@ -294,7 +281,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:no_repository_setup),
     do:
       {:unprocessable_entity, "no_repository_setup",
-       "Nothing prepares this repository's sandboxes on that platform: it has no repository setup (or, on Linux, no Claude Code environment has a setup script), or it is not connected to one of the account's projects."}
+       "Nothing prepares this repository's sandboxes on that platform: on macOS its tuist.toml at the root of the default branch names no [sandbox.macos] prebuild script (and no Claude Code environment has a macOS setup script), on Linux no Claude Code environment has a setup script, or it is not connected to one of the account's projects."}
 
   defp describe(:snapshot_build_in_progress),
     do:
@@ -553,6 +540,19 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # The repository's committed setup runs before the Mac's first command
+  # (`RepositoryBoot`), which waits for it. The create succeeds without it:
+  # the commands then run on a bare Mac.
+  defp start_repository_setup(account, sandbox, source, started_by) do
+    case RepositoryBoot.start(account, sandbox, source, started_by) do
+      {:error, reason} ->
+        Logger.warning("sandboxes: repository setup not started", sandbox_id: sandbox.id, reason: inspect(reason))
+
+      _started ->
+        :ok
+    end
+  end
+
   # A repository's Mac is a session's build machine, which tests on a
   # simulator next: it boots one while the session syncs and builds, after
   # starting the compilation cache proxy as the caller. The create succeeds
@@ -696,16 +696,4 @@ defmodule Tuist.Sandboxes.Query do
       has_previous_page: page > 1
     }
   end
-
-  defp repository_setup(account, %{"owner" => owner, "repo" => repo}) do
-    case RepositorySetups.get(account, "#{owner}/#{repo}") do
-      {:ok, setup} -> {:ok, setup}
-      {:error, :not_found} -> {:error, :repository_setup_not_found}
-    end
-  end
-
-  defp repository_setup(account, %{"repository" => repository}) when is_binary(repository),
-    do: repository_setup(account, Map.new(Enum.zip(["owner", "repo"], String.split(repository, "/", parts: 2))))
-
-  defp repository_setup(_account, _params), do: {:error, :invalid_parameters}
 end

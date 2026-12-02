@@ -40,20 +40,6 @@ defmodule Tuist.Sandboxes.Schemas do
     object(if(logs?, do: "RepositorySnapshotBuildDetails", else: "RepositorySnapshotBuild"), fields)
   end
 
-  def repository_setup,
-    do:
-      object("RepositorySetup", %{
-        repository: %Schema{type: :string, description: "The github.com `owner/name` the setup prepares Macs for."},
-        setup_script: %Schema{
-          type: :string,
-          description:
-            "The Bash script a builder Mac runs in the default branch's clone at `$HOME/work/<name>` before the snapshot is saved."
-        },
-        platform: %Schema{type: :string, description: "`darwin`: repository setups prepare Macs."},
-        inserted_at: timestamp(),
-        updated_at: timestamp()
-      })
-
   def sandbox do
     %Schema{
       title: "Sandbox",
@@ -165,7 +151,7 @@ defmodule Tuist.Sandboxes.Schemas do
       type: :string,
       pattern: "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
       description:
-        "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the repository has a setup (`PUT .../sandboxes/repository-setups/:owner/:repo`), or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; a repository nothing prepares boots bare."
+        "macOS only: the github.com repository (`owner/name`) the sandbox is for, connected to one of the account's projects. When the `tuist.toml` at the root of the repository's default branch has a `[sandbox.macos]` setup, or else a Linux Claude Code environment of the account has a macOS setup script, the sandbox boots from that repository's snapshot for its Xcode, with the default branch cloned to `$HOME/work/<name>`, the prebuild script run and the project built there, so the first `tuist sandbox sync` sends only what changed. Without a snapshot it boots bare and one is built for the next sandbox; with a committed setup, the sandbox then clones and runs the prebuild itself before its first command. Its committed `boot` script runs before its first command after every cold boot. A repository nothing prepares boots bare."
     })
   end
 
@@ -215,13 +201,6 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def response(:show_snapshot_build), do: snapshot_build(true)
   def response(:create_snapshot_build), do: snapshot_build()
-
-  def response(:list_repository_setups), do: object("RepositorySetups", %{repository_setups: array(repository_setup())})
-
-  def response(action) when action in [:show_repository_setup, :put_repository_setup], do: repository_setup()
-
-  def response(:delete_repository_setup),
-    do: object("RepositorySetupDeleted", %{repository: %Schema{type: :string}, deleted: boolean()})
 
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
@@ -384,7 +363,7 @@ defmodule Tuist.Sandboxes.Schemas do
         type: :string,
         enum: ["darwin", "linux"],
         description:
-          "`darwin` (default) builds the Mac snapshot with the repository's setup; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
+          "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
       },
       xcode_version: %Schema{
         type: :string,
@@ -394,24 +373,6 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
-  defp fields(:list_repository_setups), do: %{}
-
-  defp fields(:put_repository_setup) do
-    %{
-      repository: repository_input(),
-      setup_script: %Schema{
-        type: :string,
-        minLength: 1,
-        maxLength: 65_536,
-        description:
-          "Bash, run in the clone of the default branch at `$HOME/work/<name>` on a builder Mac, signed in to the account's cache. Build the project here (for the simulator the session will use) so the Macs boot with its build products."
-      }
-    }
-  end
-
-  defp fields(action) when action in [:show_repository_setup, :delete_repository_setup],
-    do: %{repository: repository_input()}
-
   defp fields(_action) do
     %{sandbox_id: uuid()}
   end
@@ -419,12 +380,6 @@ defmodule Tuist.Sandboxes.Schemas do
   defp required(action) when action in [:list, :analytics, :create, :list_snapshot_builds], do: [:account_handle]
   defp required(:show_snapshot_build), do: [:account_handle, :build_id]
   defp required(:create_snapshot_build), do: [:account_handle, :repository]
-  defp required(:list_repository_setups), do: [:account_handle]
-  defp required(:put_repository_setup), do: [:account_handle, :repository, :setup_script]
-
-  defp required(action) when action in [:show_repository_setup, :delete_repository_setup],
-    do: [:account_handle, :repository]
-
   defp required(:boot_device), do: [:account_handle, :sandbox_id, :device]
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
   defp required(_action), do: [:account_handle, :sandbox_id]

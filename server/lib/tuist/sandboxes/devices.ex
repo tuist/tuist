@@ -161,7 +161,14 @@ defmodule Tuist.Sandboxes.Devices do
   command's credential, as for their own commands).
   """
   def boot_in_background(%Sandbox{platform: :darwin} = sandbox, started_by \\ nil) do
-    params = %{command: "/bin/bash", args: ["-c", @background_boot_script], timeout_ms: to_timeout(minute: 5)}
+    # It boots the simulator while the repository's setup runs.
+    params = %{
+      command: "/bin/bash",
+      args: ["-c", @background_boot_script],
+      timeout_ms: to_timeout(minute: 5),
+      await_setup: false
+    }
+
     Commands.start(sandbox, if(started_by, do: Map.put(params, :started_by, started_by), else: params))
   end
 

@@ -575,25 +575,45 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   minute until the build expires. Anything else logs the output's tail, deletes the
   builder and fails the build. Never save a sandbox a session used: every
   later session of the environment boots from the snapshot.
-- `Tuist.Sandboxes.RepositorySetups`: a repository plus the macOS setup
-  script that prepares the Macs any caller of the sandbox API creates for it
-  (`Query.run(:create)` with `repository`: MCP, the Tuist Mac plugin, the
-  CLI), stored as an agent environment of kind `:repository_setup`
-  (`repository`, `macos_setup_script`, no Anthropic columns; one per account
-  and repository, partial unique index). Nothing that runs Claude Code or
-  Managed Agents reads it: `Sandboxes.list_agent_environments/1` and
-  `get_agent_environment/2` leave it out and `create_changeset/2` refuses the
-  kind. `ClaudeCodeSnapshots.mac_source/3` takes a repository's setup first
-  and then only it (an environment's snapshots of that repository are not
-  used), and the snapshot pipeline, `RepositorySnapshotBuild` history and
-  `refresh_mac_snapshots/0` serve it like a Linux environment's
-  `macos_setup_script` (`mac_build?/2`; its snapshots supersede per template).
-  Saving one starts the default Xcode's build. Only administrators set, list or
-  delete one (the script runs with the account's CI cache access); members and
-  `account:sandboxes:write` tokens start explicit builds
-  (`POST .../snapshot-builds`, `ClaudeCodeSnapshots.start_snapshot_build/4`),
-  which delete the key's `failed` row first, so an explicit request retries at
-  once, and answer `snapshot_build_in_progress` (409) while one runs.
+- `Tuist.Sandboxes.RepositorySetups`: a repository's committed sandbox
+  setup, the `[sandbox.macos]` table (`prebuild`, `boot`: executable paths
+  relative to the root) of the `tuist.toml` at the root of its default
+  branch, read through the account's GitHub App installation (`config/2`,
+  cached a minute; errors are not cached). Never add a server-stored script
+  again: the setup lives in the repository (Marek's decision, 2026-12).
+  `sync/3` keeps an agent environment of kind `:repository_setup`
+  (`repository`, `macos_setup_script` = `prebuild_command/1`, the command
+  that runs the committed `prebuild` with `TUIST_SANDBOX_SNAPSHOT=1`; one per
+  account and repository, partial unique index) in line with it, and deletes
+  it with its snapshots once the file drops `prebuild`. Nothing that runs
+  Claude Code or Managed Agents reads it: `Sandboxes.list_agent_environments/1`
+  and `get_agent_environment/2` leave it out and `create_changeset/2` refuses
+  the kind. `ClaudeCodeSnapshots.mac_source/3` takes a repository's committed
+  setup first and then only it (an environment's snapshots of that
+  repository are not used); when GitHub cannot be read the last row stands
+  in, without `boot`. The snapshot pipeline, `RepositorySnapshotBuild`
+  history and `refresh_mac_snapshots/0` serve the row like a Linux
+  environment's `macos_setup_script` (`mac_build?/2`). The snapshot key
+  hashes the command, i.e. the path, not the script's contents: an edited
+  script is picked up by the next refresh (default branch moved) or an
+  explicit build. Members and `account:sandboxes:write` tokens start
+  explicit builds (`POST .../snapshot-builds`,
+  `ClaudeCodeSnapshots.start_snapshot_build/4`), which delete the key's
+  `failed` row first, so an explicit request retries at once, and answer
+  `snapshot_build_in_progress` (409) while one runs.
+- `Tuist.Sandboxes.RepositoryBoot`: what a Mac created for a repository with
+  a committed setup runs. `Query.run(:create)` starts its setup command as
+  the caller with the sandbox's own ID: it writes `boot` to
+  `~/.tuist-sandbox/boot` and, on a Mac that missed the snapshot, clones the
+  default branch to `~/work/<name>` with a scoped read token (unset before
+  the script), runs `prebuild` and records the clone like a snapshot build
+  (`ClaudeCodeSnapshots.record_clone_script/0`). `Commands.launch/4`
+  prepends `wait_script/1` to every other Mac command (not to the setup
+  command, nor to `await_setup: false` ones such as
+  `Devices.boot_in_background/2`): it waits on the setup command's directory,
+  tails its output to stderr, then runs `boot` once per `kern.boottime`
+  under a `mkdir` lock with a two-minute alarm. Pauses keep memory, so only
+  cold boots (archive restores) run `boot` again.
 - `Tuist.Sandboxes.Archives`: the archive tier of paused Amp Orbs,
   Claude Code sessions' sandboxes, legacy Tuist threads' sandboxes (provider
   environment `threads/<id>`, retained for offline conversation export)

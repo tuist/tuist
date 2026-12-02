@@ -18,9 +18,10 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
   sessions create with the `create_sandbox` MCP tool for a repository.
 
   A `:repository_setup` (`Tuist.Sandboxes.RepositorySetups`) is no Anthropic
-  environment: it holds one `repository` and the `macos_setup_script` that
-  prepares the Macs any caller of the sandbox API creates for it, the same
-  way. No Claude Code or Managed Agents code reads it.
+  environment: it holds one `repository` and, as `macos_setup_script`, the
+  command that runs the `prebuild` its `tuist.toml` names, which prepares the
+  Macs any caller of the sandbox API creates for it the same way. No Claude
+  Code or Managed Agents code reads it.
 
   `anthropic_api_key` (also Cloak-encrypted) is the organization API key
   the server uses to start sessions on the environment. Instead of a key, an
@@ -149,7 +150,7 @@ defmodule Tuist.Sandboxes.AgentEnvironment do
 
   @doc """
   A repository setup: the account, the repository's connected `owner/name`
-  and its macOS setup script. Its Macs take the default macOS shape and pick
+  and the command that runs its committed `prebuild`. Its Macs take the default macOS shape and pick
   their Xcode when they are created.
   """
   def repository_setup_changeset(agent_environment, attrs) do

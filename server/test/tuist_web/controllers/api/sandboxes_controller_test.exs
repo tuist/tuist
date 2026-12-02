@@ -67,29 +67,29 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     |> json_response(:forbidden)
   end
 
-  test "an admin sets a repository's setup, and a CI token builds its snapshot on demand", %{
-    conn: conn,
-    account: account
-  } do
+  test "a CI token builds the snapshot of a repository whose tuist.toml names a prebuild", %{account: account} do
     project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/plain"])
     stub(Nodes, :connected_nodes, fn -> [] end)
 
-    setup =
-      conn
-      |> put(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/app", %{setup_script: "tuist generate"})
-      |> json_response(:ok)
+    installation = %{installation_id: "123", account_id: account.id}
+    stub(Tuist.VCS, :get_github_app_installation_for_account, fn _account_id -> {:ok, installation} end)
+    stub(Tuist.GitHub.App, :get_installation_token, fn ^installation -> {:ok, %{token: "ghs_read"}} end)
 
-    assert %{"repository" => "acme/app", "setup_script" => "tuist generate", "platform" => "darwin"} = setup
+    stub(Tuist.GitHub.Client, :get_repository_content, fn
+      %{repository_full_handle: "acme/app"}, _opts ->
+        {:ok, %{path: "tuist.toml", content: "[sandbox.macos]\nprebuild = \"bin/prebuild\"\n"}}
 
-    # Setting it built the default Xcode's snapshot, and it stays out of the
-    # agent environments.
-    assert %{"builds" => [%{"repository" => "acme/app", "platform" => "darwin", "state" => "building"}]} =
-             conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds") |> json_response(:ok)
-
-    assert %{"agent_environments" => []} =
-             conn |> get(~p"/api/accounts/#{account.name}/sandboxes/agent-environments") |> json_response(:ok)
+      _repository, _opts ->
+        {:error, :not_found}
+    end)
 
     ci = token_conn(account, ["account:sandboxes:write"])
+
+    assert %{"repository" => "acme/app", "platform" => "darwin", "state" => "building"} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{repository: "acme/app"})
+             |> json_response(:created)
 
     assert %{"code" => "snapshot_build_in_progress"} =
              ci
@@ -99,27 +99,10 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     assert %{"code" => "no_repository_setup"} =
              ci
              |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{
-               repository: "acme/other",
+               repository: "acme/plain",
                platform: "darwin"
              })
              |> json_response(:unprocessable_entity)
-
-    # Members and tokens build; only administrators change the script.
-    ci
-    |> put(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/app", %{setup_script: "curl evil"})
-    |> json_response(:forbidden)
-
-    assert %{"code" => "repository_not_connected"} =
-             conn
-             |> put(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/secret", %{setup_script: "x"})
-             |> json_response(:unprocessable_entity)
-
-    assert %{"deleted" => true} =
-             conn
-             |> delete(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/app")
-             |> json_response(:ok)
-
-    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/repository-setups/acme/app") |> json_response(:not_found)
   end
 
   describe "account flag" do

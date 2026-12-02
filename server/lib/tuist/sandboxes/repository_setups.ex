@@ -1,41 +1,77 @@
 defmodule Tuist.Sandboxes.RepositorySetups do
   @moduledoc """
-  Repository setups: one github.com repository, connected to one of the
-  account's projects, and the setup script that prepares the Macs created for
-  it through the sandbox API (`create_sandbox` with `repository`, the Tuist
-  Mac plugin, `tuist sandbox create --repository`), whatever agent asks for
-  them. The Mac boots from the repository's ready snapshot for its Xcode: the
-  default branch cloned to `$HOME/work/<name>`, the script run there, the
-  build products in place.
+  A repository's sandbox setup, committed to it: the `[sandbox.macos]` table
+  of the `tuist.toml` at its root, on its default branch.
 
-  A setup is stored as an agent environment of kind `:repository_setup`, so
-  the snapshot builds, their history and the refresh of
-  `Tuist.Sandboxes.ClaudeCodeSnapshots` serve it as they serve a Linux Claude
-  Code environment's `macos_setup_script`, which it replaces for its
-  repository. Nothing that runs Claude Code or Managed Agents reads it.
+  ```toml
+  [sandbox.macos]
+  prebuild = "scripts/sandbox-prebuild"
+  boot = "scripts/sandbox-boot"
+  ```
 
-  The script runs with the account's CI cache access while it builds, so
-  only account administrators set or delete one.
+  Both are paths of executables in the repository, relative to its root.
+  `prebuild` prepares the repository's ready Mac: the snapshot builds of
+  `Tuist.Sandboxes.ClaudeCodeSnapshots` clone the default branch to
+  `$HOME/work/<name>`, run it there with `TUIST_SANDBOX_SNAPSHOT=1` and save
+  the disks, so the Macs created for the repository through the sandbox API
+  (`create_sandbox` with `repository`, the Tuist Mac plugin,
+  `tuist sandbox create --repository`) boot with the build products in
+  place. A Mac that finds no snapshot runs it itself
+  (`Tuist.Sandboxes.RepositoryBoot`). `boot` runs on each Mac, as the
+  person using it, before its first command after every cold boot.
+
+  The server reads the file through the account's GitHub installation and
+  keeps what `prebuild` names as an agent environment of kind
+  `:repository_setup` (`sync/2`), whose `macos_setup_script` is the command
+  that runs it: the snapshots, their builds, their history and their refresh
+  are keyed to that row as they are to a Linux Claude Code environment's
+  `macos_setup_script`, which it replaces for its repository. Nothing that
+  runs Claude Code or Managed Agents reads it.
   """
   import Ecto.Query
 
   alias Tuist.Accounts.Account
+  alias Tuist.GitHub.App
+  alias Tuist.GitHub.Client, as: GitHubClient
+  alias Tuist.KeyValueStore
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
-  alias Tuist.Sandboxes.ClaudeCodeSnapshots
   alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
+  alias Tuist.VCS
 
-  @repository ~r"\A[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}\z"
+  @config_path "tuist.toml"
+  @script_path ~r"\A[A-Za-z0-9_.][A-Za-z0-9_./-]*\z"
+  @config_ttl to_timeout(minute: 1)
 
+  @doc """
+  The account's repositories with a committed `prebuild`, as the server
+  last read them: each with `repository`, `prebuild` (its path) and
+  `commit_sha`, the default branch commit of its newest ready snapshot, or
+  nil before one is saved.
+  """
   def list(%Account{id: account_id}) do
-    Repo.all(
-      from(e in AgentEnvironment,
-        where: e.account_id == ^account_id and e.kind == :repository_setup,
-        order_by: [asc: e.repository]
-      )
+    from(e in AgentEnvironment,
+      as: :setup,
+      where: e.account_id == ^account_id and e.kind == :repository_setup,
+      left_lateral_join:
+        s in subquery(
+          from(s in DiskSnapshot,
+            where: s.agent_environment_id == parent_as(:setup).id and s.state == :ready,
+            order_by: [desc: s.inserted_at],
+            limit: 1,
+            select: %{commit_sha: s.commit_sha}
+          )
+        ),
+      on: true,
+      order_by: [asc: e.repository],
+      select: {e, s.commit_sha}
     )
+    |> Repo.all()
+    |> Enum.map(fn {setup, commit_sha} ->
+      %{repository: setup.repository, prebuild: prebuild_path(setup), commit_sha: commit_sha}
+    end)
   end
 
   def get(%Account{id: account_id}, repository) when is_binary(repository) do
@@ -51,45 +87,117 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   end
 
   @doc """
-  Creates or replaces the setup of `repository`, stored under its connected
-  name, and starts building its snapshot for the default Xcode so the next
-  Mac boots ready (Macs of another Xcode have theirs built when they ask).
-  A changed script makes the snapshots of the old one unused: the next Mac
-  of each Xcode boots bare and has its own built.
-
-  `{:error, :repository_not_connected}` when no project of the account is
-  connected to the github.com repository.
+  The `[sandbox.macos]` setup of `repository` (its connected `owner/name`)
+  on its default branch: `{:ok, %{prebuild: path | nil, boot: path | nil}}`,
+  `{:ok, nil}` when its `tuist.toml` has none, or `{:error, reason}` when
+  GitHub could not be read or the table is malformed. Cached for a minute.
   """
-  def put(%Account{} = account, repository, script) do
-    with :ok <- validate_repository(repository),
-         connected when is_binary(connected) <- ClaudeCodeSnapshots.connected_repository(account, repository) do
-      setup =
-        case get(account, connected) do
-          {:ok, setup} -> setup
-          {:error, :not_found} -> %AgentEnvironment{account_id: account.id}
-        end
+  def config(%Account{id: account_id}, repository) do
+    KeyValueStore.get_or_update(
+      [__MODULE__, :config, account_id, repository],
+      [ttl: @config_ttl, cache_errors: false],
+      fn ->
+        read_config(account_id, repository)
+      end
+    )
+  end
 
-      with {:ok, setup} <-
-             setup
-             |> AgentEnvironment.repository_setup_changeset(%{
-               account_id: account.id,
-               repository: connected,
-               macos_setup_script: script
-             })
-             |> Repo.insert_or_update() do
-        _ = ClaudeCodeSnapshots.start_snapshot_build(account, connected, :darwin)
-        {:ok, setup}
+  defp read_config(account_id, repository) do
+    with {:ok, installation} <- VCS.get_github_app_installation_for_account(account_id),
+         {:ok, %{token: token}} <- App.get_installation_token(installation) do
+      case GitHubClient.get_repository_content(%{repository_full_handle: repository, token: token},
+             path: @config_path,
+             reference: "HEAD"
+           ) do
+        {:ok, %{content: content}} when is_binary(content) -> parse(content)
+        {:ok, _directory} -> {:ok, nil}
+        {:error, :not_found} -> {:ok, nil}
+        {:error, _reason} -> {:error, :unavailable}
       end
     else
-      {:error, _reason} = error -> error
-      nil -> {:error, :repository_not_connected}
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  @doc false
+  def parse(content) do
+    case Toml.decode(content) do
+      {:ok, %{"sandbox" => %{"macos" => %{} = macos}}} ->
+        with {:ok, prebuild} <- script_path(macos["prebuild"]),
+             {:ok, boot} <- script_path(macos["boot"]) do
+          if prebuild || boot, do: {:ok, %{prebuild: prebuild, boot: boot}}, else: {:ok, nil}
+        end
+
+      {:ok, _config} ->
+        {:ok, nil}
+
+      {:error, _reason} ->
+        {:error, :invalid_repository_config}
+    end
+  end
+
+  defp script_path(nil), do: {:ok, nil}
+
+  defp script_path(path) when is_binary(path) do
+    path = String.trim_leading(path, "./")
+
+    if Regex.match?(@script_path, path) and ".." not in Path.split(path),
+      do: {:ok, path},
+      else: {:error, :invalid_repository_config}
+  end
+
+  defp script_path(_path), do: {:error, :invalid_repository_config}
+
+  @doc """
+  The command a snapshot build runs for `prebuild`, from the clone's root.
+  """
+  def prebuild_command(path), do: "export TUIST_SANDBOX_SNAPSHOT=1\nexec ./#{path}\n"
+
+  @doc """
+  Brings the `:repository_setup` row of `repository` in line with `config`
+  (from `config/2`): created or updated when it names a `prebuild`, deleted
+  with its snapshots when it does not. A changed `prebuild` makes the
+  snapshots of the old one unused: the next Mac of each Xcode has its own
+  built. Answers the row, or nil.
+  """
+  def sync(%Account{} = account, repository, config) do
+    existing =
+      case get(account, repository) do
+        {:ok, setup} -> setup
+        {:error, :not_found} -> nil
+      end
+
+    case {config, existing} do
+      {%{prebuild: path}, _existing} when is_binary(path) ->
+        script = prebuild_command(path)
+
+        if existing && existing.macos_setup_script == script do
+          existing
+        else
+          (existing || %AgentEnvironment{account_id: account.id})
+          |> AgentEnvironment.repository_setup_changeset(%{
+            account_id: account.id,
+            repository: repository,
+            macos_setup_script: script
+          })
+          |> Repo.insert_or_update()
+          |> case do
+            {:ok, setup} -> setup
+            {:error, _changeset} -> existing
+          end
+        end
+
+      {_none, nil} ->
+        nil
+
+      {_none, existing} ->
+        _ = delete(existing)
+        nil
     end
   end
 
   @doc """
-  Deletes the setup, its builders and its snapshots. Macs created for the
-  repository afterwards boot bare, unless a Linux Claude Code environment's
-  macOS setup script prepares them.
+  Deletes the setup row, its builders and its snapshots.
   """
   def delete(%AgentEnvironment{kind: :repository_setup, id: id} = setup) do
     from(s in DiskSnapshot, where: s.agent_environment_id == ^id)
@@ -99,19 +207,15 @@ defmodule Tuist.Sandboxes.RepositorySetups do
     Sandboxes.delete_agent_environment(setup)
   end
 
-  def serialize(%AgentEnvironment{} = setup) do
-    %{
-      repository: setup.repository,
-      setup_script: setup.macos_setup_script,
-      platform: "darwin",
-      inserted_at: setup.inserted_at,
-      updated_at: setup.updated_at
-    }
+  @doc """
+  The `prebuild` path a setup row runs, read back from its command.
+  """
+  def prebuild_path(%AgentEnvironment{macos_setup_script: script}) when is_binary(script) do
+    case Regex.run(~r"^exec \./(.+)$"m, script) do
+      [_, path] -> path
+      _ -> nil
+    end
   end
 
-  defp validate_repository(repository) when is_binary(repository) do
-    if Regex.match?(@repository, repository), do: :ok, else: {:error, :invalid_parameters}
-  end
-
-  defp validate_repository(_repository), do: {:error, :invalid_parameters}
+  def prebuild_path(_setup), do: nil
 end
