@@ -35,6 +35,45 @@ use tuist_cas_plugin::upstream_path;
 
 // --- The behaviour under test --------------------------------------------------
 
+#[test]
+fn a_ci_put_returns_with_its_upload_still_spooled() {
+    const CHILD: &str = "TUIST_BACKGROUND_UPLOAD_TEST";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "a_ci_put_returns_with_its_upload_still_spooled", "--nocapture"])
+            .env(CHILD, "1")
+            .env("CI", "1")
+            .env_remove("TUIST_CAS_DRAINED_STORE")
+            .status()
+            .expect("run CI upload test");
+        assert!(status.success());
+        return;
+    }
+    let Some(env) = Fixture::new("background-upload") else { return };
+    std::env::set_var("TUIST_CAS_UPLOAD", "true");
+    let cas = PluginCas::open(env._store.path());
+    let value = cas.store_object(b"a newly compiled output");
+    let key = cas.key_digest(b"background-upload");
+
+    cas.actioncache_put(&key, value).expect("local put succeeds before remote publication");
+
+    assert_eq!(cas.actioncache_get(&key).0, LLCAS_LOOKUP_RESULT_SUCCESS);
+    let records: Vec<_> = std::fs::read_dir(env._store.path().join("tuist-spool"))
+        .expect("durable publication spool")
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(records.len(), 1, "uploads must be queued, not disabled");
+    let requests = env.proxy.seen.lock().unwrap();
+    assert!(
+        requests.iter().any(|(op, _)| *op == tuist_cas_plugin::proxy_proto::OP_PUBLISH),
+        "the proxy must be notified to upload the spooled result"
+    );
+    assert!(
+        requests.iter().all(|(op, _)| *op != tuist_cas_plugin::proxy_proto::OP_PUBLISH_WAIT),
+        "a compiler put must not wait for remote publication on CI"
+    );
+}
+
 /// The defect: the association survives, its root does not, and the get is the
 /// only place that can notice before the compiler does.
 #[test]
