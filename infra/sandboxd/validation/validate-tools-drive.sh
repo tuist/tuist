@@ -253,7 +253,7 @@ grep -q '"GET /archive HTTP' "$evidence/store.log"
 
 stop_daemon
 for id in cloned archived; do
-  grep -q 'sbx-boot: bound 5 guest binaries' "$evidence/sbx-boot-$id.log" \
+  grep -q "sbx-boot: bound ${#binaries[@]} guest binaries" "$evidence/sbx-boot-$id.log" \
     || { echo "$id's cold boot did not bind the drive's binaries"; exit 1; }
 done
 echo "PASS: template $template runs every guest binary from the read-only tools drive, with none left in its rootfs, from its shape snapshot, across a warm pause and resume, and cold booted from a disk snapshot (with a cache drive) and from its archive."
