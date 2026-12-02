@@ -75,6 +75,14 @@
   fails after a long wait), which become typed errors. MCP's
   `get_sandbox_screenshot` (`Tuist.Sandboxes.Devices`) returns a scaled JPEG
   with the same checks; keep the two scripts' device matching in step.
+- `port-forward` (`SandboxPortForward`) listens on `127.0.0.1` (`PORT` or
+  `LOCAL:SANDBOX`, local `0` picks a free port) and opens one WebSocket per
+  accepted connection to `GET .../sandboxes/:id/ports/:port/connect`, whose
+  binary frames carry that connection; each takes a fresh bearer token, so a
+  long forward outlives one token. A WebSocket has no half close, so either
+  side's end of stream closes both. It refuses non-macOS sandboxes before
+  listening; the server answers `ports_unsupported` for them and for hosts
+  without a port relay. It runs until interrupted.
 - `sync` (`SandboxSync`) mirrors the worktree's non-ignored files one way, file
   by file, like Amp's Mac satellites, to `$HOME/work/<name>` by default, where
   `<name>` comes from the `origin` remote's URL (else the directory's): a
