@@ -83,6 +83,28 @@ defmodule Tuist.MCP.Events.Catalog do
       |> then(fn props ->
         if name in @account_events, do: props, else: Map.put(props, "project_handle", %{"type" => "string"})
       end)
+      |> then(fn props ->
+        if name == "pulse_symptom.opened" do
+          props
+          |> Map.drop(~w(service kind key))
+          |> Map.put("untrusted", %{
+            "type" => "object",
+            "properties" => %{
+              "type" => %{"const" => "untrusted_json"},
+              "value" => %{
+                "type" => "object",
+                "properties" => Map.new(~w(service kind key), &{&1, %{"type" => "string", "maxLength" => 200}}),
+                "required" => ~w(service kind key),
+                "additionalProperties" => false
+              }
+            },
+            "required" => ["type", "value"],
+            "additionalProperties" => false
+          })
+        else
+          props
+        end
+      end)
 
     %{
       "name" => name,

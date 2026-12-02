@@ -22,6 +22,7 @@ defmodule Tuist.MCP.Events.Subscription do
     belongs_to :account, Account
     belongs_to :project, Project
     field :event_name, :string
+    field :protocol, Ecto.Enum, values: [:legacy, :extension], default: :legacy
     field :callback_url, Binary
     field :signing_secret, Binary
     field :refresh_before, :utc_datetime
@@ -43,6 +44,7 @@ defmodule Tuist.MCP.Events.Subscription do
       :account_id,
       :project_id,
       :event_name,
+      :protocol,
       :callback_url,
       :signing_secret,
       :refresh_before
