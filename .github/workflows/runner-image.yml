@@ -92,7 +92,7 @@ jobs:
           fi
           # Xcode bundles need the bigger job disk, as in runner-image-release.yml.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-*-macos-27) DISK_SIZE_GB=260 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           # `runner_version` is passed only when the dispatch input is
           # non-empty; otherwise packer falls back to the Renovate-tracked
           # default in runner.pkr.hcl. Duplicating that default here is how

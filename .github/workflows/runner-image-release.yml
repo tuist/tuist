@@ -200,7 +200,7 @@ jobs:
           # bundle-prerelease holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*-macos-27) DISK_SIZE_GB=260 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
@@ -306,7 +306,7 @@ jobs:
           # bundle-prerelease holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*-macos-27) DISK_SIZE_GB=260 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \

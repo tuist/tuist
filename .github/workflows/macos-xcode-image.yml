@@ -152,10 +152,12 @@ jobs:
             27) name=macos-golden-gate-xcode; base=ghcr.io/cirruslabs/macos-golden-gate-base:latest; disk_size_gb=200 ;;
             *) echo "::error::macos_version must be 26 or 27, not ${MACOS_VERSION}"; exit 1 ;;
           esac
-          # A bundle's runner image is 240 GB (runner-image-release.yml), so
-          # a Golden Gate bundle is sized at 240 GB from its first Xcode on:
-          # a single-Xcode Golden Gate image cannot grow into one.
-          if [ "$MACOS_VERSION" = 27 ] && [ -n "$BUNDLE_TAG" ]; then disk_size_gb=240; fi
+          # A Golden Gate bundle's runner image is 260 GB (runner-image-release.yml),
+          # so the bundle is sized at 260 GB from its first Xcode on: a
+          # single-Xcode Golden Gate image cannot grow into one. 260, not
+          # 240: warming its simulators took 24 GiB of the job's budget
+          # (117 to 93 GiB, runner-image-release 46896218146).
+          if [ "$MACOS_VERSION" = 27 ] && [ -n "$BUNDLE_TAG" ]; then disk_size_gb=260; fi
           {
             echo "name=${name}"
             echo "repository=ghcr.io/tuist/${name}"
