@@ -1,12 +1,14 @@
 defmodule LuftServer.MCPServers.EncryptedBinary do
   @moduledoc """
-  Authenticated storage for MCP server credentials, with Luft's endpoint
-  secret and a dedicated salt. A value that no longer decrypts, such as after
-  SECRET_KEY_BASE rotates, loads as nil with a warning: the credential reads
+  Authenticated storage for MCP server credentials, with a dedicated salt and
+  the keys `LuftServer.CredentialEncryption` holds. A value that no longer decrypts, such as after its
+  key is dropped, loads as nil with a warning: the credential reads
   as disconnected and people connect again, instead of every read of the row
   failing.
   """
   use Ecto.Type
+
+  alias LuftServer.CredentialEncryption
 
   require Logger
 
@@ -18,20 +20,20 @@ defmodule LuftServer.MCPServers.EncryptedBinary do
   def cast(_value), do: :error
 
   def dump(value) when is_binary(value),
-    do: {:ok, Plug.Crypto.encrypt(secret(), @salt, value, max_age: :infinity)}
+    do: {:ok, CredentialEncryption.encrypt(@salt, value)}
 
   def dump(_value), do: :error
 
   def load(value) when is_binary(value) do
-    case Plug.Crypto.decrypt(secret(), @salt, value, max_age: :infinity) do
-      {:ok, plaintext} when is_binary(plaintext) ->
+    case CredentialEncryption.decrypt(@salt, value) do
+      {:ok, plaintext} ->
         {:ok, plaintext}
 
-      _ ->
+      :error ->
         # Never the value: a warning per read shows a rotated or wrong
-        # SECRET_KEY_BASE before people find their connections gone.
+        # key before people find their connections gone.
         Logger.warning(
-          "MCP server credential could not be decrypted; it reads as disconnected. Check SECRET_KEY_BASE."
+          "MCP server credential could not be decrypted; it reads as disconnected. Check CREDENTIAL_ENCRYPTION_KEYS and SECRET_KEY_BASE."
         )
 
         {:ok, nil}
@@ -39,10 +41,4 @@ defmodule LuftServer.MCPServers.EncryptedBinary do
   end
 
   def load(_value), do: :error
-
-  defp secret,
-    do:
-      :luft_server
-      |> Application.fetch_env!(LuftServerWeb.Endpoint)
-      |> Keyword.fetch!(:secret_key_base)
 end
