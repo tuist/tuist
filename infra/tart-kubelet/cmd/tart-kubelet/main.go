@@ -457,6 +457,8 @@ func main() {
 				setupLog.Info("block cache volumes need a macOS 27 host; leaving them off", "host", strings.TrimSpace(string(hostOS)), "error", hostErr)
 			default:
 				customVolumes.Disks = &podagent.USBDisks{Root: filepath.Join(runnerCacheRoot, "block"), Shares: customVolumes.Root}
+				// macOS 27 guests' checkouts come from ASIF masters beside the sparse ones.
+				customVolumes.Checkouts.Disks = &cachevolumes.ASIFCheckoutImages{}
 			}
 		}
 		if err := mgr.Add(customVolumes); err != nil {

@@ -622,16 +622,32 @@ func exchangeMac(ctx context.Context, share string, request map[string]any) (mac
 // save on another volume in `<volume root>/.TemporaryItems`, and Xcode's task
 // sandbox refuses writes there when it is inside the project, which fails
 // CoreML compilation into a DerivedData under the workspace.
+//
+// A macOS 27 guest loses writes to an image on its share, so it asks for a block
+// checkout: the host hot-plugs the clone as a USB disk, which mounts at the
+// parent the same way.
 func checkoutMac(workspace string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	var mountBlock func(volume, mountPoint string) error
 	if imagesOnShareLoseWrites(ctx) {
-		return "skipped (macOS 27 loses data written to cached checkouts)"
+		mountBlock = func(volume, mountPoint string) error { return mountMacCheckoutVolume(ctx, volume, mountPoint, macRun) }
 	}
-	return checkoutMacAt(ctx, workspace, macShare, checkoutStatePath, func(args ...string) error { return macCommandContext(ctx, args...) })
+	return checkoutMacAt(ctx, workspace, macShare, checkoutStatePath, func(args ...string) error { return macCommandContext(ctx, args...) }, mountBlock)
 }
 
-func checkoutMacAt(ctx context.Context, workspace, share, statePath string, command func(...string) error) string {
+// mountMacCheckoutVolume mounts a hot-plugged checkout and ignores its owners,
+// as an image in the share is attached with `-owners off`: the host wrote the
+// tree as its own user.
+func mountMacCheckoutVolume(ctx context.Context, volume, mountPoint string, run macRunner) error {
+	if err := mountMacBlockVolume(ctx, volume, mountPoint, run); err != nil {
+		return err
+	}
+	_, err := run(ctx, nil, "sudo", "-n", "diskutil", "disableOwnership", mountPoint)
+	return err
+}
+
+func checkoutMacAt(ctx context.Context, workspace, share, statePath string, command func(...string) error, mountBlock func(volume, mountPoint string) error) string {
 	if !filepath.IsAbs(workspace) || filepath.Clean(workspace) != workspace {
 		return "skipped (workspace is not an absolute path)"
 	}
@@ -642,7 +658,11 @@ func checkoutMacAt(ctx context.Context, workspace, share, statePath string, comm
 	if parent == filepath.Dir(parent) || !onlyEntry(parent, filepath.Base(workspace)) {
 		return "skipped (workspace parent is not empty)"
 	}
-	response, err := exchangeMac(ctx, share, map[string]any{"checkout": true, "uid": os.Getuid()})
+	request := map[string]any{"checkout": true, "uid": os.Getuid()}
+	if mountBlock != nil {
+		request["block"] = true
+	}
+	response, err := exchangeMac(ctx, share, request)
 	if err != nil {
 		return "unavailable (timeout)"
 	}
@@ -662,13 +682,23 @@ func checkoutMacAt(ctx context.Context, workspace, share, statePath string, comm
 	}
 	shared := filepath.Join(share, response.Directory)
 	_ = os.Remove(filepath.Join(shared, ".attach-error"))
-	if err := attachMacImage(ctx, command, filepath.Join(shared, "cache.sparseimage"), parent, "-owners", "off"); err != nil {
-		recordAttachError(shared, err)
+	var attachErr error
+	switch {
+	case mountBlock == nil:
+		attachErr = attachMacImage(ctx, command, filepath.Join(shared, "cache.sparseimage"), parent, "-owners", "off")
+	case response.Volume == "":
+		attachErr = errors.New("the host offered no USB disk for the checkout")
+	default:
+		attachErr = mountBlock(response.Volume, parent)
+	}
+	if attachErr != nil {
+		recordAttachError(shared, attachErr)
 		return "unavailable (attach)"
 	}
 	if err := moveTreeInto(parent, filepath.Base(workspace)); err != nil {
 		recordAttachError(shared, err)
-		// Detaching uncovers the empty workspace the job started with.
+		// Detaching uncovers the empty workspace the job started with; hdiutil
+		// detaches a USB disk's volume as well as an image.
 		_ = command("detach", parent, "-force")
 		return "unavailable (layout)"
 	}
@@ -693,7 +723,7 @@ func onlyEntry(dir, name string) bool {
 
 // macVolumeEntries are what macOS keeps at a volume's root. They stay there,
 // outside the workspace.
-var macVolumeEntries = map[string]bool{".fseventsd": true, ".Spotlight-V100": true, ".Trashes": true, ".TemporaryItems": true, ".DocumentRevisions-V100": true}
+var macVolumeEntries = map[string]bool{".fseventsd": true, ".Spotlight-V100": true, ".Trashes": true, ".TemporaryItems": true, ".DocumentRevisions-V100": true, ".metadata_never_index": true}
 
 // moveTreeInto moves the tree at the volume root into its subdirectory name.
 // The tree may itself hold an entry called name, so it is gathered first under a

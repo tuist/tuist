@@ -205,7 +205,7 @@ func TestMacRealCheckoutKeepsTheVolumeRootOutsideTheWorkspace(t *testing.T) {
 	data, _ := json.Marshal(response)
 	respondMac(t, share, data)
 	t.Cleanup(func() { _ = command("detach", parent, "-force", "-quiet") })
-	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), command); result != "reused" {
+	if result := checkoutMacAt(context.Background(), workspace, share, filepath.Join(t.TempDir(), "state.json"), command, nil); result != "reused" {
 		t.Fatal(result)
 	}
 	var workspaceStat, parentStat, aboveStat unix.Stat_t
