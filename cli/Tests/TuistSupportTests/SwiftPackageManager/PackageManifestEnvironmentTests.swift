@@ -103,7 +103,7 @@ struct PackageManifestEnvironmentTests {
             "SSH_AUTH_SOCK": "/agent.sock",
         ]
         await PackageManifestEnvironment.withConfiguration(.init()) {
-            #expect(PackageManifestEnvironment.filtered(variables) == ["TUIST_EE": "1", "SSH_AUTH_SOCK": "/agent.sock"])
+            #expect(PackageManifestEnvironment.filtered(variables) == ["TUIST_EE": "1"])
             #expect(PackageManifestEnvironment.filtered(variables, forDependencyResolution: true) == [
                 "TUIST_EE": "1", "SSH_AUTH_SOCK": "/agent.sock", "TUIST_OIDC_TOKEN": "sandbox-token",
             ])
@@ -159,7 +159,8 @@ struct PackageManifestEnvironmentTests {
                 "SSH_AUTH_SOCK": "/agent.sock",
             ])
         }
-        #expect(filtered == nil)
+        // Provider prefixes stay outside CI; the per-login SSH agent socket is hidden everywhere.
+        #expect(filtered == ["RUNNER_NAME": "local-name", "GITHUB_STATE": "/local/state"])
     }
 
     @Test func explicit_includes_restore_runner_and_tuist_metadata() async {
