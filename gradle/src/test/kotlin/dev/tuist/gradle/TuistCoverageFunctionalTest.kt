@@ -65,7 +65,11 @@ class TuistCoverageFunctionalTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.path.orEmpty()
                 val body = request.body.readByteArray()
-                requests += path to String(body, Charsets.UTF_8)
+                // Credential-free reports arrive as raw DEFLATE.
+                val text = if (request.getHeader("Content-Encoding") == "deflate") {
+                    java.util.zip.InflaterInputStream(body.inputStream(), java.util.zip.Inflater(true)).readBytes()
+                } else body
+                requests += path to String(text, Charsets.UTF_8)
                 if (path.startsWith("/storage/")) uploads[path] = body
                 return when {
                     path == "/.well-known/tuist.json" ->

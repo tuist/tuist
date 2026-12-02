@@ -32,7 +32,6 @@ import org.gradle.internal.cc.impl.InputTrackingState
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
 import java.time.Instant
@@ -351,7 +350,10 @@ abstract class TuistBuildInsightsService :
             configurationProvider = configProvider,
             httpClients = httpClients,
             connectTimeoutMs = 10_000,
-            readTimeoutMs = 10_000
+            // The CLI's per-request inactivity timeout, as test reports use. The body is buffered
+            // and sent whole before the response is read, so this is how long the server may take
+            // to answer a large build.
+            readTimeoutMs = 120_000
         )
 
         val tasks = executionTelemetry.tasks.toList()
@@ -408,14 +410,11 @@ abstract class TuistBuildInsightsService :
                 try {
                     connection.requestMethod = "POST"
                     connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", "application/json")
                     ActorIdentifier.resolve(override = parameters.actorId.orNull)?.let {
                         connection.setRequestProperty(ActorIdentifier.HEADER, it)
                     }
 
-                    OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
-                        Gson().toJson(body, writer)
-                    }
+                    connection.writeReport(body, config)
 
                     when (val status = connection.responseCode) {
                         HttpURLConnection.HTTP_CREATED -> {

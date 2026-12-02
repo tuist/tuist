@@ -25,7 +25,6 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.UUID
@@ -719,14 +718,11 @@ abstract class TuistTestInsightsService :
                 try {
                     connection.requestMethod = "POST"
                     connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", "application/json")
                     ActorIdentifier.resolve(override = parameters.actorId.orNull)?.let {
                         connection.setRequestProperty(ActorIdentifier.HEADER, it)
                     }
 
-                    OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
-                        Gson().toJson(outgoingReport, writer)
-                    }
+                    connection.writeReport(outgoingReport, config)
 
                     when (val status = connection.responseCode) {
                         HttpURLConnection.HTTP_OK -> {
