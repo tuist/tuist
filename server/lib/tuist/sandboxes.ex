@@ -1514,7 +1514,11 @@ defmodule Tuist.Sandboxes do
 
   def ensure_running(%Sandbox{state: :running} = sandbox), do: {:ok, sandbox}
 
-  def ensure_running(%Sandbox{state: state, id: id}) when state in [:paused, :archived] do
+  # A restore or resume in flight holds the lock while the row says
+  # `creating` or `resuming`, such as one whose client gave up at the proxy's
+  # time limit and sent its command again: wait for it and answer with what
+  # it left instead of refusing the sandbox it is bringing up.
+  def ensure_running(%Sandbox{state: state, id: id}) when state in [:paused, :archived, :creating, :resuming] do
     with_sandbox_lock(id, fn -> with_fresh(id, &running_or_resume/1) end)
   end
 

@@ -515,6 +515,37 @@ defmodule Tuist.SandboxesTest do
 
       assert {:error, {:invalid_state, :error}} = Sandboxes.ensure_running(sandbox_fixture(state: :error))
     end
+
+    test "ensure_running/1 waits for a restore in flight instead of refusing the creating sandbox" do
+      archived = sandbox_fixture(state: :archived, archived_at: DateTime.utc_now(), node_name: nil)
+      test_pid = self()
+
+      # An earlier request's restore: it holds the lock while the row says creating.
+      restore =
+        Task.async(fn ->
+          Sandboxes.with_sandbox_lock(archived.id, fn ->
+            creating = archived |> Ecto.Changeset.change(state: :creating) |> Repo.update!()
+            send(test_pid, {:creating, creating})
+            assert_receive :boot_done, 5_000
+            creating |> Ecto.Changeset.change(state: :running, node_name: "node-b") |> Repo.update()
+          end)
+        end)
+
+      assert_receive {:creating, creating}, 5_000
+      waiting = Task.async(fn -> Sandboxes.ensure_running(creating) end)
+      refute Task.yield(waiting, 200)
+
+      send(restore.pid, :boot_done)
+      assert {:ok, %Sandbox{state: :running}} = Task.await(restore)
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b"}} = Task.await(waiting)
+    end
+
+    test "ensure_running/1 refuses a creating sandbox no request is booting" do
+      reject(&Nodes.call/4)
+
+      assert {:error, {:invalid_state, :creating}} =
+               Sandboxes.ensure_running(sandbox_fixture(state: :creating, node_name: nil))
+    end
   end
 
   describe "delete/1" do
