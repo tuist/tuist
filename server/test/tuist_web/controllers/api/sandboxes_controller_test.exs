@@ -1612,6 +1612,16 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert claims["scopes"] == ["ci"]
       assert claims["all_projects"] == true
 
+      # The cache tokens it mints end with it, at the boot's five-minute deadline.
+      assert %{"token" => cache_token} =
+               build_conn()
+               |> put_req_header("authorization", "Bearer " <> access_token)
+               |> post(~p"/api/cache/token")
+               |> json_response(:ok)
+
+      {:ok, cache_claims} = Tuist.CacheGuardian.decode_and_verify(cache_token)
+      assert cache_claims["exp"] <= claims["exp"]
+
       # An account token limited to sandboxes reaches the MCP endpoint too,
       # and gets no more there than through the API.
       sandboxes_only = %AuthenticatedAccount{

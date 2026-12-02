@@ -773,6 +773,44 @@ defmodule TuistWeb.API.CacheControllerTest do
       assert claims["cache_grants"]["project"]["write"] == [handle]
     end
 
+    test "a non-refreshable account token's cache token never outlives it" do
+      # Given
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      organization = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
+      account = organization.account
+      ci = %{"type" => "account", "scopes" => ["ci"], "all_projects" => true}
+
+      mint = fn resource, claims, ttl_seconds ->
+        {:ok, credential, _claims} = Tuist.Guardian.encode_and_sign(resource, claims, ttl: {ttl_seconds, :second})
+
+        build_conn()
+        |> put_req_header("authorization", "Bearer " <> credential)
+        |> post(~p"/api/cache/token")
+        |> json_response(200)
+      end
+
+      # When: an exchanged token with five minutes left, such as a repository
+      # Mac's boot credential.
+      %{"token" => token, "expires_in" => expires_in} = mint.(account, ci, 300)
+
+      # Then
+      assert expires_in in 299..300
+      {:ok, claims} = Tuist.CacheGuardian.decode_and_verify(token)
+      assert (claims["exp"] - System.system_time(:second)) in 298..300
+      assert claims["cache_grants"]["account"]["write"] == [account.name]
+
+      # Near its end it still lasts past the 60 seconds before expiry at which
+      # clients exchange again, so it is never stale on arrival.
+      assert %{"expires_in" => 120} = mint.(account, ci, 30)
+
+      # One that outlives the cache token's lifetime gets all of it.
+      assert %{"expires_in" => 1800} = mint.(account, ci, 3600)
+
+      # A user's session refreshes every few minutes and keeps the full lifetime.
+      assert %{"expires_in" => 1800} = mint.(user, %{}, 300)
+      assert %{"expires_in" => 1800} = mint.(account, Map.put(ci, "user_id", user.id), 300)
+    end
+
     test "narrows the grants to the full handle it is given", %{conn: conn} do
       # Given
       organization = AccountsFixtures.organization_fixture(preload: [:account])

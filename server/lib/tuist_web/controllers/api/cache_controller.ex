@@ -4,6 +4,7 @@ defmodule TuistWeb.API.CacheController do
 
   alias OpenApiSpex.Schema
   alias Tuist.Accounts
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.API.Pipeline
   alias Tuist.Authorization
@@ -416,15 +417,16 @@ defmodule TuistWeb.API.CacheController do
          |> authorized_account_handle(conn)
          |> free_tier_exhausted_account() do
       nil ->
+        subject = Authentication.authenticated_subject(conn)
+        ttl = cache_token_ttl(subject, conn.assigns[:credential_expires_at])
+
         {:ok, token, claims} =
-          conn
-          |> Authentication.authenticated_subject()
-          |> Cache.issue_cache_token(scope: params[:full_handle], origin: RemoteIp.origin(conn))
+          Cache.issue_cache_token(subject, scope: params[:full_handle], origin: RemoteIp.origin(conn), ttl: ttl)
 
         json(
           conn,
           Map.merge(
-            %{token: token, expires_in: Cache.cache_token_ttl_seconds()},
+            %{token: token, expires_in: ttl},
             writable(params[:full_handle], claims)
           )
         )
@@ -433,6 +435,27 @@ defmodule TuistWeb.API.CacheController do
         render_free_tier_exhausted(conn, account)
     end
   end
+
+  # A cache token minted with an account token that cannot be refreshed, such
+  # as one exchanged for a workload identity or a sandbox command (five
+  # minutes for a repository Mac's boot), ends with it instead of buying half
+  # an hour of cache access. Credentials that refresh every few minutes (a
+  # user's session, a token a user granted, `issued_by`, or an agent
+  # registration's) keep the full lifetime.
+  # The floor stays above the 60 seconds before expiry at which the CLI, the
+  # Gradle plugin and Bazel's credential helper exchange again, so a token
+  # minted near its credential's end is not stale on arrival.
+  @min_capped_cache_token_ttl_seconds 120
+
+  defp cache_token_ttl(%AuthenticatedAccount{issued_by: nil, agent_registration_id: nil}, expires_at)
+       when is_integer(expires_at),
+       do:
+         expires_at
+         |> Kernel.-(System.system_time(:second))
+         |> max(@min_capped_cache_token_ttl_seconds)
+         |> min(Cache.cache_token_ttl_seconds())
+
+  defp cache_token_ttl(_subject, _expires_at), do: Cache.cache_token_ttl_seconds()
 
   # Clients skip uploads the token cannot make. Only a project-scoped token
   # answers for a single project.
