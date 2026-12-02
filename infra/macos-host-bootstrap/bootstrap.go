@@ -3282,7 +3282,8 @@ sudo rm -rf /var/lib/tuist-log-shipper
 // and node name are substituted here, so this script is config-shaped and
 // folds into the hash.
 //
-// Only /var/log/tart-kubelet.log is tailed. The other host logs (tailscaled,
+// /var/log/tart-kubelet.log is tailed, and with host SSH configured the
+// sshd and sudo lines in hostSSHAuthLog. The other host logs (tailscaled,
 // node_exporter, the shipper's own) are either already observable by other
 // means or are diagnostics for the transport itself — shipping the shipper's
 // push failures through the shipper would turn one outage into a loop.
@@ -3291,6 +3292,11 @@ func renderLogShipperInstallScript(cfg Config) string {
 		"/usr/local/bin/tuist-log-shipper",
 		"--url=" + cfg.LogShipURL,
 		"--file=" + tartKubeletLogJob + "=" + tartKubeletLogPath,
+	}
+	if hostSSHCAKey(cfg) != "" {
+		// Who logged in with which certificate, and what they ran with
+		// sudo (installHostSSH streams both into the file).
+		args = append(args, "--file="+hostSSHAuthLogJob+"="+hostSSHAuthLog)
 	}
 	if cfg.NodeName != "" {
 		// Explicit rather than relying on the agent's os.Hostname() default,

@@ -2822,6 +2822,18 @@ describes the whole flow.
   behind its sudoers regular expression, and ctr is pinned to its listings.
   `TestHostSSHSudoAllowlist` checks this; never add a cleanup command or a
   content reader without the reviewers who own the host's data.
+- Nothing of tuist-diag's outlives the grant: its home is root's and
+  recreated empty on every run, the drop-in's `Match User tuist-diag` block
+  turns off `authorized_keys` and forwarding (and ends with `Match all`; the
+  install fails if `sshd -T` for another user changes), cron and at deny it,
+  and the `tuist-diag-guard` timer reloads the nftables rule that rejects its
+  sockets' packets and kills its processes unless one of them has a root
+  `sshd` parent younger than `hostSSHMaxSessionSeconds` (tuist-diag can fake
+  a title or stay young, not a root parent). Any failing step, `nft`
+  missing included, removes certificate login and exits
+  `hostSSHRejectedStatus`, so the Node is marked failed and not retried
+  until the script changes; clear `tuist.dev/host-ssh-failed` to retry one.
+  `TestHostSSHDropInConfig` and `TestHostSSHGuard` check both halves.
 
 ## sshd stays reachable on Linux hosts
 
