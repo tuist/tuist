@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Puts the sandbox data directory on an encrypted filesystem: XFS with reflinks
+# (template and snapshot clones need them) on LUKS2 aes-xts on a loop device
+# over a preallocated file beside the directory. Run it as root in the host's
+# mount namespace before sandboxd starts, on every boot: the key is never
+# written to the node, so nothing else reopens the volume after a reboot.
+#
+#   provision-sandbox-filesystem <root> <size GB> [mapping name] < key
+#
+# The key is the base64 of 32 random bytes, on stdin. It stays in this shell's
+# memory and reaches cryptsetup on stdin, never in argv or on disk. The size
+# applies only when the volume is created; an existing one keeps its size.
+set -euo pipefail
+root=${1:-/data/sandboxes}
+size_gb=${2:-0}
+name=${3:-tuist-sandboxes}
+[[ $EUID == 0 ]] || { echo 'Run as root on the sandbox host.' >&2; exit 1; }
+[[ "$root" =~ ^/[a-zA-Z0-9/_-]+$ && "$root" != / && "$size_gb" =~ ^[0-9]+$ && "$name" =~ ^[a-z0-9-]+$ ]] || exit 2
+for tool in base64 cryptsetup df fallocate find findmnt flock losetup mkfs.xfs mount realpath sync; do command -v "$tool" >/dev/null; done
+[[ "$(realpath -m "$root")" == "$root" ]] || { echo 'Sandbox path must be canonical, without symlinks.' >&2; exit 1; }
+
+IFS= read -r key_b64 || true
+[[ "$(printf '%s' "$key_b64" | base64 -d 2>/dev/null | wc -c)" == 32 ]] ||
+  { echo 'Expected the base64 of a 32-byte key on stdin.' >&2; exit 1; }
+key() { printf '%s' "$key_b64" | base64 -d; }
+
+image="${root}.img"
+mapper="/dev/mapper/$name"
+[[ ! -L "$image" ]] || { echo 'Refusing a symlink backing file.' >&2; exit 1; }
+exec 9>"${image}.lock"
+flock -x 9
+
+backing_loop() { losetup --noheadings --output NAME -j "$image" | head -n 1; }
+mapped_device() { cryptsetup status "$name" 2>/dev/null | awk '$1 == "device:" { print $2 }'; }
+
+if findmnt --mountpoint "$root" >/dev/null; then
+  loop=$(backing_loop)
+  [[ "$(findmnt -n -o SOURCE --mountpoint "$root")" == "$mapper" && -n "$loop" && "$(mapped_device)" == "$loop" ]] ||
+    { echo 'Existing mount is not this encrypted sandbox volume.' >&2; exit 1; }
+  printf 'Encrypted sandbox filesystem already mounted at %s\n' "$root"
+  exit 0
+fi
+
+# Anything in the directory while the volume is not mounted was written in
+# plaintext: sandboxes from before encryption, or a daemon that started without
+# its volume. Drain the node (paused sandboxes archived) and remove it first.
+mkdir -p "$root"
+[[ -z $(find "$root" -mindepth 1 -maxdepth 1 -print -quit) ]] ||
+  { echo 'Sandbox directory must be empty: drain the node and remove its plaintext sandboxes first.' >&2; exit 1; }
+
+if [[ ! -f "$image" ]]; then
+  [[ ! -e "$image" && ! -e "$image.new" ]] || { echo 'Existing storage requires inspection.' >&2; exit 1; }
+  (( size_gb >= 64 )) || { echo 'Creating the volume needs a size of at least 64 GB.' >&2; exit 2; }
+  available=$(df -B1 --output=avail "$(dirname "$root")" | tail -1 | tr -d ' ')
+  (( available >= (size_gb + 40) * 1000000000 )) ||
+    { echo 'Insufficient space to reserve the volume plus 40 GB for the host.' >&2; exit 1; }
+  new_loop=""
+  cleanup() {
+    cryptsetup close "$name-new" 2>/dev/null || true
+    [[ -z "$new_loop" ]] || losetup -d "$new_loop" 2>/dev/null || true
+    rm -f "$image.new"
+  }
+  trap cleanup EXIT
+  # Fully reserved, so the encrypted volume can never run the host out of space.
+  fallocate -l "$((size_gb * 1000000000))" "$image.new"
+  chmod 600 "$image.new"
+  new_loop=$(losetup --find --show --direct-io=on "$image.new")
+  # The key is already uniformly random, so PBKDF2 at 1000 iterations, as Kura's volumes.
+  key | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
+    --cipher aes-xts-plain64 --key-size 512 --sector-size 4096 --key-file - "$new_loop"
+  key | cryptsetup open --key-file - "$new_loop" "$name-new"
+  mkfs.xfs -q -m reflink=1 "/dev/mapper/$name-new"
+  cryptsetup close "$name-new"
+  losetup -d "$new_loop"
+  new_loop=""
+  sync "$image.new"
+  mv "$image.new" "$image"
+  trap - EXIT
+fi
+
+loop=$(backing_loop)
+[[ -n "$loop" ]] || loop=$(losetup --find --show --direct-io=on "$image")
+cryptsetup isLuks "$loop" || { echo 'Backing file is not a LUKS volume; refusing to touch it.' >&2; exit 1; }
+if [[ -z "$(mapped_device)" ]]; then
+  key | cryptsetup open --key-file - "$loop" "$name" ||
+    { echo 'The key does not open this volume.' >&2; exit 1; }
+fi
+[[ "$(mapped_device)" == "$loop" ]] || { echo "Mapping $name is not backed by this volume." >&2; exit 1; }
+mount -t xfs -o nodev,nosuid,noatime "$mapper" "$root"
+findmnt --mountpoint "$root" --types xfs >/dev/null
+printf 'Encrypted sandbox filesystem ready at %s\n' "$root"
