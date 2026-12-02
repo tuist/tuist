@@ -278,7 +278,10 @@ workflow code runs in the guest. Never expose host credentials or masters.
   creation. Count remaining growth for running VMs and recover it from journals.
   Master prefetch runs one download at a time from a bounded, deduplicated queue:
   masters a job asked for but did not get within its 25 seconds first, then the
-  custom HEADs the server places on this host (free space only, no eviction),
+  custom HEADs the server places on this host (free space, plus the room of idle
+  masters of lineages that listing leaves out: `ListMasters` records it and
+  `Unlisted` reports it to both custom and checkout pressure eviction, which take
+  those first),
   in the server's order: `prewarm` (idle volumes several workflow runs used this week)
   before `recent`. `tuist_runner_cache_volume_prefetched_bytes_total{reason}` adds
   the saved head's used bytes for each installed master (`job`, `refresh` for a

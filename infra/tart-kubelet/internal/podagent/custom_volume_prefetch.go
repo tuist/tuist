@@ -54,6 +54,22 @@ func (c *CustomVolumes) PrefetchMaster(identity cachevolumes.Identity, reason st
 	return prefetch.queue(identity, false, reason) != nil
 }
 
+// ListMasters records the scopes the server's latest listing places on this
+// host. Masters and checkouts of other lineages are evicted first under
+// pressure, and a listed download may evict them for its room: their lineages'
+// holders keep their own copies.
+func (c *CustomVolumes) ListMasters(scopes map[string]bool) {
+	if c != nil {
+		c.listed.Store(&scopes)
+	}
+}
+
+// unlisted reports whether a known listing leaves out scope.
+func (c *CustomVolumes) unlisted(scope string) bool {
+	listed := c.listed.Load()
+	return listed != nil && !(*listed)[scope]
+}
+
 // Why a master was prefetched, the label of the prefetched-bytes metric.
 const (
 	prefetchJob     = "job"

@@ -135,7 +135,8 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   for its node (`/runners/cache-volumes/masters`, see `CacheVolumes.prefetch_heads/4`)
   through `PrefetchSpare`: free space above the larger of `MinFreeBytes` and
   `CheckoutCapacity` (a checkout evicts only idle masters for its room) plus
-  `Identity.RestoreBytes`, never evicting, written as a `.spare` master. macOS queues
+  `Identity.RestoreBytes`, evicting only idle masters of lineages the latest
+  listing leaves out (`Unlisted`), written as a `.spare` master. macOS queues
   prefetches (see tart-kubelet). Never create a private branch, publish, or extend
   the foreground budget from prefetch.
 - `Attach` never downloads, on either host (`LocalImages.cloneLocal`). It clones
@@ -272,12 +273,17 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   master is marked refreshed and inherits that master's last use. Without
   that, every macOS host followed every lineage it had used once (about 12,000
   background restores a day on 23 rack hosts, 2026-11-24).
-- `PrefetchSpare` admits only into free space and never evicts or reclaims; use it
-  for speculative downloads no job waits on. `HasMaster` reports a warm identity's master.
+- `PrefetchSpare` admits into free space plus the room of masters `Unlisted` reports
+  (the server's latest listing for this host leaves their lineage out, so its
+  holders keep copies) that no job holds or attaches and no refresh writes. It
+  never cancels speculative work, reclaims a sharing cache, or evicts a listed
+  lineage, so a listed download cannot push out what the host is meant to hold.
+  Without a known listing it evicts nothing. Use it for downloads no job waits on. `HasMaster` reports a warm identity's master.
 - Pressure eviction (`reserveBytes`, `evictionOrder`) removes, in order: generations a
   newer local master of their lineage supersedes; speculative masters (`<master>.spare`,
   written by a spare prefetch of a lineage with no used copy here, removed by the
-  first clone); the rest least recently used first (mtime). Lineages
+  first clone); lineages `Unlisted` reports (reason `unlisted`); the rest least
+  recently used first (mtime). Lineages
   `LocalImages.InUse` (each host passes `Store.InUse`) reports held or attaching go
   last: their clones share the masters' blocks, and an attaching job would lose its
   base and go cold. The order never changes what admission can free, only what goes

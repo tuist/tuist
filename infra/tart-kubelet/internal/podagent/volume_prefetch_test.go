@@ -45,6 +45,11 @@ func (s *unavailableUntil) CacheMasters(context.Context) ([]PrefetchMaster, erro
 type recordingCustomPrefetch struct {
 	identities []cachevolumes.Identity
 	reasons    []string
+	listed     map[string]bool
+}
+
+func (r *recordingCustomPrefetch) ListMasters(scopes map[string]bool) {
+	r.listed = scopes
 }
 
 func (r *recordingCustomPrefetch) PrefetchMaster(identity cachevolumes.Identity, reason string) bool {
@@ -200,5 +205,21 @@ func TestPrefetchHandsCheckoutHeadsToTheCheckouts(t *testing.T) {
 	}
 	if len(custom.identities) != 0 {
 		t.Fatalf("a checkout HEAD went to the custom agent: %+v", custom.identities)
+	}
+	if len(custom.listed) != 1 || !custom.listed[scope] {
+		t.Fatalf("listed scopes = %v, want the checkout's", custom.listed)
+	}
+}
+
+// Before the first listing nothing counts as unlisted, so a host that cannot
+// reach the server never evicts by it.
+func TestCustomVolumesUnlistedFollowsTheLatestListing(t *testing.T) {
+	c := &CustomVolumes{}
+	if c.unlisted("a") {
+		t.Fatal("unlisted before any listing")
+	}
+	c.ListMasters(map[string]bool{"a": true})
+	if c.unlisted("a") || !c.unlisted("b") {
+		t.Fatal("unlisted does not follow the listing")
 	}
 }

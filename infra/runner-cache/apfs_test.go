@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newAPFS(t *testing.T) (*APFSImages, *testTransfer) {
@@ -415,6 +416,100 @@ func TestAPFSSparePrefetchUsesOnlyFreeSpace(t *testing.T) {
 	}
 	if !b.HasMaster(wanted.Identity) || !b.HasMaster(resident.Identity) {
 		t.Fatal("speculative prefetch did not install beside the resident master")
+	}
+}
+
+// A listed download may take the room of lineages the server no longer lists
+// for this host, but never of a listed lineage or one a job holds.
+func TestAPFSSparePrefetchEvictsOnlyUnlistedIdleMasters(t *testing.T) {
+	b, _ := newAPFS(t)
+	remote := &cancelTransfer{ready: true}
+	b.Transfer = remote
+	resident := func(scope byte) string {
+		slot := Slot{Identity: identity(first)}
+		slot.Scope = strings.Repeat(string(scope), 64)
+		slot.BaseGeneration = 1
+		slot.ImageDigest = strings.Repeat("b", 40)
+		slot.ContentDigest = strings.Repeat("c", 64)
+		master := b.master(slot)
+		if err := os.MkdirAll(filepath.Dir(master), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(master, []byte("resident"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return master
+	}
+	listed, unlisted, held := resident('d'), resident('e'), resident('f')
+	// Each unlisted master holds 20 GB; the download needs 40 GB.
+	b.FreeBytes = func(string) (uint64, error) {
+		free := uint64(10_000_000_000)
+		for _, master := range []string{unlisted, held} {
+			if _, err := os.Stat(master); os.IsNotExist(err) {
+				free += 20_000_000_000
+			}
+		}
+		return free, nil
+	}
+	b.Unlisted = func(scope string) bool { return scope[0] == 'e' || scope[0] == 'f' }
+	b.InUse = func(scope string) bool { return scope[0] == 'f' }
+	wanted := Slot{Identity: identity(first)}
+	wanted.BaseGeneration = 1
+	wanted.ImageDigest = strings.Repeat("b", 40)
+	wanted.ContentDigest = strings.Repeat("c", 64)
+
+	if err := b.PrefetchSpare(context.Background(), wanted); !errors.Is(err, ErrCapacity) {
+		t.Fatal("listed prefetch admitted without room or evicted a held lineage", err)
+	}
+	if _, err := os.Stat(unlisted); !os.IsNotExist(err) {
+		t.Fatal("listed prefetch kept an unlisted idle master while short of room")
+	}
+	for _, master := range []string{listed, held} {
+		if _, err := os.Stat(master); err != nil {
+			t.Fatal("listed prefetch evicted a listed or held master", master)
+		}
+	}
+
+	b.InUse = func(string) bool { return false }
+	if err := b.PrefetchSpare(context.Background(), wanted); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(listed); err != nil || !b.HasMaster(wanted.Identity) {
+		t.Fatal("listed prefetch did not install beside the listed master")
+	}
+}
+
+// Pressure eviction takes a lineage the server no longer lists for this host
+// before a listed one, even one used less recently.
+func TestAPFSPressureEvictsUnlistedBeforeListedMasters(t *testing.T) {
+	b, _ := newAPFS(t)
+	write := func(scope byte, used time.Time) string {
+		slot := Slot{Identity: identity(first)}
+		slot.Scope = strings.Repeat(string(scope), 64)
+		slot.BaseGeneration = 1
+		slot.ImageDigest = strings.Repeat("b", 40)
+		slot.ContentDigest = strings.Repeat("c", 64)
+		master := b.master(slot)
+		if err := os.MkdirAll(filepath.Dir(master), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(master, []byte("resident"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(master, used, used); err != nil {
+			t.Fatal(err)
+		}
+		return master
+	}
+	listed := write('d', time.Now().Add(-48*time.Hour))
+	unlisted := write('e', time.Now().Add(-time.Hour))
+	b.Unlisted = func(scope string) bool { return scope[0] == 'e' }
+	candidates, err := b.evictionOrder(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 2 || candidates[0].path != unlisted || candidates[0].reason != EvictUnlisted || candidates[1].path != listed {
+		t.Fatalf("eviction order %+v", candidates)
 	}
 }
 

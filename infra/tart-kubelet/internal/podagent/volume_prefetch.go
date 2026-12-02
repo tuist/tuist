@@ -226,6 +226,9 @@ type PrefetchPoller struct {
 	Source PrefetchSource
 	Custom interface {
 		PrefetchMaster(cachevolumes.Identity, string) bool
+		// ListMasters records every scope of the listing, custom and checkout,
+		// before any of its downloads is queued.
+		ListMasters(map[string]bool)
 	}
 	Checkouts interface {
 		PrefetchCheckout(cachevolumes.CheckoutTask) bool
@@ -304,6 +307,11 @@ func (p *PrefetchPoller) refresh(ctx context.Context) {
 		log.Log.WithName("custom-cache-volumes").Error(err, "list the custom cache masters to prefetch")
 		return
 	}
+	scopes := make(map[string]bool, len(masters))
+	for _, master := range masters {
+		scopes[master.Scope] = true
+	}
+	p.Custom.ListMasters(scopes)
 	for _, master := range masters {
 		switch master.Kind {
 		case "custom":

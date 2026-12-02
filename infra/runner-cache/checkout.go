@@ -89,7 +89,11 @@ type Checkouts struct {
 	// master. Pressure eviction skips those: the clone shares the master's blocks,
 	// so removing it frees nothing, and an attaching job would lose its seed.
 	InUse func(scope string) bool
-	Now   func() time.Time
+	// Unlisted reports whether the server's latest listing for this host leaves
+	// out a volume's checkout: pressure eviction takes those masters first, since
+	// the volume's other holders keep theirs. False while no listing is known.
+	Unlisted func(scope string) bool
+	Now      func() time.Time
 	// Tools installs what the populator runs before git is probed, if anything.
 	Tools func(context.Context) error
 	// Path is the PATH git runs with; Root/.bin, /usr/bin and /bin by default.
@@ -1119,7 +1123,18 @@ func (c *Checkouts) masters() []checkoutMaster {
 		}
 		masters = append(masters, checkoutMaster{scope: scope, path: path, used: info.ModTime()})
 	}
-	sort.Slice(masters, func(i, j int) bool { return masters[i].used.Before(masters[j].used) })
+	unlisted := map[string]bool{}
+	if c.Unlisted != nil {
+		for _, master := range masters {
+			unlisted[master.scope] = c.Unlisted(master.scope)
+		}
+	}
+	sort.Slice(masters, func(i, j int) bool {
+		if a, b := unlisted[masters[i].scope], unlisted[masters[j].scope]; a != b {
+			return a
+		}
+		return masters[i].used.Before(masters[j].used)
+	})
 	return masters
 }
 
