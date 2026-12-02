@@ -407,4 +407,24 @@ defmodule Tuist.Sandboxes.AllocationTest do
       assert {:error, :invalid_allocation} = Capacity.update_allocation(grant(node, %{"cpu_free_milli" => -1}))
     end
   end
+
+  test "a fresh grant's avoid marks the node until a grant without it or the grant expires", %{node: node, row: row} do
+    assert :ok = Capacity.update_allocation(grant(node, %{"avoid" => true}))
+    assert Capacity.avoided?(node.name)
+
+    # A controller from before protected-floor hosts sends no avoid.
+    assert :ok = Capacity.update_allocation(grant(node))
+    refute Capacity.avoided?(node.name)
+
+    assert :ok = Capacity.update_allocation(grant(node, %{"avoid" => true}))
+
+    row
+    |> Repo.reload!()
+    |> Ecto.Changeset.change(allocation_observed_at: DateTime.add(DateTime.utc_now(), -1, :hour))
+    |> Repo.update!()
+
+    refute Capacity.avoided?(node.name)
+
+    assert {:error, :invalid_allocation} = Capacity.update_allocation(grant(node, %{"avoid" => "yes"}))
+  end
 end

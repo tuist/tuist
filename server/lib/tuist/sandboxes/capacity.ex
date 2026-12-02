@@ -189,6 +189,8 @@ defmodule Tuist.Sandboxes.Capacity do
     cpu_reclaimable = Map.get(params, "cpu_reclaimable_milli", 0)
     # Controllers before the per-node budget send no `sibling_memory_bytes`.
     sibling = params["sibling_memory_bytes"]
+    # Controllers before protected-floor hosts send no `avoid`.
+    avoid = Map.get(params, "avoid", false)
 
     with true <- count?(warm),
          true <- count?(warm_cpu),
@@ -197,6 +199,7 @@ defmodule Tuist.Sandboxes.Capacity do
          true <- valid_name?(pod),
          true <- is_nil(cpu_free) or count?(cpu_free),
          true <- count?(cpu_reclaimable),
+         true <- is_boolean(avoid),
          {:ok, timestamp} <- allocation_timestamp(observed) do
       store_allocation(name, pod, timestamp, %{
         allocation_memory_bytes: memory,
@@ -206,7 +209,8 @@ defmodule Tuist.Sandboxes.Capacity do
         allocation_reclaim: reclaim,
         allocation_warm_bytes: warm,
         allocation_warm_cpu_milli: warm_cpu,
-        allocation_sibling_memory_bytes: sibling
+        allocation_sibling_memory_bytes: sibling,
+        allocation_avoid: avoid
       })
     else
       _ -> {:error, :invalid_allocation}
@@ -881,6 +885,7 @@ defmodule Tuist.Sandboxes.Capacity do
         with {:ok, grown} <-
                candidates
                |> Enum.filter(&execution_fits?(&1, sandbox))
+               |> Enum.sort_by(&avoided?(&1.name))
                |> grow_somewhere(charge, wait_ms(:grow_wait_ms), :reported, keep_deferred: true),
              :ok <- reserve.(grown) do
           {:ok, grown.name}
@@ -2190,12 +2195,13 @@ defmodule Tuist.Sandboxes.Capacity do
   # shared host, exclusive-CPU runners keep their cores to themselves and
   # the guests share the rest, so a host whose runners took most of its
   # cores runs an action two to three times slower than an idle one
-  # (production, November 2026).
+  # (production, November 2026). A host the runners controller asks to
+  # avoid (`avoided?/1`) goes last whatever its room.
   defp rank(nodes) do
     nodes
     |> Enum.map(fn node ->
       free = free_bytes(node)
-      {node, {execution_cpu_room(node), if(free == :unbounded, do: :infinity, else: free)}}
+      {node, {not avoided?(node.name), execution_cpu_room(node), if(free == :unbounded, do: :infinity, else: free)}}
     end)
     |> Enum.sort_by(fn {_node, room} -> room end, :desc)
     |> Enum.map(fn {node, _room} -> node end)
@@ -2244,25 +2250,40 @@ defmodule Tuist.Sandboxes.Capacity do
   # them, ties going to the node whose grant has the most CPU no runner
   # requests. Mostly idle sandboxes burst into each other's idle cores
   # rather than beside CI jobs that keep theirs busy, and the nodes left
-  # whole take runners without a daemon carving them up. Whether a node fits
-  # is still decided under its lock when reserving.
+  # whole take runners without a daemon carving them up. A node the runners
+  # controller asks to avoid (`avoided?/1`) goes last, so its room, a
+  # reclaim and a growth there are each tried only after every other node's.
+  # Whether a node fits is still decided under its lock when reserving.
   defp pack(nodes) do
     Enum.sort_by(nodes, fn %{name: node_name} ->
-      cpu_free =
+      {avoided, cpu_free} =
         case Repo.get(SandboxNode, node_name) do
-          %SandboxNode{allocation_cpu_free_milli: free} when is_integer(free) -> free
-          _no_grant -> 0
+          %SandboxNode{allocation_cpu_free_milli: free} = row when is_integer(free) -> {avoided_grant?(row), free}
+          row -> {avoided_grant?(row), 0}
         end
 
-      {-reserved_bytes(node_name), -cpu_free, node_name}
+      {avoided, -reserved_bytes(node_name), -cpu_free, node_name}
     end)
   end
+
+  @doc """
+  Whether the node's fresh grant asks for new sandboxes and remote execution
+  VMs to go elsewhere: the runners controller keeps the host whole for a
+  protected warm floor whose runner needs nearly all of it. Placement still
+  uses the node when no other can take the work, so this never refuses one.
+  """
+  def avoided?(node_name) when is_binary(node_name), do: node_name |> then(&Repo.get(SandboxNode, &1)) |> avoided_grant?()
+
+  defp avoided_grant?(%SandboxNode{allocation_avoid: true, allocation_observed_at: %DateTime{} = at}),
+    do: fresh_allocation?(at)
+
+  defp avoided_grant?(_row), do: false
 
   defp most_reclaimable(nodes, charge) do
     nodes
     |> Enum.map(fn node -> {node, headroom(node)} end)
     |> Enum.filter(fn {_node, headroom} -> headroom >= charge end)
-    |> Enum.max_by(fn {_node, headroom} -> headroom end, fn -> nil end)
+    |> Enum.max_by(fn {node, headroom} -> {not avoided?(node.name), headroom} end, fn -> nil end)
     |> case do
       {node, _headroom} -> {:ok, node}
       nil -> {:error, :no_capacity}
