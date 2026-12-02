@@ -45,13 +45,21 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   mkdir -p "$dir"
   if [ -n "$boot" ]; then
     printf 'cd %q || exit 1\\nexec ./%s\\n' "$path" "$boot" > "$dir/boot.tmp"
+    printf '%s' "$path" > "$dir/checkout"
     mv "$dir/boot.tmp" "$dir/boot"
   fi
   [ "$clone" = 1 ] || exit 0
   if [ ! -e "$path" ]; then
     mkdir -p "$(dirname "$path")"
-    rm -rf "$path.sbx-clone"
-    git clone --quiet "$url" "$path.sbx-clone"
+    # GitHub resets the odd clone mid-transfer (curl 56 on production,
+    # 2026-12-02), and the Mac then has no checkout at all.
+    for attempt in 1 2 3; do
+      rm -rf "$path.sbx-clone"
+      git clone --quiet "$url" "$path.sbx-clone" && break
+      [ "$attempt" -lt 3 ] || exit 1
+      echo "Cloning failed; retrying in $((attempt * 5)) s." >&2
+      sleep $((attempt * 5))
+    done
     mv "$path.sbx-clone" "$path"
   fi
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
@@ -81,6 +89,9 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
       code=$(cat "$d/exit_code" 2> /dev/null) || code=
       [ -z "$code" ] || [ "$code" = 0 ] || echo "This Mac's setup failed (exit $code); its output is in $d/stdout." >&2
       [ -f "$dir/boot" ] || return 0
+      # No checkout yet (a failed clone, before the client syncs one): try
+      # again on a later command rather than spend this boot's run.
+      [ -d "$(cat "$dir/checkout" 2> /dev/null)" ] || return 0
       booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
       [ "$(cat "$dir/booted" 2> /dev/null)" != "$booted" ] || return 0
       until mkdir "$dir/boot.lock" 2> /dev/null; do

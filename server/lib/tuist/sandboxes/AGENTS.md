@@ -621,13 +621,17 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   cache access) with the sandbox's own ID: it writes `boot` to
   `~/.tuist-sandbox/boot` and, on a Mac that missed the snapshot, clones the
   default branch to `~/work/<name>` with a scoped read token (unset before
-  the script), runs `prebuild` and records the clone like a snapshot build
+  the script; three tries, since GitHub resets the odd clone mid-transfer),
+  runs `prebuild` and records the clone like a snapshot build
   (`ClaudeCodeSnapshots.record_clone_script/0`). `Commands.launch/4`
   prepends `wait_script/1` to every other Mac command (not to the setup
   command, nor to `await_setup: false` ones such as
   `Devices.boot_in_background/1`): it waits on the setup command's directory,
   tails its output to stderr, then runs `boot` once per `kern.boottime`
-  under a `mkdir` lock with a two-minute alarm. Pauses keep memory, so only
+  under a `mkdir` lock with a two-minute alarm, and only once the checkout
+  exists: a Mac whose clone failed runs it after the client's first sync,
+  instead of spending the boot's run on a missing directory (production,
+  2026-12-02). Pauses keep memory, so only
   cold boots (archive restores) run `boot` again.
 - `Tuist.Sandboxes.Archives`: the archive tier of paused Amp Orbs,
   Claude Code sessions' sandboxes, legacy Tuist threads' sandboxes (provider
