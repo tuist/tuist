@@ -323,8 +323,8 @@ defmodule Tuist.RemoteExecutionTest do
     assert Map.get(waits, "vm_preparing", 0) < 100
   end
 
-  test "a burst prepares at most six VMs at a time and charges the rest to the limit", %{project: project} do
-    {:ok, _settings} = configure(project, max_concurrency: 12)
+  test "a burst prepares at most twelve VMs at a time and charges the rest to the limit", %{project: project} do
+    {:ok, _settings} = configure(project, max_concurrency: 20)
     test = self()
     # {placing now, most at once, holding}
     {:ok, placing} = Agent.start_link(fn -> {0, 0, true} end)
@@ -345,18 +345,18 @@ defmodule Tuist.RemoteExecutionTest do
     stub_node()
 
     ids =
-      for size <- 1..10 do
+      for size <- 1..16 do
         assert {:ok, %{done: false, id: id}} = submit(project, %{"size" => size}, wait: 50)
         id
       end
 
-    eventually(fn -> elem(Agent.get(placing, & &1), 0) == 6 end)
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) == 12 end)
     Process.sleep(200)
-    assert {6, 6, true} = Agent.get(placing, & &1)
+    assert {12, 12, true} = Agent.get(placing, & &1)
 
     Agent.update(placing, fn {now, most, _hold} -> {now, most, false} end)
 
-    for _ <- 1..6 do
+    for _ <- 1..12 do
       assert_receive {:placing, pid}
       send(pid, :release)
     end
@@ -371,7 +371,7 @@ defmodule Tuist.RemoteExecutionTest do
         waits
       end
 
-    assert elem(Agent.get(placing, & &1), 1) <= 6
+    assert elem(Agent.get(placing, & &1), 1) <= 12
     assert Enum.any?(waits, &(Map.get(&1, "prepare_limit", 0) > 0))
     refute Enum.any?(waits, &Map.has_key?(&1, "account_limit"))
   end
