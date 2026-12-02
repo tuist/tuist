@@ -67,7 +67,7 @@ func (f *fakeAgent) serve(t *testing.T, c net.Conn) {
 	}
 	switch req.Op {
 	case "ping":
-		write(response{Type: "pong", UptimeS: 12.5, AgentVersion: "test"})
+		write(response{Type: "pong", UptimeS: 12.5, AgentVersion: "test", ProtocolVersion: 1})
 	case "set_time", "configure", "write_file", "kill":
 		write(response{Type: "ok"})
 	case "exec":
@@ -94,7 +94,7 @@ func TestSimpleRequests(t *testing.T) {
 	c := newClient(t, f)
 	ctx := context.Background()
 	pong, err := c.Ping(ctx)
-	if err != nil || pong.UptimeS != 12.5 || pong.AgentVersion != "test" {
+	if err != nil || pong.UptimeS != 12.5 || pong.AgentVersion != "test" || pong.ProtocolVersion != 1 {
 		t.Fatalf("ping: %+v %v", pong, err)
 	}
 	now := time.Unix(1757000000, 0)
