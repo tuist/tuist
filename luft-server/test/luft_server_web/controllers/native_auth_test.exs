@@ -64,7 +64,9 @@ defmodule LuftServerWeb.NativeAuthTest do
     refute Map.has_key?(callback.resp_cookies, "luft_session")
     params = exchange_params(callback)
     assert {:ok, credentials} = NativeAuth.exchange(params)
-    assert credentials.expires_in in 3599..3600
+    # Capped by the upstream session's remaining seconds, which a slow runner
+    # spends between sign-in and exchange.
+    assert credentials.expires_in in 3540..3600
     assert {:error, :invalid_grant} = NativeAuth.exchange(params)
     assert session = NativeAuth.resolve_bearer(credentials.access_token)
     assert session.user_sub == "42"
