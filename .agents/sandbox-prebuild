@@ -30,7 +30,11 @@ tuist install
 } > "$HOME/.tuist-sandbox-prebuild-install.env" 2>&1 || true
 tuist install
 destination="platform=iOS Simulator,name=iPhone 18 Pro"
-tuist generate TuistApp --no-open
+# Generate the whole project, not just TuistApp: app/TuistApp.xcworkspace
+# includes ../Tuist.xcodeproj and its generate writes the whole project, so a
+# focused one here would be replaced below and invalidate this build. Sessions
+# should run plain `tuist generate` too, to keep these builds.
+tuist generate --no-open
 xcodebuild build -workspace Tuist.xcworkspace -scheme TuistApp -destination "$destination" CODE_SIGNING_ALLOWED=NO
 cd app
 tuist generate --no-open
