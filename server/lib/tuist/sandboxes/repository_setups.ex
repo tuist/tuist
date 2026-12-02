@@ -169,30 +169,30 @@ defmodule Tuist.Sandboxes.RepositorySetups do
 
     case {config, existing} do
       {%{prebuild: path}, _existing} when is_binary(path) ->
-        script = prebuild_command(path)
-
-        if existing && existing.macos_setup_script == script do
-          existing
-        else
-          (existing || %AgentEnvironment{account_id: account.id})
-          |> AgentEnvironment.repository_setup_changeset(%{
-            account_id: account.id,
-            repository: repository,
-            macos_setup_script: script
-          })
-          |> Repo.insert_or_update()
-          |> case do
-            {:ok, setup} -> setup
-            {:error, _changeset} -> existing
-          end
-        end
+        put(account, repository, existing, prebuild_command(path))
 
       {_none, nil} ->
         nil
 
       {_none, existing} ->
-        _ = delete(existing)
+        delete(existing)
         nil
+    end
+  end
+
+  defp put(_account, _repository, %AgentEnvironment{macos_setup_script: script} = existing, script), do: existing
+
+  defp put(account, repository, existing, script) do
+    (existing || %AgentEnvironment{account_id: account.id})
+    |> AgentEnvironment.repository_setup_changeset(%{
+      account_id: account.id,
+      repository: repository,
+      macos_setup_script: script
+    })
+    |> Repo.insert_or_update()
+    |> case do
+      {:ok, setup} -> setup
+      {:error, _changeset} -> existing
     end
   end
 

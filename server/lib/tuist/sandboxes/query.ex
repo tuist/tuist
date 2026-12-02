@@ -39,22 +39,9 @@ defmodule Tuist.Sandboxes.Query do
   # An explicit build of a repository's snapshot, such as a CI job on a cron:
   # whatever the age of its snapshot, and after a failure.
   def run(:create_snapshot_build, account, params) do
-    platform =
-      case params["platform"] do
-        p when p in [nil, "darwin", "macos"] -> :darwin
-        "linux" -> :linux
-        _other -> :invalid
-      end
+    platform = snapshot_platform(params["platform"])
 
-    # The dashboard's Rebuild names the template of the build it repeats.
-    xcode_version =
-      case params do
-        %{"xcode_version" => version} when is_binary(version) -> version
-        %{"template" => template} when template not in [nil, "", "macos"] -> Xcode.version(template)
-        _default -> nil
-      end
-
-    case ClaudeCodeSnapshots.start_snapshot_build(account, params["repository"], platform, xcode_version) do
+    case ClaudeCodeSnapshots.start_snapshot_build(account, params["repository"], platform, snapshot_xcode(params)) do
       {:ok, build} -> RepositorySnapshotBuild.get(account, build.id, logs: false)
       {:error, :already_building} -> {:error, :snapshot_build_in_progress}
       {:error, _reason} = error -> error
@@ -536,6 +523,17 @@ defmodule Tuist.Sandboxes.Query do
   # The repository's committed setup runs before the Mac's first command
   # (`RepositoryBoot`), which waits for it. The create succeeds without it:
   # the commands then run on a bare Mac.
+  defp snapshot_platform(platform) when platform in [nil, "darwin", "macos"], do: :darwin
+  defp snapshot_platform("linux"), do: :linux
+  defp snapshot_platform(_other), do: :invalid
+
+  # The dashboard's Rebuild names the template of the build it repeats.
+  defp snapshot_xcode(%{"xcode_version" => version}) when is_binary(version), do: version
+
+  defp snapshot_xcode(%{"template" => template}) when template not in [nil, "", "macos"], do: Xcode.version(template)
+
+  defp snapshot_xcode(_params), do: nil
+
   defp start_repository_setup(account, sandbox, source) do
     case RepositoryBoot.start(account, sandbox, source) do
       {:error, reason} ->
