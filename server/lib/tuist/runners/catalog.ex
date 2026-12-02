@@ -412,8 +412,10 @@ defmodule Tuist.Runners.Catalog do
   # 65 characters, over the 63 a Kubernetes label value takes, so Helm
   # could not create the pool. Tahoe pools keep `-beta`, the names queued
   # rows already carry. `tuist.macosPoolTag` in the chart applies the same
-  # rule.
-  defp macos_release_xcode_tag(version), do: String.replace(xcode_version_tag(version), ~r/-beta$/, "-b")
+  # rule. A bundle shortens `bundle-` to `b` the same way (`b27-macos-27`).
+  defp macos_release_xcode_tag(version) do
+    version |> xcode_version_tag() |> String.replace(~r/-beta$/, "-b") |> String.replace(~r/^bundle-/, "b")
+  end
 
   # Same rule for the Linux OS dimension: the default OS version's pools
   # keep the shape-only names every Linux pool had before profiles could
@@ -433,6 +435,39 @@ defmodule Tuist.Runners.Catalog do
     case os_versions() do
       [] -> [nil]
       os_versions -> Enum.map(os_versions, & &1.os_version)
+    end
+  end
+
+  @doc """
+  The Xcode bundle (`Tuist.Environment.runner_macos_bundles/0`) holding a macOS
+  profile's Xcode on the profile's macOS release, as
+  `%{name:, os_version:}` (`bundle-27` on `macos-26`, `bundle-27-macos-27` on
+  `macos-27`), or `nil`.
+  """
+  def macos_bundle(%{platform: :macos, xcode_version: xcode_version} = profile) when is_binary(xcode_version) do
+    os_version = Map.get(profile, :os_version) || @macos_unsuffixed_os_version
+
+    Enum.find(Tuist.Environment.runner_macos_bundles(), fn bundle ->
+      bundle.os_version == os_version and xcode_version in bundle.xcode_versions
+    end)
+  end
+
+  def macos_bundle(_profile), do: nil
+
+  @doc """
+  Name of the rack `RunnerPool` of a macOS profile's bundle
+  (`macos_bundle/1`), or `nil` when the rack runs none: the bundle stands in
+  for the Xcode in `site_pool_name/1`. A bundle of a release other than Tahoe
+  is keyed `<bundle>-<release>`, and its pools are named like that release's
+  images (`…-b27-macos-27`, `macos_release_xcode_tag/1`).
+  """
+  def bundle_site_pool_name(%{platform: :macos} = profile) do
+    case macos_bundle(profile) do
+      %{name: name, os_version: os_version} ->
+        site_pool_name(%{profile | xcode_version: String.replace_suffix(name, "-" <> os_version, "")})
+
+      nil ->
+        nil
     end
   end
 
@@ -469,25 +504,6 @@ defmodule Tuist.Runners.Catalog do
   end
 
   def site_pool_name(_profile), do: nil
-
-  @doc """
-  The rented pool a site's catalog pool backs onto: the same Xcode and shape
-  without the site (`tuist-runner-pool-macos-ber1-26-6` →
-  `tuist-runner-pool-macos-26-6`). `nil` for a fleet that is not a site's
-  catalog pool, such as an explicit pool racked at a site.
-  """
-  def rented_pool_name(fleet_name) when is_binary(fleet_name) do
-    prefix = Tuist.Environment.runners_macos_pool_name_prefix() <> "-"
-
-    with %{site: site, platform: :macos} <- Map.get(Tuist.Environment.runners_site_pools(), fleet_name),
-         true <- String.starts_with?(fleet_name, "#{prefix}#{site}-") do
-      String.replace_prefix(fleet_name, "#{prefix}#{site}-", prefix)
-    else
-      _ -> nil
-    end
-  end
-
-  def rented_pool_name(_fleet_name), do: nil
 
   @doc """
   `fleet_name` prefixes that identify `platform` jobs in

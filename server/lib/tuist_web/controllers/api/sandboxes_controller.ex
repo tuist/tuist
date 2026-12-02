@@ -65,9 +65,14 @@ defmodule TuistWeb.API.SandboxesController do
 
   tags ["Sandboxes"]
 
+  # `:not_connected` is the Orb's node away (its daemon restarting): the
+  # resume never reached it, so the spawn is safe to retry, as on the
+  # managed endpoint (`TuistWeb.AmpOrbsController`).
   @orb_admission_refusals [
     :no_capacity,
+    :not_connected,
     :sandbox_concurrency_limit,
+    :sandbox_macos_concurrency_limit,
     :sandbox_account_busy,
     :locked
   ]

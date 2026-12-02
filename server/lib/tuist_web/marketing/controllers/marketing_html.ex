@@ -13,6 +13,170 @@ defmodule TuistWeb.Marketing.MarketingHTML do
   # Delegate to Localization module
   defdelegate localized_href(href), to: TuistWeb.Marketing.Localization
 
+  # Published pricing is shared by the HTML table and the English Markdown
+  # guide. These are public list prices, not an account's contracted rates.
+  def pricing_metered_features do
+    [
+      %{
+        name: dgettext("marketing", "Cache egress"),
+        description:
+          dgettext(
+            "marketing",
+            "Data downloaded from the Module, Xcode, Gradle, and Bazel caches. Uploads and storage are free."
+          ),
+        hint: dgettext("marketing", "How is egress measured?"),
+        hint_text:
+          dgettext(
+            "marketing",
+            "Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
+          ),
+        values: [
+          "100 GB",
+          %{value: "100 GB", description: "+ $0.10 " <> dgettext("marketing", "per additional GB")},
+          dgettext("marketing", "Custom")
+        ]
+      },
+      %{
+        name: dgettext("marketing", "Cache requests"),
+        description: dgettext("marketing", "Downloads served from any of your caches."),
+        hint: dgettext("marketing", "How are requests counted?"),
+        hint_text:
+          dgettext(
+            "marketing",
+            "Each download from a cache is one request. Every cache shares one allowance each billing period, and requests from Tuist Runners count at half."
+          ),
+        values: [
+          "1M",
+          %{value: "1M", description: "+ $0.01 " <> dgettext("marketing", "per additional 1,000")},
+          dgettext("marketing", "Custom")
+        ]
+      },
+      %{
+        name: dgettext("marketing", "Tuist Runners"),
+        description:
+          dgettext("marketing", "Managed macOS and Linux runners next to your cache, billed per minute of job time."),
+        hint: nil,
+        link: %{label: dgettext("marketing", "See every machine and rate"), href: "#compute"},
+        values: [
+          dgettext("marketing", "100 macOS minutes"),
+          %{
+            value: dgettext("marketing", "100 macOS minutes"),
+            description:
+              dgettext("marketing", "+ from %{macos}/min on macOS and %{linux}/min on Linux",
+                macos: "$0.05",
+                linux: "$0.001"
+              )
+          },
+          dgettext("marketing", "Custom")
+        ]
+      },
+      %{
+        name: dgettext("marketing", "Remote execution"),
+        description:
+          dgettext(
+            "marketing",
+            "Run individual build and test actions in isolated Linux microVMs at the same rates as Linux runners."
+          ),
+        hint: nil,
+        link: %{label: dgettext("marketing", "See shared compute rates"), href: "#compute"},
+        values: [
+          dgettext("marketing", "Linux compute rates"),
+          dgettext("marketing", "Linux compute rates"),
+          dgettext("marketing", "Custom")
+        ]
+      },
+      %{
+        name: dgettext("marketing", "Test Insights"),
+        description:
+          dgettext("marketing", "Track test results over time and catch flaky tests before they slow your team down."),
+        hint: dgettext("marketing", "Which test cases are billed?"),
+        hint_text:
+          dgettext(
+            "marketing",
+            "Only passing test cases are billed. Failed and skipped test cases, and tests run on Tuist Runners, are free."
+          ),
+        values: [
+          dgettext("marketing", "5M passing test cases"),
+          %{
+            value: dgettext("marketing", "5M passing test cases"),
+            description: "+ $2 " <> dgettext("marketing", "per additional million")
+          },
+          dgettext("marketing", "Custom")
+        ]
+      },
+      %{
+        name: dgettext("marketing", "Selective Testing"),
+        description:
+          dgettext(
+            "marketing",
+            "Speed up test runs by skipping test suites (test targets) whose tests are not impacted by the changes."
+          ),
+        hint: nil,
+        values: [
+          dgettext("marketing", "Unlimited"),
+          dgettext("marketing", "Unlimited"),
+          dgettext("marketing", "Unlimited")
+        ]
+      }
+    ]
+  end
+
+  def pricing_compute_platforms do
+    [
+      %{
+        id: "macos",
+        name: "macOS",
+        description: "Apple M5 Pro",
+        machines: [
+          %{vcpus: 8, memory_gb: 24, price: "$0.05"},
+          %{vcpus: 16, memory_gb: 48, price: "$0.10"}
+        ]
+      },
+      %{
+        id: "linux",
+        name: "Linux",
+        description: "x86-64",
+        machines: [
+          %{vcpus: 1, memory_gb: 2, price: "$0.001"},
+          %{vcpus: 2, memory_gb: 4, price: "$0.002"},
+          %{vcpus: 2, memory_gb: 8, price: "$0.0024"},
+          %{vcpus: 4, memory_gb: 8, price: "$0.004"},
+          %{vcpus: 4, memory_gb: 16, price: "$0.0048"},
+          %{vcpus: 8, memory_gb: 16, price: "$0.008"},
+          %{vcpus: 8, memory_gb: 32, price: "$0.0096"},
+          %{vcpus: 16, memory_gb: 32, price: "$0.016"},
+          %{vcpus: 16, memory_gb: 64, price: "$0.0192"}
+        ]
+      }
+    ]
+  end
+
+  def pricing_runner_terms do
+    [
+      %{
+        title: dgettext("marketing", "100 free macOS and 2,500 free Linux minutes every month"),
+        description:
+          dgettext(
+            "marketing",
+            "Included for runners on every plan, Air too. Linux minutes are counted on a 2 vCPU / 8 GB machine, so a smaller one runs longer."
+          )
+      },
+      %{
+        title: dgettext("marketing", "100 GB of cache volumes free"),
+        description:
+          dgettext(
+            "marketing",
+            "Keep dependencies and build outputs between jobs. Beyond 100 GB per account, storage is %{price} per GB-month.",
+            price: "$0.10"
+          )
+      },
+      %{
+        title: dgettext("marketing", "Yearly and volume discounts"),
+        description: dgettext("marketing", "Commit for a year or run at higher volume and we'll lower your rate.")
+      }
+    ]
+  end
+
   # The line a CI job changes to run on Tuist Runners, per provider:
   # {ci, switch label, removed line, added line}.
   @runners_diffs %{

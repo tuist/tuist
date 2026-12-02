@@ -1125,8 +1125,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
                   files: [1],
                   lines: [[1, 1]]
                 },
-                %{kind: "suite", module: "TextKitTests", suite: "TextTests", name: "", files: [1], lines: [[3, 3]]},
-                %{kind: "target", module: "TextKitTests", suite: "", name: "", files: [1], lines: [[5, 5]]}
+                %{kind: "suite", module: "TextKitTests", suite: "TextTests", name: "", files: [1], lines: [[3, 3]]}
               ]
             }
           }
@@ -1141,6 +1140,9 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     defp selective_run(project, account, sha, text_hash, attrs \\ %{}) do
       {hits, attrs} = Map.pop(attrs, :hits, [])
       {text_hit, attrs} = Map.pop(attrs, :text_hit, :remote)
+      # A test skipped by hash is checked against the commit's blobs like any
+      # other, so the commit has a listing holding Text.swift unchanged.
+      CoverageFixtures.seed_listing(account, sha, ["Sources/Math.swift", "Sources/Text.swift"])
 
       run =
         CoverageFixtures.run_with_coverage(
@@ -1215,7 +1217,7 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
           from(s in Snapshot, where: s.project_id == ^project.id and s.commit_sha == ^sha and s.kind == :checkpoint)
         )
 
-    test "writes no checkpoint for a run whose every skip was carried by hash, so selection keeps the full run's", %{
+    test "writes no checkpoint for a run whose every skip was carried, so selection keeps the full run's", %{
       account: account,
       project: project
     } do

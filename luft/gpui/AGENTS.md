@@ -120,10 +120,7 @@ Record native VoiceOver/Narrator/NVDA/Orca acceptance separately in the README.
 - Brand assets live in `gpui/resources/` relative to the Struo workspace. `img()` treats a path that parses as
   a URI (a bare `name.png` is a valid host) as a network URL, so keep embedded
   image paths inside a directory.
-- `resources/icon.png` is the app icon, the 256px flat export that
-  `../apple/generate-icons.sh` renders from `app/Resources/TuistApp/AppIcon.icon`
-  with Luft's dark background; rerun it when that icon changes. It
-  is the Dock icon on macOS, set at launch because the binary is unbundled.
+- `resources/icon.png` is the 256px Dock export of Luft's `../brand/wind-wave.png`. Regenerate it with `../apple/generate-icons.sh`; see `../README.md` for the image tooling. The binary sets it at launch because it is unbundled.
 - `resources/icons/` holds [Lucide](https://lucide.dev) icons under the ISC
   license in `resources/icons/LICENSE`; keep that notice when adding icons.
 - The binary is named `Luft` because unbundled macOS apps show the executable
@@ -158,4 +155,8 @@ gpui's `runtime_shaders` feature so the Metal toolchain is not required.
 
 - Development builds keep the updater public key and package-kind files empty.
   Release staging stamps them before Struo builds; keep them declared source
-  inputs. Never embe
+  inputs. Never embed a private key or use PR-writable caches for signed releases.
+- Keep the Cargo package standalone (its own `[workspace]`), so the monorepo's
+  other Cargo projects are never resolved here.
+- Do not switch to building with plain Cargo to work around Struo failures; fix
+  the Struo graph instead.

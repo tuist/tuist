@@ -16,6 +16,7 @@ defmodule TuistWeb.TestRunsLive do
   alias Tuist.Tests.Analytics
   alias TuistWeb.Helpers.DatePicker
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.Utilities.Query
 
   @analytics_widgets ~w(test_run_count failed_test_run_count test_run_duration)
@@ -365,7 +366,11 @@ defmodule TuistWeb.TestRunsLive do
   defp analytics_trend_label("last-7-days"), do: dgettext("dashboard_tests", "since last week")
   defp analytics_trend_label("last-12-months"), do: dgettext("dashboard_tests", "since last year")
   defp analytics_trend_label("custom"), do: dgettext("dashboard_tests", "since last period")
-  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(preset) when preset in [nil, "last-30-days"],
+    do: dgettext("dashboard_tests", "since last month")
+
+  defp analytics_trend_label(_), do: dgettext("dashboard_tests", "since last period")
 
   defp analytics_environment_label("local"), do: dgettext("dashboard_tests", "Local")
   defp analytics_environment_label("ci"), do: dgettext("dashboard_tests", "CI")

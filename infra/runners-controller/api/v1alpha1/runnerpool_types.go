@@ -159,6 +159,16 @@ type RunnerPoolSpec struct {
 	// +optional
 	ExclusiveCPUs bool `json:"exclusiveCPUs,omitempty"`
 
+	// GuestVCPUs caps how many CPUs an exclusive-CPU runner's guest brings
+	// online (`maxcpus=` on the Kata guest kernel command line). The host
+	// counts SMT threads as CPUs, so an exclusive Pod of podCPUMilli 8000 is
+	// four whole cores of two threads each; with GuestVCPUs 4 the guest runs
+	// one vCPU per core and the sibling threads stay idle, which gives the
+	// job four cores of throughput instead of two. Requires ExclusiveCPUs and
+	// at most podCPUMilli/1000. Zero leaves every CPU online.
+	// +optional
+	GuestVCPUs int32 `json:"guestVCPUs,omitempty"`
+
 	// Provisioning bounds how many Linux Kata sandboxes may be starting at
 	// once across pools that share this pool's FleetSelector, and how long a
 	// bound Pod may take to start its dispatch poller. The bound is
@@ -268,6 +278,17 @@ type RunnerPoolAutoscaling struct {
 	// turns the learned floor off, leaving only MinWarmPoolFloor.
 	// +optional
 	MaxLearnedWarmPoolFloor int32 `json:"maxLearnedWarmPoolFloor,omitempty"`
+
+	// ProtectFloorFromSandboxes keeps the pool's MinWarmPoolFloor idle
+	// runners on Linux from being reclaimed by sandbox carve-outs: they are
+	// not reported as reclaimable CPU or memory and are never retired for a
+	// carve-out's growth. A runner that fills a whole host then holds that
+	// host whole, so the shape always has seats for its floor. Each floor
+	// seat no idle runner holds yet closes a host to new sandbox work
+	// (annotation tuist.dev/sandbox-closed-for) until a runner seats. Warm
+	// runners above the floor stay reclaimable.
+	// +optional
+	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
 
 	// MaxReplicas is the hard ceiling on the autoscaler-driven
 	// `spec.replicas` value. 0 disables autoscaling-driven scale

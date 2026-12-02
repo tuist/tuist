@@ -981,6 +981,42 @@ func TestBuild_ExclusiveCPUsFailsClosed(t *testing.T) {
 	}
 }
 
+// guestVCPUs keeps the Pod-level budget at the threads it pins (8 = four
+// two-thread cores) and only caps the CPUs the guest brings online.
+func TestBuild_GuestVCPUsCapsTheGuestNotTheBudget(t *testing.T) {
+	pool := basePool("linux")
+	pool.Spec.ExclusiveCPUs = true
+	pool.Spec.PodCPUMilli = 8000
+	pool.Spec.GuestVCPUs = 4
+	pod := build(t, pool)
+
+	if got := pod.Annotations[KataKernelParamsAnnotation]; got != "psi=1 maxcpus=4" {
+		t.Errorf("kernel_params annotation = %q, want \"psi=1 maxcpus=4\"", got)
+	}
+	if got := pod.Spec.Resources.Limits.Cpu().MilliValue(); got != 8000 {
+		t.Errorf("pod cpu limit = %dm, want the 8000m the host pins", got)
+	}
+}
+
+func TestBuild_GuestVCPUsFailsClosed(t *testing.T) {
+	for name, mutate := range map[string]func(*tuistv1.RunnerPool){
+		// Without a Pod-level budget nothing pins whole cores to idle.
+		"shared cpus":      func(p *tuistv1.RunnerPool) { p.Spec.ExclusiveCPUs = false },
+		"more than pinned": func(p *tuistv1.RunnerPool) { p.Spec.GuestVCPUs = 5 },
+		"negative":         func(p *tuistv1.RunnerPool) { p.Spec.GuestVCPUs = -1 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := basePool("linux")
+			pool.Spec.ExclusiveCPUs = true
+			pool.Spec.GuestVCPUs = 2
+			mutate(pool)
+			if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", ""); err == nil {
+				t.Error("Build accepted guestVCPUs; want refusal")
+			}
+		})
+	}
+}
+
 // An exclusive pool runs under a RuntimeClass sized for its guest
 // (kata-qemu-<size>, same handler, larger podFixed), and is still a Kata pool.
 func TestBuild_ExclusiveCPUsAcceptsASizedKataRuntimeClass(t *testing.T) {

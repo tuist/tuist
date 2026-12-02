@@ -8,6 +8,221 @@ use std::collections::VecDeque;
 mod releases;
 mod resources;
 
+#[test]
+fn background_sync_warms_reads_without_navigating_and_rejects_stale_accounts() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let selected = call(
+        &mut c,
+        &mut h,
+        "navigate",
+        json!({"url":format!("/threads/{id}")}),
+    );
+    let generation = selected["view"]["generation"].clone();
+    let navigation = selected["view"]["navigation"].clone();
+    h.responses.extend([
+        (200, json!({"threads":[{"id":id,"title":"Fresh title","status":"idle","archive_status":"active"}],"next_cursor":null})),
+        (200, json!({"id":id,"status":"idle","archive_status":"active","messages":[{"id":"reply","role":"assistant","content":"Finished while away"}]})),
+    ]);
+    let synced = call(&mut c, &mut h, "sync", json!({"if_generation":generation}));
+    assert_eq!(synced["data"]["fresh"], true, "{synced}");
+    assert_eq!(synced["view"]["navigation"], navigation);
+    assert_eq!(
+        call(&mut c, &mut h, "cached_threads", json!({}))["data"]["threads"][0]["title"],
+        "Fresh title"
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["messages"][0]["content"],
+        "Finished while away"
+    );
+
+    h.offline = true;
+    let offline = call(&mut c, &mut h, "sync", json!({"if_generation":generation}));
+    assert_eq!(offline["data"]["fresh"], false, "{offline}");
+    assert_eq!(offline["view"]["navigation"], navigation);
+    let before = h.actions.len();
+    assert!(call(&mut c, &mut h, "sync", json!({"if_generation":0}))["error"].is_string());
+    assert_eq!(h.actions.len(), before);
+}
+
+#[test]
+fn home_uses_selected_scope_and_never_the_offline_thread_store() {
+    let (mut client, mut host) = (MobileClient::new(), Fake::default());
+    login(&mut client, &mut host, "https://one.test", 1, i64::MAX);
+    let generation =
+        call(&mut client, &mut host, "snapshot", json!({}))["view"]["generation"].clone();
+    let args = json!({"if_generation":generation,"account_handle":"another-account"});
+    let before = host.actions.len();
+    host.responses.push_back((
+        200,
+        json!({"status":"refreshing","snapshot":null,"refresh_after_seconds":3}),
+    ));
+    let result = call(&mut client, &mut host, "home", args.clone());
+    assert_eq!(result["data"]["status"], "refreshing");
+    assert_eq!(host.actions[before]["method"], "GET");
+    assert!(
+        host.actions[before]["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/api/accounts/ana/home")
+    );
+    assert!(host.directory.is_none());
+    host.responses.push_back((403, json!({})));
+    let result = call(&mut client, &mut host, "refresh_home", args.clone());
+    assert_eq!(result["data"]["reason"], "sign_in_required");
+    assert!(result["data"]["snapshot"].is_null());
+    assert_eq!(host.actions.last().unwrap()["method"], "POST");
+    host.offline = true;
+    assert!(call(&mut client, &mut host, "home", args.clone())["error"].is_string());
+    host.offline = false;
+    let before = host.actions.len();
+    assert!(call(&mut client, &mut host, "home", json!({"if_generation":0}))["error"].is_string());
+    assert_eq!(host.actions.len(), before);
+    assert!(host.directory.is_none());
+}
+
+#[test]
+fn ship_reviews_are_online_only_and_approval_replays_the_exact_review() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let request = "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let original =
+        json!({"id":id,"status":"idle","can_ship":true,"archive_status":"active","messages":[]});
+    h.responses.push_back((200, original.clone()));
+    assert_eq!(
+        call(&mut c, &mut h, "thread", json!({"id":id}))["data"]["can_ship"],
+        true
+    );
+    let review = json!({"request_id":request,"head_sha":"a".repeat(40),"base_sha":"b".repeat(40),
+        "target_branch":"threads/review","mode":"branch","diff":"reviewed diff"});
+    h.responses.push_back((200, review.clone()));
+    assert_eq!(
+        call(
+            &mut c,
+            &mut h,
+            "ship_preview",
+            json!({"id":id,"generation":generation})
+        )["data"],
+        review
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "completed"
+    );
+    let mut approval = review.clone();
+    approval["id"] = json!(id);
+    approval["generation"] = generation.clone();
+    assert!(call(&mut c, &mut h, "ship_thread", approval.clone())["error"].is_string());
+    approval["consent"] = json!(true);
+    h.offline = true;
+    for (op, args) in [
+        ("ship_preview", json!({"id":id,"generation":generation})),
+        ("ship_thread", approval.clone()),
+        ("reconcile_ship", approval.clone()),
+    ] {
+        assert!(call(&mut c, &mut h, op, args)["error"].is_string());
+    }
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "completed"
+    );
+    h.offline = false;
+    assert_eq!(
+        call(&mut c, &mut h, "flush_outbox", json!({}))["data"]["sent"],
+        0
+    );
+    h.responses.push_back((0, Value::Null));
+    assert!(call(&mut c, &mut h, "ship_thread", approval.clone())["error"].is_string());
+    let lost_body = sent_body(&h);
+    let mut shipping = original.clone();
+    shipping["status"] = json!("shipping");
+    h.responses.push_back((200, shipping));
+    let shipped = call(&mut c, &mut h, "ship_thread", approval.clone());
+    assert_eq!(shipped["data"]["working"], true, "{shipped}");
+    assert_eq!(shipped["data"]["can_ship"], false);
+    assert_eq!(sent_body(&h), lost_body);
+    assert_eq!(
+        lost_body,
+        json!({"request_id":request,"head_sha":"a".repeat(40),"base_sha":"b".repeat(40),
+        "target_branch":"threads/review","mode":"branch"})
+    );
+    h.responses.push_back((200, original));
+    let reconciled = call(&mut c, &mut h, "reconcile_ship", approval.clone());
+    assert_eq!(reconciled["data"]["working"], false);
+    assert_eq!(sent_body(&h), json!({"request_id":request}));
+    assert!(
+        h.actions.last().unwrap()["url"]
+            .as_str()
+            .unwrap()
+            .ends_with("/ship-reconcile")
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["working"],
+        false
+    );
+    approval["generation"] = json!(u64::MAX);
+    let count = h.actions.len();
+    for op in ["ship_preview", "ship_thread", "reconcile_ship"] {
+        assert!(call(&mut c, &mut h, op, approval.clone())["error"].is_string());
+    }
+    assert_eq!(
+        h.actions.len(),
+        count,
+        "A stale screen cannot use another session"
+    );
+}
+
+#[test]
+fn ship_prompt_retries_without_duplicate_messages_and_keeps_confirmed_state() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    let args = json!({"id":SERVER_ID,"generation":generation});
+    let count = h.actions.len();
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "ship_prompt",
+            json!({"id":SERVER_ID,"generation":0})
+        )["error"]
+            .is_string()
+    );
+    assert_eq!(h.actions.len(), count);
+    h.offline = true;
+    assert!(call(&mut c, &mut h, "ship_prompt", args.clone())["error"].is_string());
+    h.offline = false;
+    assert_eq!(
+        call(&mut c, &mut h, "flush_outbox", json!({}))["data"]["sent"],
+        0
+    );
+    h.responses.push_back((0, Value::Null));
+    assert!(call(&mut c, &mut h, "ship_prompt", args.clone())["error"].is_string());
+    let lost = sent_body(&h);
+    h.responses.push_back((200, json!({"id":SERVER_ID,"status":"queued","ship_status":"shipping","can_ship":true,"messages":[]})));
+    let started = call(&mut c, &mut h, "ship_prompt", args);
+    assert_eq!(sent_body(&h), lost);
+    assert!(lost["request_id"].is_string());
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        format!("https://one.test/api/accounts/ana/threads/{SERVER_ID}/ship-prompt")
+    );
+    assert_eq!(started["data"]["working"], true);
+    assert_eq!(started["data"]["can_ship"], false);
+    h.responses.push_back((200, json!({"id":SERVER_ID,"status":"idle","ship_status":"shipped","can_ship":true,"can_archive":true,"messages":[]})));
+    let shipped = call(&mut c, &mut h, "thread", json!({"id":SERVER_ID}));
+    assert_eq!(shipped["data"]["can_ship"], false);
+    assert_eq!(shipped["data"]["can_archive"], true);
+    h.offline = true;
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":SERVER_ID}))["data"]["ship_status"],
+        "shipped"
+    );
+}
+
 #[derive(Default)]
 struct Fake {
     vault: Option<String>,
@@ -75,6 +290,41 @@ impl Host for Fake {
             _ => panic!("unexpected host action"),
         }
     }
+}
+
+#[test]
+fn prompt_editors_cannot_use_a_new_profiles_authority_after_switching() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    for operation in ["prompts", "save_prompt", "delete_prompt"] {
+        let result = call(
+            &mut c,
+            &mut h,
+            operation,
+            json!({
+                "account_handle":"team", "name":"ship", "title":"Ship", "body":"Check Linux first",
+                "if_generation":generation
+            }),
+        );
+        assert_eq!(
+            result["error"],
+            "The account changed. Reopen Saved Prompts."
+        );
+    }
+    // Fake would panic on an unplanned request, so none of the stale operations
+    // reached the second server. A freshly opened library can still load there.
+    let generation = call(&mut c, &mut h, "snapshot", json!({}))["view"]["generation"].clone();
+    h.responses
+        .push_back((200, json!({"prompts":[], "can_edit":false})));
+    let result = call(
+        &mut c,
+        &mut h,
+        "prompts",
+        json!({"account_handle":"team", "if_generation":generation}),
+    );
+    assert_eq!(result["data"], json!({"prompts":[], "can_edit":false}));
 }
 
 #[test]
@@ -427,7 +677,7 @@ fn multiple_origins_dedup_and_selection_are_durable() {
         assert_eq!(restored["view"][field], result["view"][field]);
     }
     // Screen state is deliberately process-local, unlike saved accounts.
-    assert_eq!(restored["view"]["navigation"]["path"], "/threads");
+    assert_eq!(restored["view"]["navigation"]["path"], "/home");
 }
 #[test]
 fn accounts_flatten_memberships_across_profiles_through_the_active_one() {
@@ -862,6 +1112,57 @@ fn conversations_start_on_the_server_without_a_repository_and_retry_idempotently
     let disabled = call(&mut c, &mut h, "start_thread", content);
     assert_eq!(disabled["error"], THREADS_UNAVAILABLE);
     assert_eq!(posts(&h).len(), 4);
+}
+
+#[test]
+fn workspace_retry_preserves_saved_request_and_updates_cached_status() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let id = "6f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let run = "7f1c2a8e-0b7d-4c3e-9a1f-2d4b8e0c7f53";
+    let message = json!({"id":"saved-message","role":"user","content":"are you there?"});
+    h.responses.push_back((200, json!({"id":id,"status":"workspace_unavailable",
+        "archive_status":"active","can_retry_workspace":true,"workspace_retry_run_id":run,"messages":[message.clone()]})));
+    let blocked = call(&mut c, &mut h, "thread", json!({"id":id}));
+    assert_eq!(blocked["data"]["state"], "workspace_unavailable");
+    assert_eq!(blocked["data"]["working"], false);
+    assert_eq!(blocked["data"]["can_retry_workspace"], true);
+    h.offline = true;
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "retry_workspace",
+            json!({"id":id,"run_id":run})
+        )["error"]
+            .is_string()
+    );
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "workspace_unavailable"
+    );
+    h.offline = false;
+    h.responses.push_back((200,json!({"id":id,"status":"resuming_workspace","archive_status":"active","messages":[message.clone()]})));
+    let retried = call(
+        &mut c,
+        &mut h,
+        "retry_workspace",
+        json!({"id":id,"run_id":run}),
+    );
+    assert_eq!(retried["data"]["working"], true);
+    assert_eq!(retried["data"]["can_retry_workspace"], false);
+    assert_eq!(retried["data"]["messages"], json!([message]));
+    assert_eq!(
+        h.actions.last().unwrap()["url"],
+        format!("https://one.test/api/accounts/ana/threads/{id}/retry-workspace")
+    );
+    let body: Value =
+        serde_json::from_str(h.actions.last().unwrap()["body"].as_str().unwrap()).unwrap();
+    assert_eq!(body, json!({"run_id":run}));
+    assert_eq!(
+        call(&mut c, &mut h, "cached_thread", json!({"id":id}))["data"]["state"],
+        "resuming_workspace"
+    );
 }
 
 #[test]
@@ -1376,7 +1677,7 @@ fn pending_navigation_revalidates_server_and_is_consumed_after_sign_in() {
     );
     assert!(result["error"].is_string());
     assert!(result["view"]["active_profile_id"].is_string());
-    assert_eq!(result["view"]["navigation"]["path"], "/threads");
+    assert_eq!(result["view"]["navigation"]["path"], "/home");
     assert!(
         call(&mut c, &mut h, "snapshot", json!({}))
             .get("error")
@@ -1397,7 +1698,7 @@ fn pending_link_survives_reauthentication_of_the_same_profile() {
         json!({"url":"https://one.test/luft/profile"}),
     );
     assert!(queued.get("error").is_none());
-    assert_eq!(queued["view"]["navigation"]["path"], "/threads");
+    assert_eq!(queued["view"]["navigation"]["path"], "/home");
     assert_eq!(login(&mut c, &mut h, "https://one.test", 1, i64::MAX), id);
     let resumed = call(&mut c, &mut h, "snapshot", json!({}));
     assert_eq!(resumed["view"]["navigation"]["path"], "/profile");

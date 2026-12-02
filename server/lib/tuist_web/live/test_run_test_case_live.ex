@@ -14,10 +14,11 @@ defmodule TuistWeb.TestRunTestCaseLive do
   alias Tuist.Projects
   alias Tuist.Tests
   alias TuistWeb.Errors.NotFoundError
+  alias TuistWeb.TestRunLive
   alias TuistWeb.TestSelection.TestCaseRunTab
   alias TuistWeb.Utilities.Query
 
-  def mount(%{"test_run_id" => test_run_id, "test_case_id" => test_case_id}, _session, socket) do
+  def mount(%{"test_run_id" => test_run_id, "test_case_id" => test_case_id} = params, _session, socket) do
     project = socket.assigns.selected_project
 
     with {:ok, %{project_id: project_id} = test_run} when project_id == project.id <- Tests.get_test(test_run_id),
@@ -26,7 +27,7 @@ defmodule TuistWeb.TestRunTestCaseLive do
         {:ok,
          redirect(socket,
            to:
-             ~p"/#{project.account.name}/#{project.name}/tests/test-cases/runs/#{test.test_case_run_id}?tab=selective-testing"
+             ~p"/#{project.account.name}/#{project.name}/tests/test-cases/runs/#{test.test_case_run_id}?#{Map.put(Map.take(params, ["from"]), "tab", "selective-testing")}"
          )}
       else
         slug = Projects.get_project_slug_from_id(project.id)
@@ -35,6 +36,12 @@ defmodule TuistWeb.TestRunTestCaseLive do
          socket
          |> assign(:test_run, test_run)
          |> assign(:selection, selection)
+         |> assign(
+           :test_run_href,
+           TestRunLive.run_back_href(params["from"], socket.assigns.selected_account, project, test_run.id,
+             tab: "test-optimizations"
+           )
+         )
          |> assign(:head_title, "#{test.name} · #{slug} · Tuist")}
       end
     else
@@ -74,9 +81,7 @@ defmodule TuistWeb.TestRunTestCaseLive do
         data-part="back-button"
         variant="secondary"
         size="medium"
-        navigate={
-          ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{@test_run.id}?tab=test-optimizations"
-        }
+        navigate={@test_run_href}
       >
         <:icon_left>
           <.icon name="arrow_left" />

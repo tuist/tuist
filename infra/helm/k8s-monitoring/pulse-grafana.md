@@ -197,9 +197,12 @@ have used on production Pulse since November 17. Sum each bucket's `increase` by
 region/tenant metadata. This lets Pulse push the aggregation into the datanode
 and omit scrape labels from the historical scan. Keep `increase` inside the
 sum so independent counter resets remain correct. Keep the original one-/three-day
-windows, fullness gate, output labels, threshold and pending period. On
+windows, fullness gate, threshold and pending period. On
 November 17 the Pulse queries returned the same series as the Cloud originals
-and neither fired.
+and neither fired. Since December 1 both wrap the per-pod median in
+`max by (cluster, region, tenant_id, instance_name)`, so an instance pages
+only when every full replica reads short (see the three-day rule in
+`alerts.md`); their summaries name `instance_name` instead of `pod`.
 
 Run `bash infra/helm/k8s-monitoring/test-pulse-metric-alerts.sh` with `promtool`
 on PATH for offline parity checks, including independent counter resets and

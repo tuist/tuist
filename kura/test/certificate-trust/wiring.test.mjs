@@ -37,7 +37,7 @@ test("embedded policy and real fixtures match the independent foundation", () =>
 });
 
 test("production factories retain protected backends and qualified native versions", () => {
-  const expected = { "crates/kura-core/src/certificate_trust.rs": 1, "crates/kura-node/src/peer_tls.rs": 1, "crates/kura-node/src/serving_authority.rs": 1, "crates/kura-node/src/telemetry.rs": 1 };
+  const expected = { "crates/kura-core/src/certificate_trust.rs": 1, "crates/kura-node/src/peer_tls.rs": 1, "crates/kura-node/src/telemetry.rs": 1 };
   for (const name of sourceRoots.flatMap(root => fs.readdirSync(path.join(kura, root), { recursive: true }).map(entry => root + "/" + entry))) {
     if (!name.endsWith(".rs") || name.endsWith("_tests.rs") || ["tests.rs", "test_support.rs"].includes(path.basename(name))) continue;
     let source = read(name);

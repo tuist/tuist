@@ -129,29 +129,29 @@ url_api = "https://api.github.com/repos/cli/cli/releases/assets/407353532"
 provenance = "github-attestations"
 
 [[tools."github:tuist/struo"]]
-version = "2.24.4"
+version = "2.29.0"
 backend = "github:tuist/struo"
-specifiers = ["2.24.4"]
+specifiers = ["2.29.0"]
 
 [tools."github:tuist/struo"."platforms.linux-arm64"]
-checksum = "sha256:c513a004d0f64a3ddc675386b466a7cc56a996c53e71e73629446100cef9938d"
-url = "https://github.com/tuist/struo/releases/download/2.24.4/struo-2.24.4-aarch64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/tuist/struo/releases/assets/799688737"
+checksum = "sha256:d10213f2356c4252517a1da1591dfaf0b2b2f163be91ba1f6d0c4cdb248530ee"
+url = "https://github.com/tuist/struo/releases/download/2.29.0/struo-2.29.0-aarch64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/tuist/struo/releases/assets/801112554"
 
 [tools."github:tuist/struo"."platforms.linux-x64"]
-checksum = "sha256:f79c841f6d281b9009cd60ab3dfcd4b97e40694fc20714564c46c8295ceb56e2"
-url = "https://github.com/tuist/struo/releases/download/2.24.4/struo-2.24.4-x86_64-unknown-linux-gnu.tar.gz"
-url_api = "https://api.github.com/repos/tuist/struo/releases/assets/799688856"
+checksum = "sha256:fd6d82ad1353b63f4128693bce6de87c3937c7128930a89cc5a096414e876497"
+url = "https://github.com/tuist/struo/releases/download/2.29.0/struo-2.29.0-x86_64-unknown-linux-gnu.tar.gz"
+url_api = "https://api.github.com/repos/tuist/struo/releases/assets/801112690"
 
 [tools."github:tuist/struo"."platforms.macos-arm64"]
-checksum = "sha256:30b30ece3a557a77d1e45cf9cad1f0624ec318fac858ff056ec08d34fc27ac49"
-url = "https://github.com/tuist/struo/releases/download/2.24.4/struo-2.24.4-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/tuist/struo/releases/assets/799688883"
+checksum = "sha256:ba822646ec87577a7f00c96ed0bcd16f974d5b0f345ab349bd38206deb279c08"
+url = "https://github.com/tuist/struo/releases/download/2.29.0/struo-2.29.0-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/tuist/struo/releases/assets/801112561"
 
 [tools."github:tuist/struo"."platforms.macos-x64"]
-checksum = "sha256:1d6f45e191ef326cf054e4771d46c0ee259d13f0beddef1f5491cde4a0f6452b"
-url = "https://github.com/tuist/struo/releases/download/2.24.4/struo-2.24.4-x86_64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/tuist/struo/releases/assets/799688794"
+checksum = "sha256:c395e7c45ca4d0bd9a9f273b9a1273f1d4080dadcaa4ae11d14a566e6eb0b66b"
+url = "https://github.com/tuist/struo/releases/download/2.29.0/struo-2.29.0-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/tuist/struo/releases/assets/801112559"
 
 [[tools.helm]]
 version = "4.3.0"

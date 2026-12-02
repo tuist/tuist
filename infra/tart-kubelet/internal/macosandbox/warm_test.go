@@ -99,7 +99,7 @@ func TestWarmPodBootsAsWarmCapacityAndCreateClaimsIt(t *testing.T) {
 	if !m.onWarmVM(a.SandboxID) {
 		t.Fatal("create did not report the warm VM")
 	}
-	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, "macos-sbx-"+a.SandboxID, metav1.GetOptions{}); err != nil {
+	if _, err := k.Kube.CoreV1().Pods(Namespace).Get(ctx, reservationName(a.SandboxID, "mac-1"), metav1.GetOptions{}); err != nil {
 		t.Fatalf("the sandbox's execution reservation is missing: %v", err)
 	}
 	if _, err := k.Kube.CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
@@ -352,6 +352,31 @@ func TestWarmVMServesOnlyItsOwnTemplate(t *testing.T) {
 	}
 	if runtime.creates != 1 || len(m.warm) != 0 || m.records[a.SandboxID].TemplateTag != xcode27 {
 		t.Fatalf("an Xcode 27.0 create did not claim its warm VM: creates=%d warm=%d tag=%q", runtime.creates, len(m.warm), m.records[a.SandboxID].TemplateTag)
+	}
+}
+
+// Hellos and reports read the warm shapes. A create holds the launch gate
+// while it waits for CI and boots, so a report that waited for it went
+// silent past the server's idle timeout and the create failed as a node
+// disconnect. With the gate held, reports answer the shapes last read.
+func TestWarmShapesDoNotWaitForTheLaunchGate(t *testing.T) {
+	s, m, _, _ := warmHarness(t)
+	waitWarmPhase(t, s, warmPod(t, s, warmTestImage, "8Gi"), corev1.PodRunning)
+	if shapes := m.warmShapes("macos"); len(shapes) != 1 || shapes[0] != "8x8192" {
+		t.Fatalf("warm shapes: %v", shapes)
+	}
+
+	m.Gate.Lock()
+	defer m.Gate.Unlock()
+	answered := make(chan []string, 1)
+	go func() { answered <- m.warmShapes("macos") }()
+	select {
+	case shapes := <-answered:
+		if len(shapes) != 1 || shapes[0] != "8x8192" {
+			t.Fatalf("warm shapes while the gate is held: %v, want the last read [8x8192]", shapes)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("warm shapes waited for the launch gate")
 	}
 }
 

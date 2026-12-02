@@ -119,6 +119,46 @@ func TestSandboxAllocationReportsUnrequestedCPU(t *testing.T) {
 	}
 }
 
+// A pool that protects its floor from sandboxes keeps exactly its
+// minWarmPoolFloor idle runners out of the grant: the longest-standing ones,
+// while warm runners above the floor and other pools' runners stay
+// reclaimable. A 16 vCPU runner that holds a whole host keeps it whole.
+func TestSandboxAllocationWithholdsProtectedFloor(t *testing.T) {
+	node := linuxNodeWithResources("node-a", "runners-linux", 32, 128*1024)
+	big := linuxFleetPool("big", 2, 32768, 1, 10)
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	small := linuxFleetPool("small", 1, 8192, 1, 10)
+	fleet := &fleetAllocation{members: map[string]fleetMember{big.Name: {pool: big}, small.Name: {pool: small}}}
+	cpu := func(r *corev1.Pod, cores string) *corev1.Pod {
+		r.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse(cores)
+		return r
+	}
+	older := cpu(idleLinuxRunner("big-older", big.Name, node.Name, 32, time.Hour), "8")
+	older.CreationTimestamp = metav1.NewTime(preemptionNow.Add(-2 * time.Hour))
+	newer := cpu(idleLinuxRunner("big-newer", big.Name, node.Name, 16, time.Hour), "4")
+	newer.CreationTimestamp = metav1.NewTime(preemptionNow.Add(-time.Hour))
+	other := cpu(idleLinuxRunner("small-warm", small.Name, node.Name, 8, time.Hour), "2")
+	older.UID, newer.UID, other.UID = "older", "newer", "other"
+	daemon := sandboxDaemonPod("daemon", node.Name, 1, 1, false)
+	pods := []corev1.Pod{*newer, *older, *other, *daemon}
+
+	allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, pods, fleet)
+	if allocation.CPUReclaimableMilli != 6000 {
+		t.Fatalf("cpu reclaimable = %d, want 6000m: the newer big runner and the small one, not the protected older one", allocation.CPUReclaimableMilli)
+	}
+	// 128 GiB less 57 GiB of runners and daemon, plus the daemon's own 1 GiB
+	// and the 24 GiB the two reclaimable runners hold.
+	if want := int64(128-57+1+24) * gib; allocation.MemoryBytes != want {
+		t.Fatalf("memory = %d GiB, want %d GiB", allocation.MemoryBytes/gib, want/gib)
+	}
+
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = false
+	allocation = planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, pods, fleet)
+	if allocation.CPUReclaimableMilli != 14000 {
+		t.Fatalf("without protection every idle runner is reclaimable, got %dm", allocation.CPUReclaimableMilli)
+	}
+}
+
 func TestSandboxAllocationAllowsQueuedCIButProtectsReservations(t *testing.T) {
 	node := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
 	daemon := sandboxDaemon{name: "daemon", node: node.Name, memory: gib}
@@ -307,5 +347,125 @@ func TestSandboxAllocationsCountTheHostsOtherCarveOut(t *testing.T) {
 	}
 	if got := sibling("node-b"); got != -1 {
 		t.Fatalf("a host with one carve-out sent sibling memory %d", got)
+	}
+}
+
+// A host the cache-volumes agent holds for low disk takes no runners and has
+// its sandboxes reclaimed, so the server archives its paused ones while
+// sandboxd still runs, instead of after the kubelet evicted it.
+func TestDiskGuardedHostIsNoCapacityAndReclaimsItsSandboxes(t *testing.T) {
+	node := linuxNodeWithResources("node-a", "runners-linux", 32, 64*1024)
+	node.Spec.Taints = append(node.Spec.Taints, corev1.Taint{Key: diskGuardTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule})
+	pool := linuxFleetPool("small", 1, 8192, 1, 10)
+	fleet := &fleetAllocation{members: map[string]fleetMember{pool.Name: {pool: pool}}}
+	daemon := sandboxDaemonPod("daemon", node.Name, 1, 1, false)
+
+	if reason := nodeFilterReason(node); reason != nodeFilteredDiskGuard {
+		t.Fatalf("nodeFilterReason = %q, want %q", reason, nodeFilteredDiskGuard)
+	}
+	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim {
+		t.Fatalf("a disk-guarded host must be reclaimed: %+v", allocation)
+	}
+}
+
+// A protected floor whose runner needs nearly a whole host seats only where
+// no sandbox holds CPU. Each floor seat no idle runner holds yet gets a host,
+// the one with the least sandbox CPU, whose grant then offers no room to grow
+// into, so new sessions go elsewhere and the host empties for the floor.
+// Hosts a runner of the shape already holds are left alone, and a host is
+// reopened once the floor is seated.
+func TestSandboxAllocationsCloseHostsForAnUnseatedProtectedFloor(t *testing.T) {
+	big := linuxFleetPool("big", 2, 32768, 2, 10)
+	big.Spec.PodCPUMilli = 30000
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	small := linuxFleetPool("small", 1, 8192, 1, 10)
+	small.Spec.PodCPUMilli = 2000
+	riseL := func(name string) *corev1.Node { return linuxNodeWithResources(name, "runners-linux", 31, 125*1024) }
+	withCPU := func(pod *corev1.Pod, cores string) *corev1.Pod {
+		pod.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse(cores)
+		return pod
+	}
+	seated := withCPU(idleLinuxRunner("big-warm", big.Name, "node-a", 32, time.Hour), "30")
+	seated.UID = "big-warm"
+	objects := []client.Object{big, small, riseL("node-a"), riseL("node-b"), riseL("node-c"), riseL("node-d"),
+		seated,
+		withCPU(sandboxDaemonPod("daemon-a", "node-a", 1, 1, false), "350m"),
+		withCPU(sandboxDaemonPod("daemon-b", "node-b", 8, 8, false), "6"),
+		withCPU(sandboxDaemonPod("daemon-c", "node-c", 4, 4, false), "2"),
+		withCPU(sandboxDaemonPod("daemon-d", "node-d", 1, 1, false), "350m"),
+		withCPU(busyLinuxRunner("big-job", big.Name, "node-d", 32), "30"),
+		withCPU(idleLinuxRunner("small-warm", small.Name, "node-c", 8, time.Hour), "2"),
+	}
+	for _, node := range []string{"node-b", "node-c"} {
+		worker := sandboxDaemonPod("worker-"+node, node, 2, 2, false)
+		worker.Labels = map[string]string{executionDaemonLabel: "true"}
+		objects = append(objects, withCPU(worker, "200m"))
+	}
+	r, c := sandboxFixture(t, objects...)
+	grants := map[string]scaling.SandboxAllocation{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var grant scaling.SandboxAllocation
+		if err := json.NewDecoder(req.Body).Decode(&grant); err != nil {
+			t.Error(err)
+		}
+		grants[grant.Node] = grant
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	r.SignalsClient = sandboxAllocationClient(t)
+	r.SignalsClient.BaseURL = server.URL
+	r.SandboxesNamespace = "tuist-sandboxes"
+	fleet := &fleetAllocation{members: map[string]fleetMember{big.Name: {pool: big}, small.Name: {pool: small}}}
+	closedFor := func() map[string]string {
+		out := map[string]string{}
+		for _, name := range []string{"node-a", "node-b", "node-c", "node-d"} {
+			node := &corev1.Node{}
+			if err := c.Get(context.Background(), client.ObjectKey{Name: name}, node); err != nil {
+				t.Fatal(err)
+			}
+			if v := node.Annotations[sandboxClosedForAnnotation]; v != "" {
+				out[name] = v
+			}
+		}
+		return out
+	}
+
+	if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
+		t.Fatal(err)
+	}
+	// One of the two seats is held on node-a; node-d holds a job. Of node-b
+	// (6 CPUs of sandboxes) and node-c (2), node-c empties soonest.
+	if got := closedFor(); len(got) != 1 || got["node-c"] != big.Name {
+		t.Fatalf("closed hosts = %v, want only node-c for %s", got, big.Name)
+	}
+	if grant := grants["node-c"]; grant.MemoryBytes != 4*gib || grant.CPUFreeMilli != 0 || grant.CPUReclaimableMilli != 0 || grant.Reclaim {
+		t.Fatalf("closed host's grant must keep the carve-out at what it holds without revoking it: %+v", grant)
+	}
+	// Remote execution grows past its grant's memory, so only a revoked
+	// grant keeps its bursts off the host.
+	if grant := grants["node-c.remote-execution"]; !grant.Reclaim {
+		t.Fatalf("closed host's remote execution grant must be revoked: %+v", grant)
+	}
+	if grant := grants["node-b"]; grant.MemoryBytes <= 8*gib || grant.CPUFreeMilli == 0 {
+		t.Fatalf("an open host keeps its room: %+v", grant)
+	}
+	if grants["node-b.remote-execution"].Reclaim {
+		t.Fatal("an open host's remote execution grant must stay")
+	}
+
+	// Once a second idle runner of the floor is seated, node-c reopens.
+	second := withCPU(idleLinuxRunner("big-warm-2", big.Name, "node-b", 32, time.Hour), "30")
+	second.UID = "big-warm-2"
+	if err := c.Create(context.Background(), second); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
+		t.Fatal(err)
+	}
+	if got := closedFor(); len(got) != 0 {
+		t.Fatalf("a seated floor must reopen its hosts, still closed: %v", got)
+	}
+	if grants["node-c"].CPUFreeMilli == 0 || grants["node-c.remote-execution"].Reclaim {
+		t.Fatalf("reopened host's grants still closed: %+v %+v", grants["node-c"], grants["node-c.remote-execution"])
 	}
 }

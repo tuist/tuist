@@ -132,8 +132,8 @@ fn account_menu_keyboard_exit_restore_settings_and_sign_out(cx: &mut TestAppCont
     root.read_with(cx, |root, _| assert!(root.menu.is_some()));
     press(cx, "tab"); // Close and leave, rather than trap focus on the opener.
     root.read_with(cx, |root, _| assert!(root.menu.is_none()));
-    // Threads, Lounges, DMs, Ops, then Profile.
-    for _ in 0..4 {
+    // Home, Threads, Lounges, DMs, Ops, then Profile.
+    for _ in 0..5 {
         press(cx, "tab");
     }
     press(cx, "enter");
@@ -194,8 +194,8 @@ fn closing_a_preview_returns_focus_to_the_sidebar(cx: &mut TestAppContext) {
     root.read_with(cx, |root, cx| {
         assert!(root.navigation.read(cx).preview.is_none())
     });
-    // Focus sits on the Threads row; Lounges, DMs and Ops come before Profile.
-    for _ in 0..4 {
+    // Focus returns to the default Home row; Threads, Lounges, DMs and Ops precede Profile.
+    for _ in 0..5 {
         press(cx, "tab");
     }
     press(cx, "enter");
@@ -225,11 +225,12 @@ fn destination_shortcuts_select_and_focus_the_dock_row(cx: &mut TestAppContext) 
         "ctrl"
     };
     for (key, tab) in [
-        ("2", tuist_navigation::Tab::Lounges),
-        ("3", tuist_navigation::Tab::Dms),
-        ("4", tuist_navigation::Tab::Ops),
-        ("5", tuist_navigation::Tab::Profile),
-        ("1", tuist_navigation::Tab::Threads),
+        ("3", tuist_navigation::Tab::Lounges),
+        ("4", tuist_navigation::Tab::Dms),
+        ("5", tuist_navigation::Tab::Ops),
+        ("6", tuist_navigation::Tab::Profile),
+        ("2", tuist_navigation::Tab::Threads),
+        ("1", tuist_navigation::Tab::Home),
     ] {
         cx.simulate_keystrokes(&format!("{modifier}-{key}"));
         draw(cx);
@@ -238,7 +239,7 @@ fn destination_shortcuts_select_and_focus_the_dock_row(cx: &mut TestAppContext) 
     // A shortcut also works from the account menu, which it closes.
     cx.dispatch_action(ToggleAccountMenu);
     draw(cx);
-    cx.simulate_keystrokes(&format!("{modifier}-2"));
+    cx.simulate_keystrokes(&format!("{modifier}-3"));
     draw(cx);
     root.read_with(cx, |root, cx| {
         assert!(root.menu.is_none());

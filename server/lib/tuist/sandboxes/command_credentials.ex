@@ -29,6 +29,14 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   saves its disks: a Mac booted from the snapshot can only fetch an object
   its store lacks from there. The build removes the session the CLI stored
   before its disks are saved.
+
+  A Mac created for a repository (`Sandbox.repository`) starts the command
+  that signs its compilation cache proxy in (`Devices.boot_in_background/1`)
+  as `:repository_mac`, with the same CI preset as its snapshot's build. Its
+  creator's cache access does not bound it: the `create_sandbox` MCP tool's
+  callers (OAuth clients and Claude Code sessions) hold only the `mcp`
+  preset, and the proxy needs the account's cache for every session's first
+  build. Only the server starts commands as it.
   """
 
   import Ecto.Query
@@ -70,6 +78,11 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   end
 
   defp credentialed?(:snapshot_build, sandbox), do: snapshot_builder?(sandbox)
+
+  defp credentialed?(:repository_mac, %Sandbox{platform: :darwin, repository: repository} = sandbox),
+    do: is_binary(repository) and Sandboxes.member_sandbox?(sandbox)
+
+  defp credentialed?(:repository_mac, _sandbox), do: false
   defp credentialed?(_subject, sandbox), do: Sandboxes.member_sandbox?(sandbox)
 
   # A builder has its build's id (`DiskSnapshots.start_build/3`).
@@ -82,7 +95,8 @@ defmodule Tuist.Sandboxes.CommandCredentials do
           )
         )
 
-  defp grant(:snapshot_build, _account), do: %{"all_projects" => true, "scopes" => [AccountToken.ci_scope()]}
+  defp grant(builder, _account) when builder in [:snapshot_build, :repository_mac],
+    do: %{"all_projects" => true, "scopes" => [AccountToken.ci_scope()]}
 
   defp grant(subject, %Account{} = account) do
     cond do

@@ -132,10 +132,14 @@ func TestSnapshotCompatFollowsTheCPUKernelAndFirecracker(t *testing.T) {
 	if got := ParseSnapshotCompat(cpu("68", "0xb404032", "fpu avx512f"), "6.8.0-149-generic", "1.16.2"); got != base {
 		t.Fatal("a trailing newline changed the key")
 	}
+	// The BIOS sets the microcode per server, and snapshots resume across
+	// revisions, so identical nodes must share a key whatever it is.
+	if got := ParseSnapshotCompat(cpu("68", "0xb404038", "fpu avx512f"), "6.8.0-149-generic", "1.16.2"); got != base {
+		t.Error("a different microcode revision changed the key")
+	}
 	for name, other := range map[string]string{
-		"model":     ParseSnapshotCompat(cpu("69", "0xb404032", "fpu avx512f"), "6.8.0-149-generic", "1.16.2"),
-		"microcode": ParseSnapshotCompat(cpu("68", "0xb404035", "fpu avx512f"), "6.8.0-149-generic", "1.16.2"),
-		"flags":     ParseSnapshotCompat(cpu("68", "0xb404032", "fpu"), "6.8.0-149-generic", "1.16.2"),
+		"model": ParseSnapshotCompat(cpu("69", "0xb404032", "fpu avx512f"), "6.8.0-149-generic", "1.16.2"),
+		"flags": ParseSnapshotCompat(cpu("68", "0xb404032", "fpu"), "6.8.0-149-generic", "1.16.2"),
 		// KVM's MSR handling changes within one upstream version: snapshots
 		// of 6.8.0-151 did not load on 6.8.0-149.
 		"distribution build": ParseSnapshotCompat(cpu("68", "0xb404032", "fpu avx512f"), "6.8.0-151-generic", "1.16.2"),
@@ -222,9 +226,28 @@ func TestSetupVMCgroupsWeighsVMsByTheirGuarantee(t *testing.T) {
 	if _, ok := cgroups.MemoryCurrent("never-opened"); ok {
 		t.Fatal("read the memory of a VM without a cgroup")
 	}
+	// A burst cap is set and lifted; a reopened cgroup starts uncapped.
+	if got := read("vm-four/memory.high"); got != "max" {
+		t.Fatalf("memory.high after open = %q", got)
+	}
+	if err := cgroups.SetMemoryHigh("four", 5<<30); err != nil {
+		t.Fatal(err)
+	}
+	if got := read("vm-four/memory.high"); got != strconv.FormatUint(5<<30, 10) {
+		t.Fatalf("memory.high = %q", got)
+	}
+	if got := read("vm-four/memory.max"); got != "max" {
+		t.Fatalf("memory.max after open = %q", got)
+	}
+	if err := cgroups.SetMemoryMax("four", 6<<30); err != nil {
+		t.Fatal(err)
+	}
+	if got := read("vm-four/memory.max"); got != strconv.FormatUint(6<<30, 10) {
+		t.Fatalf("memory.max = %q", got)
+	}
 	// cgroupfs removes a cgroup's interface files with it; a plain
 	// directory needs them gone first.
-	for _, name := range []string{"cpu.weight", "memory.low", "memory.current"} {
+	for _, name := range []string{"cpu.weight", "memory.low", "memory.high", "memory.max", "memory.current"} {
 		_ = os.Remove(filepath.Join(dir, "vm-four", name))
 	}
 	if err := cgroups.Remove("four"); err != nil {
@@ -310,5 +333,98 @@ func TestAdoptVMCgroupsRefusesACgroupWithoutCPU(t *testing.T) {
 	root := fakeCgroup(t, "cpuset cpu io memory pids")
 	if _, err := adoptVMCgroups(root, "/pod/container"); err == nil {
 		t.Fatal("adopted a cgroup that delegates no cpu controller")
+	}
+}
+
+// Room is the limit less usage, with inactive page cache counted free;
+// a cgroup at or over its limit has none.
+func TestMemoryRoomCountsInactivePageCacheAsFree(t *testing.T) {
+	for _, tc := range []struct {
+		name, max, current, stat string
+		want                     uint64
+		ok                       bool
+	}{
+		{"cache counted free", "10000", "8000", "anon 5000\ninactive_file 3000\nactive_file 0\n", 5000, true},
+		{"no stat", "10000", "8000", "", 2000, true},
+		{"over the limit", "10000", "12000", "inactive_file 1000\n", 0, true},
+		{"no limit", "max", "8000", "", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			files := map[string]string{"memory.max": tc.max, "memory.current": tc.current}
+			if tc.stat != "" {
+				files["memory.stat"] = tc.stat
+			}
+			for name, content := range files {
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, ok := memoryRoom(dir)
+			if got != tc.want || ok != tc.ok {
+				t.Fatalf("room = %d, %v; want %d, %v", got, ok, tc.want, tc.ok)
+			}
+		})
+	}
+}
+
+// A capped VM cgroup gets memory.max; without the memory controller it
+// cannot be capped and is refused.
+func TestOpenCappedSetsMemoryMax(t *testing.T) {
+	root := fakeCgroup(t, "cpu memory")
+	cgroups, err := setupVMCgroups(root, "/pod/container", daemonCgroup, 250)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := cgroups.OpenCapped("tmpl-x", 4<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	data, _ := os.ReadFile(filepath.Join(root, "pod", "container", "vm-tmpl-x", "memory.max"))
+	if string(data) != strconv.FormatUint(4<<30, 10) {
+		t.Fatalf("memory.max = %q", data)
+	}
+
+	root = fakeCgroup(t, "cpu")
+	cgroups, err = setupVMCgroups(root, "/pod/container", daemonCgroup, 250)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cgroups.OpenCapped("tmpl-x", 4<<30); err == nil {
+		t.Fatal("capped a VM without the memory controller")
+	}
+}
+
+// The container's headroom counts its page cache as free: the kernel drops
+// it before the limit OOM-kills.
+func TestMemoryHeadroom(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "pod", "container")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write := func(name, value string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The limit sits on the Pod's cgroup, as the kubelet sets it.
+	if err := os.WriteFile(filepath.Join(root, "pod", "memory.max"), []byte("10000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	write("memory.max", "max\n")
+	write("memory.current", "9000\n")
+	write("memory.stat", "anon 5000\nfile 4000\nfile_mapped 1200\ninactive_file 2500\nactive_file 1000\nshmem 500\n")
+	// 3500 of file pages, 1200 of them mapped (a guest's memory file):
+	// only 2300 can be dropped.
+	if got, ok := memoryHeadroom(root, "/pod/container"); !ok || got != 10000-(9000-2300) {
+		t.Fatalf("headroom = %d, %v; want %d", got, ok, 10000-(9000-2300))
+	}
+	// Past its limit without cache to drop, it has none.
+	write("memory.current", "13000\n")
+	write("memory.stat", "anon 13000\n")
+	if got, ok := memoryHeadroom(root, "/pod/container"); !ok || got != 0 {
+		t.Fatalf("headroom = %d, %v; want 0", got, ok)
 	}
 }

@@ -8,6 +8,7 @@ defmodule Tuist.Docs.Loader do
   alias Phoenix.HTML.Safe
   alias Tuist.Docs.HTML
   alias Tuist.Docs.Page
+  alias Tuist.Docs.Paths
   alias Tuist.Locale
   alias Tuist.Markdown
   alias Tuist.Runners.Catalog
@@ -176,7 +177,7 @@ defmodule Tuist.Docs.Loader do
       body: html,
       body_template: template,
       code_blocks: code_blocks,
-      markdown: markdown,
+      markdown: agent_markdown(markdown, locale),
       source_path: relative_path,
       headings: extract_headings(heading_lines),
       last_modified: file_last_modified(source_path)
@@ -554,6 +555,42 @@ defmodule Tuist.Docs.Loader do
       end)
 
     Regex.replace(@locale_aware_component_regex, markdown, "<.\\1 locale={@locale}")
+  end
+
+  defp agent_markdown(markdown, locale) do
+    document = MDEx.parse_document!(markdown, @mdex_options)
+    code_ranges = Enum.map(List.wrap(document[MDEx.CodeBlock]) ++ List.wrap(document[MDEx.Code]), & &1.sourcepos)
+    links = ~r/<(\.localized_link|LocalizedLink)\s+([^>]+)>(.*?)<\/\1>/s
+
+    # Only the exported representation changes; browser components still resolve
+    # against the rendered locale. Code examples must remain verbatim.
+    links
+    |> Regex.scan(markdown, return: :index)
+    |> Enum.reverse()
+    |> Enum.reduce(markdown, fn [{offset, length}, _, {attrs_offset, attrs_length}, {text_offset, text_length}], result ->
+      prefix_lines = markdown |> binary_part(0, offset) |> String.split("\n")
+      position = {length(prefix_lines), byte_size(List.last(prefix_lines)) + 1}
+
+      if Enum.any?(code_ranges, &(position >= &1.start and position <= &1.end)) do
+        result
+      else
+        attrs = binary_part(markdown, attrs_offset, attrs_length)
+        [_, href] = Regex.run(~r/(?:href|to)="([^"]+)"/, attrs)
+
+        link_locale =
+          case Regex.run(~r/locale="([^"]+)"/, attrs) do
+            [_, explicit_locale] -> explicit_locale
+            nil -> locale
+          end
+
+        target = if String.starts_with?(href, "http"), do: href, else: Paths.public_path(link_locale, href)
+        text = binary_part(markdown, text_offset, text_length)
+
+        binary_part(result, 0, offset) <>
+          "[#{text}](#{target})" <>
+          binary_part(result, offset + length, byte_size(result) - offset - length)
+      end
+    end)
   end
 
   defp convert_code_groups(markdown) do

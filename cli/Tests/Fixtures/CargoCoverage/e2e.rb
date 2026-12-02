@@ -114,6 +114,8 @@ completion_pending = false
 # The commit's `reported.gap_reasons` the completion answers with, or nil for a whole figure.
 completion_gap_reasons = nil
 quarantine = { "muted" => [], "skipped" => [] }
+# The coverage-based selection the receiver answers with, or nil for a project that hasn't enabled it.
+impact = nil
 plan_id = SecureRandom.uuid
 assignments = []
 token = "cargo-coverage-e2e-loopback-only"
@@ -162,7 +164,7 @@ server.mount_proc("/") do |request, response|
       case request.path
       when "#{prefix}/tests/shards"
         modules = payload.fetch("modules")
-        assignments = [modules.values_at(0, 2).compact, modules.values_at(1, 3).compact]
+        assignments = [modules.select.with_index { |_, i| i.even? }, modules.select.with_index { |_, i| i.odd? }]
         response.body = JSON.generate(id: plan_id, reference: payload.fetch("reference"), shard_count: 2,
                                       shards: assignments.each_with_index.map { |mods, i| { index: i, test_targets: mods, estimated_duration_ms: 1 } })
       when "#{prefix}/tests/git-history/commits/missing", "#{prefix}/tests/git-history/listings/missing"
@@ -193,6 +195,13 @@ server.mount_proc("/") do |request, response|
                                         partial_schemes: [], partial: false, complete: true, completeness: "complete",
                                         test_run_ids: [], targets: [])
         end
+      when "#{prefix}/tests/selective-testing/coverage/baseline"
+        requests << { "kind" => "baseline", "payload" => payload }
+        response.body = JSON.generate(impact ? { baseline_sha: payload.fetch("commit_sha"), diff_cached: true } : { reason: "not_enabled" })
+      when "#{prefix}/tests/selective-testing/coverage/runs"
+        requests << { "kind" => "impact-run", "payload" => payload }
+        response.body = JSON.generate(id: impact.fetch(:id), outcome: "selected",
+                                      counts: { requested: 9, selected: 5, skipped: 4 }, skipped_tests: impact.fetch(:skipped))
       when "#{prefix}/tests/coverage/uploads"
         key = SecureRandom.hex(8)
         requests << { "kind" => "coverage-upload", "payload" => payload }
@@ -306,8 +315,18 @@ begin
     index = file.fetch("line_numbers").index(line)
     index && file.fetch("execution_counts")[index]
   end
+  # The test binaries whose tests the run's evidence holds, each test in a scope of its own.
   targets_of = lambda do |report|
-    report.fetch("coverage_evidence").fetch("scopes").select { |scope| scope["kind"] == "target" }.map { |scope| scope["module"] }.sort
+    report.fetch("coverage_evidence").fetch("scopes").select { |scope| scope["kind"] == "test" }.map { |scope| scope["module"] }.uniq.sort
+  end
+  tests_of = lambda do |report|
+    report.fetch("coverage_evidence").fetch("scopes").select { |scope| scope["kind"] == "test" }
+          .map { |scope| [scope["module"], scope["suite"], scope["name"]] }.sort
+  end
+  ran_of = lambda do |report|
+    report.fetch("test_modules").reject { |mod| mod["name"].include?("::doctest/") }.flat_map do |mod|
+      mod["test_cases"].reject { |test| test["status"] == "skipped" }.map { |test| [mod["name"], test.fetch("test_suite_name", ""), test["name"]] }
+    end.sort
   end
   case_names = lambda do |report|
     report.fetch("test_modules").reject { |mod| mod["name"].include?("::doctest/") }
@@ -316,6 +335,7 @@ begin
   library = "cov-fixture"
   api = "cov-fixture::api"
   tool = "cov-fixture::bin/tool"
+  cli_tests = "cov-fixture::cli"
 
   # What every run that measured the whole suite says: the files, their counts and blobs, its functions.
   check_measured = lambda do |name, report|
@@ -354,20 +374,23 @@ begin
         "coverage-off: sent coverage")
   check(received.none? { |item| item["kind"] == "listings" }, "coverage-off: uploaded a listing")
 
-  # A full `cargo test`: each binary's tests share its process, so each binary gets target evidence and its tests
-  # are reported as overlapping.
+  # A full `cargo test`: Tuist's test runner runs each test in a process of its own, so each test gets evidence of
+  # its own, as under nextest, and none is overlapped.
   full, received, = run.call("cargo-test-full", ["test", "--offline"], 0)
   full_bytes = received.find { |item| item["kind"] == "tests" }.fetch("bytes")
   full_files = check_measured.call("cargo-test-full", full)
   evidence = full.fetch("coverage_evidence")
   check(evidence["status"] == "collected", "cargo-test-full: evidence #{evidence['status']}")
-  check(evidence["scopes"].map { |scope| scope["kind"] }.uniq == ["target"], "cargo-test-full: test scopes from shared processes")
-  check(targets_of.call(full) == [library, api, tool].sort, "cargo-test-full: targets #{targets_of.call(full)}")
-  check(scope_lines(evidence, "target", api, "", "", "src/shapes.rs").include?(9), "cargo-test-full: the integration tests grow a square")
-  check(!scope_lines(evidence, "target", library, "", "", "src/shapes.rs").include?(9), "cargo-test-full: the unit tests grew a square")
-  check(scope_lines(evidence, "target", tool, "", "", "src/shapes.rs").nil?, "cargo-test-full: the tool touched shapes")
-  check(evidence.fetch("overlapped_tests").map { |test| test["name"] }.sort == case_names.call(full),
-        "cargo-test-full: overlapped tests")
+  check(!evidence.key?("overlapped_tests"), "cargo-test-full: tests overlapped")
+  check(targets_of.call(full) == [library, api, tool, cli_tests].sort, "cargo-test-full: targets #{targets_of.call(full)}")
+  check(tests_of.call(full) == ran_of.call(full) && ran_of.call(full).length == case_names.call(full).length,
+        "cargo-test-full: tests with evidence #{tests_of.call(full)}")
+  check(scope_lines(evidence, "test", api, "", "grows", "src/shapes.rs").include?(9), "cargo-test-full: grows")
+  check(scope_lines(evidence, "test", api, "", "applies", "src/shapes.rs").nil?, "cargo-test-full: applies touched shapes")
+  check(scope_lines(evidence, "test", api, "", "applies", "src/lib.rs").include?(22), "cargo-test-full: applies")
+  negative = scope_lines(evidence, "test", library, "tests", "classifies_negative", "src/lib.rs")
+  check(negative.include?(13) && !negative.include?(15), "cargo-test-full: classifies_negative")
+  check(scope_lines(evidence, "test", tool, "", "tool_runs", "src/shapes.rs").nil?, "cargo-test-full: the tool touched shapes")
   listings = received.select { |item| item["kind"] == "listings" }
   check(listings.length == 1 && listings[0]["payload"]["sha"] == head, "cargo-test-full: the commit's listing was not uploaded")
   check(received.any? { |item| item["kind"] == "commits" }, "cargo-test-full: no Git history was uploaded")
@@ -411,7 +434,7 @@ begin
   check(failed["coverage"]["partial"] == true && !failed.key?("only_test_identifiers"), "cargo-test-fail-fast: partial")
   check(targets_of.call(failed) == [library], "cargo-test-fail-fast: targets #{targets_of.call(failed)}")
   unstopped, = run.call("cargo-test-no-fail-fast", ["test", "--offline", "--no-fail-fast"], 101, env: { "TUIST_FIXTURE_FAIL" => "1" })
-  check(unstopped["coverage"]["partial"] == false && targets_of.call(unstopped) == [library, api, tool].sort,
+  check(unstopped["coverage"]["partial"] == false && targets_of.call(unstopped) == [library, api, tool, cli_tests].sort,
         "cargo-test-no-fail-fast: every binary ran")
 
   # A quarantined test is left out on purpose: the run is not partial and names nothing.
@@ -428,13 +451,13 @@ begin
   grows = quarantined.fetch("test_modules").find { |mod| mod["name"] == api }.fetch("test_cases").find { |test| test["name"] == "grows" }
   check(grows["status"] == "skipped" && grows["is_quarantined"], "cargo-test-quarantine: grows was not a quarantined skip")
   check(count_at.call(files_of.call(quarantined).fetch("src/shapes.rs"), 9) == 0, "cargo-test-quarantine: grows ran")
-  check(!scope_lines(quarantined["coverage_evidence"], "target", api, "", "", "src/shapes.rs").to_a.include?(9),
+  check(!tests_of.call(quarantined).include?([api, "", "grows"]) && tests_of.call(quarantined).include?([api, "", "applies"]),
         "cargo-test-quarantine: evidence holds the skipped test")
 
   # Shards: each runs its share without being partial, and together they measure what the full run did.
   run.call("cargo-test-shard-plan", ["test", "--offline", "--no-run", "--shard-total", "2"], 0, reports: 0,
            env: { "TUIST_SHARD_REFERENCE" => "coverage-e2e" })
-  check(assignments.flatten.sort == [library, api, tool, "#{library}::doctest/cov_fixture"].sort, "Wrong plan #{assignments}")
+  check(assignments.flatten.sort == [library, api, tool, cli_tests, "#{library}::doctest/cov_fixture"].sort, "Wrong plan #{assignments}")
   shard_covered = Hash.new { |hash, key| hash[key] = [] }
   assignments.each_with_index do |mods, index|
     shard, = run.call("cargo-test-shard-#{index}", ["test", "--offline"], 0,
@@ -446,6 +469,41 @@ begin
   end
   check(shard_covered.reject { |_, lines| lines.empty? }.transform_values(&:sort) == full_covered.reject { |_, lines| lines.empty? },
         "The shards together measured something else than the full run")
+
+  # Coverage-based selection on plain `cargo test`: the server's skip list reaches Tuist's test runner through a plan
+  # file, not Cargo's command line. 100,000 entries, some megabytes, are past the command line's limit, so the run
+  # only succeeds when the list stays off it. The project opts in through `tuist.toml`, committed so the checkout
+  # stays clean, and the commit is dropped afterwards.
+  File.write(File.join(checkout, "tuist.toml"), File.read(File.join(checkout, "tuist.toml")) + "\n[selective_testing]\nstrategy = \"coverage\"\n")
+  git.call("-c", "user.name=E2E", "-c", "user.email=e2e@tuist.dev", "commit", "-q", "-am", "Select by coverage")
+  filler = (0...100_000).map { |index| { module: library, suite: "unknown::suite#{index}", name: "test_#{index}" } }
+  impact_id = SecureRandom.uuid
+  impact = { id: impact_id,
+             skipped: [{ module: api, suite: "", name: "grows" }, { module: cli_tests },
+                       { module: library, suite: "shapes" }] + filler }
+  begin
+    selected, received, selected_result = run.call("cargo-test-selected", ["test", "--offline"], 0)
+  ensure
+    impact = nil
+    git.call("reset", "-q", "--hard", "HEAD~1")
+  end
+  check(selected_result[2].include?("coverage-based test selection: 5 of 9 tests selected, 4 skipped"),
+        "cargo-test-selected: no selection summary\n#{selected_result[2]}")
+  impact_runs = received.select { |item| item["kind"] == "impact-run" }
+  check(impact_runs.length == 1 && impact_runs[0]["payload"]["build_system"] == "cargo" &&
+        impact_runs[0]["payload"]["scope"] == "cargo test" &&
+        impact_runs[0]["payload"]["modules"].map { |mod| mod["name"] }.sort == [library, api, tool, cli_tests].sort,
+        "cargo-test-selected: impact run #{impact_runs.map { |item| item['payload'].reject { |key, _| key == 'tracked_files' } }}")
+  check(selected["test_impact_run_id"] == impact_id, "cargo-test-selected: the run doesn't name its impact run")
+  check(ran_of.call(selected) == [[library, "tests", "adds"], [library, "tests", "classifies_negative"],
+                                  [library, "tests", "fails_on_request"], [api, "", "applies"], [tool, "", "tool_runs"]].sort,
+        "cargo-test-selected: ran #{ran_of.call(selected)}")
+  check(tests_of.call(selected) == ran_of.call(selected), "cargo-test-selected: evidence #{tests_of.call(selected)}")
+  check(selected["coverage"]["partial"] == true, "cargo-test-selected: a selection's coverage was not partial")
+  check(selected_result[1].include?("test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out"),
+        "cargo-test-selected: the cli binary's tests were not filtered out\n#{selected_result[1]}")
+  check(!selected_result[1].include?("test grows ") && !selected_result[1].include?("shapes::tests::area"),
+        "cargo-test-selected: a skipped test ran")
 
   # Once every test job of a commit has finished, CI marks its coverage complete: the checkout's commit by default.
   # `tuist cargo coverage-complete` is an alias of `tuist coverage complete`.
@@ -542,7 +600,7 @@ begin
     check_measured.call("nextest-full", full_nextest)
     evidence = full_nextest.fetch("coverage_evidence")
     check(!evidence.key?("overlapped_tests"), "nextest-full: tests overlapped")
-    check(targets_of.call(full_nextest) == [library, api, tool].sort, "nextest-full: targets")
+    check(targets_of.call(full_nextest) == [library, api, tool, cli_tests].sort, "nextest-full: targets")
     tests = evidence["scopes"].select { |scope| scope["kind"] == "test" }.map { |scope| [scope["module"], scope["suite"], scope["name"]] }
     check(tests.sort == full_nextest.fetch("test_modules").flat_map { |mod| mod["test_cases"].map { |test| [mod["name"], test.fetch("test_suite_name", ""), test["name"]] } }.sort,
           "nextest-full: tests with evidence #{tests}")
@@ -563,7 +621,7 @@ begin
     archive = File.join(root, "tests.tar.zst")
     run.call("nextest-shard-plan", ["test-build", "--offline", "--shard-total", "2"], 0, reports: 0,
              env: { "TUIST_SHARD_REFERENCE" => "coverage-e2e-nextest", "TUIST_TEST_SHARD_ARCHIVE_PATH" => archive })
-    check(assignments.flatten.sort == [library, api, tool].sort, "Wrong nextest plan #{assignments}")
+    check(assignments.flatten.sort == [library, api, tool, cli_tests].sort, "Wrong nextest plan #{assignments}")
     shard_covered = Hash.new { |hash, key| hash[key] = [] }
     assignments.each_with_index do |mods, index|
       # Each shard runs in a clone of its own, as a CI worker does: the archive's binaries name the planning

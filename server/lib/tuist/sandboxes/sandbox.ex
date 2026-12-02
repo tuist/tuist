@@ -31,6 +31,9 @@ defmodule Tuist.Sandboxes.Sandbox do
   # into its node's idle cores. Its guarantee (`guaranteed_cpu_milli/1`) is
   # what it holds, and what it is billed when idle.
   @burst_vcpus 16
+  # The memory a Linux agent sandbox's guest boots with, whatever its
+  # request: the 16 GiB shape's template, so bursting adds no template.
+  @burst_memory_mb 16_384
   # A Linux agent sandbox is guaranteed a vCPU per this much memory, the
   # hosts' own ratio (32 vCPUs to 128 GB), so the guarantees of the
   # sandboxes a host's memory holds never outgrow its cores.
@@ -70,7 +73,12 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :xcode_version, :string, virtual: true
     field :template_tag, :string
     field :vcpus, :integer
+    # The memory the sandbox is guaranteed (its request) and billed for at
+    # least. A Linux agent sandbox's guest boots with `memory_limit_mb`
+    # instead, which the server sets (`put_memory_limit/1`), and bursts into
+    # it (`boot_memory_mb/1`).
     field :memory_mb, :integer
+    field :memory_limit_mb, :integer
     field :workspace_gb, :integer
     # NULL is the default guarantee (`guaranteed_cpu_milli/1`).
     field :guaranteed_cpu_milli, :integer
@@ -88,7 +96,15 @@ defmodule Tuist.Sandboxes.Sandbox do
     # metering); cleared with `guest_cpu_ms` when the sandbox pauses.
     field :metered_cpu_ms, :integer
     field :metered_at, :utc_datetime_usec
+    # The memory (Pss) the VM held at the last report, kept across a pause:
+    # placement charges a bursting sandbox the larger of it and its request
+    # (`Capacity.charge_bytes/1`), and a resume brings that memory back.
+    field :metered_memory_bytes, :integer
     field :paused_at, :utc_datetime
+    # When the sandbox last started running; nil while it is not running.
+    # `Tuist.Sandboxes.pause_long_running/0` pauses Orbs and agent sandboxes
+    # that ran too long by it.
+    field :running_since, :utc_datetime
     field :error_message, :string
     # When a delete was asked for; kept on a row whose delete failed so a
     # create still in flight does not bring the sandbox back.
@@ -131,6 +147,15 @@ defmodule Tuist.Sandboxes.Sandbox do
   def max_workspace_gb, do: @max_workspace_gb
   def burst_vcpus, do: @burst_vcpus
   def guaranteed_cpu_choices, do: @guaranteed_cpu_choices
+
+  @doc """
+  The memory a sandbox's guest boots with: its limit when it bursts above
+  its request, otherwise its request. The node holds it at the request with
+  the guest's balloon, which deflates when its processes need more.
+  """
+  def boot_memory_mb(%{memory_limit_mb: limit, memory_mb: request}) when is_integer(limit) and limit > request, do: limit
+
+  def boot_memory_mb(%{memory_mb: memory_mb}), do: memory_mb
 
   @doc """
   The CPU, in millicores, a sandbox (or an agent environment's shape) is
@@ -217,6 +242,7 @@ defmodule Tuist.Sandboxes.Sandbox do
     |> Tuist.Sandboxes.Xcode.validate()
     |> validate_shape()
     |> put_burst_vcpus()
+    |> put_memory_limit()
     |> unique_constraint([:agent_environment_id, :anthropic_session_id])
     |> unique_constraint([:account_id, :amp_orb_id])
     |> unique_constraint(:provider_environment_id)
@@ -269,6 +295,21 @@ defmodule Tuist.Sandboxes.Sandbox do
     end
   end
 
+  # Every Linux agent sandbox boots its guest at `@burst_memory_mb` and
+  # bursts into it above its request; a larger request boots at itself. The
+  # ceiling is ours, not the caller's: a bursting sandbox is billed at most
+  # its ceiling.
+  defp put_memory_limit(%Ecto.Changeset{valid?: true} = changeset) do
+    request = get_field(changeset, :memory_mb)
+
+    if get_field(changeset, :platform) == :darwin or get_field(changeset, :purpose) == :remote_execution or
+         request >= @burst_memory_mb,
+       do: put_change(changeset, :memory_limit_mb, nil),
+       else: put_change(changeset, :memory_limit_mb, @burst_memory_mb)
+  end
+
+  defp put_memory_limit(changeset), do: changeset
+
   # Remote execution VMs keep their shape: their scheduler sizes actions
   # against it.
   defp put_burst_vcpus(%Ecto.Changeset{valid?: true} = changeset) do
@@ -307,5 +348,16 @@ defmodule Tuist.Sandboxes.Sandbox do
       :cache_generation
     ])
     |> validate_required([:state])
+    |> stamp_running_since()
+  end
+
+  # Every write through `update_changeset/2` that changes the state keeps
+  # `running_since`: stamped on entering `running`, cleared on leaving it.
+  defp stamp_running_since(changeset) do
+    case fetch_change(changeset, :state) do
+      {:ok, :running} -> put_change(changeset, :running_since, DateTime.utc_now(:second))
+      {:ok, _other} -> put_change(changeset, :running_since, nil)
+      :error -> changeset
+    end
   end
 end

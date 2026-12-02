@@ -17,8 +17,7 @@ defmodule Tuist.Tests.Coverage.GapReasons do
   - `not_linked`: ancestor runs collected evidence, but none of the test's
     target's tests recorded evidence of its own there
     (`test_case_runs.coverage_evidence`): the target doesn't link
-    TestCoverageAttribution. Its `target` scope doesn't count, since the
-    client reads every target's from Xcode's raw profiles.
+    TestCoverageAttribution.
   - `test_failed`: the test failed in the run its evidence comes from.
   - `evidence_without_lines`: the evidence names files but not the lines.
   - `executed_file_changed`: a file the test executed changed since.
@@ -42,9 +41,8 @@ defmodule Tuist.Tests.Coverage.GapReasons do
   - `dirty_run_excluded`: a scheme's coverage only came from CI runs on a
     dirty checkout, or the commit's only from dirty runs, local or CI, which
     measured code that is not the commit's and never count.
-  - `target_without_history`: selective testing skipped a test target that
-    no run was recorded under with its hash and the commit's baseline did
-    not execute, so which tests it holds is unknown. A target a passed
+  - `target_without_history`: selective testing skipped a test target the
+    commit's baseline did not execute, so which tests it holds is unknown. A target a passed
     baseline run built under the same hash without recording a test holds
     none, and isn't one.
   - `caller_selected_tests`: every run of a scheme executed only the tests
@@ -54,8 +52,7 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     coverage counters (a binary cache), and none of them ran every test from
     sources (`Tuist.Tests.Coverage.Instrumentation`).
   - `test_list_changed`: a skipped test target's test files changed since
-    the commit's baseline, and no run was recorded under its hash, so which
-    tests it holds now is unknown.
+    the commit's baseline, so which tests it holds now is unknown.
   - `run_data_unavailable`: some of a run's data never reached every
     database replica in time (`Tuist.Tests.Coverage.RunInputs`), so the
     commit was folded without it.

@@ -753,6 +753,36 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
   end
 
   describe "GET /pricing" do
+    test "both Markdown entry points publish the same compute prices as HTML", %{conn: conn} do
+      document = conn |> get("/pricing") |> html_response(200) |> Floki.parse_document!()
+      assert [_, _] = platforms = Floki.find(document, "#compute .sr-only > div")
+
+      for {path, headers} <- [
+            {"/pricing", [{"accept", "text/markdown"}]},
+            {"/marketing-markdown/pricing", []}
+          ] do
+        request =
+          Enum.reduce(headers, recycle(conn), fn {name, value}, request -> put_req_header(request, name, value) end)
+
+        response_conn = get(request, path)
+        markdown = response(response_conn, 200)
+
+        assert get_resp_header(response_conn, "content-type") == ["text/markdown; charset=utf-8"]
+        assert markdown =~ "| Cache egress | 100 GB | 100 GB; + $0.10 per additional GB | Custom |"
+
+        for platform <- platforms do
+          name = platform |> Floki.find("h4") |> Floki.text() |> String.trim()
+
+          assert [_ | _] = machines = Floki.find(platform, "li")
+
+          for machine <- machines do
+            [_, vcpus, memory, rate] = Regex.run(~r/(\d+) vCPU · (\d+) GB: (\$[\d.]+)\/min/, Floki.text(machine))
+            assert markdown =~ "| #{name} | #{vcpus} | #{memory} GB | #{rate} |"
+          end
+        end
+      end
+    end
+
     test "shares compute rates without rollout messaging or separate billing sections", %{conn: conn} do
       html = conn |> get("/pricing") |> html_response(200) |> Floki.parse_document!()
       compute = Floki.find(html, "#compute")
@@ -1292,4 +1322,107 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       expect(Email, :add_to_newsletter_list, fn ^email ->
         :ok
-      en
+      end)
+
+      # When
+      conn = post(conn, ~p"/newsletter/verify", %{"token" => token})
+
+      # Then
+      assert html_response(conn, 200)
+      assert conn.assigns.email == email
+      assert conn.assigns.subscription_confirmed == true
+      assert conn.assigns.error_message == nil
+      assert conn.assigns.head_title == "Successfully Subscribed!"
+    end
+
+    test "shows error page when the email API fails during verification", %{conn: conn} do
+      # Given
+      email = "test@example.com"
+      token = signed_newsletter_token(email)
+
+      expect(Email, :add_to_newsletter_list, fn ^email ->
+        {:error, {:http_error, 400}}
+      end)
+
+      # When
+      conn = post(conn, ~p"/newsletter/verify", %{"token" => token})
+
+      # Then
+      assert html_response(conn, 200)
+      assert conn.assigns.email == nil
+      assert conn.assigns.error_message == "Verification failed. Please try signing up again."
+      assert conn.assigns.head_title == "Newsletter Verification Failed"
+    end
+
+    test "shows error page when token is invalid", %{conn: conn} do
+      # When
+      conn = post(conn, ~p"/newsletter/verify", %{"token" => "invalid-token"})
+
+      # Then
+      assert html_response(conn, 200)
+      assert conn.assigns.email == nil
+
+      assert conn.assigns.error_message ==
+               "Invalid verification link. Please try signing up again."
+
+      assert conn.assigns.head_title == "Newsletter Verification Failed"
+    end
+
+    test "shows error page when no token provided", %{conn: conn} do
+      # When
+      conn = post(conn, ~p"/newsletter/verify", %{})
+
+      # Then
+      assert html_response(conn, 200)
+      assert conn.assigns.email == nil
+
+      assert conn.assigns.error_message ==
+               "Verification link expired or invalid. Please try signing up again."
+
+      assert conn.assigns.head_title == "Newsletter Verification Failed"
+    end
+
+    test "confirms from a same-origin form whose page carried a stale CSRF token", %{conn: conn} do
+      email = "test@example.com"
+      token = signed_newsletter_token(email)
+      expect(Email, :add_to_newsletter_list, fn ^email -> :ok end)
+
+      conn =
+        conn
+        |> enforce_csrf()
+        |> put_req_header("sec-fetch-site", "same-origin")
+        |> post(~p"/newsletter/verify", %{"token" => token, "_csrf_token" => "token-from-a-cached-page"})
+
+      assert html_response(conn, 200) =~ "Successfully Subscribed!"
+      assert conn.assigns.subscription_confirmed == true
+      assert get_resp_header(conn, "cache-control") == ["private, no-store"]
+    end
+
+    test "rejects submissions that are not provably same-origin", %{conn: conn} do
+      reject(&Email.add_to_newsletter_list/1)
+      token = signed_newsletter_token("test@example.com")
+
+      for headers <- [[], [{"origin", "https://evil.example"}], [{"sec-fetch-site", "cross-site"}]] do
+        conn = Enum.reduce(headers, enforce_csrf(conn), fn {name, value}, conn -> put_req_header(conn, name, value) end)
+
+        assert_raise InvalidCSRFTokenError, fn ->
+          post(conn, ~p"/newsletter/verify", %{"token" => token})
+        end
+      end
+    end
+  end
+
+  defp enforce_csrf(conn), do: Plug.Conn.put_private(conn, :plug_skip_csrf_protection, false)
+
+  defp signed_newsletter_token(email) do
+    Phoenix.Token.sign(TuistWeb.Endpoint, "newsletter_subscription", email)
+  end
+
+  defp software_application(html) do
+    html
+    |> Floki.parse_document!()
+    |> Floki.find("script[type='application/ld+json']")
+    |> Enum.map(&(&1 |> Floki.text(js: true) |> JSON.decode!()))
+    |> Enum.find(&(&1["@type"] == "SoftwareApplication"))
+  end
+end

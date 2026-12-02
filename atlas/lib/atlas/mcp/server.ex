@@ -38,6 +38,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.CheckLetterDelivery
   alias Atlas.MCP.Tools.CheckOutAirGappedLicense
   alias Atlas.MCP.Tools.ClaimNudge
+  alias Atlas.MCP.Tools.CloseOVHSupportTicket
   alias Atlas.MCP.Tools.CompleteOutreachNextStep
   alias Atlas.MCP.Tools.CompleteTask
   alias Atlas.MCP.Tools.ConfirmTaxCertificateDelivery
@@ -67,6 +68,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.CreateMoodboardResource
   alias Atlas.MCP.Tools.CreateMyGmailDraft
   alias Atlas.MCP.Tools.CreateNote
+  alias Atlas.MCP.Tools.CreateOVHSupportTicket
   alias Atlas.MCP.Tools.CreatePOC
   alias Atlas.MCP.Tools.CreatePostmortem
   alias Atlas.MCP.Tools.CreatePostmortemActionItem
@@ -174,6 +176,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetOutreachContact
   alias Atlas.MCP.Tools.GetOutreachNextStep
   alias Atlas.MCP.Tools.GetOutreachResults
+  alias Atlas.MCP.Tools.GetOVHSupportTicket
   alias Atlas.MCP.Tools.GetPOC
   alias Atlas.MCP.Tools.GetPostmortem
   alias Atlas.MCP.Tools.GetPostmortemActionItem
@@ -192,6 +195,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GetTuistKuraRollout
   alias Atlas.MCP.Tools.GetTuistRunnerBilling
   alias Atlas.MCP.Tools.GetTuistRunnerConcurrencyLimits
+  alias Atlas.MCP.Tools.GetWebTraffic
   alias Atlas.MCP.Tools.IgnoreErrorIssue
   alias Atlas.MCP.Tools.ImportFinancingSchedule
   alias Atlas.MCP.Tools.ImportPublicHolidays
@@ -248,6 +252,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.ListOutreachCandidates
   alias Atlas.MCP.Tools.ListOutreachContacts
   alias Atlas.MCP.Tools.ListOVHInvoices
+  alias Atlas.MCP.Tools.ListOVHSupportTickets
   alias Atlas.MCP.Tools.ListPeople
   alias Atlas.MCP.Tools.ListPOCs
   alias Atlas.MCP.Tools.ListPostmortemActionItems
@@ -299,12 +304,15 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.RemoveAssetFromInsurance
   alias Atlas.MCP.Tools.RemovePOCScopeFeature
   alias Atlas.MCP.Tools.RemovePublicHoliday
+  alias Atlas.MCP.Tools.ReplyOVHSupportTicket
   alias Atlas.MCP.Tools.ReplyToSupportThread
   alias Atlas.MCP.Tools.ReportHoliday
   alias Atlas.MCP.Tools.RequestClusterElevation
+  alias Atlas.MCP.Tools.RequestHostSSH
   alias Atlas.MCP.Tools.RequestSpecReview
   alias Atlas.MCP.Tools.RequestTaxCertificateLetter
   alias Atlas.MCP.Tools.ResolveErrorIssue
+  alias Atlas.MCP.Tools.ResumeTuistKuraRollout
   alias Atlas.MCP.Tools.RetireAsset
   alias Atlas.MCP.Tools.ReturnAsset
   alias Atlas.MCP.Tools.ReturnFinancing
@@ -340,6 +348,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.SyncPublicHolidays
   alias Atlas.MCP.Tools.SyncSocialPosts
   alias Atlas.MCP.Tools.TerminateFinancing
+  alias Atlas.MCP.Tools.TopUpTuistRunnerPrepaidPool
   alias Atlas.MCP.Tools.UnlinkAssetFromInsuranceClaim
   alias Atlas.MCP.Tools.UnlinkProjectDomain
   alias Atlas.MCP.Tools.UnlinkProjectRepository
@@ -622,9 +631,12 @@ defmodule Atlas.MCP.Server do
     UpdateTuistAccountPlan,
     GetTuistRunnerBilling,
     ActivateTuistRunnerPrepaidPool,
+    TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
-    GetTuistAcquisitionFunnel
+    ResumeTuistKuraRollout,
+    GetTuistAcquisitionFunnel,
+    GetWebTraffic
   ]
   # Tuist account tools (runner limits, plans) share the flag tools' scopes and Slack/interface rules.
   @feature_flag_read_tools [
@@ -641,7 +653,9 @@ defmodule Atlas.MCP.Server do
     UpdateTuistRunnerConcurrencyLimits,
     UpdateTuistAccountPlan,
     ActivateTuistRunnerPrepaidPool,
-    UpdateTuistRunnerTrial
+    TopUpTuistRunnerPrepaidPool,
+    UpdateTuistRunnerTrial,
+    ResumeTuistKuraRollout
   ]
   @error_alert_read_tools [ListErrorAlertRules, PreviewErrorAlertRule]
   @error_alert_write_tools [SaveErrorAlertRule, DeleteErrorAlertRule]
@@ -669,9 +683,15 @@ defmodule Atlas.MCP.Server do
     DownloadMySlackFile,
     PostMySlackMessage,
     SetOVHServerDisplayName,
+    ListOVHSupportTickets,
+    GetOVHSupportTicket,
+    CreateOVHSupportTicket,
+    ReplyOVHSupportTicket,
+    CloseOVHSupportTicket,
     ListOVHInvoices,
     SaveOVHInvoice,
     RequestClusterElevation,
+    RequestHostSSH,
     ListCodingRepositories,
     UpdateCodingRepositorySettings,
     ListLLMProviderConnections,
@@ -931,9 +951,12 @@ defmodule Atlas.MCP.Server do
     UpdateTuistAccountPlan,
     GetTuistRunnerBilling,
     ActivateTuistRunnerPrepaidPool,
+    TopUpTuistRunnerPrepaidPool,
     UpdateTuistRunnerTrial,
     GetTuistKuraRollout,
+    ResumeTuistKuraRollout,
     GetTuistAcquisitionFunnel,
+    GetWebTraffic,
     ListAssets,
     GetAsset,
     ListAssetFinancings,
@@ -1124,10 +1147,14 @@ defmodule Atlas.MCP.Server do
 
   defp dispatch_tool_call(conn, request, id, name, arguments) do
     Audit.with_context(Audit.context_from_conn(conn), fn ->
+      # A refused or failed proxied call is a tool result with `isError`, as
+      # Atlas's own tools answer, not a JSON-RPC error: clients show tool
+      # results whole, while some cut JSON-RPC error messages short, which
+      # cut approval links off after `/approvals/`.
       response =
         case Proxy.call_hoisted_tool(conn, name, arguments) do
           {:ok, result} -> result_response(id, result)
-          {:error, message} -> error_response(id, -32_603, message)
+          {:error, message} -> result_response(id, EMCP.Tool.error(message))
           :not_proxy_tool -> EMCP.Server.handle_message(server(), conn, request)
         end
 
@@ -1152,6 +1179,11 @@ defmodule Atlas.MCP.Server do
               SaveMyGmailAttachment,
               ListOVHInvoices,
               SaveOVHInvoice,
+              ListOVHSupportTickets,
+              GetOVHSupportTicket,
+              CreateOVHSupportTicket,
+              ReplyOVHSupportTicket,
+              CloseOVHSupportTicket,
               GetMyGmailDraft,
               CreateMyGmailDraft,
               UpdateMyGmailDraft,
@@ -1200,9 +1232,19 @@ defmodule Atlas.MCP.Server do
     do: "observability"
 
   defp tool_group(GetErrorEventContexts), do: "observability"
-  # Same group as the proxied OVH tools it sits beside.
-  defp tool_group(SetOVHServerDisplayName), do: "observability"
+  # Same group as the proxied OVH tools they sit beside.
+  defp tool_group(module)
+       when module in [
+              SetOVHServerDisplayName,
+              ListOVHSupportTickets,
+              GetOVHSupportTicket,
+              CreateOVHSupportTicket,
+              ReplyOVHSupportTicket,
+              CloseOVHSupportTicket
+            ], do: "observability"
+
   defp tool_group(RequestClusterElevation), do: "observability"
+  defp tool_group(RequestHostSSH), do: "observability"
   defp tool_group(_tool_module), do: "default"
 
   defp error_context_tool_allowed?(conn, GetErrorEventContexts),

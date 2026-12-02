@@ -131,9 +131,19 @@ defmodule Tuist.Sandboxes.MacosCapacity do
         node = Map.put(info, :name, sandbox.node_name)
 
         case grant_status(node) do
-          :ok -> sandbox |> reserve(node, :resuming) |> host_full()
-          :grant_denied -> {:error, {:host_busy, :ci}}
-          _stale_or_missing -> {:error, {:host_busy, :no_grant}}
+          # The refusal rolled back the reservation's transaction, so it is
+          # recorded here.
+          :ok ->
+            sandbox
+            |> reserve(node, :resuming)
+            |> Concurrency.recorded(sandbox.account_id, sandbox)
+            |> host_full()
+
+          :grant_denied ->
+            {:error, {:host_busy, :ci}}
+
+          _stale_or_missing ->
+            {:error, {:host_busy, :no_grant}}
         end
 
       {:ok, _pid, _info} ->
@@ -228,6 +238,11 @@ defmodule Tuist.Sandboxes.MacosCapacity do
       %{ready: true} -> :ok
       _building -> :template_not_ready
     end
+  end
+
+  @doc "Whether a connected macOS host has `template` ready, whatever its grant or room."
+  def template_ready?(template) do
+    Enum.any?(Nodes.connected_nodes(), &(&1[:platform] == "darwin" and template_status(&1, template) == :ok))
   end
 
   defp ready?(node, template) do

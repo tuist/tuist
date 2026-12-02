@@ -34,6 +34,11 @@ type objectStore struct {
 	gate chan struct{}
 	// gets records each download's Range header.
 	gets []string
+	// slowRanges, when set, delays every ranged download that does not
+	// reach the object's end: the memory and disk chunks, not the tail.
+	slowRanges time.Duration
+	// getGate, when set, holds every download until it is closed.
+	getGate chan struct{}
 }
 
 func newObjectStore(t *testing.T) (*objectStore, *httptest.Server) {
@@ -57,7 +62,23 @@ func newObjectStore(t *testing.T) (*objectStore, *httptest.Server) {
 		case http.MethodGet:
 			store.mu.Lock()
 			store.gets = append(store.gets, r.Header.Get("Range"))
+			slow, getGate := store.slowRanges, store.getGate
 			store.mu.Unlock()
+			if getGate != nil {
+				select {
+				case <-getGate:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			end := fmt.Sprintf("-%d", len(store.object())-1)
+			if rng := r.Header.Get("Range"); slow > 0 && rng != "" && !strings.HasSuffix(rng, end) {
+				select {
+				case <-time.After(slow):
+				case <-r.Context().Done():
+					return
+				}
+			}
 			http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(store.object()))
 		}
 	}))
@@ -270,6 +291,9 @@ func TestArchiveDisksRestoresOnAnotherNode(t *testing.T) {
 	}
 
 	other := newHarness(t)
+	// The shared download clones the 1 GiB workspace into each jail, and
+	// fakevm.CopyFile reads whole files.
+	other.m.cloneFile = sparseCopy
 	if err := os.RemoveAll(other.tmplDir); err != nil {
 		t.Fatal(err)
 	}
@@ -357,6 +381,75 @@ func TestArchiveDisksRestoresOnAnotherNode(t *testing.T) {
 	}
 	if string(got) != "project set up" {
 		t.Fatalf("a sandbox cloned from the copy must hold the snapshot's disks, got %q", got)
+	}
+
+	// A burst of creates from the archive on one node downloads it once
+	// and clones each sandbox's disks from that download.
+	gate := make(chan struct{})
+	release := sync.OnceFunc(func() { close(gate) })
+	defer release()
+	store.mu.Lock()
+	store.gets = nil
+	store.getGate = gate
+	store.mu.Unlock()
+	const burst = 3
+	errs := make(chan error, burst)
+	for i := range burst {
+		go func() {
+			_, err := other.m.Create(ctx, protocol.CreateArgs{SandboxID: fmt.Sprintf("burst-%d", i), Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromArchive: source})
+			errs <- err
+		}()
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		other.m.downloadsMu.Lock()
+		waiting := 0
+		for _, d := range other.m.downloads {
+			waiting += d.users
+		}
+		other.m.downloadsMu.Unlock()
+		if waiting == burst {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d creates wait on a shared download", waiting, burst)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	release()
+	for range burst {
+		if err := <-errs; err != nil {
+			t.Fatalf("create in a burst from the archive: %v", err)
+		}
+	}
+	store.mu.Lock()
+	gets := len(store.gets)
+	store.mu.Unlock()
+	if gets != 1 {
+		t.Fatalf("a burst of %d creates must download the archive once, got %d downloads", burst, gets)
+	}
+	for i := range burst {
+		file, err := os.Open(filepath.Join(vm.RootDir(other.jailBase, fmt.Sprintf("burst-%d", i)), "workspace.ext4"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = file.ReadAt(got, 300<<20)
+		file.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != "project set up" {
+			t.Fatalf("sandbox burst-%d must hold the snapshot's disks, got %q", i, got)
+		}
+	}
+	entries, err := os.ReadDir(other.m.cfg.SnapshotDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), diskSnapshotTmpPrefix) {
+			t.Fatalf("the shared download must leave nothing behind, found %s", entry.Name())
+		}
 	}
 }
 
@@ -447,6 +540,7 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256}
 
 	other := node("zen5")
+	other.m.cfg.DiffSnapshots = true
 	restore := args
 	restore.SandboxID, restore.FromArchive = "dst", source
 	created, err := other.m.Create(ctx, restore)
@@ -486,8 +580,53 @@ func TestArchiveWithMemoryResumesWarmOnACompatibleNode(t *testing.T) {
 	if lazy, served := other.m.HandoverBlocked(); lazy != 0 || served != 0 {
 		t.Fatalf("after its memory loaded, a warm restore still blocks a handover: %d lazy, %d served", lazy, served)
 	}
+	// With Diff snapshots, the restore wrote the archived memory to the
+	// jail's memory file and loaded the VM with dirty-page tracking, so its
+	// first pause is a Diff onto that file.
+	if base, err := os.ReadFile(filepath.Join(vm.RootDir(other.jailBase, "dst"), "mem")); err != nil || !bytes.Equal(base, want) {
+		t.Fatalf("the restore's memory base differs from the archived image (%v)", err)
+	}
+	var tracked, snapshotType any
 	if _, err := other.m.Pause(ctx, "dst"); err != nil {
 		t.Fatalf("pause after a warm restore: %v", err)
+	}
+	for _, call := range inst.Calls() {
+		switch call.Path {
+		case "/snapshot/load":
+			tracked = call.Body["track_dirty_pages"]
+		case "/snapshot/create":
+			snapshotType = call.Body["snapshot_type"]
+		}
+	}
+	if tracked != true || snapshotType != "Diff" {
+		t.Fatalf("a warm restore loaded with track_dirty_pages %v and paused with a %v snapshot, want true and Diff", tracked, snapshotType)
+	}
+
+	// A guest whose memory takes longer to fault in from the archive than
+	// BootTimeout, and that answers only once it is all on the node, gets
+	// its BootTimeout after the load instead of a cold boot.
+	slow := node("zen5")
+	slow.m.cfg.BootTimeout = 400 * time.Millisecond
+	store.mu.Lock()
+	store.slowRanges = 800 * time.Millisecond
+	store.mu.Unlock()
+	agent := slow.m.agent
+	slow.m.agent = func(path string) vsock.Agent {
+		return lateAgent{Agent: agent(path), from: time.Now().Add(time.Second)}
+	}
+	restore.SandboxID = "slow"
+	created, err = slow.m.Create(ctx, restore)
+	store.mu.Lock()
+	store.slowRanges = 0
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatalf("restore whose memory loaded slower than BootTimeout: %v", err)
+	}
+	if !created.MemoryPending {
+		t.Fatal("a guest that answered after its memory loaded must resume warm, not cold boot")
+	}
+	if launched := slow.launcher.Instances(); len(launched) != 1 {
+		t.Fatalf("want only the warm restore, launched %d instances", len(launched))
 	}
 
 	// A node that cannot load the VM state cold boots the disks.
@@ -757,6 +896,19 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 	_ = store
 }
 
+// lateAgent is a guest agent that answers only from a given time on.
+type lateAgent struct {
+	vsock.Agent
+	from time.Time
+}
+
+func (a lateAgent) Ping(ctx context.Context) (vsock.Pong, error) {
+	if time.Now().Before(a.from) {
+		return vsock.Pong{}, errors.New("no answer yet")
+	}
+	return a.Agent.Ping(ctx)
+}
+
 // silentAgent is a guest agent that never answers.
 type silentAgent struct{ vsock.Agent }
 
@@ -850,5 +1002,92 @@ func TestArchiveOfTemplateCacheDrives(t *testing.T) {
 	}
 	if size := vm.FileSize(filepath.Join(vm.RootDir(other.jailBase, "dst"), "cache.ext4")); size != template.CachePlaceholderBytes {
 		t.Fatalf("a warm restore must recreate the placeholder, got %d bytes", size)
+	}
+}
+
+// A sandbox keeps the initramfs and tools drive it was created with, like its
+// kernel: through its disk snapshots and archives, onto a node without
+// TOOLS_DRIVE, and into every cold boot, where the drive goes read-only after
+// the cache drive so the cache stays /dev/vdc.
+func TestToolsDriveTravelsWithTheSandbox(t *testing.T) {
+	ctx := context.Background()
+	h := newHarness(t)
+	h.m.builder.ToolsDrive = true
+	for name, data := range map[string]string{template.InitrdFile: "initramfs", template.ToolsFile: "guest binaries"} {
+		if err := os.WriteFile(filepath.Join(h.tmplDir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.create(t, "source", 1)
+	build := h.launcher.Instances()[0]
+	checkBoot := func(inst *fakevm.Instance, what string) {
+		t.Helper()
+		var initrd any
+		var drives []string
+		for _, call := range inst.Calls() {
+			if call.Method == http.MethodPut && call.Path == "/boot-source" {
+				initrd = call.Body["initrd_path"]
+			}
+			if call.Method == http.MethodPut && strings.HasPrefix(call.Path, "/drives/") {
+				drives = append(drives, strings.TrimPrefix(call.Path, "/drives/"))
+				if call.Path == "/drives/tools" && call.Body["is_read_only"] != true {
+					t.Errorf("%s: the tools drive must be read-only: %v", what, call.Body)
+				}
+			}
+		}
+		if initrd != "/initrd" || len(drives) == 0 || drives[len(drives)-1] != "tools" {
+			t.Errorf("%s: initrd %v, drives %v", what, initrd, drives)
+		}
+	}
+	checkBoot(build, "template build")
+	hasBootFiles := func(dir, what string) {
+		t.Helper()
+		for name, data := range map[string]string{"initrd": "initramfs", "tools.ext4": "guest binaries"} {
+			if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != data {
+				t.Errorf("%s: %s = %q, %v", what, name, got, err)
+			}
+		}
+	}
+	hasBootFiles(vm.RootDir(h.jailBase, "source"), "created sandbox")
+
+	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(filepath.Join(h.m.cfg.SnapshotDir, "snap1"), "disk snapshot")
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromDiskSnapshot: "snap1"}); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(vm.RootDir(h.jailBase, "clone"), "clone")
+	checkBoot(h.launcher.Last(), "clone's cold boot")
+
+	_, server := newObjectStore(t)
+	res, err := h.m.Archive(ctx, archiveArgs(server, "source"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := newHarness(t)
+	restore := protocol.CreateArgs{SandboxID: "restored", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1,
+		FromArchive: &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256}}
+	if _, err := other.m.Create(ctx, restore); err != nil {
+		t.Fatal(err)
+	}
+	hasBootFiles(vm.RootDir(other.jailBase, "restored"), "archive restore")
+	checkBoot(other.launcher.Last(), "archive restore's cold boot")
+
+	// A sandbox created without the drive keeps booting its rootfs's binaries.
+	other.create(t, "plain", 1)
+	if vm.Exists(filepath.Join(vm.RootDir(other.jailBase, "plain"), "tools.ext4")) {
+		t.Error("a node without TOOLS_DRIVE must not give new sandboxes the drive")
+	}
+	for _, call := range other.launcher.Last().Calls() {
+		if call.Path == "/drives/tools" {
+			t.Error("a sandbox without the drive must not attach one")
+		}
 	}
 }

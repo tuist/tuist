@@ -21,6 +21,8 @@ defmodule Tuist.Billing do
   alias Tuist.Runners.CacheVolumeBilling
   alias Tuist.Runners.Concurrency, as: RunnerConcurrency
   alias Tuist.Runners.Trials
+  alias Tuist.Sandboxes.Concurrency, as: SandboxConcurrency
+  alias Tuist.Sandboxes.Pricing, as: SandboxPricing
 
   # Unfortunately, this data can't be obtained and cached
   # from the Stripe's API, so we have to make sure it's in sync
@@ -122,8 +124,8 @@ defmodule Tuist.Billing do
   job without recalculating usage when that job retries.
 
   Reports the cache egress, cache request, and passing test case meters
-  that exist in Stripe, plus the language model, runner compute, and
-  cache volume storage meters.
+  that exist in Stripe, plus the language model, runner compute (with
+  remote execution and sandboxes), and cache volume storage meters.
   """
   def customer_meter_values(
         %Account{customer_id: customer_id, id: account_id} = account,
@@ -153,8 +155,9 @@ defmodule Tuist.Billing do
     # so neither Meter exists yet, and reporting to an unprovisioned meter
     # just errors the job and adds Sentry noise. Each platform turns on
     # independently, the moment its key lands in config.
-    # Remote execution rides on the Linux meter, so its time is part of
-    # that platform's value rather than a meter of its own.
+    # Remote execution rides on the Linux meter and sandboxes on their
+    # platform's, so their time is part of that platform's value rather
+    # than a meter of its own.
     runner_values =
       account_id
       |> RemoteExecutionUsage.metered_units_by_platform(period_start, period_end)
@@ -171,7 +174,7 @@ defmodule Tuist.Billing do
         [
           %{
             event_name: CacheVolumeBilling.meter_event_name(),
-            value: CacheVolumeBilling.meter_value(account_id, period_start, period_end)
+            value: CacheVolumeBilling.billable_meter_value(account, period_start, period_end)
           }
         ]
       else
@@ -1260,7 +1263,8 @@ defmodule Tuist.Billing do
         since = Enum.min([DateTime.from_unix!(period_start), lookback], DateTime)
 
         RunnerBilling.compute_milliseconds(account_id, since, now) > 0 or
-          RemoteExecutionUsage.compute_units(account_id, since, now) > 0
+          RemoteExecutionUsage.compute_units(account_id, since, now) > 0 or
+          SandboxPricing.metered_units(account_id, since, now) != %{}
 
       _ ->
         true
@@ -1387,8 +1391,25 @@ defmodule Tuist.Billing do
         :ok
 
       {:ok, account} ->
-        on_subscription_change_for_account(subscription, account)
+        if prepaid_instalment_subscription?(subscription),
+          do: :ok,
+          else: on_subscription_change_for_account(subscription, account)
     end
+  end
+
+  @doc """
+  Whether `subscription` is a Stripe subscription that only charges the
+  instalments of a prepaid runner pool (`Tuist.Ops.RunnerBilling`), marked
+  with `tuist_runner_prepaid_instalments = "true"` metadata when it is
+  created in Stripe.
+
+  It sits beside the subscription the account keeps its plan through, has
+  no plan Price, and is never stored: storing it would make it the account's
+  current subscription, and its plan cannot be resolved.
+  """
+  def prepaid_instalment_subscription?(subscription) do
+    metadata = Map.get(subscription, :metadata) || %{}
+    Enum.any?(metadata, fn {key, value} -> to_string(key) == "tuist_runner_prepaid_instalments" and value == "true" end)
   end
 
   # An event about a subscription already stored as ended was sent before it
@@ -1442,11 +1463,12 @@ defmodule Tuist.Billing do
           |> Repo.update!()
       end
 
-    # Air starts with lower runner limits than the paid plans; a live paid
-    # subscription brings the account up to its plan's. `plan` is
-    # `get_plan/1`'s string, the stored row's is the atom.
+    # Air starts with lower runner and macOS sandbox limits than the paid
+    # plans; a live paid subscription brings the account up to its plan's.
+    # `plan` is `get_plan/1`'s string, the stored row's is the atom.
     if stored.status in @live_subscription_statuses do
       RunnerConcurrency.raise_to_plan_defaults(account, stored.plan)
+      SandboxConcurrency.raise_to_plan_defaults(account, stored.plan)
     end
 
     notify_when_turned_unpaid(account, current_subscription, subscription)

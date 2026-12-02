@@ -63,15 +63,6 @@
     >
       <:actions>
         <.button
-          label={dgettext("dashboard_tests", "Cancel")}
-          variant="secondary"
-          phx-click={
-            JS.dispatch("phx:date-picker-cancel",
-              detail: %{id: "flaky-tests-analytics-date-range-picker"}
-            )
-          }
-        />
-        <.button
           label={dgettext("dashboard_tests", "Apply")}
           phx-click={
             JS.dispatch("phx:date-picker-apply",
@@ -496,7 +487,12 @@
             <.link_button
               :if={test_case.flaky_runs_count > 0}
               navigate={
-                ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{test_case.last_flaky_run_id}"
+                TestRunLive.href(
+                  @selected_project.account,
+                  @selected_project,
+                  test_case.last_flaky_run_id,
+                  @current_path_and_query
+                )
               }
               label={Tuist.Utilities.DateFormatter.from_now(test_case.last_flaky_at)}
               underline

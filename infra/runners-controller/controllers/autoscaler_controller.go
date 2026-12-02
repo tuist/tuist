@@ -16,10 +16,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/util/workqueue"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
+	"sigs.k8s.io/controller-runtime/pkg/controller/priorityqueue"
 	"sigs.k8s.io/controller-runtime/pkg/event"
 	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -145,6 +147,9 @@ type AutoscalerReconciler struct {
 	// per node, for preemptionSettle (see sandboxes.go).
 	sandboxMu      sync.Mutex
 	sandboxRetired map[string]map[types.UID]retiredRunner
+	// sandboxGrowthSeen is when each node last had a deferred sandbox
+	// growth, which keeps its growth taint through a short lull.
+	sandboxGrowthSeen map[string]time.Time
 }
 
 // +kubebuilder:rbac:groups=tuist.dev,resources=runnerpools,verbs=get;list;watch;update;patch
@@ -409,6 +414,20 @@ func (r *AutoscalerReconciler) allocate(
 		logger.Error(err, "read shape placement caps; allocating on the byte budget alone",
 			"fleetSelector", pool.Spec.FleetSelector)
 	}
+	if err == nil && pool.Spec.OS == "linux" {
+		loadCaps, loadGroups, err := r.emptyFleetSeats(ctx, pool, shapes)
+		if err != nil {
+			logger.Error(err, "read empty-fleet seats; capping load at the shape caps",
+				"fleetSelector", pool.Spec.FleetSelector)
+		}
+		for i := range demands {
+			key := demands[i].ShapeKey
+			if group, ok := loadGroups[key]; ok {
+				key = group
+			}
+			demands[i].LoadSeats = loadCaps[key]
+		}
+	}
 	for i := range demands {
 		if group, ok := hostGroups[demands[i].ShapeKey]; ok {
 			demands[i].ShapeKey = group
@@ -584,6 +603,43 @@ func (r *AutoscalerReconciler) shapePlacementCaps(
 		return available
 	}
 
+	caps, aliases := placementCaps(eligible, shapes, seatsOn)
+	return caps, aliases, nil
+}
+
+// emptyFleetSeats is shapePlacementCaps for a Linux fleet whose nodes held
+// no sandbox daemons: what queued load may ask for (PoolDemand.LoadSeats).
+// Sandbox carve-outs shrink and end, so a shape they crowd out of every
+// host is waiting for room, not unplaceable. Capping its queued jobs at the
+// sandbox-adjusted seats left them with no Pod at all, and with no Pending
+// Pod nothing reserved a host or showed the wait: production 2026-12-01,
+// when every RISE-L held more than the one CPU a 15-core runner leaves.
+func (r *AutoscalerReconciler) emptyFleetSeats(
+	ctx context.Context,
+	pool *tuistv1.RunnerPool,
+	shapes map[string]podShape,
+) (map[string]int32, map[string]string, error) {
+	if len(shapes) == 0 {
+		return nil, nil, nil
+	}
+	var nodes corev1.NodeList
+	if err := r.List(ctx, &nodes, fleetNodeSelector(pool)); err != nil {
+		return nil, nil, fmt.Errorf("list %s fleet nodes for empty-fleet seats: %w", pool.Spec.OS, err)
+	}
+	var eligible []*corev1.Node
+	for i := range nodes.Items {
+		if nodeFilterReason(&nodes.Items[i]) == "" {
+			eligible = append(eligible, &nodes.Items[i])
+		}
+	}
+	caps, aliases := placementCaps(eligible, shapes, nodeSeatsForShape)
+	return caps, aliases, nil
+}
+
+// placementCaps is shapePlacementCaps's arithmetic over a given node set and
+// per-node seat count: per shape, the seats summed over `eligible`, plus one
+// shared cap for each group of whole-host shapes.
+func placementCaps(eligible []*corev1.Node, shapes map[string]podShape, seatsOn func(*corev1.Node, podShape) int32) (map[string]int32, map[string]string) {
 	caps := make(map[string]int32, len(shapes))
 	var wholeHost []string
 	for key, shape := range shapes {
@@ -647,7 +703,7 @@ func (r *AutoscalerReconciler) shapePlacementCaps(
 			aliases[member] = group
 		}
 	}
-	return caps, aliases, nil
+	return caps, aliases
 }
 
 // shapesExcludeOnNodes reports whether no node can hold a Pod of each shape
@@ -834,6 +890,10 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 		if p.Status.LastDemandAt != nil {
 			lastDemandAt = p.Status.LastDemandAt.Time
 		}
+		var protectedFloor int32
+		if p.Spec.OS == "linux" && p.Spec.Autoscaling.ProtectFloorFromSandboxes {
+			protectedFloor = k.MinWarmPoolFloor
+		}
 		demands = append(demands, scaling.PoolDemand{
 			Name:             p.Name,
 			PerPodCost:       cost,
@@ -847,6 +907,7 @@ func (r *AutoscalerReconciler) gatherFleetDemands(
 			Load:             sig.Load(),
 			Target:           scaling.DesiredReplicas(sig, k),
 			ShapeKey:         shape.key(),
+			ProtectedFloor:   protectedFloor,
 		})
 		members[p.Name] = fleetMember{pool: p, cost: cost, queued: sig.Queued}
 	}
@@ -991,8 +1052,12 @@ func (r *AutoscalerReconciler) now() time.Time {
 // The workqueue never runs one pool twice at once, and each reconcile writes
 // only its own pool and Pods, from preemption plans every pool computes the
 // same way. Grant publication keeps its own lock, and host reservations stay
-// in the RunnerPool reconciler's single worker.
-const autoscalerWorkers = 4
+// in the RunnerPool reconciler's single worker. Four workers fell behind
+// once 20 darwin pools were added on 2026-11-26: 61 pools at a mean 0.9 to
+// 1.2 s kept all four busy, a pool waited 28 to 49 s for its turn, and that
+// mean was the manager's 500m CPU limit throttling 74 to 88% of periods.
+// Twelve keep the tick near 5 s with the limit raised to match.
+const autoscalerWorkers = 12
 
 // sandboxReporterPriority puts the pool that renews its fleet's sandbox
 // grants ahead of the other pools in the queue, so the renewal waits for a
@@ -1014,7 +1079,7 @@ func (r *AutoscalerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		// A new macOS sandbox reservation may be waiting for an idle CI
 		// runner's slot. Reconcile the darwin pools now rather than on the
 		// next poll, so the sandbox's create or restore waits less.
-		b = b.Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(r.darwinPools), builder.WithPredicates(predicate.Funcs{
+		b = b.Watches(&corev1.Pod{}, r.reservationHandler(), builder.WithPredicates(predicate.Funcs{
 			CreateFunc: func(e event.CreateEvent) bool {
 				return e.Object.GetNamespace() == r.ReservationsNamespace && e.Object.GetLabels()[macosSandboxRole] == "execution"
 			},
@@ -1024,6 +1089,26 @@ func (r *AutoscalerReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		}))
 	}
 	return b.Complete(r)
+}
+
+// reservationHandler queues the pools darwinPools names ahead of the pools
+// waiting for their 5 s poll. At default priority they took their turn in
+// FIFO order: from 2026-11-26, with 61 pools and 42 of them darwin, the
+// queue held about 54 pools, a pool waited 28 to 49 s, and a macOS sandbox
+// create waited 17 to 48 s for its host's idle runner to be marked, longer
+// than a host waits before refusing the create.
+func (r *AutoscalerReconciler) reservationHandler() handler.EventHandler {
+	return handler.Funcs{
+		CreateFunc: func(ctx context.Context, e event.CreateEvent, q workqueue.TypedRateLimitingInterface[reconcile.Request]) {
+			for _, request := range r.darwinPools(ctx, e.Object) {
+				if pq, ok := q.(priorityqueue.PriorityQueue[reconcile.Request]); ok {
+					pq.AddWithOpts(priorityqueue.AddOpts{Priority: new(sandboxReporterPriority)}, request)
+				} else {
+					q.Add(request)
+				}
+			}
+		},
+	}
 }
 
 // darwinPools reconciles the pools with runners on the reservation's host,

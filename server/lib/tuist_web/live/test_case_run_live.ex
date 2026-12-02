@@ -16,6 +16,7 @@ defmodule TuistWeb.TestCaseRunLive do
   alias Tuist.Tests
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
+  alias TuistWeb.TestRunLive
   alias TuistWeb.TestSelection.TestCaseRunTab
   alias TuistWeb.Utilities.Query
 
@@ -109,6 +110,15 @@ defmodule TuistWeb.TestCaseRunLive do
       socket
       |> assign(:selected_tab, selected_tab)
       |> assign(:uri, uri)
+      |> assign(
+        :test_run_href,
+        TestRunLive.run_back_href(
+          params["from"],
+          socket.assigns.selected_account,
+          socket.assigns.selected_project,
+          socket.assigns.test_case_run.test_run_id
+        )
+      )
 
     socket =
       if selected_tab == "selective-testing",

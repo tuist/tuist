@@ -113,6 +113,10 @@ const (
 	// enable_annotations.
 	kataKernelAnnotation = "io.katacontainers.config.hypervisor.kernel"
 
+	// KataKernelParamsAnnotation appends to the Kata guest kernel command
+	// line (KataKernelParams).
+	KataKernelParamsAnnotation = "io.katacontainers.config.hypervisor.kernel_params"
+
 	// jitMountPath is where the JIT-handoff emptyDir is mounted in
 	// both the poller (rw) and runner (ro) containers. Deliberately
 	// not under /var/run — the dind sidecar owns that mount in the
@@ -229,6 +233,9 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		if pool.Spec.PodCPUMilli <= 0 || pool.Spec.PodCPUMilli%2000 != 0 {
 			return nil, fmt.Errorf("refusing to build runner Pod with exclusive CPUs: pool %q asks for %dm CPU, want a whole, even number of CPUs", pool.Name, pool.Spec.PodCPUMilli)
 		}
+	}
+	if pool.Spec.GuestVCPUs != 0 && (!pool.Spec.ExclusiveCPUs || pool.Spec.GuestVCPUs < 0 || pool.Spec.GuestVCPUs > pool.Spec.PodCPUMilli/1000) {
+		return nil, fmt.Errorf("refusing to build runner Pod with guestVCPUs %d: pool %q needs exclusiveCPUs and at most podCPUMilli/1000 (%d)", pool.Spec.GuestVCPUs, pool.Name, pool.Spec.PodCPUMilli/1000)
 	}
 
 	nodeSelector, tolerations := schedulingFor(pool)
@@ -763,7 +770,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		// on the guest cmdline turns it on. The annotation is honored
 		// because the containerd kata runtime whitelists
 		// `io.katacontainers.*` pod annotations.
-		annotations["io.katacontainers.config.hypervisor.kernel_params"] = "psi=1"
+		annotations[KataKernelParamsAnnotation] = KataKernelParams(pool)
 		if pool.Spec.NestedVirtualization {
 			annotations[kataKernelAnnotation] = KVMGuestKernelPath
 		}
@@ -1166,6 +1173,17 @@ func ReservationValue(poolName string) string {
 }
 
 var labelValue = regexp.MustCompile(`^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
+
+// KataKernelParams is the guest kernel command line a Linux Kata runner Pod
+// appends. `psi=1` turns on /proc/pressure for the vitals probe. With
+// GuestVCPUs, `maxcpus=` keeps the remaining vCPUs Kata sizes from the
+// Pod-level budget offline, so the guest runs one vCPU per exclusive core.
+func KataKernelParams(pool *tuistv1.RunnerPool) string {
+	if pool.Spec.GuestVCPUs > 0 {
+		return fmt.Sprintf("psi=1 maxcpus=%d", pool.Spec.GuestVCPUs)
+	}
+	return "psi=1"
+}
 
 // CacheVolumeRevision lets the existing bounded idle rollout converge mounts.
 func CacheVolumeRevision(pool *tuistv1.RunnerPool) string {

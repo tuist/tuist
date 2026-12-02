@@ -28,11 +28,12 @@ defmodule TuistEx.Analytics.Evidence do
   # where the next test starts, kept in the runner's process dictionary.
   # What the runner does between two tests counts for the second.
   #
-  # What a module's `setup_all` ran, from its start to its first test, what
-  # its tests ran, and what the `setup_all`'s `on_exit` callbacks ran are the
-  # module's `target` evidence, with what the application and the test
-  # helper ran before any test, which every test depends on. A `setup_all`
-  # that overlapped something leaves its tests without evidence of their own.
+  # What a module's `setup_all` ran, from its start to its first test, and
+  # what its `on_exit` callbacks ran belong to every test of the module, so
+  # they join each test's evidence. What the application and the test helper
+  # ran before any test belongs to no test's evidence: a change to it selects
+  # none, unless the project tracks the file. A `setup_all` that overlapped
+  # something leaves its tests without evidence of their own.
   #
   # Each window's lines go to a file as it ends, not to memory, and
   # `write/6` turns the file into the `coverage_evidence` JSON one record at
@@ -70,7 +71,7 @@ defmodule TuistEx.Analytics.Evidence do
       :ok ->
         dir = TempDir.create("tuist-ex-evidence")
         {:ok, device} = File.open(records_path(dir), [:write, :binary])
-        :persistent_term.put(@modules, modules)
+        :persistent_term.put(@modules, Enum.map(modules, &{&1, Coverage.counter_level(&1)}))
         :ets.new(@table, [:set, :public, :named_table, write_concurrency: true])
         :ets.new(@info, [:set, :public, :named_table, write_concurrency: true])
         :ets.insert(@table, {:state, 0, 0})
@@ -296,17 +297,18 @@ defmodule TuistEx.Analytics.Evidence do
     IO.binwrite(device, [<<byte_size(binary)::32>>, binary])
   end
 
-  # Every counting module's counters. A module unloaded since the suite
-  # started is left out.
+  # Every counting module's counters, by line or by ID
+  # (`TuistEx.Analytics.Coverage.counter_level/1`), which `write/6` maps to
+  # lines. A module unloaded since the suite started is left out.
   defp read do
-    for module <- :persistent_term.get(@modules, []),
-        lines = counters(module),
+    for {module, level} <- :persistent_term.get(@modules, []),
+        lines = counters(module, level),
         lines != nil,
         do: {module, lines}
   end
 
-  defp counters(module) do
-    :code.get_coverage(:line, module)
+  defp counters(module, level) do
+    :code.get_coverage(level, module)
   rescue
     _ -> nil
   end
@@ -347,6 +349,10 @@ defmodule TuistEx.Analytics.Evidence do
   a file into a path in the repository, nil outside it. With `lines:
   false`, scopes name their files without lines.
 
+  With `test_files` (`{module, name}` to the test's source file), a test's
+  scope also names its own file, without lines: ExUnit's test files aren't
+  compiled with counters, and a change to one selects the tests it holds.
+
   With `format: :ndjson`, `out` holds what a run uploads instead (see
   `TuistEx.Analytics.Coverage.attach_evidence/5`): one scope per line, its `files` the
   paths themselves. Either way, returns `{:ok, rest}`, `rest` the fields that
@@ -356,9 +362,10 @@ defmodule TuistEx.Analytics.Evidence do
   def write(collected, identities, sources, relative, out, options \\ []) do
     lines? = Keyword.get(options, :lines, true)
     ndjson? = Keyword.get(options, :format, :json) == :ndjson
+    test_files = Keyword.get(options, :test_files, %{})
 
     paths =
-      for {module, %{files: files, resources: resources}} <- sources,
+      for {module, %{files: files, ids: ids, resources: resources}} <- sources,
           files =
             for(
               {index, file} <- files,
@@ -370,24 +377,25 @@ defmodule TuistEx.Analytics.Evidence do
           resources = for(file <- resources, path = relative.(file), path != nil, do: path),
           files != %{} or resources != [],
           into: %{},
-          do: {module, {files, resources}}
+          do: {module, {files, ids, resources}}
 
-    boot = by_path(collected.boot, paths)
-    test_modules = identities |> Map.values() |> MapSet.new(&elem(&1, 0))
+    # The lines each module's `setup_all` and its `on_exit` callbacks ran,
+    # as their records hold them: every test of the module depends on them,
+    # so they join each of its tests' scopes. The `on_exit` callbacks run
+    # after the module's tests, so they're read in a first pass.
+    {setups, unknown_setup, overlapped} =
+      fold_records(collected.path, {%{}, MapSet.new(), []}, fn
+        {:target, module, lines}, {setups, unknown, overlapped} ->
+          {Map.update(setups, module, [lines], &[lines | &1]), unknown, overlapped}
 
-    # Where each module's last record is, to write its target once it's
-    # complete: one module at a time, its records are next to each other.
-    {last, unknown_setup, overlapped, _count} =
-      fold_records(collected.path, {%{}, MapSet.new(), [], 0}, fn
-        {kind, key, _lines}, {last, unknown, overlapped, i} when kind in [:test, :target] ->
-          module = if kind == :test, do: elem(key, 0), else: key
-          {Map.put(last, module, i), unknown, overlapped, i + 1}
+        {:setup_unknown, module}, {setups, unknown, overlapped} ->
+          {setups, MapSet.put(unknown, module), overlapped}
 
-        {:setup_unknown, module}, {last, unknown, overlapped, i} ->
-          {last, MapSet.put(unknown, module), overlapped, i + 1}
+        {:overlapped, key}, {setups, unknown, overlapped} ->
+          {setups, unknown, [key | overlapped]}
 
-        {:overlapped, key}, {last, unknown, overlapped, i} ->
-          {last, unknown, [key | overlapped], i + 1}
+        _record, acc ->
+          acc
       end)
 
     {:ok, file} = :file.open(out, [:write, :binary, :raw, {:delayed_write, 1_048_576, 2_000}])
@@ -396,51 +404,30 @@ defmodule TuistEx.Analytics.Evidence do
       if not ndjson?, do: :ok = :file.write(file, ~s({"scopes":[))
       state = %{file: file, lines?: lines?, ndjson?: ndjson?, index: %{}, paths: [], first?: true}
 
-      {state, _acc, overlapped, _i} =
-        fold_records(collected.path, {state, %{}, overlapped, 0}, fn record,
-                                                                     {state, acc, ov, i} ->
-          {state, acc, ov, module} =
-            case record do
-              {:test, {module, _name} = key, lines} ->
-                identity = Map.get(identities, key)
+      # A module's records are next to each other, so only the current
+      # module's setup lines are expanded at a time.
+      {state, _current, overlapped} =
+        fold_records(collected.path, {state, nil, overlapped}, fn
+          {:test, {module, _name} = key, lines}, {state, current, ov} ->
+            identity = Map.get(identities, key)
 
-                cond do
-                  MapSet.member?(unknown_setup, module) ->
-                    {state, accumulate(acc, module, by_path(lines, paths, true)), [key | ov],
-                     module}
+            cond do
+              MapSet.member?(unknown_setup, module) ->
+                {state, current, [key | ov]}
 
-                  identity == nil ->
-                    {state, acc, ov, module}
+              identity == nil ->
+                {state, current, ov}
 
-                  true ->
-                    by_path = by_path(lines, paths, true)
-                    {state, acc} = test_scope(state, acc, identity, module, by_path)
-                    {state, acc, ov, module}
-                end
-
-              {:target, module, lines} ->
-                {state, accumulate(acc, module, by_path(lines, paths, true)), ov, module}
-
-              _record ->
-                {state, acc, ov, nil}
+              true ->
+                {setup, current} = module_setup(current, module, setups, paths)
+                by_path = merge(setup, by_path(lines, paths, true))
+                own = own_file(test_files, key, relative)
+                {test_scope(state, identity, by_path, own), current, ov}
             end
 
-          {state, acc} =
-            if module != nil and Map.get(last, module) == i,
-              do: target_scope(state, acc, module, boot, test_modules),
-              else: {state, acc}
-
-          {state, acc, ov, i + 1}
+          _record, acc ->
+            acc
         end)
-
-      # Modules none of whose windows was recorded still depend on the boot.
-      written = MapSet.new(Map.keys(last), &inspect/1)
-
-      state =
-        test_modules
-        |> Enum.reject(&MapSet.member?(written, &1))
-        |> Enum.sort()
-        |> Enum.reduce(state, &scope(&2, target_head(&1), boot))
 
       overlapped_tests =
         for key <- overlapped |> Enum.uniq() |> Enum.sort(),
@@ -471,8 +458,16 @@ defmodule TuistEx.Analytics.Evidence do
     end
   end
 
-  # A test's scope; what it ran is also its module's.
-  defp test_scope(state, acc, {module, suite, name}, test_module, by_path) do
+  # A test's file, by its path in the repository; nil outside it.
+  defp own_file(test_files, key, relative) do
+    case Map.get(test_files, key) do
+      nil -> nil
+      file -> relative.(file)
+    end
+  end
+
+  # A test's scope, with its own file.
+  defp test_scope(state, {module, suite, name}, by_path, own) do
     head = [
       ~s("kind":"test","module":),
       JSON.encode_to_iodata!(module),
@@ -482,24 +477,21 @@ defmodule TuistEx.Analytics.Evidence do
       JSON.encode_to_iodata!(name)
     ]
 
-    {scope(state, head, by_path), accumulate(acc, test_module, by_path)}
+    scoped = if own, do: Map.put_new(by_path, own, []), else: by_path
+    scope(state, head, scoped)
   end
 
-  defp target_head(module),
-    do: [~s("kind":"target","module":), JSON.encode_to_iodata!(module), ~s(,"suite":"","name":"")]
+  # The module's setup lines by path, kept while its records are read.
+  defp module_setup({module, setup} = current, module, _setups, _paths), do: {setup, current}
 
-  # A module's target, once its last record was written: what its windows
-  # ran and what ran before any test.
-  defp target_scope(state, acc, module, boot, test_modules) do
-    {lines, acc} = Map.pop(acc, module, %{})
-    name = inspect(module)
+  defp module_setup(_current, module, setups, paths) do
+    setup =
+      setups
+      |> Map.get(module, [])
+      |> Enum.reduce(%{}, &merge(&2, by_path(&1, paths, true)))
 
-    if MapSet.member?(test_modules, name),
-      do: {scope(state, target_head(name), merge(boot, lines)), acc},
-      else: {state, acc}
+    {setup, {module, setup}}
   end
-
-  defp accumulate(acc, module, by_path), do: Map.update(acc, module, by_path, &merge(&1, by_path))
 
   # `by_path` maps each path to its sorted lines.
   defp scope(state, _head, by_path) when map_size(by_path) == 0, do: state
@@ -554,20 +546,19 @@ defmodule TuistEx.Analytics.Evidence do
 
   # A module's lines by the path of the file each is in, its source or a
   # template, merged across the modules of one file, with its external
-  # resources, which hold none. Records hold ranges (`expand?`), the boot
-  # sorted lines.
-  defp by_path(lines, paths, expand? \\ false) do
+  # resources, which hold none. Records hold ranges (`expand?`).
+  defp by_path(lines, paths, expand?) do
     Enum.reduce(lines, %{}, fn {module, lines}, acc ->
       case Map.get(paths, module) do
         nil ->
           acc
 
-        {files, resources} ->
+        {files, ids, resources} ->
           lines = if expand?, do: expand(lines), else: lines
           acc = Enum.reduce(resources, acc, &Map.put_new(&2, &1, []))
 
           lines
-          |> file_lines(files)
+          |> file_lines(files, ids)
           |> Enum.reduce(acc, fn {path, lines}, acc ->
             Map.update(acc, path, lines, &:ordsets.union(&1, lines))
           end)
@@ -575,14 +566,16 @@ defmodule TuistEx.Analytics.Evidence do
     end)
   end
 
-  defp file_lines(lines, %{0 => path} = files) when map_size(files) == 1, do: [{path, lines}]
+  # Counters read by line are all the module's own source's; those read by
+  # ID are mapped to their file and line.
+  defp file_lines(lines, files, nil), do: if(path = files[0], do: [{path, lines}], else: [])
 
-  defp file_lines(lines, files) do
-    lines
-    |> Enum.group_by(&elem(Coverage.file_line(&1), 0), &elem(Coverage.file_line(&1), 1))
+  defp file_lines(ids, files, table) do
+    ids
+    |> Enum.group_by(&elem(elem(table, &1 - 1), 0), &elem(elem(table, &1 - 1), 1))
     |> Enum.flat_map(fn {index, lines} ->
       case Map.fetch(files, index) do
-        {:ok, path} -> [{path, Enum.reject(lines, &(&1 == 0))}]
+        {:ok, path} -> [{path, lines |> Enum.reject(&(&1 == 0)) |> :ordsets.from_list()}]
         :error -> []
       end
     end)

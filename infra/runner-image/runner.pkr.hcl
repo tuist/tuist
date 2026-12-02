@@ -253,6 +253,12 @@ variable "memory_gb" {
 # (macOS 27 hosts only). The build runs `tart` through `stacked-tart/`, which
 # turns the plugin's `tart clone` into `tart clone --stacked`. A stacked VM has
 # no `disk.img` for the plugin to edit, so the recovery partition is kept.
+variable "disk_size_gb" {
+  type        = number
+  default     = 200
+  description = "The job VM's disk in GB. Xcode bundles (bundle-* profiles) hold several Xcodes and take a bigger disk so a job keeps the 100 GiB the disk budget check requires; see runner-image-release.yml."
+}
+
 variable "stacked" {
   type    = bool
   default = false
@@ -279,8 +285,10 @@ source "tart-cli" "runner" {
   # The job VM's disk, grown from the base's 140 GB. A clone stores only
   # what its job writes, so the size costs host disk only when a job fills
   # it; the rack's disk plan (`rackFleet.machine` in
-  # values-managed-production.yaml) counts two guests at this size.
-  disk_size_gb = 200
+  # values-managed-production.yaml) counts two guests at this size. A
+  # bundle's three Xcodes use about 107 GB, so at 200 GB a job had 81 GiB
+  # (release 46162561067) and its profiles build at 240.
+  disk_size_gb = var.disk_size_gb
 }
 
 build {
@@ -359,6 +367,11 @@ build {
       # first (about 3 s of a 9 s `brew install sysbench fio`). Runs before the
       # filter below, so the filtered store is the upgraded ca-certificates.
       "HOMEBREW_NO_ASK=1 /opt/homebrew/bin/brew upgrade --formula",
+      # Libraries GitHub's macOS 26 image preinstalls (`brew.common_packages`
+      # in actions/runner-images' toolset-26.json). Each formula a job's
+      # `brew install` pours costs it about 0.6 s, so a dependency it already
+      # finds installed is time saved; libpq brings icu4c and krb5 with it.
+      "HOMEBREW_NO_ASK=1 /opt/homebrew/bin/brew install --formula libpq libsodium openssl@3 openssl@4 zstd gmp",
       "/opt/homebrew/bin/brew cleanup --prune=all",
       "bash /tmp/tuist-pem-store.sh filter /opt/homebrew/etc/ca-certificates/cert.pem /tmp/tuist-homebrew-roots.pem",
       "sudo install -m 0644 /tmp/tuist-homebrew-roots.pem /opt/homebrew/etc/ca-certificates/cert.pem",
@@ -487,10 +500,35 @@ build {
     ]
   }
 
+  # softwareupdated is a system daemon and reads the system domain, not
+  # runner's: with only the per-user keys above, a macOS 27 guest still
+  # checks within seconds of boot and downloads and prepares a pending
+  # minor update. On staging (2026-11-27, 27.2 26B123 offered 27.2.1) that
+  # grew Preboot from 9.5 to 19.0 GB and Recovery from 1.5 to 3.0 GB within
+  # five minutes, so the data volume's free space fell from 106.8 to
+  # 94.0 GiB on a VM that ran nothing. With these system-domain keys the
+  # same guest stayed at 106.5 GiB for 45 minutes: softwareupdated still
+  # scans and sees the update, but logs "auto download disabled" and never
+  # prepares it. On macOS 27 `softwareupdate --schedule` still reports
+  # checking as on afterwards, so it is printed, not asserted. Copies in
+  # `/Library/Managed Preferences` do not survive to runtime and did nothing.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "echo 'admin' | sudo -S true",
+      "for key in AutomaticCheckEnabled AutomaticDownload AutomaticallyInstallMacOSUpdates CriticalUpdateInstall ConfigDataInstall; do sudo defaults write /Library/Preferences/com.apple.SoftwareUpdate \"$key\" -bool false; done",
+      "sudo defaults write /Library/Preferences/com.apple.commerce AutoUpdate -bool false",
+      "sudo softwareupdate --schedule off || true",
+      "sudo softwareupdate --schedule || true"
+    ]
+  }
+
   # The base installs the Metal Toolchain as `admin`, and Xcode 26.1
   # only exposes a downloaded toolchain to the user that installed
   # it. Running the download as `runner` registers it for the user
-  # jobs run as.
+  # jobs run as. It runs for every installed Xcode (the
+  # `Xcode_<major.minor>.app` aliases are symlinks and skipped), so each
+  # Xcode of a bundle image has its toolchain, whichever one a job selects.
   #
   # The toolchain build is passed explicitly: without it `xcodebuild`
   # asks Apple for a toolchain under the Xcode's own build, and Apple
@@ -501,14 +539,17 @@ build {
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
-      "XCODE_BUILD=$(xcodebuild -version | awk '/^Build version/ {print $3}')",
       "INDEX=$(mktemp)",
       "curl -fsSL https://devimages-cdn.apple.com/downloads/xcode/simulators/index2.dvtdownloadableindex -o \"$INDEX\"",
-      "METAL_BUILD=''",
-      "for i in $(seq 0 $(($(plutil -extract xcodeToOtherDownloadablesMappings raw -o - \"$INDEX\") - 1))); do if [ \"$(plutil -extract xcodeToOtherDownloadablesMappings.$i.assetType raw -o - \"$INDEX\")\" = metalToolchain ] && [ \"$(plutil -extract xcodeToOtherDownloadablesMappings.$i.xcodeBuildUpdate raw -o - \"$INDEX\")\" = \"$XCODE_BUILD\" ]; then METAL_BUILD=$(plutil -extract xcodeToOtherDownloadablesMappings.$i.assetBuildUpdate raw -o - \"$INDEX\"); fi; done",
-      "rm -f \"$INDEX\"",
-      "[ -n \"$METAL_BUILD\" ] || { echo \"Apple's downloadable index maps no Metal Toolchain to Xcode build $XCODE_BUILD\" >&2; exit 1; }",
-      "echo 'admin' | sudo -S -u runner -H /bin/zsh -lc \"xcodebuild -downloadComponent MetalToolchain -buildVersion $METAL_BUILD\""
+      "for APP in /Applications/Xcode_*.app; do",
+      "  [ -L \"$APP\" ] && continue",
+      "  XCODE_BUILD=$(DEVELOPER_DIR=\"$APP/Contents/Developer\" xcodebuild -version | awk '/^Build version/ {print $3}')",
+      "  METAL_BUILD=''",
+      "  for i in $(seq 0 $(($(plutil -extract xcodeToOtherDownloadablesMappings raw -o - \"$INDEX\") - 1))); do if [ \"$(plutil -extract xcodeToOtherDownloadablesMappings.$i.assetType raw -o - \"$INDEX\")\" = metalToolchain ] && [ \"$(plutil -extract xcodeToOtherDownloadablesMappings.$i.xcodeBuildUpdate raw -o - \"$INDEX\")\" = \"$XCODE_BUILD\" ]; then METAL_BUILD=$(plutil -extract xcodeToOtherDownloadablesMappings.$i.assetBuildUpdate raw -o - \"$INDEX\"); fi; done",
+      "  [ -n \"$METAL_BUILD\" ] || { echo \"Apple's downloadable index maps no Metal Toolchain to Xcode build $XCODE_BUILD ($APP)\" >&2; exit 1; }",
+      "  echo 'admin' | sudo -S -u runner -H /bin/zsh -lc \"DEVELOPER_DIR=$APP/Contents/Developer xcodebuild -downloadComponent MetalToolchain -buildVersion $METAL_BUILD\"",
+      "done",
+      "rm -f \"$INDEX\""
     ]
   }
 
@@ -884,9 +925,13 @@ build {
   # as Xcode 26 runtimes are), which every later boot mounts once and keeps.
   # Runs right after a reboot, before anything starts CoreSimulator. Where
   # simdiskimaged does not re-register every runtime as a disk image (macOS 27
-  # guests, Xcode 27.3 beta), it prints the registrations, restores the
-  # original images.plist and warns instead of failing, so that profile ships
-  # as before and does not hold the release. See AGENTS.md.
+  # guests, Xcode 27.3 beta), it keeps the disk images it got and warns with
+  # the runtimes left as cryptexes, so that profile does not hold the release. Only when a
+  # runtime goes missing, or none became a disk image, does it restore the
+  # original images.plist. Empty mountpoints a previous build left under
+  # Volumes are removed first. Saved cryptex personalization manifests are
+  # moved aside with images.plist: simdiskimaged registers a runtime that
+  # still has one as a cryptex again (bundle-27's watchOS 27.0). See AGENTS.md.
   provisioner "shell" {
     inline = [
       "set -euo pipefail",
@@ -895,10 +940,13 @@ build {
       "if pgrep -x simdiskimaged >/dev/null; then echo 'simdiskimaged is already running; it would keep the cryptex registration' >&2; exit 1; fi",
       "EXPECTED=$(sudo plutil -p $PLIST | grep -o 'com\\.apple\\.CoreSimulator\\.SimRuntime\\.[A-Za-z0-9.-]*' | sort -u | wc -l | tr -d ' ')",
       "[ \"$EXPECTED\" -gt 0 ] || { echo 'images.plist names no simulator runtime' >&2; exit 1; }",
+      "sudo find /Library/Developer/CoreSimulator/Volumes -mindepth 1 -maxdepth 1 -type d -empty -delete 2>/dev/null || true",
       "sudo mv $PLIST /var/tmp/images.plist.cryptex",
+      "PERS=/Library/Developer/CoreSimulator/Cryptex/Personalization; sudo mkdir -p /var/tmp/sim-personalization; sudo find $PERS -maxdepth 1 -name '*.manifest' -exec mv {} /var/tmp/sim-personalization/ \\; 2>/dev/null || true",
       "DMG=0; READY=0; for i in $(seq 1 150); do READY=$(xcrun simctl list runtimes -j 2>/dev/null | /opt/homebrew/bin/jq '[.runtimes[] | select(.isAvailable)] | length' 2>/dev/null || echo 0); DMG=$(sudo plutil -p $PLIST 2>/dev/null | grep -c mountAsDMG || true); [ \"$DMG\" -ge \"$EXPECTED\" ] && [ \"$READY\" -ge \"$EXPECTED\" ] && break; sleep 2; done",
-      "if [ \"$DMG\" -lt \"$EXPECTED\" ] || [ \"$READY\" -lt \"$EXPECTED\" ] || sudo plutil -p $PLIST | grep personalizeAndMountAsCryptex >/dev/null; then echo \"WARNING: $DMG of $EXPECTED simulator runtimes re-registered as disk images, $READY available; keeping the cryptex registration\" >&2; sudo plutil -p $PLIST 2>/dev/null | grep -E 'SimRuntime|mount' >&2 || true; sudo killall simdiskimaged 2>/dev/null || true; sudo mv /var/tmp/images.plist.cryptex $PLIST; touch /var/tmp/tuist-sim-runtimes-cryptex; exit 0; fi",
-      "sudo rm -f /var/tmp/images.plist.cryptex",
+      "if [ \"$READY\" -lt \"$EXPECTED\" ] || [ \"$DMG\" -eq 0 ]; then echo \"WARNING: $DMG of $EXPECTED simulator runtimes re-registered as disk images, $READY available; keeping the cryptex registration\" >&2; sudo plutil -p $PLIST 2>/dev/null | grep -iE 'SimRuntime|mount' >&2 || true; sudo killall simdiskimaged 2>/dev/null || true; sudo mv /var/tmp/images.plist.cryptex $PLIST; sudo mkdir -p $PERS; sudo find /var/tmp/sim-personalization -name '*.manifest' -exec mv {} $PERS/ \\; 2>/dev/null || true; touch /var/tmp/tuist-sim-runtimes-cryptex; exit 0; fi",
+      "if [ \"$DMG\" -lt \"$EXPECTED\" ] || sudo plutil -p $PLIST | grep personalizeAndMountAsCryptex >/dev/null; then echo \"WARNING: $DMG of $EXPECTED simulator runtimes re-registered as disk images; keeping them and the rest as cryptexes\" >&2; sudo plutil -p $PLIST | grep -iE 'SimRuntime\\.|cryptex|mountAsDMG' >&2 || true; echo \"$DMG\" > /var/tmp/tuist-sim-runtimes-dmg; fi",
+      "sudo rm -rf /var/tmp/images.plist.cryptex /var/tmp/sim-personalization",
       "xcrun simctl runtime list"
     ]
   }
@@ -920,7 +968,7 @@ build {
       "rm -f /var/tmp/tuist-boottime-before-reboot",
       "sudo /opt/tuist/tcc-approvals.sh wait",
       "sudo -u runner /opt/tuist/tcc-approvals.sh check",
-      "if [ -e /var/tmp/tuist-sim-runtimes-cryptex ]; then rm -f /var/tmp/tuist-sim-runtimes-cryptex; elif sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep personalizeAndMountAsCryptex >/dev/null; then echo 'a simulator runtime is registered as a cryptex again after the reboot' >&2; exit 1; fi"
+      "if [ -e /var/tmp/tuist-sim-runtimes-cryptex ]; then rm -f /var/tmp/tuist-sim-runtimes-cryptex; elif [ -e /var/tmp/tuist-sim-runtimes-dmg ]; then KEPT=$(cat /var/tmp/tuist-sim-runtimes-dmg); rm -f /var/tmp/tuist-sim-runtimes-dmg; NOW=$(sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep -c mountAsDMG || true); [ \"$NOW\" -ge \"$KEPT\" ] || { echo \"$NOW simulator runtimes are disk images after the reboot, $KEPT before\" >&2; exit 1; }; elif sudo plutil -p /Library/Developer/CoreSimulator/Images/images.plist 2>/dev/null | grep personalizeAndMountAsCryptex >/dev/null; then echo 'a simulator runtime is registered as a cryptex again after the reboot' >&2; exit 1; fi"
     ]
   }
 
@@ -946,3 +994,193 @@ build {
       "rm -f /tmp/dev.tuist.runner.plist",
       "sudo mkdir -p /var/log/tuist-runner",
       "sudo chown runner:staff /var/log/tuist-runner"
+    ]
+  }
+
+  # The Tuist CLI, installed with mise (which verifies the release's
+  # checksum) into a scratch data directory and moved to
+  # /opt/tuist/cli/<version>. It stays out of runner's mise data directory
+  # because workflows mount cache volumes over ~/.local/share/mise, and
+  # tuist/cache-volume requires an absent or empty directory there (see the
+  # cleanup provisioner at the end). /opt/tuist/cli/bin/tuist (tuist-cli.sh)
+  # runs the version a repository pins through mise, installing it on first
+  # use, and this one otherwise. That directory is not on a CI job's PATH, so
+  # workflows still install the Tuist they pin; sandbox commands put it after
+  # PATH (server/lib/tuist/sandboxes/commands.ex).
+  provisioner "file" {
+    source      = "${path.root}/tuist-cli.sh"
+    destination = "/tmp/tuist-cli.sh"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo rm -rf /tmp/tuist-cli-mise",
+      "sudo -u runner -H /bin/zsh -lc 'MISE_DATA_DIR=/tmp/tuist-cli-mise MISE_CACHE_DIR=/tmp/tuist-cli-mise/cache mise install tuist@${var.tuist_version}'",
+      "echo 'admin' | sudo -S mkdir -p /opt/tuist/cli/bin",
+      "sudo rm -rf /opt/tuist/cli/${var.tuist_version}",
+      "sudo mv /tmp/tuist-cli-mise/installs/tuist/${var.tuist_version} /opt/tuist/cli/${var.tuist_version}",
+      "sudo rm -rf /tmp/tuist-cli-mise",
+      "sudo chown -R root:wheel /opt/tuist/cli/${var.tuist_version}",
+      "sudo ln -sfn ${var.tuist_version} /opt/tuist/cli/current",
+      "sudo install -m 0755 -o root -g wheel /tmp/tuist-cli.sh /opt/tuist/cli/bin/tuist",
+      "rm -f /tmp/tuist-cli.sh",
+      "[ \"$(sudo -u runner -H /bin/sh -c 'cd /tmp && PATH=$HOME/.local/share/mise/shims:$PATH:/opt/tuist/cli/bin tuist version' | tail -1)\" = '${var.tuist_version}' ] || { echo 'sanity check: the preinstalled Tuist does not run without a pin' >&2; exit 1; }"
+    ]
+  }
+
+  # The guide for coding agents, generated from what the image now holds, and
+  # the instruction files in runner's home that point Claude Code, Codex, Amp
+  # and AGENTS.md readers at it. /Users/runner/work is a volume mounted at boot,
+  # so nothing can be left there for them.
+  provisioner "file" {
+    source      = "${path.root}/agent-guide.sh"
+    destination = "/tmp/agent-guide.sh"
+  }
+
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo install -m 0755 -o root -g wheel /tmp/agent-guide.sh /opt/tuist/agent-guide.sh",
+      "rm -f /tmp/agent-guide.sh",
+      "sudo -u runner -H /bin/zsh -lc '/opt/tuist/agent-guide.sh write /tmp/agent-guide.md'",
+      "sudo install -m 0644 -o root -g wheel /tmp/agent-guide.md /opt/tuist/agent-guide.md",
+      # runner wrote it, and /tmp is sticky, so admin cannot remove it unprivileged.
+      "sudo rm -f /tmp/agent-guide.md",
+      "sudo -u runner -H /opt/tuist/agent-guide.sh link /Users/runner",
+      "grep -q '^- Xcode ' /opt/tuist/agent-guide.md || { echo 'agent guide lists no Xcode' >&2; exit 1; }",
+      "grep -q 'Tuist ${var.tuist_version} is installed' /opt/tuist/agent-guide.md || { echo 'agent guide names the wrong Tuist' >&2; exit 1; }",
+      "cat /opt/tuist/agent-guide.md"
+    ]
+  }
+
+  # Sanity check: tools customers expect on a GitHub-parity macOS
+  # runner have to be reachable from the agent's runtime
+  # environment. The agent wraps its entrypoint in `zsh -lc`, so
+  # the ~/.zprofile copied into the runner's home above is sourced
+  # (Homebrew shellenv, rbenv init, PATH additions for the
+  # macos-tahoe-xcode base's pre-installed tools) — which is why
+  # these run with `-H` and not against `admin`'s copy of the same
+  # file. A future base-image bump that moves Homebrew's prefix
+  # or drops a formula would silently make tools unreachable from
+  # step shells; resolve each tool against the same login-shell
+  # environment so image-build CI fails loudly instead of customer
+  # workflows. xcresulttool isn't on PATH; xcrun resolves it, so the
+  # explicit `xcrun xcresulttool version` below doubles as proof
+  # that the base's Xcode install + `xcode-select -s` propagated.
+  # `xcrun metal --version` proves the base's Metal Toolchain is
+  # visible to `runner` and not only to the user that installed it.
+  #
+  # Tuist isn't in the list: it is preinstalled for sandboxes outside a
+  # CI job's PATH (see the provisioner above), and workflows install the
+  # version they pin.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo -u runner -H /bin/zsh -lc 'for tool in brew mise gh git-lfs jq yq swiftlint swiftformat xcbeautify fastlane pod carthage xcodes xcrun; do command -v \"$tool\" >/dev/null 2>&1 || { echo \"sanity check: $tool not reachable in runner login shell — base image regression\" >&2; exit 1; }; done'",
+      "[ \"$(sudo -u runner -H /bin/zsh -lc 'go env GOVERSION')\" = 'go${var.go_version}' ] || { echo 'sanity check: the go on runner PATH is not the pinned Go' >&2; exit 1; }",
+      "sudo -u runner -H /bin/zsh -lc 'for j in \"$JAVA_HOME/bin/java\" java; do $j -version 2>&1 | grep -q \"version .21\\\\.\" || exit 1; done' || { echo 'sanity check: JAVA_HOME or java on runner PATH is not JDK 21' >&2; exit 1; }",
+      "sudo -u runner -H /bin/zsh -lc '/usr/bin/xcrun xcresulttool version'",
+      "sudo -u runner -H /bin/zsh -lc '/usr/bin/xcrun metal --version'"
+    ]
+  }
+
+  # Sanity check: `brew` being on PATH says nothing about whether a
+  # workflow step can install with it. The check above passed for
+  # months while every `brew install` on this image failed on prefix
+  # ownership, so assert the operation rather than the binary.
+  # `hello` is Homebrew's own smoke-test formula: no dependencies,
+  # installs in seconds, and uninstalling leaves the image clean.
+  #
+  # HOMEBREW_NO_AUTO_UPDATE keeps the check off the network's
+  # critical path — it would otherwise re-fetch every tap and make
+  # image builds fail on transient GitHub blips. The chown is
+  # recursive, so tap writability moves with the prefix; what's
+  # actually at risk of regressing, and what this exercises, is
+  # writing into Cellar and the lock/var dirs. `brew` also writes
+  # its download and bootsnap caches under `$HOME`, which is the
+  # other half of why these run with `-H`.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo -u runner -H /bin/zsh -lc 'HOMEBREW_NO_AUTO_UPDATE=1 brew install hello' || { echo 'sanity check: unprivileged brew install failed for the runner user — Homebrew prefix ownership regression' >&2; exit 1; }",
+      "sudo -u runner -H /bin/zsh -lc 'HOMEBREW_NO_AUTO_UPDATE=1 brew uninstall hello'"
+    ]
+  }
+
+  # Git LFS filters, configured for every repository `runner` touches, as
+  # GitHub-hosted macOS images do. The base installs git-lfs but never runs
+  # `git lfs install`, so a step that clones or checks out without its own
+  # `git lfs install --local` left pointer files in the tree. Written twice:
+  # - to runner's ~/.gitconfig, which every git reads, including Apple's
+  #   (/usr/bin/git, which Xcode and SwiftPM run). Apple's keeps its system
+  #   file inside the selected Xcode bundle, which `select-xcode.sh` can
+  #   switch at claim time, so `--system` cannot reach it.
+  # - with `--system`, for the git on runner's PATH (Homebrew's), so it still
+  #   applies when a step replaces HOME or sets GIT_CONFIG_GLOBAL. `sudo`
+  #   resets PATH, so runner's is passed through; otherwise `git` would be
+  #   Apple's.
+  #
+  # The check asserts the behaviour, not the config: as `runner`, both the
+  # PATH git and Apple's must store a file matched by an LFS attribute as an
+  # LFS pointer, and the PATH git must also do so from its system file alone.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo -u runner -H /bin/zsh -lc 'git lfs install --skip-repo'",
+      "sudo -u runner -H /bin/zsh -lc 'sudo env PATH=\"$PATH\" git lfs install --system --skip-repo'",
+      "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(mktemp -d); trap \"rm -rf $tmp\" EXIT; for g in git /usr/bin/git; do rm -rf $tmp/r; $g init -q $tmp/r; echo \"*.bin filter=lfs diff=lfs merge=lfs -text\" > $tmp/r/.gitattributes; echo lfs-sanity > $tmp/r/a.bin; $g -C $tmp/r add .gitattributes a.bin; $g -C $tmp/r cat-file -p :a.bin | grep -q \"^version https://git-lfs.github.com/spec/v1\" || { echo \"sanity check: $g did not store an LFS pointer for runner; global Git LFS filters are missing\" >&2; exit 1; }; done'",
+      "sudo -u runner -H /bin/zsh -lc 'set -e; export GIT_CONFIG_GLOBAL=/dev/null; tmp=$(mktemp -d); trap \"rm -rf $tmp\" EXIT; git init -q $tmp/r; echo \"*.bin filter=lfs diff=lfs merge=lfs -text\" > $tmp/r/.gitattributes; echo lfs-sanity > $tmp/r/a.bin; git -C $tmp/r add .gitattributes a.bin; git -C $tmp/r cat-file -p :a.bin | grep -q \"^version https://git-lfs.github.com/spec/v1\" || { echo \"sanity check: git on runner PATH did not store an LFS pointer without ~/.gitconfig; system Git LFS filters are missing\" >&2; exit 1; }'"
+    ]
+  }
+
+  # Trust every repository regardless of its owner, as GitHub-hosted macOS
+  # images do (`git config --global --add safe.directory "*"`). Without it a
+  # checkout another user wrote, such as one made under `sudo`, is refused as
+  # "dubious ownership" by every git command `runner` runs in it. Written to
+  # runner's ~/.gitconfig so Apple's git reads it too (see the Git LFS
+  # provisioner above for why its system file is out of reach).
+  #
+  # The check asserts the behaviour: as `runner`, both the PATH git and
+  # Apple's must accept a repository owned by root. The repository goes under
+  # /private/tmp, not root's TMPDIR: that is a root-only /var/folders
+  # directory `runner` cannot enter, whatever the repository's own mode.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo -u runner -H /bin/zsh -lc 'git config --global --add safe.directory \"*\"'",
+      "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(sudo mktemp -d /private/tmp/safe-dir.XXXXXX); trap \"sudo rm -rf $tmp\" EXIT; sudo chmod 755 $tmp; sudo /usr/bin/git init -q $tmp/r; for g in git /usr/bin/git; do $g -C $tmp/r rev-parse --git-dir >/dev/null || { echo \"sanity check: $g refused a root-owned repository for runner; safe.directory is not set\" >&2; exit 1; }; done'"
+    ]
+  }
+
+  # Workflows mount tuist/cache-volume over ~/.local/share/mise, which requires
+  # the path to be absent or an empty directory. Build steps that run mise as
+  # runner (the Tuist wrapper's pin check, for one) leave its bookkeeping
+  # there, so remove the directory and assert it is gone.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "sudo rm -rf /Users/runner/.local/share/mise",
+      "[ ! -e /Users/runner/.local/share/mise ] || { echo 'sanity check: runner mise data directory must be absent for cache volumes' >&2; exit 1; }"
+    ]
+  }
+
+  # Disk budget. Every job VM is a fresh clone of this image, so the
+  # space free here is the space a job starts with. Tuist commits to at
+  # least 45 GiB of it, and the build fails below 100 GiB so every job
+  # keeps that much room to write before the disk fills (a single job has
+  # written 66 GiB). Avail, not Size - Used: the System, Preboot, VM and
+  # Recovery volumes share the APFS container with the Data volume the
+  # job writes to. Runs last, after everything above has written to the
+  # disk.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "df -h -t apfs",
+      "avail_kib=$(df -k /System/Volumes/Data | awk 'NR == 2 { print $4 }')",
+      "avail_gib=$((avail_kib / 1048576))",
+      "echo \"disk budget: $${avail_gib} GiB available to a job, floor 100 GiB\"",
+      "[ \"$${avail_gib}\" -ge 100 ] || { echo \"disk budget: only $${avail_gib} GiB available, below the 100 GiB floor; shrink the image or raise disk_size_gb\" >&2; exit 1; }"
+    ]
+  }
+}

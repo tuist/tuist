@@ -620,10 +620,4 @@ func TestReplicaSpreadTopologyKeyRequiresOneReplicaPerSite(t *testing.T) {
 	if sts.Spec.Template.Spec.NodeSelector["tuist.dev/kura-runner-region"] != "ber1-runners" {
 		t.Fatalf("node selector not rendered: %+v", sts.Spec.Template.Spec.NodeSelector)
 	}
-
-	instance.Spec.ServingMode = servingMode
-	fenced := instancePodAffinity(instance).PodAntiAffinity.RequiredDuringSchedulingIgnoredDuringExecution
-	if len(fenced) != 2 || fenced[0].TopologyKey != corev1.LabelHostname || fenced[1].TopologyKey != "tuist.dev/rack-storage" {
-		t.Fatalf("a fenced spread instance must keep the host term and add the site term, got %+v", fenced)
-	}
 }

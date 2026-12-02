@@ -434,7 +434,7 @@ defmodule TuistWeb.CoverageLiveTest do
       refute table =~ "Release"
 
       newest = List.last(runs)
-      assert has_element?(lv, "#coverage-recent-runs-table a[href$='/tests/test-runs/#{newest.id}']")
+      assert has_element?(lv, "#coverage-recent-runs-table a[href*='/tests/test-runs/#{newest.id}?from=']")
 
       more =
         lv

@@ -710,23 +710,30 @@ func (r *RackAppleSiliconMachineReconciler) handleBootstrapFailure(
 				"Not cycling %s's outlet: FileVault is on, so the host would not come back over SSH", host.Name)
 		}
 	case r.BootstrapRebootAfter > 0 && attempts >= r.BootstrapRebootAfter && !machine.Status.BootstrapRebootIssued:
-		if m, off := r.poweredOffAtOutlet(ctx, host); off {
-			// The flag stays clear, so a host that is started but still fails
-			// gets its cycle on a later attempt.
+		// The flag stays clear in both cases below, so a host that is started
+		// or plugged in but still fails gets its cycle on a later attempt.
+		switch draw, m := r.drawBeforeCycle(ctx, host); draw {
+		case power.DrawPoweredOff:
 			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "PowerButtonNeeded",
 				"Not cycling %s's outlet after %d bootstrap failures: the mini is plugged in and powered off (%s), and a cycle starts one only once bootstrap has set `pmset autorestart 1`. Press its power button.",
 				host.Name, attempts, m)
-			break
-		}
-		if err := r.cycleHostPower(ctx, host); err != nil {
-			logger.Error(err, "power cycle for bootstrap recovery failed; will retry on the next attempt")
-			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "RebootForRecoveryFailed",
-				"Power cycle of %s after %d bootstrap failures: %v (will retry)", host.Name, attempts, err)
-		} else {
-			machine.Status.BootstrapRebootIssued = true
-			r.Recorder.Eventf(machine, corev1.EventTypeNormal, "RebootingForRecovery",
-				"Cycled %s's outlet after %d bootstrap failures to clear volatile host state",
-				host.Name, attempts)
+		case power.DrawNoLoad:
+			// Cycling an empty outlet cannot start anything, and the outlet may
+			// feed a load nobody recorded.
+			r.Recorder.Eventf(machine, corev1.EventTypeWarning, NoLoadOnOutletReason,
+				"Not cycling %s's outlet after %d bootstrap failures: it reads %s, so nothing is plugged into it. Check the mini's power cord at the rack, or correct the RackHost's power.outlet if it is on another one.",
+				host.Name, attempts, m)
+		default:
+			if err := r.cycleHostPower(ctx, host); err != nil {
+				logger.Error(err, "power cycle for bootstrap recovery failed; will retry on the next attempt")
+				r.Recorder.Eventf(machine, corev1.EventTypeWarning, "RebootForRecoveryFailed",
+					"Power cycle of %s after %d bootstrap failures: %v (will retry)", host.Name, attempts, err)
+			} else {
+				machine.Status.BootstrapRebootIssued = true
+				r.Recorder.Eventf(machine, corev1.EventTypeNormal, "RebootingForRecovery",
+					"Cycled %s's outlet after %d bootstrap failures to clear volatile host state",
+					host.Name, attempts)
+			}
 		}
 	}
 
@@ -804,25 +811,25 @@ func (r *RackAppleSiliconMachineReconciler) quarantineHost(ctx context.Context, 
 	return nil
 }
 
-// poweredOffAtOutlet reads the host's outlet and its meter, and reports a mini
-// plugged in and off (power.DrawPoweredOff). An outlet that cannot be read, or
-// has no meter, is not: the cycle goes ahead as it would without a meter.
-func (r *RackAppleSiliconMachineReconciler) poweredOffAtOutlet(ctx context.Context, host *infrav1.RackHost) (power.Measures, bool) {
+// drawBeforeCycle reads the host's outlet and its meter, and classifies them.
+// An outlet that cannot be read, or has no meter, reads power.DrawUnknown: the
+// cycle goes ahead as it would without a meter.
+func (r *RackAppleSiliconMachineReconciler) drawBeforeCycle(ctx context.Context, host *infrav1.RackHost) (power.Draw, power.Measures) {
 	logger := log.FromContext(ctx)
 	driver, outlet, err := rackHostOutlet(ctx, r.Client, r.Power, r.SecretsNamespace, r.egressConfig(), host)
 	if err != nil {
-		return power.Measures{}, false
+		return power.DrawUnknown, power.Measures{}
 	}
 	state, err := driver.State(ctx, outlet)
 	if err != nil {
 		logger.Info("could not read the outlet before a recovery cycle; cycling anyway", "host", host.Name, "error", err.Error())
-		return power.Measures{}, false
+		return power.DrawUnknown, power.Measures{}
 	}
 	draw, m, err := outletDraw(ctx, driver, outlet, state)
 	if err != nil && !errors.Is(err, power.ErrMeasuresUnsupported) {
 		logger.Info("could not read the outlet's meter before a recovery cycle; cycling anyway", "host", host.Name, "error", err.Error())
 	}
-	return m, draw == power.DrawPoweredOff
+	return draw, m
 }
 
 func (r *RackAppleSiliconMachineReconciler) cycleHostPower(ctx context.Context, host *infrav1.RackHost) error {
@@ -1161,4 +1168,122 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 	} else {
 		cfg.ActionsCacheStoreURL = r.ActionsCacheStores[host.Spec.Location.Site]
 	}
-	ret
+	return cfg
+}
+
+func (r *RackAppleSiliconMachineReconciler) hostConfig(
+	machine *infrav1.RackAppleSiliconMachine,
+	host *infrav1.RackHost,
+	perHost bootstrap.PerHost,
+) bootstrap.Config {
+	return applyHostSizing(r.rackFleetConfig(host), r.hostSizing(machine), perHost)
+}
+
+// desiredHostConfigHash also covers the Node's fleet label and the cluster the
+// Node registers in when the host is lent. Both are per-host, which
+// HostConfigHash strips, so without this a lent host would read as converged
+// and keep the label and kubeconfig it registered with. A host on the
+// operator's fleet and cluster hashes exactly as before. Rotating the
+// kubeconfig inside the same Secret does not drift the host: rename the Secret.
+func (r *RackAppleSiliconMachineReconciler) desiredHostConfigHash(
+	machine *infrav1.RackAppleSiliconMachine,
+	host *infrav1.RackHost,
+) string {
+	hash := hostConfigHashFor(r.rackFleetConfig(host), r.hostSizing(machine))
+	if hash == "" || (machine.Spec.NodeFleet == "" && machine.Spec.NodeCluster == nil) {
+		return hash
+	}
+	material := hash + "\nnodeFleet=" + machine.Spec.NodeFleet
+	if machine.Spec.NodeCluster != nil {
+		material += "\nnodeCluster=" + machine.Spec.NodeCluster.KubeconfigSecret
+	}
+	sum := sha256.Sum256([]byte(material))
+	return hex.EncodeToString(sum[:])
+}
+
+// rackProviderID composes the providerID from the host's two durable physical
+// facts, so re-cabling a box to a new address does not change its identity to
+// CAPI. The scheme is foreign to the Hetzner CCM, which is what keeps it from
+// reaping these Nodes.
+func rackProviderID(host *infrav1.RackHost) string {
+	serial := host.Spec.Serial
+	if serial == "" {
+		// An inventory record with no serial is still usable: the CR name is
+		// unique in the namespace and stable, but it is worse, because the
+		// identity now moves if the record is ever recreated under a new name.
+		// hostOf requires an address and a site, not a serial,
+		// because a missing serial degrades rather than breaks.
+		serial = host.Name
+	}
+	return fmt.Sprintf("rack-applesilicon://%s/%s", host.Spec.Location.Site, serial)
+}
+
+func providerIDOfRack(m *infrav1.RackAppleSiliconMachine) string {
+	if m.Spec.ProviderID == nil {
+		return ""
+	}
+	return *m.Spec.ProviderID
+}
+
+// rackMachineNodeLabels are the labels tart-kubelet stamps on the Node it
+// registers: the fleet membership label workloads pin to via nodeSelector,
+// matching what the Scaleway kind writes so one workload can target both. A
+// host lent to another fleet's pools carries that fleet instead.
+func rackMachineNodeLabels(m *infrav1.RackAppleSiliconMachine) map[string]string {
+	fleet := m.Spec.FleetName
+	if m.Spec.NodeFleet != "" {
+		fleet = m.Spec.NodeFleet
+	}
+	if fleet == "" {
+		return nil
+	}
+	return map[string]string{"tuist.dev/fleet": fleet}
+}
+
+func (r *RackAppleSiliconMachineReconciler) SetupWithManager(mgr ctrl.Manager) error {
+	concurrency := r.MaxConcurrentReconciles
+	if concurrency <= 0 {
+		concurrency = 1
+	}
+	return ctrl.NewControllerManagedBy(mgr).
+		For(&infrav1.RackAppleSiliconMachine{}).
+		WithOptions(controller.Options{MaxConcurrentReconciles: concurrency}).
+		Watches(
+			&clusterv1.Machine{},
+			handler.EnqueueRequestsFromMapFunc(rackMachineForCAPIMachine),
+		).
+		// Wake on the host, so a lifted quarantine or a new address is picked up
+		// at once rather than at the next requeue.
+		Watches(
+			&infrav1.RackHost{},
+			handler.EnqueueRequestsFromMapFunc(rackMachineForRackHost),
+		).
+		Complete(r)
+}
+
+func rackMachineForCAPIMachine(_ context.Context, o client.Object) []reconcile.Request {
+	m, ok := o.(*clusterv1.Machine)
+	if !ok {
+		return nil
+	}
+	if m.Spec.InfrastructureRef.Kind != "RackAppleSiliconMachine" {
+		return nil
+	}
+	return []reconcile.Request{{
+		NamespacedName: types.NamespacedName{
+			Namespace: m.Spec.InfrastructureRef.Namespace,
+			Name:      m.Spec.InfrastructureRef.Name,
+		},
+	}}
+}
+
+// rackMachineForRackHost maps a host event to the host's machine.
+func rackMachineForRackHost(_ context.Context, o client.Object) []reconcile.Request {
+	host, ok := o.(*infrav1.RackHost)
+	if !ok || host.Status.Machine == "" {
+		return nil
+	}
+	return []reconcile.Request{{
+		NamespacedName: types.NamespacedName{Namespace: host.Namespace, Name: host.Status.Machine},
+	}}
+}

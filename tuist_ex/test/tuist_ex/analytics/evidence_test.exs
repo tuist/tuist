@@ -40,9 +40,10 @@ defmodule TuistEx.Analytics.EvidenceTest do
     """)
 
     # A module with a dependency's code and a template compiled into it,
-    # which only `TemplateTest` runs: from each `-file` attribute, its line 1,
-    # the lines are the dependency's, which count for nothing, then the
-    # template's.
+    # which only `TemplateTest` runs: from each `-file` attribute the lines
+    # are the dependency's, from its line 1, which count for nothing, then
+    # the template's, from line 100,001, past any line a counter's number
+    # could hold beside the module's own.
     File.write!(Path.join(dir, "n.erl"), """
     -module(n).
     -export([own/0, dep/0, render/1]).
@@ -51,7 +52,7 @@ defmodule TuistEx.Analytics.EvidenceTest do
     -file("deps/dep/lib/dep.ex", 1).
     dep() ->
       ok.
-    -file("n.html.heex", 1).
+    -file("n.html.heex", 100001).
     render(X) ->
       case X of
         a -> one;
@@ -150,11 +151,13 @@ defmodule TuistEx.Analytics.EvidenceTest do
 
     out = Path.join(dir, "evidence.json")
     sources = %{
-      m: %{files: %{0 => Path.join(dir, "m.erl")}, resources: []},
-      n: %{files: %{0 => Path.join(dir, "n.erl"), 2 => Path.join(dir, "n.html.heex")}, resources: [Path.join(dir, "n.po")]},
-      o: %{files: %{0 => Path.join(dir, "o.erl")}, resources: []}
+      m: %{files: %{0 => Path.join(dir, "m.erl")}, ids: nil, resources: []},
+      n: %{files: %{0 => Path.join(dir, "n.erl"), 2 => Path.join(dir, "n.html.heex")}, ids: TuistEx.Analytics.Coverage.counter_ids(:n), resources: [Path.join(dir, "n.po")]},
+      o: %{files: %{0 => Path.join(dir, "o.erl")}, ids: TuistEx.Analytics.Coverage.counter_ids(:o), resources: []}
     }
-    {:ok, _} = TuistEx.Analytics.Evidence.write(collected, identities, sources, &Path.basename/1, out, lines: #{lines?})
+    # SerialTest's tests name their file; the others' files are unknown.
+    test_files = for name <- ["a", "b"], into: %{}, do: {{SerialTest, :"test \#{name}"}, Path.join(dir, "serial_test.exs")}
+    {:ok, _} = TuistEx.Analytics.Evidence.write(collected, identities, sources, &Path.basename/1, out, lines: #{lines?}, test_files: test_files)
     File.rm_rf!(collected.dir)
     IO.puts("RESULT " <> Base.encode64(File.read!(out)))
     """
@@ -178,9 +181,12 @@ defmodule TuistEx.Analytics.EvidenceTest do
     {evidence, scopes} = run_suite(dir, 4, true)
 
     # Line 4 is boot/0's body, 6 a/0's, 8 b/0's, 10 setup/0's, 12 teardown/0's.
-    assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", [6, 6]}]
-    assert scopes[{"test", "SerialTest", "b"}] == [{"m.erl", [8, 8]}]
-    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", [6, 6]}]
+    # A test names its own file, without lines. A module's `setup_all` and its
+    # `on_exit` are part of what each of its tests depends on; the boot is
+    # part of none.
+    assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", [6, 6]}, {"serial_test.exs", []}]
+    assert scopes[{"test", "SerialTest", "b"}] == [{"m.erl", [8, 8]}, {"serial_test.exs", []}]
+    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", [6, 6, 10, 10, 12, 12]}]
 
     assert Enum.sort(evidence["overlapped_tests"]) == [
              %{"module" => "AsyncOneTest", "name" => "x", "suite" => ""},
@@ -188,13 +194,7 @@ defmodule TuistEx.Analytics.EvidenceTest do
            ]
 
     refute Map.has_key?(scopes, {"test", "AsyncOneTest", "x"})
-
-    # A module's `setup_all`, its tests and its `setup_all`'s `on_exit` are
-    # part of what every one of its tests depends on, as is the boot.
-    assert scopes[{"target", "SetupAllTest", ""}] == [{"m.erl", [4, 4, 6, 6, 10, 10, 12, 12]}]
-    assert scopes[{"target", "SerialTest", ""}] == [{"m.erl", [4, 4, 6, 6, 8, 8]}]
-    # Overlapped tests' modules still depend on the boot.
-    assert scopes[{"target", "AsyncOneTest", ""}] == [{"m.erl", [4, 4]}]
+    assert Enum.all?(Map.keys(scopes), &(elem(&1, 0) == "test"))
     assert evidence["status"] == "collected"
   end
 
@@ -202,13 +202,13 @@ defmodule TuistEx.Analytics.EvidenceTest do
        %{dir: dir} do
     {_evidence, scopes} = run_suite(dir, 1, true)
 
-    # The template's lines 3 and 4 are the `case` and its first clause; the
-    # resource holds no lines.
+    # The template's lines 100,003 and 100,004 are the `case` and its first
+    # clause; the resource holds no lines.
     assert Enum.sort(scopes[{"test", "TemplateTest", "render"}]) ==
-             [{"n.html.heex", [3, 4]}, {"n.po", []}]
+             [{"n.html.heex", [100_003, 100_004]}, {"n.po", []}]
 
     # A module that didn't run brings no resources.
-    assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", [6, 6]}]
+    assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", [6, 6]}, {"serial_test.exs", []}]
 
     # A dependency's code counts in no file: line 4 is own/0's body.
     assert scopes[{"test", "DepTest", "dep"}] == [{"o.erl", [4, 4]}]
@@ -220,16 +220,16 @@ defmodule TuistEx.Analytics.EvidenceTest do
     assert evidence["overlapped_tests"] == []
     assert scopes[{"test", "AsyncOneTest", "x"}] == [{"m.erl", [6, 6]}]
     assert scopes[{"test", "AsyncTwoTest", "y"}] == [{"m.erl", [8, 8]}]
-    assert scopes[{"target", "AsyncTwoTest", ""}] == [{"m.erl", [4, 4, 8, 8]}]
-    # A test doesn't pick up the previous module's teardown.
-    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", [6, 6]}]
+    # A test doesn't pick up another module's setup or teardown.
+    assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", [6, 6]}, {"serial_test.exs", []}]
+    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", [6, 6, 10, 10, 12, 12]}]
   end
 
   test "without lines, scopes name their files only", %{dir: dir} do
     {_evidence, scopes} = run_suite(dir, 1, false)
 
-    assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", nil}]
-    assert scopes[{"target", "SetupAllTest", ""}] == [{"m.erl", nil}]
+    assert scopes[{"test", "SerialTest", "a"}] == [{"m.erl", nil}, {"serial_test.exs", nil}]
+    assert scopes[{"test", "SetupAllTest", "inside"}] == [{"m.erl", nil}]
   end
 
   test "executed/2 compares counters by position, as a line can hold several" do

@@ -8,4 +8,5 @@ set -euo pipefail
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 cd "$REPO_ROOT/infra/k8s/clusters/clusterclass-check"
+GOWORK=off go test .
 GOWORK=off go run . "$REPO_ROOT/infra/k8s/clusters/clusterclass-tuist.yaml"

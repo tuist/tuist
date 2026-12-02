@@ -65,6 +65,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-logr/logr"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -453,6 +454,18 @@ type Config struct {
 	// Actions cache entries. Set with CustomCacheURL, tart-kubelet serves the
 	// Actions cache to the host's guests and the VM guard lets them reach it.
 	ActionsCacheStoreURL string
+
+	// HostSSHCAPublicKey is the public half of Tuist's host SSH CA
+	// (`ssh-ed25519 …`), whose private half only tuist-ops holds. Set, it
+	// lets the hidden tuist-diag user accept certificates for this host's
+	// principal (installHostSSH); empty or invalid removes that login. Not a
+	// credential, so it is fleet config and hashed.
+	HostSSHCAPublicKey string
+
+	// BlockCacheVolumes serves custom cache volumes as USB disks Tart hot-plugs
+	// (podagent.BlockVolumes in tart-kubelet). It needs a Tart built from
+	// infra/tart-build.
+	BlockCacheVolumes bool
 }
 
 // Run executes the bootstrap. Idempotent: re-running on a partially-
@@ -592,6 +605,12 @@ func Run(ctx context.Context, cfg Config) (string, error) {
 	// or failed install must never cost the host anything else.
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
+	}
+	// After everything that makes this a working Node, and best-effort: it is
+	// diagnostic access, so it must never be what stops a bootstrap or roll.
+	// A failure has already left the host without certificate login.
+	if err := installHostSSH(ctx, client, cfg); err != nil {
+		logr.FromContextOrDiscard(ctx).Error(err, "host ssh not installed; certificate login is off on this host")
 	}
 	return hk.Observed(), nil
 }
@@ -743,6 +762,10 @@ func UpdateTartKubelet(ctx context.Context, cfg Config) (fingerprint string, err
 	if err := installCommandLineTools(ctx, client); err != nil {
 		return hk.Observed(), fmt.Errorf("install command line tools: %w", err)
 	}
+	// Best-effort, as in Run.
+	if err := installHostSSH(ctx, client, cfg); err != nil {
+		logr.FromContextOrDiscard(ctx).Error(err, "host ssh not installed; certificate login is off on this host")
+	}
 	return hk.Observed(), nil
 }
 
@@ -893,6 +916,7 @@ func hostConfigMaterial(cfg Config) string {
 		{"tart-prune", renderTartPruneScript(hostTartLayout)},
 		{"ssh-reachability", renderSSHReachabilityScript()},
 		{"ssh-ingress-guard", sshGuard},
+		{"host-ssh", renderHostSSHScript(cfg)},
 	} {
 		b.WriteString(part.name)
 		b.WriteByte('\x00')
@@ -1180,6 +1204,9 @@ func renderLaunchdPlist(cfg Config) string {
 			runnerCacheArg += fmt.Sprintf("\n    <string>--custom-cache-url=%s</string>\n    <string>--custom-cache-namespace=%s</string>\n    <string>--custom-cache-service-account=%s</string>", xmlEscape(cfg.CustomCacheURL), xmlEscape(cfg.CustomCacheNamespace), xmlEscape(cfg.CustomCacheServiceAccount))
 			if cfg.ActionsCacheStoreURL != "" {
 				runnerCacheArg += fmt.Sprintf("\n    <string>--actions-cache-store=%s</string>", xmlEscape(cfg.ActionsCacheStoreURL))
+			}
+			if cfg.BlockCacheVolumes {
+				runnerCacheArg += "\n    <string>--block-cache-volumes</string>"
 			}
 		}
 	}

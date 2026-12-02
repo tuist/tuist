@@ -40,9 +40,12 @@ jobs:
       - name: Test documentation capture bounds and diagnostics
         # Headless runners lack a desktop session bus; avoid D-Bus discovery delays.
         run: dbus-run-session -- node --test atlas/deploy/capture-docs.test.mjs
-      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1.14.0
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           install_only: true
+          # Preserve the tested toolchain while fixing download retries and checksum validation.
+          version: v0.31.0
+          kubectl_version: v1.35.0
       - name: Build standalone release image
         run: docker build --file atlas/Dockerfile --build-arg ATLAS_VERSION="$ATLAS_TEST_VERSION" --tag "ghcr.io/tuist/atlas:$ATLAS_TEST_VERSION" .
       - name: Validate Compose and Helm deployments

@@ -470,10 +470,10 @@ defmodule TuistWeb.API.TestsController do
                        type: :string,
                        enum: ["test", "suite", "target"],
                        description:
-                         "`test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: everything the target's processes executed."
+                         "`test`: what one test executed. `suite`: what ran around a suite's tests and belongs to none. `target`: sent by older clients; accepted and ignored."
                      },
                      module: %Schema{type: :string, description: "The test target."},
-                     suite: %Schema{type: :string, description: "Empty for a target and for a test outside any suite."},
+                     suite: %Schema{type: :string, description: "Empty for a test outside any suite."},
                      name: %Schema{type: :string, description: "The test's name; empty unless the scope is a test."},
                      files: %Schema{
                        type: :array,

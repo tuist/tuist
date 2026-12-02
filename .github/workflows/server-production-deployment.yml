@@ -1742,8 +1742,10 @@ jobs:
       # reach (every download/upload times out). A real external customer resolves
       # the public endpoint; pinning makes this gate use it too. Verified on the
       # runner: with the pin the store+fetch round-trip succeeds; without it the
-      # CLI picks the PN NodePort and stalls.
-      TUIST_CACHE_ENDPOINT: https://cache-eu-central-canary.tuist.dev
+      # CLI picks the PN NodePort and stalls. It is the `tuist` account's Kura
+      # hostname, which newer CLIs derive themselves, rather than the legacy
+      # cache node older CLIs are handed, which is being retired.
+      TUIST_CACHE_ENDPOINT: https://tuist-canary.cache.tuist.dev
       # Canary test account, the same one the acceptance tests use.
       TUIST_AUTH_EMAIL: ${{ secrets.TUIST_CANARY_ACCEPTANCE_EMAIL }}
       TUIST_AUTH_PASSWORD: ${{ secrets.TUIST_CANARY_ACCEPTANCE_PASSWORD }}

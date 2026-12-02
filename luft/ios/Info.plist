@@ -31,6 +31,8 @@
     <key>NSSpeechRecognitionUsageDescription</key><string>Transcribe replies on this device so you can review and edit the text before sending.</string>
     <key>NSSupportsLiveActivities</key><true/>
     <key>NSSupportsLiveActivitiesFrequentUpdates</key><true/>
+    <key>UIBackgroundModes</key><array><string>fetch</string></array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>dev.tuist.code.sync</string></array>
     <key>LuftPushEnvironment</key><string>$(LUFT_PUSH_ENVIRONMENT)</string>
     <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

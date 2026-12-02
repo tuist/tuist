@@ -147,6 +147,10 @@ type Manager struct {
 	// snapMu serializes changes to the disk snapshot directory with the
 	// clones read from it.
 	snapMu sync.Mutex
+	// downloads holds the archive downloads in flight that concurrent
+	// restores of the same archive share (fetchArchive); under downloadsMu.
+	downloadsMu sync.Mutex
+	downloads   map[string]*sharedDownload
 }
 
 type workerRun struct {
@@ -192,6 +196,9 @@ type Sandbox struct {
 	memoryPending bool
 	disksPending  bool
 	lazy          *lazyDisks
+	// memoryLoading is closed once a warm restore's memory is all on the
+	// node; set only while that restore waits for its guest agent.
+	memoryLoading chan struct{}
 	// memoryServed is the instance whose guest memory this process serves
 	// through userfaultfd: a warm restore's, until its memory is all on the
 	// node and released (uffd.Options.Release). It cannot outlive the
@@ -304,6 +311,18 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 	if !m.shapeAllowed(shape) {
 		return res, fmt.Errorf("%w: %s", ErrShape, shape)
 	}
+	if args.MemoryRequestMB == shape.MemoryMB {
+		args.MemoryRequestMB = 0
+	}
+	if args.MemoryRequestMB != 0 {
+		if args.MemoryRequestMB < 128 || args.MemoryRequestMB > shape.MemoryMB {
+			return res, fmt.Errorf("%w: memory request %d MiB is not within 128 MiB and the guest's %d MiB", ErrShape, args.MemoryRequestMB, shape.MemoryMB)
+		}
+		// Only a guest with a balloon can be held to its request.
+		if m.builder == nil || !m.builder.Balloon {
+			return res, fmt.Errorf("%w: this node's guests have no balloon, so they cannot burst above a memory request", ErrShape)
+		}
+	}
 	if args.WorkspaceGB <= 0 {
 		args.WorkspaceGB = DefaultWorkspaceGB
 	}
@@ -376,7 +395,8 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 	root := vm.RootDir(m.cfg.JailBase, args.SandboxID)
 	sb := &Sandbox{root: root, meta: Metadata{
 		ID: args.SandboxID, Template: tmpl.Name, Tag: tmpl.Tag, VCPUs: shape.VCPUs, MemoryMB: shape.MemoryMB,
-		WorkspaceGB: args.WorkspaceGB, Hostname: args.Hostname, CPUGuaranteeMilli: args.CPUGuaranteeMilli,
+		MemoryRequestMB: args.MemoryRequestMB,
+		WorkspaceGB:     args.WorkspaceGB, Hostname: args.Hostname, CPUGuaranteeMilli: args.CPUGuaranteeMilli,
 		State: "creating", Slot: -1, CreatedAt: time.Now().UTC(),
 	}}
 	m.mu.Lock()
@@ -434,6 +454,13 @@ func (m *Manager) Create(ctx context.Context, args protocol.CreateArgs) (res pro
 	}
 	if err := vm.HardLink(tmpl.Kernel(), filepath.Join(root, firecracker.KernelPath)); err != nil {
 		return res, err
+	}
+	// The snapshot opens the tools drive on restore, and a cold boot of the
+	// sandbox keeps booting through it.
+	if artifacts.Meta.ToolsDrive {
+		if err := template.LinkTools(tmpl, root); err != nil {
+			return res, err
+		}
 	}
 	if err := vm.HardLink(artifacts.Memfile, filepath.Join(root, firecracker.MemPath)); err != nil {
 		return res, err
@@ -546,9 +573,9 @@ func (m *Manager) spawn(ctx context.Context, sb *Sandbox, meta Metadata) (vm.Ins
 		}
 		// Without its own cgroup the VM still runs, in the daemon's, as
 		// before guarantees: it then shares the daemon's weight.
-		// The shape's guest memory is the VM's request: the container's
-		// limit reclaims from the daemon's page cache before it.
-		if cgroup, err := m.cgroups.Open(meta.ID, guarantee, uint64(meta.MemoryMB)<<20); err != nil { //nolint:gosec // Shapes are positive.
+		// The VM's request is protected: the container's limit reclaims
+		// from the daemon's page cache, and from bursts, before it.
+		if cgroup, err := m.cgroups.Open(meta.ID, guarantee, uint64(meta.RequestMB())<<20); err != nil { //nolint:gosec // Shapes are positive.
 			m.log.Warn("opening the sandbox's cgroup failed; it runs in the daemon's", "sandbox", meta.ID, "error", err)
 		} else {
 			defer cgroup.Close()
@@ -576,6 +603,45 @@ func (m *Manager) spawn(ctx context.Context, sb *Sandbox, meta Metadata) (vm.Ins
 	return inst, fail, nil
 }
 
+// waitReady gives the guest agent BootTimeout to answer. A warm archive
+// restore's guest runs on memory it faults in from the archive, which can
+// take most of that, so its BootTimeout starts once the memory is all on the
+// node, or once the deadline leaves only room for a full BootTimeout and a
+// cold boot after it.
+func (m *Manager) waitReady(ctx context.Context, sb *Sandbox, agent vsock.Agent, observe func(vsock.PingAttempt)) error {
+	sb.mu.Lock()
+	loading := sb.memoryLoading
+	sb.mu.Unlock()
+	start := time.Now()
+	if loading != nil {
+		const unbounded = 24 * time.Hour
+		deadline := start.Add(unbounded)
+		if d, ok := ctx.Deadline(); ok {
+			deadline = d.Add(-2 * m.cfg.BootTimeout)
+		}
+		waitCtx, cancel := context.WithDeadline(ctx, deadline)
+		go func() {
+			select {
+			case <-loading:
+				cancel()
+			case <-waitCtx.Done():
+			}
+		}()
+		// waitCtx ends this wait, never its own timeout.
+		_, err := vsock.WaitReadyObserved(waitCtx, agent, unbounded, observe)
+		cancel()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+	}
+	offset := time.Since(start)
+	_, err := vsock.WaitReadyObserved(ctx, agent, m.cfg.BootTimeout, func(p vsock.PingAttempt) {
+		p.At += offset
+		observe(p)
+	})
+	return err
+}
+
 func (m *Manager) vmSpec(meta Metadata) vm.Spec {
 	uid := m.cfg.UIDBase + meta.Slot
 	return vm.Spec{
@@ -589,7 +655,11 @@ func (m *Manager) vmSpec(meta Metadata) vm.Spec {
 func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, meta Metadata, formatWorkspace bool, fail func(error) (vm.Instance, vsock.Agent, error)) (vm.Instance, vsock.Agent, error) {
 	started := time.Now()
 	agent := m.agent(inst.VsockPath())
-	if _, err := vsock.WaitReady(ctx, agent, m.cfg.BootTimeout); err != nil {
+	readiness := newReadinessLog()
+	err := m.waitReady(ctx, sb, agent, readiness.add)
+	readiness.report(m.log, meta.ID, time.Since(started), err)
+	if err != nil {
+		m.logStall("not ready", meta.ID, inst.PID())
 		return fail(err)
 	}
 	if err := agent.SetTime(ctx, time.Now()); err != nil {
@@ -598,12 +668,24 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	m.observePhase("agent_ready", started)
 	started = time.Now()
 	if err := agent.Configure(ctx, vsock.ConfigureRequest{Hostname: meta.Hostname, DNS: m.cfg.DNS, FormatWorkspace: formatWorkspace}); err != nil {
-		return fail(fmt.Errorf("configure: %w", err))
+		if formatWorkspace || !rootfsFull(err) {
+			return fail(fmt.Errorf("configure: %w", err))
+		}
+		// The guest filled its own root disk. An agent of an older rootfs
+		// stops configuring at /etc/hostname, which is only cosmetic:
+		// failing the resume cold booted the sandbox and every later
+		// resume failed the same way, so its user could never free the
+		// space (production, 2026-11-30). Finish what the agent skipped.
+		m.log.Warn("guest root filesystem is full; resuming without rewriting its name and resolver files", "sandbox", meta.ID, "error", err)
+		if err := finishConfigure(ctx, agent); err != nil {
+			return fail(fmt.Errorf("configure on a full root filesystem: %w", err))
+		}
 	}
 	m.observePhase("guest_configure", started)
 	if _, err := agent.Ping(ctx); err != nil {
 		return fail(fmt.Errorf("ping: %w", err))
 	}
+	m.holdBalloon(ctx, inst.API(), meta)
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch
@@ -637,14 +719,16 @@ func (m *Manager) restoreWith(ctx context.Context, sb *Sandbox, log *slog.Logger
 	if memSocket != "" {
 		backend = firecracker.MemoryBackend{BackendType: "Uffd", BackendPath: inst.GuestPath(memSocket)}
 	}
-	// Only a VM mapped from the jail's own memory file has a base a Diff
-	// can be merged onto; one served through userfaultfd has none on disk.
+	// A VM mapped from the jail's own memory file has a base a Diff can be
+	// merged onto. One served through userfaultfd tracks dirty pages too,
+	// and gets its base once the restore has written every chunk to the
+	// jail's memory file (trackFromBase).
 	tracked := m.cfg.DiffSnapshots && memSocket == ""
 	if err := api.LoadSnapshot(ctx, firecracker.SnapshotLoadParams{
 		SnapshotPath:    inst.GuestPath(firecracker.SnapshotPath),
 		MemBackend:      backend,
 		ResumeVM:        true,
-		TrackDirtyPages: tracked,
+		TrackDirtyPages: m.cfg.DiffSnapshots,
 	}); err != nil {
 		return fail(err)
 	}
@@ -676,6 +760,7 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 		return nil, nil, err
 	}
 	api := inst.API()
+	tools := hasTools(sb.root)
 	steps := []struct {
 		name string
 		fn   func() error
@@ -684,7 +769,11 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 			return api.PutMachineConfig(ctx, firecracker.MachineConfig{VCPUCount: meta.VCPUs, MemSizeMiB: meta.MemoryMB, SMT: false, TrackDirtyPages: false})
 		}},
 		{"boot-source", func() error {
-			return api.PutBootSource(ctx, firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(m.cfg.DNS, meta.Hostname)})
+			source := firecracker.BootSource{KernelImagePath: inst.GuestPath(firecracker.KernelPath), BootArgs: firecracker.BootArgs(m.cfg.DNS, meta.Hostname)}
+			if tools {
+				source.InitrdPath = inst.GuestPath(firecracker.InitrdPath)
+			}
+			return api.PutBootSource(ctx, source)
 		}},
 		{"rootfs drive", func() error {
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.RootDriveID, PathOnHost: inst.GuestPath(firecracker.RootfsPath), IsRootDevice: true})
@@ -698,6 +787,13 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 				return nil
 			}
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.CacheDriveID, PathOnHost: inst.GuestPath(firecracker.CachePath)})
+		}},
+		// So does the tools drive, after the cache so the cache stays /dev/vdc.
+		{"tools drive", func() error {
+			if !tools {
+				return nil
+			}
+			return api.PutDrive(ctx, firecracker.ToolsDrive(inst.GuestPath(firecracker.ToolsPath)))
 		}},
 		{"network-interface", func() error {
 			return api.PutNetworkInterface(ctx, firecracker.NetworkInterface{IfaceID: firecracker.IfaceID, GuestMAC: firecracker.GuestMAC, HostDevName: firecracker.TapName})
@@ -735,6 +831,273 @@ func (m *Manager) releaseCgroup(id string) {
 	}
 	if err := m.cgroups.Remove(id); err != nil {
 		m.log.Warn("removing the sandbox's cgroup failed", "sandbox", id, "error", err)
+	}
+}
+
+// BalloonInterval is how often HoldBalloons re-inflates a bursting
+// guest's balloon toward its target; BalloonPollInterval is how often it
+// checks whether a guest needs memory back.
+const (
+	BalloonInterval     = 30 * time.Second
+	BalloonPollInterval = time.Second
+)
+
+// A guest whose available memory falls under balloonLowMiB gets up to
+// balloonStepMiB of its balloon back each poll. A re-inflation leaves
+// balloonMarginMiB available, above the low mark, so the two never chase
+// each other.
+const (
+	balloonLowMiB    = 512
+	balloonStepMiB   = 1024
+	balloonMarginMiB = 1024
+)
+
+// holdBalloon sets a bursting guest's balloon to MemoryMB − request, which
+// keeps its page cache and idle memory within the request; deflateBalloon
+// gives a burst memory back. A deflated balloon re-inflates only as far as
+// the guest has memory available, so it squeezes cache and returns memory
+// the burst freed but never takes back what processes still hold. A
+// failure leaves the guest bursting freely until the next pass, so it is
+// only logged.
+func (m *Manager) holdBalloon(ctx context.Context, api *firecracker.Client, meta Metadata) {
+	target := meta.BalloonTargetMiB()
+	if target <= 0 || api == nil {
+		return
+	}
+	stats, err := api.GetBalloonStatistics(ctx)
+	if err == nil && stats.TargetMiB == target && stats.ActualMiB >= target {
+		return
+	}
+	// Re-inflating into memory processes hold makes the guest deflate it
+	// again on OOM: a 6 GiB burst took 152 s on staging instead of 0.5 s.
+	want := target
+	if err == nil && stats.AvailableMemory != nil {
+		want = min(target, stats.ActualMiB+int(*stats.AvailableMemory>>20)-balloonMarginMiB)
+		if want <= stats.ActualMiB {
+			return
+		}
+	}
+	if err := api.PatchBalloon(ctx, want); err != nil {
+		m.log.Warn("holding the guest to its memory request failed", "sandbox", meta.ID, "balloon_mib", want, "error", err)
+		return
+	}
+	// A first inflation is not worth a line.
+	if err == nil && stats.TargetMiB > 0 {
+		m.log.Info("re-inflated the guest's balloon toward its memory request", "sandbox", meta.ID, "balloon_mib", want, "target_mib", target, "was_mib", stats.ActualMiB)
+	}
+}
+
+// deflateBalloon lowers a bursting guest's balloon when the guest is short
+// of memory, by at most budgetMiB, the memory its container has room for
+// (negative: no bound). The guest's own deflate on OOM frees about 1 MiB
+// per OOM notification, which held a 6 GiB burst to about 33 MiB/s on
+// staging; the host lowering the target takes effect at once. Every MiB
+// it gives the guest is host memory the guest can touch, so it never
+// gives more than the container holds free: on staging, a deflate past
+// the carve-out's headroom OOM-killed the vmm container and every VM in
+// it. It returns what it gave and whether the guest needed more than the
+// budget allowed, which asks the server to grow the carve-out.
+func (m *Manager) deflateBalloon(ctx context.Context, api *firecracker.Client, meta Metadata, budgetMiB int) (int, bool) {
+	if meta.BalloonTargetMiB() <= 0 || api == nil {
+		return 0, false
+	}
+	stats, err := api.GetBalloonStatistics(ctx)
+	if err != nil || stats.AvailableMemory == nil || *stats.AvailableMemory>>20 >= balloonLowMiB || stats.ActualMiB == 0 {
+		return 0, false
+	}
+	balloon := min(stats.ActualMiB, stats.TargetMiB)
+	step := min(balloonStepMiB, balloon)
+	short := false
+	if budgetMiB >= 0 && budgetMiB < step {
+		step, short = budgetMiB, true
+	}
+	if step <= 0 {
+		return 0, short
+	}
+	if err := api.PatchBalloon(ctx, balloon-step); err != nil {
+		m.log.Warn("giving a bursting guest memory back failed", "sandbox", meta.ID, "balloon_mib", balloon-step, "error", err)
+		return 0, short
+	}
+	return step, short
+}
+
+// deflateMarginMiB of the container's headroom no deflate hands a guest:
+// it absorbs the guest's own deflate on OOM between polls, the VMM's own
+// allocations and host page cache that cannot be dropped at once.
+const deflateMarginMiB = 512
+
+// deflateBudgetMiB is what HoldBalloons may give guests this poll: the
+// container's headroom less deflateMarginMiB, or no bound (-1) when the
+// daemon cannot read it.
+func deflateBudgetMiB(headroom uint64, ok bool) int {
+	if !ok {
+		return -1
+	}
+	return max(0, int(headroom>>20)-deflateMarginMiB) //nolint:gosec // A carve-out is far below 2^63 MiB.
+}
+
+// HoldBalloons deflates every running bursting guest's balloon when the
+// guest runs short each BalloonPollInterval, within the container's
+// headroom (deflateBudgetMiB), and re-inflates it toward its target each
+// BalloonInterval. A guest that needs more than the headroom calls
+// pressed, which reports to the server so it grows the carve-out.
+func (m *Manager) HoldBalloons(ctx context.Context, pressed func()) {
+	ticker := time.NewTicker(BalloonPollInterval)
+	defer ticker.Stop()
+	lastHold := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		hold := time.Since(lastHold) >= BalloonInterval
+		if hold {
+			lastHold = time.Now()
+		}
+		m.mu.Lock()
+		all := make([]*Sandbox, 0, len(m.sandboxes))
+		for _, sb := range m.sandboxes {
+			all = append(all, sb)
+		}
+		m.mu.Unlock()
+		budget := deflateBudgetMiB(hostinfo.MemoryHeadroom())
+		short := false
+		for _, sb := range all {
+			sb.mu.Lock()
+			meta, inst := sb.meta, sb.inst
+			sb.mu.Unlock()
+			if inst == nil || meta.State != protocol.StateRunning || meta.BalloonTargetMiB() <= 0 {
+				continue
+			}
+			callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			given, needs := m.deflateBalloon(callCtx, inst.API(), meta, budget)
+			if budget >= 0 {
+				budget -= given
+			}
+			short = short || needs
+			if hold {
+				m.holdBalloon(callCtx, inst.API(), meta)
+			}
+			cancel()
+		}
+		if short && pressed != nil {
+			pressed()
+		}
+	}
+}
+
+// BurstCapInterval is how often CapBursts recomputes each bursting VM's
+// memory.high and memory.max.
+const BurstCapInterval = 250 * time.Millisecond
+
+// The balloon (HoldBalloons) is what keeps a burst within the carve-out;
+// these per-VM caps are backstops for what slips past it, such as the
+// guest's own deflate on OOM. memory.high leaves burstHighMarginBytes of
+// the container's headroom: past it the kernel reclaims the VM's page
+// cache and slows its faults, but anonymous guest memory cannot be
+// reclaimed without swap, so it is no bound. memory.max leaves
+// burstMaxMarginBytes: past it the kernel OOM-kills that one VM rather
+// than the container's limit killing the vmm container and every VM in it.
+// vmOverheadBytes is what the server charges a VM beyond its guest memory.
+const (
+	burstHighMarginBytes = 256 << 20
+	burstMaxMarginBytes  = 64 << 20
+	vmOverheadBytes      = 64 << 20
+)
+
+// burstCap is a cap of a bursting VM holding current bytes: its share of
+// the container's headroom past margin on top of what it holds, so the
+// bursts together never fill the carve-out, and never below floor, its
+// request and overhead, which the server has placed for it.
+func burstCap(current, headroom uint64, share int, floor, margin uint64) uint64 {
+	room := headroom - min(headroom, margin)
+	return max(floor, current+room/uint64(max(share, 1))) //nolint:gosec // share is positive.
+}
+
+// CapBursts keeps every running bursting guest's cgroup capped at its
+// share of the headroom the carve-out has left (burstCap): memory.high
+// throttles it, memory.max kills only it. When a VM reaches its
+// memory.high, pressed asks the server for a report sooner, whose use
+// readings grow the carve-out.
+func (m *Manager) CapBursts(ctx context.Context, pressed func()) {
+	if m.cgroups == nil {
+		return
+	}
+	ticker := time.NewTicker(BurstCapInterval)
+	defer ticker.Stop()
+	type caps struct{ high, max uint64 }
+	written := map[string]caps{}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		headroom, ok := hostinfo.MemoryHeadroom()
+		if !ok {
+			continue
+		}
+		type burst struct {
+			id      string
+			floor   uint64
+			current uint64
+		}
+		var bursts []burst
+		m.mu.Lock()
+		for _, sb := range m.sandboxes {
+			sb.mu.Lock()
+			meta := sb.meta
+			sb.mu.Unlock()
+			// Every bursting VM with a cgroup, not only running ones: a warm
+			// archive restore installs the whole stored memory image (15.5
+			// GiB of a guest with an 8 GiB request) before its agent answers
+			// and its balloon is held, and uncapped it OOM-killed the vmm
+			// container with every VM in it (production, 2026-12-01).
+			if meta.BalloonTargetMiB() <= 0 {
+				continue
+			}
+			if current, ok := m.cgroups.MemoryCurrent(meta.ID); ok {
+				bursts = append(bursts, burst{meta.ID, uint64(meta.RequestMB())<<20 + vmOverheadBytes, current}) //nolint:gosec // Shapes are positive.
+			}
+		}
+		m.mu.Unlock()
+		capped := false
+		seen := make(map[string]caps, len(bursts))
+		for _, b := range bursts {
+			want := caps{
+				high: burstCap(b.current, headroom, len(bursts), b.floor, burstHighMarginBytes),
+				max:  burstCap(b.current, headroom, len(bursts), b.floor, burstMaxMarginBytes),
+			}
+			if b.current > b.floor && b.current+burstHighMarginBytes/2 >= want.high {
+				capped = true
+			}
+			// Rewriting unchanged caps costs syscalls per VM four times a
+			// second; skip changes under 16 MiB. A lower memory.max always
+			// goes: the container's headroom shrank.
+			if last, ok := written[b.id]; ok && want.max >= last.max &&
+				max(last.high, want.high)-min(last.high, want.high) < 16<<20 && want.max-last.max < 16<<20 {
+				seen[b.id] = last
+				continue
+			}
+			// Raise memory.max before memory.high and lower it after, so
+			// memory.high never sits above it.
+			var err error
+			if want.max >= written[b.id].max {
+				err = errors.Join(m.cgroups.SetMemoryMax(b.id, want.max), m.cgroups.SetMemoryHigh(b.id, want.high))
+			} else {
+				err = errors.Join(m.cgroups.SetMemoryHigh(b.id, want.high), m.cgroups.SetMemoryMax(b.id, want.max))
+			}
+			if err != nil {
+				m.log.Warn("capping a bursting guest's memory failed", "sandbox", b.id, "memory_high", want.high, "memory_max", want.max, "error", err)
+				continue
+			}
+			seen[b.id] = want
+		}
+		written = seen
+		if capped && pressed != nil {
+			pressed()
+		}
 	}
 }
 
@@ -985,6 +1348,7 @@ func (m *Manager) PauseWith(ctx context.Context, args protocol.PauseArgs) (res p
 	if args.SyncDisks {
 		if err := m.syncGuest(ctx, sb); err != nil {
 			m.log.Warn("guest sync before pause failed; the disks will not be saved", "sandbox", id, "error", err)
+			m.logStall("pre-pause sync failed", id, inst.PID())
 			syncFailed = true
 		} else {
 			synced = true
@@ -1787,6 +2151,7 @@ func (m *Manager) adopt(ctx context.Context, sb *Sandbox, attacher vm.Attacher) 
 	if _, err := agent.Ping(checkCtx); err != nil {
 		return fail(fmt.Errorf("guest agent: %w", err))
 	}
+	m.holdBalloon(checkCtx, inst.API(), meta)
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch

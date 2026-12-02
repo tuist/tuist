@@ -10,7 +10,6 @@ struct SessionRecordView: View {
 
     var body: some View {
         NativeResourceView(client: client, generation: generation, entry: .message(thread, message))
-            .preference(key: RecordPresentedKey.self, value: true)
     }
 }
 
@@ -393,9 +392,4 @@ struct CollectionsView: View {
             )
         } catch { self.error = error.localizedDescription }
     }
-}
-
-struct RecordPresentedKey: PreferenceKey {
-    static let defaultValue = false
-    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }

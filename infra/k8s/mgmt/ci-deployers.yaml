@@ -1,0 +1,484 @@
+# RBAC for GitHub Actions deployers on a workload cluster (staging, canary,
+# production). See infra/k8s/ci-deployers.md for the design and rollout.
+#
+# CI holds no Kubernetes credential. Each job presents a short-lived GitHub
+# OIDC token, which the API server accepts through the structured
+# authentication config rendered from the cluster's githubActionsOIDC*
+# variables (infra/k8s/clusters/clusterclass-tuist.yaml). The token maps to
+#
+#   user  github-actions:<GitHub environment>:<workflow file>
+#   group github-actions:workflow:<workflow file>
+#
+# where <workflow file> is the file whose job runs (the called file for a
+# reusable workflow). Bindings below name those groups, so a workflow gets
+# exactly the access its file is bound to, and a workflow file with no binding
+# authenticates with no permissions.
+#
+# Which workflows keep cluster-admin, and why: they own cluster-scoped
+# objects. server-deployment installs the platform, observability and
+# tailscale charts (CRDs, ClusterRoles with `*`, webhooks), Cilium/CSI/HCCM
+# replace kube-system add-ons, the CAPI upgrade and Pomerium bind cluster
+# roles, Omada and the rack switch fleet apply CRDs, remote-execution renders
+# cluster-scoped objects, OpenObserve's upstream chart is not narrowed yet, and
+# the restore drill creates StorageClasses. Creating ClusterRoles or bindings
+# needs `escalate`/`bind` or the permissions themselves, which together is
+# cluster-admin. The other workflows are scoped to their namespaces below
+# and, for production-only releases, in ci-deployers-production.yaml.
+#
+# Applied by a person per environment, substituting __NAMESPACE__ with the
+# server namespace (tuist-staging, tuist-canary, tuist):
+#
+#   sed 's/__NAMESPACE__/tuist-staging/g' infra/k8s/mgmt/ci-deployers.yaml \
+#     | kubectl apply -f -
+#
+# This file replaces the github-actions-deployer ServiceAccount and its
+# long-lived token Secret; deleting those is a rollout step.
+
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: __NAMESPACE__
+---
+# Shared namespace for k8s-monitoring and Pulse.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tuist-ci-cluster-admin
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:server-deployment.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:cilium-apply.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:csi-deployment.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:hccm-deployment.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:capi-in-cluster-upgrade.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pomerium-deployment.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:omada-deployment.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:rack-switch-fleet.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:remote-execution-deployment.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:openobserve-instance-deployment.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:cnpg-restore-drill.yml"}
+---
+# Everything `admin` can do in a namespace, plus the custom resources our
+# app charts render. Bound per namespace with RoleBindings, never cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tuist-ci-namespace-deployer
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        rbac.authorization.k8s.io/aggregate-to-admin: "true"
+    - matchLabels:
+        tuist.dev/aggregate-to-ci-namespace-deployer: "true"
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tuist-ci-namespace-deployer-custom-resources
+  labels:
+    tuist.dev/aggregate-to-ci-namespace-deployer: "true"
+rules:
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets", "secretstores", "pushsecrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["cert-manager.io"]
+    resources: ["certificates", "issuers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["postgresql.cnpg.io"]
+    resources: ["clusters", "scheduledbackups", "backups", "poolers", "databases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["barmancloud.cnpg.io"]
+    resources: ["objectstores"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Pulse's host ingress policy (infra/helm/pulse/templates/host-ingress.yaml).
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+# Pulse lives in `observability` beside k8s-monitoring. The admission
+# policies below keep it to Pulse's own objects there.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-pulse-deployment
+  namespace: observability
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-namespace-deployer
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-deployment.yml"}
+---
+# Pulse's capacity check reads the general pool's nodes and every pod's
+# requests (.github/scripts/openobserve-capacity.mjs); its preflight checks
+# the StorageClass and waits for the onepassword ClusterSecretStore.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tuist-ci-capacity-reader
+rules:
+  - apiGroups: [""]
+    resources: ["nodes", "pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["clustersecretstores"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tuist-ci-capacity-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-capacity-reader
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-deployment.yml"}
+---
+# pulse-metric-split.yml runs a probe pod in `observability`
+# (.github/scripts/pulse-probe.sh).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-pulse-metric-split
+  namespace: observability
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-namespace-deployer
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-metric-split.yml"}
+---
+# `admin` in `observability` is not enough on its own to scope the Pulse
+# workflows: the namespace also runs k8s-monitoring, whose alloy-operator
+# ServiceAccount holds cluster-wide `*`. A pod, token, ephemeral container or
+# edited config that runs as or feeds one of those collectors would be
+# cluster-admin. These policies hold the two Pulse workflow identities (and
+# no one else) to Pulse's own objects: every write and exec names an object
+# called pulse* (or its PVCs and Helm release Secrets), pods run as the
+# `default` ServiceAccount without host access or privilege, and no
+# ServiceAccount token Secrets.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-observability-pulse-objects
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: observability
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        resources: ["*/*"]
+        operations: ["CREATE", "UPDATE", "DELETE", "CONNECT"]
+  matchConditions:
+    - name: pulse-workflows
+      expression: >-
+        request.userInfo.groups.exists(g, g in [
+          'github-actions:workflow:pulse-deployment.yml',
+          'github-actions:workflow:pulse-metric-split.yml'])
+  validations:
+    - expression: >-
+        request.name.matches('^(sh[.]helm[.]release[.]v1[.]|data-)?pulse([-.]|$)')
+      messageExpression: >-
+        'Pulse CI may only change objects named pulse* in observability, not ' +
+        request.resource.resource + ' ' + request.name
+    - expression: >-
+        !(request.resource.resource == 'serviceaccounts' && request.subResource == 'token')
+      message: Pulse CI may not mint ServiceAccount tokens in observability.
+    - expression: >-
+        request.resource.resource != 'secrets' || object == null ||
+        !has(object.type) || object.type != 'kubernetes.io/service-account-token'
+      message: Pulse CI may not create ServiceAccount token Secrets in observability.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-observability-pulse-objects
+spec:
+  policyName: tuist-ci-observability-pulse-objects
+  validationActions: ["Deny"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-observability-pulse-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: observability
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        resources: ["pods"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+        operations: ["CREATE", "UPDATE"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        resources: ["jobs", "cronjobs"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: pulse-workflows
+      expression: >-
+        request.userInfo.groups.exists(g, g in [
+          'github-actions:workflow:pulse-deployment.yml',
+          'github-actions:workflow:pulse-metric-split.yml'])
+  variables:
+    - name: spec
+      expression: >-
+        request.resource.resource == 'pods' ? object.spec :
+        request.resource.resource == 'cronjobs' ? object.spec.jobTemplate.spec.template.spec :
+        object.spec.template.spec
+    - name: containers
+      expression: >-
+        variables.spec.containers +
+        (has(variables.spec.initContainers) ? variables.spec.initContainers : [])
+  validations:
+    - expression: >-
+        (!has(variables.spec.serviceAccountName) || variables.spec.serviceAccountName == 'default') &&
+        (!has(variables.spec.serviceAccount) || variables.spec.serviceAccount == 'default')
+      message: Pulse CI may only run pods as the default ServiceAccount in observability.
+    - expression: >-
+        !(has(variables.spec.hostNetwork) && variables.spec.hostNetwork) &&
+        !(has(variables.spec.hostPID) && variables.spec.hostPID) &&
+        !(has(variables.spec.hostIPC) && variables.spec.hostIPC) &&
+        (!has(variables.spec.volumes) || variables.spec.volumes.all(v, !has(v.hostPath)))
+      message: Pulse CI may not give pods host namespaces or hostPath volumes.
+    - expression: >-
+        variables.containers.all(c, !has(c.securityContext) ||
+          ((!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+           (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) ||
+            size(c.securityContext.capabilities.add) == 0)))
+      message: Pulse CI may not run privileged containers or add capabilities.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-observability-pulse-pods
+spec:
+  policyName: tuist-ci-observability-pulse-pods
+  validationActions: ["Deny"]
+---
+# Staging only in practice (the workflow runs in server-k8s-staging), harmless
+# elsewhere: the namespace is the server release's sandbox namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-staging-sandbox-ownership
+  namespace: tuist-sandboxes
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: admin
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:staging-sandbox-ownership.yml"}
+---
+# Runner image releases read the fleet and announce upcoming images in a
+# ConfigMap next to the RunnerPools.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tuist-ci-runner-image-reader
+rules:
+  - apiGroups: ["tuist.dev"]
+    resources: ["runnerpools"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tuist-ci-runner-image-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-runner-image-reader
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-release.yml"}
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:linux-runner-image-release.yml"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-runner-image-announcer
+  namespace: __NAMESPACE__
+rules:
+  # Server-side apply creates the ConfigMap the first time; create cannot be
+  # limited by name.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["tuist-upcoming-runner-images"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-runner-image-announcer
+  namespace: __NAMESPACE__
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-runner-image-announcer
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:runner-image-release.yml"}
+---
+# Linux image staging (.github/scripts/linux-runner-image-prepare.sh) runs
+# pre-pull DaemonSets in their own namespace, watches their pods, and deletes
+# its stale DaemonSets, which it finds across namespaces by owner label.
+# The namespace holds no Secrets and enforces Pod Security `restricted`, so
+# creating DaemonSets there cannot mount the server's Secrets, run as its
+# ServiceAccount or reach a host.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tuist-linux-image-staging
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-linux-runner-image-stager
+  namespace: tuist-linux-image-staging
+rules:
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get", "list", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-linux-runner-image-stager
+  namespace: tuist-linux-image-staging
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-linux-runner-image-stager
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:linux-runner-image-release.yml"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tuist-ci-daemonset-lister
+rules:
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tuist-ci-daemonset-lister
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-daemonset-lister
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:linux-runner-image-release.yml"}
+---
+# ESO token refresh (eso-token-refresh.yml): re-stamp the one token Secret,
+# restart the ESO controller by deleting its pods and force-sync
+# ExternalSecrets. It cannot read Secrets or change any pod template.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tuist-ci-eso-token-refresh
+rules:
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["clustersecretstores"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tuist-ci-eso-token-refresh
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tuist-ci-eso-token-refresh
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:eso-token-refresh.yml"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-eso-token-refresh
+  namespace: onepassword
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["onepassword-sa-token"]
+    verbs: ["get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-eso-token-refresh
+  namespace: onepassword
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-eso-token-refresh
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:eso-token-refresh.yml"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-eso-token-refresh
+  namespace: platform
+rules:
+  # Restart by deleting the controller's pods. No patch on Deployments: a
+  # changed pod template would run code as ESO's ServiceAccount, which reads
+  # every Secret.
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    resourceNames: ["platform-external-secrets"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-eso-token-refresh
+  namespace: platform
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-eso-token-refresh
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:eso-token-refresh.yml"}

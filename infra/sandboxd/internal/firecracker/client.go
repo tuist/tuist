@@ -27,16 +27,29 @@ const (
 	MemPath       = "/mem"
 	SnapshotPath  = "/snapshot"
 	VsockPath     = "/v.sock"
+
+	// InitrdPath and ToolsPath are the initramfs and the read-only tools
+	// drive (infra/sandbox-image internal/toolsdrive) of a sandbox that boots
+	// with them; like the kernel, a sandbox keeps the pair it was created
+	// with.
+	InitrdPath = "/initrd"
+	ToolsPath  = "/tools.ext4"
+
 	APISocketPath = "/run/firecracker.socket"
 
 	RootDriveID      = "rootfs"
 	WorkspaceDriveID = "workspace"
 	CacheDriveID     = "cache"
-	IfaceID          = "eth0"
-	TapName          = "tap0"
-	GuestMAC         = "06:00:AC:10:00:02"
-	GuestCID         = 3
-	AgentPort        = 5000
+
+	// ToolsDriveID is attached after the cache drive, so the guest finds
+	// the cache at /dev/vdc whether or not it has a tools drive.
+	ToolsDriveID = "tools"
+
+	IfaceID   = "eth0"
+	TapName   = "tap0"
+	GuestMAC  = "06:00:AC:10:00:02"
+	GuestCID  = 3
+	AgentPort = 5000
 )
 
 // BootArgs builds the kernel command line for a template boot. The serial
@@ -63,6 +76,11 @@ type BootSource struct {
 	KernelImagePath string `json:"kernel_image_path"`
 	BootArgs        string `json:"boot_args,omitempty"`
 	InitrdPath      string `json:"initrd_path,omitempty"`
+}
+
+// ToolsDrive is the read-only tools drive at its in-jail path.
+func ToolsDrive(path string) Drive {
+	return Drive{DriveID: ToolsDriveID, PathOnHost: path, IsReadOnly: true}
 }
 
 type Drive struct {
@@ -319,6 +337,29 @@ func (c *Client) PutVsock(ctx context.Context, vsock Vsock) error {
 
 func (c *Client) PutBalloon(ctx context.Context, balloon Balloon) error {
 	return c.do(ctx, http.MethodPut, "/balloon", balloon, nil)
+}
+
+// PatchBalloon sets a running guest's balloon target. The driver inflates
+// towards it with allocations that give up rather than reclaim hard, and
+// deflates by itself only on a guest OOM (DeflateOnOOM), after which the
+// target has to be set again.
+func (c *Client) PatchBalloon(ctx context.Context, amountMiB int) error {
+	return c.do(ctx, http.MethodPatch, "/balloon", map[string]int{"amount_mib": amountMiB}, nil)
+}
+
+// BalloonStatistics is the part of GET /balloon/statistics the daemon reads.
+type BalloonStatistics struct {
+	TargetMiB int `json:"target_mib"`
+	ActualMiB int `json:"actual_mib"`
+	// AvailableMemory is the guest's MemAvailable in bytes, free memory
+	// plus what it can reclaim; nil until the guest reports statistics.
+	AvailableMemory *int64 `json:"available_memory,omitempty"`
+}
+
+func (c *Client) GetBalloonStatistics(ctx context.Context) (BalloonStatistics, error) {
+	var out BalloonStatistics
+	err := c.do(ctx, http.MethodGet, "/balloon/statistics", nil, &out)
+	return out, err
 }
 
 func (c *Client) PutLogger(ctx context.Context, logger Logger) error {

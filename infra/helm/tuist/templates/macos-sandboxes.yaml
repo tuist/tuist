@@ -38,6 +38,15 @@ its CI pools run; the rented fleet only the default.
 {{- end }}
 {{- $rackTemplates = append $rackTemplates (dict "template" (printf "macos-xcode-%s" (. | replace "." "-")) "image" $xcodeImage) }}
 {{- end }}
+{{- /* Each Xcode of a sandbox bundle boots the bundle's stacked image. */}}
+{{- range $bundle := (include "tuist.macosSandboxBundles" . | fromJsonArray) }}
+{{- $bundleImage := include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" $bundle.name) }}
+{{- if $bundleImage }}
+{{- range $bundle.xcodeVersions }}
+{{- $rackTemplates = append $rackTemplates (dict "template" (printf "macos-%s-xcode-%s" $bundle.name (. | toString | replace "." "-")) "image" $bundleImage) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- $fleets := list (dict "key" "runners" "fleet" (include "tuist.runnersFleetName" .) "image" $image "templates" $runnersTemplates) (dict "key" "rack" "fleet" (include "tuist.rackFleetName" .) "image" $rackImage "templates" $rackTemplates) }}
 {{- if not .Values.sandboxes.enabled }}

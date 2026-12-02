@@ -196,6 +196,24 @@ defmodule Tuist.ProjectsTest do
   end
 
   describe "create_project/2" do
+    test "flags projects named in the ARTEX intent-id style" do
+      account = Accounts.get_account_from_organization(AccountsFixtures.organization_fixture())
+
+      log =
+        capture_log([level: :warning], fn ->
+          {:ok, project} = Projects.create_project(%{name: "i871-probe", account: %{id: account.id}})
+          send(self(), {:project_id, project.id})
+        end)
+
+      assert_received {:project_id, project_id}
+      assert log =~ "threat_indicator=name:intent_id"
+      assert log =~ "threat_subject=project:#{project_id}"
+
+      refute capture_log([level: :warning], fn ->
+               Projects.create_project(%{name: "ios-app", account: %{id: account.id}})
+             end) =~ "threat indicator observed"
+    end
+
     test "seeds a default 'Flaky test detection' alert" do
       # Given
       organization = AccountsFixtures.organization_fixture()

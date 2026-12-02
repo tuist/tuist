@@ -1,6 +1,7 @@
 defmodule Tuist.Tests.SelectionsTest do
   use TuistTestSupport.Cases.DataCase, async: false
 
+  alias Tuist.IngestRepo
   alias Tuist.Tests.Selections
   alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistTestSupport.Fixtures.RunsFixtures
@@ -182,6 +183,30 @@ defmodule Tuist.Tests.SelectionsTest do
       # The not-affected AuthTests and BillingTests, which hashing skipped.
       assert summary.skipped_duration == 1700
       assert summary.reported
+    end
+  end
+
+  describe "skipped_durations/1" do
+    test "times the tests hashing and coverage skipped apart, and derives coverage's once its decision expired",
+         %{project: project} do
+      %{run: run} = run(project)
+
+      # BillingTests' test_total() (hashing), and AuthTests' test_refresh()
+      # and test_reset() (coverage).
+      assert Selections.skipped_durations(run) == %{"module_hash" => 1000, "coverage" => 700}
+
+      IngestRepo.query!("DELETE FROM test_impact_run_decisions WHERE test_impact_run_id = {id:UUID}", %{"id" => run.id})
+
+      # The baseline's requested tests the test run didn't execute: not
+      # test_load(), which it ran.
+      assert Selections.skipped_durations(run) == %{"module_hash" => 1000, "coverage" => 700}
+    end
+
+    test "times nothing by coverage for a fallback, and nothing without a baseline", %{project: project} do
+      %{run: run} = run(project, outcome: "fallback", reason: "diff_too_large", selected: [], rule_trace: [])
+
+      assert Selections.skipped_durations(run) == %{"module_hash" => 1000, "coverage" => 0}
+      assert Selections.skipped_durations(%{run | baseline_sha: nil}) == %{}
     end
   end
 
@@ -468,6 +493,38 @@ defmodule Tuist.Tests.SelectionsTest do
       assert {[%{path: "docs/README.md"}], _meta} = Selections.changed_files(project, run, diff, search: "readme")
       assert Selections.get_diff(%{run | baseline_sha: nil}) == nil
     end
+
+    test "credit a tracked-file fallback's tests to each tracked file, which stores no decision", %{
+      project: project
+    } do
+      %{run: run} =
+        run(project,
+          outcome: "fallback",
+          reason: "tracked_file_changed",
+          matched_path: "App/Project.swift",
+          selected: [],
+          requested_count: 7,
+          selected_count: 3,
+          skipped_count: 4
+        )
+
+      TestSelectionFixtures.diff_fixture(
+        project_id: project.id,
+        changed_files: [
+          %{path: "App/Project.swift"},
+          %{path: "Sources/Search/Search.swift"},
+          %{path: "Tuist/Package.swift"}
+        ]
+      )
+
+      {rows, _meta} = Selections.changed_files(project, run, Selections.get_diff(run))
+
+      assert Enum.map(rows, &{&1.path, &1.tracked, &1.selected_tests_count}) == [
+               {"App/Project.swift", true, 3},
+               {"Tuist/Package.swift", true, 3},
+               {"Sources/Search/Search.swift", false, 0}
+             ]
+    end
   end
 
   describe "counted_by_module?/1 and module_counts/1" do
@@ -515,31 +572,73 @@ defmodule Tuist.Tests.SelectionsTest do
       {:ok, fallback_test_run} = RunsFixtures.test_fixture(project_id: project.id, test_impact_run_id: fallback.id)
       TestSelectionFixtures.run_fixture(project_id: project.id, skipped_count: 5, selected: [%{name: "test_orphan()"}])
 
-      # What the test runs' selections recorded: 6 of 8 tests avoided, and 1
-      # of 20 for the fallback.
-      for {test_run, impact_run, avoided, scope} <- [{test_run, run, 6, 8}, {fallback_test_run, fallback, 1, 20}] do
+      # What the test runs' selections recorded: 6 of 8 tests avoided (4 by
+      # hash, 2 by coverage), and 1 of 20 by hash for the fallback.
+      for {test_run, impact_run, avoided_by, scope} <- [
+            {test_run, run, %{"module_hash" => 4, "coverage" => 2}, 8},
+            {fallback_test_run, fallback, %{"module_hash" => 1}, 20}
+          ] do
         RunsFixtures.run_selection_fixture(
           project_id: project.id,
           test_run_id: test_run.id,
           test_impact_run_id: impact_run.id,
-          avoided_tests: avoided,
-          scope_tests: scope
+          avoided_tests: avoided_by |> Map.values() |> Enum.sum(),
+          avoided_by: avoided_by,
+          scope_tests: scope,
+          avoided_duration_by: if(impact_run == run, do: %{"module_hash" => 1000, "coverage" => 700}, else: %{})
         )
       end
+
+      # A second shard of the same impact run: its avoided tests and their
+      # time are the impact run's, counted once.
+      RunsFixtures.run_selection_fixture(
+        project_id: project.id,
+        test_impact_run_id: run.id,
+        avoided_tests: 6,
+        avoided_by: %{"module_hash" => 4, "coverage" => 2},
+        scope_tests: 6,
+        avoided_duration_by: %{"module_hash" => 1000, "coverage" => 700}
+      )
 
       now = DateTime.utc_now()
       analytics = Selections.analytics(project.id, {DateTime.add(now, -7, :day), DateTime.add(now, 60, :second)})
 
       assert analytics.totals.runs == 2
       assert analytics.totals.fallbacks == 1
-      assert analytics.totals.selected == 2
-      assert analytics.totals.skipped == 6
       # The avoided tests over the tests in scope, pooled: 7 of 28, not the
-      # 40% mean of the runs' rates.
+      # 40% mean of the runs' rates; 5 of them by hash, 2 by coverage.
       assert analytics.totals.skip_rate == 25.0
-      assert Enum.max(analytics.skip_rates) == 25.0
-      assert Enum.sum(analytics.selected) == 2
+      assert analytics.totals.module_hash_skip_rate == 17.9
+      assert analytics.totals.coverage_skip_rate == 7.1
+      assert Enum.max(analytics.skip_rate) == 25.0
+      assert analytics.totals.time_saved == 1700
+      assert analytics.totals.coverage_time_saved == 700
+      assert Enum.sum(analytics.coverage_time_saved) == 700
+      assert Enum.sum(analytics.module_hash_time_saved) == 1000
+      assert analytics.split?
       assert length(analytics.dates) == 8
+    end
+
+    test "doesn't split runs that only coverage skipped, as other build systems' are", %{project: project} do
+      %{run: run, test_run: test_run} = run(project, skipped_modules: %{})
+
+      RunsFixtures.run_selection_fixture(
+        project_id: project.id,
+        test_run_id: test_run.id,
+        test_impact_run_id: run.id,
+        avoided_tests: 2,
+        avoided_by: %{"coverage" => 2},
+        scope_tests: 4,
+        avoided_duration_by: %{"coverage" => 700}
+      )
+
+      now = DateTime.utc_now()
+      analytics = Selections.analytics(project.id, {DateTime.add(now, -1, :day), DateTime.add(now, 60, :second)})
+
+      assert analytics.totals.skip_rate == 50.0
+      assert analytics.totals.coverage_skip_rate == 50.0
+      assert analytics.totals.time_saved == 700
+      refute analytics.split?
     end
   end
 end

@@ -1,6 +1,7 @@
 import AuthenticationServices
 import Foundation
 import LuftCore
+import Network
 import OSLog
 import Security
 import SwiftUI
@@ -19,10 +20,10 @@ struct AppProfile: Decodable, Equatable, Identifiable {
 
 struct AppNavigation: Decodable, Equatable {
     enum Tab: String, Decodable, Hashable {
-        case threads, lounges, dms, profile, ops
+        case home, threads, lounges, dms, profile, ops
     }
 
-    var tab: Tab = .threads
+    var tab: Tab = .home
     var thread_id: String?
     /// The Lounges and DMs tabs' open conversations, kept while another tab is selected.
     var lounge_id: String?
@@ -31,7 +32,7 @@ struct AppNavigation: Decodable, Equatable {
     var compose: String?
     /// The open thread's snooze choices show over it (`/threads/{id}/snooze`), decided by the Rust core.
     var snooze = false
-    var path: String = "/threads"
+    var path: String = "/home"
     var revision: UInt64 = 0
 }
 
@@ -316,6 +317,14 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     private(set) var booted = false
     var error: String?
     private(set) var signingIn = false
+    /// In-memory presentation of the core's validated briefing, shared across destinations.
+    private(set) var home: [String: Any]?
+    private(set) var homeGeneration: UInt64?
+    private(set) var homeFailed = false
+    private(set) var homeOnline = false
+    var homeRefresh = 0
+    @ObservationIgnored private var consumedHomeRefresh = 0
+    @ObservationIgnored private let homeMonitor = NWPathMonitor()
     @ObservationIgnored private let host = NativeHost()
     @ObservationIgnored private let queue = DispatchQueue(label: "dev.tuist.code.core", qos: .userInitiated)
     @ObservationIgnored private var browser: ASWebAuthenticationSession?
@@ -325,7 +334,13 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
 
     /// Launch arguments are consumed once, after the core boots.
     func start() async {
+        guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else { return }
         #if targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested {
+                view = SettingsNavigationPreview.session
+                booted = true
+                return
+            }
             guard !WorkspacePreview.requested else { return }
         #endif
         guard !started else { return }
@@ -333,6 +348,16 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         // Loads profiles and migrates local stores before any screen reads them.
         await perform("boot")
         booted = true
+        homeMonitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor [weak self] in
+                self?.homeOnline = path.status == .satisfied
+                if path.status != .satisfied {
+                    self?.home = nil
+                    self?.homeFailed = true
+                }
+            }
+        }
+        homeMonitor.start(queue: DispatchQueue(label: "luft.home.connectivity"))
         // A notification tap that launched the app opens once the core is up.
         await PushNotifications.shared.attach(self)
         ThreadLiveActivity.shared.attach(self)
@@ -352,8 +377,20 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     }
 
     func call(_ operation: String, _ args: [String: Any] = [:]) async throws -> [String: Any] {
+        guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else {
+            throw AppClientError(message: "Home preview has no production session")
+        }
+        var operation = operation
+        var args = args
         #if targetEnvironment(simulator)
-            guard !WorkspacePreview.requested else {
+            if SettingsNavigationPreview.requested {
+                return try SettingsNavigationPreview.call(operation, args, view: &view)
+            }
+            if ModuleBuilderPreview.requested {
+                // Exercise the normal thread UI without ever consulting a saved identity.
+                args = ["action": "thread_call", "operation": operation, "args": args]
+                operation = "builder_preview"
+            } else if WorkspacePreview.requested {
                 throw AppClientError(message: "Production identity is unavailable in workspace preview")
             }
         #endif
@@ -384,7 +421,14 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
             // anyway would redraw every screen that reads it, which makes scrolling stutter.
             if next != view, next.generation > view.generation ||
                 (next.generation == view.generation && next.navigation.revision >= view.navigation.revision)
-            { view = next }
+            {
+                if next.generation != view.generation {
+                    home = nil
+                    homeGeneration = nil
+                    homeFailed = false
+                }
+                view = next
+            }
         }
         if let error = response["error"] as? String { throw AppClientError(message: error) }
         return response["data"] as? [String: Any] ?? [:]
@@ -393,6 +437,31 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     func perform(_ operation: String, _ args: [String: Any] = [:]) async {
         do { _ = try await call(operation, args) }
         catch { self.error = error.localizedDescription }
+    }
+
+    /// The workspace follows Home even while another destination is visible.
+    /// The core owns validation, expiry and the server's refresh cadence.
+    func followHome() async {
+        let expected = view.generation
+        var manual = homeRefresh != consumedHomeRefresh
+        consumedHomeRefresh = homeRefresh
+        while !Task.isCancelled {
+            do {
+                let answer = try await call(manual ? "refresh_home" : "home", ["if_generation": expected])
+                guard !Task.isCancelled, expected == view.generation, homeOnline else { return }
+                manual = false
+                homeGeneration = expected
+                home = answer
+                homeFailed = false
+                try await Task.sleep(for: .seconds(answer["refresh_after_seconds"] as? Double ?? 60))
+            } catch {
+                guard !Task.isCancelled, expected == view.generation else { return }
+                // A transient failure must not replace a still-valid briefing with a syncing screen.
+                // HomeView continues to enforce the core-supplied expiry at display time.
+                homeFailed = true
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
     }
 
     func signIn(server: String, provider: String) async {
@@ -441,6 +510,9 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         var arguments: [String: Any] = ["id": id]
         if let accountHandle { arguments["account_handle"] = accountHandle }
         let data = try await call("authorize_mcp_server", arguments)
+        #if os(iOS) && targetEnvironment(simulator)
+            if SettingsNavigationPreview.requested { return }
+        #endif
         guard let text = data["url"] as? String, let url = URL(string: text) else {
             throw AppClientError(message: String(localized: "Sign-in could not be started."))
         }

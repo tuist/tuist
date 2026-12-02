@@ -199,8 +199,9 @@ test_limits_follow_the_attached_capacity() {
   export VOLUME_BLOCKS=48828125
   module_env=$(activate module --size 50gb 2>"$work/err") || fail 'module activation failed'
   eq "TUIST_XDG_CACHE_HOME=$MANAGED_MODULE_CACHE"$'\n'"TUIST_CACHE_MAX_BYTES=40000000000" "$module_env"
-  grep -q 'holds 50.0 GB; the cache is limited to 40.0 GB' "$work/err" || fail 'no record of the limit'
-  activate xcode --size 50gb >/dev/null 2>&1 || fail 'xcode activation failed'
+  grep -qx "The Tuist module cache volume's capacity is 50.0 GB; the cache is pruned to stay under 40.0 GB." "$work/err" || fail 'no record of the limit'
+  activate xcode --size 50gb >/dev/null 2>"$work/err" || fail 'xcode activation failed'
+  grep -qx "The Xcode compilation cache volume's capacity is 50.0 GB; the cache is pruned to two generations of at most 20.0 GB each." "$work/err" || fail 'no record of the xcode limit'
   grep -qx "COMPILATION_CACHE_LIMIT_SIZE = 20000000000" "$MANAGED_XCCONFIG" || fail 'xcconfig limit does not follow the capacity'
   grep -qx "COMPILATION_CACHE_CAS_PATH = $MANAGED_XCODE_CACHE" "$MANAGED_XCCONFIG" || fail 'xcconfig lost the store path'
   eq 20000000000 "$(managed_xcode_cache_limit)"

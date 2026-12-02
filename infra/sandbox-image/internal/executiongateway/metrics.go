@@ -28,6 +28,8 @@ type metrics struct {
 	records          *prometheus.CounterVec
 	logCopies        *prometheus.CounterVec
 	logBytes         prometheus.Counter
+	// deadlines counts actions the executor gave up on at its session deadline.
+	deadlines prometheus.Counter
 }
 
 func newMetrics(registry prometheus.Registerer) *metrics {
@@ -75,8 +77,12 @@ func newMetrics(registry prometheus.Registerer) *metrics {
 			Name: "reapi_gateway_action_log_copy_bytes_total",
 			Help: "Bytes of action logs copied to the server's object storage.",
 		}),
+		deadlines: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "reapi_gateway_action_deadlines_total",
+			Help: "Finished actions that came back DEADLINE_EXCEEDED with no result: the executor's 12-minute session deadline expired while the action was still reading inputs or writing outputs. A command that runs too long is killed at its own timeout and returns a result (exit 124), so this counts stuck remote execution I/O, never slow commands.",
+		}),
 	}
-	registry.MustRegister(m.executions, m.duration, m.streams, m.prefetches, m.prefetchDuration, m.publications, m.phases, m.records, m.logCopies, m.logBytes)
+	registry.MustRegister(m.executions, m.duration, m.streams, m.prefetches, m.prefetchDuration, m.publications, m.phases, m.records, m.logCopies, m.logBytes, m.deadlines)
 	return m
 }
 

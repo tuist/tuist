@@ -231,6 +231,7 @@ defmodule LuftServer.Threads.Host do
          {:ok, client_opts} <- Provider.client_opts(thread),
          {:ok, builtin} <- TuistTools.tools(thread, message, run),
          {:ok, context} <- prepare(thread, run) do
+      Threads.workspace_prepared(run)
       if is_map(context), do: send(host, {:workspace, context})
       current = if is_map(context), do: context.thread, else: thread
       current = Threads.history(current, owner_scope)
@@ -263,7 +264,8 @@ defmodule LuftServer.Threads.Host do
 
   defp prepare(thread, run, attempts) do
     case Workspace.prepare(thread, run) do
-      {:error, reason} when reason in [:workspace_busy, :sandbox_account_busy] and attempts > 1 ->
+      {:error, reason}
+      when reason in [:workspace_busy, :sandbox_account_busy, :no_capacity] and attempts > 1 ->
         Process.sleep(2_000)
         prepare(thread, run, attempts - 1)
 
@@ -560,6 +562,28 @@ defmodule LuftServer.Threads.Host do
       ),
       {AskUser, run: run}
     ]
+
+    base =
+      if run.kind == "ship_prompt" do
+        base ++
+          [
+            Condukt.tool(
+              name: "publish_changes",
+              description:
+                "Prepare publication of this thread's current changes to its configured repository and destination after following the organization's Ship prompt. The owner's Ship invocation authorizes publication without another diff approval. Run checks first and make this your last workspace action: later changes invalidate the snapshot. Publication starts only after this run finishes successfully. Repeated calls keep the same snapshot, never push twice. This does not deploy or create a pull request.",
+              parameters: %{type: "object", properties: %{}, additionalProperties: false},
+              call: fn _, _ ->
+                case Threads.publish_changes(run) do
+                  {:ok, result} -> {:ok, Jason.encode!(result)}
+                  error -> error
+                end
+              end,
+              replay_safe: true
+            )
+          ]
+      else
+        base
+      end
 
     base = base ++ Authoring.tools(run)
     if Cards.available?(), do: base ++ [card(run)], else: base

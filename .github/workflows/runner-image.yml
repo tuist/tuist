@@ -90,6 +90,9 @@ jobs:
           if [ "$STACKED" = "true" ]; then
             export PATH="$PWD/stacked-tart:$PATH"
           fi
+          # Xcode bundles need the bigger job disk, as in runner-image-release.yml.
+          DISK_SIZE_GB=200
+          case "$XCODE" in bundle-*) DISK_SIZE_GB=240 ;; esac
           # `runner_version` is passed only when the dispatch input is
           # non-empty; otherwise packer falls back to the Renovate-tracked
           # default in runner.pkr.hcl. Duplicating that default here is how
@@ -98,6 +101,7 @@ jobs:
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
             -var "stacked=${STACKED}" \
+            -var "disk_size_gb=${DISK_SIZE_GB}" \
             ${RUNNER_VERSION_OVERRIDE:+-var runner_version=$RUNNER_VERSION_OVERRIDE} \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"

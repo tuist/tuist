@@ -80,6 +80,14 @@ defmodule LuftServerWeb.Router do
     get "/organizations", OrganizationsController, :index
     post "/organizations", OrganizationsController, :create
 
+    get "/accounts/:account_handle/home", AttentionHomeController, :show, log: false
+    post "/accounts/:account_handle/home", AttentionHomeController, :refresh, log: false
+
+    get "/accounts/:account_handle/prompts", PromptsController, :index, log: false
+    get "/accounts/:account_handle/prompts/:name", PromptsController, :show, log: false
+    put "/accounts/:account_handle/prompts/:name", PromptsController, :update, log: false
+    delete "/accounts/:account_handle/prompts/:name", PromptsController, :delete, log: false
+
     get "/accounts/:account_handle/collections", CollectionsController, :index, log: false
 
     post "/accounts/:account_handle/collections/:collection/query", CollectionsController, :query,
@@ -120,7 +128,9 @@ defmodule LuftServerWeb.Router do
       post "/:id/records/:message_id/action", RecordsController, :execute, log: false
       post "/:id/messages", ThreadsController, :message, log: false
       post "/:id/reauthorize", ThreadsController, :reauthorize, log: false
+      post "/:id/retry-workspace", ThreadsController, :retry_workspace, log: false
       patch "/:id", ThreadsController, :update, log: false
+      post "/:id/ship-prompt", ThreadsController, :ship_prompt, log: false
       post "/:id/ship-preview", ThreadsController, :ship_preview, log: false
       post "/:id/ship", ThreadsController, :ship, log: false
       post "/:id/ship-reconcile", ThreadsController, :reconcile_ship, log: false

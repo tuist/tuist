@@ -10,10 +10,12 @@
   write-through calls; sorted account key-share locks alone do not order the
   subsequent rollup/lifecycle writes.
 
-- `kura_positive_fence` is default off and changes both `servingMode` and the
-  manifest revision. Controller activation is sticky: disabling the account
-  flag cannot remove the serving rollback floor or restore legacy selection.
-  See [serving authority](../../../../../infra/kura-controller/serving-authority.md).
+- `kura_replica_spread` is default off. In a region with no
+  `replica_spread_topology_key` it renders `replicaSpreadTopologyKey:
+  kubernetes.io/hostname` with a `+host-spread` revision (`Regions.host_spread?/2`),
+  and capacity treats each node as its own spread value for that account. The
+  controller then rebuilds a colocated standby on another host, or holds it
+  while none can take it. Unflagged accounts keep their manifest and revision.
 
 - Capacity counts every node-local volume on a region's nodes that no claim is bound to (a quarantined replica's retained volume, a Released volume awaiting deletion) at its provisioned size, in the region total and in the node's headroom. No pod requests that disk, so the scheduler would otherwise hand it out again. Failing to list volumes leaves the reading unknown, the same as failing to list pods.
 
@@ -55,7 +57,7 @@
 
 - Usage events carry the `origin` Kura read off the cache token that authorized them (managed nodes only; self-hosted reports are stripped). `Origins.refresh_hits/1` rolls public-region hits per account-origin-day into `kura_origin_rollups.hit_count` on the claim-sizing refresh, replacing the column rather than adding to it, so it never disturbs the additive run and resolution counts. The server also stamps `cache_origin` (`RemoteIp.origin/1`) on session, refresh and OIDC-exchanged JWTs, because CLIs before the module cache's REAPI client exchanged its credential, and opaque project tokens on any client that does not exchange, never carry one. The CLI's HTTP and REAPI cache clients and the Gradle plugin's build cache exchange their credential through `POST /api/cache/token`. For flagged accounts where at least half the window's hits carry an origin, origin hits (mapped through `OriginMap`) are the only evidence for expansion and for moving the primary to a region the account does not hold; expansion needs a tenth of the attributed hits or four times the retirement rate against the region's projected reservation. Private runner-cache hits never count.
 
-- Rollout convergence leaves out servers whose `KuraInstance` reports `status.imageHold` (a positively fenced instance's runtime pin or manual replacement, or a replica recovery's hold): the controller never converges them alone, so they would hold every wave open until the deadline paused the fleet. `RolloutServer.held_reason` records the hold from each tick's health read; an unreadable read keeps the previous verdict. A held server is never evidence: the canary wave must converge one server of its own, and a rollout whose scope is all held does not complete. Completing a rollout cancels held servers' open deployments so the next rollout can mint one. A server whose hold clears rejoins convergence and the gate. Unannotated operator `OnDelete` is not a hold and still pauses the rollout.
+- Rollout convergence leaves out servers whose `KuraInstance` reports `status.imageHold` (a positively fenced instance's runtime pin or manual replacement, a replica recovery's hold, or a required replica spread its pool has too few hosts for): the controller never converges them alone, so they would hold every wave open until the deadline paused the fleet. `RolloutServer.held_reason` records the hold from each tick's health read; an unreadable read keeps the previous verdict. A held server is never evidence: the canary wave must converge one server of its own, and a rollout whose scope is all held does not complete. Completing a rollout cancels held servers' open deployments so the next rollout can mint one. A server whose hold clears rejoins convergence and the gate. Unannotated operator `OnDelete` is not a hold and still pauses the rollout.
 
 - `TUIST_KURA_LVM_REGIONS` selects regions whose nodes have been prepared
   for LVM. It enables encryption for every account in each enrolled region and

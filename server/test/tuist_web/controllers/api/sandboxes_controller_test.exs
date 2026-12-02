@@ -10,6 +10,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
@@ -118,6 +119,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       for {reason, status, hint} <- [
             {:no_capacity, 503, ["admission"]},
             {{:host_busy, :ci}, 503, ["admission"]},
+            {:not_connected, 503, ["admission"]},
             {:sandbox_concurrency_limit, 429, ["admission"]},
             {:sandbox_account_busy, 409, ["admission"]},
             {:locked, 409, ["admission"]},
@@ -532,8 +534,10 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     test "creates, inspects, runs commands in, pauses, resumes and deletes a sandbox", %{conn: conn, account: account} do
       stub(Capacity, :place, fn %{template: "default"} -> {:ok, "node-a"} end)
+      # Resume admission budgets only a node it can see; this one reports nothing to budget.
+      stub(Nodes, :await_lookup, fn "node-a" -> {:ok, self(), %{}} end)
 
-      expect(Nodes, :call, fn "node-a", "create", %{vcpus: 16, memory_mb: 8192}, _opts ->
+      expect(Nodes, :call, fn "node-a", "create", %{vcpus: 16, memory_mb: 16_384, memory_request_mb: 8192}, _opts ->
         {:ok, %{"template_tag" => "sha-1"}}
       end)
 
@@ -938,6 +942,53 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       {_id, env} = command_env(conn, account, Repo.reload!(sandbox), %{command: "true", env: %{"TUIST_URL" => "x"}})
       assert env["TUIST_URL"] == "x"
       assert env["TUIST_OIDC_TOKEN"] != token
+    end
+
+    test "a repository Mac's background boot signs it in with the CI grant and starts the compilation cache proxy", %{
+      conn: conn
+    } do
+      {_conn, account} = member_conn(conn, :user)
+
+      sandbox =
+        sandbox_fixture(
+          account: account,
+          state: :running,
+          node_name: "node-a",
+          platform: :darwin,
+          repository: "tuist/tuist"
+        )
+
+      test = self()
+
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Sandboxes, :hold_host_residency, fn _sandbox, _residency -> :ok end)
+
+      stub(Sandboxes, :exec_running, fn _sandbox, _argv, opts ->
+        send(test, {:env, opts[:env]})
+        {:ok, %{exit_code: 0}}
+      end)
+
+      # The proxy's agent exited at login without a session, so the command
+      # stores one and then starts the agent. Its creator may hold only the
+      # `mcp` preset, so the Mac signs in with its snapshot build's CI grant.
+      assert {:ok, _command} = Devices.boot_in_background(sandbox)
+      assert_received {:env, env}
+      assert "tuist-sandbox-" <> _ = token = env["TUIST_OIDC_TOKEN"]
+      # It generates the project from source, as the snapshot's build did.
+      assert env["TUIST_GENERATE_CACHE_PROFILE"] == "none"
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(json_response(exchange(token), :ok)["access_token"])
+      assert claims["sub"] == to_string(account.id)
+      assert claims["scopes"] == ["ci"]
+
+      assert env["TUIST_COMMAND"] =~
+               ~r/"\$tuist" auth token .*launchctl kickstart "gui\/\$\(id -u\)\/tuist.cas-proxy".*xcrun simctl boot/s
+
+      # A Mac created for no repository gets no credential.
+      bare = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      assert {:ok, _command} = Devices.boot_in_background(bare)
+      assert_received {:env, env}
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+      refute Map.has_key?(env, "TUIST_GENERATE_CACHE_PROFILE")
     end
 
     test "a command's credential is never broader than its starter's cache access", %{conn: conn} do

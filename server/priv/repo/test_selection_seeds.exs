@@ -18,9 +18,9 @@
 #     (`test_runs.test_impact_run_id`): the rules select a test whose test
 #     file changed (`test_file_changed`), that failed at the baseline
 #     (`failed_last_run`), that has no evidence (`no_evidence`), whose
-#     evidence executed a changed file (`impacted`) or whose module owns a
-#     changed resource (`owned_without_evidence`), and skip the rest of the
-#     baseline's tests in the requested modules; a changed tracked file and a
+#     evidence executed a changed file (`impacted`), and skip the rest of
+#     the baseline's tests in the requested modules (a changed resource no
+#     evidence includes selects nothing); a changed tracked file and a
 #     few others fall back; some runs are sharded, packed by duration, with a
 #     shard plan that points to the impact run;
 #   - a selected run stores its decision as coverage-based test selection
@@ -56,18 +56,6 @@ defmodule TestSelectionSeed do
   def tracked?(path),
     do: path in ["Package.resolved", "Project.swift", "Tuist.swift"] or String.ends_with?(path, ".xcconfig")
 
-  def resource?(path), do: String.ends_with?(path, [".strings", ".xcassets", ".json", ".storyboard", ".xib"])
-
-  # The test target a resource belongs to, by the feature directory it sits
-  # in: `Sources/Features/Search/Resources/…` is `SearchTests`'s.
-  def resource_module(path) do
-    case Path.split(path) do
-      ["Sources", "Features", feature | _rest] -> feature <> "Tests"
-      ["Sources", target | _rest] -> target <> "Tests"
-      _ -> nil
-    end
-  end
-
   # Non-code changes and a test file change, on files the baseline's
   # evidence knows: a feature's strings, a doc, one of the tests' own files
   # and, now and then, `Package.resolved`.
@@ -88,13 +76,13 @@ defmodule TestSelectionSeed do
       if(features != [] and h({sha, :resource}, 3) == 0,
         do: [
           {"Sources/Features/#{Enum.at(features, h({sha, :feature}, length(features)))}/Resources/Localizable.strings",
-           "modified"}
+           "M"}
         ],
         else: []
       ),
-      if(h({sha, :doc}, 4) == 0, do: [{"docs/testing.md", "modified"}], else: []),
-      if(test && h({sha, :test_file}, 3) == 0, do: [{"Tests/#{test.module}/#{test.suite}.swift", "modified"}], else: []),
-      if(h({sha, :tracked}, 11) == 0, do: [{"Package.resolved", "modified"}], else: [])
+      if(h({sha, :doc}, 4) == 0, do: [{"docs/testing.md", "M"}], else: []),
+      if(test && h({sha, :test_file}, 3) == 0, do: [{"Tests/#{test.module}/#{test.suite}.swift", "M"}], else: []),
+      if(h({sha, :tracked}, 11) == 0, do: [{"Package.resolved", "M"}], else: [])
     ])
   end
 
@@ -119,7 +107,7 @@ defmodule TestSelectionSeed do
     packed
   end
 
-  @rules ~w(tracked_files test_file_changed failed_last_run no_evidence impacted owned_without_evidence unaffected)
+  @rules ~w(tracked_files test_file_changed failed_last_run no_evidence impacted unaffected)
 
   # Per rule, in order, how many tests it selected and skipped, and its
   # verdict.
@@ -270,9 +258,9 @@ impact_for = fn head, baseline ->
     |> Enum.flat_map(fn path ->
       case {Map.get(before, path), Map.get(after_, path)} do
         {same, same} -> []
-        {nil, _blob} -> [{path, "added"}]
-        {_blob, nil} -> [{path, "deleted"}]
-        _changed -> [{path, "modified"}]
+        {nil, _blob} -> [{path, "A"}]
+        {_blob, nil} -> [{path, "D"}]
+        _changed -> [{path, "M"}]
       end
     end)
 
@@ -280,19 +268,13 @@ impact_for = fn head, baseline ->
   changed = MapSet.new(changes, &elem(&1, 0))
   tracked = Enum.find_value(changes, fn {path, _status} -> if TestSelectionSeed.tracked?(path), do: path end)
 
-  resources =
-    for {path, _status} <- changes, TestSelectionSeed.resource?(path), into: %{} do
-      {TestSelectionSeed.resource_module(path), path}
-    end
-
   changed_files =
     Enum.map(changes, fn {path, status} ->
       %{
         path: path,
         status: status,
         blob: Map.get(after_, path, ""),
-        affected_modules:
-          if(TestSelectionSeed.resource?(path), do: List.wrap(TestSelectionSeed.resource_module(path)), else: [])
+        affected_modules: []
       }
     end)
 
@@ -308,7 +290,6 @@ impact_for = fn head, baseline ->
           MapSet.member?(baseline.failed, test.test_case_id) -> {"failed_last_run", ""}
           TestSelectionSeed.h({baseline.sha, test.test_case_id}, 70) == 0 -> {"failed_last_run", ""}
           matched -> {"impacted", matched}
-          Map.has_key?(resources, test.module) -> {"owned_without_evidence", resources[test.module]}
           true -> nil
         end
 
@@ -652,9 +633,9 @@ checkpoints =
       IngestRepo.query!(
         """
         INSERT INTO test_impact_snapshot_files (project_id, snapshot_id, path, is_test, tests, suite_tests,
-          target_tests, expires_at)
+          expires_at)
         SELECT {project_id:Int64}, {snapshot_id:UUID}, f.1, startsWith(f.1, 'Tests/'), bitmapBuild(f.2),
-          bitmapBuild(emptyArrayUInt32()), bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
+          bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
         FROM (SELECT arrayJoin(arrayZip({paths:Array(String)}, {tests:Array(Array(UInt32))})) AS f)
         """,
         Map.merge(params, %{"paths" => Enum.map(files, &elem(&1, 0)), "tests" => Enum.map(files, &elem(&1, 1))})

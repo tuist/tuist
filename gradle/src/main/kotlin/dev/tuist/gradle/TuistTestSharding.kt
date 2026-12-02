@@ -14,6 +14,8 @@ import org.gradle.api.configuration.BuildFeatures
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.logging.Logging
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.MapProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
 import org.gradle.api.provider.ValueSource
@@ -64,7 +66,8 @@ class TuistTestShardingService(
         shardMax: Int,
         shardMin: Int?,
         shardMaxDuration: Int?,
-        gradleBuildId: String? = null
+        gradleBuildId: String? = null,
+        testImpactRunId: String? = null
     ): ShardPlan {
         val body = CreateShardPlanParams1(
             reference = reference,
@@ -74,7 +77,8 @@ class TuistTestShardingService(
             shardMax = shardMax,
             shardMaxDuration = shardMaxDuration,
             granularity = CreateShardPlanParams1.Granularity.suite,
-            gradleBuildId = gradleBuildId?.let(UUID::fromString)
+            gradleBuildId = gradleBuildId?.let(UUID::fromString),
+            testImpactRunId = testImpactRunId?.let(UUID::fromString)
         )
 
         // Replayable: the server serves the latest plan created for a reference, and a replay
@@ -176,7 +180,8 @@ abstract class TuistShardValueSource : ValueSource<Shard, TuistShardValueSource.
             downloadUrls = emptyList(),
             downloadUrl = null,
             // Gradle 8's isolation codec does not preserve Gson's LinkedTreeMap entries.
-            suites = shard.suites.mapValues { it.value.toList() }.toMap()
+            suites = shard.suites.mapValues { it.value.toList() }.toMap(),
+            skippedTests = shard.skippedTests?.toList()
         )
     }
 }
@@ -262,6 +267,21 @@ abstract class TuistPrepareTestShardsTask : DefaultTask() {
     @get:Internal
     abstract val buildInsightsService: Property<BuildService<*>>
 
+    /** Whether the plan selects its tests by coverage first, and then plans only the suites with selected tests. */
+    @get:Input
+    @get:Optional
+    abstract val testSelection: Property<Boolean>
+
+    @get:Internal
+    abstract val rootProjectName: Property<String>
+
+    /** Each module and, joined by newlines, its test source directories relative to the root project's. */
+    @get:Internal
+    abstract val moduleTestDirectories: MapProperty<String, String>
+
+    @get:Internal
+    abstract val trackedFiles: ListProperty<String>
+
     @TaskAction
     fun execute() {
         val shardingService = createShardingService()
@@ -290,6 +310,23 @@ abstract class TuistPrepareTestShardsTask : DefaultTask() {
 
         val gradleBuildId = (buildInsightsService.orNull as? TuistBuildInsightsService)?.buildId
 
+        // The decision is made once, here: the shards read their skip lists and the impact run with
+        // their shard. Only a selection is planned from; a fallback plans as without one.
+        val testImpactRunId = if (testSelection.getOrElse(false)) {
+            val outcome = TestSelectionInvocation(
+                serverUrl = serverUrl,
+                project = tuistProject,
+                useEnvironmentProxy = useEnvironmentProxy,
+                rootDirectory = rootDirectory.get().asFile,
+                rootProjectName = rootProjectName.get(),
+                moduleTestDirectories = moduleTestDirectories.get().mapValues { it.value.split('\n').filter(String::isNotEmpty) },
+                trackedFiles = trackedFiles.get()
+            ).decide(modules)
+            TestSelectionInvocation.log(outcome, logger)
+            // Whatever the outcome, as the CLI sends it: the server links a fallback's shards to it too.
+            outcome.recordedRunId
+        } else null
+
         val response = shardingService.createShardPlan(
             reference = reference,
             modules = modules,
@@ -297,7 +334,8 @@ abstract class TuistPrepareTestShardsTask : DefaultTask() {
             shardMax = shardMax,
             shardMin = shardMin,
             shardMaxDuration = shardMaxDuration,
-            gradleBuildId = gradleBuildId
+            gradleBuildId = gradleBuildId,
+            testImpactRunId = testImpactRunId
         )
 
         logger.lifecycle("Tuist: Shard plan created — reference=$reference, shards=${response.shardCount}")
@@ -408,6 +446,11 @@ abstract class TuistPrepareTestShardsTask : DefaultTask() {
     }
 }
 
+/** Filled once every project is configured; read when the plan task's configuration is stored. */
+private class ModuleDependents {
+    @Volatile var value: Map<String, List<String>> = emptyMap()
+}
+
 internal fun testModuleName(project: Project): String =
     if (project.path == ":") project.name else project.path
 
@@ -430,6 +473,10 @@ abstract class TuistTestShardingPlugin @Inject constructor(
             val moduleDescriptors = project.configurations.resolvable("tuistTestModuleDescriptors") {
                 extendsFrom(moduleDependencies.get())
             }
+            val selects = config.testSelection &&
+                TestSelectionSupport.supported(buildFeatures, project.gradle.startParameter.isConfigureOnDemand)
+            val dependents = ModuleDependents()
+            if (selects) project.gradle.projectsEvaluated { dependents.value = ModuleTestDirectories.of(project) }
             project.tasks.register("tuistPrepareTestShards", TuistPrepareTestShardsTask::class.java) {
                 group = "tuist"
                 description = "Create a shard plan on the Tuist server from the test suites recorded for the projects' test tasks"
@@ -449,6 +496,12 @@ abstract class TuistTestShardingPlugin @Inject constructor(
                 providers.gradleProperty("tuistShardMin").orNull?.toIntOrNull()?.let { shardMin = it }
                 providers.gradleProperty("tuistShardMaxDuration").orNull?.toIntOrNull()?.let { shardMaxDuration = it }
                 providers.environmentVariable("TUIST_SHARD_REFERENCE").orNull?.let { shardReference = it }
+                if (selects) {
+                    testSelection.set(true)
+                    rootProjectName.set(config.rootProjectName)
+                    moduleTestDirectories.set(project.provider { dependents.value.mapValues { it.value.joinToString("\n") } })
+                    trackedFiles.set(config.trackedFiles)
+                }
             }
         }
 
@@ -460,6 +513,8 @@ abstract class TuistTestShardingPlugin @Inject constructor(
         // The final shard of a plan selects no modules. It runs every test task, excluding the
         // suites assigned to the other shards, so suites without history still run.
         val isCatchAll = shard.modules.isEmpty()
+        // What coverage-based test selection skipped within the shard's work.
+        val selectionSkips = shard.skippedTests?.let { TestSelectionSkips.of(it) } ?: TestSelectionSkips.NONE
         val skippedSuitesByModule = shard.skip.orEmpty()
             .groupBy({ it.substringBefore("/") }, { it.substringAfter("/") })
         if (isCatchAll) {
@@ -487,10 +542,17 @@ abstract class TuistTestShardingPlugin @Inject constructor(
             usesService(insights)
             filter.isFailOnNoMatchingTests = false
             when {
-                isCatchAll -> skippedSuites.forEach { filter.excludeTestsMatching(it) }
+                // Excluding a class also excluded its nested classes up to Gradle 9.2; Gradle 9.9
+                // keeps running them, so they are excluded by name too. Including a class still
+                // includes them.
+                isCatchAll -> skippedSuites.forEach {
+                    filter.excludeTestsMatching(it)
+                    filter.excludeTestsMatching("$it\$*")
+                }
                 moduleSuites.isEmpty() -> onlyIf("Tuist shard $shardIndex has no test suites in $moduleName") { false }
                 else -> moduleSuites.forEach { filter.includeTestsMatching(it) }
             }
+            selectionSkips.apply(this, moduleName)
             doFirst {
                 insights.get().apply {
                     shardPlanId = shard.shardPlanId.toString()

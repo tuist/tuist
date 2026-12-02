@@ -64,6 +64,25 @@ defmodule Atlas.TuistAcquisitionTest do
     assert funnel.sources == ["chatgpt.com", "news.ycombinator.com", "newsletter"]
   end
 
+  test "counts only the requested site's landings and measures signups for tuist.dev alone" do
+    test_pid = self()
+
+    ch_query = fn sql, opts ->
+      send(test_pid, {:landings, sql, opts[:params]["site"]})
+      ch_query(@landings).(nil, nil)
+    end
+
+    assert {:ok, tuist} = funnel([], @signups, ch_query: ch_query)
+    assert_received {:landings, sql, "tuist.dev"}
+    assert sql =~ "site = {site:String}"
+    assert tuist.totals.signups == 17
+
+    assert {:ok, struo} = funnel([], @signups, ch_query: ch_query, site: "struo.run")
+    assert_received {:landings, _sql, "struo.run"}
+    assert struo.totals == %{landings: 105, signups: 0, attributed_signups: 0, customers: 0}
+    assert struo.subscriptions == []
+  end
+
   test "totals the equally long window before for trends, without charting or listing it" do
     earlier = [
       %{"day" => "2026-08-30", "source" => "chatgpt.com", "medium" => "", "campaign" => "", "c" => 7},

@@ -45,6 +45,37 @@ projectAccess:
   returnToAllowlist:
     - https://tuist.dev
 
+# Enterprise customers' named contacts page Tuist's on-call engineer by
+# mentioning the Tuist On-call Slack app in their shared Slack Connect
+# channel (see `TuistOps.Paging`). Off by default; enabling it also
+# requires the `irm_api_token`, `oncall_slack_signing_secret` and
+# `oncall_slack_bot_token` fields in the TUIST_OPS_BOT item.
+#
+# customers: list of
+#   - name: Customer          # shown to on-call and in replies
+#     slackChannelId: C...    # the shared channel
+#     contacts:               # only these Slack user IDs can page
+#       - slackUserId: U...
+#         name: Person Name
+paging:
+  enabled: false
+  irm:
+    # The stack's OnCall API URL, from IRM → Settings → API tokens.
+    apiUrl: ""
+    # Grafana IRM team to page, through its Direct Paging integration.
+    teamId: ""
+  customers: []
+
+# Approved SSH from Amp orbs to macOS hosts (`TuistOps.HostSSH`, Atlas'
+# `request_host_ssh`). tuist-ops signs each orb's throwaway key with the
+# host SSH CA. Enabling it requires the `host_ssh_ca_key` field in the
+# TUIST_OPS_BOT item: an unencrypted OpenSSH Ed25519 private key
+# (`ssh-keygen -t ed25519 -N '' -C tuist-host-ssh-ca`). Its public half
+# goes in the tuist chart's `macosFleet.hostSSH.caPublicKey`. Off, every
+# certificate request fails.
+hostSSH:
+  enabled: false
+
 # Internal name used by the tailscale operator to expose this
 # Service as a tailnet device. Pomerium pods in workload clusters
 # dial this hostname through their cluster's tailscale-egress

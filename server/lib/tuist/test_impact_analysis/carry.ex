@@ -7,17 +7,9 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   from, and says which tests an impact run skipped (`skipped_tests/2`). Tests
   and lines come from the snapshots' tables (`test_impact_snapshot_*`,
   `test_impact_line_*`, `test_impact_run_decisions`), never from the runs'
-  `test`, `suite` and `target` evidence in `coverage_files`, which expires
+  `test` and `suite` evidence in `coverage_files`, which expires
   long before the snapshots do; blobs come from the runs' reports (their
   `run` scope, through `context.run_blobs`).
-
-  A test module selective testing skipped carries whole from the snapshot of
-  the run recorded under the hash it was skipped with
-  (`Tuist.Tests.Coverage.TargetSources`), or of a baseline run that hashed
-  it the same way: the module's processes' lines there. Once that snapshot
-  has expired, a checkpoint that copied the module under the same hash
-  stands in for it. The hash covers the module's sources and dependencies,
-  so its files aren't compared blob by blob.
 
   A test coverage-based test selection skipped carries from the snapshot
   whose evidence decided it (`Tuist.TestImpactAnalysis.Decision`): the
@@ -27,7 +19,8 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   that's not evaluated again. Once that snapshot has expired, the test is
   evaluated as any other.
 
-  Any other skipped test carries from the checkpoint at its scheme's
+  Any other skipped test, a test of a target selective testing skipped by
+  its hash included, carries from the checkpoint at its scheme's
   baseline (the checkpoint selection would decide from at the commit, which
   `Reported` resolves) when none of the files it or its suite's setup
   executed changed between that commit and this one: the same bitmap check
@@ -37,8 +30,8 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   are unchanged since that run.
 
   All keep `Reported`'s guards: the evidence holds lines for every file that
-  counts, and, but for a decided test or a module carried by hash, the test
-  passed there and the tracked files are the same (`context.validity`).
+  counts, and, but for a decided test, the test passed there and the
+  tracked files are the same (`context.validity`).
   """
   import Ecto.Query
 
@@ -48,40 +41,28 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   alias Tuist.TestImpactAnalysis.Snapshots
   alias Tuist.Tests
   alias Tuist.Tests.Coverage.ExcludedPaths
-  alias Tuist.Tests.Coverage.Xcode
 
   @doc """
-  The carried units of the skipped tests, as `Reported` uses them (`kind`,
-  `key`, `module`, `tests`, `run_id`, `source`), and why each of the others
-  isn't carried, by test case id or `{:module, name}`. A test the snapshot
-  has no evidence for gets no reason, so `Reported` explains it by what its
-  ancestors collected.
+  The carried units of the skipped tests, as `Reported` uses them (`key`,
+  `module`, `tests`, `run_id`, `source`), and why each of the others
+  isn't carried, by test case id. A test the snapshot has no evidence for
+  gets no reason, so `Reported` explains it by what its ancestors
+  collected.
 
-  `context` holds `project`, `repository_id`, `sha`, `hits` (the modules
-  skipped by hash, `%{name, hash}`), `indexed` (the run each hit module was
-  recorded under with its hash, `Tuist.Tests.Coverage.TargetSources`),
-  `baseline` (the baseline's runs, with
+  `context` holds `project`, `repository_id`, `sha`, `baseline` (the
+  baseline's runs, with
   `git_commit_sha`, `scheme`, `depth` and their `checkpoint`), `impact_run_ids` (the commit's
   runs' impact runs), `excluded` (a compiled
   `Tuist.Tests.Coverage.ExcludedPaths` pattern), `blobs` (the blob of every
   file the commit's runs reported), `run_blobs` and `blobs_now`, functions
   from run ids to the blobs those runs reported and from paths to their
   blobs at the commit, `blobs_then`, from a commit and paths to their blobs
-  at that commit, `validity`, a function from a commit to `:ok` or
-  why its evidence doesn't hold here, and `only_hashed`, true when the commit's own tracked-file change leaves only
-  modules carried by their hash to carry.
+  at that commit, and `validity`, a function from a commit to `:ok` or
+  why its evidence doesn't hold here.
   """
   def units(%{repository_id: repository_id}, _skipped) when repository_id in [nil, 0], do: {[], %{}}
 
-  def units(context, skipped) do
-    hashes = Map.new(context.hits, &{&1.name, &1.hash})
-    {in_hits, others} = Enum.split_with(skipped, &Map.has_key?(hashes, &1.module_name))
-    {target_units, target_reasons} = in_hits |> Enum.group_by(& &1.module_name) |> target_units(context, hashes)
-    carried_modules = MapSet.new(target_units, & &1.module)
-    rest = others ++ Enum.reject(in_hits, &MapSet.member?(carried_modules, &1.module_name))
-    {test_units, test_reasons} = test_units(rest, context, target_reasons)
-    {target_units ++ test_units, Map.merge(target_reasons, test_reasons)}
-  end
+  def units(context, skipped), do: test_units(skipped, context)
 
   @doc """
   The tests the impact run `run_id`'s stored decision skipped
@@ -161,8 +142,7 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   @doc """
   Where the units' lines are read from: one group per snapshot, nearest
   source first, with the units' tests as ranges of their numbers
-  (`Snapshots.idx_chunks/1`), the modules whose processes' lines carry and
-  the source the group's lines come from. Small whatever the number of
+  (`Snapshots.idx_chunks/1`) and the source the group's lines come from. Small whatever the number of
   tests, so a commit's reported coverage keeps it and reads one file's
   carried lines from it later (`lines_sql/3`).
   """
@@ -175,7 +155,6 @@ defmodule Tuist.TestImpactAnalysis.Carry do
         snapshot_id: snapshot_id,
         checkpoint_id: checkpoint_id(snapshot_units),
         idx: snapshot_units |> Enum.flat_map(& &1.lines.idx) |> Snapshots.idx_chunks(),
-        targets: snapshot_units |> Enum.flat_map(& &1.lines.targets) |> Enum.uniq(),
         source: unit.source
       }
     end)
@@ -209,8 +188,6 @@ defmodule Tuist.TestImpactAnalysis.Carry do
             "snapshot_id_#{key}" => group.snapshot_id,
             "checkpoint_id_#{key}" => group.checkpoint_id,
             "idx_#{key}" => chunk,
-            # Modules are read once, with the group's first chunk of tests.
-            "targets_#{key}" => if(i == 0, do: group.targets, else: []),
             "source_run_#{key}" => group.source.run_id || ""
           })
 
@@ -229,10 +206,10 @@ defmodule Tuist.TestImpactAnalysis.Carry do
     {"SELECT path, lines, rank, source_run FROM (#{union}) #{filter}", params}
   end
 
-  # One group's chunk of tests: the snapshot's lines of those tests, their
-  # suites' setups and the group's modules, merged per file. The tests go as
-  # ranges of their numbers, contiguous per suite and module, and ClickHouse
-  # expands them back and finds their suites' and the modules' numbers
+  # One group's chunk of tests: the snapshot's lines of those tests and their
+  # suites' setups, merged per file. The tests go as ranges of their numbers,
+  # contiguous per suite, and ClickHouse expands them back and finds their
+  # suites' numbers
   # (`Snapshots.scope_keys_sql/0`).
   defp lines_branch_sql(key, rank, paths?) do
     scope_keys =
@@ -254,9 +231,6 @@ defmodule Tuist.TestImpactAnalysis.Carry do
           SELECT test_idx FROM suite_keys WHERE (module_name, suite_name) IN (
             SELECT module_name, suite_name FROM numbering WHERE test_idx IN carried
           )
-        ))
-        OR (scope = 'target' AND test_idx IN (
-          SELECT test_idx FROM module_keys WHERE module_name IN {targets_#{key}:Array(String)}
         )))
     ),
     -- A snapshot's sets are its run's week's (one week per snapshot), read
@@ -290,156 +264,15 @@ defmodule Tuist.TestImpactAnalysis.Carry do
     """
   end
 
-  # Modules
-
-  defp target_units(by_module, _context, _hashes) when by_module == %{}, do: {[], %{}}
-
-  defp target_units(by_module, context, hashes) do
-    {indexed, rest} = Enum.split_with(by_module, fn {module, _tests} -> Map.has_key?(context.indexed, module) end)
-
-    sources =
-      indexed
-      |> Map.new(fn {module, _tests} -> {module, context.indexed[module]} end)
-      |> Map.merge(baseline_target_sources(Map.new(rest), context, hashes))
-
-    snapshots = Snapshots.for_runs(context.project.id, sources |> Map.values() |> Enum.map(& &1.run_id) |> Enum.uniq())
-    now = DateTime.utc_now()
-    live = fn snapshot -> snapshot && DateTime.after?(snapshot.expires_at, now) && snapshot end
-
-    # Once the snapshot a target was measured in has expired, a checkpoint
-    # that copied it under the same hash still holds its rows.
-    copies =
-      Snapshots.carried_copies(
-        context.project.id,
-        context.repository_id,
-        context.sha,
-        for({module, source} <- sources, !live.(snapshots[source.run_id]), do: {module, hashes[module]})
-      )
-
-    units =
-      for {module, tests} <- by_module,
-          source = sources[module],
-          snapshot = live.(snapshots[source.run_id]) || copies[{module, hashes[module]}] || snapshots[source.run_id],
-          snapshot != nil do
-        %{
-          kind: :target,
-          key: {:module, module},
-          module: module,
-          hash: hashes[module],
-          tests: tests,
-          snapshot_id: snapshot.id,
-          checkpoint_id: snapshot.checkpoint_id,
-          lines: %{targets: [module], suites: [], idx: []},
-          run_id: source.run_id,
-          source: %{sha: source.sha, depth: source.depth, ran_at: source.ran_at, run_id: source.run_id}
-        }
-      end
-
-    failed = failed_modules(context.project.id, units)
-    {failing, units} = Enum.split_with(units, &MapSet.member?(failed, {&1.snapshot_id, &1.module}))
-    # The hash is trusted for every build input, so no tracked file is compared.
-    {kept, reasons} = guard(units, context, fn _sha -> :ok end)
-    {kept, Map.merge(Map.new(failing, &{&1.key, :test_failed}), reasons)}
-  end
-
-  # A module no run was recorded under with its hash (`context.indexed`)
-  # carries from a baseline checkpoint that holds its processes' lines when
-  # that run hashed it the same way: the run whose hashes landed after its
-  # fold, in local inspect mode.
-  defp baseline_target_sources(by_module, _context, _hashes) when by_module == %{}, do: %{}
-
-  defp baseline_target_sources(by_module, context, hashes) do
-    checkpoints = candidates(context)
-
-    by_id =
-      Map.new(checkpoints, fn {%{checkpoint: checkpoint}, sources} ->
-        {checkpoint.id, {checkpoint, sources.checkpoint.depth}}
-      end)
-
-    held =
-      if by_id == %{} do
-        []
-      else
-        # A module's rows are numbered as its lowest test (`Snapshots.scope_keys_sql/0`).
-        Snapshots.query!(
-          """
-          WITH module_keys AS (
-            SELECT snapshot_id, module_name, min(test_idx) AS test_idx FROM test_impact_snapshot_tests
-            WHERE project_id = {project_id:Int64} AND snapshot_id IN {ids:Array(UUID)}
-              AND module_name IN {modules:Array(String)}
-            GROUP BY snapshot_id, module_name
-          )
-          SELECT DISTINCT toString(k.snapshot_id), k.module_name FROM test_impact_snapshot_lines AS l
-          INNER JOIN module_keys AS k ON k.snapshot_id = l.snapshot_id AND k.test_idx = l.test_idx
-          WHERE l.project_id = {project_id:Int64} AND l.snapshot_id IN {ids:Array(UUID)} AND l.scope = 'target'
-          """,
-          %{project_id: context.project.id, ids: Map.keys(by_id), modules: Map.keys(by_module)}
-        )
-      end
-
-    run_ids = held |> Enum.flat_map(fn [id, _module] -> elem(by_id[id], 0).test_run_ids end) |> Enum.uniq()
-
-    same_hash =
-      context.project.id |> Xcode.selective_testing_hashes(run_ids) |> MapSet.new(&{&1.test_run_id, &1.name, &1.hash})
-
-    held
-    |> Enum.sort_by(fn [id, _module] -> elem(by_id[id], 1) end)
-    |> Enum.reduce(%{}, fn [id, module], sources ->
-      {checkpoint, depth} = by_id[id]
-      run_id = Enum.find(checkpoint.test_run_ids, &MapSet.member?(same_hash, {&1, module, hashes[module]}))
-
-      if run_id,
-        do:
-          Map.put_new(sources, module, %{
-            run_id: run_id,
-            sha: checkpoint.commit_sha,
-            ran_at: checkpoint.ran_at,
-            depth: depth
-          }),
-        else: sources
-    end)
-  end
-
-  # The `{snapshot_id, module}` of the units whose module had a test fail in
-  # the snapshot.
-  defp failed_modules(_project_id, []), do: MapSet.new()
-
-  defp failed_modules(project_id, units) do
-    """
-    SELECT DISTINCT toString(snapshot_id), module_name FROM test_impact_snapshot_tests FINAL
-    WHERE project_id = {project_id:Int64} AND snapshot_id IN {ids:Array(UUID)} AND module_name IN {modules:Array(String)}
-      AND status = 'failed'
-    """
-    |> Snapshots.query!(%{
-      project_id: project_id,
-      ids: units |> Enum.map(& &1.snapshot_id) |> Enum.uniq(),
-      modules: units |> Enum.map(& &1.module) |> Enum.uniq()
-    })
-    |> MapSet.new(fn [id, module] -> {id, module} end)
-  end
-
   # Tests
 
-  defp test_units([], _context, _target_reasons), do: {[], %{}}
-
-  # The commit changed a tracked file and only targets skipped by their hash
-  # carry: every test's evidence predates the change, so none is read, and a test is a gap
-  # for its target's reason, or for the change.
-  defp test_units(tests, %{only_hashed: true}, target_reasons) do
-    {[],
-     for(
-       test <- tests,
-       !Map.has_key?(target_reasons, {:module, test.module_name}),
-       into: %{},
-       do: {test.test_case_id, :tracked_file_changed}
-     )}
-  end
+  defp test_units([], _context), do: {[], %{}}
 
   # A test coverage-based test selection skipped carries from the snapshot
   # whose evidence decided it (`decided_units/2`): the decision already
   # proved its files unchanged against the checkout. Only the other tests
   # are evaluated against the baseline and the overlays.
-  defp test_units(tests, context, _target_reasons) do
+  defp test_units(tests, context) do
     {decided, tests} = decided_units(tests, context)
     {decided, decided_reasons} = guard(decided, context, fn _sha -> :ok end)
     {kept, reasons} = evaluated_units(tests, context)
@@ -577,29 +410,9 @@ defmodule Tuist.TestImpactAnalysis.Carry do
       end
 
     then = Map.merge(context.run_blobs.(layers.checkpoint.test_run_ids), overlay_blobs)
-    then = Map.merge(copied_blobs(context, layers.checkpoint, then), then)
     missing = then |> Map.keys() |> Enum.reject(&Map.has_key?(context.blobs, &1))
     now = Map.merge(context.blobs_now.(missing), context.blobs)
     for {path, blob} <- then, now[path] != blob, do: path
-  end
-
-  # The blobs of a checkpoint's files its runs didn't report: those of the
-  # targets it copied from an earlier snapshot (`carried_targets`), which
-  # its runs never executed. Their hash was the same at its commit, so their
-  # files are read at that commit.
-  defp copied_blobs(_context, %Snapshot{carried_targets: []}, _reported), do: %{}
-
-  defp copied_blobs(context, checkpoint, reported) do
-    missing =
-      """
-      SELECT DISTINCT path FROM test_impact_snapshot_files
-      WHERE project_id = {project_id:Int64} AND snapshot_id = {snapshot_id:UUID}
-      """
-      |> Snapshots.query!(%{project_id: context.project.id, snapshot_id: checkpoint.id})
-      |> Enum.map(&hd/1)
-      |> Enum.reject(&Map.has_key?(reported, &1))
-
-    context.blobs_then.(checkpoint.commit_sha, missing)
   end
 
   # Decided tests
@@ -660,14 +473,12 @@ defmodule Tuist.TestImpactAnalysis.Carry do
 
   defp decided_unit(test, snapshot, checkpoint_id, idx, source) do
     %{
-      kind: :test,
       key: test.test_case_id,
       module: test.module_name,
       tests: [Map.delete(test, :decision)],
       snapshot_id: snapshot.id,
       checkpoint_id: checkpoint_id,
       lines: %{
-        targets: [],
         suites: if(test.suite_name == "", do: [], else: [{test.module_name, test.suite_name}]),
         idx: [idx]
       },
@@ -765,13 +576,11 @@ defmodule Tuist.TestImpactAnalysis.Carry do
       end
 
     %{
-      kind: :test,
       key: test.test_case_id,
       module: test.module_name,
       snapshot_id: snapshot_id,
       checkpoint_id: checkpoint_id,
       lines: %{
-        targets: [],
         suites: if(test.suite_name == "", do: [], else: [{test.module_name, test.suite_name}]),
         idx: [test.idx]
       },
@@ -806,8 +615,8 @@ defmodule Tuist.TestImpactAnalysis.Carry do
     units
     |> Enum.group_by(& &1.snapshot_id)
     |> Enum.reduce(MapSet.new(), fn {snapshot_id, snapshot_units}, unlined ->
-      # A suite's and a module's rows are numbered as their lowest test, whose
-      # module and suite are theirs. Only the paths of the patterns without
+      # A suite's rows are numbered as its lowest test, whose module and suite
+      # are its. Only the paths of the patterns without
       # lines are read: grouping every path of the snapshot's weeks peaked at
       # 2 GiB at 200k tests while those parts were unmerged, against 130 MiB.
       rows =
@@ -820,7 +629,7 @@ defmodule Tuist.TestImpactAnalysis.Carry do
         ),
         refs AS (
           SELECT scope, test_idx, epoch, line_set FROM test_impact_snapshot_lines
-          WHERE project_id = {project_id:Int64} AND snapshot_id = {snapshot_id:UUID}
+          WHERE project_id = {project_id:Int64} AND snapshot_id = {snapshot_id:UUID} AND scope IN ('test', 'suite')
         ),
         unlined AS (
           SELECT epoch, pattern, path_id FROM test_impact_line_patterns
@@ -857,7 +666,6 @@ defmodule Tuist.TestImpactAnalysis.Carry do
         MapSet.new(rows, fn
           [_path, "test", _module, _suite, idx] -> {:test, idx}
           [_path, "suite", module, suite, _idx] -> {:suite, module, suite}
-          [_path, "target", module, _suite, _idx] -> {:target, module}
         end)
 
       for unit <- snapshot_units, Enum.any?(unit_keys(unit), &MapSet.member?(keys, &1)), into: unlined, do: unit.key
@@ -865,9 +673,7 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   end
 
   defp unit_keys(%{lines: lines}) do
-    Enum.map(lines.idx, &{:test, &1}) ++
-      Enum.map(lines.suites, fn {module, suite} -> {:suite, module, suite} end) ++
-      Enum.map(lines.targets, &{:target, &1})
+    Enum.map(lines.idx, &{:test, &1}) ++ Enum.map(lines.suites, fn {module, suite} -> {:suite, module, suite} end)
   end
 
   # The checkpoint whose numbering an overlay's units share, the zero UUID
@@ -875,7 +681,7 @@ defmodule Tuist.TestImpactAnalysis.Carry do
   defp checkpoint_id([%{checkpoint_id: id} | _units]) when is_binary(id), do: id
   defp checkpoint_id(_units), do: "00000000-0000-0000-0000-000000000000"
 
-  # Nearest first; a module carried by hash has no depth and comes last, as
+  # Nearest first; an overlay's run has no depth and comes last, as
   # `Reported` ranks its sources.
   defp source_rank(%{depth: depth, ran_at: ran_at}), do: {depth, -DateTime.to_unix(utc(ran_at), :microsecond)}
 

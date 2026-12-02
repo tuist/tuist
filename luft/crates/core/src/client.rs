@@ -75,6 +75,7 @@ mod resources;
 /// Independent instances support regression tests; the ABI uses one serialized instance.
 #[derive(Default)]
 pub struct MobileClient {
+    builder_preview: crate::builder_preview::BuilderPreview,
     workspace: crate::workspace::Workspace,
     record_workspace: crate::workspace::Workspace,
     record_context: Option<RecordContext>,
@@ -107,6 +108,12 @@ impl MobileClient {
     }
 
     pub fn call(&mut self, input: &str, host: &mut dyn Host) -> String {
+        // The scripted builder rehearsal cannot load identities or call a host.
+        if let Ok(request) = serde_json::from_str::<Value>(input)
+            && request["operation"] == "builder_preview"
+        {
+            return self.builder_preview.call(&request["args"]).to_string();
+        }
         // Explicit local connections never load, migrate, or consult the identity vault.
         if let Ok(request) = serde_json::from_str::<Value>(input)
             && request["operation"]
@@ -259,6 +266,28 @@ impl MobileClient {
                 Ok(json!({"push_unregister_failed":push_unregister_failed}))
             }
             "organizations" => self.organizations(host),
+            op @ ("home" | "refresh_home") => {
+                if args.get("if_generation").and_then(Value::as_u64) != Some(self.vault.generation)
+                {
+                    return Err("The account changed. Reopen Home.");
+                }
+                let Ok(index) = self.active() else {
+                    return Ok(crate::home::sign_in_required());
+                };
+                let server = server_url(&self.vault.profiles[index].server)?;
+                let handle = self.account(index).to_owned();
+                crate::home::call(
+                    &server,
+                    &handle,
+                    op == "refresh_home",
+                    now()?,
+                    &mut Authorized {
+                        client: self,
+                        index,
+                        host,
+                    },
+                )
+            }
             "projects" => self.projects(host),
             op @ ("releases" | "release_open" | "release_approve" | "release_merge"
             | "release_activate" | "release_close") => self.release_operation(op, args, host),
@@ -270,10 +299,19 @@ impl MobileClient {
                 self.collection_operation(op, args, host)
             }
             op @ ("threads" | "start_thread" | "thread" | "send_message" | "answer_question"
-            | "snooze_thread" | "archive_thread" | "reauthorize_thread") => {
+            | "snooze_thread" | "archive_thread" | "reauthorize_thread"
+            | "retry_workspace" | "ship_prompt" | "ship_thread" | "reconcile_ship") => {
                 let mut view = self.threads_operation(op, args, host)?;
                 crate::threads::present_stored(&mut view, now()?);
                 Ok(view)
+            }
+            "ship_preview" => {
+                if args["generation"].as_u64() != Some(self.vault.generation) {
+                    return Err("The Ship session changed. Open Ship again.");
+                }
+                let index = self.active()?;
+                let account = self.account(index).to_string();
+                self.thread_call(index, &account, "ship_preview", args, host)
             }
             // Answer from the store without the network, so screens render at once.
             op @ ("cached_threads" | "cached_thread") => {
@@ -306,6 +344,20 @@ impl MobileClient {
                     .unwrap_or(false),
             )),
             "flush_outbox" => self.flush_outbox(host),
+            // Background refresh warms the same store screens read on return, without
+            // changing selection, replaying writes or persisting the private briefing.
+            "sync" => {
+                if args["if_generation"].as_u64() != Some(self.vault.generation) {
+                    return Err("The account changed. Sync again.");
+                }
+                let inbox = self.threads_operation("threads", &json!({}), host)?;
+                let mut fresh = inbox["freshness"]["state"] == "live";
+                if let Some(id) = self.navigation.thread_id.clone() {
+                    let thread = self.threads_operation("thread", &json!({"id": id}), host)?;
+                    fresh &= thread["freshness"]["state"] == "live";
+                }
+                Ok(json!({"fresh": fresh}))
+            }
             // Pure; edges may also call `tuist_app_compose` to skip the client lock.
             "compose" => Ok(crate::compose::compose(args)),
             // The live sockets of the threads screens show (`crate::live`),
@@ -531,6 +583,27 @@ impl MobileClient {
             | "remove_mcp_server"
             | "authorize_mcp_server"
             | "complete_mcp_server") => self.mcp_servers(op, args, host),
+            "prompt_draft" => crate::prompts::draft(args),
+            op @ ("prompts" | "prompt" | "save_prompt" | "delete_prompt") => {
+                if args
+                    .get("if_generation")
+                    .is_some_and(|generation| generation.as_u64() != Some(self.vault.generation))
+                {
+                    return Err("The account changed. Reopen Saved Prompts.");
+                }
+                let index = self.active()?;
+                let server = server_url(&self.vault.profiles[index].server)?;
+                crate::prompts::call(
+                    &server,
+                    op,
+                    args,
+                    &mut Authorized {
+                        client: self,
+                        index,
+                        host,
+                    },
+                )
+            }
             "push_enable" => self.push_enable(args, host),
             "live_activity_register" => self.live_activity_register(args, host),
             "live_activity_unregister" => self.live_activity_unregister(args, host),
@@ -688,6 +761,11 @@ impl MobileClient {
     /// Runs a thread operation against the server and records it in the
     /// local store, which answers instead when the server can't be reached.
     fn threads_operation(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
+        if matches!(op, "ship_prompt" | "ship_thread" | "reconcile_ship")
+            && args["generation"].as_u64() != Some(self.vault.generation)
+        {
+            return Err("The Ship session changed. Open Ship again.");
+        }
         let index = self.active()?;
         let account = self.account(index).to_string();
         let mut args = args.clone();
@@ -708,8 +786,10 @@ impl MobileClient {
         {
             return Err("The owner must authorize future messages with their current sign-in");
         }
-        if matches!(op, "start_thread" | "send_message" | "answer_question")
-            && args.get("request_id").is_none()
+        if matches!(
+            op,
+            "start_thread" | "send_message" | "answer_question" | "ship_prompt"
+        ) && args.get("request_id").is_none()
         {
             let server = server_url(&self.vault.profiles[index].server)?;
             args["request_id"] = json!(self.threads.request_key(&server, &account, op, &args)?);
@@ -747,7 +827,10 @@ impl MobileClient {
             (Ok(view), _) => {
                 // Polls must not forget a lost answer's retry key while the
                 // person is still looking at the pending question.
-                if matches!(op, "start_thread" | "send_message" | "answer_question") {
+                if matches!(
+                    op,
+                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
+                ) {
                     self.threads.settle();
                 }
                 Ok(view)
@@ -756,7 +839,10 @@ impl MobileClient {
             // disk, a database from a newer build) mustn't turn that into an error.
             (Err(error), Ok(mut data)) => {
                 log(host, &format!("store: {error}"));
-                if matches!(op, "start_thread" | "send_message" | "answer_question") {
+                if matches!(
+                    op,
+                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
+                ) {
                     self.threads.settle();
                 }
                 data["freshness"] = json!({"state": "live"});

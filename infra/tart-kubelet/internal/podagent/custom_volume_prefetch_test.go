@@ -304,6 +304,16 @@ func TestCustomReportsTheGenerationAJobMounted(t *testing.T) {
 	if got["mounted_generation"] != nil {
 		t.Fatal("reported a mounted generation for a job that got its base", got)
 	}
+	if got["cold_reason"] != nil {
+		t.Fatal("reported a cold reason for a warm job", got)
+	}
+	slot.Warm, slot.ColdReason = false, cachevolumes.ColdNotOnHost
+	if _, err := c.report(slot, true); err != nil {
+		t.Fatal(err)
+	}
+	if got["cold_reason"] != cachevolumes.ColdNotOnHost {
+		t.Fatal("cold reason not reported", got)
+	}
 }
 
 func TestCustomMailboxQueuesTheHeadAfterAnOlderMount(t *testing.T) {

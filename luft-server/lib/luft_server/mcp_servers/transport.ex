@@ -21,6 +21,51 @@ defmodule LuftServer.MCPServers.Transport do
   @max_tools 2000
   @max_pages 10
 
+  @doc "Probes initialize without credentials using the same bounded JSON/SSE parser as RPC."
+  def probe(url) do
+    with {:ok, _} <- MCPServers.OAuth.https_uri(url),
+         {:ok, response} <-
+           HTTP.request("POST", url,
+             headers: [
+               {"content-type", "application/json"},
+               {"accept", "application/json, text/event-stream"},
+               {"mcp-protocol-version", @version}
+             ],
+             body:
+               Jason.encode!(%{
+                 jsonrpc: "2.0",
+                 id: 1,
+                 method: "initialize",
+                 params: %{
+                   protocolVersion: @version,
+                   capabilities: %{},
+                   clientInfo: %{name: "Luft", version: "1.0.0"}
+                 }
+               }),
+             receive_timeout: 10_000,
+             total_timeout: 15_000,
+             max_body_bytes: @body_limit,
+             accept_status: [200, 401],
+             into: collector(1, @body_limit)
+           ) do
+      case response.status do
+        401 ->
+          {:ok, Map.put(response, :result, nil)}
+
+        200 ->
+          with {:ok, result} <- result(response, 1, false, @body_limit),
+               true <- bounded?(result, 24, 200_000, @body_limit) do
+            {:ok, Map.put(response, :result, result)}
+          else
+            _ -> {:error, :invalid_provider_response}
+          end
+      end
+    else
+      {:error, :invalid_url} = error -> error
+      _ -> {:error, :provider_unavailable}
+    end
+  end
+
   @doc """
   Lists the server's tools. Returns `{:ok, tools, dropped}`, where `dropped`
   holds `{name, rule}` for every tool left out and why.
@@ -233,8 +278,9 @@ defmodule LuftServer.MCPServers.Transport do
            {:credentials, MCPServers.credentials(state.owner, state.id)},
          {:token, true} <-
            {:token,
-            is_binary(token) and byte_size(token) in 1..65_536 and
-              Regex.match?(~r/\A[\x21-\x7E]+\z/, token)},
+            is_nil(token) or
+              (is_binary(token) and byte_size(token) in 1..65_536 and
+                 Regex.match?(~r/\A[\x21-\x7E]+\z/, token))},
          {:https, {:ok, _}} <- {:https, MCPServers.OAuth.https_uri(url)},
          {:authorized, true} <- {:authorized, state.authorized?.()} do
       {:ok, credentials}
@@ -257,11 +303,15 @@ defmodule LuftServer.MCPServers.Transport do
     max_body = if envelope.method == "tools/list", do: @catalog_limit, else: @body_limit
 
     headers = [
-      {"authorization", "Bearer " <> credentials.access_token},
       {"content-type", "application/json"},
       {"accept", "application/json, text/event-stream"},
       {"mcp-protocol-version", state.version}
     ]
+
+    headers =
+      if credentials.access_token,
+        do: [{"authorization", "Bearer " <> credentials.access_token} | headers],
+        else: headers
 
     headers = if state.session, do: [{"mcp-session-id", state.session} | headers], else: headers
 
@@ -277,7 +327,9 @@ defmodule LuftServer.MCPServers.Transport do
              into: collector(state.next_id, max_body)
            ),
          {:ok, session} <- session_id(response.headers, state.session),
-         true <- is_nil(session) or not String.contains?(session, credentials.access_token),
+         true <-
+           is_nil(session) or is_nil(credentials.access_token) or
+             not String.contains?(session, credentials.access_token),
          {:ok, result} <- result(response, state.next_id, notification, max_body),
          true <- bounded?(result, 24, 200_000, max_body) do
       {:ok, redact(result, credentials.access_token),
@@ -462,6 +514,7 @@ defmodule LuftServer.MCPServers.Transport do
 
   defp tree_size(_, _, _), do: -1
 
+  defp redact(value, nil), do: value
   defp redact(value, token) when is_binary(value), do: String.replace(value, token, "[REDACTED]")
   defp redact(value, token) when is_list(value), do: Enum.map(value, &redact(&1, token))
 

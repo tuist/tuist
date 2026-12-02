@@ -128,17 +128,7 @@ async fn run_with_config(
 ) -> Result<(), String> {
     let metrics = Metrics::new(config.region.clone(), config.tenant_id.clone());
     metrics.record_node_geo(&node_location);
-    use crate::serving_authority::AuthorityStart as _;
-    let inherited = crate::serving_authority::AuthorityConfig::validate_volume(
-        &config.data_dir,
-        config.serving_authority.as_ref(),
-    )?;
-    let runtime = match &config.serving_authority {
-        Some(authority) => {
-            RuntimeState::with_authority(authority.start(&config.data_dir, inherited)?)
-        }
-        None => RuntimeState::new(),
-    };
+    let runtime = RuntimeState::new();
     let mut bootstrap = Bootstrap::start(
         SocketAddr::from((Ipv4Addr::UNSPECIFIED, config.port)),
         metrics.clone(),
@@ -283,6 +273,10 @@ async fn initialize_and_serve(
         .await
         .map_err(|error| error.context("failed to sweep orphaned segments"))?;
     tracing::info!(swept, "removed orphaned segment files");
+    #[cfg(test)]
+    if let Some(gate) = tests::AFTER_CLEANUP.get() {
+        gate.notified().await;
+    }
     bootstrap.recovery.check_running()?;
     bootstrap.recovery.set_phase(Phase::Configuring);
     establish_initial_memory_baseline(&memory).await?;
@@ -369,8 +363,6 @@ async fn initialize_and_serve(
     spawn_snapshot_task(state.clone());
     spawn_memory_pressure_tasks(state.clone());
     spawn_runtime_metrics_task(state.clone());
-    state.runtime.authority.bind_store(state.store.clone());
-    crate::handover::spawn(state.clone());
     spawn_multipart_janitor_task(state.clone());
     spawn_cache_reverse_refs_backfill_task(state.clone());
     spawn_action_cache_expiry_task(state.clone());
@@ -1651,6 +1643,11 @@ mod tests {
         test_support::test_context,
     };
 
+    /// Holds startup after the orphan sweep, still in the cleanup phase, until
+    /// notified. Only `startup_drain_process_child` arms it, in its own process.
+    pub(super) static AFTER_CLEANUP: std::sync::OnceLock<tokio::sync::Notify> =
+        std::sync::OnceLock::new();
+
     #[tokio::test]
     async fn internal_shutdown_closes_a_stream_no_peer_reads_after_the_grace() {
         let router = axum::Router::new().route(
@@ -1728,6 +1725,7 @@ mod tests {
             return;
         };
         tracing_subscriber::fmt().with_ansi(false).init();
+        AFTER_CLEANUP.set(tokio::sync::Notify::new()).unwrap();
         let context = test_context(|_| {}).await;
         let crate::test_support::TestContext { _temp_dir, state } = context;
         let config = state.config.clone();
@@ -1750,7 +1748,10 @@ mod tests {
             &mut bootstrap,
         ));
         // Stop polling the application at the real cleanup phase, while the
-        // bootstrap signal task continues to run. No timing race with a fast disk.
+        // bootstrap signal task continues to run. Startup waits on
+        // AFTER_CLEANUP there: a sweep that finished within one poll used to
+        // run on into the memory baseline, which fails in a guest whose
+        // /sys/fs/cgroup is the root cgroup.
         tokio::time::timeout(
             Duration::from_secs(10),
             std::future::poll_fn(|cx| {
@@ -1781,6 +1782,7 @@ mod tests {
         })
         .await
         .unwrap();
+        AFTER_CLEANUP.get().unwrap().notify_one();
         tokio::time::timeout(Duration::from_secs(10), &mut running)
             .await
             .unwrap()

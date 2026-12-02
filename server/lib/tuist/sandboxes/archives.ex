@@ -680,8 +680,8 @@ defmodule Tuist.Sandboxes.Archives do
 
   defp memory_allowance(%Sandbox{platform: :darwin}), do: 0
 
-  defp memory_allowance(%Sandbox{memory_mb: memory_mb}) when is_integer(memory_mb),
-    do: memory_mb * @mib + @memory_state_allowance_bytes
+  defp memory_allowance(%Sandbox{memory_mb: memory_mb} = sandbox) when is_integer(memory_mb),
+    do: Sandbox.boot_memory_mb(sandbox) * @mib + @memory_state_allowance_bytes
 
   defp memory_allowance(_subject), do: 0
 
@@ -831,6 +831,9 @@ defmodule Tuist.Sandboxes.Archives do
   defp archive_memory(%{"tail_offset" => offset, "tail_sha256" => sha256, "compat" => compat} = data, node)
        when is_integer(offset) and offset > 0 and is_binary(sha256) and is_binary(compat) do
     memory = %{"tail_offset" => offset, "tail_sha256" => sha256, "compat" => compat, "node" => node}
+    # What a warm restore installs before its balloon holds the guest again
+    # (`Capacity.charge_bytes/1`).
+    memory = if is_integer(data["memory_bytes"]), do: Map.put(memory, "memory_bytes", data["memory_bytes"]), else: memory
     memory = if data["lazy_disks"] == true, do: Map.put(memory, "lazy_disks", true), else: memory
     if data["disks_synced"] == false, do: Map.put(memory, "warm_only", true), else: memory
   end
@@ -1109,6 +1112,24 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   def delete_disk_snapshot_archive(%DiskSnapshot{} = snapshot), do: delete_object(snapshot)
+
+  @doc """
+  Deletes a completed disk snapshot archive once the URLs restores and
+  copies already signed for it have expired. The job deletes the object
+  only after the caller deletes the row.
+  """
+  def delete_disk_snapshot_archive_later(%DiskSnapshot{archive_key: nil}), do: :ok
+
+  def delete_disk_snapshot_archive_later(%DiskSnapshot{} = snapshot) do
+    case Repo.get(Account, snapshot.account_id) do
+      %Account{} = account ->
+        queue_copy_cleanup(snapshot, snapshot.archive_key, snapshot.archive_store, account)
+        :ok
+
+      nil ->
+        delete_object(snapshot)
+    end
+  end
 
   @doc """
   What a node needs to restore the archive of an archived sandbox or of an
@@ -1749,9 +1770,10 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   @doc """
-  Deletes an unreferenced migration copy after its grace period. Both failed
-  destination copies and retired rack copies have durable cleanup jobs; the
-  active archive is never deleted by these jobs.
+  Deletes an unreferenced migration copy, or a deleted disk snapshot's
+  archive, after its grace period. Both failed destination copies and
+  retired rack copies have durable cleanup jobs; the active archive is never
+  deleted by these jobs.
   """
   def delete_archive_copy(%{"kind" => kind, "id" => id, "key" => key, "store" => store} = args) do
     schema = if kind == "sandbox", do: Sandbox, else: DiskSnapshot

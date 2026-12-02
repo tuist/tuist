@@ -13,6 +13,12 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
           "type" => "string",
           "description" => "Only this source, such as chatgpt.com. Omit for every source."
         },
+        "site" => %{
+          "type" => "string",
+          "enum" => ["tuist.dev", "struo.run"],
+          "description" =>
+            "Whose landings to count. Defaults to tuist.dev. struo.run returns only landings: its visitors sign up on tuist.dev, so signups and customers are zero."
+        },
         "campaign" => %{
           "type" => "string",
           "description" =>
@@ -73,7 +79,8 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
   def execute(_conn, args) do
     with :ok <- TuistPostgres.ensure_available(),
          {:ok, range} <- range(args),
-         {:ok, funnel} <- TuistAcquisition.funnel(range, source: source(args), campaign: campaign(args)) do
+         {:ok, funnel} <-
+           TuistAcquisition.funnel(range, source: source(args), campaign: campaign(args), site: site(args)) do
       {:ok, serialize(funnel)}
     else
       {:error, :not_configured} -> {:error, "The Tuist server is not reachable from this environment."}
@@ -97,6 +104,9 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
 
   defp source(%{"source" => source}) when is_binary(source) and source != "", do: String.downcase(source)
   defp source(_args), do: nil
+
+  defp site(%{"site" => "struo.run"}), do: "struo.run"
+  defp site(_args), do: "tuist.dev"
 
   defp campaign(%{"campaign" => campaign}) when is_binary(campaign) and campaign != "", do: campaign
   defp campaign(_args), do: nil

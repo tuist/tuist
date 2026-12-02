@@ -9,6 +9,11 @@ workflow code runs in the guest. Never expose host credentials or masters.
   API connection (shared `connrotation` dialer) so the next one redials. Keep
   slow work (guest probes, label scans) in the Node status refresh, never in the
   lease path.
+- CI pulls run with `TART_NO_AUTO_PRUNE=1` (`tart.New`), as the sandbox store
+  does. Tart's auto-prune sizes a pull by the image's virtual disk, which for a
+  sparse bundle image is 240 to 290 GB, and deletes cached images, oldest
+  first, until that fits, including those the GC keeps as rollback targets.
+  The GC and staging's `roomToPull` own the host's image space.
 - Golden bases pull through `--image-mirror` (`internal/podagent/image_mirror.go`)
   when the host has one: the rack's VM image cache (see "The rack's VM image
   cache" in `infra/rack-nodes/AGENTS.md`). Tart has no mirror support, so the
@@ -50,7 +55,8 @@ workflow code runs in the guest. Never expose host credentials or masters.
   labelled `tuist.dev/runner-golden-budgets=true`, keyed by fleet, valued in
   images, rendered from `rackFleet.runners.goldenBudget`) keeps the same images
   on every host. The catalog pools' images (pools with a
-  `tuist.dev/xcode-version` label, so not the smoke pool or a pinned image) are
+  `tuist.dev/xcode-version` or `tuist.dev/xcode-bundle` label, so not the smoke
+  pool or a pinned image; staging sizes a bundle's whole-image pull to its pools' `tuist.dev/golden-pull-gib`, or 140 GiB) are
   ranked by warm floor, then by the pools' `status.lastDemandAt` (stamped by the
   runners-controller's autoscaler) to the day, then whether the host holds
   them. Staging pulls what the top `budget` lines run next that the host lacks;
@@ -71,8 +77,12 @@ workflow code runs in the guest. Never expose host credentials or masters.
   time, through `ensureGolden`. The next pass after the pull reaps the
   previous one as superseded. A stacked golden's base stays in Tart's content
   store throughout, so the pull is only the overlay. Bounds: no follow under
-  disk pressure or below the prewarmer's 30% free floor, and a golden is kept
-  for its successor at most `defaultFollowTimeout` (2h). Evidence: after the
+  disk pressure or when the pull would leave less than the 15% reclaim floor
+  (`roomToPull`, sized as in staging below). Otherwise the previous golden
+  stays until the host holds the current one, with no time limit, so a pool
+  rolled back to `status.previousImage` still finds it; until 2026-11-27 the
+  keep ended after 2h, and that day hosts that could not pull release 0.70.0
+  from a full image cache were losing the rollback target. Evidence: after the
   release of 2026-10-22 13:00 UTC the GC freed about 60 GiB per reaped golden
   per rack host, and the next pull took 10 to 23 s on hosts that still held
   the base against 9.5 to 12.8 minutes on hosts that did not. Every 6 vCPU
@@ -120,11 +130,16 @@ workflow code runs in the guest. Never expose host credentials or masters.
   on its current image until every Ready, schedulable Node holding the
   current image's golden label also
   holds the new one (`.github/scripts/runner-image-staging-gate.sh`, run by
-  `server-deployment.yml` before the chart upgrade), and `announce` waits for
-  the same before it dispatches the release's deploy. Both give up on an
-  image an hour after it was first announced
-  (`tuist.dev/runner-image-announced-at-by-image`, per key, falling back to
-  `tuist.dev/runner-image-announced-at`), and a release dispatched with
+  `server-deployment.yml` before the chart upgrade); a Node whose golden budget
+  leaves the pool's line out never stages it and is not waited on (the gate
+  ranks lines as `rankImageLines` does), and `announce` waits for
+  the same before it dispatches the release's deploy. An hour after an image
+  was first announced (`tuist.dev/runner-image-announced-at-by-image`, per
+  key, falling back to `tuist.dev/runner-image-announced-at`) the deploy moves
+  a pool once three quarters of those Nodes hold the new image, and otherwise
+  keeps holding and warns; `announce` stops waiting then. Until 2026-11-27 the
+  hour alone moved pools, and that day it moved 40 pools onto images 0 to 9 of
+  23 hosts held while the image cache was full. A release dispatched with
   `skip_staging` moves the pools at once
   (`tuist.dev/runner-image-staging: skip`). A deploy moving a pool to an
   image no announcement names announces it itself and holds the pool, so a
@@ -144,7 +159,13 @@ workflow code runs in the guest. Never expose host credentials or masters.
   the gate gives up. Its pulls run under `taskpolicy -b` (macOS background
   QoS, so running VMs get the CPU and disk first) with `--concurrency 2`
   instead of Tart's 4 (`tart.InBackground`, `Client.BackgroundPull`). It
-  stops below 30% free disk, and skips an image the rack's image cache is
+  skips an image whose pull would leave less than the 15% golden reclaim
+  floor (`roomToPull`): 4 GiB for a stacked release of a golden the host
+  holds (an overlay) and 80 GiB otherwise. A fixed 30% floor held most hosts
+  back: on 2026-11-27 the rack disk plan had hosts at 18 to 30% free, and 8
+  of 23 staged release 0.69.0's 27.2 image in 3.5 hours. An overlay that
+  turns out to be a whole image still leaves about 11% free, above
+  DiskPressure's 10%. Staging also skips an image the rack's image cache is
   still fetching until the next pass. A Pod of another image that arrives
   during a staged pull waits for it, since a host pulls one golden at a time,
   and a Pod of the same image waits on it at background priority. A pool moved before its hosts
@@ -270,7 +291,9 @@ workflow code runs in the guest. Never expose host credentials or masters.
   `setiopolicy_np`, what `taskpolicy -b` does for a process), and the server's
   HEADs (`background`) wait while a runner Pod on the host has claimed a job
   (`claimsJob`, as staging does), for up to `customPrefetchJobWaitCap` (20
-  minutes); a master a job asked for does not wait. The download and restore
+  minutes); a master a job asked for does not wait. Cached-checkout restores
+  get the same (`Checkouts.Throttle`, and `Checkouts.Hold` for the server's
+  spare HEADs, retried on the next reconcile). The download and restore
   must write from the calling goroutine for the policy to reach them.
   Evidence: on 2026-11-27 rack hosts prefetched 650 to 1,500 GB a day at 100
   to 400 MB/s, and shards extracted their test products 2 to 4 times slower
@@ -503,7 +526,12 @@ What tart-kubelet relies on, checked from 2.32.1 to 2.41.1:
   `cache/content/sha256/<hex>`, and `prune --gc` deletes content under an
   exclusive `flock` on `cache/content/.gc.lock`. `tart get` opens only local
   VMs; a cached image is found in `tart list`. A Tart release that changes
-  any of this makes seeding fall back to a pull.
+  any of this makes seeding fall back to a pull. The store's image collector
+  (`collectImages` in `macosandbox/disk.go`) relies on `tart delete <image>`
+  running the same collection as `prune --gc`, which spares content a local
+  VM's manifest names and removes every digest record without an
+  `.explicitly-pulled` file that no tag links to; it writes that file into
+  each record it keeps before deleting anything.
 - `tart run` stays a foreground process for the life of the VM, so the
   `Setsid` launch and the `pgrep` liveness check are unchanged.
 - JSON: `list` and `get` print humanized sizes in text output only (2.36). JSON

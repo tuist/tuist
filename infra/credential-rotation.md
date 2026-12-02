@@ -738,6 +738,52 @@ Limits:
   disables logs and has no Loki token. Shipping it needs a decision to add
   one; do not set `apiServerAuditLogs` on mgmt, which has no `alloy-receiver`.
 
+## Organization SSO client-assertion keys
+
+This is Tuist authenticating to a customer's identity provider, not the separate
+`OIDC_PROVIDER` key used to issue ID tokens. Existing client-secret organizations
+are not migrated automatically.
+
+Source: `SSO_CLIENT_ASSERTION/private_keys`, a multiline RSA private-key PEM
+bundle in each environment's own `tuist-k8s-<env>` 1Password vault. ESO maps it
+to `TUIST_SSO_CLIENT_ASSERTION_PRIVATE_KEYS` in the server-config Secret when
+`server.config.ssoClientAssertion.enabled` is true (default false). Preserve
+newlines. Never put the bundle in Git, Helm values, logs or a thread.
+
+### Initial activation
+
+1. A person generates and stores an independent RSA key of at least 2048 bits
+   for each environment in the item above. Do not reuse another signing key.
+2. Enable the chart setting only after the item exists; a missing item fails
+   the server-config sync. Start with canary, deploy through the normal path,
+   and wait for all web replicas to restart with the key.
+3. Check `/.well-known/sso-client-jwks.json` on that environment: expect a
+   nonempty public key set, consistent key IDs across replicas and no private
+   RSA parameters. Check the certificate download in Authentication settings.
+4. Pilot with a controlled identity-provider application before production:
+   test secret-based sign-in unchanged, key-based sign-in, failed key sign-in
+   retaining the old secret, and successful key sign-in clearing it. Okta can
+   use JWKS; Entra ID requires uploading the certificate rather than fetching
+   the JWKS URL. A real-provider pilot is required, not just a local JWT check.
+5. Repeat with production's independent key, then verify the public endpoints
+   and opt-in settings before notifying customer admins. Activation makes the
+   option and legacy-secret banner available; it does not switch organizations.
+
+### Overlap rotation and rollback
+
+The first key in the bundle signs; every key is published. Append the new key
+and roll all web replicas first. Wait for JWKS consumers to refresh and for
+organizations using pasted keys or uploaded certificates to register the new
+public key. Entra ID organizations always need this manual registration.
+Only then move the new key to the front and roll again. Exercise sign-in before
+removing the old key, and retain the old key until no organization depends on it.
+
+During overlap, reverting the bundle order can restore the old signer if
+providers still trust it. Do not remove all keys or disable this setting once
+an organization uses key authentication. Do not roll back to a release without
+`private_key_jwt` support: the first successful key-based token exchange deletes
+that organization's saved client secret.
+
 ## Gaps
 
 What a full rotation cannot do yet, with the owner where one exists:

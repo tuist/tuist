@@ -785,6 +785,9 @@ spec:
             - --custom-cache-url={{ .Values.server.appUrl }}/api/internal/runners/cache-volumes
             - --custom-cache-namespace={{ .Values.runnersFleet.namespace | default "tuist-runners" }}
             - --custom-cache-service-account={{ include "tuist.componentName" (dict "root" . "component" "runner-cache-volumes") }}
+            {{- if .Values.runnersFleet.customCacheVolumes.block }}
+            - --block-cache-volumes
+            {{- end }}
             {{- end }}
             {{- if .Values.macosFleet.tailscale.enabled }}
             # Tailscale + node_exporter artifact paths. Both are
@@ -875,6 +878,11 @@ spec:
             # wedge the operator out of both dial paths at once.
             - --ssh-ingress-allow-cidrs={{ join "," . }}
             {{- end }}
+            {{- with .Values.macosFleet.hostSSH.caPublicKey }}
+            # Host SSH CA (public): hosts accept its certificates for the
+            # hidden tuist-diag user. Unset removes that login.
+            - {{ printf "--host-ssh-ca-public-key=%s" . | quote }}
+            {{- end }}
             {{- if .Values.xcresultProcessor.enabled }}
             # Auto-roll the xcresult-processor Deployment whenever the
             # set of Ready Mac minis changes, so Pods spread across new
@@ -905,7 +913,7 @@ spec:
             # sweep is report-only unless orphanReclaim.activeReclaim is
             # set. See controllers/orphan_reclaimer.go.
             - --default-adopt-pool-prefix={{ .Values.macosFleet.adoptPoolPrefix }}
-            - --orphan-reclaim-zones={{ list (.Values.macosFleet.machine.zone | default "fr-par-1") (.Values.runnersFleet.machine.zone | default "fr-par-1") (.Values.buildersFleet.machine.zone | default "fr-par-1") | uniq | join "," }}
+            - --orphan-reclaim-zones={{ list (.Values.macosFleet.machine.zone | default "fr-par-1") (.Values.buildersFleet.machine.zone | default "fr-par-1") | uniq | join "," }}
             {{- if .Values.macosFleet.orphanReclaim.activeReclaim }}
             - --orphan-reclaim-claim-name-prefix={{ include "tuist.fullname" . }}-
             {{- end }}
@@ -913,6 +921,7 @@ spec:
             {{- if .Values.macosFleet.linuxNodeCertificates }}
             - --linux-node-certificates
             {{- end }}
+            - --linux-rollout-max-draining={{ .Values.macosFleet.linuxRolloutMaxDraining | default 1 }}
             {{- if .Values.macosFleet.nodeIdentitySweep.revoke }}
             # Revoke node identities whose machine, lease and Node are gone
             # (controllers/shared/node_identity_gc.go); report-only without.

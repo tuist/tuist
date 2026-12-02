@@ -2421,6 +2421,8 @@ infra/cluster-api-provider-tuist/
 │       ├── kata_runtime_drift.go    # detect + repair a node that joined without the kata runtime
 │       ├── kata_shared_memory.go    # /dev/shm ceiling for Kata guest RAM + the host-config proof
 │       ├── kata_virtiofs.go         # virtiofsd file budget (fs.nr_open + Kata config.d drop-in)
+│       ├── kata_block_rootfs.go     # opt-in devmapper rootfs for kata-qemu (thin pool on /data, virtio-blk)
+│       ├── kata_block_rootfs_inplace.go # drain-and-convert a Ready box to it, one slot at a time
 │       └── kata_kvm.go              # install + prove the KVM guest kernel, label tuist.dev/kata-kvm
 ├── internal/
 │   ├── power/        # PDU / smart-plug drivers, eaton and shelly (the rack's remote reboot), the Eaton ATS reads; eatontest fakes a PDU card and an ATS card
@@ -2610,6 +2612,49 @@ label intact. Non-Kata fleets are unaffected. The Hetzner worker template in
 `infra/k8s/clusters/bare-metal.yaml` installs identical files for new workers
 (checked by a test); existing Hetzner workers do not use this OVH repair path.
 
+`spec.kataBlockRootfs` (Helm `ovhFleets.<fleet>.machine.kataBlockRootfs`, on
+in staging only) gives kata-qemu containers a devmapper rootfs, which the guest
+mounts as ext4 over virtio-blk, instead of the overlayfs snapshot shared over
+virtio-fs. A Redis `make -j5` in a 4 vCPU staging VM took 24.8 s instead of
+35.4 s. `controllers/linux/kata_block_rootfs.go` keeps the thin pool in
+preallocated loop files under `/data/kata-devmapper`, sized to leave room for the runner cache volume and brought up before
+containerd by `tuist-kata-devmapper.service`, fills in containerd's devmapper
+section, sets `snapshotter = "devmapper"` on the kata-qemu handler only, and
+installs the Kata drop-in `50-tuist-block-rootfs.toml`. The loops use direct
+I/O, and the drop-in has QEMU drop the guest's flushes (passed through, each
+was an fsync of `/data`'s md RAID1 and apt installs ran about 12 s slower than
+over virtio-fs) and open the thin devices through the host page cache
+(`block_device_cache_direct = false`): with O_DIRECT the job's work directory
+and `/tmp`, which live in this rootfs, wrote back straight to md4, and
+concurrent GitHub Actions cache saves saturated it. The drop-in names
+`/opt/kata/bin/qemu-system-x86_64-tuist` as the hypervisor, a wrapper that
+starts QEMU with `-global virtio-blk-device.write-cache=off`, so the guest stops
+sending flushes `noflush` discards anyway (fsync 44k to 75k per second), and
+with every virtio-blk device on one polling iothread, which cuts a request's
+round trip from about 8.8 to 5.8 µs (fsync 74k to about 110k). Kata's own
+`enable_iothreads` is slower; keep it off. Write
+the wrapper before the drop-in, and never keep it without `noflush`: without it
+write-through flushes the host after every write. runc Pods keep
+overlayfs. A fresh join sets it up; on the Ready path
+`kata_block_rootfs_inplace.go` converts a box that joined without it, with no
+reinstall. It probes the box first (pool active, handler snapshotter, drop-in,
+`ctr plugins ls` shows devmapper `ok`) and stamps a passing box
+`tuist.dev/kata-block-rootfs=<revision>` without draining it. A converted box
+whose drop-in is out of date gets the new one written in place, also without a
+drain (the shim reads it for each new sandbox); bump the revision to make
+stamped boxes probe again. Otherwise it takes a
+rollout slot (`tuist.dev/kata-block-rootfs-converting` on the Node; at most
+`--linux-rollout-max-draining`, shared with the kubelet config re-push's
+`tuist.dev/kubelet-config-draining`, across the cluster), cordons, waits for
+runner jobs like a release does, runs the setup and restarts containerd, then
+stamps and uncordons. The Machine's template (`cluster.x-k8s.io/cloned-from-name`)
+decides, since the fleets are OnDelete and the Machine spec is a copy. A failed
+conversion keeps the box cordoned with `KataBlockRootfsReady=False`
+(`ConversionFailed`). `tuist.dev/kata-host-config` does not cover it. Without the `io.containerd.cri.runtime-handler`
+Pod annotation the kubelet pulls into overlayfs and containerd unpacks the image
+into devmapper on the first container start, so each runner image is stored
+twice. The Hetzner worker template does not have it.
+
 Nested virtualization (`controllers/linux/kata_kvm.go`) follows the same
 proof shape on every OVH Kata host, after the runtime and host-configuration proofs
 hold. The repair downloads the pinned `kata-kvm-kernel@` release, checks it
@@ -2756,6 +2801,28 @@ string, so the bare number would advertise 5 Mbps for a box reported as
 "5 Gbps"; and every field is nullable, so an absent bandwidth block is an
 ordinary answer that resolves to zero.
 
+## Host SSH for orbs on OVH Linux hosts
+
+`reconcileHostSSH` (`controllers/linux/host_ssh.go`) is the Linux side of
+macos-host-bootstrap's `installHostSSH`: the hidden `tuist-diag` user, the
+CA from `--host-ssh-ca-public-key`, the principal `diag@<Machine>` and an
+`sshd_config.d` drop-in. infra/AGENTS.md "SSH to a macOS host from an orb"
+describes the whole flow.
+
+- It runs last on the OVH Ready path and is never a return path: diagnostic
+  access must not hold another repair. It restarts nothing and reloads sshd
+  only after `sshd -t` and `sshd -T` pass. A script that fails exits 3 after
+  removing the CA and principals file, which sshd reads at each login.
+- `tuist.dev/host-ssh` on the Node is the hash of the script that last ran,
+  so a CA change rolls to every node on its next resync. A host that rejected
+  the script gets `tuist.dev/host-ssh-failed` with that hash and is retried
+  only when the script changes; an unreachable host is retried every resync.
+- Root may run only commands that can neither run another, write, nor print
+  a file. GNU du's `--files0-from` prints the file it reads, so du stays
+  behind its sudoers regular expression, and ctr is pinned to its listings.
+  `TestHostSSHSudoAllowlist` checks this; never add a cleanup command or a
+  content reader without the reviewers who own the host's data.
+
 ## sshd stays reachable on Linux hosts
 
 Every repair the operator makes to a Linux host (kubelet config, private-network
@@ -2826,9 +2893,10 @@ any change here re-pushes through `kubelet_config_drift.go` to every already-Rea
 node and restarts its kubelet — no machine roll, and running pods survive (the
 re-push never touches containerd, apt, or the `/data` mounts), but it lands on
 all three Linux fleets at once. Prefer a low-traffic window. A node running
-exclusive-CPU Pods is the exception: the restart would leak their cores, so the
-re-push waits there until the node is cordoned and empty (see "Exclusive CPUs
-on Kata runner hosts").
+exclusive-CPU Pods is the exception: the restart would leak their cores, so Kata
+runner boxes drain first, a few at a time in rollout slots shared with the
+devmapper conversion, and are pushed once empty (see "Exclusive CPUs on Kata
+runner hosts" and docs/exclusive-runner-cpus.md).
 
 **Rollback is not symmetric.** Turning `MemoryQoS` back off does not reliably
 clear the `memory.min` / `memory.low` values already written to existing cgroups
@@ -3013,8 +3081,10 @@ the fleet key + a known sudo password) and marked *before* it joins the pool. Th
    retries. The state is the displayName alone, so a restart resumes from
    OVH, and none of the markers starts with a prefix, so no fleet adopts a box
    mid-prep. Its events are on the fleet's template. This is how agents prep:
-   one approved rename through Atlas (infra/AGENTS.md, "From an Amp orb"),
-   never this task, which reads the `OVH_API` token.
+   one rename through Atlas's `ovh_set_server_display_name`, which needs no
+   approval while the box still has OVH's default name (its service name) or
+   is `prep-failed-<prefix>` (infra/AGENTS.md, "From an Amp orb"), never this
+   task, which reads the `OVH_API` token.
 
    **Vultr is a conversion, not an install.** Its API exposes no partitioning
    control and its installer offers only RAID 1 across both disks (one
@@ -3302,10 +3372,7 @@ mini in every macOS fleet.
 The VNC relay is the one thing that genuinely breaks without this. Its
 port is pinned per host (so the per-Mac Tailscale egress Service can
 declare it) while a relay is per *Pod*, so a second guest needs a
-second port and the Service has to front it. The chart expresses a
-mixed fleet through `runnersFleet.machineGroups[]` — see the comments
-in `infra/helm/tuist/templates/runners-fleet.yaml` for why each group
-gets its own Machine-object label but shares the fleet's Node label.
+second port and the Service has to front it.
 
 ### Scale down
 ```bash
@@ -3338,9 +3405,9 @@ scw apple-silicon server update <server-id> schedule-deletion=true zone=fr-par-1
 A pool host scheduled for deletion is still adoptable until it goes, so
 schedule it only once nothing in that env needs a spare.
 
-Staging and canary rent no runner hosts (`runnersFleet.hostCount: 0`;
-their macOS jobs run on lent alder rack hosts, see `infra/rack-nodes/AGENTS.md`),
-and keep one `macosFleet` mini each for the xcresult processor. Their
+No env rents macOS runner hosts: macOS jobs run on the alder rack (staging
+and canary on hosts production lends them, see `infra/rack-nodes/AGENTS.md`).
+Staging and canary keep one `macosFleet` mini each for the xcresult processor. Their
 pools hold no spare, so replacing that mini means ordering a
 `tuist-pool-` host first.
 

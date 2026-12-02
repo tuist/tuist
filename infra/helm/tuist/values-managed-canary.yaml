@@ -91,6 +91,8 @@ server:
       currentKeyId: k2026-11
     originAppKey:
       enabled: true
+    ssoClientAssertion:
+      enabled: true
     apns:
       enabled: true
     fcm:
@@ -762,9 +764,11 @@ ovhFleets:
 # Mac mini fleet — declarative via CAPI.
 macosFleet:
   # Every Mac host this env runs, including the alder rack hosts production
-  # lends it. Keep the three envs on one release.
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # with USB disk hot-plug (infra/tart-build), which block cache volumes
+  # need; tart-kubelet uses it only on macOS 27 hosts.
   tart:
-    version: "2.41.1"
+    version: "2.41.1-tuist.3"
   # The cluster's own tag, for a proxy the Tailscale operator runs for one
   # Service (values.yaml).
   tailscaleEgress:
@@ -818,22 +822,16 @@ macosFleet:
     name: tuist-runner-cache
     cidr: 172.16.0.0/22
 
-# Canary rents no Scaleway hosts for its macOS runners: they run on the alder
-# rack host production lends it (`rackFleet`), and every canary account runs
-# there (`runner_site`). `enabled` stays on, since it also renders the runners
-# controller, the runner namespace and the rack's RunnerPools. With
-# `hostCount: 0` the chart renders no rented macOS pools, and the
-# MachineDeployment stays at zero, so a host released from it goes back to
-# the `tuist-pool-` pool.
+# Canary's macOS runners run on the alder rack host production lends it
+# (`rackFleet`). `enabled` stays on, since it also renders the runners
+# controller, the runner namespace and the rack's RunnerPools.
 runnersFleet:
   customCacheVolumes:
     enabled: true
+    # macOS 27 guests get their volumes as USB disks Tart hot-plugs, since
+    # they lose writes to images on the share (podagent.BlockVolumes).
+    block: true
   enabled: true
-  hostCount: 0
-  # Pre-ordered pool. Operator pre-orders Mac minis named with the
-  # `tuist-pool-` prefix; the CAPI controller adopts them on demand.
-  # No auto-order fallback — see values.yaml for the full workflow.
-  adoptPoolPrefix: "tuist-pool-"
   networkPolicy:
     enabled: true
     exceptCIDRs:
@@ -881,6 +879,16 @@ rackFleet:
       enabled: true
       minWarmPoolFloor: 0
       maxReplicas: 2
+    # Runners acceptance runs the default `macos` profile (Xcode 27.2), which
+    # runs on bundle-27, before every production deploy. One warm guest keeps
+    # the bundle's image (about 107 GB) on the host, so acceptance never waits
+    # on its pull.
+    xcodeOverrides:
+      "bundle-27":
+        autoscaling:
+          enabled: true
+          minWarmPoolFloor: 1
+          maxReplicas: 2
 
 # Bare-metal vm-image-builder fleet. Disabled in canary: the baked
 # Tart images are global GHCR artifacts, so only the production fleet
@@ -918,8 +926,8 @@ sandboxes:
       effect: NoSchedule
   maxMemoryGiB: 48
   # The CI-parity `ci` template beside the default, for sessions that ask
-  # for `template: "ci"`. Canary first; production stays off until a ci
-  # session has run here.
+  # for `template: "ci"`. Enabled here first; production followed once a ci
+  # session ran here.
   ciTemplate:
     enabled: true
   # Firecracker in its own vmm container (step 2a of seamless daemon
@@ -946,6 +954,9 @@ sandboxes:
   # Pauses of a VM restored from its own memory image write only the pages
   # it changed, merged onto a clone of that image.
   diffSnapshots: true
+  # New sandboxes run the guest binaries from the template's read-only tools
+  # drive instead of its rootfs (custom images, step 2). Canary first.
+  toolsDrive: true
   # Short so canary exercises archive and restore through the in-rack store
   # within an hour of a pause.
   archiveAfterHours: 1

@@ -55,6 +55,9 @@ type Launcher struct {
 	ExecHook func(req map[string]any, out func(stream string, data []byte)) (exitCode int, handled bool)
 	// RefuseDetach makes Detach fail, as vmm does while its Pod stops.
 	RefuseDetach bool
+	// ConfigureError makes the agent of every instance launched after it is
+	// set answer configure with this error message.
+	ConfigureError string
 
 	starts atomic.Uint64
 }
@@ -78,7 +81,7 @@ func (l *Launcher) Launch(ctx context.Context, spec vm.Spec) (vm.Instance, error
 		spec:       spec,
 		root:       root,
 		done:       make(chan struct{}),
-		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook},
+		Agent:      &Agent{delay: l.AgentBootDelay, started: time.Now(), ExecHook: l.ExecHook, ConfigureError: l.ConfigureError},
 		jailed:     spec.JailerEnabled,
 		bootedNow:  time.Now(),
 		sizedMem:   l.SizedMemory,
@@ -172,6 +175,7 @@ type Instance struct {
 	once     sync.Once
 	// FailSnapshotCreate makes PUT /snapshot/create answer 400.
 	FailSnapshotCreate bool
+	balloonStats       firecracker.BalloonStatistics
 
 	launcher  *Launcher
 	startedAt uint64
@@ -252,6 +256,11 @@ func (i *Instance) handle(w http.ResponseWriter, r *http.Request) {
 		state := i.state
 		i.mu.Unlock()
 		fmt.Fprintf(w, `{"app_name":"Firecracker","id":%q,"state":%q,"vmm_version":"1.16.1"}`, i.spec.ID, state)
+	case r.Method == http.MethodGet && r.URL.Path == "/balloon/statistics":
+		i.mu.Lock()
+		stats := i.balloonStats
+		i.mu.Unlock()
+		_ = json.NewEncoder(w).Encode(stats)
 	case r.Method == http.MethodGet && r.URL.Path == "/version":
 		_, _ = w.Write([]byte(`{"firecracker_version":"v1.16.1"}`))
 	case r.Method == http.MethodPut && r.URL.Path == "/machine-config":
@@ -399,6 +408,13 @@ func (i *Instance) ResidentMemory() (vm.Memory, bool) {
 	return i.resident, true
 }
 
+// SetBalloonStatistics sets what GET /balloon/statistics answers.
+func (i *Instance) SetBalloonStatistics(stats firecracker.BalloonStatistics) {
+	i.mu.Lock()
+	i.balloonStats = stats
+	i.mu.Unlock()
+}
+
 func (i *Instance) SetResidentMemory(mem vm.Memory) {
 	i.mu.Lock()
 	i.resident = mem
@@ -493,6 +509,8 @@ type Agent struct {
 	// ExecHook, when set, controls exec behaviour; return false to fall
 	// through to the default (echo cmd, exit 0).
 	ExecHook func(req map[string]any, out func(stream string, data []byte)) (exitCode int, handled bool)
+	// ConfigureError, when set, is the error configure answers.
+	ConfigureError string
 }
 
 type fakeExec struct {
@@ -580,7 +598,13 @@ func (a *Agent) handle(conn net.Conn) {
 	switch req["op"] {
 	case "ping":
 		write(map[string]any{"type": "pong", "uptime_s": time.Since(a.started).Seconds(), "agent_version": "fake"})
-	case "set_time", "configure", "write_file":
+	case "configure":
+		if a.ConfigureError != "" {
+			write(map[string]any{"type": "error", "message": a.ConfigureError})
+			return
+		}
+		write(map[string]any{"type": "ok"})
+	case "set_time", "write_file":
 		write(map[string]any{"type": "ok"})
 	case "kill":
 		target, _ := req["target"].(string)

@@ -97,6 +97,8 @@ defmodule Tuist.Sandboxes.RouterTest do
     account: account,
     agent_environment: agent_environment
   } do
+    node_visible()
+
     sandbox =
       sandbox_fixture(
         account: account,
@@ -657,4 +659,8 @@ defmodule Tuist.Sandboxes.RouterTest do
       assert %AgentSession{sandbox_id: ^sandbox_id} = Repo.reload!(agent_session)
     end
   end
+
+  # Resume admission budgets only a node it can see, so these tests, which
+  # mock the node's commands, make it visible with nothing to budget against.
+  defp node_visible, do: stub(Nodes, :await_lookup, fn _node -> {:ok, self(), %{}} end)
 end

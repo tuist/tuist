@@ -65,7 +65,8 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
         commit_sha: commit_sha,
         baseline_sha: baseline_sha,
         git_branch: Keyword.get(attrs, :git_branch, "feature/search"),
-        dirty: false,
+        dirty: Keyword.get(attrs, :dirty, false),
+        dirty_files: attrs |> Keyword.get(:dirty_files, []) |> Enum.map(&{&1.path, &1.status, &1.blob}),
         strategy: "coverage",
         build_system: "xcode",
         platform: platform,
@@ -74,6 +75,8 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
         outcome: outcome,
         reason: Keyword.get(attrs, :reason, ""),
         matched_path: Keyword.get(attrs, :matched_path, ""),
+        matched_pattern: Keyword.get(attrs, :matched_pattern, ""),
+        tracked_files: Keyword.get(attrs, :tracked_files, []),
         rules_version: Keyword.get(attrs, :rules_version, "1"),
         rule_trace: Enum.map(rule_trace, &{&1.rule, &1.selected, &1.skipped, &1.verdict}),
         requested_count:
@@ -191,9 +194,9 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
       IngestRepo.query!(
         """
         INSERT INTO test_impact_snapshot_files (project_id, snapshot_id, path, is_test, tests, suite_tests,
-          target_tests, expires_at)
+          expires_at)
         SELECT {project_id:Int64}, {snapshot_id:UUID}, {path:String}, false, bitmapBuild({idx:Array(UInt32)}),
-          bitmapBuild(emptyArrayUInt32()), bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
+          bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
         """,
         Map.merge(params, %{path: path, idx: idx})
       )
@@ -247,7 +250,7 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
     changed_files =
       attrs
       |> Keyword.get(:changed_files, [])
-      |> Enum.map(&Map.merge(%{status: "modified", blob: "", affected_modules: []}, &1))
+      |> Enum.map(&Map.merge(%{status: "M", blob: "", affected_modules: []}, &1))
 
     :ok =
       Storage.put_diff(%{

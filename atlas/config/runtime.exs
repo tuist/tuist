@@ -703,7 +703,10 @@ case System.get_env("MCP_PROXY_SERVERS") do
           # Orders live under /me, a section that also manages the account's
           # users, API credentials and payment methods, so only the order
           # reads pass. OVH's MCP has no cart or checkout tools: placing an
-          # order stays in the OVH console.
+          # order stays in the OVH console. Atlas's ovh_*_support_ticket tools
+          # call OVH's /support/tickets API with this session (the `all` scope
+          # covers it) rather than proxying OVH's v1_support section, which
+          # would need a fourth OVH connection per person.
           %{
             name: "ovh-orders",
             url: "https://mcp.us.ovhcloud.com/mcp/v1_me",

@@ -1,0 +1,378 @@
+# CI deployers: short-lived credentials
+
+How GitHub Actions authenticates to the workload clusters, and how to roll
+it out. Written after the Bitrise November 2026 incident review, which found
+that one 1Password token per environment gave both every app secret and
+cluster-admin.
+
+## What changed
+
+| Before | After |
+| --- | --- |
+| Each deploy job read `kubeconfig: tuist-<env>`, an x509 cluster-admin certificate that cannot be revoked without rotating the cluster CA, from the `tuist-k8s-<env>` vault. | Deploy jobs present the job's GitHub OIDC token (valid for minutes). The admin kubeconfig moves to `tuist-k8s-<env>-admin`, which only people read. |
+| The same 1Password service account backed the in-cluster `onepassword` ClusterSecretStore and CI. | The ESO token stays in the cluster and in the `eso-token-<env>` GitHub environment, used only by `eso-token-refresh.yml`. `server-k8s-<env>` holds no 1Password token. |
+| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`) that leaves out every namespace a namespace-scoped CI deployer writes to. Those namespaces read their own vault through a namespaced `SecretStore` (`mgmt/app-secret-stores*.yaml`). |
+| `github-actions-deployer` ServiceAccounts with long-lived token Secrets, bound to cluster-admin (workload clusters and Atlas). | No ServiceAccount. RBAC binds each workflow file; only workflows that own cluster-scoped objects keep cluster-admin. |
+| `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`, Atlas's ESO service account, was a repository secret for the inbox worker deploy. | The inbox worker reads one item from its own `atlas-inbox-worker` vault with its own service account, held by the `production` environment. |
+
+## How the OIDC path works
+
+1. `.github/actions/kube-oidc` writes a kubeconfig with no secret in it. Its
+   exec credential plugin asks GitHub for an ID token with the cluster's
+   audience (`tuist-k8s-<env>`, `atlas-k8s-production`) whenever client-go
+   needs one, so long `helm --wait` runs refresh it. The endpoint and CA
+   come from `.github/actions/kube-oidc/clusters.json`; both are public
+   (`kube-public/cluster-info`).
+2. The API server accepts the token through a structured
+   `AuthenticationConfiguration` rendered by the `GitHubActionsOIDC` patch in
+   `clusters/clusterclass-tuist.yaml` when a Cluster sets
+   `githubActionsOIDCAudience`. It requires:
+   - `repository_id` and `repository_owner_id` of tuist/tuist (immune to
+     renames and look-alike repositories);
+   - the executing workflow in tuist/tuist: `job_workflow_ref` for reusable
+     workflows, otherwise `workflow_ref` for direct jobs;
+   - an `environment` claim in `githubActionsOIDCEnvironments`, so only jobs
+     that passed that GitHub environment's protection rules get in;
+   - on canary, production and Atlas, `ref` and the executing workflow on
+     `refs/heads/main` (`githubActionsOIDCRequireMain`, default true).
+     Staging sets it to false because it is deployed from branches today.
+
+   The main check pins the workflow file, not the code it deploys: a run
+   from main can still check out any commit its `commit_sha` input names.
+   Production deploys that take such an input therefore run
+   `.github/scripts/production-source-guard.sh` before touching the
+   cluster (server, tuist-ops, Luft, Slack, Typesense, Noora and Omada).
+3. The identity is user `github-actions:<environment>:<workflow file>` in
+   groups `github-actions` and `github-actions:workflow:<workflow file>`, with
+   the run ID and commit in the user's extra fields (visible in audit logs).
+   The file is the one whose job runs, so a reusable workflow such as
+   `server-deployment.yml` is bound once, whichever workflow calls it.
+4. RBAC in `mgmt/ci-deployers.yaml` (every workload cluster),
+   `mgmt/ci-deployers-production.yaml` and `atlas/ci-deployers.yaml` binds those
+   groups. A workflow file with no binding authenticates with no permissions.
+
+x509 client certificates and ServiceAccount tokens keep working beside the
+JWT authenticator, so the admin kubeconfig remains the break-glass path and
+in-cluster workloads are unaffected.
+
+## Who gets what
+
+| Workflow | Access | Why |
+| --- | --- | --- |
+| `server-deployment.yml`, `cilium-apply.yml`, `csi-deployment.yml`, `hccm-deployment.yml`, `capi-in-cluster-upgrade.yml`, `pomerium-deployment.yml`, `omada-deployment.yml`, `rack-switch-fleet.yml`, `remote-execution-deployment.yml`, `openobserve-instance-deployment.yml`, `cnpg-restore-drill.yml`, `atlas-release.yml` | cluster-admin | They install CRDs, ClusterRoles, webhooks, kube-system add-ons or StorageClasses. Creating ClusterRoles needs `escalate`/`bind` or the permissions themselves, which amounts to cluster-admin. |
+| `slack-deployment.yml`, `noora-storybook-deployment.yml`, `typesense-deployment.yml`, `mdm-deployment.yml`, `tuist-ops-deployment.yml`, `luft-server-deployment.yml` | `admin` plus ESO, cert-manager and CNPG resources in their own namespace, which enforces Pod Security `baseline` and reads only its own vault | Their charts render only namespaced objects. |
+| `pulse-deployment.yml`, `pulse-metric-split.yml` | the same in `observability` (plus `CiliumNetworkPolicy`), held by two admission policies to objects named `pulse*`, the `default` ServiceAccount and no host access; `pulse-deployment.yml` also reads nodes, pods and StorageClasses, and on staging only reads server Deployments and pods and may `pods/exec` | Capacity check and preflight; `inspect_readers` runs one RPC in a staging server pod. `observability` also runs k8s-monitoring, whose operator is cluster-wide, so `admin` alone there would be cluster-admin. |
+| `runner-image-release.yml` | read RunnerPools and nodes; write one ConfigMap | Announce images. |
+| `linux-runner-image-release.yml` | read RunnerPools and nodes; list DaemonSets; manage DaemonSets and read pods in `tuist-linux-image-staging` (Pod Security `restricted`, no Secrets) | Stage images with pre-pull DaemonSets. |
+| `staging-sandbox-ownership.yml` | `admin` in `tuist-sandboxes` | Metadata-only repair. |
+| `eso-token-refresh.yml` | patch `onepassword/onepassword-sa-token`, delete pods in `platform`, force-sync ExternalSecrets | It cannot read Secrets or change a pod template, so it cannot run code as ESO. |
+
+The cluster-admin set is still most deploys by count. Narrowing
+`server-deployment.yml` means splitting its platform, observability and
+tailscale jobs into their own workflow files (each file is its own group), so
+the server job itself can drop to namespace scope. That is the next step, not
+part of this change.
+
+## Not covered here
+
+- **Management cluster.** It runs Talos, not the ClusterClass, so the OIDC
+  patch does not apply. `mgmt-cluster-apply.yml` still uses the `kubeconfig: tuist-mgmt`
+  admin credential, now from `tuist-k8s-mgmt-admin`, read with a dedicated
+  1Password service account that can read only that vault. Moving it to
+  OIDC needs a Talos patch (`cluster.apiServer.extraArgs.authentication-config`,
+  the file under `/var`, an `extraVolumes` mount) applied by that same
+  workflow, which deserves its own change and a staging rehearsal of
+  `reconcile-talos.sh`.
+- **`capi-workload-kubeconfig`.** The env vault also holds the in-cluster CAPI
+  kubeconfig (`onboarding.md` §5b), a non-expiring token for the scoped
+  `capi-remote` ServiceAccount. The ESO token can read it by design (ESO
+  syncs it). It is not cluster-admin, but it is long-lived; moving it to a
+  TokenRequest-minted token rotated in-cluster is a follow-up.
+- **hive and once clusters** keep their own deploy paths.
+
+## Residual risks
+
+What this change does not remove, so nobody relies on it doing so:
+
+- **Staging accepts branch runs.** Anyone who can push a branch can dispatch
+  `server-deployment.yml` (cluster-admin) for staging with their own chart,
+  so they get staging cluster-admin, including staging's ESO token. Setting
+  `githubActionsOIDCRequireMain` on staging would not change that: a main
+  run that deploys a branch commit still runs that commit's chart. The
+  control is the `server-k8s-staging` environment's reviewers; staging's
+  vault must hold nothing that reaches canary or production.
+- **GitHub environment rules.** The API server checks the environment name,
+  not its protection rules. Required reviewers and branch policies on
+  `server-k8s-*`, `eso-token-*` and `production` are what stop a job before
+  it gets a token; verify them after any change (`gh api
+  repos/tuist/tuist/environments/<name>`).
+- **`id-token: write` is job-wide.** Every step of a deploy job, including
+  third-party actions, can mint a token for any audience. Keep deploy jobs
+  to pinned actions.
+- **tuist-ops** runs the JIT access policy service, so whoever deploys it
+  controls who is granted production access. Treat
+  `tuist-ops-deployment.yml` as privileged despite its namespace scope.
+- **MDM** deploys any branch to production through its `ref` input, by
+  design, for hardware validation; it has no production source guard. Its
+  namespace scope and own vault bound the damage to the MDM namespace.
+- **Canary** deploys of a `commit_sha` are not source-guarded, as for the
+  server; the guard covers production.
+- **The x509 admin certificates** CI read until now remain valid until the
+  cluster CAs are rotated (see "Revoke the old credentials").
+
+## Rollout
+
+Every step that touches a cluster, 1Password or GitHub settings is done by a
+person, in this order. The repository change is four commits on main, pushed
+separately, so that no deploy workflow switches to OIDC before its cluster
+trusts it, canary, production and Atlas roll only after staging is proven,
+and no chart moves to a per-app store before that store exists:
+
+1. `trust GitHub OIDC for CI deployers and scope the ESO stores`: the
+   ClusterClass patch and variables, staging's Cluster CR values, the RBAC
+   and admission manifests, the store conditions, the admin-vault script
+   changes, the mgmt workflows' switch to `tuist-k8s-mgmt-admin`, the
+   `kube-oidc` action and `clusters.json`.
+2. `trust GitHub OIDC on canary, production and Atlas`: those three Cluster
+   CRs only.
+3. `deploy workflows authenticate to clusters with GitHub OIDC`, with the
+   production source guards and the Linux image stager's own namespace.
+4. `give CI-deployed apps their own 1Password vaults`: the per-app
+   SecretStores, the charts that use them, the shorter ClusterSecretStore
+   list and the inbox worker's own token.
+
+### Sequencing with other changes
+
+- **API server audit log** (`apiServerAuditLog`, from the platform hardening
+  work) is already on main and off by default, so it rolled nothing. Commit 1
+  adds its `authentication-config` flag and volume to the shared
+  `KubeadmControlPlaneKubeletAddressTypes` and `ApiServerExtraVolumes`
+  templates (see [clusters/README.md](clusters/README.md)), and
+  `mise run k8s:lint-clusterclass-patches` fails if either feature drops the
+  other's entries. Turning the audit log on for a cluster rolls its control
+  plane again; to roll once, set `apiServerAuditLog: true` in the same Cluster
+  CR change that sets the OIDC variables.
+- **CI hardening** (production source guard, step-scoped 1Password token,
+  SHA-pinned actions) sits directly below these commits on main. The
+  workflow commit's new `actions/checkout` steps use the same pin, and it
+  removes the `1password/install-cli-action` steps the pinning touched.
+
+### Before commit 1: admin vaults
+
+Commit 1 changes `bootstrap-workload.sh`, `prepare-fleet-host.sh`,
+`prepare-fleet-ssh-key.sh` and `mgmt-cluster-apply.yml` to read the admin kubeconfig from
+`tuist-k8s-<env>-admin`, so those vaults and their reader must exist first.
+
+1. Create vaults `tuist-k8s-staging-admin`, `tuist-k8s-canary-admin`,
+   `tuist-k8s-production-admin`, `tuist-k8s-mgmt-admin` and
+   `atlas-k8s-production-admin`, readable by the founders' accounts only. No
+   ESO service account gets access.
+2. **Copy** `kubeconfig: tuist-<env>` and `kubeconfig: tuist-mgmt` into them
+   (`op document get … | op document create … --vault …-admin`). Keep the
+   originals: the workload deploy workflows read them until commit 3 lands.
+3. Create a new 1Password service account that can read only
+   `tuist-k8s-mgmt-admin`. Store its token as `OP_SERVICE_ACCOUNT_TOKEN` in
+   the `mgmt-cluster-apply` GitHub environment (used by
+   `mgmt-cluster-apply.yml`, which reads nothing else from 1Password),
+   replacing the token there, in the same
+   minute you push commit 1: the old token cannot read the new vault, the
+   new one cannot read the old. Do not grant an existing service account
+   access to the admin vault: the mgmt ESO token would then read
+   cluster-admin again.
+
+### Commit 1: trust on staging, RBAC and stores
+
+1. Push. `mgmt-cluster-apply.yml` applies the ClusterClass; Flux then
+   reconciles the staging Cluster CR, which **rolls the staging control
+   plane** to add the authentication config. Canary, production and Atlas
+   render unchanged until commit 2. Watch it with
+   `kubectl --context tuist-k8s-staging get kcp -A -w` on the mgmt cluster,
+   or the Cluster's `ControlPlaneReady` condition.
+2. On each env, with the admin kubeconfig (break-glass, from your own
+   1Password session). RBAC naming groups no token carries yet is inert, so
+   canary, production and Atlas can be applied now. First check that no
+   running pod in the six app namespaces breaks Pod Security `baseline`
+   (production only; prints nothing when they all comply):
+
+   ```bash
+   for ns in slack noora typesense mdm tuist-ops luft; do
+     kubectl label --dry-run=server --overwrite ns "$ns" pod-security.kubernetes.io/enforce=baseline
+   done 2>&1 | grep -i warning
+   sed 's/__NAMESPACE__/<tuist-staging|tuist-canary|tuist>/g' infra/k8s/mgmt/ci-deployers.yaml | kubectl apply -f -
+   kubectl apply -f infra/k8s/mgmt/ci-deployers-staging.yaml      # staging only
+   kubectl apply -f infra/k8s/mgmt/ci-deployers-production.yaml   # production only
+   kubectl apply -f infra/k8s/atlas/ci-deployers.yaml              # Atlas cluster
+   kubectl get validatingadmissionpolicy -o custom-columns=N:.metadata.name,T:.status.typeChecking
+   ```
+
+3. Prove OIDC end to end on staging. Staging accepts branch runs, so push
+   commit 3 to a branch and dispatch a staging workflow from it, for example
+   `cnpg-restore-drill.yml` with `environment=staging`, and check that it
+   authenticates as `github-actions:server-k8s-staging:cnpg-restore-drill.yml`
+   (`kubectl auth whoami` in a debug step, or the API server log). Also
+   dispatch `pulse-deployment.yml` for staging from the branch: it exercises
+   the `observability` admission policies against a real deploy.
+
+### Namespace conditions on the stores
+
+Apply after checking that no ExternalSecret would fall outside the list
+(this was true for all three envs on 2026-11-16; `luft` was added since):
+
+```bash
+kubectl get externalsecrets -A -o json \
+  | jq -r '.items[] | select(.spec.secretStoreRef.name=="onepassword") | .metadata.namespace' | sort -u
+VAULT_NAME=tuist-k8s-<env> APP_NAMESPACE=<tuist-staging|tuist-canary|tuist> \
+  envsubst '${VAULT_NAME} ${APP_NAMESPACE}' \
+  < infra/k8s/mgmt/bootstrap/onepassword-secretstore.yaml | kubectl apply -f -
+kubectl get clustersecretstore onepassword   # Ready
+kubectl get externalsecrets -A | grep -v SecretSynced   # nothing new
+```
+
+On mgmt, list its ExternalSecrets the same way (flux-system, cloudflare-operator
+and observability are the ones in the repository) and
+`kubectl apply -f infra/k8s/mgmt/external-secrets.yaml`. On Atlas, re-apply the
+store from `atlas/onboarding.md` §4.
+
+Apply it from commit 1's tree now; commit 4 shortens the list again.
+
+### Commit 2: trust on canary, production and Atlas
+
+Only after staging rolled and authenticated a branch run.
+
+1. Fill the `atlas-production` endpoint and CA in
+   `.github/actions/kube-oidc/clusters.json` from Atlas's
+   `kube-public/cluster-info` (staging, canary and production are filled).
+   It is empty today, so `atlas-release.yml` fails at the kube-oidc step
+   with a clear error until this is done. Push it with commit 2.
+2. Push. Flux rolls the canary, production and Atlas control planes. Watch
+   each `ControlPlaneReady` condition; roll production last if you prefer by
+   pushing its Cluster CR separately.
+
+### Commit 3: switch the workflows
+
+1. Create GitHub environments `eso-token-staging`, `eso-token-canary` and
+   `eso-token-production` **before** pushing: GitHub creates a missing
+   environment on first use with no protection rules, and the API server
+   checks only its name. Deployment branches main only, required reviewers,
+   secret `OP_SERVICE_ACCOUNT_TOKEN` = that env's ESO service-account token
+   (`op://Founders/<OP_TOKEN_ID>/credential`, IDs in
+   `infra/mise/tasks/k8s/bootstrap-workload.sh`).
+2. Set the deployment-branch policy of `server-k8s-canary`,
+   `server-k8s-production` and `production` to main only if it is not already;
+   the API server checks the ref too, but the environment rule stops a branch
+   job before it starts. Check all of them:
+   `gh api repos/tuist/tuist/environments --jq '.environments[] | [.name, .deployment_branch_policy, ([.protection_rules[].type] | join(","))]'`.
+3. Push commit 3 to main. Watch the next staging, canary and production
+   deploys; the first canary deploy exercises the cluster-admin path, the
+   next Slack or Typesense deploy the namespace path, and the next Linux
+   runner image release the `tuist-linux-image-staging` namespace. The first
+   production server deploy after it removes the pre-pull DaemonSets earlier
+   releases left in `tuist`.
+
+### Before commit 4: per-app vaults
+
+Pushing commit 4 deploys Slack, Typesense, Luft, tuist-ops, MDM and Pulse
+with ExternalSecrets that read a namespaced `SecretStore`, so each store must
+be Ready first.
+
+1. Create the vaults and copy the items (copy, keep the originals until
+   step 4 below):
+
+   | Vault | Items, from `tuist-k8s-<env>` |
+   | --- | --- |
+   | `tuist-k8s-<staging, canary, production>-observability` | `PULSE_TOKEN`, `PULSE_S3_CREDENTIALS`, `PULSE_SENTRY_WRITER` |
+   | `tuist-k8s-production-slack` | `SLACK_INVITATION_APP` |
+   | `tuist-k8s-production-typesense` | `TYPESENSE_API_KEY`, `SEARCH_GITHUB_TOKEN` |
+   | `tuist-k8s-production-mdm` | `MDM`, `S3_BACKUP_CREDENTIALS`, `TUIST_OPS_BOT` |
+   | `tuist-k8s-production-tuist-ops` | `TUIST_OPS_BOT`, `S3_BACKUP_CREDENTIALS` |
+   | `tuist-k8s-production-luft` | `LUFT_SERVER` |
+   | `atlas-inbox-worker` | `cloudflare-inbox-worker` (from `atlas-k8s-production`) |
+
+2. For each vault, create a 1Password service account that can read only
+   that vault, and keep its token in `Founders`. Put the app tokens in their
+   namespaces and apply the stores:
+
+   ```bash
+   kubectl -n <namespace> create secret generic onepassword-sa-token \
+     --from-literal=token="$(op read 'op://Founders/<item>/credential')"
+   sed 's/__ENV__/<env>/g' infra/k8s/mgmt/app-secret-stores.yaml | kubectl apply -f -   # every env
+   kubectl apply -f infra/k8s/mgmt/app-secret-stores-production.yaml                       # production
+   kubectl get secretstore -A   # every onepassword store Ready
+   ```
+
+   Store the `atlas-inbox-worker` token as secret
+   `ATLAS_INBOX_WORKER_OP_SERVICE_ACCOUNT_TOKEN` of the `production` GitHub
+   environment.
+3. Push commit 4. Watch the Slack, Typesense, Luft, tuist-ops and MDM
+   deploys it starts (dispatch MDM and tuist-ops if no path triggered them),
+   `pulse-production-deployment.yml` for all three envs, and an OpenObserve
+   dispatch: every ExternalSecret must stay `SecretSynced`.
+4. Re-apply the ClusterSecretStore from commit 4's tree ("Namespace
+   conditions on the stores"), which drops `observability`, `slack`,
+   `typesense`, `mdm`, `tuist-ops` and `luft`, and re-apply
+   `ci-deployers.yaml`, which drops Pulse's ClusterSecretStore read. Then
+   delete the copied items from `tuist-k8s-<env>` except those another
+   namespace still reads (`kubectl get externalsecrets -A -o json` lists
+   every key in use).
+
+### Retire the old kubeconfig items
+
+After a full deploy cycle on OIDC, confirm nothing in CI still reads a
+workload kubeconfig from an env vault. This must print only
+`mgmt-cluster-apply.yml`, reading
+`kubeconfig: tuist-mgmt` from `tuist-k8s-mgmt-admin`, and `flux-diff.yml`,
+which reads its read-only `kubeconfig: tuist-mgmt-flux-diff` from
+`tuist-k8s-mgmt-ci` (`mgmt/flux-diff-rbac.yaml`):
+
+```bash
+rg -n 'op document get "kubeconfig: ' .github/workflows
+```
+
+Then **delete** (not archive: archived items stay readable to the vault's
+service accounts) `kubeconfig: tuist-<env>` and `kubeconfig: tuist-mgmt` from
+the env vaults (the copies in the `-admin` vaults stay), and
+`kubeconfig: atlas-production` (the old SA-token kubeconfig) from
+`atlas-k8s-production`.
+
+### Revoke the old credentials
+
+Only after a full deploy cycle on OIDC and commit 4:
+
+1. Remove `OP_SERVICE_ACCOUNT_TOKEN` from the `server-k8s-<env>` GitHub
+   environments, and the repository secret `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`.
+2. Delete the long-lived deployer identities, which revokes their tokens:
+
+   ```bash
+   kubectl -n <app ns> delete secret github-actions-deployer-token
+   kubectl -n <app ns> delete serviceaccount github-actions-deployer
+   kubectl delete clusterrolebinding github-actions-deployer-cluster
+   # Atlas:
+   kubectl -n atlas-production delete secret github-actions-deployer-token
+   kubectl -n atlas-production delete serviceaccount github-actions-deployer
+   kubectl delete clusterrolebinding atlas-github-actions-deployer
+   ```
+
+3. Rotate every 1Password service-account token CI held until now:
+   - each env's ESO token (staging, canary, production), then re-stamp it
+     with `eso-token-refresh.yml`;
+   - Atlas's ESO token (`atlas-k8s-production-sa`, formerly also
+     `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`), re-stamped on Atlas as in
+     `atlas/onboarding.md` §4;
+   - the mgmt token the `mgmt-cluster-apply` environment held before commit
+     1 (it read `tuist-k8s-mgmt`, which held `kubeconfig: tuist-mgmt`):
+     revoke it in 1Password; nothing uses it now.
+4. The x509 admin certificates that CI read cannot be revoked. The copies in
+   the `-admin` vaults are those same certificates, so the break-glass
+   credential is itself one CI held. Rotating the cluster CAs (a
+   control-plane operation per cluster) is the only full remedy; afterwards,
+   store the new admin kubeconfigs in the `-admin` vaults. Decide whether that
+   is warranted; until then they remain valid until their expiry.
+
+### Rollback
+
+Revert commit 3: the workflows read the kubeconfig from 1Password again
+(restore the `OP_SERVICE_ACCOUNT_TOKEN` environment secret and the vault item
+first if 'Retire' or 'Revoke' already ran). Commits 1 and 2 are inert without
+commit 3; reverting either rolls the affected control planes again. Revert
+commit 4 and re-apply commit 1's ClusterSecretStore together: the charts
+return to the env-wide store, which must list their namespaces again.

@@ -16,8 +16,9 @@ defmodule Condukt.SessionStore.Snapshot do
   identifies the owner in it and gets it back untouched.
 
   A session that keeps a journal also records which runs the snapshot holds
-  and the outcomes of its recent request ids, with `put_runs/3`, read back
-  with `runs/1`. They are not struct fields: a term with a field an older
+  and the outcomes of its recent request ids, with `put_runs/4`, read back
+  with `runs/1`. This metadata also holds closed parking keys, read with
+  `closed_keys/1`. They are not struct fields: a term with a field an older
   build has never seen is one that build cannot decode with
   `:erlang.binary_to_term(binary, [:safe])`, which would cost it the whole
   snapshot. They sit under a string key instead, encoded on their own, so an
@@ -47,10 +48,36 @@ defmodule Condukt.SessionStore.Snapshot do
 
   @doc """
   Records the newest run the snapshot's messages include, and the stored
-  outcomes of recent request ids, newest first.
+  outcomes of recent request ids, newest first, and the closed parking keys.
   """
-  def put_runs(%__MODULE__{} = snapshot, last_run_id, requests) do
-    Map.put(snapshot, @runs_key, :erlang.term_to_binary(%{"last_run_id" => last_run_id, "requests" => requests}))
+  def put_runs(%__MODULE__{} = snapshot, last_run_id, requests, closed_keys \\ %{}) do
+    Map.put(
+      snapshot,
+      @runs_key,
+      :erlang.term_to_binary(%{
+        "last_run_id" => last_run_id,
+        "requests" => requests,
+        "closed_keys" => :erlang.term_to_binary(closed_keys)
+      })
+    )
+  end
+
+  @doc "The parking keys closed by runs covered by this snapshot."
+  def closed_keys(snapshot) do
+    case Map.get(snapshot, @runs_key) do
+      nil ->
+        %{}
+
+      binary ->
+        case Map.get(:erlang.binary_to_term(binary, [:safe]), "closed_keys") do
+          nil -> %{}
+          # Like journal records, these keys belong to this trusted store and
+          # can name a signal module the restarted VM has not loaded yet.
+          keys -> :erlang.binary_to_term(keys)
+        end
+    end
+  rescue
+    ArgumentError -> %{}
   end
 
   @doc """

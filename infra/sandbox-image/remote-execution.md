@@ -292,7 +292,7 @@ in a batch). The guest asks sandboxd for each such blob over vsock; sandboxd
 downloads it once per node with the action's own scope and credential, verifies
 it and serves it, and the guest verifies it again while writing it to the
 workspace. A blob is kept per project CAS scope and is never served to another
-project. The cache comes out of the workers' disk budget and leaves 20% of
+project. The cache comes out of the workers' disk budget and leaves 16% of
 the host's data filesystem free, evicting its own blobs first, so it never
 crowds out runner cache volumes or pushes kubelet into evictions. Any failure,
 or no room, falls back to reading that blob, and the rest of the action's
@@ -512,7 +512,8 @@ deploy then rolls workers in every environment, production included, with
   VMs stay in `vmm` and the new daemon re-attaches them, so warm VMs survive
   and the account's pool does not refill. An action executing at that moment
   fails (`exec` ends with the daemon's connection), and Bazel retries it. The
-  node blob cache starts empty, since daemon startup clears it. Where one
+  node blob cache stays on the node's disk, and the new daemon restores it.
+  Where one
   worker is the environment's only execution daemon (staging, canary), no
   daemon is connected for the second or two of the restart. Queued actions
   wait through it: the scheduler keeps its settings while no daemon reports
@@ -549,8 +550,10 @@ reads three sources, none labelled by account or project:
 
 - Gateways export `reapi_gateway_*` on port 9090: Execute calls by path (`lease`
   or `server`) and final status, Execute latency, how inputs were prefetched,
-  action-cache publication outcomes, action-record delivery and admitted
-  streams.
+  action-cache publication outcomes, action-record delivery, admitted
+  streams, and `reapi_gateway_action_deadlines_total`: actions that came back
+  `DEADLINE_EXCEEDED` with no result because the executor's session ran out
+  (the Execute call itself counts as `OK`).
   `reapi_gateway_action_phase_seconds{phase}` splits each executed action into
   `queued` (admission to worker start, including VM creation), `input_fetch`,
   `execution` and `output_upload` from the executor's metadata; gateways also
@@ -570,8 +573,9 @@ reads three sources, none labelled by account or project:
   bypass the scheduler, so they appear only in the gateway metrics.
 - Worker daemons export the existing `sandboxd_*` metrics on port 9090.
 
-Four warning rules cover failing Execute calls, refused submissions, failing VM
-preparation and timed-out leases. They are recorded in
+Five warning rules cover failing Execute calls, actions stuck until the
+executor's deadline, refused submissions, failing VM preparation and
+timed-out leases. They are recorded in
 [`remote-execution-alert-rules.json`](../helm/k8s-monitoring/remote-execution-alert-rules.json)
 and documented in [alerts.md](../helm/k8s-monitoring/alerts.md#remote-execution-rules).
 Create them in Grafana before enabling the first account. Merging the file

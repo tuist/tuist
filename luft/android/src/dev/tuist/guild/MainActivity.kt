@@ -106,6 +106,7 @@ class MainActivity : Activity() {
     /** MCP servers while Profile shows: the person's own and, keyed by handle, the selected organization's. */
     private var mcpServers: List<JSONObject>? = null
     private var organizationMcpServers: Pair<String, List<JSONObject>?>? = null
+    private val promptDialogs = mutableMapOf<AlertDialog, () -> Boolean>()
     /** The pending ChatGPT sign-in's next poll. */
     private var chatGPTPoll: Runnable? = null
     private var visible = false
@@ -144,6 +145,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         visible = true
+        getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(homeNetwork)
+        if (screen == "home") loadHome()
         if (releaseSurface != null) requestRelease("releases")
         checkForUpdate()
         // Send what was written offline, such as threads started on a plane.
@@ -157,6 +160,12 @@ class MainActivity : Activity() {
     // Lounges are only polled, and the person only shows online, while someone can see them.
     override fun onPause() {
         visible = false
+        home = null
+        homeTicket++
+        homeLoading = false
+        getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(homeNetwork)
+        homePoll?.let(handler::removeCallbacks)
+        if (screen == "home") render()
         if (releaseSurface != null) {
             clearReleases(keepOpen = true)
             render()
@@ -226,6 +235,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         ticket++
+        promptDialogs.keys.toList().forEach { it.dismiss() }
         clearReleases()
         if (android.os.Build.VERSION.SDK_INT >= 33) {
             releaseBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
@@ -273,6 +283,8 @@ class MainActivity : Activity() {
     private fun navigate(operation: String, args: JSONObject = JSONObject()) {
         clearReleases()
         call(operation, args) {
+            home = null; homeTicket++; homeLoading = false
+            homePoll?.let(handler::removeCallbacks)
             previewsSelected = false
             render(); load()
         }
@@ -338,6 +350,7 @@ class MainActivity : Activity() {
         project = null; track = null; search = ""; page = 0
         projects = emptyList(); previews.clear(); tracks = null; detail = null
         threads = emptyList(); threadsSignInRequired = false; threadsAvailable = true; conversation = null; reply = ""
+        home = null; homeTicket++; homeLoading = false; homePoll?.let(handler::removeCallbacks)
         lounges = null; room = null; readSent = 0; older = emptyList(); olderBefore = null
         subscriptions = null; subscriptionsUnavailable = false
         mcpServers = null; organizationMcpServers = null
@@ -348,6 +361,7 @@ class MainActivity : Activity() {
         if (active() == null) return
         checkForUpdate()
         when (screen) {
+            "home" -> loadHome()
             "previews" -> loadProjects()
             "threads" -> threadId?.let { fetchThread(it) } ?: loadThreads()
             "lounges", "dms" -> roomId?.let { fetchLounge(it) } ?: loadLounges()
@@ -363,6 +377,7 @@ class MainActivity : Activity() {
     }
 
     private fun render() {
+        promptDialogs.toMap().forEach { (dialog, valid) -> if (!valid()) dialog.dismiss() }
         syncReleaseBack()
         if (releaseSurface != null) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
@@ -397,9 +412,10 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply { addView(content) }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         if (releaseSurface != null) releaseText(getString(R.string.releases), heading = true)
-        else text(getString(tabLabel(screen) ?: R.string.previews), 28f)
+        else if (screen != "home") text(getString(tabLabel(screen) ?: R.string.previews), 28f)
         if (busy) text(getString(R.string.loading))
         if (releaseSurface != null) releasesScreen() else when (screen) {
+            "home" -> homeScreen()
             "profile" -> profileScreen()
             "ops" -> opsScreen()
             "threads" -> threadsScreen()
@@ -429,6 +445,7 @@ class MainActivity : Activity() {
     }
 
     private fun tabLabel(tab: String): Int? = when (tab) {
+        "home" -> R.string.home
         "threads" -> R.string.threads
         "lounges" -> R.string.lounges
         "dms" -> R.string.dms
@@ -439,19 +456,23 @@ class MainActivity : Activity() {
     }
 
     /** One row of tabs: the core's destinations, with the local preview browser before Profile. */
-    private fun tabBar(): View = LinearLayout(this).apply {
-        (AppCore.destinations.filter { it != "profile" } + "previews" + "profile").forEach { tab ->
-            val label = tabLabel(tab) ?: return@forEach
-            val first = childCount == 0
-            addView(styled(Button(context), primary = tab == screen).apply {
-                setText(label)
-                textSize = 13f
-                minWidth = 0; minimumWidth = 0
-                setPadding(dp(4), paddingTop, dp(4), paddingBottom)
-                setOnClickListener { selectTab(tab) }
-                if (tab == "profile") setOnLongClickListener { if (!busy && !browserPending) chooseProfile(); true }
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (!first) leftMargin = dp(4) })
-        }
+    private fun tabBar(): View = android.widget.HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(LinearLayout(context).apply {
+            (listOf("home") + AppCore.destinations.filter { it != "profile" && it != "home" } + "previews" + "profile").forEach { tab ->
+                val label = tabLabel(tab) ?: return@forEach
+                val first = childCount == 0
+                addView(styled(Button(context), primary = tab == screen).apply {
+                    setText(label)
+                    textSize = 13f
+                    minWidth = dp(80); minimumWidth = dp(80)
+                    setPadding(dp(8), paddingTop, dp(8), paddingBottom)
+                    setOnClickListener { selectTab(tab) }
+                    if (tab == "profile") setOnLongClickListener { if (!busy && !browserPending) chooseProfile(); true }
+                    if (tab == screen) post { requestRectangleOnScreen(android.graphics.Rect(0, 0, width, height)) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { if (!first) leftMargin = dp(4) })
+            }
+        })
     }
 
     private fun selectTab(tab: String) {
@@ -738,6 +759,9 @@ class MainActivity : Activity() {
                 subscriptionsSection()
                 mcpServersSection(null, mcpServers)
                 organizationMcpServers?.let { (handle, list) -> mcpServersSection(handle, list) }
+                selectedOrganization()?.let { handle ->
+                    button(getString(R.string.prompt_library_organization, handle)) { promptLibrary() }
+                }
             }
         } ?: text(getString(R.string.sign_in_required))
         if (!browserPending) button(R.string.switch_account) { chooseProfile() }
@@ -1117,6 +1141,166 @@ class MainActivity : Activity() {
             it.optBoolean("selected") && !it.optBoolean("personal")
     }?.optString("handle")?.ifBlank { null }
 
+    /** Dialogs and completions belong to one organization, session and navigation revision. */
+    private fun promptContext(requireOrganization: Boolean = true): () -> Boolean {
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        val organization = selectedOrganization()
+        val tab = screen
+        val thread = threadId
+        return {
+            !isDestroyed && !isFinishing && !addingProfile && (!requireOrganization || organization != null) &&
+                generation == view.optLong("generation", -1) && profile == view.optString("active_profile_id") &&
+                revision == view.optJSONObject("navigation")?.optLong("revision") &&
+                organization == selectedOrganization() && tab == screen && thread == threadId
+        }
+    }
+
+    private fun promptDialog(dialog: AlertDialog, valid: () -> Boolean) {
+        promptDialogs[dialog] = valid
+        dialog.setOnDismissListener { promptDialogs.remove(dialog) }
+        dialog.show()
+    }
+
+    /** Library calls never use local persistence or bypass the core's session guard. */
+    private fun promptRequest(operation: String, args: JSONObject, valid: () -> Boolean, done: (JSONObject?) -> Unit) {
+        if (!valid()) return
+        args.put("account_handle", selectedOrganization()).put("if_generation", view.optLong("generation", -1))
+        AppCore.submit(operation, args, host) { result ->
+            runOnUiThread {
+                if (!valid()) return@runOnUiThread
+                val next = result.optJSONObject("view")
+                if (next != null && (next.optLong("generation", -1) != view.optLong("generation", -1) ||
+                        next.optString("active_profile_id") != view.optString("active_profile_id"))) return@runOnUiThread
+                val failed = result.optString("error").let { it.isNotBlank() && it != "null" }
+                // DELETE succeeds with a null data payload (HTTP 204).
+                done(if (failed) null else result.optJSONObject("data") ?: if (operation != "prompts") JSONObject() else null)
+            }
+        }
+    }
+
+    /** The same member-readable library is used by Profile and the two thread draft pickers. */
+    private fun promptLibrary(draft: (() -> String)? = null, apply: ((String) -> Unit)? = null,
+                              ownerValid: () -> Boolean = { true }) {
+        val context = promptContext()
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.prompt_library)
+            .setView(ScrollView(this).apply { addView(column) }).setNegativeButton(R.string.cancel, null).create()
+        val valid = { context() && ownerValid() && dialog.isShowing }
+        var picking = false
+        fun row(label: String, action: () -> Unit) {
+            column.addView(styled(Button(this)).apply { text = label; setOnClickListener { if (valid() && !picking) action() } })
+        }
+        fun loadLibrary() {
+            column.removeAllViews()
+            column.addView(TextView(this).apply { setText(R.string.loading) })
+            promptRequest("prompts", JSONObject(), valid) { data ->
+                column.removeAllViews()
+                if (data == null) {
+                    column.addView(TextView(this).apply { setText(R.string.prompt_load_failed) })
+                    row(getString(R.string.prompt_retry)) { loadLibrary() }
+                } else {
+                    val editable = data.optBoolean("can_edit")
+                    column.addView(TextView(this).apply { setText(R.string.prompt_library_footer) })
+                    val prompts = data.optJSONArray("prompts").objects()
+                    if (prompts.isEmpty()) column.addView(TextView(this).apply { setText(R.string.prompt_empty) })
+                    prompts.forEach { prompt ->
+                        row(getString(R.string.prompt_row, prompt.optString("name"), prompt.optString("title"))) {
+                            if (draft == null || apply == null) {
+                                promptEditor(prompt, editable, valid) { loadLibrary() }
+                            } else {
+                                val original = draft()
+                                picking = true
+                                AppCore.submit("prompt_draft", JSONObject().put("name", prompt.optString("name"))
+                                    .put("content", original), host) { result ->
+                                    runOnUiThread {
+                                        if (!valid()) return@runOnUiThread
+                                        picking = false
+                                        val text = result.optJSONObject("data")?.optString("content")
+                                        if (text == null) toast(R.string.request_failed)
+                                        else if (draft() == original) { apply(text); dialog.dismiss() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (draft == null && editable) row(getString(R.string.prompt_new)) {
+                        promptEditor(null, true, valid) { loadLibrary() }
+                    }
+                }
+            }
+        }
+        promptDialog(dialog) { context() && ownerValid() }
+        loadLibrary()
+    }
+
+    private fun promptEditor(prompt: JSONObject?, editable: Boolean, ownerValid: () -> Boolean, saved: () -> Unit) {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        fun field(label: Int, value: String, multiline: Boolean = false): EditText = EditText(this).apply {
+            hint = getString(label)
+            contentDescription = getString(label)
+            inputType = InputType.TYPE_CLASS_TEXT or if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
+            setSingleLine(!multiline)
+            if (multiline) { minLines = 5; gravity = Gravity.TOP or Gravity.START }
+            setText(value)
+            if (!editable) { keyListener = null; setTextIsSelectable(true) }
+            column.addView(this)
+        }
+        val name = field(R.string.prompt_name, prompt?.optString("name").orEmpty())
+        // Names identify an existing prompt; editing never creates an accidental duplicate.
+        name.isEnabled = editable && prompt == null
+        val title = field(R.string.prompt_title, prompt?.optString("title").orEmpty())
+        val body = field(R.string.prompt_body, prompt?.optString("body").orEmpty(), true)
+        val error = TextView(this).apply { visibility = View.GONE; column.addView(this) }
+        val reset = prompt?.optBoolean("standard") == true
+        val destructive = if (reset) R.string.prompt_reset else R.string.prompt_delete
+        val builder = AlertDialog.Builder(this).setTitle(if (prompt == null) R.string.prompt_new else R.string.prompt_library)
+            .setView(ScrollView(this).apply { addView(column) }).setNegativeButton(R.string.cancel, null)
+        if (editable) {
+            builder.setPositiveButton(R.string.prompt_save, null)
+            if (prompt != null) builder.setNeutralButton(destructive, null)
+        }
+        val dialog = builder.create()
+        val valid = { ownerValid() && dialog.isShowing }
+        var saving = false
+        fun mutate(operation: String) {
+            if (!valid() || saving) return
+            saving = true
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = false
+            error.visibility = View.GONE
+            val args = JSONObject().put("name", name.text.toString()).put("title", title.text.toString())
+                .put("body", body.text.toString())
+            promptRequest(operation, args, valid) { data ->
+                saving = false
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = true
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = true
+                if (data != null) { dialog.dismiss(); saved() }
+                else { error.setText(R.string.prompt_save_failed); error.visibility = View.VISIBLE }
+            }
+        }
+        promptDialog(dialog, ownerValid)
+        if (editable) {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { mutate("save_prompt") }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                if (valid() && !saving) {
+                    val confirmation = AlertDialog.Builder(this).setTitle(destructive)
+                        .setMessage(if (reset) R.string.prompt_reset_confirmation else R.string.prompt_delete_confirmation)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(destructive) { _, _ -> if (valid()) mutate("delete_prompt") }.create()
+                    promptDialog(confirmation, valid)
+                }
+            }
+        }
+    }
+
     /** Reloads the MCP server lists Profile shows, for the profile and generation that asked. */
     private fun refreshMcpServers() {
         if (isDestroyed || screen != "profile") return
@@ -1154,8 +1338,12 @@ class MainActivity : Activity() {
                 button("${server.optString("name")} · $state") {
                     AlertDialog.Builder(this).setTitle(server.optString("name"))
                         .setMessage(server.optString("url"))
-                        .setPositiveButton(R.string.mcp_sign_in) { _, _ ->
-                            authorizeMcpServer(args().put("id", server.optString("id")))
+                        .apply {
+                            if (server.optString("auth_method") != "none") {
+                                setPositiveButton(R.string.mcp_sign_in) { _, _ ->
+                                    authorizeMcpServer(args().put("id", server.optString("id")))
+                                }
+                            }
                         }
                         .setNeutralButton(R.string.mcp_remove) { _, _ ->
                             call("remove_mcp_server", args().put("id", server.optString("id"))) { refreshMcpServers() }
@@ -1185,8 +1373,11 @@ class MainActivity : Activity() {
                 if (url.text.isBlank()) return@setPositiveButton
                 call("add_mcp_server", args.put("url", url.text.toString()).put("name", name.text.toString())) { data ->
                     refreshMcpServers()
-                    val id = (data as? JSONObject)?.optJSONObject("server")?.optString("id").orEmpty()
-                    if (id.isNotBlank()) authorizeMcpServer(JSONObject(args.toString()).put("id", id))
+                    val server = (data as? JSONObject)?.optJSONObject("server")
+                    val id = server?.optString("id").orEmpty()
+                    if (id.isNotBlank() && server?.optString("auth_method") != "none") {
+                        authorizeMcpServer(JSONObject(args.toString()).put("id", id))
+                    }
                 }
             }.setNegativeButton(R.string.cancel, null).show()
     }
@@ -1303,6 +1494,184 @@ class MainActivity : Activity() {
         }
     }
 
+    private var home: JSONObject? = null
+    private var homePoll: Runnable? = null
+    private var homeFailed = false
+    private var homeLoading = false
+    private var homeTicket = 0
+    private val homeNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: android.net.Network) {
+            runOnUiThread {
+                home = null; homeFailed = true; homeLoading = false; homeTicket++
+                if (visible && screen == "home") render()
+            }
+        }
+        override fun onAvailable(network: android.net.Network) {
+            runOnUiThread { if (visible && screen == "home") loadHome() }
+        }
+    }
+
+    private fun loadHome(refresh: Boolean = false) {
+        if (active() == null || screen != "home" || !visible || homeLoading) return
+        val request = ++homeTicket
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        homeLoading = true
+        render()
+        AppCore.submit(if (refresh) "refresh_home" else "home", JSONObject().put("if_generation", generation), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || !visible || screen != "home" || request != homeTicket ||
+                    generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")) return@runOnUiThread
+                homeLoading = false
+                home = if (result.isNull("error")) result.optJSONObject("data") else null
+                homeFailed = home == null
+                render()
+                var remaining = home?.optInt("refresh_after_seconds", 60) ?: 60
+                homePoll?.let(handler::removeCallbacks)
+                val poll = object : Runnable {
+                    override fun run() {
+                        if (isDestroyed || !visible || screen != "home" || request != homeTicket || generation != view.optLong("generation", -1)) return
+                        val connectivity = getSystemService(android.net.ConnectivityManager::class.java)
+                        val connected = connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                        if (!connected || (home?.optLong("expires_at_seconds", Long.MAX_VALUE) ?: Long.MAX_VALUE) <= System.currentTimeMillis() / 1000) {
+                            home = null
+                            homeFailed = !connected
+                            render()
+                        }
+                        if (--remaining <= 0) loadHome() else handler.postDelayed(this, 1000)
+                    }
+                }
+                homePoll = poll
+                handler.postDelayed(poll, 1000)
+            }
+        }
+    }
+
+    private fun homeScreen() {
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(briefingText(getString(R.string.home_briefing), 32f, heading = true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = getString(R.string.refresh)
+                textSize = 14f
+                isAllCaps = false
+                minWidth = dp(48); minimumWidth = dp(48)
+                minHeight = dp(48); minimumHeight = dp(48)
+                setTextColor(noora("surface-label-secondary"))
+                val ripple = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                setBackgroundResource(ripple.resourceId)
+                setOnClickListener { if (!busy) loadHome(refresh = true) }
+            }, LinearLayout.LayoutParams(-2, -2))
+        })
+        val data = home
+        if (data == null) {
+            text(getString(if (homeLoading) R.string.home_loading else if (homeFailed) R.string.home_failure else R.string.home_preparing))
+            return
+        }
+        if (data.optString("reason") == "sign_in_required") {
+            text(getString(R.string.home_sign_in))
+            active()?.let { profile -> button(R.string.sign_in_again) { launchSignIn(profile.getString("server"), "tuist") } }
+            return
+        }
+        if (data.optString("status") == "unavailable") { text(getString(R.string.home_unavailable)); return }
+        if (data.optString("status") == "refreshing") content.addView(briefingText(getString(R.string.home_refreshing), 14f, quiet = true))
+        val snapshot = data.optJSONObject("snapshot")
+        if (snapshot == null || data.optLong("expires_at_seconds") <= System.currentTimeMillis() / 1000) {
+            text(getString(R.string.home_preparing)); return
+        }
+        val generated = runCatching {
+            java.time.OffsetDateTime.parse(snapshot.optString("generated_at"))
+                .atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM, java.time.format.FormatStyle.SHORT))
+        }.getOrDefault(snapshot.optString("generated_at"))
+        content.addView(briefingText(getString(R.string.home_generated, generated), 14f, quiet = true))
+        val briefing = snapshot.optJSONObject("briefing")
+        val lead = briefing?.optJSONObject("lead")
+        val asks = briefing?.optJSONArray("asks").objects()
+        val updates = briefing?.optJSONArray("updates").objects()
+        if (lead == null && asks.isEmpty() && updates.isEmpty()) text(getString(R.string.home_empty))
+        lead?.let { row ->
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(View(this@MainActivity).apply {
+                    setBackgroundColor(noora("button-primary-background"))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(3), -1).apply { marginEnd = dp(16) })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(briefingText(row.string("title"), 28f, heading = true))
+                    addView(briefingText(row.string("summary"), 18f))
+                    addView(briefingText(briefingReason(row), 14f, quiet = true))
+                    addView(styled(Button(this@MainActivity).apply {
+                        text = getString(R.string.home_open_thread)
+                        textSize = 16f
+                        minHeight = dp(48)
+                        setPadding(dp(20), dp(8), dp(20), dp(8))
+                        setOnClickListener { if (!busy) openThread(row.getString("thread_id")) }
+                    }, primary = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(8) })
+        }
+        if (asks.isNotEmpty()) {
+            content.addView(briefingText(getString(R.string.home_also_needs_you), 20f, heading = true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) })
+            asks.forEach { briefingRow(it, quiet = false) }
+        }
+        if (updates.isNotEmpty()) {
+            content.addView(briefingText(getString(R.string.home_worth_knowing), 20f, quiet = true, heading = true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32) })
+            updates.forEach { briefingRow(it, quiet = true) }
+        }
+    }
+
+    private fun briefingText(value: String, size: Float, quiet: Boolean = false, heading: Boolean = false) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(noora(if (quiet) "surface-label-secondary" else "surface-label-primary"))
+        setPadding(0, dp(4), 0, dp(4))
+        if (heading) {
+            typeface = Typeface.DEFAULT_BOLD
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        }
+    }
+
+    private fun briefingReason(row: JSONObject) = getString(when (row.optString("reason")) {
+        "mention" -> R.string.home_mention
+        "participation" -> R.string.home_participation
+        else -> R.string.home_carry_forward
+    })
+
+    /** Native, ripple-backed list targets; only the lead has a separate call to action. */
+    private fun briefingRow(row: JSONObject, quiet: Boolean) {
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumHeight = dp(48)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            val ripple = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+            setBackgroundResource(ripple.resourceId)
+            addView(briefingText(row.string("title"), if (quiet) 16f else 18f, quiet = quiet).apply {
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(briefingText(row.string("summary"), 16f, quiet = quiet))
+            addView(briefingText(briefingReason(row), 14f, quiet = true))
+            for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            contentDescription = listOf(row.string("title"), row.string("summary"), briefingReason(row),
+                getString(R.string.home_open_thread)).filter { it.isNotBlank() }.joinToString(". ")
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = Button::class.java.name
+                }
+            }
+            isFocusable = true
+            setOnClickListener { if (!busy) openThread(row.getString("thread_id")) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+    }
+
     /** The inbox, or one conversation. Conversations run on the server; there is nothing to pick. */
     private fun threadsScreen() {
         if (active() == null) return
@@ -1413,12 +1782,14 @@ class MainActivity : Activity() {
         val generation = view.optLong("generation", -1)
         val profile = view.optString("active_profile_id")
         val revision = view.optJSONObject("navigation")?.optLong("revision")
+        val valid = promptContext(requireOrganization = false)
         val input = EditText(this).apply {
             hint = getString(R.string.conversation_prompt)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             minLines = 3
             gravity = Gravity.TOP or Gravity.START
         }
-        AlertDialog.Builder(this).setTitle(R.string.new_conversation)
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.new_conversation)
             .setView(input)
             .setPositiveButton(R.string.start) { _, _ ->
                 if (busy || generation != view.optLong("generation", -1) ||
@@ -1432,7 +1803,16 @@ class MainActivity : Activity() {
                     val id = (data as? JSONObject)?.string("id")
                     if (!id.isNullOrBlank()) openThread(id) else { render(); load() }
                 }
-            }.setNegativeButton(R.string.cancel, null).show()
+            }.setNegativeButton(R.string.cancel, null)
+            .apply { if (selectedOrganization() != null) setNeutralButton(R.string.prompt_pick, null) }
+            .create()
+        promptDialog(dialog, valid)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            if (valid()) promptLibrary({ input.text.toString() }, { text ->
+                input.setText(text)
+                input.setSelection(text.length)
+            }, { valid() && dialog.isShowing })
+        }
     }
 
     private fun openThread(id: String) {
@@ -1569,6 +1949,20 @@ class MainActivity : Activity() {
         }
         content.addView(suggestions)
         content.addView(composer)
+        val pendingDecision = thread.optJSONArray("messages").objects().any {
+            it.optJSONObject("decision")?.optString("status") == "pending"
+        }
+        if (selectedOrganization() != null && !pendingDecision) button(R.string.prompt_pick) {
+            promptLibrary({ reply }, { text ->
+                reply = text
+                render()
+            }, {
+                conversation?.optBoolean("working") != true &&
+                    conversation?.optJSONArray("messages").objects().none {
+                        it.optJSONObject("decision")?.optString("status") == "pending"
+                    }
+            })
+        }
         button(R.string.send, primary = true) {
             if (reply.isBlank()) return@button
             call("send_message", JSONObject().put("id", thread.optString("id")).put("content", reply)) { data ->
@@ -1810,4 +2204,216 @@ class MainActivity : Activity() {
             })
         }
         val latest = lounge.optJSONArray("messages").objects()
-        val ids = latest.map { it.optString("id") }.toSe
+        val ids = latest.map { it.optString("id") }.toSet()
+        val messages = older.filter { it.optString("id") !in ids } + latest
+        if (earlierBefore() != null) button(R.string.load_earlier) { loadEarlier() }
+        else if (messages.isEmpty()) text(getString(R.string.no_lounge_messages))
+        messages.forEach { message ->
+            content.addView(TextView(this).apply {
+                val author = message.optJSONObject("author")
+                text = onlineMark(getString(R.string.handle, author?.string("handle").orEmpty()),
+                    !message.optBoolean("mine") && author?.optBoolean("online") == true)
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(8), 0, 0)
+                setTextColor(noora(if (message.optBoolean("mine")) "surface-label-primary" else "surface-label-secondary"))
+            })
+            content.addView(TextView(this).apply {
+                text = message.string("body"); textSize = 16f; setTextIsSelectable(true); setPadding(0, dp(2), 0, dp(4))
+                setTextColor(noora("surface-label-primary"))
+            })
+        }
+        content.addView(EditText(this).apply {
+            id = replyInputId
+            setTextColor(noora("surface-label-primary"))
+            setHintTextColor(noora("surface-label-tertiary"))
+            hint = getString(R.string.reply)
+            setText(reply)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { reply = s.toString() }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        })
+        button(R.string.send, primary = true) {
+            if (reply.isBlank()) return@button
+            val id = lounge.optString("id")
+            val generation = view.optLong("generation", -1)
+            val profile = view.optString("active_profile_id")
+            val revision = view.optJSONObject("navigation")?.optLong("revision")
+            call("send_lounge_message", JSONObject().put("id", id).put("content", reply)) { data ->
+                if (!showing(id, generation, profile, revision)) return@call
+                reply = ""; scrollToLatest = true; showRoom(data as? JSONObject)
+            }
+        }
+    }
+
+    /** A green dot after someone who has Luft open in this organization, read aloud as Online. */
+    private fun onlineMark(label: CharSequence, online: Boolean): CharSequence {
+        if (!online) return label
+        val text = SpannableStringBuilder(label).append(" ")
+        val start = text.length
+        text.append("●")
+        text.setSpan(ForegroundColorSpan(0xFF34C759.toInt()), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(TtsSpan.TextBuilder(getString(R.string.online)).build(), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return text
+    }
+
+    private fun projectName(item: JSONObject): String = item.optString("full_name").ifBlank {
+        item.optString("full_handle").ifBlank { item.optString("name") }
+    }
+
+    private fun previewScreen() {
+        if (active() == null) return
+        if (project == null) {
+            button(R.string.refresh) { loadProjects() }
+            if (projects.isEmpty()) text(getString(R.string.no_projects))
+            projects.forEach { item ->
+                button(projectName(item)) {
+                    project = projectName(item); track = null; search = ""; detail = null
+                    previews.clear(); page = 0; hasNext = false; tracks = null
+                    loadTracks()
+                }
+            }
+            return
+        }
+        button(R.string.projects) {
+            project = null; detail = null; render()
+        }
+        text(project!!, 22f)
+        detail?.let { showDetail(it); return }
+        tracks?.let { available ->
+            val row = LinearLayout(this)
+            row.addView(Button(this).apply {
+                text = getString(R.string.all_tracks, available.optInt("total_count"))
+                isSelected = track == null
+                setOnClickListener { if (!busy) { track = null; loadPreviews(true) } }
+            })
+            available.optJSONArray("tracks").objects().forEach { item ->
+                row.addView(Button(this).apply {
+                    val name = item.optString("name")
+                    text = getString(R.string.track_count, name, item.optInt("count"))
+                    isSelected = track.equals(name, ignoreCase = true)
+                    setOnClickListener { if (!busy) { track = name; loadPreviews(true) } }
+                })
+            }
+            content.addView(HorizontalScrollView(this).apply { addView(row) })
+        }
+        content.addView(EditText(this).apply {
+            id = searchInputId
+            hint = getString(R.string.search)
+            setSingleLine(true)
+            setText(search)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    search = s.toString()
+                    ticket++
+                    busy = true
+                    debounce?.let(handler::removeCallbacks)
+                    debounce = Runnable { if (!isDestroyed && screen == "previews" && project != null) loadPreviews(true) }
+                    handler.postDelayed(debounce!!, 350)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        })
+        button(R.string.refresh) { loadPreviews(true) }
+        if (previews.isEmpty()) text(getString(if (search.isNotBlank() || track != null) R.string.no_filtered_previews else R.string.no_previews))
+        previews.forEach { item ->
+            val notes = item.string("release_notes").lineSequence().firstOrNull { it.isNotBlank() }?.take(100) ?: ""
+            button(listOf(item.string("display_name").ifBlank { getString(R.string.unnamed_app) },
+                item.string("version"), item.string("git_commit_sha").take(7), item.string("track"), notes)
+                .filter { it.isNotBlank() }.joinToString(" · ")) {
+                call("preview", projectArgs().put("id", item.getString("id"))) { data ->
+                    detail = data as? JSONObject; render()
+                }
+            }
+        }
+        if (hasNext) button(R.string.load_more) { loadPreviews(false) }
+    }
+
+    private fun projectArgs() = JSONObject().put("project", project)
+
+    private fun loadTracks() {
+        call("tracks", projectArgs(), onFailure = {
+            // Older servers have no tracks endpoint; do not invent partial choices or totals.
+            tracks = null
+            loadPreviews(true)
+        }) { data ->
+            tracks = (data as? JSONObject)?.takeIf { it.has("total_count") && it.has("tracks") }
+            loadPreviews(true)
+        }
+    }
+
+    private fun loadPreviews(reset: Boolean) {
+        debounce?.let(handler::removeCallbacks)
+        val nextPage = if (reset) 1 else page + 1
+        if (reset) { previews.clear(); hasNext = false; page = 0 }
+        call("previews", projectArgs().put("track", track ?: JSONObject.NULL)
+            .put("search", search.ifBlank { null } ?: JSONObject.NULL).put("page", nextPage).put("page_size", 20)) { data ->
+            val result = data as? JSONObject ?: JSONObject()
+            val rows = result.optJSONArray("previews").objects()
+            val metadata = result.optJSONObject("pagination_metadata")
+            val more = metadata?.optBoolean("has_next_page") ?: false
+            val oldIds = if (reset) emptySet() else previews.map { it.optString("id") }.toSet()
+            val wrongPage = metadata?.takeIf { it.has("current_page") }?.optInt("current_page")?.let { it != nextPage } ?: false
+            val wrongTrack = track != null && rows.any { !it.string("track").equals(track, ignoreCase = true) }
+            if (wrongPage || wrongTrack || (more && (rows.isEmpty() || rows.all { it.optString("id") in oldIds }))) {
+                hasNext = false; toast(R.string.pagination_failed); render(); return@call
+            }
+            if (reset) previews.clear()
+            previews.addAll(rows.filter { it.optString("id") !in oldIds })
+            page = nextPage; hasNext = more; render()
+        }
+    }
+
+    private fun showDetail(item: JSONObject) {
+        button(R.string.back) { detail = null; render() }
+        text(item.string("display_name").ifBlank { getString(R.string.unnamed_app) }, 22f)
+        val fields = listOf(R.string.preview_version to "version", R.string.bundle_id to "bundle_identifier",
+            R.string.branch to "git_branch", R.string.commit to "git_commit_sha", R.string.track to "track",
+            R.string.created_at to "inserted_at")
+        fields.forEach { (label, key) -> item.string(key).takeIf { it.isNotBlank() }?.let { text(getString(R.string.metadata, getString(label), it)) } }
+        item.optJSONArray("supported_platforms")?.let { platforms ->
+            text(getString(R.string.metadata, getString(R.string.platforms), (0 until platforms.length()).joinToString(", ") { platforms.optString(it) }))
+        }
+        item.optJSONObject("created_by")?.string("handle")?.let { text(getString(R.string.metadata, getString(R.string.created_by), it)) }
+        if (item.string("release_notes").isNotBlank()) { text(getString(R.string.release_notes), 20f); text(item.string("release_notes")) }
+        val platforms = item.optJSONArray("supported_platforms")
+        val android = platforms != null && (0 until platforms.length()).any { platforms.optString(it) == "android" }
+        val apk = item.optJSONArray("builds").objects().firstOrNull { it.optString("type") == "apk" }
+        if (android && apk != null) {
+            val url = apk.string("url")
+            val uri = Uri.parse(url)
+            if (uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null) {
+                button(R.string.install) { confirm(R.string.install, R.string.install_message) { open(url) } }
+            }
+        } else text(getString(R.string.install_unavailable))
+        button(R.string.delete_preview) {
+            confirm(R.string.delete_preview, R.string.delete_preview_message) {
+                call("delete_preview", projectArgs().put("id", item.getString("id"))) { detail = null; loadPreviews(true) }
+            }
+        }
+    }
+
+    private fun confirm(title: Int, message: Int, action: () -> Unit) {
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setPositiveButton(R.string.confirm) { _, _ ->
+                if (!busy && generation == view.optLong("generation", -1) && profile == view.optString("active_profile_id")) action()
+                else toast(R.string.request_failed)
+            }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun open(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+        catch (_: Exception) { toast(R.string.browser_unavailable) }
+    }
+
+    private fun toast(id: Int) { Toast.makeText(this, id, Toast.LENGTH_LONG).show() }
+}
+
+private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList()
+    else (0 until length()).mapNotNull { optJSONObject(it) }
+
+private fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key)

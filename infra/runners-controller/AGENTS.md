@@ -56,16 +56,21 @@ cancellable and leaves the reserve intact. See
   and per-pool writes from deterministic plans, so it does not need the
   RunnerPool reconciler's single worker. Keep each pool's tick near
   5 seconds (average reconcile time times the pool count, divided by the
-  workers). The fleet's first pool renews its sandbox grants, which expire
+  workers), and raise the manager's CPU limit with the workers: a throttled
+  manager stretches every reconcile instead. The fleet's first pool renews its sandbox grants, which expire
   after 15 seconds, so its requeues carry `sandboxReporterPriority` and skip
   the queue; every requeue sets its priority, because the queue keeps an
-  item's last one.
+  item's last one. A new macOS sandbox reservation queues the darwin pools
+  with runners on its host at the same priority (`reservationHandler`),
+  since the sandbox waits for one of them to retire an idle runner.
 
   The server also learns a floor per pool (`learned_warm_floor`,
   `Tuist.Runners.LearnedWarmFloors`): the burst its jobs arrive in, while
-  the pool has had a job in the last day. The pool keeps that many runners
-  idle above load, capped by `maxLearnedWarmPoolFloor` (0, the default,
-  turns it off), and the allocator funds it in the floor tier alongside
+  the pool has had a job in the last day. While the pool is in use (work now
+  or a job in the last hour) it keeps that many runners idle above load,
+  capped by `maxLearnedWarmPoolFloor` (0, the default, turns it off); a quiet
+  pool keeps one (`LearnedSpare`), so one fan-out does not hold its burst's
+  seats for a day. The allocator funds it in the floor tier alongside
   `minWarmPoolFloor`. Set the cap to what an idle pool may cost; the
   learned value follows demand, so floors need no hand-tuning when demand
   moves between pools. `tuist_runners_autoscaler_learned_warm_floor_replicas`
@@ -210,10 +215,32 @@ cancellable and leaves the reserve intact. See
     deterministically so each pool's reconcile marks only its own runners
     (`tuist.dev/preempted-for: sandboxes`, event
     `RunnerPodPreemptedForSandboxes`). Runners executing a job are never
-    chosen; the growth then waits for them to finish. Retired runners are
+    chosen; the growth then waits for them to finish. A Linux pool with
+    `autoscaling.protectFloorFromSandboxes` keeps its `minWarmPoolFloor`
+    longest-standing idle runners out of both the retirement and the grant's
+    reclaimable CPU and memory (`sandboxProtectedRunners`), so a shape that
+    fills a host (16 vCPU on 15 dedicated cores) keeps that many hosts whole.
+    For each floor seat no idle runner holds yet, the sandbox reporter closes
+    a host to new sandbox work (`controllers/sandbox_floor_hosts.go`): the
+    one with the least sandbox CPU that could seat the shape, annotated
+    `tuist.dev/sandbox-closed-for=<pool>`. Its grants keep the carve-outs at
+    what they hold and offer no CPU, and remote execution puts no warm slot
+    there, so the host empties as its sessions end. The annotation comes off
+    once the floor is seated. Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
-    would otherwise retire another runner for it. Daemon Pods are read
+    would otherwise retire another runner for it. While a growth waits, and
+    for 30 s after the last one went through, the fleet's sandbox reporter
+    taints the node `tuist.dev/sandbox-growth=true:PreferNoSchedule`, so
+    pools refill retired runners on other nodes while any has room. The
+    `tuist.dev/sandbox-growth-since` annotation records when the taint went
+    on; the PodResizePending condition cannot, since the kubelet resets its
+    transition time whenever the deferral's message changes. A runner bound
+    to the node after that took the memory the growth waits for, so it is
+    retired once unclaimed for 10 s (`arrivalGrace`) instead of after
+    `preemptionGrace`, and a remembered runner that already left stops
+    counting as freeing once a runner bound after its retirement took its
+    memory. Daemon Pods are read
     through the uncached `APIReader`, since the manager caches only the
     runners namespace. A failed read propagates to the existing autoscaler
     fallback and prevents sandbox preemption or new host reservation.
@@ -227,6 +254,11 @@ cancellable and leaves the reserve intact. See
     Per-node shape caps and reservation calculations subtract the same
     allocation plus the daemon's CPU request, including pending shrinks and
     terminating daemons. Never write the adjusted allocatable back to a Node.
+    Queued load, and a pool's protected floor, may exceed those caps, up to
+    the seats the hosts would have without sandboxes (`emptyFleetSeats`,
+    `PoolDemand.LoadSeats`): a queued job or floor runner then has a Pending
+    Pod, which starts a host reservation and shows its wait, instead of no
+    Pod at all.
     Remote execution workers on shared hosts (`tuist.dev/remote-execution-daemon`
     Pods in the same namespace) are a second daemon per node: they are
     subtracted the same way, and their grants and revocations are published as
@@ -1604,6 +1636,12 @@ are gone first. The CAPI provider holds kubelet config re-pushes on such hosts
 for the same reason, and the check counts a runner Pod with a Pod-level CPU
 budget, so keep that budget only on exclusive-CPU Pods.
 Why and how to roll it out: `infra/cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`.
+
+- `guestVCPUs` (exclusive pools only) appends `maxcpus=` to the Pod's Kata
+  `kernel_params` so the guest runs one vCPU per pinned core; set
+  `pod.cpuMilli` to twice the vCPUs. `isStaleExclusiveCPUs` compares only the
+  `maxcpus=` value, so changing it rolls idle Pods. See
+  `../cluster-api-provider-tuist/docs/exclusive-runner-cpus.md`.
 
 ## Linux cache volumes
 

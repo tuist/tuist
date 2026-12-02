@@ -122,6 +122,14 @@ It never reformats or resizes an existing image; growing one is an operator
 step ("Changing the cache size"). A dedicated block device with
 XFS is also supported with automatic provisioning disabled.
 
+Kata runner hosts collect unused container images at 70% host-filesystem usage,
+targeting 65%, before the disk guard stops admission at 80% (cleared at 75%).
+The 24-hour image age limit alone is insufficient after kubelet restarts, which
+reset its in-memory last-use times. Kura cache hosts retain the default image-GC
+thresholds. This policy does not shrink the preallocated cache or delete active
+containers or sandboxes. Deploying the provider change uses the existing drained
+kubelet-config rollout; a live diagnostic session does not apply it.
+
 Managed production sets `cacheVolumes.provisioning.enabled=true`. A privileged
 init container runs this same script in the host mount namespace before the
 agent starts, covering both current and replacement hosts. It requires the XFS

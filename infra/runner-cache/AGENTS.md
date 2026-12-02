@@ -18,6 +18,15 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   Require clean guest detach, API absence AND stopped Tart VM before verifying
   and publishing. Never mount guest-written APFS on the host; use an unmounted read-only device
   and userspace fsck. Validate lease-bound guest usage separately from admission.
+- `Identity.Format` `asif` (set by the host, never a guest) is a macOS 27
+  guest's volume: an ASIF image that keeps its private name and that
+  `APFSImages.Disks` hot-plugs into the VM as a USB disk, because those guests
+  lose writes to images on their share. Everything else is the same Store:
+  journal, admission, eviction, publication and restores on other hosts. `Seal`
+  also requires `Disks.Released` (the hypervisor detached the disk after the
+  guest's clean detach; else `ErrUnreleased`) and verifies with `VerifyDisk`.
+  The server keeps an `asif` lineage per volume beside the `sparse` one, so
+  their masters never stand in for each other.
 - Only accepted publication becomes a master. Failed upload retries and restart
   recovery retain the same journal identity. Clear conflicts discard the branch.
 - Default custom capacity is 20 decimal GB; the server may choose 1 to 100 GB
@@ -328,7 +337,10 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   ingests, publishes, restores and evicts checkout masters, and the host only
   wires it to its admission (`Room`, and `Spare` for a restore the server listed
   before any job asked: free space only, never evicting, never replacing a job's
-  request or waiting for room), transfer and tools. `CheckoutImages` is the
+  request or waiting for room), transfer and tools. A restore downloads inside
+  `Throttle` (macOS: background disk I/O), and a spare one waits while `Hold`
+  says the host runs a job, kept for the next `Maintain` like a build refused
+  for room. `CheckoutImages` is the
   only platform part. `APFSCheckoutImages` (macOS) keeps the tree at the image
   root and leaves ownership to the guest's `-owners off` attach.
   `Ext4CheckoutImages` (Linux) formats sparse ext4 with inode tables and journal
@@ -456,12 +468,17 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
 - `ActionsStore` stages uploads under `actions-cache/uploads/` on the cache
   filesystem until `Run` copies them to the store (a presigned PUT bound to the
   SHA-256) and the server commits them; a failed copy drops the entry. A block
-  list commits by hard-linking its blocks into `parts/` in list order
-  and hashing them; the copy streams the parts. Never reassemble them into one
-  file before answering: the job waits on it, seconds per GB. Never fsync per
+  list commits by hard-linking its blocks into `parts/` in list order; the
+  copy hashes the parts (`Digest`) and then streams them. Never reassemble or
+  read them before answering: the job waits on it, and hashing alone cost the
+  agent 0.6 to 1.4 s per GB of a 3.7 to 7.3 s runnersbench save (2026-11-27). Never fsync per
   block either: buildx sends 1 MiB blocks one at a time, and an fsync on the
-  loop-mounted cache costs 11 ms. Each stream starts writeback every 16 MiB and
-  at its end, and the store fsyncs once all streams staged 16 MiB, which bounds
-  dirty pages the loop device's backing file still charges to the agent. It
+  loop-mounted cache costs 11 ms. Each stream writes back and waits every 16 MiB and
+  at its end. The provisioning script turns direct I/O on for the cache's loop
+  device, so written-back pages are on disk; where it is off
+  (`LoopDirectIO`, `ActionsStore.DirectIO`), the store also fsyncs once all
+  streams staged 16 MiB, since the backing file's pages still charge the agent.
+  That fsync costs about 0.5 s per GB, and buffered loop writes 4 to 8 times
+  more than direct (staging host, 2026-11-28). It
   writes at most four streams at a time and admits only above the reserve.
   Staging never evicts masters; uploads idle for an hour are removed.

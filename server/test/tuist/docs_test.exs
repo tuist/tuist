@@ -20,6 +20,41 @@ defmodule Tuist.DocsTest do
       assert page.body =~ "Install Tuist"
     end
 
+    test "exported onboarding links point at public documentation routes" do
+      page = Docs.get_page("/en/guides/get-started")
+
+      assert page.markdown =~ "](/en/docs/guides/install-tuist)"
+      refute page.markdown =~ "<.localized_link"
+    end
+
+    @tag :tmp_dir
+    test "exported component links preserve explicit locales, external URLs and code", %{tmp_dir: tmp_dir} do
+      source_path = Path.join(tmp_dir, "links.md")
+
+      File.write!(source_path, """
+      # Links
+
+      Español: <.localized_link locale="es" href="/guides/install-tuist">Install</.localized_link>.
+      <LocalizedLink to="https://example.com/docs">External</LocalizedLink>
+      `<.localized_link href="/example">Inline example</.localized_link>`
+
+      ~~~~html
+      <.localized_link href="/example">Fenced example</.localized_link>
+      ~~~~
+
+          <.localized_link href="/example">Indented example</.localized_link>
+      """)
+
+      page = Loader.load_page_source!({:page, source_path})
+
+      assert page.markdown =~ "Español: [Install](/es/docs/guides/install-tuist)"
+      assert page.markdown =~ "[External](https://example.com/docs)"
+
+      for label <- ["Inline", "Fenced", "Indented"] do
+        assert page.markdown =~ ~s(<.localized_link href="/example">#{label} example</.localized_link>)
+      end
+    end
+
     test "Struo guides retain legacy fragments while using the renamed commands and configuration" do
       for {path, fragment} <- [
             {"get-started/struo-project", "project"},
@@ -184,7 +219,7 @@ defmodule Tuist.DocsTest do
           refute Enum.any?(page.headings, &(&1.id == anchor))
         end
 
-        assert page.markdown =~ ~s(href="/guides/features/previews#run-a-preview")
+        assert page.markdown =~ "](/en/docs/guides/features/previews#run-a-preview)"
         refute page.markdown =~ "<!-- @snippet:"
 
         if system in ["bazel", "struo"] do

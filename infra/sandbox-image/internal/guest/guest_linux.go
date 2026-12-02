@@ -34,14 +34,18 @@ func (s *System) SetTime(t time.Time) error {
 }
 
 func (s *System) Configure(ctx context.Context, spec agent.ConfigureSpec) error {
+	// The name and resolver files live on the root disk, which the guest's
+	// own processes can fill. Failing configure for them would stop the
+	// resume, leaving its user no way to free the space, so they are logged
+	// and the steps that matter (neighbours, workspace) still run.
 	if spec.Hostname != "" {
 		if err := SetHostname(s.root(), spec.Hostname); err != nil {
-			return err
+			s.logger().Warn("configure: naming the guest", slog.Any("error", err))
 		}
 	}
 	if len(spec.DNS) > 0 {
 		if err := sysconfig.WriteResolvConf(s.root(), spec.DNS); err != nil {
-			return fmt.Errorf("resolv.conf: %w", err)
+			s.logger().Warn("configure: resolv.conf", slog.Any("error", err))
 		}
 	}
 	// A resume recreates the tap with the same addresses but a fresh MAC on
@@ -54,6 +58,13 @@ func (s *System) Configure(ctx context.Context, spec agent.ConfigureSpec) error 
 	}
 	EnsureCache(s.Logger, CacheDevice, CacheMount, AgentUser)
 	return nil
+}
+
+func (s *System) logger() *slog.Logger {
+	if s.Logger == nil {
+		return slog.Default()
+	}
+	return s.Logger
 }
 
 func (s *System) root() string {

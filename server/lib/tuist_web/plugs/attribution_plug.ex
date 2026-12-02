@@ -35,9 +35,6 @@ defmodule TuistWeb.Plugs.AttributionPlug do
   # Landings and held sign-up campaigns one client address can record per hour.
   @writes_per_client 20
 
-  # Previews, crawlers and agents fetching on someone's behalf are not visits.
-  @non_human_user_agent ~r/bot|crawl|spider|slurp|preview|headless|fetch|ChatGPT-User|python|curl|wget/i
-
   def init(action) when action in [:landing, :signup, :oauth_request], do: action
 
   def call(%Plug.Conn{method: "GET"} = conn, :landing) do
@@ -141,10 +138,5 @@ defmodule TuistWeb.Plugs.AttributionPlug do
 
   defp same_host?(_host, _own_host), do: false
 
-  defp human?(conn) do
-    case get_req_header(conn, "user-agent") do
-      [user_agent | _] -> not Regex.match?(@non_human_user_agent, user_agent)
-      [] -> false
-    end
-  end
+  defp human?(conn), do: conn |> get_req_header("user-agent") |> List.first() |> Attribution.human_user_agent?()
 end

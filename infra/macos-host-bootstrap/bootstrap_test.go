@@ -1345,6 +1345,7 @@ var hashPartInstaller = map[string]string{
 	"tart-kubelet-probe":      "installTartKubelet",
 	"ssh-reachability":        "installSSHReachability",
 	"ssh-ingress-guard":       "installSSHIngressGuard",
+	"host-ssh":                "installHostSSH",
 	"tart-install":            "installTart",
 	"tart-prune":              "installTart",
 

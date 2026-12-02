@@ -29,7 +29,7 @@ httparse = "1.10.1"
 hyper = "1.7.0"
 hyper-util = "0.1.20"
 libc = "0.2.177"
-jsonwebtoken = { version = "10.3.0", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 memmap2 = "0.9.10"
 moka = { version = "0.12.16", features = ["future", "sync"] }
 opentelemetry = "0.32.0"

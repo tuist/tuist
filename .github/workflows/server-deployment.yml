@@ -1232,9 +1232,9 @@ jobs:
       - name: Hold runner pools on images their hosts have not staged
         # A runner image release announces its images and the macOS hosts
         # pull them in the background (infra/tart-kubelet/AGENTS.md). Until
-        # the hosts serving a pool hold its new image, or an hour after that
-        # image was first announced, the pool keeps the digest it runs now,
-        # so no job waits on the pull. The gate announces an image no
+        # the hosts serving a pool hold its new image (after an hour since
+        # its announcement, three quarters of them), the pool keeps the
+        # digest it runs now, so no job waits on the pull. The gate announces an image no
         # announcement names and holds its pools. A gate that cannot read or
         # write the cluster moves the pools as before, and a checkout
         # predating the gate has none.
@@ -1517,6 +1517,7 @@ jobs:
 
           recover_release "$HELM_RELEASE_NAME"
           recover_release "$HELM_RELEASE_NAME-xcresult-processor"
+          recover_release "$HELM_RELEASE_NAME-runner-nodes"
       - name: Clean up stale migration Jobs
         # The chart's pre-upgrade migration hook is named
         # `tuist-tuist-server-migrate` (stable across revisions). Any
@@ -1763,6 +1764,9 @@ jobs:
 
           registry_probe_tag="${REGISTRY_IMAGE_TAG:-registry-render-probe}"
           registry_render="$(mktemp)"
+          # With the sandbox DaemonSets in the runner-nodes release (below),
+          # this probe still renders them here to read their identity and
+          # images; their templates are the same in either release.
           helm template "$HELM_RELEASE_NAME" "$HELM_CHART_PATH" \
             "${helm_values_args[@]}" \
             --set server.image.tag="$IMAGE_TAG" \
@@ -1771,6 +1775,7 @@ jobs:
             --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
             "${image_sets[@]}" \
             "${vmm_render_sets[@]}" \
+            --set runnerNodes.ownRelease=false \
             > "$registry_render"
 
           if grep -Eq '^[[:space:]]+app\.kubernetes\.io/component: registry$' "$registry_render"; then
@@ -2009,6 +2014,62 @@ jobs:
           echo "xcresult processor objects belong to: ${xcresult_owner:-no release (processor disabled)}"
           echo "::endgroup::"
 
+          # The DaemonSets on the Linux runner boxes ship in the runner-nodes
+          # release (infra/helm/runner-nodes) when the values set
+          # `runnerNodes.ownRelease`, and nothing waits on it: Helm's wait
+          # holds a DaemonSet until every Pod it wants is Ready, so one runner
+          # box under disk pressure held this release's upgrade for its whole
+          # timeout and rolled it back (2026-11-30). Hand the live objects to
+          # the release that renders them before either upgrade, with `keep`
+          # so the release that stops rendering them leaves them running, as
+          # for the xcresult processor above; cleared once both succeeded.
+          runner_nodes_release="$HELM_RELEASE_NAME-runner-nodes"
+          runner_nodes_owned=$(yq ea '. as $i ireduce ({}; . * $i) | .runnerNodes.ownRelease // false' \
+            "$HELM_CHART_PATH/values.yaml" "$HELM_CHART_PATH/values-managed-common.yaml" "$HELM_CHART_PATH/values-managed-${TARGET_ENVIRONMENT}.yaml")
+          runner_nodes_args=(
+            --namespace "$NAMESPACE"
+            -f "$HELM_CHART_PATH/values.yaml"
+            "${helm_values_args[@]}"
+            "${image_sets[@]}"
+            --set tuistRelease="$HELM_RELEASE_NAME"
+          )
+          runner_nodes_render="$(mktemp)"
+          helm template "$runner_nodes_release" infra/helm/runner-nodes "${runner_nodes_args[@]}" \
+            --set runnerNodes.ownRelease=true |
+            yq -o=json -I=0 'select(.kind == "DaemonSet")' | jq -s . > "$runner_nodes_render"
+          mapfile -t runner_node_objects < <(jq -r '.[] | "\(.metadata.namespace) daemonset/\(.metadata.name)"' "$runner_nodes_render")
+          rm -f "$runner_nodes_render"
+          if [ "$runner_nodes_owned" = true ]; then
+            runner_nodes_owner="$runner_nodes_release"
+          else
+            runner_nodes_owner="$HELM_RELEASE_NAME"
+          fi
+          clear_runner_nodes_keep() {
+            for entry in "${runner_node_objects[@]}"; do
+              read -r object_namespace object <<< "$entry"
+              policy="$(kubectl -n "$object_namespace" get "$object" --ignore-not-found \
+                -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}')"
+              if [ "$policy" = "keep" ]; then
+                kubectl -n "$object_namespace" annotate "$object" helm.sh/resource-policy-
+              fi
+            done
+          }
+          echo "::group::Runner node DaemonSets release ownership"
+          for entry in "${runner_node_objects[@]}"; do
+            read -r object_namespace object <<< "$entry"
+            current_owner="$(kubectl -n "$object_namespace" get "$object" --ignore-not-found \
+              -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')"
+            if [ -n "$current_owner" ] && [ "$current_owner" != "$runner_nodes_owner" ]; then
+              echo "Handing $object_namespace/$object from release $current_owner to $runner_nodes_owner."
+              kubectl -n "$object_namespace" annotate --overwrite "$object" \
+                "meta.helm.sh/release-name=$runner_nodes_owner" \
+                "meta.helm.sh/release-namespace=$NAMESPACE" \
+                helm.sh/resource-policy=keep
+            fi
+          done
+          echo "Runner node DaemonSets belong to: $runner_nodes_owner"
+          echo "::endgroup::"
+
           # Push the rendered release through the API server, admission
           # webhooks included, without persisting anything. A rejection fails
           # the deploy here, before the real upgrade has mutated the release,
@@ -2056,7 +2117,12 @@ jobs:
               --dry-run=server >"$preflight_log" 2>&1 &&
               helm upgrade --install "$xcresult_release" infra/helm/xcresult-processor \
                 "${xcresult_args[@]}" \
-                --dry-run=server >>"$preflight_log" 2>&1; then
+                --dry-run=server >>"$preflight_log" 2>&1 &&
+              { [ "$runner_nodes_owned" != true ] ||
+                helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
+                  "${runner_nodes_args[@]}" \
+                  --force-conflicts \
+                  --dry-run=server >>"$preflight_log" 2>&1; }; then
               rm -f "$preflight_log"
               echo "Preflight passed; the API server accepts the rendered releases."
               echo "::endgroup::"
@@ -2091,9 +2157,12 @@ jobs:
               --set codebaseSearch.image.tag="$CODEBASE_SEARCH_IMAGE_TAG" \
               --set registry.image.tag="$registry_image_tag" \
               --set kuraController.image.tag="$KURA_CONTROLLER_IMAGE_TAG" \
-              "${image_sets[@]}" | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$kvm_render"
+              "${image_sets[@]}" \
+              --set runnerNodes.ownRelease=false | yq -o=json -I=0 'select(.kind != null)' | jq -s . > "$kvm_render"
             if [ -f .github/scripts/runner-kvm-prepare.sh ]; then
-              bash .github/scripts/runner-kvm-prepare.sh "$kvm_render" "$HELM_RELEASE_NAME" "$NAMESPACE"
+              # Rendered with the KVM plugins' DaemonSets, which carry the
+              # release that owns them.
+              bash .github/scripts/runner-kvm-prepare.sh "$kvm_render" "$HELM_RELEASE_NAME" "$NAMESPACE" "$runner_nodes_owner"
             fi
             # Queued ahead of the provider image, the server image held its
             # rollout above for the whole pull.
@@ -2281,6 +2350,22 @@ jobs:
             "${xcresult_args[@]}" \
             --wait=hookOnly
           clear_xcresult_keep
+
+          # The runner boxes' DaemonSets, without waiting: the DaemonSet
+          # controller rolls them out on the boxes that can take them, the
+          # "sandboxd in-place upgrade" step rolls sandboxd's OnDelete Pods,
+          # and "Runner node DaemonSets rollout" reports the rest.
+          #
+          # It applies server-side, so like rack-nodes it takes every field it
+          # renders, including ones the tuist release's client-side upgrades
+          # or runner-kvm-prepare.sh's `kubectl apply` set on these objects.
+          if [ "$runner_nodes_owned" = true ]; then
+            helm upgrade --install "$runner_nodes_release" infra/helm/runner-nodes \
+              "${runner_nodes_args[@]}" \
+              --force-conflicts \
+              --wait=hookOnly
+          fi
+          clear_runner_nodes_keep
       - name: Diagnostics on failure
         # `--atomic` rolls back the release on timeout, so `helm history` and
         # most cluster state reflect the rolled-back revision rather than the
@@ -2394,9 +2479,32 @@ jobs:
           echo "::endgroup::"
       # The updater ran alongside Helm above; again here as a final check,
       # which leaves current Pods alone.
+      #
+      # The server release no longer waits on sandboxd (runner-nodes release),
+      # so a box that cannot take a new Pod fails only this step. Canary
+      # keeps gating on it; elsewhere it reports, like the xcresult processor.
       - name: sandboxd in-place upgrade
         if: env.SANDBOXD_IN_PLACE == 'true'
+        continue-on-error: ${{ inputs.environment != 'canary' }}
         run: bash .github/scripts/sandboxd-upgrade.sh "$SANDBOXD_NAMESPACE" "$SANDBOXD_DAEMONSET"
+      - name: Runner node DaemonSets rollout
+        # Reports, never fails: the runner-nodes release is not waited on, so
+        # a DaemonSet short of Pods (a dark or full runner box) is a warning
+        # for whoever owns the box, not a reason to fail a server deploy.
+        if: always()
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          for ns in tuist-runners tuist-sandboxes; do
+            kubectl -n "$ns" get daemonsets -l "app.kubernetes.io/instance=$HELM_RELEASE_NAME" -o json 2>/dev/null |
+              jq -r '.items[] | select(.metadata.annotations["meta.helm.sh/release-name"] | endswith("-runner-nodes")) |
+                "\(.metadata.namespace)/\(.metadata.name) \(.status.desiredNumberScheduled) \(.status.numberAvailable // 0) \(.status.updatedNumberScheduled // 0)"'
+          done | while read -r ds desired available updated; do
+            echo "$ds: $available of $desired available, $updated updated"
+            if [ "$available" != "$desired" ] || [ "$updated" != "$desired" ]; then
+              echo "::warning title=Runner node DaemonSet short of Pods::$ds has $available of $desired Pods available and $updated updated. The server deploy did not wait on it."
+            fi
+          done
       - name: Remove the server image pre-pull
         if: always()
         run: kubectl -n "$NAMESPACE" delete daemonset tuist-server-image-prepull --ignore-not-found --wait=false || true

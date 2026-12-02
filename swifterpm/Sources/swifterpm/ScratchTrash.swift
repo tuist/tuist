@@ -40,12 +40,17 @@ struct ScratchTrash: Sendable {
     }
 
     /// Starts deleting everything in the trash, including entries an interrupted purge left
-    /// behind, and returns without waiting for it to finish.
-    func purge() async {
+    /// behind, and returns without waiting for it to finish unless `waiting`, for a caller that
+    /// needs the space back.
+    func purge(waiting: Bool = false) async {
         guard fileSystem.isDirectoryAndNotSymlink(directory),
               let entries = try? await fileSystem.contentsOfDirectory(at: directory),
               !entries.isEmpty
         else { return }
-        await SystemProcess.spawnDetached("/bin/rm", ["-rf", "--"] + entries.map(\.path))
+        if waiting {
+            _ = try? await SystemProcess.run("/bin/rm", ["-rf", "--"] + entries.map(\.path))
+        } else {
+            await SystemProcess.spawnDetached("/bin/rm", ["-rf", "--"] + entries.map(\.path))
+        }
     }
 }

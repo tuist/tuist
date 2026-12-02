@@ -763,10 +763,7 @@ async fn classify_route(
     state: &SharedState,
     header_buffer: &mut [u8],
 ) -> Option<(ParsedRequest, ArtifactRequest)> {
-    if !cfg!(target_os = "linux")
-        || state.runtime.is_draining()
-        || state.runtime.authority.enabled()
-    {
+    if !cfg!(target_os = "linux") || state.runtime.is_draining() {
         return None;
     }
     let parsed = match peek_request(stream, header_buffer).await {

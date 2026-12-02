@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -650,8 +651,8 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		return nil, false, err
 	}
 
-	var fleetPods corev1.PodList
-	if err := r.List(ctx, &fleetPods, client.InNamespace(pool.Namespace)); err != nil {
+	fleetPods, err := r.reservationPods(ctx, pool)
+	if err != nil {
 		return nil, false, fmt.Errorf("list pods for reservation target: %w", err)
 	}
 
@@ -659,12 +660,12 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 	retirable := map[string]int{}
 	ownPool := map[string]int32{}
 	kept := map[string]corev1.ResourceList{}
-	for i := range fleetPods.Items {
-		pod := &fleetPods.Items[i]
+	for i := range fleetPods {
+		pod := &fleetPods[i]
 		if pod.Namespace == r.SandboxesNamespace && isSandboxDaemon(pod) {
 			continue // Already subtracted from the node, even if namespaces coincide.
 		}
-		if pod.Spec.NodeName == "" || !pod.DeletionTimestamp.IsZero() {
+		if pod.Spec.NodeName == "" || !isAlive(pod) {
 			continue
 		}
 		if !isRunnerPod(pod) {
@@ -689,7 +690,7 @@ func (r *RunnerPoolReconciler) pickReservationTarget(
 		retirable[pod.Spec.NodeName]++
 	}
 
-	permanent := permanentFootprints(fleetPods.Items, pool, r.SandboxesNamespace)
+	permanent := permanentFootprints(fleetPods, pool, r.SandboxesNamespace)
 	need := unplacedFootprint(pool, pods)
 	clearsAtOnce := func(node *corev1.Node) bool {
 		available := nodeWithoutSandboxes(node, daemons)
@@ -789,6 +790,30 @@ func (r *RunnerPoolReconciler) reservationSandboxDaemons(ctx context.Context, po
 	return listSandboxDaemons(ctx, r.apiReader(), r.SandboxesNamespace)
 }
 
+// reservationPods lists the Pods that decide whether a host can be cleared
+// for pool. On Linux that is every Pod in the cluster, read uncached: a Pod
+// outside the runners namespace (another namespace's DaemonSet, the
+// remote-execution gateway) holds the host's CPU as surely as a runner does,
+// and the reservation never removes it. On 2026-12-01 a 16 vCPU pool, whose
+// Pod needs 30.01 of a RISE-L's 31 CPUs, reserved a host whose DaemonSets
+// and one gateway replica requested 1.04 CPUs, and its Pods stayed Pending
+// on "Insufficient cpu" for the whole reservation. macOS pools keep counting
+// the runners namespace only; their native sandbox sessions are weighed
+// separately.
+func (r *RunnerPoolReconciler) reservationPods(ctx context.Context, pool *tuistv1.RunnerPool) ([]corev1.Pod, error) {
+	var pods corev1.PodList
+	if pool.Spec.OS != "linux" {
+		if err := r.List(ctx, &pods, client.InNamespace(pool.Namespace)); err != nil {
+			return nil, err
+		}
+		return pods.Items, nil
+	}
+	if err := r.apiReader().List(ctx, &pods); err != nil {
+		return nil, err
+	}
+	return pods.Items, nil
+}
+
 // isRunnerPod reports whether a Pod belongs to a RunnerPool. The runners
 // namespace also holds the cache-volume agent DaemonSet.
 func isRunnerPod(pod *corev1.Pod) bool {
@@ -807,11 +832,11 @@ func (r *RunnerPoolReconciler) reservedHostSeated(
 	if err != nil {
 		return false, err
 	}
-	var fleetPods corev1.PodList
-	if err := r.List(ctx, &fleetPods, client.InNamespace(pool.Namespace)); err != nil {
+	fleetPods, err := r.reservationPods(ctx, pool)
+	if err != nil {
 		return false, fmt.Errorf("list pods on reserved node %s: %w", node.Name, err)
 	}
-	permanent := permanentFootprints(fleetPods.Items, pool, r.SandboxesNamespace)
+	permanent := permanentFootprints(fleetPods, pool, r.SandboxesNamespace)
 	return !fitsBeside(nodeWithoutSandboxes(node, daemons), permanent[node.Name], unplacedFootprint(pool, pods)), nil
 }
 
@@ -898,8 +923,7 @@ func addResources(byNode map[string]corev1.ResourceList, node string, add corev1
 }
 
 // fitsBeside reports whether `need` fits in the node's allocatable next to
-// `kept`. Sandbox allocations have already been subtracted from the node;
-// other Pods outside the runners namespace are not visible here.
+// `kept`. Sandbox allocations have already been subtracted from the node.
 func fitsBeside(node *corev1.Node, kept, need corev1.ResourceList) bool {
 	for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
 		allocatable, ok := node.Status.Allocatable[name]
@@ -1040,18 +1064,36 @@ func (r *RunnerPoolReconciler) reserveNode(
 			}
 		}
 	}
-	patched := node.DeepCopy()
-	patched.Spec.Taints = append(patched.Spec.Taints, corev1.Taint{
-		Key:    podtemplate.ReservationTaintKey,
-		Value:  value,
-		Effect: corev1.TaintEffectNoSchedule,
+	// Taint the Node as it is now, not as `node` was read. A rack Node
+	// changes every few seconds (tart-kubelet status, cache-volume labels)
+	// and seconds pass between picking the target and this write, so a
+	// patch based on the picked copy lost the optimistic lock on most
+	// attempts (92% on 2026-12-01). Re-reading keeps the lock's guarantee,
+	// that a taint another actor added is never dropped, while leaving only
+	// the read-to-write gap for a conflict, which is retried.
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current := &corev1.Node{}
+		if err := r.apiReader().Get(ctx, client.ObjectKeyFromObject(node), current); err != nil {
+			return err
+		}
+		// Another pool took this host since it was picked; one host holds
+		// one reservation.
+		if isReserved(current) {
+			return fmt.Errorf("reserved by another pool since it was picked")
+		}
+		patched := current.DeepCopy()
+		patched.Spec.Taints = append(patched.Spec.Taints, corev1.Taint{
+			Key:    podtemplate.ReservationTaintKey,
+			Value:  value,
+			Effect: corev1.TaintEffectNoSchedule,
+		})
+		if patched.Annotations == nil {
+			patched.Annotations = map[string]string{}
+		}
+		patched.Annotations[reservationAtAnnotation] = now.UTC().Format(time.RFC3339)
+		return r.Patch(ctx, patched, optimisticPatch(current))
 	})
-	if patched.Annotations == nil {
-		patched.Annotations = map[string]string{}
-	}
-	patched.Annotations[reservationAtAnnotation] = now.UTC().Format(time.RFC3339)
-
-	if err := r.Patch(ctx, patched, optimisticPatch(node)); err != nil {
+	if err != nil {
 		return fmt.Errorf("reserve node %s: %w", node.Name, err)
 	}
 	return nil

@@ -193,6 +193,43 @@ func nodeByName(t *testing.T, r *RunnerPoolReconciler, name string) *corev1.Node
 	return node
 }
 
+// A rack Node changes every few seconds (tart-kubelet status, cache-volume
+// labels), while the reconcile spends seconds between reading the target and
+// tainting it (pod lists, the sandbox revocation). Production failed 92% of its
+// reservations on 2026-12-01 with "the object has been modified", leaving 16
+// vCPU jobs waiting for a host. A reservation taken from a stale read must
+// still land, and must keep a taint another actor added since that read.
+func TestReservation_ReservesANodeThatChangedSinceItWasRead(t *testing.T) {
+	r := reservationReconciler(ax162Node("node-a"))
+	stale := nodeByName(t, r, "node-a")
+
+	current := stale.DeepCopy()
+	current.Labels["tuist.dev/heartbeat"] = "1"
+	current.Spec.Taints = append(current.Spec.Taints, corev1.Taint{
+		Key: "node.kubernetes.io/memory-pressure", Effect: corev1.TaintEffectNoSchedule,
+	})
+	if err := r.Update(context.Background(), current); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := r.reserveNode(context.Background(), stale, "pool-a", reservationNow); err != nil {
+		t.Fatalf("reserve from a stale read: %v", err)
+	}
+	got := nodeByName(t, r, "node-a")
+	if !isReserved(got) {
+		t.Fatal("node was not reserved")
+	}
+	keptPressure := false
+	for _, taint := range got.Spec.Taints {
+		if taint.Key == "node.kubernetes.io/memory-pressure" {
+			keptPressure = true
+		}
+	}
+	if !keptPressure {
+		t.Fatalf("taints = %v, dropped the taint added since the read", got.Spec.Taints)
+	}
+}
+
 // The scenario the reservation exists for: both M4 guest slots are held
 // by 6 vCPU jobs, a 12 vCPU Pod has waited past the grace period, and no
 // coincidence of two simultaneously-free slots is going to arrive on its
@@ -1632,6 +1669,45 @@ func TestReservation_AFreshCacheVolumeAgentDoesNotHoldBackTheEarlyPath(t *testin
 
 	if !isReserved(nodeByName(t, r, "rl-0")) {
 		t.Error("a host holding only an idle runner and the cache-volume agent should be reserved before reservationGrace")
+	}
+}
+
+// A 15-core shape needs 30.25 of a RISE-L's 31 CPUs, so the Pods outside the
+// runners namespace decide whether a host can be cleared at all: on
+// 2026-12-01 a host holding only DaemonSets and one remote-execution gateway
+// replica was reserved and its starved Pod never fit.
+func TestReservation_CountsPodsOutsideTheRunnersNamespace(t *testing.T) {
+	pool := linuxMidPool()
+	pool.Spec.PodCPUMilli = 30000
+	starved := kataPod(pendingPod("mid-0", pool.Name, 5*time.Minute), 30000, 32768)
+	other := func(namespace, name, node string, cpuMilli int64) *corev1.Pod {
+		return &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+			Spec: corev1.PodSpec{NodeName: node, Containers: []corev1.Container{{
+				Name: "main",
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+					corev1.ResourceCPU: *resource.NewMilliQuantity(cpuMilli, resource.DecimalSI),
+				}},
+			}}},
+			Status: corev1.PodStatus{Phase: corev1.PodRunning},
+		}
+	}
+
+	r := reservationReconciler(pool, linuxSmallPool(), riseLNode("rl-0"), riseLNode("rl-1"), starved,
+		other("kube-system", "daemons-rl-0", "rl-0", 700),
+		other("tuist-sandboxes", "remote-execution-gateway-0", "rl-0", 100),
+		other("kube-system", "daemons-rl-1", "rl-1", 700),
+		kataPod(placedPod("rl-1-warm", linuxSmallPoolName, "rl-1", ""), 2000, 8192),
+	)
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if isReserved(nodeByName(t, r, "rl-0")) {
+		t.Error("rl-0 was reserved although its DaemonSets and gateway leave 30.2 CPUs for a 30.25 CPU Pod")
+	}
+	if !isReserved(nodeByName(t, r, "rl-1")) {
+		t.Error("rl-1 seats the shape once its idle runner is retired and should be reserved")
 	}
 }
 

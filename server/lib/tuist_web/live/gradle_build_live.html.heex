@@ -47,7 +47,12 @@
       <.link_button
         :if={@test_run}
         navigate={
-          ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-runs/#{@test_run.id}"
+          TestRunLive.href(
+            @selected_account,
+            @selected_project,
+            @test_run.id,
+            @current_path_and_query
+          )
         }
         label={
           dgettext("dashboard_gradle", "Test: %{scheme}",

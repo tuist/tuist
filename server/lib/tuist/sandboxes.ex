@@ -17,6 +17,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Accounts.User
   alias Tuist.Kubernetes.Client, as: KubernetesClient
   alias Tuist.Repo
+  alias Tuist.Runners.Allowance
   alias Tuist.Runners.Sites
   alias Tuist.Runners.VolumeAffinities
   alias Tuist.Sandboxes.AgentEnvironment
@@ -34,6 +35,7 @@ defmodule Tuist.Sandboxes do
   alias Tuist.Sandboxes.Events
   alias Tuist.Sandboxes.MacosCapacity
   alias Tuist.Sandboxes.Nodes
+  alias Tuist.Sandboxes.Pricing
   alias Tuist.Sandboxes.ProviderEnvironment
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.UsageEvent
@@ -49,6 +51,10 @@ defmodule Tuist.Sandboxes do
   @default_pause_grace_seconds 30
   @shared_command_pause_grace_seconds 20
   @create_timeout to_timeout(second: 120)
+  # How long an Orb or agent sandbox may run (`pause_long_running/0`): idle,
+  # and at all.
+  @max_idle_running_hours 12
+  @max_running_hours 24
   # How often a create waiting for room (`capacity_wait_ms:`) places again.
   @capacity_poll_ms 2_000
   @resume_timeout to_timeout(second: 120)
@@ -56,6 +62,10 @@ defmodule Tuist.Sandboxes do
   # 240 seconds per request.
   @restore_timeout to_timeout(second: 200)
   @macos_restore_timeout to_timeout(minute: 31)
+  # A tart-kubelet restart reconnects its host in about 7 s (2026-11).
+  @macos_reconnect_wait_ms 20_000
+  # A rolling deploy can close a node's socket once per replacement replica.
+  @macos_create_reconnects 3
   @exec_default_timeout_ms 60_000
   @exec_max_timeout_ms 600_000
   # sandboxd ends an exec `timeout_ms` plus 10 s after it starts, then
@@ -151,6 +161,15 @@ defmodule Tuist.Sandboxes do
   """
   def tuist_env(%Account{} = account, %Sandbox{} = sandbox) do
     env = %{"TUIST_URL" => Tuist.Environment.app_url()}
+
+    # A Mac created for a repository boots from a snapshot whose project was
+    # generated without binaries, so its commands generate the same project
+    # (`ClaudeCodeSnapshots`' build script explains why).
+    env =
+      if sandbox.platform == :darwin and is_binary(sandbox.repository),
+        do: Map.put(env, "TUIST_GENERATE_CACHE_PROFILE", "none"),
+        else: env
+
     platform = if sandbox.platform == :darwin, do: :macos, else: :linux
 
     # Clients treat the endpoint as a hard override, so it is only handed to a
@@ -646,10 +665,14 @@ defmodule Tuist.Sandboxes do
   sandbox a copy of a CI cache volume as its cache drive, on a node that can
   attach it (`create_call/3`); elsewhere the sandbox starts without it.
 
-  `capacity_wait_ms:` keeps placing the sandbox, every few seconds, while
-  every node or host refuses it for room, for up to that long, before it
-  answers `:no_capacity` (by default it answers at once). The row holds the
-  account's quota while it waits, as it does while it boots.
+  `capacity_wait_ms:` is how long the create may wait, in total, first for
+  the account's limit and then for room. At the limit it is admitted again
+  every 2 s (`Concurrency.retry_at_limit/2`), holding nothing, so a sandbox
+  that pauses or ends meanwhile lets it in. Once admitted it keeps placing
+  the sandbox, every few seconds, while every node or host refuses it for
+  room, until the same deadline, before it answers `:no_capacity`. By
+  default both answer at once. The row holds the account's quota while it
+  waits for room, as it does while it boots.
 
   A create every node refused for room records no event: it never ran, and
   counting it as a created and then failed sandbox made refusals look like
@@ -664,8 +687,17 @@ defmodule Tuist.Sandboxes do
   `{:platform_not_enabled, platform}` before admission, without a row. Every create
   comes through here (API, CLI, MCP, Amp Orbs, Claude sessions and Mac
   snapshot builds), so this one check keeps macOS closed while Linux opens.
+
+  Once sandboxes are billed (`Tuist.Sandboxes.Pricing.billing_started?/0`),
+  an account without a paid plan or runner trial that has spent the free
+  runner minutes, which sandboxes share, answers `:allowance_exhausted` the
+  same way, as runner dispatch refuses it a job
+  (`Tuist.Runners.Allowance.exhausted?/1`): it has no subscription for the
+  excess to be billed on. Sandboxes already running keep running.
   """
   def create_sandbox(%Account{id: account_id} = account, attrs \\ %{}, opts \\ []) when is_map(attrs) do
+    # One wait covers the account's limit and then room on a node.
+    deadline = System.monotonic_time(:millisecond) + Keyword.get(opts, :capacity_wait_ms, 0)
     attrs = Map.drop(attrs, [:purpose, "purpose"])
 
     attrs =
@@ -673,13 +705,25 @@ defmodule Tuist.Sandboxes do
       |> platform_defaults()
       |> Map.put(:account_id, account_id)
 
-    changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id)}, attrs)
+    # A restore keeps the template its disk snapshot was taken on.
+    attrs =
+      if Keyword.get(opts, :from_disk_snapshot),
+        do: attrs,
+        else: Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
+
+    # The id is set before admission so the request keeps one identity
+    # across the limit's retries (`Concurrency.recorded/3`).
+    changeset = Sandbox.create_changeset(%Sandbox{id: Keyword.get(opts, :id) || Ecto.UUID.generate()}, attrs)
 
     with {:ok, requested} <- Ecto.Changeset.apply_action(changeset, :insert),
          true <-
            Tuist.FeatureFlags.sandbox_platform_enabled?(account, requested.platform) ||
              {:error, {:platform_not_enabled, requested.platform}},
-         {:ok, sandbox} <- Concurrency.admit(account_id, requested, fn -> Repo.insert(changeset) end) do
+         true <- not allowance_exhausted?(account) || {:error, :allowance_exhausted},
+         {:ok, sandbox} <-
+           Concurrency.retry_at_limit(deadline, fn ->
+             Concurrency.admit(account_id, requested, fn -> Repo.insert(changeset) end)
+           end) do
       created_at = NaiveDateTime.utc_now()
 
       result =
@@ -688,7 +732,7 @@ defmodule Tuist.Sandboxes do
           Keyword.get(opts, :from_disk_snapshot),
           Keyword.get(opts, :prefer_nodes, []),
           Keyword.get(opts, :cache),
-          Keyword.get(opts, :capacity_wait_ms, 0)
+          max(deadline - System.monotonic_time(:millisecond), 0)
         )
 
       # Dated when the row was inserted, ahead of the boot's `started` event.
@@ -696,6 +740,8 @@ defmodule Tuist.Sandboxes do
       result
     end
   end
+
+  defp allowance_exhausted?(account), do: Pricing.billing_started?() and Allowance.exhausted?(account)
 
   @doc """
   The connected nodes that would attach `cache` to a template create: they
@@ -725,22 +771,32 @@ defmodule Tuist.Sandboxes do
   defp attached_generation(nil, _data), do: nil
   defp attached_generation(cache, data), do: data["cache_generation"] || cache.base_generation
 
-  defp boot(%Sandbox{} = sandbox, source, prefer \\ [], cache \\ nil, capacity_wait_ms \\ 0) do
-    hostname = "sbx-" <> String.slice(sandbox.id, 0, 8)
-    started_at = System.monotonic_time(:millisecond)
-
+  defp create_args(sandbox, hostname) do
     args = %{
       sandbox_id: sandbox.id,
       template: sandbox.template,
       vcpus: sandbox.vcpus,
-      memory_mb: sandbox.memory_mb,
+      memory_mb: Sandbox.boot_memory_mb(sandbox),
       workspace_gb: sandbox.workspace_gb,
       hostname: hostname,
       cpu_guarantee_milli: Sandbox.guaranteed_cpu_milli(sandbox)
     }
 
-    args = with_xcode_version(args, sandbox)
-    args = with_cache(args, sandbox, source, cache)
+    # The node holds a bursting guest at its request with its balloon.
+    if Sandbox.boot_memory_mb(sandbox) > sandbox.memory_mb,
+      do: Map.put(args, :memory_request_mb, sandbox.memory_mb),
+      else: args
+  end
+
+  defp boot(%Sandbox{} = sandbox, source, prefer \\ [], cache \\ nil, capacity_wait_ms \\ 0) do
+    hostname = "sbx-" <> String.slice(sandbox.id, 0, 8)
+    started_at = System.monotonic_time(:millisecond)
+
+    args =
+      sandbox
+      |> create_args(hostname)
+      |> with_xcode_version(sandbox)
+      |> with_cache(sandbox, source, cache)
 
     deadline = System.monotonic_time(:millisecond) + capacity_wait_ms
 
@@ -805,7 +861,11 @@ defmodule Tuist.Sandboxes do
       # leaves it archived for the next spawn to retry. Placement set
       # `node_name` on the row behind this struct, hence the reload.
       {:error, reason} when is_tuple(source) and elem(source, 0) == :archive ->
-        Logger.warning("sandboxes: restoring an archived sandbox failed", sandbox_id: sandbox.id, reason: inspect(reason))
+        Logger.warning("sandboxes: restoring an archived sandbox failed",
+          sandbox_id: sandbox.id,
+          reason: inspect(reason),
+          refusals: restore_refusals(sandbox, reason)
+        )
 
         {:ok, _} =
           sandbox
@@ -973,10 +1033,14 @@ defmodule Tuist.Sandboxes do
     create_on_macos_host(sandbox, args, &place_macos_restore/2, @macos_restore_timeout, [])
   end
 
+  # The node gives up on the restore when the server stops waiting for it,
+  # rather than finishing it while the caller's retry restores elsewhere.
   defp place_and_create(sandbox, args, {:archive, source}, _prefer) do
+    expires_at = DateTime.add(DateTime.utc_now(), @restore_timeout, :millisecond)
+    restore_args = Map.merge(args, %{from_archive: source, expires_at_unix: DateTime.to_unix(expires_at)})
+
     with {:ok, node_name} <- place_restore(sandbox),
-         {:ok, data} <-
-           create_call(node_name, Map.put(args, :from_archive, source), timeout: @restore_timeout) do
+         {:ok, data} <- create_call(node_name, restore_args, timeout: @restore_timeout) do
       {:ok, node_name, data}
     end
   end
@@ -987,49 +1051,10 @@ defmodule Tuist.Sandboxes do
   # host, as on Linux; without an archive, or when no host can restore it,
   # the template boots at once, since waiting for a holder could take as
   # long as a CI job. A popular snapshot is copied out for the next spawn.
-  defp place_and_create(%Sandbox{platform: :darwin} = sandbox, args, %DiskSnapshot{} = disk_snapshot, _prefer) do
-    held = DiskSnapshots.held_nodes(disk_snapshot)
-
-    case Capacity.place(sandbox, &(&1.name in held)) do
-      {:ok, node_name} ->
-        clone_args = Map.put(args, :from_disk_snapshot, disk_snapshot.id)
-        sandbox = Repo.reload!(sandbox)
-
-        case node_call(%{sandbox | node_name: node_name}, "create", clone_args, timeout: @create_timeout) do
-          {:ok, data} ->
-            DiskSnapshots.touch(disk_snapshot, node_name)
-            {:ok, node_name, Map.put(data, "disk_snapshot_id", disk_snapshot.id)}
-
-          {:error, reason} ->
-            Logger.warning("sandboxes: create from a macOS disk snapshot failed",
-              sandbox_id: sandbox.id,
-              disk_snapshot_id: disk_snapshot.id,
-              node: node_name,
-              reason: inspect(reason)
-            )
-
-            DiskSnapshots.forget_if_missing(disk_snapshot, node_name, reason)
-            DiskSnapshots.queue_copies(disk_snapshot)
-            # The host keeps a failed create's record until it deletes it, so
-            # the template boots on another host, unless the host had no
-            # snapshot and so created nothing.
-            refused = if snapshot_missing?(reason), do: [], else: [node_name]
-            sandbox |> release_node() |> create_from_macos_snapshot_archive(args, disk_snapshot, refused)
-        end
-
-      {:error, reason} ->
-        Logger.info("sandboxes: no macOS host holding the disk snapshot can take the sandbox",
-          sandbox_id: sandbox.id,
-          disk_snapshot_id: disk_snapshot.id,
-          node: Enum.join(held, ","),
-          reason: inspect(reason)
-        )
-
-        # Copy it out ahead of the project's next spawn, as a Linux miss does.
-        DiskSnapshots.queue_copies(disk_snapshot)
-        create_from_macos_snapshot_archive(sandbox, args, disk_snapshot, [])
-    end
-  end
+  # A clone its host dropped (a daemon restart) is retried once on the
+  # holders after the host is back.
+  defp place_and_create(%Sandbox{platform: :darwin} = sandbox, args, %DiskSnapshot{} = disk_snapshot, _prefer),
+    do: create_from_held_macos_snapshot(sandbox, args, disk_snapshot, true)
 
   # A node holding the snapshot (its own, or one it was copied to) clones
   # it fastest, so those go first. When none of them can take the sandbox
@@ -1144,7 +1169,7 @@ defmodule Tuist.Sandboxes do
     with {:ok, node_name} <- place.(sandbox, refused) do
       sandbox = Repo.reload!(sandbox)
 
-      case node_call(%{sandbox | node_name: node_name}, "create", args, timeout: timeout) do
+      case macos_create_call(%{sandbox | node_name: node_name}, args, timeout, @macos_create_reconnects) do
         {:ok, data} ->
           {:ok, node_name, data}
 
@@ -1164,10 +1189,116 @@ defmodule Tuist.Sandboxes do
     end
   end
 
+  # A host keeps running a create whose connection dropped (a server
+  # rollout closes every node socket), and holds the sandbox's execution
+  # reservation meanwhile, which refused the create on every other host.
+  # So the same create goes again to that host once it reconnects: the host
+  # runs creates one at a time, and answers one it already ran with the same
+  # arguments as done. On 2026-11-30, 3 of the 9 macOS create failures since
+  # 11-26 came from the 13:55 rollout.
+  defp macos_create_call(sandbox, args, timeout, reconnects) do
+    case node_call(sandbox, "create", args, timeout: timeout) do
+      {:error, reason} = error when reason in [:not_connected, :node_disconnected] and reconnects > 0 ->
+        case Nodes.await_lookup(sandbox.node_name, @macos_reconnect_wait_ms) do
+          {:ok, _pid, _info} ->
+            Logger.info("sandboxes: macOS host dropped the create, sending it again",
+              sandbox_id: sandbox.id,
+              node: sandbox.node_name,
+              reason: inspect(reason)
+            )
+
+            macos_create_call(sandbox, args, timeout, reconnects - 1)
+
+          _ ->
+            error
+        end
+
+      result ->
+        result
+    end
+  end
+
   defp place_macos_create(sandbox, []), do: Capacity.place(sandbox)
   defp place_macos_create(sandbox, refused), do: Capacity.place(sandbox, &(&1.name not in refused))
 
   defp snapshot_missing?(reason), do: is_binary(reason) and String.contains?(reason, "disk snapshot not found")
+
+  defp create_from_held_macos_snapshot(sandbox, args, disk_snapshot, retry_reconnect?) do
+    held = DiskSnapshots.held_nodes(disk_snapshot)
+
+    case Capacity.place(sandbox, &(&1.name in held)) do
+      {:ok, node_name} ->
+        clone_args = Map.put(args, :from_disk_snapshot, disk_snapshot.id)
+        sandbox = Repo.reload!(sandbox)
+
+        case node_call(%{sandbox | node_name: node_name}, "create", clone_args, timeout: @create_timeout) do
+          {:ok, data} ->
+            DiskSnapshots.touch(disk_snapshot, node_name)
+            {:ok, node_name, Map.put(data, "disk_snapshot_id", disk_snapshot.id)}
+
+          {:error, reason} ->
+            Logger.warning("sandboxes: create from a macOS disk snapshot failed",
+              sandbox_id: sandbox.id,
+              disk_snapshot_id: disk_snapshot.id,
+              node: node_name,
+              reason: inspect(reason)
+            )
+
+            DiskSnapshots.forget_if_missing(disk_snapshot, node_name, reason)
+
+            sandbox
+            |> release_node()
+            |> create_after_failed_macos_clone(args, disk_snapshot, node_name, reason, retry_reconnect?)
+        end
+
+      {:error, reason} ->
+        Logger.info("sandboxes: no macOS host holding the disk snapshot can take the sandbox",
+          sandbox_id: sandbox.id,
+          disk_snapshot_id: disk_snapshot.id,
+          node: Enum.join(held, ","),
+          reason: inspect(reason)
+        )
+
+        # Copy it out ahead of the project's next spawn, as a Linux miss does.
+        DiskSnapshots.queue_copies(disk_snapshot)
+        create_from_macos_snapshot_archive(sandbox, args, disk_snapshot, [])
+    end
+  end
+
+  # A host whose daemon restarted (a rollout) is back within seconds, and
+  # its clone beats the archive's download by a minute. The host also holds
+  # the sandbox's execution reservation until the create is deleted there,
+  # which refused the restore on every other host (2026-11, during a
+  # tart-kubelet rollout).
+  defp create_after_failed_macos_clone(sandbox, args, disk_snapshot, node_name, reason, true = _retry_reconnect?)
+       when reason in [:not_connected, :node_disconnected] do
+    if reconnected_and_cleared?(sandbox, node_name),
+      do: create_from_held_macos_snapshot(sandbox, args, disk_snapshot, false),
+      else: create_after_failed_macos_clone(sandbox, args, disk_snapshot, node_name, reason, false)
+  end
+
+  # The host keeps a failed create's record until it deletes it, so the
+  # template boots on another host, unless the host had no snapshot and so
+  # created nothing.
+  defp create_after_failed_macos_clone(sandbox, args, disk_snapshot, node_name, reason, _retry_reconnect?) do
+    DiskSnapshots.queue_copies(disk_snapshot)
+    refused = if snapshot_missing?(reason), do: [], else: [node_name]
+    create_from_macos_snapshot_archive(sandbox, args, disk_snapshot, refused)
+  end
+
+  # Waits for a macOS host that dropped a create to come back, then deletes
+  # whatever the create left there, which releases its reservation. A
+  # restarted daemon deletes it itself before it reconnects; a host whose
+  # connection only dropped may still be running it. The delete answers
+  # success for a sandbox the host does not hold.
+  defp reconnected_and_cleared?(sandbox, node_name) do
+    with {:ok, _pid, _info} <- Nodes.await_lookup(node_name, @macos_reconnect_wait_ms),
+         {:ok, _data} <- node_call(%{sandbox | node_name: node_name}, "delete", %{sandbox_id: sandbox.id}, []) do
+      true
+    else
+      _ -> false
+    end
+  end
 
   # A capacity refusal, plain or with the host's reason. One joined with
   # another error (a line break) is not only a refusal.
@@ -1326,6 +1457,16 @@ defmodule Tuist.Sandboxes do
     end
   end
 
+  # Why each Linux node refused an archive's restore for room, for its log,
+  # in the disk snapshot refusal's format.
+  defp restore_refusals(%Sandbox{platform: :linux} = sandbox, :no_capacity) do
+    sandbox
+    |> Capacity.refusal_reasons(Enum.map(Capacity.ready_nodes(sandbox.template), & &1.name))
+    |> Enum.map_join(",", fn {node_name, refusal} -> "#{node_name}=#{refusal}" end)
+  end
+
+  defp restore_refusals(_sandbox, _reason), do: nil
+
   # `avoid`: the node the archive was written from and the nodes still
   # loading another restore (`Archives.restoring_nodes/0`).
   #
@@ -1454,10 +1595,12 @@ defmodule Tuist.Sandboxes do
 
   defp start_lifetime(result), do: result
 
-  defp do_resume(%Sandbox{state: :paused, node_name: node_name} = sandbox) when is_binary(node_name) do
+  defp do_resume(sandbox, opts \\ [])
+
+  defp do_resume(%Sandbox{state: :paused, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
     started = System.monotonic_time(:millisecond)
 
-    with {:ok, sandbox} <- Capacity.admit(sandbox) do
+    with {:ok, sandbox} <- Capacity.admit(sandbox, opts) do
       admitted = System.monotonic_time(:millisecond)
 
       case node_call(sandbox, "resume", %{sandbox_id: sandbox.id}, timeout: @resume_timeout) do
@@ -1494,7 +1637,7 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  defp do_resume(%Sandbox{state: :paused}), do: {:error, :no_node}
+  defp do_resume(%Sandbox{state: :paused}, _opts), do: {:error, :no_node}
 
   # A restored sandbox runs again, so the restore is admitted against the
   # account's CPU and memory like a create, and then placed on any node with
@@ -1632,6 +1775,59 @@ defmodule Tuist.Sandboxes do
     if Archives.archivable?(sandbox), do: Archives.request(sandbox)
   end
 
+  @doc """
+  Pauses Amp Orbs and agent-environment sandboxes that have run too long,
+  which have no lifetime (`expire_sandboxes/0` ends only API sandboxes):
+  one running #{@max_idle_running_hours} hours with no agent turn or command
+  in flight (`pause_idle/2`), and any running #{@max_running_hours} hours,
+  cancelling what runs in it. Their integrations resume them on the next
+  turn, and a paused one holds none of the account's limits. Run every five
+  minutes by `Workers.PauseLongRunningSandboxesWorker`.
+  """
+  @ran_too_long_note "tuist: the sandbox ran for #{@max_running_hours} hours, so this command was cancelled and the sandbox paused with its files. The next turn or command resumes it."
+
+  def pause_long_running do
+    now = now()
+    idle_before = DateTime.add(now, -@max_idle_running_hours, :hour)
+    hard_before = DateTime.add(now, -@max_running_hours, :hour)
+
+    from(s in Sandbox,
+      where:
+        s.state == :running and s.running_since <= ^idle_before and
+          (not is_nil(s.amp_orb_id) or not is_nil(s.agent_environment_id)),
+      order_by: [asc: s.running_since],
+      limit: 100
+    )
+    |> Repo.all()
+    |> Enum.each(fn sandbox ->
+      result =
+        if DateTime.after?(sandbox.running_since, hard_before),
+          do: pause_idle(sandbox.id, wait: false),
+          else: stop_ran_too_long(sandbox)
+
+      with {:ok, %Sandbox{state: :paused}} <- result do
+        Logger.info("sandboxes: paused a sandbox running since #{sandbox.running_since}", sandbox_id: sandbox.id)
+      end
+    end)
+  end
+
+  defp stop_ran_too_long(%Sandbox{id: id, running_since: since}) do
+    with_sandbox_lock(
+      id,
+      fn ->
+        with_fresh(id, fn
+          %Sandbox{state: :running, running_since: ^since} = sandbox ->
+            Commands.cancel_expired(sandbox, @ran_too_long_note)
+            do_pause(sandbox)
+
+          _sandbox ->
+            {:ok, :skipped}
+        end)
+      end,
+      wait: false
+    )
+  end
+
   defp commands_running?(%Sandbox{id: id}) do
     Repo.exists?(from(c in Tuist.Sandboxes.SandboxCommand, where: c.sandbox_id == ^id and c.status == :running))
   end
@@ -1663,6 +1859,7 @@ defmodule Tuist.Sandboxes do
                set: [
                  state: :paused,
                  paused_at: now(),
+                 running_since: nil,
                  residency_work_id: nil,
                  guest_cpu_ms: nil,
                  metered_cpu_ms: nil,
@@ -1724,8 +1921,9 @@ defmodule Tuist.Sandboxes do
   end
 
   @doc """
-  Refreshes an unsynced paused checkpoint before archiving, through normal
-  resume admission. A new turn or lifecycle change since the failed archive
+  Refreshes an unsynced paused checkpoint before archiving, through resume
+  admission that skips the account's sandbox limits: the sandbox pauses again
+  right after, and an account at its limit must still be able to archive. A new turn or lifecycle change since the failed archive
   wins. Keep its original pause age so the next archive pass can retry.
   """
   def sync_paused_disks(%Sandbox{} = expected) do
@@ -1734,7 +1932,7 @@ defmodule Tuist.Sandboxes do
         %Sandbox{state: :paused, residency_work_id: nil} = sandbox
         when sandbox.node_name == expected.node_name and sandbox.residency_epoch == expected.residency_epoch and
                sandbox.paused_at == expected.paused_at ->
-          with {:ok, running} <- do_resume(sandbox),
+          with {:ok, running} <- do_resume(sandbox, quota: false),
                {:ok, paused} <- do_pause(running) do
             update_sandbox(paused, %{paused_at: expected.paused_at})
           end
@@ -1921,6 +2119,7 @@ defmodule Tuist.Sandboxes do
            set: [
              state: :paused,
              paused_at: now(),
+             running_since: nil,
              residency_work_id: nil,
              guest_cpu_ms: nil,
              metered_cpu_ms: nil,
@@ -2215,15 +2414,17 @@ defmodule Tuist.Sandboxes do
   # for the grace period, as one is after a residency ends. Each new use
   # replaces the pending pause, and a residency starting meanwhile bumps
   # the epoch, which turns the pending pause into a no-op.
-  defp schedule_idle_pause({:ok, %Sandbox{} = sandbox}) do
-    schedule_idle_pause(sandbox)
+  defp schedule_idle_pause(sandbox_or_result, after_work \\ nil)
+
+  defp schedule_idle_pause({:ok, %Sandbox{} = sandbox}, after_work) do
+    schedule_idle_pause(sandbox, after_work)
     {:ok, sandbox}
   end
 
-  defp schedule_idle_pause({:error, _reason} = error), do: error
+  defp schedule_idle_pause({:error, _reason} = error, _after_work), do: error
 
-  defp schedule_idle_pause(%Sandbox{state: :running, residency_work_id: nil} = sandbox) do
-    case schedule_pause(sandbox) do
+  defp schedule_idle_pause(%Sandbox{state: :running, residency_work_id: nil} = sandbox, after_work) do
+    case schedule_pause(sandbox, after_work) do
       {:ok, _job} ->
         :ok
 
@@ -2233,38 +2434,48 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  defp schedule_idle_pause(%Sandbox{}), do: :ok
+  defp schedule_idle_pause(%Sandbox{}, _after_work), do: :ok
 
   defp record_activity(%Sandbox{id: id}) do
     timestamp = now()
     query = from(s in Sandbox, where: s.id == ^id and s.state == :running, select: s)
 
     case Repo.update_all(query, set: [last_active_at: timestamp, updated_at: timestamp]) do
-      {1, [sandbox]} -> schedule_idle_pause(sandbox)
+      {1, [sandbox]} -> schedule_idle_pause(sandbox, :exec)
       {0, []} -> :ok
     end
   end
 
-  defp schedule_pause(%Sandbox{} = sandbox, ended_residency \\ nil) do
+  # `after_work` is the residency that just ended, or `:exec` after an exec
+  # outside any residency.
+  defp schedule_pause(%Sandbox{} = sandbox, after_work \\ nil) do
     %{sandbox_id: sandbox.id, residency_epoch: sandbox.residency_epoch}
     |> PauseSandboxWorker.new(
-      schedule_in: pause_delay_seconds(sandbox, ended_residency),
+      schedule_in: pause_delay_seconds(sandbox, after_work),
       replace: [scheduled: [:args, :scheduled_at], available: [:args, :scheduled_at]]
     )
     |> Oban.insert()
   end
 
   # Hosts shared with CI get their memory back at once, except after the
-  # last command ends on Linux: commands come in runs, such as a sync and
-  # then a build, and a command started while its sandbox pauses waits for
-  # the pause and a resume. CI pressure pauses an idle sandbox before its
-  # grace is up. A macOS sandbox's commands residency already outlived its
-  # last command by the session lease (`Tuist.Sandboxes.Commands`).
-  defp pause_delay_seconds(%Sandbox{} = sandbox, ended_residency) do
+  # last command or an exec ends on Linux: commands come in runs, such as a
+  # sync and then a build, and their clients read output and write stdin
+  # between them, each an exec. Anything started while its sandbox pauses
+  # waits for the pause and a resume, so pausing after every exec turned a
+  # client polling an ended command's logs into a pause and resume per read.
+  # CI pressure pauses an idle sandbox before its grace is up. A macOS
+  # sandbox's commands residency already outlived its last command by the
+  # session lease (`Tuist.Sandboxes.Commands`).
+  defp pause_delay_seconds(%Sandbox{} = sandbox, after_work) do
     cond do
-      not (sandbox.platform == :darwin or Capacity.shared_node?(sandbox.node_name)) -> pause_grace_seconds(sandbox)
-      ended_residency == Commands.residency() and sandbox.platform != :darwin -> @shared_command_pause_grace_seconds
-      true -> 0
+      not (sandbox.platform == :darwin or Capacity.shared_node?(sandbox.node_name)) ->
+        pause_grace_seconds(sandbox)
+
+      after_work in [Commands.residency(), :exec] and sandbox.platform != :darwin ->
+        @shared_command_pause_grace_seconds
+
+      true ->
+        0
     end
   end
 
@@ -2549,6 +2760,15 @@ defmodule Tuist.Sandboxes do
   defp reconcile_reported(%Sandbox{node_name: assigned, id: id}, node_name, %{"state" => "error"})
        when not is_nil(assigned) and assigned != node_name, do: delete_orphan(node_name, id)
 
+  # Nor is a running copy while the row is being created or runs on another
+  # node, such as a restore the server stopped waiting for that its node
+  # finished anyway while a retry restores elsewhere. Adopting it made the
+  # row running, so the archive the retry still read was deleted under it
+  # (production, 2026-11-26); only the stale copy goes.
+  defp reconcile_reported(%Sandbox{state: state, node_name: assigned, id: id}, node_name, %{"state" => "running"})
+       when state in [:creating, :running] and not is_nil(assigned) and assigned != node_name,
+       do: delete_orphan(node_name, id)
+
   defp reconcile_reported(%Sandbox{} = sandbox, _node_name, %{"state" => "error"} = reported) do
     if sandbox.platform == :darwin and is_boolean(reported["resident"]) do
       Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id and s.node_uid == ^sandbox.node_uid),
@@ -2583,20 +2803,35 @@ defmodule Tuist.Sandboxes do
       |> maybe_put(:template_tag, reported["template_tag"])
       |> maybe_put_state(reported["state"])
       |> keep_in_flight_state(sandbox, reported["state"])
+      |> keep_restore_archive(sandbox)
       |> put_reported_pause(sandbox)
       |> put_guest_activity(sandbox, reported)
 
     {attrs, usage} = meter(attrs, sandbox, reported)
 
     if Enum.any?(attrs, fn {key, value} -> Map.get(sandbox, key) != value end) and
-         apply_report(sandbox, attrs) == :updated and usage do
-      UsageEvent.Buffer.insert(usage)
+         apply_report(sandbox, attrs) == :updated do
+      if usage, do: UsageEvent.Buffer.insert(usage)
+      if bursting?(sandbox, attrs), do: Tasks.run_async(fn -> Capacity.grow_for_bursts(node_name) end)
     end
 
     if idle_orb?(sandbox, attrs), do: enqueue_idle_orb_pause(sandbox)
 
     :ok
   end
+
+  # A sandbox whose VM holds more than its request, which may need its
+  # node's carve-out to grow.
+  defp bursting?(sandbox, %{metered_memory_bytes: used}) when is_integer(sandbox.memory_limit_mb),
+    do: used > Capacity.request_bytes(sandbox)
+
+  defp bursting?(_sandbox, _attrs), do: false
+
+  # A report's raw write keeps `running_since` as `Sandbox.update_changeset/2` does.
+  defp with_running_since(%{state: :running} = attrs, :running), do: attrs
+  defp with_running_since(%{state: :running} = attrs, _from), do: Map.put(attrs, :running_since, now())
+  defp with_running_since(%{state: state} = attrs, _from) when is_atom(state), do: Map.put(attrs, :running_since, nil)
+  defp with_running_since(attrs, _from), do: attrs
 
   # Reports run on the socket, which cannot take the lifecycle lock.
   # Never let a report read before a resume, delete or new turn overwrite
@@ -2610,6 +2845,7 @@ defmodule Tuist.Sandboxes do
         select: s
       )
 
+    attrs = with_running_since(attrs, sandbox.state)
     updates = [set: Map.to_list(Map.put(attrs, :updated_at, now()))]
 
     updates =
@@ -2646,7 +2882,10 @@ defmodule Tuist.Sandboxes do
        )
        when is_integer(cpu_ms) and cpu_ms >= 0 do
     at = DateTime.utc_now()
-    {Map.merge(attrs, %{metered_cpu_ms: cpu_ms, metered_at: at}), usage(sandbox, cpu_ms, at, resident_bytes(reported))}
+    memory_bytes = resident_bytes(reported)
+
+    {attrs |> Map.merge(%{metered_cpu_ms: cpu_ms, metered_at: at}) |> maybe_put(:metered_memory_bytes, memory_bytes),
+     usage(sandbox, cpu_ms, at, memory_bytes)}
   end
 
   # Daemons before the paused reading, and a VM the daemon lost rather than
@@ -2678,7 +2917,7 @@ defmodule Tuist.Sandboxes do
   # `memory_bytes` (nil when the node did not read it). Memory is billed
   # max(request, use): every running session's request comes from its
   # lifecycle events (`Analytics.compute/2`), and this row adds what the VM
-  # held past its request and the VMM's overhead (`Capacity.charge_bytes/1`)
+  # held past its request and the VMM's overhead (`Capacity.request_bytes/1`)
   # over the interval, in MiB-milliseconds.
   defp usage(sandbox, cpu_ms, at, memory_bytes \\ nil) do
     {duration_ms, used_ms} =
@@ -2692,6 +2931,7 @@ defmodule Tuist.Sandboxes do
       end
 
     guaranteed = Sandbox.guaranteed_cpu_milli(sandbox)
+    excess_bytes = max((memory_bytes || 0) - Capacity.request_bytes(sandbox), 0)
 
     %{
       id: UUIDv7.generate(),
@@ -2705,7 +2945,7 @@ defmodule Tuist.Sandboxes do
       used_cpu_ms: used_ms,
       billed_cpu_ms: max(div(guaranteed * duration_ms, 1000), used_ms),
       used_memory_bytes: memory_bytes || 0,
-      excess_memory_mib_ms: div(max((memory_bytes || 0) - Capacity.charge_bytes(sandbox), 0), 1024 * 1024) * duration_ms,
+      excess_memory_mib_ms: div(excess_bytes, 1024 * 1024) * duration_ms,
       inserted_at: DateTime.to_naive(at)
     }
   end
@@ -2813,6 +3053,17 @@ defmodule Tuist.Sandboxes do
   end
 
   defp keep_in_flight_state(attrs, _sandbox, _reported_state), do: attrs
+
+  # A restore's node can report it running before the server records the
+  # create answer, such as when the replica waiting on that answer shuts
+  # down. Adopting the report keeps the archive as `mark_created/4` would:
+  # a warm restore still reads its memory and lazy disks from it until
+  # `memory_loaded`. Without this, `Archives.run/0` deleted it under a
+  # resumed sandbox (production, 2026-11-28).
+  defp keep_restore_archive(%{state: :running} = attrs, %Sandbox{state: :creating, archived_at: %DateTime{}} = sandbox),
+    do: Map.merge(attrs, Archives.memory_loading_attrs(sandbox))
+
+  defp keep_restore_archive(attrs, _sandbox), do: attrs
 
   defp stuck?(%Sandbox{updated_at: updated_at}) do
     DateTime.diff(now(), updated_at, :second) > @stuck_after_seconds

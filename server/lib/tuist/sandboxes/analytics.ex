@@ -27,7 +27,9 @@ defmodule Tuist.Sandboxes.Analytics do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.UsageEvent
 
@@ -68,6 +70,24 @@ defmodule Tuist.Sandboxes.Analytics do
       time_to_start: durations.(&(&1.event == "started" and &1.boot_source != "")),
       concurrency: concurrency(clip(sessions, start_dt, end_dt), buckets)
     }
+  end
+
+  @doc """
+  The peak of what each platform's limit counts on each UTC day from
+  `start_date` to `end_date` included, as the dashboard's concurrency charts
+  show it: `vcpus` and `memory_gb` for Linux, `macos_vcpus` for Macs, one
+  value per day. `Tuist.Sandboxes.ConcurrencySizing` sizes limits from it.
+  """
+  def daily_peaks(account_id, %Date{} = start_date, %Date{} = end_date) when is_integer(account_id) do
+    start_dt = DateTime.new!(start_date, ~T[00:00:00], "Etc/UTC")
+    end_dt = end_date |> Date.add(1) |> DateTime.new!(~T[00:00:00], "Etc/UTC")
+
+    account_id
+    |> lifecycle_events(start_dt, end_dt)
+    |> Enum.chunk_by(& &1.sandbox_id)
+    |> sessions(end_dt)
+    |> clip(start_dt, end_dt)
+    |> concurrency(buckets(start_dt, DateTime.new!(end_date, ~T[00:00:00], "Etc/UTC"), :day))
   end
 
   @doc """
@@ -114,6 +134,53 @@ defmodule Tuist.Sandboxes.Analytics do
       values: vcpus.values,
       memory_values: memory.values
     }
+  end
+
+  @doc """
+  What the account's sandboxes ran in `[from, to)`, per UTC day, to the
+  millisecond, as `Tuist.Sandboxes.Pricing` prices it: the milliseconds
+  Macs ran (`macos_ms`, whatever their shape), and Linux sandboxes'
+  vCPU-milliseconds (`linux_vcpu_ms`) and GiB-milliseconds of memory
+  (`linux_gib_ms`), measured like `compute/2`. Days with no usage are left out.
+  """
+  def billable_usage(account_id, %DateTime{} = from, %DateTime{} = to) when is_integer(account_id) do
+    buckets = buckets(from, DateTime.add(to, -1, :microsecond), :day)
+    metered = metered_usage(account_id, from, to)
+
+    sessions =
+      account_id
+      |> lifecycle_events(from, to)
+      |> Enum.chunk_by(& &1.sandbox_id)
+      |> sessions(to)
+      |> clip(from, to)
+
+    {macos, linux} = Enum.split_with(sessions, &(&1.platform == :darwin))
+
+    vcpu_ms =
+      linux
+      |> Enum.reject(& &1.bursting?)
+      |> Enum.map(&until_metered(&1, metered.first_at))
+      |> bucket_milliseconds(buckets, & &1.vcpus)
+      |> add_metered(metered.by_bucket.(buckets))
+
+    gib_ms =
+      linux
+      |> bucket_milliseconds(buckets, fn session -> session.memory_mb / 1024 end)
+      |> add_metered(metered.memory_by_bucket.(buckets))
+
+    macos_ms = bucket_milliseconds(macos, buckets, fn _session -> 1 end)
+
+    buckets
+    |> Enum.with_index()
+    |> Enum.map(fn {bucket, index} ->
+      %{
+        date: bucket.date,
+        macos_ms: round(Map.get(macos_ms, index, 0)),
+        linux_vcpu_ms: round(Map.get(vcpu_ms, index, 0)),
+        linux_gib_ms: round(Map.get(gib_ms, index, 0))
+      }
+    end)
+    |> Enum.reject(&(&1.macos_ms == 0 and &1.linux_vcpu_ms == 0 and &1.linux_gib_ms == 0))
   end
 
   # Billed CPU of bursting sandboxes, by the bucket of the report that
@@ -201,6 +268,30 @@ defmodule Tuist.Sandboxes.Analytics do
     end)
   end
 
+  # `metered_usage/3` sums seconds, as `bucket_seconds/3` does.
+  defp add_metered(by_bucket, metered_seconds) do
+    Enum.reduce(metered_seconds, by_bucket, fn {index, seconds}, acc ->
+      Map.update(acc, index, seconds * 1000, &(&1 + seconds * 1000))
+    end)
+  end
+
+  # Milliseconds times `amount` of each session, per bucket.
+  defp bucket_milliseconds(sessions, buckets, amount) do
+    Enum.reduce(sessions, %{}, fn session, acc ->
+      buckets
+      |> Enum.with_index()
+      |> Enum.reduce(acc, fn {bucket, index}, acc ->
+        from = Enum.max([session.started_at, bucket.start], DateTime)
+        to = Enum.min([session.ended_at, bucket.end], DateTime)
+
+        case max(DateTime.diff(to, from, :millisecond), 0) do
+          0 -> acc
+          ms -> Map.update(acc, index, ms * amount.(session), &(&1 + ms * amount.(session)))
+        end
+      end)
+    end)
+  end
+
   defp hours(by_bucket, buckets) do
     %{
       total: by_bucket |> Map.values() |> Enum.sum() |> Kernel./(3600) |> Float.round(1),
@@ -275,13 +366,17 @@ defmodule Tuist.Sandboxes.Analytics do
     duration_summary(current, previous, buckets, & &1.at, & &1.ms, nil)
   end
 
-  # Peak guaranteed vCPUs, what the account's limit counts, and memory in
-  # use within each bucket.
+  # Within each bucket, what each platform's limit counts at its peak: Linux
+  # sandboxes' guaranteed vCPUs and memory, and Macs' vCPUs as
+  # `Concurrency.macos_vcpus/1` counts them.
   defp concurrency(sessions, buckets) do
+    {macos, linux} = Enum.split_with(sessions, &(&1.platform == :darwin))
+
     %{
       dates: Enum.map(buckets, & &1.date),
-      vcpus: peaks(sessions, buckets, & &1.guaranteed_vcpus),
-      memory_gb: sessions |> peaks(buckets, & &1.memory_mb) |> Enum.map(&gigabytes/1)
+      vcpus: peaks(linux, buckets, & &1.guaranteed_vcpus),
+      memory_gb: linux |> peaks(buckets, & &1.memory_mb) |> Enum.map(&gigabytes/1),
+      macos_vcpus: peaks(macos, buckets, &Concurrency.macos_vcpus/1)
     }
   end
 
@@ -335,6 +430,7 @@ defmodule Tuist.Sandboxes.Analytics do
           vcpus: e.vcpus,
           memory_mb: e.memory_mb,
           guaranteed_cpu_milli: e.guaranteed_cpu_milli,
+          platform: e.platform,
           inserted_at: e.inserted_at
         }
       )
@@ -386,8 +482,22 @@ defmodule Tuist.Sandboxes.Analytics do
       vcpus: event.vcpus,
       guaranteed_vcpus: guaranteed / 1000,
       bursting?: guaranteed < event.vcpus * 1000,
-      memory_mb: event.memory_mb
+      memory_mb: event.memory_mb,
+      platform: platform(event, guaranteed)
     }
+  end
+
+  # Rows from before the platform was recorded hold '': a Mac never bursts
+  # and has one of the macOS shapes. A Linux sandbox of 8 vCPUs and one of
+  # those memories that a creator guaranteed every vCPU reads as a Mac too,
+  # which only prices usage from before billing started.
+  defp platform(%{platform: "darwin"}, _guaranteed), do: :darwin
+  defp platform(%{platform: "linux"}, _guaranteed), do: :linux
+
+  defp platform(event, guaranteed) do
+    if guaranteed == event.vcpus * 1000 and {event.vcpus, event.memory_mb} in Sandbox.shapes(:darwin),
+      do: :darwin,
+      else: :linux
   end
 
   defp stop_session(session, at), do: %{session | ended_at: at, stopped?: true}

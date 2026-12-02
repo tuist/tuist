@@ -213,13 +213,6 @@
       >
         <:actions>
           <.button
-            label={dgettext("dashboard_tests", "Cancel")}
-            variant="secondary"
-            phx-click={
-              JS.dispatch("phx:date-picker-cancel", detail: %{id: "test-case-date-range-picker"})
-            }
-          />
-          <.button
             label={dgettext("dashboard_tests", "Apply")}
             phx-click={
               JS.dispatch("phx:date-picker-apply", detail: %{id: "test-case-date-range-picker"})
@@ -860,7 +853,12 @@
                     />
                     <.link
                       navigate={
-                        ~p"/#{@selected_project.account.name}/#{@selected_project.name}/tests/test-runs/#{run.test_run_id}"
+                        TestRunLive.href(
+                          @selected_project.account,
+                          @selected_project,
+                          run.test_run_id,
+                          @current_path_and_query
+                        )
                       }
                       data-part="test-run-link"
                     >

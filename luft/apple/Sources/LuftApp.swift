@@ -16,7 +16,17 @@ struct LuftApp: App {
     var body: some Scene {
         WindowGroup(id: WorkspaceCommands.window) {
             #if targetEnvironment(simulator)
-                if WorkspacePreview.requested {
+                if ModuleBuilderPreview.requested {
+                    ModuleBuilderPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
+                    NavigationStack { HomeView(client: client, preview: homePreviewState) }
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftComposerPreview") {
+                    ComposerPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftShipPreview") {
+                    ShipScreenPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
+                    WorkspaceRecoveryPreview()
+                } else if WorkspacePreview.requested {
                     WorkspacePreview()
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftToolPreview") {
                     ToolPreview()
@@ -30,7 +40,13 @@ struct LuftApp: App {
                     AppWorkspace(client: client)
                 }
             #elseif os(macOS)
-                if ProcessInfo.processInfo.arguments.contains("-LuftCardPreview") ||
+                if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
+                    NavigationStack { HomeView(client: client, preview: homePreviewState) }
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftShipPreview") {
+                    ShipScreenPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftWorkspaceRecoveryPreview") {
+                    WorkspaceRecoveryPreview()
+                } else if ProcessInfo.processInfo.arguments.contains("-LuftCardPreview") ||
                     ProcessInfo.processInfo.arguments.contains("-LuftDecisionPreview")
                 {
                     CardPreview()
@@ -51,5 +67,11 @@ struct LuftApp: App {
                 // The window follows the pane: short until the runner is installed.
                 .windowResizability(.contentSize)
         #endif
+    }
+
+    private var homePreviewState: String {
+        let args = ProcessInfo.processInfo.arguments
+        guard let index = args.firstIndex(of: "-LuftHomeState"), args.indices.contains(index + 1) else { return "ready" }
+        return args[index + 1]
     }
 }

@@ -6685,6 +6685,12 @@ components:
         changed_files:
           items:
             properties:
+              matched_pattern:
+                description: The tracked-file pattern that matches it, a build system default or one the project configured; null when it isn't tracked.
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
               path:
                 description: "The file's path, relative to the repository's root."
                 type: string
@@ -16649,6 +16655,12 @@ components:
       x-validate:
     SelectiveTestingChangedFile:
       properties:
+        matched_pattern:
+          description: The tracked-file pattern that matches it, a build system default or one the project configured; null when it isn't tracked.
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
         path:
           description: "The file's path, relative to the repository's root."
           type: string
@@ -17117,13 +17129,23 @@ components:
           type: string
           x-struct:
           x-validate:
+        matched_pattern:
+          description: "On `tracked_file_changed`, the tracked-file pattern `matched_path` matched: one of the build system's defaults or one of the request's `tracked_files`."
+          type: string
+          x-struct:
+          x-validate:
+        matched_pattern_default:
+          description: "Sent with `matched_pattern`: whether it's one of the build system's defaults rather than one of the request's `tracked_files`. A default can be opted out of with a `!` pattern."
+          type: boolean
+          x-struct:
+          x-validate:
         outcome:
           description: "`selected` or `fallback`. On `fallback` the client runs default selective testing: the tests in the modules hashing left. A plain string so new outcomes don't break older clients, which treat an unknown outcome as `fallback`."
           type: string
           x-struct:
           x-validate:
         reason:
-          description: "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, or `tracked_file_changed`."
+          description: "Why coverage evidence wasn't applied: set on a fallback, and on a selection of nothing whose baseline wasn't confirmed. One of `diff_too_large`, `history_unknown`, `no_baseline`, `baseline_too_old`, `no_baseline_evidence`, `history_unavailable`, `diff_unavailable`, `tracked_file_changed`, or `dirty_checkout`."
           type: string
           x-struct:
           x-validate:
@@ -22090,7 +22112,7 @@ components:
           items:
             properties:
               affected_modules:
-                description: "The test modules the file can affect, from the client's project graph. An empty list means no target owns the file; absent means the client couldn't classify it."
+                description: "The test modules the file is test code of, from the client's project graph; empty when it's none's. A module that gained a file (status `A`) is never skipped whole, so a test the file adds runs. Selection doesn't otherwise read it: a changed file no coverage evidence includes selects nothing unless it's a tracked file."
                 items:
                   type: string
                   x-struct:
@@ -22101,6 +22123,11 @@ components:
               blob:
                 description: The file's blob in the checkout. Required except for deleted files.
                 type: string
+                x-struct:
+                x-validate:
+              dirty:
+                description: "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell."
+                type: boolean
                 x-struct:
                 x-validate:
               path:
@@ -22133,7 +22160,7 @@ components:
           x-struct:
           x-validate:
         coverage_policy:
-          description: Defaults to strict. Opt-in instrumented policy may skip a single target for modified product files its single-target checkpoint's complete reports measured with zero hits. Unknown paths, test code, partial reports, dirty checkouts and multi-target checkpoints retain strict ownership fallback. The client must bind scope to its current test inventory and selection-sensitive inputs.
+          description: "Defaults to strict. Recorded on the impact run's build context. It no longer changes the decision: a changed file no coverage evidence includes selects nothing unless it's a tracked file, whatever the policy."
           enum:
             - strict
             - instrumented
@@ -22142,7 +22169,7 @@ components:
           x-validate:
         dirty:
           default: false
-          description: Whether the checkout had dirty or untracked files. When true, the diff isn't stored or reused.
+          description: "Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run."
           type: boolean
           x-struct:
           x-validate:
@@ -22218,6 +22245,15 @@ components:
           maxLength: 1024
           minLength: 1
           type: string
+          x-struct:
+          x-validate:
+        tracked_files:
+          description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+          items:
+            type: string
+            x-struct:
+            x-validate:
+          type: array
           x-struct:
           x-validate:
         xcode:
@@ -55218,7 +55254,7 @@ paths:
   /api/projects/{account_handle}/{project_handle}/tests/{test_run_id}/selective-testing/changed-files:
     get:
       callbacks: {}
-      description: The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back. Empty when the run had no baseline, ran from a dirty checkout, or its diff expired.
+      description: "The files coverage-based selection compared against its baseline, the ones that selected the most tests first, each with whether it's a tracked file whose change makes selection fall back. Empty when the run had no baseline, ran from a dirty checkout whose client didn't mark its uncommitted changes, or its diff expired. For a dirty checkout, only its uncommitted changes are listed."
       operationId: listTestRunSelectiveTestingChangedFiles
       parameters:
         - description: The handle of the account.
@@ -55288,6 +55324,12 @@ paths:
                   changed_files:
                     items:
                       properties:
+                        matched_pattern:
+                          description: The tracked-file pattern that matches it, a build system default or one the project configured; null when it isn't tracked.
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
                         path:
                           description: "The file's path, relative to the repository's root."
                           type: string
@@ -61519,7 +61561,7 @@ paths:
                   items:
                     properties:
                       affected_modules:
-                        description: "The test modules the file can affect, from the client's project graph. An empty list means no target owns the file; absent means the client couldn't classify it."
+                        description: "The test modules the file is test code of, from the client's project graph; empty when it's none's. A module that gained a file (status `A`) is never skipped whole, so a test the file adds runs. Selection doesn't otherwise read it: a changed file no coverage evidence includes selects nothing unless it's a tracked file."
                         items:
                           type: string
                           x-struct:
@@ -61530,6 +61572,11 @@ paths:
                       blob:
                         description: The file's blob in the checkout. Required except for deleted files.
                         type: string
+                        x-struct:
+                        x-validate:
+                      dirty:
+                        description: "Whether the change is uncommitted: the working tree differs from the checked-out commit for this tracked file. A dirty checkout's run keeps these files to show them. Absent from older clients, which don't tell."
+                        type: boolean
                         x-struct:
                         x-validate:
                       path:
@@ -61562,7 +61609,7 @@ paths:
                   x-struct:
                   x-validate:
                 coverage_policy:
-                  description: Defaults to strict. Opt-in instrumented policy may skip a single target for modified product files its single-target checkpoint's complete reports measured with zero hits. Unknown paths, test code, partial reports, dirty checkouts and multi-target checkpoints retain strict ownership fallback. The client must bind scope to its current test inventory and selection-sensitive inputs.
+                  description: "Defaults to strict. Recorded on the impact run's build context. It no longer changes the decision: a changed file no coverage evidence includes selects nothing unless it's a tracked file, whatever the policy."
                   enum:
                     - strict
                     - instrumented
@@ -61571,7 +61618,7 @@ paths:
                   x-validate:
                 dirty:
                   default: false
-                  description: Whether the checkout had dirty or untracked files. When true, the diff isn't stored or reused.
+                  description: "Whether the checkout had uncommitted changes, by the same check that keeps a run's coverage off its commit. When true, coverage isn't applied: the run falls back with `dirty_checkout`, and only the `changed_files` marked `dirty` are kept, with the run."
                   type: boolean
                   x-struct:
                   x-validate:
@@ -61647,6 +61694,15 @@ paths:
                   maxLength: 1024
                   minLength: 1
                   type: string
+                  x-struct:
+                  x-validate:
+                tracked_files:
+                  description: "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
+                  items:
+                    type: string
+                    x-struct:
+                    x-validate:
+                  type: array
                   x-struct:
                   x-validate:
                 xcode:

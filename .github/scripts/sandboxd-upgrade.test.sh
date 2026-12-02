@@ -26,7 +26,9 @@ template() {
 
 # scenario <pod's daemon tag> <pod's vmm tag> <arms: yes|no> [loaded config
 # sum, default the ConfigMap's]; the
-# DaemonSet always wants daemon sha-new and vmm sha-vmm. POD_IMAGE overrides
+# DaemonSet always wants daemon sha-new and vmm sha-vmm. NODE_TAINTS (a JSON
+# array) gives the Pod's node those taints; without it the node is unreadable.
+# POD_IMAGE overrides
 # the Pod's daemon image, IMAGE_ID the image it runs (default
 # $repo@$digest), LAZY how many restores the daemon reports streaming disks
 # (one fewer on each read), BUSY how many sandboxes it holds (one fewer on
@@ -52,7 +54,9 @@ scenario() {
   echo "${LOADING:-0}" > "$state/loading"
   echo "${BUSY:-0}" > "$state/busy"
   jq -n --arg c "$config" '{data: {"config.env": $c}}' > "$state/cm.json"
+  [ -n "${NODE_TAINTS:-}" ] && jq -n --argjson t "$NODE_TAINTS" '{metadata: {name: "node-1", labels: {}}, spec: {taints: $t}}' > "$state/node.json"
   [ "$3" = yes ] && touch "$state/arms"
+  [ -n "${EVICT:-}" ] && touch "$state/evict"
   echo "${4:-$config_sum}" > "$state/loaded"
   cat > "$state/bin/kubectl" <<EOF
 #!/usr/bin/env bash
@@ -67,10 +71,16 @@ case "$1 $2" in
   "get daemonset") cat "$state/ds.json" ;;
   "get controllerrevisions") cat "$state/revisions.json" ;;
   "get configmap") cat "$state/cm.json" ;;
+  "get node") [ -e "$state/node.json" ] && cat "$state/node.json" ;;
   "get pods")
     # After a delete, the DaemonSet's replacement: pinned to the node by
     # affinity and still unscheduled, so without a nodeName.
-    if [ -e "$state/order" ]; then
+    # With EVICT, the kubelet evicts that first replacement (it stays
+    # listed as Failed) and the DaemonSet creates sandboxd-z.
+    if [ -e "$state/evicted" ]; then
+      jq -n '{items: [{metadata: {name: "sandboxd-y"}, spec: {nodeName: "node-1"}, status: {phase: "Failed", reason: "Evicted"}},
+        {metadata: {name: "sandboxd-z"}, spec: {nodeName: "node-1"}}]}'
+    elif [ -e "$state/order" ]; then
       jq -n '{items: [{metadata: {name: "sandboxd-y"}, spec: {affinity: {nodeAffinity: {requiredDuringSchedulingIgnoredDuringExecution: {nodeSelectorTerms: [{matchFields: [{key: "metadata.name", operator: "In", values: ["node-1"]}]}]}}}}}]}'
     else
       cat "$state/pods.json"
@@ -93,6 +103,11 @@ case "$1 $2" in
     fi ;;
   "patch pod") echo "${!#}" > "$state/patch"; touch "$state/patched" ;;
   "delete pod") echo "$*" >> "$state/order" ;;
+  "wait --for=condition=Ready")
+    if [ -e "$state/evict" ] && [ "$3" = pod/sandboxd-y ]; then
+      touch "$state/evicted"
+      exit 1
+    fi ;;
   "exec sandboxd-x")
     if [[ "$*" == *kill* ]]; then
       touch "$state/patched" "$state/killed"
@@ -149,7 +164,11 @@ scenario sha-old sha-oldvmm yes
 check "a vmm image change replaces the Pod" \
   '[ ! -e "$state/patched" ] && grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "^annotate" "$state/calls"'
 check "a replacement still waiting to be scheduled on the node is found and awaited" \
-  'grep -q "^wait --for=condition=Ready pod/sandboxd-y --timeout=600s" "$state/calls"'
+  'grep -q "^wait --for=condition=Ready pod/sandboxd-y --timeout=60s" "$state/calls"'
+
+EVICT=1 scenario sha-old sha-oldvmm yes
+check "a replacement the kubelet evicts is followed by the DaemonSet's next one" \
+  'grep -q "^wait --for=condition=Ready pod/sandboxd-z" "$state/calls" && grep -q "sandboxd-y on node-1 is gone or failed; waiting for sandboxd-z" "$state/out"'
 
 scenario sha-new sha-vmm yes
 check "a current Pod is left alone" \
@@ -206,5 +225,14 @@ check "agent sandbox Pods are replaced without waiting for their sandboxes" \
 IDLE_WAIT=20 BUSY=2 scenario sha-old sha-vmm yes
 check "an in-place upgrade does not wait for the worker to drain" \
   '! grep -q "holds" "$state/out" && [ -e "$state/patched" ]'
+
+NODE_TAINTS='[{"key":"tuist.dev/disk-hold","value":"true","effect":"NoSchedule"}]' scenario sha-old sha-oldvmm yes
+check "a Pod on a node the DaemonSet no longer schedules onto is left, not deleted" \
+  '! grep -q "^delete" "$state/calls" && grep -q "Leaving sandboxd-x on node-1: .*taint tuist.dev/disk-hold=true:NoSchedule" "$state/out"'
+
+NODE_TAINTS='[{"key":"node.kubernetes.io/unschedulable","effect":"NoSchedule"},{"key":"node.kubernetes.io/disk-pressure","effect":"NoSchedule"}]' \
+  scenario sha-old sha-oldvmm yes
+check "a cordoned node under disk pressure still gets its Pod replaced" \
+  'grep -q "^delete pod sandboxd-x" "$state/calls" && ! grep -q "Leaving" "$state/out"'
 
 [ "$failures" -eq 0 ] || { echo "$failures failures"; exit 1; }

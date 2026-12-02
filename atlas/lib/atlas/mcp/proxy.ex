@@ -481,9 +481,9 @@ defmodule Atlas.MCP.Proxy do
 
         {:approval_required, approval} ->
           {:error,
-           "#{server.name}/#{tool_name} needs a person's approval for this exact call. " <>
-             "Ask the person you are working for to approve request #{approval.id} at " <>
-             "#{AtlasWeb.Endpoint.url()}/approvals/#{approval.id} " <>
+           "Approval needed: #{AtlasWeb.Endpoint.url()}/approvals/#{approval.id} " <>
+             "#{server.name}/#{tool_name} needs a person's approval for this exact call. " <>
+             "Ask the person you are working for to approve request #{approval.id} at that link " <>
              "(it expires at #{DateTime.to_iso8601(approval.expires_at)}), then repeat the call with identical arguments. " <>
              "Never approve it yourself."}
       end

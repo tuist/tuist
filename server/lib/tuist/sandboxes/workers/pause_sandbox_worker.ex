@@ -31,6 +31,15 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorker do
       {:error, :not_found} ->
         :ok
 
+      # The node paused the sandbox, but new work took it while the snapshot
+      # ran: a command's shared residency or a turn bumps the epoch without
+      # the sandbox's lock, so the pause cannot be recorded. That work owns
+      # the sandbox now; its exec adopts the node's pause and resumes
+      # (`Tuist.Sandboxes.await_pause/1`), and a retry would only skip.
+      {:error, :not_running} ->
+        Logger.info("sandboxes: scheduled pause overtaken by new work", sandbox_id: sandbox_id)
+        :ok
+
       # A warm restore streams its disks from the archive for minutes after
       # the guest runs, past the retries, and the node refuses a pause until
       # they are whole. `memory_loaded` schedules the pause again once they

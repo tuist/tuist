@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"strconv"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 
+	"github.com/tuist/tuist/infra/tart-kubelet/internal/hostdisk"
 	"github.com/tuist/tuist/infra/tart-kubelet/internal/tart"
 )
 
@@ -23,10 +25,23 @@ const upcomingImagesLabel = "tuist.dev/upcoming-runner-images"
 // xcodeVersionLabel and runnerImageVariantLabel are the RunnerPool labels the
 // chart renders on a pool that follows the catalog's image for its Xcode:
 // `standalone` or `stacked`. A pool that pins its own image has no variant.
+// A pool of an Xcode bundle (one image holding several Xcodes) carries
+// xcodeBundleLabel, the bundle's name, in place of xcodeVersionLabel; the
+// release keys its images by that name.
 const (
 	xcodeVersionLabel       = "tuist.dev/xcode-version"
+	xcodeBundleLabel        = "tuist.dev/xcode-bundle"
 	runnerImageVariantLabel = "tuist.dev/runner-image-variant"
 )
+
+// catalogLine is the catalog line the pool follows: its Xcode, or its
+// bundle's name, and "" for a pool that pins its own image.
+func (p runnerPoolSpec) catalogLine() string {
+	if xcode := p.Metadata.Labels[xcodeVersionLabel]; xcode != "" {
+		return xcode
+	}
+	return p.Metadata.Labels[xcodeBundleLabel]
+}
 
 // runnerPoolOwnerLabel is the account the Tuist server stamps on a runner Pod
 // when the Pod claims a job.
@@ -58,7 +73,7 @@ func listUpcomingImages(ctx context.Context, k8s client.Reader, namespace string
 // forPool returns the image pool moves to next, or "" when it stays on its
 // image, pins its own or would leave its repository.
 func (u upcomingImages) forPool(pool runnerPoolSpec) string {
-	xcode := pool.Metadata.Labels[xcodeVersionLabel]
+	xcode := pool.catalogLine()
 	variant := pool.Metadata.Labels[runnerImageVariantLabel]
 	if xcode == "" || variant == "" {
 		return ""
@@ -94,9 +109,9 @@ func (p *Prewarmer) stageEvery(ctx context.Context, interval time.Duration) {
 // Staging stays out of the jobs' way. It starts no pull while a Pod waits on
 // one, since the host runs one golden pull at a time, nor while a runner on
 // the host is running a job, for up to stageJobWaitCap. Its pulls run at
-// background priority (tart.InBackground). It stops below
-// prewarmMinFreePercent, and an image the rack's image cache is still
-// fetching is asked for again on the next pass.
+// background priority (tart.InBackground). It skips an image whose pull
+// would leave too little disk (roomToPull), and an image the rack's image
+// cache is still fetching is asked for again on the next pass.
 func (p *Prewarmer) stage(ctx context.Context) {
 	logger := log.FromContext(ctx).WithName("stage")
 
@@ -140,9 +155,16 @@ func (p *Prewarmer) stage(ctx context.Context) {
 			logger.Info("deferring runner image staging until this host's jobs finish", "image", image, "since", p.jobsDeferredSince, "capSeconds", stageJobWaitCap.Seconds())
 			return
 		}
-		if free, err := p.DiskFree(); err != nil || free < prewarmMinFreePercent {
-			logger.Info("not staging runner images on disk space", "freePercent", free, "floorPercent", prewarmMinFreePercent, "error", err, "image", image)
+		disk, err := p.Disk()
+		if err != nil {
+			logger.Error(err, "measure the host disk; not staging runner images")
 			return
+		}
+		// A later image may be an overlay that fits where this one does not.
+		overlay := sharesHeldBase(pools, upcoming, held, image)
+		if !roomToPull(disk, pullBytes(overlay, bundlePull(pools, upcoming, image)), defaultGoldenReclaimFreeFloor) {
+			logger.Info("not staging runner image on disk space", "freePercent", disk.FreePercent(), "overlay", overlay, "image", image)
+			continue
 		}
 		started := time.Now()
 		name, materialized, err := p.Goldens.ensureGolden(tart.InBackground(ctx), image)
@@ -162,6 +184,97 @@ func (p *Prewarmer) stage(ctx context.Context) {
 			logger.Info("staged runner image", "image", image, "golden", name, "pulled", materialized, "duration", time.Since(started).String())
 		}
 	}
+}
+
+// A pull on a serving host writes an overlay when the host already holds the
+// image's base (a stacked release of an Xcode it runs, about 2 GB) and the
+// whole image otherwise (an Xcode's base is about 73 GB on a rack host,
+// measured 2026-10-28). These bound each, with room to spare.
+const (
+	overlayPullBytes = 4 << 30
+	imagePullBytes   = 80 << 30
+	// An Xcode bundle's image holds several Xcodes on one base: bundle-27's
+	// three are about 105 GB in the registry against about 60 GB for one
+	// Xcode's. A bundle pool whose image is bigger says so in
+	// goldenPullGiBLabel.
+	bundlePullBytes = 140 << 30
+)
+
+// goldenPullGiBLabel is the chart's bound, in GiB, on what pulling a bundle
+// pool's whole image writes, for bundles bigger than bundlePullBytes allows.
+const goldenPullGiBLabel = "tuist.dev/golden-pull-gib"
+
+// pullBytes bounds what a pull writes: an overlay, a bundle's whole image
+// (bundle, 0 for an image no bundle runs) or one Xcode's.
+func pullBytes(overlay bool, bundle uint64) uint64 {
+	switch {
+	case overlay:
+		return overlayPullBytes
+	case bundle > 0:
+		return bundle
+	default:
+		return imagePullBytes
+	}
+}
+
+// bundlePull bounds what pulling image writes when a bundle's pool runs or
+// moves to it: the largest goldenPullGiBLabel of those pools, or
+// bundlePullBytes. 0 when no bundle runs image.
+func bundlePull(pools []runnerPoolSpec, upcoming upcomingImages, image string) uint64 {
+	var bytes uint64
+	for _, pool := range pools {
+		if pool.Metadata.Labels[xcodeBundleLabel] == "" {
+			continue
+		}
+		if pool.Spec.Image != image && upcoming.forPool(pool) != image {
+			continue
+		}
+		poolBytes := uint64(bundlePullBytes)
+		if gib, err := strconv.ParseUint(pool.Metadata.Labels[goldenPullGiBLabel], 10, 32); err == nil && gib > 0 {
+			poolBytes = gib << 30
+		}
+		bytes = max(bytes, poolBytes)
+	}
+	return bytes
+}
+
+// roomToPull reports whether a staging or follow pull fits on disk: it must
+// leave the host at or above floor, the golden reclaim floor, so the GC does
+// not reclaim goldens to make room for it. A fixed floor of twice that
+// (prewarmMinFreePercent) held every release on 2026-11-27: the rack disk
+// plan settles hosts at 18 to 30% free, and only 8 of 23 hosts staged
+// release 0.69.0's 27.2 image in 3.5 hours. Should an overlay estimate be
+// wrong because the release rebuilt its base, the whole image still leaves
+// a rack host near 11% free at the 15% floor, above DiskPressure's 10%.
+func roomToPull(disk hostdisk.Stats, bytes uint64, floor float64) bool {
+	if disk.TotalBytes == 0 {
+		return true
+	}
+	if bytes >= disk.FreeBytes {
+		return false
+	}
+	return 100*float64(disk.FreeBytes-bytes)/float64(disk.TotalBytes) >= floor
+}
+
+// sharesHeldBase reports whether pulling image writes only its overlay: a
+// pool of stacked images moves to it from an image whose golden this host
+// holds, and a stacked release of the same Xcode reuses that base.
+func sharesHeldBase(pools []runnerPoolSpec, upcoming upcomingImages, held map[string]struct{}, image string) bool {
+	for _, pool := range pools {
+		if !pool.stacked() || upcoming.forPool(pool) != image {
+			continue
+		}
+		if _, ok := held[goldenVMName(pool.Spec.Image)]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// stacked reports whether the pool runs the stacked variant of its Xcode's
+// runner image.
+func (p runnerPoolSpec) stacked() bool {
+	return p.Metadata.Labels[runnerImageVariantLabel] == "stacked"
 }
 
 // deferForJobs reports whether staging waits for the host's jobs: true while

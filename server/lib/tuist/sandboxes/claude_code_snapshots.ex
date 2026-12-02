@@ -64,6 +64,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxCommand
+  alias Tuist.Sandboxes.Xcode
   alias Tuist.VCS
 
   require Logger
@@ -83,6 +84,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     :no_capacity,
     :no_node,
     :sandbox_concurrency_limit,
+    :sandbox_macos_concurrency_limit,
     :sandbox_account_busy,
     :node_disconnected,
     :not_connected,
@@ -153,6 +155,16 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # `GIT_TERMINAL_PROMPT`, which a session's commands lack: Tuist keys its
   # package-manifest cache on the environment, and the variable left the
   # session's first `tuist install` recompiling the manifests.
+  # The script generates without binaries (`TUIST_GENERATE_CACHE_PROFILE=none`),
+  # as the session's commands do (`Sandboxes.tuist_env/2`): which targets
+  # `tuist generate` takes from the binary cache depends on what the remote
+  # cache holds at that moment, so a session's generate with binaries drifted
+  # from the snapshot's without any source change (191 compiles 1 h 40 min
+  # after a build that matched with 0 at 25 min), and an edited module moved
+  # every dependent from binary to source (2,231 compile tasks, and Xcode's
+  # stale-file removal racing the module map copies). From source, a session
+  # that changed nothing builds TuistApp with 0 compiles and one that edited a
+  # low-level module with 17 (10 s, measured 2026-12-01).
   @macos_sync_build_script """
   set -eu
   path=$1 url=$2 script=$3
@@ -161,6 +173,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   git clone --quiet "$url" "$path.sbx-clone"
   mv "$path.sbx-clone" "$path"
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
+  export TUIST_GENERATE_CACHE_PROFILE=none
   cd "$path"
   devices() { xcrun simctl list devices 2>/dev/null | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sort -u || true; }
   image_devices=$(devices)
@@ -283,6 +296,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   """
   def mac_source(%Account{} = account, repository, attrs) when is_binary(repository) do
     attrs = Sandboxes.platform_defaults(attrs)
+    # The template the Mac boots, after `Sandboxes.create_sandbox/3` moves an
+    # Xcode to the bundle holding it: its snapshot, and the build of one, are
+    # keyed by that template, which is also the one the builder boots.
+    attrs = Map.update(attrs, :template, nil, &Xcode.bundle_template_for(account, &1))
 
     cond do
       not Regex.match?(@repository, repository) ->
@@ -530,10 +547,13 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   defp advance(build, agent_environment, nil), do: create_builder(build, agent_environment)
 
   # A create that placement refused, or whose host disconnected while it
-  # booted, leaves an errored row that never ran the script: replace it.
-  defp advance(build, agent_environment, %Sandbox{state: :error} = sandbox) do
+  # booted, leaves an errored row that never ran the script: replace it. So
+  # does a builder archived before its command started: a deploy that stops
+  # the step between create and command leaves the idle builder to be
+  # archived before Oban runs the step again (2026-12).
+  defp advance(build, agent_environment, %Sandbox{state: state} = sandbox) when state in [:error, :archived] do
     if Repo.get(SandboxCommand, build.id) do
-      fail(build, sandbox, {:builder, :error})
+      fail(build, sandbox, {:builder, state})
     else
       case Sandboxes.delete(sandbox) do
         {:ok, _deleted} -> create_builder(build, agent_environment)

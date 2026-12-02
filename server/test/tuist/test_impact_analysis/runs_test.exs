@@ -117,7 +117,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert run.commit_sha == "c2"
       assert run.baseline_run_ids == [baseline.id]
       assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 2, 3}
-      assert run.rules_version == "3"
+      assert run.rules_version == "4"
       assert List.last(run.rule_trace).rule == "unaffected"
       assert run.build_context == %{"scheme" => "App"}
 
@@ -227,14 +227,63 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                Runs.create(project, Map.delete(params(), :changed_files))
     end
 
-    test "doesn't store a dirty checkout's diff", %{project: project} do
-      assert {:ok, %{run: %{outcome: "selected", dirty: true}}} = Runs.create(project, params(%{dirty: true}))
+    test "falls back on a dirty checkout once the baseline is confirmed, without reading or storing a diff", %{
+      project: project
+    } do
+      modules = [%{name: "AppTests", skipped: false}, %{name: "CoreTests", skipped: true}]
+
+      # The diff names only a source file, which would select on a clean checkout.
+      assert {:ok, %{run: run, skipped_tests: nil}} =
+               Runs.create(project, params(%{dirty: true, modules: modules}))
+
+      assert {run.outcome, run.reason, run.dirty, run.baseline_sha} == {"fallback", "dirty_checkout", true, "c1"}
+      assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 4, 1}
+      assert run.skipped_modules == %{"CoreTests" => 1}
       assert Storage.get_diff(project.id, "c2", "c1") == {:error, :not_found}
 
-      assert {:ok, %{run: %{outcome: "fallback", reason: "diff_unavailable"} = run}} =
+      # It wins over a tracked file, and needs no diff at all.
+      tracked = [%{path: "Package.resolved", status: "M", blob: "new"}]
+
+      assert {:ok, %{run: %{reason: "dirty_checkout", matched_path: ""}}} =
+               Runs.create(project, params(%{dirty: true, changed_files: tracked}))
+
+      assert {:ok, %{run: %{reason: "dirty_checkout"}}} =
                Runs.create(project, %{dirty: true} |> params() |> Map.delete(:changed_files))
 
-      assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 5, 0}
+      # A baseline the server can't confirm keeps that reason.
+      assert {:ok, %{run: %{reason: "no_baseline", baseline_sha: nil}}} =
+               Runs.create(project, params(%{dirty: true, baseline_sha: "unknown"}))
+
+      # The same commit from a clean checkout still selects.
+      assert {:ok, %{run: %{outcome: "selected", dirty: false}}} = Runs.create(project, params())
+    end
+
+    test "keeps only the changed files the client marked dirty, with the run", %{project: project} do
+      changed_files = [
+        %{path: "Sources/Math.swift", status: "M", blob: "committed", affected_modules: ["AppTests"]},
+        %{path: "Sources/Cache.swift", status: "M", blob: "edited", dirty: true},
+        %{path: "Sources/Gone.swift", status: "D", dirty: true},
+        %{path: "Sources/Other.swift", status: "M", blob: "other", dirty: false}
+      ]
+
+      assert {:ok, %{run: run}} = Runs.create(project, params(%{dirty: true, changed_files: changed_files}))
+      assert run.reason == "dirty_checkout"
+
+      assert Storage.dirty_files(project.id, run.id) == [
+               %{path: "Sources/Cache.swift", status: "M", blob: "edited"},
+               %{path: "Sources/Gone.swift", status: "D", blob: ""}
+             ]
+
+      assert Storage.get_diff(project.id, "c2", "c1") == {:error, :not_found}
+
+      # Reading the run doesn't load them; an older client's run has none.
+      assert {:ok, %{dirty_files: []}} = Storage.get_run(project.id, run.id)
+      assert {:ok, %{run: old}} = Runs.create(project, params(%{dirty: true}))
+      assert Storage.dirty_files(project.id, old.id) == []
+
+      # A clean run never keeps any, even if a client marked some.
+      assert {:ok, %{run: clean}} = Runs.create(project, params(%{changed_files: changed_files}))
+      assert Storage.dirty_files(project.id, clean.id) == []
     end
 
     test "records the client's reason when there's no baseline", %{project: project} do
@@ -271,6 +320,52 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert {run.outcome, run.reason, run.matched_path} == {"fallback", "tracked_file_changed", "Package.resolved"}
       assert [%{rule: "tracked_files", verdict: "abort"}] = run.rule_trace
       assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 5, 0}
+      assert run.matched_pattern == "**/Package.resolved"
+    end
+
+    test "falls back on the project's tracked files, and a ! pattern opts out of a default", %{project: project} do
+      readme = %{path: "Docs/Setup.md", status: "M", blob: "new", affected_modules: []}
+      pin = %{path: "Package.resolved", status: "M", blob: "new", affected_modules: []}
+
+      # A file no evidence includes and no pattern tracks selects nothing.
+      assert {:ok, %{run: %{outcome: "selected", tracked_files: []} = run}} =
+               Runs.create(project, params(%{changed_files: [readme]}))
+
+      assert selected(project, run) == [{"AppTests", "SumTests", "sum()", "no_evidence", nil}]
+
+      tracked_files = ["Docs/**", "!**/Package.resolved"]
+
+      assert {:ok, %{run: run}} =
+               Runs.create(project, params(%{changed_files: [pin, readme], tracked_files: tracked_files}))
+
+      assert {run.outcome, run.reason, run.matched_path, run.matched_pattern, run.tracked_files} ==
+               {"fallback", "tracked_file_changed", "Docs/Setup.md", "Docs/**", tracked_files}
+
+      # Excluded, the default pin no longer falls back.
+      assert {:ok, %{run: %{outcome: "selected"}}} =
+               Runs.create(project, params(%{changed_files: [pin], tracked_files: tracked_files}))
+
+      # A ! pattern also wins over the project's own include.
+      assert {:ok, %{run: %{outcome: "selected"}}} =
+               Runs.create(project, params(%{changed_files: [readme], tracked_files: ["Docs/**", "!Docs/*.md"]}))
+    end
+
+    test "never skips whole a module that gained a file, so a test the file adds runs", %{project: project} do
+      new_file = %{path: "Tests/CoreTests/NewTests.swift", status: "A", blob: "new", affected_modules: ["CoreTests"]}
+
+      assert {:ok, %{run: run, skipped_tests: skip}} =
+               Runs.create(project, params(%{changed_files: [new_file | params().changed_files]}))
+
+      # The added file selects nothing.
+      assert {run.selected_count, run.skipped_count} == {2, 3}
+
+      assert skip == [
+               %{module: "AppTests", suite: "MathTests", name: "testSub()"},
+               %{module: "AppTests", suite: "StringTests", name: "testUpper()"},
+               %{module: "CoreTests", suite: "CoreSuite", name: "testCore()"}
+             ]
+
+      assert skip_list_of(project, run) == skip
     end
 
     test "falls back with history_unknown when the history doesn't have the checkout", %{project: project} do
@@ -409,6 +504,27 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
              ]
     end
 
+    test "the catch-all shard names a module that gained a file test by test", %{project: project} do
+      new_file = %{path: "Tests/CoreTests/NewTests.swift", status: "A", blob: "new", affected_modules: ["CoreTests"]}
+      {:ok, %{run: run}} = Runs.create(project, params(%{changed_files: [new_file | params().changed_files]}))
+
+      Shards.create_shard_plan(project, %{
+        reference: "added",
+        granularity: "module",
+        modules: ["AppTests", "CoreTests"],
+        shard_total: 2,
+        test_impact_run_id: run.id
+      })
+
+      assert {:ok, catch_all} = Shards.get_shard(project, project.account, "added", 1, suite_catch_all?: true)
+
+      assert catch_all.skipped_tests == [
+               %{module: "AppTests", suite: "MathTests"},
+               %{module: "AppTests", suite: "StringTests", name: "testUpper()"},
+               %{module: "CoreTests", suite: "CoreSuite", name: "testCore()"}
+             ]
+    end
+
     test "plan as without a run when the run fell back", %{project: project} do
       {:ok, %{run: run}} = Runs.create(project, params(%{baseline_sha: nil}))
 
@@ -465,9 +581,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
             scope.("MyApp.MathTest", "", "adds", 0),
             scope.("MyApp.MathTest", "", "subtracts", 0),
             scope.("MyApp.MathTest", "upcase/1", "upcases", 1),
-            scope.("MyApp.CoreTest", "", "boots", 2),
-            %{kind: "target", module: "MyApp.MathTest", suite: "", files: [0, 1]},
-            %{kind: "target", module: "MyApp.CoreTest", suite: "", files: [2]}
+            scope.("MyApp.CoreTest", "", "boots", 2)
           ],
           overlapped_tests: [%{module: "MyApp.MathTest", suite: "", name: "doubles"}]
         }
@@ -583,6 +697,119 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert Enum.sort(shard.modules) == ["MyApp.CoreTest", "MyApp.MathTest"]
       assert shard.test_impact_run_id == run.id
       refute Map.has_key?(shard, :skipped_tests)
+    end
+  end
+
+  describe "Cargo" do
+    # The baseline c1 ran `tuist cargo nextest run` on x86_64 Linux: the
+    # binary calc (calc's library unit tests, `ops::tests::adds` and
+    # `ops::tests::subtracts`, each over its own file) and calc::api (an
+    # integration test, `api_works`, outside any module), with per-test
+    # evidence, since nextest runs each test in its own process.
+    @cargo_sources ~w(crates/calc/src/add.rs crates/calc/src/sub.rs crates/calc/src/lib.rs)
+    @triple "x86_64-unknown-linux-gnu"
+
+    setup %{project: project} do
+      account = Tuist.Repo.preload(project, :account).account
+      test_case = &%{name: &1, test_suite_name: &2, status: "success", duration: 20}
+      scope = &%{kind: "test", module: &1, suite: &2, name: &3, files: [&4], lines: [[1, 1]]}
+
+      CoverageFixtures.run_with_coverage(project, account, [], %{
+        build_system: "cargo",
+        scheme: "nextest",
+        git_commit_sha: "c1",
+        xcode_coverage: nil,
+        coverage: %{
+          tool: "llvm-cov",
+          partial: false,
+          platform: @triple,
+          files: Enum.map(@cargo_sources, &CoverageFixtures.file(&1, [1]))
+        },
+        test_modules: [
+          %{
+            name: "calc",
+            status: "success",
+            duration: 1,
+            test_cases: [test_case.("adds", "ops::tests"), test_case.("subtracts", "ops::tests")]
+          },
+          %{name: "calc::api", status: "success", duration: 1, test_cases: [test_case.("api_works", "")]}
+        ],
+        coverage_evidence: %{
+          paths: @cargo_sources,
+          scopes: [
+            scope.("calc", "ops::tests", "adds", 0),
+            scope.("calc", "ops::tests", "subtracts", 1),
+            scope.("calc::api", "", "api_works", 2)
+          ]
+        }
+      })
+
+      :ok
+    end
+
+    defp cargo_params(attrs \\ %{}) do
+      Map.merge(
+        %{
+          build_system: "cargo",
+          head_sha: "c2",
+          baseline_sha: "c1",
+          git_branch: "feature",
+          platform: @triple,
+          scope: "nextest",
+          modules: [%{name: "calc"}, %{name: "calc::api"}],
+          changed_files: [
+            %{path: "crates/calc/src/sub.rs", status: "M", blob: "new", affected_modules: ["calc", "calc::api"]}
+          ]
+        },
+        attrs
+      )
+    end
+
+    test "selects from a nextest run's per-test evidence, scoped by its scheme and target", %{project: project} do
+      assert {:ok, %{run: run, skipped_tests: skip}} = Runs.create(project, cargo_params())
+
+      assert {run.outcome, run.build_system, run.platform} == {"selected", "cargo", @triple}
+      assert run.build_context == %{"scheme" => "nextest"}
+      assert {run.requested_count, run.selected_count, run.skipped_count} == {3, 1, 2}
+      assert selected(project, run) == [{"calc", "ops::tests", "subtracts", "impacted", "crates/calc/src/sub.rs"}]
+      assert skip == [%{module: "calc", suite: "ops::tests", name: "adds"}, %{module: "calc::api"}]
+    end
+
+    test "finds no baseline for plain cargo test's scheme or another target", %{project: project} do
+      for attrs <- [%{scope: "cargo test"}, %{platform: "aarch64-apple-darwin"}] do
+        assert {:ok, %{run: run, skipped_tests: nil}} = Runs.create(project, cargo_params(attrs))
+        assert {run.outcome, run.reason} == {"fallback", "no_baseline"}
+      end
+    end
+
+    test "falls back when Cargo.lock changed", %{project: project} do
+      project = project |> Ecto.Changeset.change(build_system: :cargo) |> Tuist.Repo.update!()
+      changed_files = [%{path: "Cargo.lock", status: "M", blob: "new"}]
+
+      assert {:ok, %{run: run, skipped_tests: nil}} = Runs.create(project, cargo_params(%{changed_files: changed_files}))
+      assert {run.outcome, run.reason, run.matched_path} == {"fallback", "tracked_file_changed", "Cargo.lock"}
+    end
+
+    test "a shard plan balances the binaries sent, and each shard reads the whole skip list and the run", %{
+      project: project
+    } do
+      stub(Tuist.Storage, :object_exists?, fn _key, _account -> false end)
+      {:ok, %{run: run}} = Runs.create(project, cargo_params())
+
+      %{plan: plan} =
+        Shards.create_shard_plan(project, %{
+          reference: "cargo-ref",
+          granularity: "module",
+          modules: ["calc"],
+          shard_total: 1,
+          test_impact_run_id: run.id
+        })
+
+      assert {plan.granularity, plan.test_impact_run_id} == {"module", run.id}
+      assert {:ok, shard} = Shards.get_shard(project, project.account, "cargo-ref", 0)
+      assert shard.modules == ["calc"]
+      assert shard.test_impact_run_id == run.id
+      assert shard.skipped_tests == [%{module: "calc", suite: "ops::tests", name: "adds"}, %{module: "calc::api"}]
     end
   end
 

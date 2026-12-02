@@ -61,6 +61,7 @@ data class TestReport(
     @SerializedName("coverage_evidence") val coverageEvidence: CoverageEvidencePayload? = null,
     @SerializedName("only_test_identifiers") val onlyTestIdentifiers: List<String>? = null,
     @SerializedName("skip_test_identifiers") val skipTestIdentifiers: List<String>? = null,
+    @SerializedName("test_impact_run_id") val testImpactRunId: String? = null,
     @SerializedName("test_modules") val testModules: List<TestModule>
 )
 
@@ -421,6 +422,12 @@ abstract class TuistTestInsightsService :
         val excludedTaskNames: ListProperty<String>
         val shardPlanId: Property<String>
         val shardIndex: Property<Int>
+        /** Whether this build decided a coverage-based test selection and recorded it (`TestSelectionRecord`). */
+        val testSelectionRecorded: Property<Boolean>
+        /** What the shard's coverage-based selection skipped, as coverage reports it. */
+        val shardSelectionSkips: ListProperty<String>
+        /** The impact run the shard's plan was created with, which `getShard` returns. */
+        val shardTestImpactRunId: Property<String>
     }
 
     private val logger = Logging.getLogger(TuistTestInsightsService::class.java)
@@ -478,6 +485,12 @@ abstract class TuistTestInsightsService :
         coverageRecords[record.taskPath] = record
     }
 
+    /** Classes a test task's TestKit builds ran with the agent, measured with its own classpath. */
+    @Synchronized
+    internal fun addCoverageClasspath(taskPath: String, files: List<java.io.File>) {
+        coverageRecords[taskPath]?.let { coverageRecords[taskPath] = it.copy(classpath = (it.classpath + files).distinct()) }
+    }
+
     private val compiledSources = mutableMapOf<java.io.File, Set<java.io.File>>()
 
     /** The source files a compile task compiled into each of its output directories. */
@@ -498,8 +511,8 @@ abstract class TuistTestInsightsService :
         if (path in coverageRecords || path in coverageTestTaskPaths) coverageOutcomes[path] = CoverageTaskOutcome.of(event)
     }
 
-    // A test task restored from the build cache, or up to date, runs no test, yet its execution
-    // data is the coverage of its tests: a build whose tests all came that way still reports it.
+    // A test task restored from the build cache, or up to date, runs no test, yet the build still
+    // reports: a partial run naming its projects as skipped, and the impact run selection recorded.
     // A credential-free report carries no coverage, so such a build has nothing to send.
     private fun hasRestoredCoverage(): Boolean {
         val restored = synchronized(this) {
@@ -514,11 +527,17 @@ abstract class TuistTestInsightsService :
 
     private fun coverageEnabled(): Boolean = parameters.coverageEnabled.getOrElse(false)
 
+    // A build whose coverage-based selection left no test to run still reports, as the CLI and Mix
+    // do, so its impact run has a test run. Only when the build reached a test task: the selection
+    // record outlives the build, and a later build without tests must not report it again.
+    private fun selectionRanNothing(): Boolean =
+        synchronized(this) { coverageOutcomes.isNotEmpty() } && testSelection()?.testImpactRunId != null
+
     /**
      * Records that this checkout reported a shard of a plan. A retry of that shard whose test
      * tasks all come back up to date or from the cache runs nothing new, and reporting it again
      * would add an empty report to the shard. The same shard of another plan, such as at a new
-     * commit whose assigned suites are unchanged, still reports its restored coverage.
+     * commit whose assigned suites are unchanged, still reports.
      */
     private fun shardReportMarker(): File? {
         val planId = shardPlanId ?: parameters.shardPlanId.orNull ?: return null
@@ -560,7 +579,7 @@ abstract class TuistTestInsightsService :
             return
         }
 
-        if (!hasTests && !hasRestoredCoverage()) {
+        if (!hasTests && !hasRestoredCoverage() && !selectionRanNothing()) {
             logger.debug("Tuist: No test results collected, skipping test insights upload.")
             return
         }
@@ -620,7 +639,12 @@ abstract class TuistTestInsightsService :
     }
 
     // Collected during execution, never configuration, so the history is not a configuration input.
+    // When coverage-based test selection already published this commit's history in this
+    // invocation, the report reuses its collection and upload instead of publishing again.
     private val gitHistoryPublisher: GitHistoryPublisher by lazy {
+        testSelection()?.gitHistoryId?.let(GitHistoryHandoff::take)
+            ?.takeIf { it.collectedFor(reportGitInfoProvider().commitSha()) }
+            ?.let { return@lazy it }
         val gitHistoryService = GitHistoryService(httpClient = httpClient, baseUrl = parameters.url.get())
         GitHistoryPublisher(
             collect = {
@@ -647,7 +671,8 @@ abstract class TuistTestInsightsService :
         val reportGitInfoProvider = reportGitInfoProvider()
         val isCi = ciDetector.isCi()
         val gitHistory = publishGitHistory()
-        val coverage = if (coverageEnabled()) measureCoverage() else null
+        val selection = testSelection()
+        val coverage = if (coverageEnabled()) measureCoverage(selection?.skipTestIdentifiers.orEmpty()) else null
         val reportShardPlanId = shardPlanId ?: parameters.shardPlanId.orNull
         val reportShardIndex = shardIndex ?: parameters.shardIndex.orNull
 
@@ -671,7 +696,8 @@ abstract class TuistTestInsightsService :
             coverage = coverage?.result?.coverage,
             coverageEvidence = coverage?.result?.evidence,
             onlyTestIdentifiers = coverage?.result?.onlyTestIdentifiers,
-            skipTestIdentifiers = coverage?.result?.skipTestIdentifiers
+            skipTestIdentifiers = coverage?.result?.skipTestIdentifiers,
+            testImpactRunId = selection?.testImpactRunId
         )
 
         val response = httpClient.execute { config ->
@@ -684,7 +710,7 @@ abstract class TuistTestInsightsService :
                 isPullRequest = null, pullRequestNumber = null, gitObjectFormat = null,
                 historySource = null, historyFallbackReason = null,
                 coverageEnabled = null, gitDirty = null, coverage = null, coverageEvidence = null,
-                onlyTestIdentifiers = null, skipTestIdentifiers = null
+                onlyTestIdentifiers = null, skipTestIdentifiers = null, testImpactRunId = null
             ) else attachCoverage(report, config)
             // Every attempt sends the same report id, and the server stores a replayed id only once
             // (a server that does not deduplicate by id stores the replay as another run).
@@ -745,10 +771,24 @@ abstract class TuistTestInsightsService :
         }
     }
 
+    /**
+     * The coverage-based selection this build applied: an unsharded build's impact run and skips,
+     * recorded when it was decided, or a shard's skips and its plan's impact run, as `getShard`
+     * returned them.
+     */
+    private fun testSelection(): TestSelectionRecord.Content? =
+        if (parameters.testSelectionRecorded.getOrElse(false)) {
+            TestSelectionRecord(parameters.projectDir.asFile.get()).read()
+        } else {
+            val skips = parameters.shardSelectionSkips.getOrElse(emptyList())
+            val runId = parameters.shardTestImpactRunId.orNull
+            if (skips.isEmpty() && runId == null) null else TestSelectionRecord.Content(testImpactRunId = runId, skipTestIdentifiers = skips)
+        }
+
     private class MeasuredCoverage(val result: CoverageResult?, val dirty: Boolean)
 
     /** Best effort: a coverage problem is logged and never fails or loses the run. */
-    private fun measureCoverage(): MeasuredCoverage? =
+    private fun measureCoverage(selectionSkips: List<String>): MeasuredCoverage? =
         try {
             val projectDir = parameters.projectDir.asFile.get()
             val repository = CoverageRepository.load(projectDir)
@@ -756,8 +796,10 @@ abstract class TuistTestInsightsService :
                 logger.warn("Tuist: Coverage is only reported from a Git checkout; ${projectDir.path} is not one.")
                 null
             } else {
+                // Only changes to tracked files make a run dirty, as for the CLI and selection's check:
+                // on CI, untracked files are mostly what the job wrote.
                 val dirty = try {
-                    ProcessGitRunner(repository.root).capture(listOf("status", "--porcelain")).isNotBlank()
+                    ProcessGitRunner(repository.root).capture(listOf("status", "--porcelain", "--untracked-files=no")).isNotBlank()
                 } catch (_: Exception) {
                     false
                 }
@@ -782,7 +824,8 @@ abstract class TuistTestInsightsService :
                         .filter { it.resultType == TestResult.ResultType.FAILURE }
                         .map { it.moduleName }
                         .toSet(),
-                    sharded = (shardIndex ?: parameters.shardIndex.orNull) != null
+                    sharded = (shardIndex ?: parameters.shardIndex.orNull) != null,
+                    selectionSkips = selectionSkips
                 ).build()
                 MeasuredCoverage(result, dirty)
             }
@@ -890,6 +933,12 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             config.shard?.let { parameters.shardPlanId.set(it.shardPlanId.toString()) }
             config.shardIndex?.let { parameters.shardIndex.set(it) }
             parameters.coverageTestTasks.set(project.provider { coverageTestTasks.tasks })
+            parameters.testSelectionRecorded.set(
+                config.testSelection && config.shardIndex == null && config.stressRepetition == null &&
+                    TestSelectionSupport.supported(buildFeatures, project.gradle.startParameter.isConfigureOnDemand)
+            )
+            parameters.shardSelectionSkips.set(config.shard?.skippedTests?.let { TestSelectionSkips.of(it).identifiers }.orEmpty())
+            config.shard?.testImpactRunId?.let { parameters.shardTestImpactRunId.set(it) }
         }
 
         val repetition = config.stressRepetition
@@ -951,7 +1000,7 @@ internal abstract class TuistTestInsightsPlugin @Inject constructor(
             usesService(serviceProvider)
             buildServiceProvider?.let { usesService(it) }
             addTestListener(TuistTestListener(serviceProvider, moduleName))
-            if (coverageEnabled) TestTaskCoverage.configure(this, project, moduleName, serviceProvider)
+            if (coverageEnabled) TestTaskCoverage.configure(this, project, moduleName, serviceProvider, config.coverageTestKit)
             val taskPath = path
             doFirst {
                 serviceProvider.get().registerTestTask(moduleName, taskPath)
@@ -1058,6 +1107,21 @@ private fun hasTestSources(project: Project, name: String): Boolean =
     }
 
 private val TEST_SOURCE_EXTENSIONS = setOf("java", "kt", "groovy", "scala")
+
+/**
+ * The project's unit test source directories, existing ones only: those of the Java source sets
+ * named after its test tasks (`test`, JVM test suites), and of AGP's and Kotlin's unit test sets.
+ */
+internal fun testSourceDirectories(project: Project): List<File> =
+    try {
+        val javaSets = project.extensions.findByType(org.gradle.api.tasks.SourceSetContainer::class.java)
+        val fromJava = project.tasks.withType(Test::class.java).names
+            .mapNotNull { javaSets?.findByName(it) }
+            .flatMap { it.allSource.srcDirs }
+        (fromJava + unitTestSourceDirectories(project).orEmpty()).filter { it.isDirectory }.distinct()
+    } catch (_: Exception) {
+        emptyList()
+    }
 
 /** The source directories of the unit test sets of AGP's and Kotlin's models; null when the project has neither. */
 private fun unitTestSourceDirectories(project: Project): List<File>? {

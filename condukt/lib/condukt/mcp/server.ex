@@ -18,8 +18,8 @@ defmodule Condukt.MCP.Server do
       - `{:http_sse, url: binary, headers: %{string => string}}` - the
         legacy 2024-11 transport with separate POST and SSE endpoints.
       - `{:streamable_http, url: binary, headers: %{string => string}}` -
-        the 2025-03-26 single-URL streamable HTTP transport. Default for
-        new HTTP-based MCP servers.
+        legacy or 2026-07-28 stateless single-URL streamable HTTP.
+        Default for new HTTP-based MCP servers.
 
     * `:auth` - HTTP authentication. See `Condukt.MCP` for the supported
       shapes. Ignored by the stdio transport.
@@ -33,8 +33,12 @@ defmodule Condukt.MCP.Server do
       `""` to expose tools without any prefix (use with care, server
       names then become irrelevant for collision avoidance).
 
-    * `:init_timeout` - max milliseconds to wait for the `initialize`
-      handshake and `tools/list` exchange (default `10_000`).
+    * `:protocol` - `:auto` (default) tries legacy initialization, then
+      stateless discovery only after rejection. Pin `"2025-03-26"` or
+      `"2026-07-28"` to disable fallback. HTTP+SSE is legacy-only.
+
+    * `:init_timeout` - max milliseconds for protocol negotiation and
+      tool discovery together (default `10_000`).
 
     * `:request_timeout` - max milliseconds for a single tool call
       (default `60_000`).
@@ -47,6 +51,7 @@ defmodule Condukt.MCP.Server do
     :auth,
     :env,
     :prefix,
+    protocol: :auto,
     init_timeout: 10_000,
     request_timeout: 60_000
   ]
@@ -79,8 +84,9 @@ defmodule Condukt.MCP.Server do
   def normalize(%__MODULE__{} = server) do
     with :ok <- validate_name(server.name),
          {:ok, transport} <- normalize_transport(server.transport),
+         {:ok, protocol} <- normalize_protocol(server.protocol, transport),
          :ok <- validate_auth(server.auth) do
-      {:ok, %{server | transport: transport}}
+      {:ok, %{server | transport: transport, protocol: protocol}}
     end
   end
 
@@ -130,6 +136,7 @@ defmodule Condukt.MCP.Server do
       auth: auth,
       env: first_value(map, ["env", :env]),
       prefix: first_value(map, ["prefix", :prefix]),
+      protocol: first_value(map, ["protocol", :protocol]) || :auto,
       init_timeout: first_value(map, ["init_timeout", :init_timeout]) || 10_000,
       request_timeout: first_value(map, ["request_timeout", :request_timeout]) || 60_000
     }
@@ -244,6 +251,11 @@ defmodule Condukt.MCP.Server do
   end
 
   defp normalize_transport(other), do: {:error, {:invalid_transport, other}}
+
+  defp normalize_protocol("auto", transport), do: normalize_protocol(:auto, transport)
+  defp normalize_protocol("2026-07-28", {:http_sse, _}), do: {:error, :stateless_requires_stdio_or_streamable_http}
+  defp normalize_protocol(protocol, _) when protocol in [:auto, "2025-03-26", "2026-07-28"], do: {:ok, protocol}
+  defp normalize_protocol(_, _), do: {:error, :unsupported_protocol}
 
   defp validate_auth(nil), do: :ok
   defp validate_auth({:bearer, _ref}), do: :ok

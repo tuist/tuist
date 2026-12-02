@@ -156,9 +156,24 @@ defmodule Atlas.TuistServer do
     request(:get, "/api/internal/atlas/kura/rollout", params, opts)
   end
 
+  @doc "Resume a paused Kura fleet rollout, provided it is still the pause the caller read (`expected_paused_at`)."
+  def resume_kura_rollout(id, attrs, opts \\ []) when is_binary(id) and is_map(attrs) do
+    request(:post, "/api/internal/atlas/kura/rollout/#{encode_segment(id)}/resume", [json: attrs, retry: false], opts)
+  end
+
   @doc "Activate a paid runner credit grant once; reconcile partial effects with the same change ID and payload."
   def activate_runner_prepaid_pool(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
     request(:put, "/api/internal/atlas/accounts/#{account_id}/runner-billing", [json: attrs, retry: false], opts)
+  end
+
+  @doc "Top up an account's live prepaid runner pool once; reconcile partial effects with the same change ID and payload."
+  def top_up_runner_prepaid_pool(account_id, attrs, opts \\ []) when is_integer(account_id) and is_map(attrs) do
+    request(
+      :put,
+      "/api/internal/atlas/accounts/#{account_id}/runner-billing/top-ups",
+      [json: attrs, retry: false],
+      opts
+    )
   end
 
   @doc "Start or cancel an account's runner trial with the runner billing revision, idempotent change ID and trusted actor metadata."

@@ -33,6 +33,10 @@ type SandboxAllocation struct {
 	// this grant is fresh: its share of the fleet-wide floor. 0 for other
 	// daemons, and from controllers that predate it.
 	WarmBytes int64 `json:"warm_bytes,omitempty"`
+	// WarmCPUMilli is the CPU request the same worker is kept at: its
+	// warm slots' vCPUs, so the fleet-wide floor's CPU is reserved only
+	// on the hosts that hold its slots. 0 for other daemons.
+	WarmCPUMilli int64 `json:"warm_cpu_milli,omitempty"`
 	// SiblingMemoryBytes is the memory this grant counted the host's other
 	// carve-out at (the agent daemon or the remote execution worker). The
 	// server takes what that carve-out grew by since off this grant, so the

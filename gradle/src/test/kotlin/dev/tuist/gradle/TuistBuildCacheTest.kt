@@ -7,7 +7,6 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.gradle.caching.BuildCacheEntryReader
-import org.gradle.caching.BuildCacheEntryWriter
 import org.gradle.caching.BuildCacheException
 import org.gradle.caching.BuildCacheKey
 import org.junit.jupiter.api.AfterEach
@@ -18,7 +17,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import java.io.EOFException
 import java.io.InputStream
-import java.io.OutputStream
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.zip.ZipException
@@ -671,15 +669,4 @@ class TuistBuildCacheTest {
 
     private fun sha256(bytes: ByteArray): String =
         HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
-
-    private class TestBuildCacheEntryWriter(private val content: String) : BuildCacheEntryWriter {
-        var writeCount = 0
-
-        override fun writeTo(output: OutputStream) {
-            writeCount++
-            output.write(content.toByteArray())
-        }
-
-        override fun getSize(): Long = content.length.toLong()
-    }
 }

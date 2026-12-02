@@ -164,9 +164,17 @@ before anything starts CoreSimulator, and lets simdiskimaged rediscover the
 runtimes, which registers them as `mountAsDMG` like Xcode 26 runtimes (about a
 minute). On macOS 27 guests (27.2-macos-27: 4 of 5) and with Xcode 27.3 beta
 (0 of 4) simdiskimaged does not register every runtime that way, so the step
-prints the registrations, restores the original `images.plist` and warns
-rather than failing: that profile ships unchanged and the release is not held.
-Otherwise the final reboot fails the build if a runtime is a cryptex again.
+keeps the runtimes that did become disk images, warns with the ones left as
+cryptexes and does not hold the release; it restores the original
+`images.plist` only when a runtime goes missing or none converted. The step
+also moves aside the saved personalization manifests in
+`/Library/Developer/CoreSimulator/Cryptex/Personalization`: simdiskimaged
+registers a runtime that still has one as a cryptex again. bundle-27's image
+had an empty one for watchOS 27.0, which kept that runtime a cryptex (9 of 10
+disk images); on a bundle-27 runner on 2026-11-29, moving it aside made all 10
+disk images in 64 s. The final reboot
+fails the build if a disk image it kept is lost, or, after a full
+re-registration, if any runtime is a cryptex again.
 Verified on rack guests on 2026-11-25 (macOS 26.6.2, Xcode 27.2):
 after re-registering and rebooting with a new serial, the first `simctl` call
 took 2 s, no runtime moved, and four staggered parallel `xcodebuild test` runs
@@ -736,7 +744,7 @@ Active profiles are the single source of truth in
 
 ```json
 // infra/runner-image/profiles.json
-["27.3-beta", "27.2", "27.1", "27.0", "26.6", "26.5", "26.4.1", "26.3", "26.1.1", "26.0.1"]   // newest first
+["27.3-beta", "bundle-27", "26.6", "26.5", "26.4.1", "26.3", "26.1.1", "26.0.1"]   // newest first, plus each `-macos-27` twin
 ```
 
 Beta entries follow the `<major>.<minor>-beta` shape (matching the
@@ -755,7 +763,28 @@ only then list the Xcode under the release's `xcodeVersions` in
 `runnersFleet.macosVersions` (`values-managed-common.yaml`), which
 renders its pools; the chart places them only on stacked rack
 placements, whose hosts run macOS 27, since a Tart guest cannot be newer
-than its host. Release candidates use
+than its host. A `bundle-<name>` entry, such as `bundle-27`, is an Xcode bundle: one image
+holding several Tahoe Xcodes, built on `macos-tahoe-xcode:bundle-<name>`
+("Building a bundle" in `infra/macos-xcode-image/AGENTS.md`). The release,
+the staging gate and the deploy treat it like any profile, keyed by its name.
+`runnersFleet.bundles` in `values-managed-common.yaml` lists its Xcodes and
+renders its rack pools (`…-macos-<site>-bundle-27[-<shape>]`) once the deploy
+resolved its image. Those pools carry `tuist.dev/xcode-bundle`, not
+`tuist.dev/xcode-version`, plus the usual `tuist.dev/runner-image-variant`.
+tart-kubelet ranks a bundle in the golden budget and stages its releases like
+a catalog Xcode's, keyed by the bundle's name, but sizes a whole-image pull to
+140 GiB instead of 80 GiB, so it only lands where it leaves the 15% floor. The
+server routes every Tahoe profile whose Xcode a racked bundle holds there
+(`TUIST_RUNNER_MACOS_BUNDLES`, rendered once the bundle's digest
+resolved); the claim then selects that Xcode. Such an Xcode has no Tahoe
+profile of its own: the chart renders no catalog pool for it, and only its
+`-macos-<major>` twin stays in `profiles.json`. A bundle marked `flagged`
+(bundle-26 while it rolls out) routes only accounts on the server's
+`runner_xcode_bundle_rollout` flag, so its Xcodes keep their own profiles and
+pools until the flag is dropped. bundle-26 holds five Xcodes and builds on a
+330 GB disk. Other jobs on a bundle keep its
+default Xcode (the last one it added). The rack image cache's `prewarm`
+accepts bundle names (`bundle-27`) as well as catalog Xcodes. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the
 channel a later `Release Candidate 2` moves. The longer
 `release-candidate` would push the 12 vCPU shape pool's

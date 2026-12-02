@@ -40,7 +40,14 @@ Deploy all of the following before enabling an account:
    before preparation, so a chart rollout that waits on the DaemonSet never
    waits on an image pull or for disk room; readiness does not mean the host
    can place sandboxes. Only a host that has prepared its template connects to
-   the server, so placement never reaches an unprepared host. Preparation compiles the
+   the server, so placement never reaches an unprepared host. When a release
+   moves the default to an image the host cannot prepare yet (not in its CI
+   store and no room above the cold-pull disk floor, or a failed pull), the
+   host connects serving the previous default it still holds
+   (`<root>/default-image`), reported as that template's tag, and moves to the
+   new image once background preparation has it. On 2026-11-27 16 of 23 rack
+   hosts left placement because a deploy moved the default to an image they
+   had not staged. Preparation compiles the
    isolated runtime once and downloads the base image at background priority.
    Cold template preparation has a one-hour deadline: staging's first Xcode
    image pull exceeded the normal twenty-minute CI deadline. Removal or
@@ -71,7 +78,7 @@ the default moves. Callers pick one with an exact `xcode_version`
 
 - **Which Xcodes.** `sandboxes.macos.xcodeVersions` lists the Xcodes beyond the
   default, each from `runnersFleet.xcodeVersions`. Only the rack serves them; the
-  rented fleet and the hosts staging and canary borrow serve the default alone.
+  hosts staging and canary borrow serve the default alone.
   The server validates against `TUIST_MACOS_SANDBOX_XCODE_VERSIONS`, which the
   chart renders from the same list.
 - **Disk.** Their catalog pools carry `tuist.dev/macos-sandbox-template=true`,
@@ -96,11 +103,24 @@ the default moves. Callers pick one with an exact `xcode_version`
   (`TartRuntime.selectXcode`), as a CI runner does at its claim
   (`infra/runner-image/AGENTS.md`). The selection lives on the VM's disk. An
   image without the script or the Xcode keeps its own, logged, not failed.
+- **Bundles.** `sandboxes.macos.bundles` names Xcode bundles
+  (`runnersFleet.bundles`) the rack serves: each of a bundle's Xcodes is a
+  template, `macos-<bundle>-xcode-<xcode-dashes>`, cloned from the bundle's
+  stacked image, whose pools rank with the sandbox Xcodes' in the golden
+  budget. The server boots one for every create of a bundled Xcode, once a
+  connected host reports it ready, and the claim selects the Xcode as above;
+  a bundled Xcode has no template of its own. Every rack host already holds
+  bundle-27 for CI, so its templates cost no disk.
 - **Lifetime.** A sandbox keeps its template, and a resume reads only the VM's
   own disks. Dropping an Xcode from the list stops new creates on it; its
-  sandboxes keep running and resuming. Templates no longer configured are not
-  collected yet: reclaim them only after no journal or checkpoint references
-  them.
+  sandboxes keep running and resuming. Every 30 minutes the host deletes the
+  cached images in its sandbox store that no configured or prepared template,
+  sandbox record, warm VM or disk snapshot names (`collectImages`); `tart
+  delete` collects their disk files that no remaining VM or image uses. A
+  restore of an archive made on a deleted image prepares that image again
+  (see below). Until 2026-11-30 nothing was collected: rack hosts held 80
+  images there, every template image since 2026-11-06, and about 590 GB of
+  their disk files no longer shared blocks with the CI store.
 
 ## Capacity and CI sharing
 
@@ -112,14 +132,23 @@ sandbox vCPU, memory and disk limits bound how much of it that account can take.
 The server reserves native CPU, RAM and one VM slot in a PostgreSQL transaction
 under a per-node advisory lock. It binds ownership to the Kubernetes Node UID;
 reusing a node name cannot move a checkpoint to a replacement machine.
-The host's execution reservation Pod is named after the sandbox
-(`macos-sbx-<id>`), so a restore the server passes from one refusing Mac to the
-next can find it held by another Mac. Releasing it is then a no-op on this Mac;
-refusing would strand the record, whose every `Hold` fails the CI launch guard.
+The host's execution reservation Pod is named after the sandbox and the Mac
+(`macos-sbx-<id>-<node hash>`). When a Mac stops answering mid-create, the
+server creates the sandbox on another Mac while the first still holds its
+reservation until it deletes the incomplete create; named after the sandbox
+alone, every such fallback failed with "execution reservation ownership
+changed" (2026-12-01). A reservation from before keeps its old name
+(`macos-sbx-<id>`) on its Mac until the sandbox leaves it; releasing one bound
+to another Mac is a no-op, since refusing would strand the record, whose every
+`Hold` fails the CI launch guard.
 A retried restore matches its journal by the archive's checksum and size, not
 its presigned URL, which the server signs anew for every attempt.
 Account sandbox concurrency quotas also apply to native creation and resume,
-including resident resume. Pausing releases the account's active concurrency
+including resident resume. Macs have their own per-account budget in macOS
+vCPUs (`sandbox_macos_vcpus_limit`), separate from Linux sandboxes; each VM
+counts at least 8, half a host. Paid accounts with the
+`sandbox_concurrency_growth` flag grow it automatically, up to 96 (twelve Macs),
+which the fleet bounds. Pausing releases the account's active concurrency
 quota; a retained VM still holds its full host reservation against CI capacity.
 
 The CI allocator publishes grants for every healthy, unreserved host while fleet
@@ -227,7 +256,12 @@ the CI copy's blocks, so the template costs no disk while CI holds the image,
 and they keep those blocks after CI collects its copy. Only otherwise does
 preparation pull, and a cold template pull requires 100 GiB beyond the CI
 preparation floor of 30% free disk, which a rack host filled to its planned
-cache and golden budgets never has. These are conservative admission checks on a shared filesystem,
+cache and golden budgets never has. A pull of another release of a template
+whose image the store holds stacked (a restore of an archive made before a
+release, or a template's next release) writes only an overlay over the base
+they share, so it needs the 15% floor CI staging keeps for an overlay plus
+8 GiB (`pullFloor`). In the 48 hours to 2026-11-30, 4 of 12 archive restores
+needed such an earlier image. These are conservative admission checks on a shared filesystem,
 not a dedicated host filesystem quota. Guest workspaces have an APFS quota;
 root disks retain the image's fixed logical ceiling. Automatic Tart pruning is
 turned off in the isolated store so it cannot decide environment retention.

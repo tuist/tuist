@@ -352,6 +352,36 @@ defmodule LuftServer.ThreadsTest do
     refute Map.has_key?(hd(value.messages), :author_session_id)
   end
 
+  test "workspace capacity status retries the saved run without duplicating messages", ctx do
+    {run, thread, _} = claimed(ctx)
+    assert {:ok, done} = Threads.finish(run, {:error, :no_capacity})
+    assert done.agent_status == "workspace_unavailable"
+    assert Repo.get!(Run, run.id).status == "workspace_unavailable"
+    {:ok, loaded} = Threads.get(ctx.scope, thread.id)
+    assert Threads.serialize(loaded).workspace_retry_run_id == run.id
+    assert length(loaded.messages) == 1
+    assert {:ok, retrying} = Threads.retry_workspace(ctx.scope, ctx.session, thread.id, run.id)
+    assert retrying.agent_status == "resuming_workspace"
+    assert {:ok, replay} = Threads.retry_workspace(ctx.scope, ctx.session, thread.id, run.id)
+    assert replay.agent_status == "resuming_workspace"
+    assert length(replay.messages) == 1
+    assert Repo.aggregate(Run, :count) == 1
+    assert Threads.next_run(thread.id) == run.id
+
+    # A later prompt makes the old retry stale, even if both hit capacity.
+    Repo.update!(Ecto.Changeset.change(Repo.get!(Run, run.id), status: "workspace_unavailable"))
+
+    Repo.update!(
+      Ecto.Changeset.change(Repo.get!(Thread, thread.id), agent_status: "workspace_unavailable")
+    )
+
+    assert {:ok, _} =
+             Threads.message(ctx.scope, ctx.session, thread.id, attrs(), execution: Admission)
+
+    assert {:error, :stale_run} =
+             Threads.retry_workspace(ctx.scope, ctx.session, thread.id, run.id)
+  end
+
   test "runtime never substitutes another session for the originating human author", ctx do
     {:ok, thread} = create(ctx, attrs(%{"content" => "@two"}))
     complete_runs(thread)
@@ -386,6 +416,15 @@ defmodule LuftServer.ThreadsTest do
     assert {:error, :tuist_unavailable} = Threads.claim(run_id, epoch)
     assert Repo.get!(Run, run_id).status == "queued"
     assert Repo.get!(Thread, thread.id).agent_status == "queued"
+  end
+
+  test "a failed run does not diagnose a connected account problem", ctx do
+    {run, thread, _} = claimed(ctx)
+    assert {:ok, _} = Threads.finish(run, {:error, :invalid_request})
+    assert Repo.get!(Run, run.id).status == "failed"
+
+    notice = Repo.one!(from m in Message, where: m.thread_id == ^thread.id and m.kind == "notice")
+    assert notice.body == "The run could not complete. Send a new message to retry."
   end
 
   test "database-clock lifetime budget accounts for waited time and persists expiry", ctx do
@@ -467,6 +506,107 @@ defmodule LuftServer.ThreadsTest do
 
     assert Repo.aggregate(Thread, :count) == 0
     refute_receive :threads_changed
+  end
+
+  test "saved prompts snapshot organization text and replay unchanged after edits or deletion",
+       ctx do
+    assert {:ok, _} =
+             LuftServer.Prompts.put("1", 10, "check", %{
+               "title" => "Check",
+               "body" => "Check Linux."
+             })
+
+    first = attrs(%{"content" => "/check\nAlso check Windows."})
+    assert {:ok, thread} = create(ctx, first)
+
+    assert [%{body: "Check Linux.\n\nAlso check Windows.", prompt: %{"name" => "check"}}] =
+             thread.messages
+
+    assert {:ok, _} = LuftServer.Prompts.put("1", 10, "check", %{"body" => "New instructions."})
+    assert {:ok, replay} = create(ctx, first)
+    assert replay.messages == thread.messages
+
+    complete_runs(thread)
+    followup = %{"request_id" => Ecto.UUID.generate(), "content" => "/check"}
+
+    assert {:ok, updated} =
+             Threads.message(ctx.scope, ctx.session, thread.id, followup, execution: Admission)
+
+    assert List.last(updated.messages).body == "New instructions."
+    assert {:ok, :ok} = LuftServer.Prompts.delete("1", 10, "check")
+
+    assert {:ok, replay} =
+             Threads.message(ctx.scope, ctx.session, thread.id, followup, execution: Admission)
+
+    assert replay.messages == updated.messages
+
+    assert {:error, :request_conflict} =
+             Threads.message(
+               ctx.scope,
+               ctx.session,
+               thread.id,
+               %{followup | "content" => "/check changed"},
+               execution: Admission
+             )
+  end
+
+  test "Ship snapshots the organization's prompt and only its owner can invoke publication",
+       ctx do
+    {:ok, thread} = create(ctx, attrs(%{"repository" => "Org/Repo", "content" => "Hello @two"}))
+    complete_runs(thread)
+
+    assert {:ok, _} =
+             LuftServer.Prompts.put("1", 10, "ship", %{"body" => "Run the release checks."})
+
+    request = %{"request_id" => Ecto.UUID.generate()}
+
+    assert {:error, :forbidden} =
+             Threads.ship_prompt(scope(2, false), session(2), thread.id, request,
+               execution: Admission
+             )
+
+    assert {:ok, shipped} =
+             Threads.ship_prompt(ctx.scope, ctx.session, thread.id, request, execution: Admission)
+
+    assert List.last(shipped.messages).body == "Run the release checks."
+    assert Repo.get_by!(Run, message_id: List.last(shipped.messages).id).kind == "ship_prompt"
+
+    assert {:ok, _} =
+             LuftServer.Prompts.put("1", 10, "ship", %{"body" => "Changed instructions."})
+
+    assert {:ok, replay} = Threads.ship_prompt(ctx.scope, ctx.session, thread.id, request)
+    assert replay.messages == shipped.messages
+  end
+
+  test "prompt expansion is organization scoped, bounded and leaves ordinary input literal",
+       ctx do
+    assert {:ok, _} =
+             LuftServer.Prompts.put("1", 20, "private", %{
+               "title" => "Private",
+               "body" => "Other org."
+             })
+
+    assert {:ok, thread} = create(ctx, attrs(%{"content" => "/private"}))
+    assert [%{body: "/private", prompt: nil}] = thread.messages
+    assert {:ok, thread} = create(ctx, attrs(%{"content" => "Please /ship later"}))
+    assert [%{body: "Please /ship later", prompt: nil}] = thread.messages
+    personal = %{ctx | scope: %{ctx.scope | organization_id: nil}}
+    assert {:ok, thread} = create(personal, attrs(%{"content" => "/ship"}))
+    assert [%{body: "/ship", prompt: nil}] = thread.messages
+
+    assert {:ok, _} =
+             LuftServer.Prompts.put("1", 10, "large", %{
+               "title" => "Large",
+               "body" => String.duplicate("a", 12_000)
+             })
+
+    assert {:error, :invalid_arguments} =
+             create(ctx, attrs(%{"content" => "/large " <> String.duplicate("b", 4000)}))
+
+    assert {:ok, thread} =
+             create(ctx, attrs(%{"content" => "/large " <> String.duplicate("b", 3998)}))
+
+    assert byte_size(hd(thread.messages).body) == 16_000
   end
 
   defp claimed(ctx) do

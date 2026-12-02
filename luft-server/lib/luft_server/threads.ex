@@ -36,7 +36,7 @@ defmodule LuftServer.Threads do
   alias LuftServer.Tuist.Scope
   alias LuftServer.Workspaces.Records
 
-  @working ~w(queued running compacting shipping)
+  @working ~w(queued running compacting shipping resuming_workspace)
   @unfinished ~w(queued running waiting)
   @mention ~r/(?<![A-Za-z0-9_.@-])@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)/
 
@@ -59,13 +59,7 @@ defmodule LuftServer.Threads do
 
   def list(%Scope{} = scope, cursor \\ nil) do
     with :ok <- authorize_reader(scope), {:ok, boundary} <- decode_cursor(cursor) do
-      shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id
-      owned = scope.can_create_threads
-
-      query =
-        from t in Thread,
-          where: t.account_id == ^scope.account_id,
-          where: (^owned and t.owner_id == ^scope.user_id) or t.id in subquery(shared)
+      query = readable_query(scope)
 
       query =
         if boundary do
@@ -90,6 +84,19 @@ defmodule LuftServer.Threads do
 
       {:ok, %{threads: Enum.map(page, &people(&1, scope)), next_cursor: next}}
     end
+  end
+
+  @doc "Account-bound thread visibility for reads, including private derived views."
+  def readable_query(%Scope{} = scope) do
+    shared = from p in Participant, where: p.user_id == ^scope.user_id, select: p.thread_id
+    owned = scope.can_create_threads
+    organization = not is_nil(scope.organization_id)
+
+    from t in Thread,
+      where: t.account_id == ^scope.account_id,
+      where:
+        (^owned and t.owner_id == ^scope.user_id) or
+          (^organization and t.id in subquery(shared))
   end
 
   def get(%Scope{} = scope, id, opts \\ []) do
@@ -141,6 +148,7 @@ defmodule LuftServer.Threads do
             Repo.rollback(:request_conflict)
 
           nil ->
+            {body, prompt} = expand_prompt!(scope, body)
             selection = admit!(opts, scope, session, session, selection)
             id = Ecto.UUID.generate()
 
@@ -169,7 +177,7 @@ defmodule LuftServer.Threads do
                 log: false
               )
 
-            message = append!(thread, human(scope, session, body, files, request_id))
+            message = append!(thread, human(scope, session, body, files, request_id, prompt))
             loop_in!(thread, scope, body)
             enqueue!(thread, message.id)
             history(Repo.reload!(thread), scope)
@@ -194,8 +202,11 @@ defmodule LuftServer.Threads do
         require_access!(scope, thread)
 
         case Repo.get_by(Message, thread_id: thread.id, request_id: request_id) do
-          %Message{kind: "human", author_id: author, body: ^body, attachments: ^files} = sent
+          %Message{kind: "human", author_id: author, attachments: ^files} = sent
           when author == scope.user_id ->
+            original = Map.get(sent.prompt || %{}, "input", sent.body)
+            original == body or Repo.rollback(:request_conflict)
+
             Map.take(sent.decision || %{}, ~w(question_id option_id cancel)) ==
               Map.take(attrs, ~w(question_id option_id cancel)) or
               Repo.rollback(:request_conflict)
@@ -205,6 +216,65 @@ defmodule LuftServer.Threads do
 
           nil ->
             prompt!(thread, scope, session, body, files, request_id, attrs, opts)
+        end
+
+        history(Repo.reload!(thread), scope)
+      end
+      |> transact()
+      |> wake()
+    end
+  end
+
+  def retry_workspace(scope, session, id, run_id) do
+    with {:ok, thread} <- get(scope, id),
+         :ok <- delegation(session, scope.user_id),
+         {:ok, run_id} <- uuid(run_id) do
+      fn ->
+        thread = lock(thread.id)
+        require_access!(scope, thread)
+        if thread.status != :active, do: Repo.rollback(:archived)
+        if scope.user_id != thread.owner_id, do: Repo.rollback(:forbidden)
+
+        run =
+          Repo.one(
+            from r in Run,
+              where:
+                r.id == ^run_id and r.thread_id == ^thread.id and
+                  r.kind in ["inference", "ship_prompt"]
+          )
+
+        if is_nil(run), do: Repo.rollback(:stale_run)
+
+        latest_message =
+          Repo.one(
+            from m in Message,
+              where: m.thread_id == ^thread.id and m.kind == "human",
+              order_by: [desc: m.position],
+              limit: 1,
+              select: m.id
+          )
+
+        if run.message_id != latest_message, do: Repo.rollback(:stale_run)
+
+        retryable =
+          run.status == "workspace_unavailable" and thread.agent_status == "workspace_unavailable"
+
+        if retryable and runtime_access(thread, run) != :ok, do: Repo.rollback(:forbidden)
+
+        if retryable and Repo.exists?(from c in ToolCall, where: c.run_id == ^run.id),
+          do: Repo.rollback(:tool_outcome_unknown)
+
+        cond do
+          run.status in ["queued", "running"] ->
+            :ok
+
+          retryable ->
+            Repo.update!(Changeset.change(run, status: "queued", heartbeat_at: now()), log: false)
+            Lease.want(thread.id, "thread")
+            update!(thread, %{agent_status: "resuming_workspace", snoozed_until_needed: false})
+
+          true ->
+            Repo.rollback(:stale_run)
         end
 
         history(Repo.reload!(thread), scope)
@@ -278,6 +348,69 @@ defmodule LuftServer.Threads do
     else
       false -> {:error, :forbidden}
       error -> error
+    end
+  end
+
+  def ship_prompt(scope, session, id, attrs, opts \\ []) do
+    with {:ok, thread} <- owned(scope, id),
+         true <- thread.repository not in [nil, ""] do
+      message(
+        scope,
+        session,
+        id,
+        Map.put(attrs, "content", "/ship"),
+        Keyword.put(opts, :ship_prompt, true)
+      )
+    else
+      false -> {:error, :invalid_arguments}
+      error -> error
+    end
+  end
+
+  @doc "Prepares publication only for an owner's explicitly invoked Ship prompt."
+  def publish_changes(run, opts \\ []) do
+    with {:ok, {thread, fresh}} <-
+           with_attempt(run, fn thread, fresh ->
+             message = Repo.get!(Message, fresh.message_id)
+
+             if fresh.kind != "ship_prompt" or message.author_id != thread.owner_id,
+               do: Repo.rollback(:forbidden)
+
+             {thread, fresh}
+           end) do
+      if fresh.approval_id do
+        {:ok, %{status: "prepared"}}
+      else
+        prepare_publication(fresh, thread, opts)
+      end
+    end
+  end
+
+  defp prepare_publication(run, thread, opts) do
+    with {:ok, preview} <- shipping(opts).preview(%{user_id: thread.owner_id}, thread) do
+      with_attempt(run, fn thread, fresh ->
+        binding = [:account_id, :repository, :sandbox_id, :base_sha]
+
+        if Map.take(preview, binding) != Map.take(thread, binding) or
+             preview.target_branch != ship_target(thread) or preview.mode != thread.ship_mode,
+           do: Repo.rollback(:shipping_review_stale)
+
+        unless fresh.approval_id do
+          approval =
+            preview
+            |> Map.delete(:actor)
+            |> Map.merge(%{
+              status: :approved,
+              approved_by_id: thread.owner_id,
+              approved_at: now()
+            })
+            |> then(&Repo.insert!(struct!(Approval, &1), log: false))
+
+          Repo.update!(Changeset.change(fresh, approval_id: approval.id), log: false)
+        end
+
+        %{status: "prepared"}
+      end)
     end
   end
 
@@ -381,7 +514,7 @@ defmodule LuftServer.Threads do
          {:ok, request_id} <- uuid(attrs["request_id"]),
          %Approval{} = approval <-
            Repo.get_by(Approval, thread_id: thread.id, request_id: request_id),
-         %Run{status: status} = run <- Repo.get_by(Run, approval_id: approval.id),
+         %Run{status: status} = run <- Repo.get_by(Run, approval_id: approval.id, kind: "ship"),
          true <- status in ["outcome_unknown", "succeeded"],
          :ok <- runtime_access(thread, run),
          {:ok, result} <- shipping(opts).reconcile(thread, approval) do
@@ -843,9 +976,39 @@ defmodule LuftServer.Threads do
       repository: thread.repository || "",
       runner_id: thread.runner_id,
       workspace_ready_id: nil,
+      can_retry_workspace: Map.get(thread, :can_reauthorize, false),
+      workspace_retry_run_id:
+        if(thread.agent_status == "workspace_unavailable",
+          do:
+            Repo.one(
+              from r in Run,
+                join: m in Message,
+                on: m.id == r.message_id,
+                where: r.thread_id == ^thread.id and r.status == "workspace_unavailable",
+                order_by: [desc: m.position],
+                limit: 1,
+                select: r.id
+            )
+        ),
       reauthorization_required:
         delegation(Sessions.get_by_id(thread.owner_session_id), thread.owner_id) != :ok,
       can_reauthorize: Map.get(thread, :can_reauthorize, false),
+      can_archive: Map.get(thread, :can_reauthorize, false),
+      can_ship: Map.get(thread, :can_reauthorize, false) and thread.repository not in [nil, ""],
+      ship_status: ship_status(thread),
+      ship_request_id:
+        if(thread.agent_status == "outcome_unknown" and Map.get(thread, :can_reauthorize, false),
+          do:
+            Repo.one(
+              from a in Approval,
+                join: r in Run,
+                on: r.approval_id == a.id,
+                where:
+                  r.thread_id == ^thread.id and r.kind == "ship" and r.status == "outcome_unknown",
+                select: a.request_id,
+                limit: 1
+            )
+        ),
       branch: thread.branch || "",
       profile: "linux",
       status: thread.agent_status,
@@ -964,11 +1127,20 @@ defmodule LuftServer.Threads do
            ),
            do: Repo.rollback(:busy)
 
-        message = append!(thread, human(scope, session, body, files, request_id))
+        {body, prompt} =
+          if Keyword.get(opts, :ship_prompt, false) do
+            saved = LuftServer.Prompts.ship(scope.organization_id)
+            {saved.body, %{"name" => "ship", "input" => "/ship"}}
+          else
+            expand_prompt!(scope, body)
+          end
+
+        message = append!(thread, human(scope, session, body, files, request_id, prompt))
         loop_in!(thread, scope, body)
         enqueue!(thread, message.id)
 
       question ->
+        # Decision answers are literal input, never commands to expand.
         answer!(thread, question, scope, session, body, files, request_id, attrs)
     end
   end
@@ -1079,6 +1251,11 @@ defmodule LuftServer.Threads do
             if authority == {:error, :tuist_unavailable}, do: Repo.rollback(:tuist_unavailable)
             if not lease_held?(thread.id, epoch), do: Repo.rollback(:stale_run)
 
+            status =
+              if thread.agent_status == "resuming_workspace",
+                do: "resuming_workspace",
+                else: "running"
+
             cond do
               thread.status != :active or authority != :ok ->
                 interrupt!(thread, run)
@@ -1100,7 +1277,7 @@ defmodule LuftServer.Threads do
                     log: false
                   )
 
-                {fresh, update!(thread, %{agent_status: "running"})}
+                {fresh, update!(thread, %{agent_status: status})}
             end
         end
       end)
@@ -1112,6 +1289,14 @@ defmodule LuftServer.Threads do
   end
 
   def claim(_, _), do: {:error, :stale_run}
+
+  def workspace_prepared(run) do
+    with_attempt(run, fn thread, _fresh ->
+      if thread.agent_status == "resuming_workspace",
+        do: update!(thread, %{agent_status: "running"}),
+        else: thread
+    end)
+  end
 
   def next_run(thread_id) do
     Repo.one(
@@ -1500,10 +1685,16 @@ defmodule LuftServer.Threads do
             {reply, suggestions, icons} = Agent.decode_reply(text)
             {"idle", reply, suggestions, icons}
 
+          result in [
+            {:error, :no_capacity},
+            {:error, :sandbox_account_busy},
+            {:error, :workspace_busy}
+          ] and
+              not Repo.exists?(from c in ToolCall, where: c.run_id == ^run.id) ->
+            {"workspace_unavailable", nil, [], %{}}
+
           true ->
-            {"failed",
-             "The run could not complete. Check the connected AI account, then send a new message to retry.",
-             [], %{}}
+            {"failed", "The run could not complete. Send a new message to retry.", [], %{}}
         end
 
       Repo.update!(
@@ -1515,14 +1706,33 @@ defmodule LuftServer.Threads do
         log: false
       )
 
-      append!(thread, %{
-        kind: if(status == "idle", do: "agent", else: "notice"),
-        body: body,
-        suggestions: suggestions,
-        suggestion_icons: icons
-      })
+      if body do
+        append!(thread, %{
+          kind: if(status == "idle", do: "agent", else: "notice"),
+          body: body,
+          suggestions: suggestions,
+          suggestion_icons: icons
+        })
+      end
 
-      update!(Repo.reload!(thread), %{agent_status: status, snoozed_until_needed: false})
+      if fresh.kind == "ship_prompt" and not is_nil(fresh.approval_id) and status == "idle" do
+        publication =
+          Repo.insert!(
+            %Run{
+              thread_id: thread.id,
+              message_id: fresh.message_id,
+              approval_id: fresh.approval_id,
+              kind: "ship",
+              heartbeat_at: now()
+            },
+            log: false
+          )
+
+        insert_ship_job!(publication)
+        update!(Repo.reload!(thread), %{agent_status: "shipping", snoozed_until_needed: false})
+      else
+        update!(Repo.reload!(thread), %{agent_status: status, snoozed_until_needed: false})
+      end
     end)
   end
 
@@ -1827,10 +2037,18 @@ defmodule LuftServer.Threads do
     )
   end
 
-  defp human(scope, session, body, files, request_id),
+  defp expand_prompt!(scope, body) do
+    case LuftServer.Prompts.expand(scope.organization_id, body) do
+      {:ok, expanded, prompt} -> {expanded, prompt}
+      {:error, reason} -> Repo.rollback(reason)
+    end
+  end
+
+  defp human(scope, session, body, files, request_id, prompt \\ nil),
     do: %{
       kind: "human",
       body: body,
+      prompt: prompt,
       attachments: files,
       request_id: request_id,
       author_id: scope.user_id,
@@ -1892,7 +2110,16 @@ defmodule LuftServer.Threads do
   end
 
   defp enqueue!(thread, message_id) do
-    Repo.insert!(%Run{thread_id: thread.id, message_id: message_id, heartbeat_at: now()},
+    message = Repo.get!(Message, message_id)
+
+    kind =
+      if not is_nil(message.prompt) and message.prompt["name"] == "ship" and
+           message.author_id == thread.owner_id,
+         do: "ship_prompt",
+         else: "inference"
+
+    Repo.insert!(
+      %Run{thread_id: thread.id, message_id: message_id, kind: kind, heartbeat_at: now()},
       log: false
     )
 
@@ -1905,4 +2132,208 @@ defmodule LuftServer.Threads do
     })
   end
 
-  defp wake({:
+  defp wake({:ok, thread} = result) do
+    Lease.wake(thread.id)
+    result
+  end
+
+  defp wake(result), do: result
+
+  # Derive the flag from durable runs, not an agent's claim in its reply. A new
+  # human message clears it; an interrupted or preparation-only run is not shipped.
+  defp ship_status(thread) do
+    latest =
+      Repo.one(
+        from m in Message,
+          join: r in Run,
+          on: r.message_id == m.id,
+          where: m.thread_id == ^thread.id and m.kind == "human",
+          order_by: [desc: m.position, desc: fragment("? = 'ship'", r.kind)],
+          select: {r.kind, r.status},
+          limit: 1
+      )
+
+    case latest do
+      {"ship", "succeeded"} ->
+        "shipped"
+
+      {kind, status} when kind in ["ship", "ship_prompt"] ->
+        case status do
+          status when status in ["queued", "running", "waiting"] -> "shipping"
+          "outcome_unknown" -> "outcome_unknown"
+          _ -> "incomplete"
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # Nested lifecycle writes collect notifications with their owning context
+  # transaction. Only successful outer commits publish; rolled-back writes
+  # never announce a revision. Notifications are hints, not durable work.
+  defp transact(fun) do
+    key = {__MODULE__, :changed}
+    previous = Process.get(key)
+
+    if is_nil(previous) and Repo.in_transaction?() do
+      raise ArgumentError,
+            "Thread writes must own their outer transaction to publish after commit"
+    end
+
+    if is_nil(previous), do: Process.put(key, MapSet.new())
+
+    try do
+      result = Repo.transaction(fun, log: false)
+
+      case result do
+        {:ok, _} when is_nil(previous) ->
+          Enum.each(
+            Process.get(key),
+            &Phoenix.PubSub.broadcast(LuftServer.PubSub, &1, :threads_changed)
+          )
+
+        {:error, _} ->
+          Process.put(key, previous || MapSet.new())
+
+        _ ->
+          :ok
+      end
+
+      result
+    after
+      if is_nil(previous), do: Process.delete(key)
+    end
+  end
+
+  defp now, do: DateTime.utc_now(:second)
+
+  defp fingerprint(value),
+    do: :crypto.hash(:sha256, :erlang.term_to_binary(value, [:deterministic]))
+
+  defp uuid(value),
+    do:
+      case(Ecto.UUID.cast(value),
+        do: (
+          {:ok, id} -> {:ok, id}
+          :error -> {:error, :invalid_arguments}
+        )
+      )
+
+  defp selection(attrs) do
+    provider = attrs["provider"]
+    model = attrs["model"]
+    repository = blank(attrs["repository"])
+    branch = blank(attrs["base_branch"])
+    runner = blank(attrs["runner_id"])
+
+    with true <-
+           is_binary(provider) and byte_size(provider) in 1..100 and is_binary(model) and
+             byte_size(model) in 1..100,
+         true <- is_nil(repository) or is_binary(repository),
+         true <- is_nil(branch) or is_binary(branch),
+         true <- is_nil(runner) or is_nil(repository),
+         {:ok, runner} <- if(is_nil(runner), do: {:ok, nil}, else: uuid(runner)) do
+      {:ok,
+       %{
+         provider: provider,
+         model: model,
+         repository: repository,
+         base_branch: branch,
+         runner_id: runner
+       }}
+    else
+      _ -> {:error, :invalid_arguments}
+    end
+  end
+
+  defp blank(value) when value in [nil, ""], do: nil
+  defp blank(value), do: value
+
+  defp attachments(nil), do: {:ok, []}
+
+  defp attachments(files) when is_list(files) and length(files) <= 4 do
+    Enum.reduce_while(files, {:ok, []}, fn file, {:ok, acc} ->
+      case attachment(file) do
+        {:ok, value} -> {:cont, {:ok, acc ++ [value]}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp attachments(_), do: {:error, :invalid_arguments}
+
+  defp attachment(%{"name" => name, "mime_type" => mime, "data_base64" => encoded})
+       when is_binary(name) and is_binary(mime) and is_binary(encoded) do
+    with true <- String.valid?(name) and byte_size(name) in 1..255,
+         false <- name in [".", ".."] or String.match?(name, ~r/[\x00-\x1f\x7f\/\\]/u),
+         true <-
+           byte_size(mime) <= 127 and
+             String.match?(mime, ~r/\A[a-zA-Z0-9!#$&^_.+-]+\/[a-zA-Z0-9!#$&^_.+-]+\z/),
+         true <- byte_size(encoded) <= 1_398_104,
+         {:ok, bytes} <- Base.decode64(encoded),
+         true <- byte_size(bytes) in 1..1_048_576 do
+      {:ok,
+       %{
+         "name" => name,
+         "mime_type" => String.downcase(mime),
+         "data_base64" => Base.encode64(bytes)
+       }}
+    else
+      _ -> {:error, :invalid_arguments}
+    end
+  end
+
+  defp attachment(_), do: {:error, :invalid_arguments}
+  defp content(nil, [_ | _]), do: {:ok, ""}
+
+  defp content(value, files) when is_binary(value) do
+    if String.valid?(value) and (String.trim(value) != "" or files != []) and
+         byte_size(value) <= 16_000, do: {:ok, value}, else: {:error, :invalid_arguments}
+  end
+
+  defp content(_, _), do: {:error, :invalid_arguments}
+  defp before_position(nil), do: {:ok, nil}
+  defp before_position(value) when is_integer(value) and value > 0, do: {:ok, value}
+
+  defp before_position(value) when is_binary(value) do
+    case Integer.parse(value) do
+      {number, ""} when number > 0 -> {:ok, number}
+      _ -> {:error, :invalid_arguments}
+    end
+  end
+
+  defp before_position(_), do: {:error, :invalid_arguments}
+  defp decode_cursor(nil), do: {:ok, nil}
+
+  defp decode_cursor(cursor) when is_binary(cursor) and byte_size(cursor) <= 256 do
+    with {:ok, data} <- Base.url_decode64(cursor, padding: false),
+         {:ok, [timestamp, id]} <- JSON.decode(data),
+         true <- is_binary(timestamp),
+         {:ok, timestamp, _} <- DateTime.from_iso8601(timestamp),
+         {:ok, id} <- uuid(id) do
+      {:ok, {timestamp, id}}
+    else
+      _ -> {:error, :invalid_arguments}
+    end
+  end
+
+  defp decode_cursor(_), do: {:error, :invalid_arguments}
+  defp snooze_attrs(nil), do: {:ok, %{snoozed_until: nil, snoozed_until_needed: false}}
+
+  defp snooze_attrs(%{"until_needed" => true}),
+    do: {:ok, %{snoozed_until: nil, snoozed_until_needed: true}}
+
+  defp snooze_attrs(%{"until" => value}) when is_binary(value) do
+    with {:ok, until, _} <- DateTime.from_iso8601(value),
+         until = DateTime.truncate(until, :second),
+         seconds = DateTime.diff(until, now()),
+         true <- seconds > 0 and seconds <= 30 * 86_400 do
+      {:ok, %{snoozed_until: until, snoozed_until_needed: false}}
+    else
+      _ -> {:error, :invalid_arguments}
+    end
+  end
+
+  defp snooze_attrs(_), do: {:error, :invalid_arguments}
+end

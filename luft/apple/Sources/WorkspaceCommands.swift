@@ -26,7 +26,7 @@ struct WorkspaceCommands: Commands {
                 .keyboardShortcut("k")
                 .disabled(commandPalette == nil)
             Divider()
-            ForEach(Array([AppNavigation.Tab.threads, .lounges, .dms, .ops, .profile].enumerated()), id: \.offset) { index, tab in
+            ForEach(Array([AppNavigation.Tab.home, .threads, .lounges, .dms, .ops, .profile].enumerated()), id: \.offset) { index, tab in
                 Button(tab.title) { selectTab?.perform(tab) }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                     .disabled(selectTab == nil)
@@ -41,6 +41,7 @@ struct WorkspaceCommands: Commands {
 extension AppNavigation.Tab {
     var title: LocalizedStringKey {
         switch self {
+        case .home: "Home"
         case .threads: "Threads"
         case .lounges: "Lounges"
         case .dms: "DMs"

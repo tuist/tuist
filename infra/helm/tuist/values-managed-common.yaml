@@ -468,6 +468,11 @@ capi:
 # control-plane URL + the per-host pod CIDR.
 macosFleet:
   enabled: true
+  # Host SSH CA (public). Its private half is TUIST_OPS_BOT/host_ssh_ca_key in
+  # tuist-k8s-production, used only by tuist-ops. One CA for every env; see
+  # infra/AGENTS.md "SSH to a macOS host from an orb".
+  hostSSH:
+    caPublicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK84EBzBT8E+ta+8mP2QMBLUXHg1eBa3+dyn8ZqGzjc6 tuist-host-ssh-ca"
   image:
     repository: ghcr.io/tuist/capi-provider-scaleway-applesilicon
     # Resolved at deploy time from the latest `capi-scaleway@` git tag
@@ -663,17 +668,51 @@ runnersFleet:
     - xcodeVersion: "26.3"
     - xcodeVersion: "26.1.1"
     - xcodeVersion: "26.0.1"
+  # Xcode bundles: one image holding several catalog Xcodes of Tahoe, built by
+  # chaining (`infra/macos-xcode-image/AGENTS.md`, "Building a bundle") and
+  # released as the same-named `infra/runner-image/profiles.json` entry. Each
+  # renders one rack pool per shape (`…-macos-<site>-bundle-27`) once the
+  # deploy resolved its runner image, and every Tahoe profile on one of its
+  # Xcodes routes there. Those Xcodes stay in `xcodeVersions` above, which
+  # profiles validate against, but render no Tahoe pool of their own.
+  # `pullGiB` bounds what a host writes pulling the bundle's whole image, for a
+  # bundle bigger than tart-kubelet's 140 GiB default; staging waits until the
+  # host has that much above its 15% free floor. A `flagged` bundle is in
+  # rollout: only accounts on the server's `runner_xcode_bundle_rollout` flag
+  # route to it, and its Xcodes keep their own Tahoe pools for everyone else.
+  bundles:
+    - name: "bundle-27"
+      xcodeVersions: ["27.0", "27.1", "27.2"]
+    # The same Xcodes on Golden Gate, keyed `bundle-27-macos-27` (pools
+    # `…-macos-<site>-b27-macos-27`). macOS 27 names it below, so it is the
+    # release's only image and its profiles run on it without the flag.
+    - name: "bundle-27"
+      osVersion: "macos-27"
+      xcodeVersions: ["27.0", "27.1", "27.2"]
+    # Every Tahoe Xcode 26 with jobs (26.4.1 has none), 26.6 the default. One
+    # 167 GB image on a 330 GB disk; staging it writes about 200 GiB.
+    - name: "bundle-26"
+      xcodeVersions: ["26.0.1", "26.1.1", "26.3", "26.5", "26.6"]
+      pullGiB: 220
+      flagged: true
   macosVersions:
     - osVersion: "macos-26"
       productVersion: "26.6.2"
       default: true
     # macOS 27 Golden Gate, which accounts asked for (Qonto and Roze,
-    # 2026-11). Every Xcode above has its Golden Gate image
-    # (runner-image@0.67.0). Its beta pools are named `-b`
-    # (`<release>-runner-pool-macos-ber1-27-3-b-macos-27-16vcpu-48gb`) to stay
-    # within the 63 characters a label value takes (`tuist.macosPoolTag`).
+    # 2026-11). It offers Xcode 27.0, 27.1 and 27.2, all from one image, the
+    # Golden Gate bundle above (`bundle`); no account had a profile or a job on
+    # the other Xcodes' Golden Gate pools when they were dropped (2026-11-30).
     - osVersion: "macos-27"
       productVersion: "27.2"
+      xcodeVersions: ["27.0", "27.1", "27.2"]
+      bundle: "bundle-27-macos-27"
+
+# Installed by server-deployment.yml as the `<release>-runner-nodes` release
+# from infra/helm/runner-nodes, which the deploy does not wait on; see that
+# chart.
+runnerNodes:
+  ownRelease: true
 
 # KVM is a standard managed Linux runner capability. Disable defaultEnabled
 # to roll pools back to the stock kernel while leaving host preparation intact.

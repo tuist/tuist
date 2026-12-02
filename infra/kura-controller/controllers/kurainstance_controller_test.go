@@ -13,10 +13,14 @@ import (
 	"fmt"
 	"math/big"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/go-logr/logr/funcr"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -33,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/event"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	kurav1alpha1 "github.com/tuist/tuist/infra/kura-controller/api/v1alpha1"
 )
@@ -2552,40 +2557,347 @@ func TestReconcileDataStorageResize(t *testing.T) {
 		}
 	})
 
-	t.Run("leaves a fenced instance's class change to the stale path", func(t *testing.T) {
-		fenced := func() *kurav1alpha1.KuraInstance {
-			instance := encrypted()
-			instance.Spec.ServingMode = servingMode
+	// Requiring spread on an instance whose volumes share a host cannot move a
+	// bound local volume, so the standby's volume is rebuilt elsewhere and the
+	// primary keeps serving from its own. The primary here is ordinal 1, so a
+	// rebuild that picks by ordinal alone takes the serving copy down.
+	spread := func() *kurav1alpha1.KuraInstance {
+		instance := instance("40Gi")
+		instance.Spec.ReplicaSpreadTopologyKey = corev1.LabelHostname
+		instance.Spec.NodeSelector = map[string]string{"node.cluster.x-k8s.io/pool": "kura-test"}
+		return instance
+	}
+	boundOn := func(ordinal int, host string) []client.Object {
+		bound := claim(ordinal, "40Gi")
+		bound.Spec.VolumeName = fmt.Sprintf("pv-%d", ordinal)
+		bound.Status.Phase = corev1.ClaimBound
+		volume := &corev1.PersistentVolume{
+			ObjectMeta: metav1.ObjectMeta{Name: bound.Spec.VolumeName},
+			Spec: corev1.PersistentVolumeSpec{NodeAffinity: &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{
+				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
+					Key: corev1.LabelHostname, Operator: corev1.NodeSelectorOpIn, Values: []string{host},
+				}}}},
+			}}},
+		}
+		return []client.Object{bound, volume}
+	}
+	primaryService := func(ordinal int) *corev1.Service {
+		return &corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace},
+			Spec:       corev1.ServiceSpec{Selector: primaryServiceSelector(spread(), fmt.Sprintf("%s-%d", instanceName, ordinal))},
+		}
+	}
+	box := func(name string, schedulable bool) *corev1.Node {
+		return &corev1.Node{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{corev1.LabelHostname: name, "node.cluster.x-k8s.io/pool": "kura-test"}},
+			Spec:       corev1.NodeSpec{Unschedulable: !schedulable},
+			Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
+		}
+	}
+	nodes := []client.Object{box("box-a", true), box("box-b", true)}
+	spreadFixtureOn := func(instance *kurav1alpha1.KuraInstance, hosts [2]string, nodes []client.Object) client.Client {
+		objects := append([]client.Object{instance, sts("40Gi"), pod(0, true), pod(1, true), primaryService(1)}, nodes...)
+		objects = append(objects, boundOn(0, hosts[0])...)
+		objects = append(objects, boundOn(1, hosts[1])...)
+		return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithStatusSubresource(&corev1.PersistentVolumeClaim{}).Build()
+	}
+	spreadFixture := func(instance *kurav1alpha1.KuraInstance, hosts [2]string) client.Client {
+		return spreadFixtureOn(instance, hosts, nodes)
+	}
+
+	// A region with one usable host cannot hold two spread replicas. Emptying
+	// the standby there only leaves its replacement Pending beside the
+	// primary's volume, and so would rolling either pod onto a template that
+	// requires spreading. The pair keeps serving, held, until a host can take
+	// the standby.
+	t.Run("holds colocated replicas while no other host can take the standby", func(t *testing.T) {
+		c := spreadFixtureOn(spread(), [2]string{"box-a", "box-a"}, []client.Object{box("box-a", true), box("box-b", false)})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+
+		inProgress, err := r.reconcileDataStorageResize(context.Background(), spread())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !inProgress {
+			t.Fatal("a colocated pair with nowhere to move the standby must stay held, or the required spread rolls a pod into Pending")
+		}
+		for ordinal := 0; ordinal < 2; ordinal++ {
+			if !exists(t, c, claim(ordinal, "40Gi")) || !exists(t, c, pod(ordinal, true)) {
+				t.Fatalf("ordinal %d must keep its volume and keep serving", ordinal)
+			}
+		}
+	})
+
+	// A held move keeps the resize in flight, so a requested image never reaches
+	// the pods. The control plane's rollout gate must see that as an operator
+	// hold, not a failing image, or it pauses the whole fleet at the wave
+	// deadline (production eu-west, 2026-11-30). A move that can proceed is not
+	// a hold, and the hold clears once it can.
+	t.Run("publishes a held move as an image hold while the image waits on it", func(t *testing.T) {
+		build := func(boxB bool) (client.Client, *kurav1alpha1.KuraInstance) {
+			instance := spread()
+			instance.Spec.Image = "ghcr.io/tuist/kura:new"
+			instance.Status.ObservedImage = "ghcr.io/tuist/kura:old"
+			objects := []client.Object{instance, sts("40Gi"), pod(0, true), pod(1, true), primaryService(1), box("box-a", true), box("box-b", boxB)}
+			objects = append(objects, boundOn(0, "box-a")...)
+			objects = append(objects, boundOn(1, "box-a")...)
+			c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).
+				WithStatusSubresource(&corev1.PersistentVolumeClaim{}, &kurav1alpha1.KuraInstance{}).Build()
+			return c, instance
+		}
+		publish := func(c client.Client, r *KuraInstanceReconciler) *kurav1alpha1.KuraInstance {
+			live := &kurav1alpha1.KuraInstance{}
+			if err := c.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.reconcileDataStorageResize(context.Background(), live); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.publishResizeStatus(context.Background(), live, nil, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
+				t.Fatal(err)
+			}
+			return live
+		}
+
+		c, _ := build(false)
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+		if got := publish(c, r).Status.ImageHold; got != imageHoldReplicaMoveHeld {
+			t.Fatalf("expected %q while the standby has nowhere to move, got %q", imageHoldReplicaMoveHeld, got)
+		}
+
+		// The same instance once a host can take the standby: the move runs,
+		// so nothing is held and the previous hold is withdrawn.
+		movable, _ := build(true)
+		live := &kurav1alpha1.KuraInstance{}
+		if err := movable.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
+			t.Fatal(err)
+		}
+		live.Status.ImageHold = imageHoldReplicaMoveHeld
+		if err := movable.Status().Update(context.Background(), live); err != nil {
+			t.Fatal(err)
+		}
+		r.Client = movable
+		if got := publish(movable, r).Status.ImageHold; got != "" {
+			t.Fatalf("expected the hold withdrawn once the standby can move, got %q", got)
+		}
+
+		// Another hold the controller already published wins.
+		other, _ := build(false)
+		live = &kurav1alpha1.KuraInstance{}
+		if err := other.Get(context.Background(), types.NamespacedName{Name: instanceName, Namespace: namespace}, live); err != nil {
+			t.Fatal(err)
+		}
+		live.Status.ImageHold = imageHoldSpreadUnplaceable
+		if err := other.Status().Update(context.Background(), live); err != nil {
+			t.Fatal(err)
+		}
+		r.Client = other
+		if got := publish(other, r).Status.ImageHold; got != imageHoldSpreadUnplaceable {
+			t.Fatalf("expected the spread hold kept, got %q", got)
+		}
+	})
+
+	// A hold can last as long as a region has one host, and the instance is
+	// reconciled every few seconds, so the hold is reported when it starts,
+	// not on every pass.
+	t.Run("reports a held rebuild once while it stays held", func(t *testing.T) {
+		c := spreadFixtureOn(spread(), [2]string{"box-a", "box-a"}, []client.Object{box("box-a", true), box("box-b", false)})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+		var messages []string
+		ctx := log.IntoContext(context.Background(), funcr.New(func(prefix, args string) { messages = append(messages, args) }, funcr.Options{}))
+
+		holds := func() int {
+			count := 0
+			for _, message := range messages {
+				if strings.Contains(message, "holding a Kura data volume rebuild") {
+					count++
+				}
+			}
+			return count
+		}
+		for range 3 {
+			if _, err := r.reconcileDataStorageResize(ctx, spread()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := holds(); got != 1 {
+			t.Fatalf("expected the hold to be reported once over three passes, got %d", got)
+		}
+
+		// Once the hold ends, a later hold is news again.
+		r.Client = spreadFixture(spread(), [2]string{"box-a", "box-b"})
+		if _, err := r.reconcileDataStorageResize(ctx, spread()); err != nil {
+			t.Fatal(err)
+		}
+		r.Client = c
+		if _, err := r.reconcileDataStorageResize(ctx, spread()); err != nil {
+			t.Fatal(err)
+		}
+		if got := holds(); got != 2 {
+			t.Fatalf("expected a hold that ended and came back to be reported again, got %d reports", got)
+		}
+	})
+
+	// A Ready host is not a landing spot if its disk is already reserved: the
+	// standby's replacement would sit Pending for want of tuist.dev/kura-disk
+	// while its warm volume is already gone. Only kura pods request that
+	// resource, so the instance's namespace holds every reservation.
+	t.Run("holds the standby while no other host has disk for it", func(t *testing.T) {
+		lvm := func() *kurav1alpha1.KuraInstance {
+			instance := spread()
+			instance.Spec.DiskResource = string(kuraDiskResource)
 			return instance
 		}
-		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-			fenced(), stsOnClass(localPathStorageClass, "40Gi"),
-			claimOnClass(localPathStorageClass, 0, "40Gi"), claimOnClass(localPathStorageClass, 1, "40Gi"),
-			pod(0, true), pod(1, true),
-		).Build()
-		r := &KuraInstanceReconciler{Client: c, Scheme: scheme}
+		withDisk := func(name, allocatable string) *corev1.Node {
+			node := box(name, true)
+			node.Status.Allocatable = corev1.ResourceList{kuraDiskResource: resource.MustParse(allocatable)}
+			return node
+		}
+		tenant := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: "kura-other-0", Namespace: namespace},
+			Spec: corev1.PodSpec{NodeName: "box-b", Containers: []corev1.Container{{
+				Name:      kuraContainerName,
+				Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{kuraDiskResource: resource.MustParse("80Gi")}},
+			}}},
+		}
+		for _, tc := range []struct {
+			name       string
+			boxB       string
+			expectHeld bool
+		}{
+			{name: "full", boxB: "100Gi", expectHeld: true},
+			{name: "room", boxB: "200Gi", expectHeld: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				c := spreadFixtureOn(lvm(), [2]string{"box-a", "box-a"}, []client.Object{withDisk("box-a", "500Gi"), withDisk("box-b", tc.boxB), tenant})
+				r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+				volumes, err := r.colocatedVolumes(context.Background(), lvm())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(volumes) != 1 || volumes[0].held != tc.expectHeld {
+					t.Fatalf("expected one colocated standby with held=%v, got %+v", tc.expectHeld, volumes)
+				}
+				if _, err := r.reconcileDataStorageResize(context.Background(), lvm()); err != nil {
+					t.Fatal(err)
+				}
+				if tc.expectHeld && (!exists(t, c, claim(0, "40Gi")) || !exists(t, c, pod(0, true))) {
+					t.Fatal("the standby must keep its volume while no host has disk for its replacement")
+				}
+			})
+		}
+	})
 
-		inProgress, err := r.reconcileDataStorageResize(context.Background(), fenced())
+	t.Run("rebuilds the standby's volume off the primary's host when spread is required", func(t *testing.T) {
+		c := spreadFixture(spread(), [2]string{"box-a", "box-a"})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+
+		inProgress, err := r.reconcileDataStorageResize(context.Background(), spread())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !inProgress {
+			t.Fatal("expected the colocated standby to be rebuilt")
+		}
+		if exists(t, c, claim(0, "40Gi")) || exists(t, c, pod(0, true)) {
+			t.Fatal("expected the standby, ordinal 0, to be taken for rebuild")
+		}
+		if !exists(t, c, claim(1, "40Gi")) || !exists(t, c, pod(1, true)) {
+			t.Fatal("the primary, ordinal 1, must keep its volume and keep serving")
+		}
+	})
+
+	t.Run("leaves replicas already on separate hosts alone", func(t *testing.T) {
+		c := spreadFixture(spread(), [2]string{"box-a", "box-b"})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+
+		inProgress, err := r.reconcileDataStorageResize(context.Background(), spread())
 		if err != nil {
 			t.Fatal(err)
 		}
 		if inProgress {
-			t.Fatal("a fenced instance's storage is not replaced by the resize path")
+			t.Fatal("replicas on separate hosts need no rebuild")
 		}
-		held, err := r.reconcileStaleDataStorage(context.Background(), fenced())
+	})
+
+	t.Run("leaves colocated replicas alone without a spread requirement", func(t *testing.T) {
+		c := spreadFixture(instance("40Gi"), [2]string{"box-a", "box-a"})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+
+		inProgress, err := r.reconcileDataStorageResize(context.Background(), instance("40Gi"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !held {
-			t.Fatal("expected the stale path to hold a fenced class change")
+		if inProgress {
+			t.Fatal("co-location is the default placement and needs no rebuild")
 		}
-		if !exists(t, c, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace}}) {
-			t.Fatal("expected StatefulSet retained")
+	})
+
+	// A bound local volume on a host the selector no longer matches, after a
+	// region's pool changes or a host leaves it, strands its next pod Pending:
+	// the pod must land beside the volume and the selector forbids it. The
+	// standby there is rebuilt on a selected host; the primary keeps serving.
+	selected := func() *kurav1alpha1.KuraInstance {
+		instance := instance("40Gi")
+		instance.Spec.NodeSelector = map[string]string{"node.cluster.x-k8s.io/pool": "kura-test"}
+		return instance
+	}
+	outside := func(name string) *corev1.Node {
+		node := box(name, true)
+		node.Labels["node.cluster.x-k8s.io/pool"] = "kura-other"
+		return node
+	}
+
+	t.Run("rebuilds a volume left on a host outside the node selector", func(t *testing.T) {
+		c := spreadFixtureOn(selected(), [2]string{"box-old", "box-a"}, []client.Object{box("box-a", true), outside("box-old")})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+
+		inProgress, err := r.reconcileDataStorageResize(context.Background(), selected())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !inProgress {
+			t.Fatal("expected the unselected volume to be rebuilt")
+		}
+		if exists(t, c, claim(0, "40Gi")) || exists(t, c, pod(0, true)) {
+			t.Fatal("expected ordinal 0, on the unselected host, to be taken for rebuild")
+		}
+		if !exists(t, c, claim(1, "40Gi")) || !exists(t, c, pod(1, true)) {
+			t.Fatal("the primary, on a selected host, must keep its volume and keep serving")
+		}
+	})
+
+	t.Run("holds a volume outside the node selector while no selected host can take it", func(t *testing.T) {
+		c := spreadFixtureOn(selected(), [2]string{"box-old", "box-a"}, []client.Object{box("box-a", false), outside("box-old")})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+
+		inProgress, err := r.reconcileDataStorageResize(context.Background(), selected())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !inProgress {
+			t.Fatal("an unselected volume with nowhere to go must keep the rollout held")
 		}
 		for ordinal := 0; ordinal < 2; ordinal++ {
 			if !exists(t, c, claim(ordinal, "40Gi")) || !exists(t, c, pod(ordinal, true)) {
-				t.Fatalf("ordinal %d must be retained for explicit recovery", ordinal)
+				t.Fatalf("ordinal %d must keep its volume and keep serving", ordinal)
 			}
+		}
+	})
+
+	t.Run("leaves volumes on selected hosts alone", func(t *testing.T) {
+		c := spreadFixtureOn(selected(), [2]string{"box-a", "box-b"}, []client.Object{box("box-a", true), box("box-b", true), outside("box-old")})
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme, RuntimeStatusClient: backfill(backfillCycleComplete, backfillCycleComplete)}
+
+		inProgress, err := r.reconcileDataStorageResize(context.Background(), selected())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if inProgress {
+			t.Fatal("volumes on selected hosts need no rebuild")
 		}
 	})
 }
@@ -2837,82 +3149,6 @@ func legacyPeerServiceForTest(instance *kurav1alpha1.KuraInstance, host string) 
 		},
 		Annotations: map[string]string{externalDNSHostnameAnnotation: host},
 	}}
-}
-
-func TestKuraInstanceReconcileStaleStoragePreservesOldVolume(t *testing.T) {
-	ctx := context.Background()
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := kurav1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-
-	replicas := int32(1)
-	instance := &kurav1alpha1.KuraInstance{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:       "kura-tuist-eu-1",
-			Namespace:  "kura",
-			Finalizers: []string{KuraInstanceFinalizer},
-		},
-		Spec: kurav1alpha1.KuraInstanceSpec{
-			ServingMode:      servingMode,
-			AccountHandle:    "tuist",
-			TenantID:         "tuist",
-			Region:           "eu",
-			Image:            "ghcr.io/tuist/kura:0.5.3",
-			Replicas:         &replicas,
-			StorageSize:      "20Gi",
-			StorageClassName: "scw-local-nvme",
-		},
-	}
-	sts := &appsv1.StatefulSet{
-		ObjectMeta: metav1.ObjectMeta{Name: instance.Name, Namespace: instance.Namespace},
-		Spec: appsv1.StatefulSetSpec{
-			Replicas:             &replicas,
-			Selector:             &metav1.LabelSelector{MatchLabels: selectorLabels(instance)},
-			Template:             podTemplate(instance, "", "production", "", false, false, false),
-			VolumeClaimTemplates: []corev1.PersistentVolumeClaim{dataVolumeClaim(instance)},
-		},
-	}
-	oldClass := "hcloud-volumes"
-	pvc := dataPersistentVolumeClaim(instance, 0, "200Gi")
-	pvc.Spec.StorageClassName = &oldClass
-	pvc.Spec.VolumeName = "pvc-hcloud-old"
-	pvc.Status.Phase = corev1.ClaimBound
-	pv := &corev1.PersistentVolume{
-		ObjectMeta: metav1.ObjectMeta{Name: "pvc-hcloud-old"},
-		Spec: corev1.PersistentVolumeSpec{
-			PersistentVolumeReclaimPolicy: corev1.PersistentVolumeReclaimRetain,
-		},
-	}
-
-	reconciler := &KuraInstanceReconciler{
-		Client: fake.NewClientBuilder().
-			WithScheme(scheme).
-			WithObjects(instance, sts, pvc, pv).
-			WithStatusSubresource(instance).
-			Build(),
-		Scheme: scheme,
-	}
-
-	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: types.NamespacedName{Name: instance.Name, Namespace: instance.Namespace}}); err != nil {
-		t.Fatal(err)
-	}
-
-	updatedPV := &corev1.PersistentVolume{}
-	if err := reconciler.Get(ctx, types.NamespacedName{Name: pv.Name}, updatedPV); err != nil {
-		t.Fatal(err)
-	}
-	if got := updatedPV.Spec.PersistentVolumeReclaimPolicy; got != corev1.PersistentVolumeReclaimRetain {
-		t.Fatalf("expected stale data PV retained, got %q", got)
-	}
-	leftover := &corev1.PersistentVolumeClaim{}
-	err := reconciler.Get(ctx, types.NamespacedName{Name: pvc.Name, Namespace: pvc.Namespace}, leftover)
-	if err != nil {
-		t.Fatalf("expected stale data PVC to survive, got err=%v", err)
-	}
 }
 
 func TestKuraInstanceSpecSupportsLocalWorkloadOverrides(t *testing.T) {
@@ -4171,6 +4407,47 @@ func TestReconcileStaleDataStorage(t *testing.T) {
 		}
 	})
 
+	// With replicas on separate hosts, losing one host must not take the
+	// survivor's copy with it: only the lost ordinal's claim and pod go, and
+	// the StatefulSet recreates that one replica, which refills from the
+	// survivor. A full recreate here would turn a host loss the spread was
+	// meant to survive into an empty cache.
+	t.Run("replaces only the replica whose node is gone when a sibling survives", func(t *testing.T) {
+		two := newInstance()
+		two.Spec.Replicas = ptr(int32(2))
+		claimOn := func(ordinal int, volume string) *corev1.PersistentVolumeClaim {
+			claim := boundPVC("scw-local-nvme", volume)
+			claim.Name = fmt.Sprintf("data-%s-%d", instanceName, ordinal)
+			return claim
+		}
+		podNamed := func(ordinal int) *corev1.Pod {
+			return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-%d", instanceName, ordinal), Namespace: namespace}}
+		}
+		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
+			two, newSTS(),
+			claimOn(0, "pv-0"), pvPinnedTo("pv-0", "dead-node"), podNamed(0),
+			claimOn(1, "pv-1"), pvPinnedTo("pv-1", "live-node"), node("live-node"), podNamed(1),
+		).Build()
+		r := &KuraInstanceReconciler{Client: c, Scheme: scheme}
+
+		inProgress, err := r.reconcileStaleDataStorage(context.Background(), two)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !inProgress {
+			t.Fatal("expected the lost replica's replacement to be in progress")
+		}
+		if exists(t, c, claimOn(0, "pv-0")) || exists(t, c, podNamed(0)) {
+			t.Fatal("expected the lost replica's claim and pod deleted")
+		}
+		if !exists(t, c, claimOn(1, "pv-1")) || !exists(t, c, podNamed(1)) {
+			t.Fatal("the surviving replica's claim and pod must be kept")
+		}
+		if !exists(t, c, newSTS()) {
+			t.Fatal("the StatefulSet must be kept so it recreates only the lost replica")
+		}
+	})
+
 	t.Run("ignores an unbound PVC on the correct storage class", func(t *testing.T) {
 		pending := &corev1.PersistentVolumeClaim{
 			ObjectMeta: metav1.ObjectMeta{Name: pvcName, Namespace: namespace},
@@ -4187,106 +4464,6 @@ func TestReconcileStaleDataStorage(t *testing.T) {
 			t.Fatalf("a pending PVC on the desired storage class is not stale, got reason %q", reason)
 		}
 	})
-}
-
-func TestReconcileFencedStaleDataStorage(t *testing.T) {
-	scheme := runtime.NewScheme()
-	if err := clientgoscheme.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-	if err := kurav1alpha1.AddToScheme(scheme); err != nil {
-		t.Fatal(err)
-	}
-
-	const (
-		instanceName = "kura-acme-scw-fr-par"
-		namespace    = "kura"
-	)
-	pvcName := "data-" + instanceName + "-0"
-
-	newInstance := func() *kurav1alpha1.KuraInstance {
-		return &kurav1alpha1.KuraInstance{
-			ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace},
-			Spec: kurav1alpha1.KuraInstanceSpec{
-				ServingMode:      servingMode,
-				Replicas:         ptr(int32(1)),
-				StorageClassName: "scw-local-nvme",
-			},
-		}
-	}
-	newSTS := func() *appsv1.StatefulSet {
-		return &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace}}
-	}
-	boundPVC := func(storageClass, volumeName string) *corev1.PersistentVolumeClaim {
-		sc := storageClass
-		return &corev1.PersistentVolumeClaim{
-			ObjectMeta: metav1.ObjectMeta{Name: pvcName, Namespace: namespace},
-			Spec:       corev1.PersistentVolumeClaimSpec{StorageClassName: &sc, VolumeName: volumeName},
-			Status:     corev1.PersistentVolumeClaimStatus{Phase: corev1.ClaimBound},
-		}
-	}
-	pvPinnedTo := func(name, hostname string) *corev1.PersistentVolume {
-		return &corev1.PersistentVolume{
-			ObjectMeta: metav1.ObjectMeta{Name: name},
-			Spec: corev1.PersistentVolumeSpec{NodeAffinity: &corev1.VolumeNodeAffinity{Required: &corev1.NodeSelector{
-				NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{{
-					Key: corev1.LabelHostname, Operator: corev1.NodeSelectorOpIn, Values: []string{hostname},
-				}}}},
-			}}},
-		}
-	}
-
-	exists := func(t *testing.T, c interface {
-		Get(context.Context, types.NamespacedName, client.Object, ...client.GetOption) error
-	}, obj client.Object) bool {
-		t.Helper()
-		err := c.Get(context.Background(), types.NamespacedName{Name: obj.GetName(), Namespace: obj.GetNamespace()}, obj)
-		if err == nil {
-			return true
-		}
-		if apierrors.IsNotFound(err) {
-			return false
-		}
-		t.Fatalf("unexpected get error: %v", err)
-		return false
-	}
-
-	t.Run("holds on storage class drift", func(t *testing.T) {
-		c := fake.NewClientBuilder().WithScheme(scheme).
-			WithObjects(newInstance(), newSTS(), boundPVC("scw-bssd", "pv-old")).Build()
-		r := &KuraInstanceReconciler{Client: c, Scheme: scheme}
-		inProgress, err := r.reconcileStaleDataStorage(context.Background(), newInstance())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !inProgress {
-			t.Fatal("expected recreate in progress for storage-class drift")
-		}
-		if !exists(t, c, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: instanceName, Namespace: namespace}}) {
-			t.Fatal("expected StatefulSet retained")
-		}
-		if !exists(t, c, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: pvcName, Namespace: namespace}}) {
-			t.Fatal("expected data PVC retained")
-		}
-	})
-
-	t.Run("holds on node-orphaned volume", func(t *testing.T) {
-		c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(
-			newInstance(), newSTS(), boundPVC("scw-local-nvme", "pv-1"), pvPinnedTo("pv-1", "dead-node"),
-		).Build()
-		r := &KuraInstanceReconciler{Client: c, Scheme: scheme}
-		inProgress, err := r.reconcileStaleDataStorage(context.Background(), newInstance())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !inProgress {
-			t.Fatal("expected recreate in progress for a volume pinned to a missing node")
-		}
-		if !exists(t, c, &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: pvcName, Namespace: namespace}}) {
-			t.Fatal("expected data PVC retained")
-		}
-	})
-
 }
 
 func TestRuntimeStatusDecodesTheBackfillWireContract(t *testing.T) {
@@ -5574,5 +5751,122 @@ func TestRolloutStatusOnDelete(t *testing.T) {
 				t.Fatal("rollout observation changed StatefulSet")
 			}
 		})
+	}
+}
+
+type slowRuntimeStatusClient struct{ delay time.Duration }
+
+func (c slowRuntimeStatusClient) Status(ctx context.Context, pod corev1.Pod) (runtimeStatus, error) {
+	time.Sleep(c.delay)
+	return runtimeStatus{}, fmt.Errorf("unreachable")
+}
+
+// A reconcile waits on pods, the API server, Route53 and the stable host in
+// sequence, and the workers are bounded, so a slow step delays every instance.
+// The completion line says where the pass spent its time.
+func TestKuraInstanceReconcileReportsWhereThePassSpentItsTime(t *testing.T) {
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := kurav1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	instance := &kurav1alpha1.KuraInstance{
+		ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1", Namespace: "kura"},
+		Spec: kurav1alpha1.KuraInstanceSpec{
+			AccountHandle:    "tuist",
+			TenantID:         "tuist",
+			Region:           "eu",
+			Image:            "ghcr.io/tuist/kura:0.5.2",
+			PublicHost:       "tuist-eu-1.kura.tuist.dev",
+			IngressClassName: "kura-eu-west",
+			StorageClassName: "hcloud-volumes",
+		},
+	}
+	sharedSecret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: sharedSecretsName, Namespace: instance.Namespace}}
+	pods := []client.Object{}
+	for ordinal := 0; ordinal < 2; ordinal++ {
+		pods = append(pods, &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-%d", instance.Name, ordinal), Namespace: instance.Namespace, Labels: selectorLabels(instance)},
+			Status:     corev1.PodStatus{PodIP: fmt.Sprintf("10.0.0.%d", ordinal+1)},
+		})
+	}
+	const delay = 40 * time.Millisecond
+	reconciler := &KuraInstanceReconciler{
+		Client:              fake.NewClientBuilder().WithScheme(scheme).WithObjects(append(pods, instance, sharedSecret)...).WithStatusSubresource(instance).Build(),
+		Scheme:              scheme,
+		RuntimeStatusClient: slowRuntimeStatusClient{delay: delay},
+	}
+	var completions []string
+	ctx := log.IntoContext(context.Background(), funcr.New(func(prefix, args string) {
+		if strings.Contains(args, "reconciled Kura instance") {
+			completions = append(completions, args)
+		}
+	}, funcr.Options{}))
+
+	if _, err := reconciler.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(instance)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(completions) != 1 {
+		t.Fatalf("expected one completion line, got %d", len(completions))
+	}
+	fields := map[string]float64{}
+	for _, key := range []string{"totalMs", "statusPollMs", "statusPolls", "statusPollWaitMs"} {
+		match := regexp.MustCompile(`"` + key + `"=([0-9.]+)`).FindStringSubmatch(completions[0])
+		if match == nil {
+			t.Fatalf("completion line has no %s: %s", key, completions[0])
+		}
+		fields[key], _ = strconv.ParseFloat(match[1], 64)
+	}
+	polls := fields["statusPolls"]
+	if polls < 2 {
+		t.Fatalf("expected both pods' status polls to be counted, got %v", polls)
+	}
+	if fields["statusPollMs"] < polls*float64(delay.Milliseconds()) {
+		t.Fatalf("expected %v polls of %v to account for at least %vms, got %vms", polls, delay, polls*float64(delay.Milliseconds()), fields["statusPollMs"])
+	}
+	// The pods are polled together, so the pass waits for the slowest poll,
+	// not their sum.
+	if fields["statusPollWaitMs"] < float64(delay.Milliseconds()) || fields["totalMs"] < fields["statusPollWaitMs"] {
+		t.Fatalf("expected the pass to wait at least %v for the polls and no longer than its total %vms, waited %vms", delay, fields["totalMs"], fields["statusPollWaitMs"])
+	}
+}
+
+// rendezvousRuntimeStatusClient answers only once every expected pod's poll is
+// in flight, so polls made one after another time out.
+type rendezvousRuntimeStatusClient struct {
+	arrived *sync.WaitGroup
+}
+
+func (c rendezvousRuntimeStatusClient) Status(ctx context.Context, pod corev1.Pod) (runtimeStatus, error) {
+	c.arrived.Done()
+	all := make(chan struct{})
+	go func() { c.arrived.Wait(); close(all) }()
+	select {
+	case <-all:
+		return runtimeStatus{Ready: true, State: "serving"}, nil
+	case <-time.After(time.Second):
+		return runtimeStatus{}, fmt.Errorf("polled alone")
+	}
+}
+
+// Each status poll is a round trip to the pod's region, so an instance's pods
+// are polled together rather than one after another.
+func TestRuntimeStatusPollsOfAnInstanceRunTogether(t *testing.T) {
+	instance := &kurav1alpha1.KuraInstance{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1", Namespace: "kura"}}
+	pods := []corev1.Pod{
+		{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1-0", Namespace: "kura"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "kura-tuist-eu-1-1", Namespace: "kura"}},
+	}
+	arrived := &sync.WaitGroup{}
+	arrived.Add(len(pods))
+	r := &KuraInstanceReconciler{RuntimeStatusClient: rendezvousRuntimeStatusClient{arrived: arrived}}
+
+	samples := r.sampleRuntimeStatuses(context.Background(), instance, pods)
+	for _, pod := range pods {
+		if _, ok := samples[pod.Name]; !ok {
+			t.Fatalf("pod %s was not sampled while the other pod's poll was in flight", pod.Name)
+		}
 	}
 }

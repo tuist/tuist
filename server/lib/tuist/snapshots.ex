@@ -47,6 +47,7 @@ defmodule Tuist.Snapshots do
   alias Tuist.Snapshots.Thumbnail
   alias Tuist.Snapshots.Workers.CheckRunWorker
   alias Tuist.Snapshots.Workers.ProcessBuildWorker
+  alias Tuist.Snapshots.Workers.StoreThumbnailsWorker
   alias Tuist.Storage
 
   require Logger
@@ -221,15 +222,25 @@ defmodule Tuist.Snapshots do
     "#{String.downcase(project.account.name)}/#{String.downcase(project.name)}/snapshots/thumbnails/#{content_hash}.webp"
   end
 
-  # The library shows the default branch's images, so its builds store a
-  # thumbnail of each image whose content their baseline didn't already
-  # have; thumbnails are content-addressed like blobs, so each is rendered
-  # once. A failure only costs the grid a full-size image.
-  defp store_thumbnails(project, compared) do
-    compared
-    |> Enum.reject(fn {image, attrs} -> image.content_hash == attrs[:baseline_content_hash] end)
-    |> Enum.map(fn {image, _attrs} -> image.content_hash end)
-    |> Enum.uniq()
+  @doc """
+  The library shows the default branch's images, so once one of its builds
+  is processed, `StoreThumbnailsWorker` stores a thumbnail of each image whose
+  content the baseline didn't already have; thumbnails are content-addressed
+  like blobs, so each is rendered once. Rendering runs after the verdict
+  because the CLI waits for the verdict and not for thumbnails: a missing
+  thumbnail only costs the grid a full-size image.
+  """
+  def store_thumbnails(%Build{} = build) do
+    project = Repo.preload(build, project: :account).project
+
+    from(i in Image,
+      where:
+        i.build_id == ^build.id and not is_nil(i.content_hash) and
+          (is_nil(i.baseline_content_hash) or i.content_hash != i.baseline_content_hash),
+      distinct: true,
+      select: i.content_hash
+    )
+    |> Repo.all()
     |> Task.async_stream(&store_thumbnail(project, &1), max_concurrency: 8, timeout: 120_000, on_timeout: :kill_task)
     |> Stream.run()
   end
@@ -590,10 +601,17 @@ defmodule Tuist.Snapshots do
           Map.new(Repo.all(from(i in Image, where: i.build_id == ^baseline.id and i.status != "removed")), &{&1.name, &1}),
         else: %{}
 
+    # Each image's baseline is looked up before spawning: a closure over
+    # `baseline_images` copied the whole map into every task, which took
+    # seconds for thousands of images even when none needed a diff.
     compared =
       images
-      |> Task.async_stream(&compare_image(project, build, &1, Map.get(baseline_images, &1.name)),
-        max_concurrency: 8,
+      |> Enum.map(&{&1, Map.get(baseline_images, &1.name)})
+      |> Task.async_stream(fn {image, baseline} -> compare_image(project, build, image, baseline) end,
+        # A changed image waits on two downloads and an upload more than on
+        # the CPU, so 16 at a time keeps the processor busy: 50 iPhone-size
+        # diffs with 100 ms storage latency took 3.1 s at 8 and 1.9 s at 16.
+        max_concurrency: 16,
         timeout: 120_000
       )
       |> Enum.map(fn {:ok, result} -> result end)
@@ -609,12 +627,10 @@ defmodule Tuist.Snapshots do
 
     {compared, removed} = detect_renames(compared, missing)
 
-    if build.git_branch == project.default_branch, do: store_thumbnails(project, compared)
-
     now = DateTime.truncate(DateTime.utc_now(), :second)
 
     fn ->
-      Enum.each(compared, fn {image, attrs} -> image |> Image.comparison_changeset(attrs) |> Repo.update!() end)
+      write_comparisons(compared, now)
 
       Repo.delete_all(from(i in Image, where: i.id in ^Enum.map(placeholders, & &1.id)))
 
@@ -685,10 +701,60 @@ defmodule Tuist.Snapshots do
 
       build = inherit_approval(build, project)
       enqueue_check_run(build)
+
+      if build.git_branch == project.default_branch,
+        do: %{build_id: build.id} |> StoreThumbnailsWorker.new() |> Oban.insert!()
+
       build
     end
     |> Repo.transaction()
     |> tap(fn {:ok, build} -> refresh_commit(project, build.git_commit_sha) end)
+  end
+
+  # One UPDATE per thousand images rather than one per image: the transaction
+  # holds its connection while it writes, and thousands of round trips took it
+  # past the 15-second transaction timeout, failing large builds.
+  defp write_comparisons(compared, now) do
+    compared
+    |> Enum.chunk_every(1_000)
+    |> Enum.each(fn chunk ->
+      column = fn key -> Enum.map(chunk, fn {_image, attrs} -> attrs[key] end) end
+      ids = Enum.map(chunk, fn {image, _attrs} -> Ecto.UUID.dump!(image.id) end)
+
+      Repo.update_all(
+        from(i in Image,
+          join:
+            v in fragment(
+              """
+              SELECT * FROM unnest(?::uuid[], ?::text[], ?::text[], ?::integer[], ?::integer[], ?::float8[], ?::text[], ?::text[])
+                AS v(id, status, baseline_content_hash, baseline_width, baseline_height, diff_ratio, diff_key, renamed_from)
+              """,
+              ^ids,
+              ^column.(:status),
+              ^column.(:baseline_content_hash),
+              ^column.(:baseline_width),
+              ^column.(:baseline_height),
+              ^column.(:diff_ratio),
+              ^column.(:diff_key),
+              ^column.(:renamed_from)
+            ),
+          on: i.id == v.id,
+          update: [
+            set: [
+              status: v.status,
+              baseline_content_hash: v.baseline_content_hash,
+              baseline_width: v.baseline_width,
+              baseline_height: v.baseline_height,
+              diff_ratio: v.diff_ratio,
+              diff_key: v.diff_key,
+              renamed_from: v.renamed_from,
+              updated_at: ^now
+            ]
+          ]
+        ),
+        []
+      )
+    end)
   end
 
   # An image that was removed and an added one with exactly its content are a

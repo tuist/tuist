@@ -61,6 +61,8 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   rootfstype=ext4 init=/sbin/sbx-init sbx.dns=<ip,ip> sbx.hostname=<name>`.
   `sbx.dns` is comma separated and falls back to `1.1.1.1`; `sbx.hostname`
   falls back to `sandbox`.
+- With `TOOLS_DRIVE` the kernel also gets `initrd` and the read-only tools
+  drive (see "Tools drive"); `root=` and `init=` then pass through `sbx-boot`.
 - `/dev/vda` is the rootfs. `/dev/vdb` is the workspace disk: attached but not
   mounted when the template snapshot is taken. `sbx-init` never touches it.
 - `configure` over vsock owns `/dev/vdb`. With `format_workspace: true` it
@@ -70,6 +72,9 @@ accepts sandbox identity tokens at `/mcp` for anyone who adds it themselves.
   it alone. The flush is there because the block layer may still hold zero
   sectors it cached from the empty template disk before the sandbox's own disk
   file was substituted under the same device.
+- `configure` logs a failure to write `/etc/hostname`, `/etc/hosts` or
+  `/etc/resolv.conf` (a guest can fill its root disk) and goes on to the
+  neighbours and the workspace, so a full root disk never stops a resume.
 - `/dev/vdc`, when sandboxd attaches one, is a private clone of a runner-cache
   volume (or, in a template snapshot built with `CACHE_DRIVE_IN_TEMPLATE`, a
   blank 1 MiB placeholder). After the workspace, `configure` runs `BLKFLSBUF`
@@ -134,15 +139,80 @@ image's `runner`), adds `builder` on 2000 and `user`'s passwordless sudo, and
 writes the image's `ENV` to `/etc/profile.d/00-image-env.sh`, since a rootfs
 has no image config. Install the result with the same `TEMPLATE_NAME`.
 
-The `ci` template is built this way from the Linux runner image pinned by
+The `ci` template is built from the Linux runner image pinned by
 digest in `ci-guest-image`. `sandbox-image.yml` publishes it with every
 template tag as `<tag>-ci`; the file is part of the template's source, so
 bumping it publishes a new tag, and a published tag never changes (a node
 keeps a tag it already installed). `sandboxes.ciTemplate.enabled` adds a
 second init container to the installer that seeds it under
-`templates/ci/<tag>` with its own `ROOTFS_SIZE`. `validate-ci-template.sh` in
+`templates/ci/<tag>` with its own `ROOTFS_SIZE` (`sandboxes.ciTemplate.rootfsGiB`,
+16: the server reserves a template's full rootfs size against the node's disk
+budget for each sandbox, and 30 fit one `ci` sandbox per canary node). Like
+any size change, a new one reaches nodes with the next template tag. `validate-ci-template.sh` in
 sandboxd boots the same pin on KVM (`sandbox-orbs-validation.yml`,
 `ci_template` input).
+
+## Tools drive
+
+The `tools` stage writes `tools.ext4`, a read-only ext4 drive labelled
+`sbx-tools` holding the guest binaries at their guest paths
+(`internal/toolsdrive.Files`), and `initrd`, a newc initramfs whose `/init` is
+`cmd/sbx-boot`. The template image carries both and the installer copies them
+beside `rootfs.ext4`. With sandboxd's `TOOLS_DRIVE`, the kernel runs `sbx-boot`
+first: it mounts the root from the command line, finds the drive by its label
+(only `vd*` disks; the cache drive shifts device numbers), binds each file
+read-only, `nosuid` and `nodev` over its rootfs path (creating a missing
+target), unmounts the drive, switches root and execs the command line's
+`init`. Without a drive, or when a step fails, it boots the rootfs's own init
+and says so on the console (`sbx-boot:` lines in `firecracker.log`).
+`configure` never mounts a disk labelled `sbx-tools` as the cache.
+The rootfs keeps its own copies of the binaries until every node boots this
+way; sbx-imagebuild still writes them. `validate-tools-drive.sh` in sandboxd
+deletes them from the rootfs and boots on KVM.
+
+## Image builder
+
+`cmd/sbx-imagebuild` (`internal/imagebuild`) makes the same `rootfs.ext4` and
+`metadata.json` as the `agents` and `rootfs` stages without running anything
+from the image, so it can be pointed at an image we did not build. It reads an
+OCI image layout holding one linux/amd64 image (gzip or uncompressed layers,
+every blob checked against its digest), flattens the layers in memory with
+overlay semantics (whiteouts, opaque directories, hard links, entries under
+symlinked directories such as `/sbin`), and resolves every path inside the
+tree, so no symlink in the image can reach the host: nothing is extracted. It
+then applies the guest contract as file edits (`contract.go`): the tools
+`guest-contract.sh` requires must exist and be executable, and `user`,
+`builder`, their homes from `/etc/skel`, subordinate ranges, the sudoers
+drop-in and the image's `ENV` (from its config, quoted as dash's `export -p`
+writes it) are written the way useradd and the script would. The guest
+binaries replace whatever the image has at their paths, root-owned. Device
+nodes are dropped; a `..` entry, a hard link to nothing, an image over
+`-max-content-gib` or `-max-entries`, or a missing contract piece fails with
+its name. The tree is written as one tar and formatted with `mkfs.ext4 -d`,
+sized as the `rootfs` stage sizes it, which needs e2fsprogs 1.47.1+ with
+libarchive: the Dockerfile's `imagebuild` stage (Debian trixie) carries it,
+the binaries and `template-prepare.sh`.
+`metadata.json` adds `image_digest`.
+
+`scripts/imagebuild-parity.sh` builds a template both ways and fails unless
+their inventories (`scripts/rootfs-inventory.py`: mode, owner, size, content
+hash, hard links, symlink targets and xattrs) match, apart from useradd's
+`passwd-`-style backups and `/etc/profile.d/00-image-env.sh`. That file is
+compared line by line: the Dockerfile's `export -p` also catches build ARGs a
+stage inherits from its parent stage and BuildKit's `OTEL_*` and
+`TRACEPARENT` for the build, which the builder rightly leaves out, so those
+are the only extra lines allowed. Then it packs the builder's rootfs into an
+installer image. `sandbox-orbs-validation.yml`'s `imagebuild` input runs it for the
+`default` and `ci` templates on a GitHub-hosted KVM runner and boots the result
+with `validate-firecracker.sh` and `validate-ci-template.sh`.
+
+Releases use the builder. `sandbox-image.yml` runs `scripts/imagebuild.sh`
+(OCI layout of the guest, then sbx-imagebuild) for both templates and builds
+the final stage with `TEMPLATE_SOURCE=imagebuild-template` and that output as
+the `imagebuild-template` build context; the final stage takes the kernel from
+the `kernel` stage either way. The `agents` and `rootfs` stages stay as the
+reference the parity check compares against and the default for a plain
+`docker build`.
 
 ## Template init container
 

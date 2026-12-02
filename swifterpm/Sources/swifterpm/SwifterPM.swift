@@ -160,12 +160,16 @@ public struct SwifterPM: Sendable {
                         packageDirectory: request.packageDirectory, scratchDirectory: request.scratchDirectory,
                         sharedCacheDirectory: request.cacheDirectory
                     ) {
-                        let result = try await RegistryDownloadLayout.withContext(
-                            packageDirectory: request.packageDirectory,
-                            registryConfigurationPath: request.registryConfigurationPath,
-                            defaultRegistryURL: request.defaultRegistryURL
+                        let result = try await CachePruner.retryingWhenOutOfSpace(
+                            cacheDirectory: request.cacheDirectory
                         ) {
-                            try await runResolution(request: request, preferResolvedFile: true)
+                            try await RegistryDownloadLayout.withContext(
+                                packageDirectory: request.packageDirectory,
+                                registryConfigurationPath: request.registryConfigurationPath,
+                                defaultRegistryURL: request.defaultRegistryURL
+                            ) {
+                                try await runResolution(request: request, preferResolvedFile: true)
+                            }
                         }
                         try await CachePruner.pruneAfterInstallation(
                             cacheDirectory: request.cacheDirectory, maxBytes: request.cacheMaxBytes
@@ -191,12 +195,16 @@ public struct SwifterPM: Sendable {
                         packageDirectory: request.packageDirectory, scratchDirectory: request.scratchDirectory,
                         sharedCacheDirectory: request.cacheDirectory
                     ) {
-                        let result = try await RegistryDownloadLayout.withContext(
-                            packageDirectory: request.packageDirectory,
-                            registryConfigurationPath: request.registryConfigurationPath,
-                            defaultRegistryURL: request.defaultRegistryURL
+                        let result = try await CachePruner.retryingWhenOutOfSpace(
+                            cacheDirectory: request.cacheDirectory
                         ) {
-                            try await runResolution(request: request, preferResolvedFile: false)
+                            try await RegistryDownloadLayout.withContext(
+                                packageDirectory: request.packageDirectory,
+                                registryConfigurationPath: request.registryConfigurationPath,
+                                defaultRegistryURL: request.defaultRegistryURL
+                            ) {
+                                try await runResolution(request: request, preferResolvedFile: false)
+                            }
                         }
                         try await CachePruner.pruneAfterInstallation(
                             cacheDirectory: request.cacheDirectory, maxBytes: request.cacheMaxBytes
@@ -217,12 +225,14 @@ public struct SwifterPM: Sendable {
                     packageDirectory: request.packageDirectory, scratchDirectory: request.scratchDirectory,
                     sharedCacheDirectory: request.cacheDirectory
                 ) {
-                    try await RegistryDownloadLayout.withContext(
-                        packageDirectory: request.packageDirectory,
-                        registryConfigurationPath: request.registryConfigurationPath,
-                        defaultRegistryURL: request.defaultRegistryURL
-                    ) {
-                        try await runRestore(request)
+                    try await CachePruner.retryingWhenOutOfSpace(cacheDirectory: request.cacheDirectory) {
+                        try await RegistryDownloadLayout.withContext(
+                            packageDirectory: request.packageDirectory,
+                            registryConfigurationPath: request.registryConfigurationPath,
+                            defaultRegistryURL: request.defaultRegistryURL
+                        ) {
+                            try await runRestore(request)
+                        }
                     }
                     try await CachePruner.pruneAfterInstallation(
                         cacheDirectory: request.cacheDirectory, maxBytes: request.cacheMaxBytes

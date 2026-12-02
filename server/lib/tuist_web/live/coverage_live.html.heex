@@ -142,8 +142,11 @@
             rows={@run_rows}
             row_navigate={
               fn run ->
-                url(
-                  ~p"/#{@selected_account.name}/#{@selected_project.name}/tests/test-runs/#{run.test_run_id}"
+                TestRunLive.href(
+                  @selected_account,
+                  @selected_project,
+                  run.test_run_id,
+                  @current_path_and_query
                 )
               end
             }

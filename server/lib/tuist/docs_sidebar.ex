@@ -311,7 +311,8 @@ defmodule Tuist.Docs.Sidebar do
                 label: "Generated Xcode project",
                 slug: "/en/guides/features/selective-testing/generated-xcode-project",
                 icon: "brand_apple"
-              }
+              },
+              %Item{label: "Gradle", slug: "/en/guides/features/selective-testing/gradle", icon: "brand_gradle"}
             ]
           },
           %Item{

@@ -446,19 +446,17 @@ selectively, like a pull request, and `coverage-complete`
 follows when unit and app passed and the acceptance run has finished. A nightly
 scheduled run tests main's head in full (`--no-selective-testing`) off the macOS
 peak, so coverage-based test selection always has a checkpoint at most a day old;
-keep at least one full run a day, because selection reads checkpoints only from full runs. The unit, app and acceptance tests record per-target evidence,
-which the CLI reads from Xcode's raw profiles: the server carries
-targets selective testing skipped only from runs that recorded evidence under
-the same hash: main's full runs
-for every selective run and a pull request's own runs for its later pushes.
-The CLI's unit test targets and the app's `TuistMenuBarTests` also
+keep at least one full run a day, because selection reads checkpoints only from full runs.
+The CLI's unit test targets and the app's `TuistMenuBarTests`
 link TestCoverageAttribution (as a dynamic framework), so their XCTest tests
-record per-test evidence: when a
-skipped target has no such same-hash run (or it fails the server's checks),
-those tests still carry one by one from the latest run whose executed files
-match, and so do tests skipped by identifier (`--skip-test-targets`,
+record per-test evidence: the server carries the tests of
+targets selective testing skipped from runs that recorded it under
+the same hash (main's full runs
+for every selective run and a pull request's own runs for its later pushes),
+or else one by one from the latest run whose executed files
+match, and so it does for tests skipped by identifier (`--skip-test-targets`,
 `-skip-testing`). Acceptance and Swift Testing tests have no per-test evidence,
-so in those cases they stay gaps (`not_linked`).
+so when skipped they stay gaps (`not_linked` or `no_evidence`).
 Quarantined tests are outside the figure either way. On main a run in progress
 finishes and only the newest push waits behind it, so pushes in between are never
 run and their changes land in the next run's diff; a new push to a
@@ -617,7 +615,7 @@ reachability, Kura auth, the Kura data path, Xcode cache setup or remote
 cache hits break. Its scripts and fixture live in `scripts/runners-acceptance/`.
 The deploy cascade's `runners-acceptance` job runs it against canary through
 `gate.sh` and gates `production` on it; the hourly schedule runs it against
-production's rented fleet, the alder rack and the Linux pool.
+production's alder rack and Linux pool.
 Canary's macOS probe runs on ber1-runner-b02, which production lends canary
 (see "Lending a host to another env" in `infra/rack-nodes/AGENTS.md`); its
 jobs take canary's public cache, so the rack-local cache on ber1-store-a is

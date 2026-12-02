@@ -59,7 +59,9 @@ defmodule Tuist.Sandboxes.Query do
 
     with :ok <- limit_creates(account),
          {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
-         attrs = if(source, do: Map.put(attrs, :repository, source.repository), else: attrs),
+         # The source's template is the one its snapshot was saved on (a
+         # bundle's, for an Xcode a bundle holds), which a restore keeps.
+         attrs = if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template])), else: attrs),
          {:ok, created} <-
            Sandboxes.create_sandbox(account, attrs,
              from_disk_snapshot: source && source.snapshot,
@@ -77,7 +79,15 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   def run(:pause, account, params), do: transition(account, params, &Sandboxes.pause/1)
-  def run(:resume, account, params), do: transition(account, params, &resume_and_keep/1)
+  # A resume at the account's limit waits, like a create, for a sandbox to
+  # pause or end (`Concurrency.retry_at_limit/2`).
+  def run(:resume, account, params) do
+    deadline = System.monotonic_time(:millisecond) + capacity_wait_ms()
+
+    transition(account, params, fn found ->
+      Concurrency.retry_at_limit(deadline, fn -> resume_and_keep(found) end)
+    end)
+  end
 
   def run(:extend, account, params) do
     with {:ok, found} <- find(account, params),
@@ -139,7 +149,7 @@ defmodule Tuist.Sandboxes.Query do
     with {:ok, {start, finish}} <- period(params) do
       overview = Analytics.overview(account.id, start_datetime: start, end_datetime: finish)
       usage = Analytics.compute(account.id, start_datetime: start, end_datetime: finish)
-      in_use = Concurrency.usage(account.id)
+      in_use = Concurrency.usage(account.id, :linux)
       concurrency = overview.concurrency
 
       {:ok,
@@ -157,6 +167,9 @@ defmodule Tuist.Sandboxes.Query do
          setup: duration(overview.setup),
          time_to_start: duration(overview.time_to_start),
          concurrency: %{
+           # Linux sandboxes' limit, usage and peaks. Macs have a limit of
+           # their own, which this leaves out: released CLIs refuse a
+           # response with fields they do not know.
            limits: %{
              vcpus: account.sandbox_vcpus_limit,
              memory_gb: account.sandbox_memory_gb_limit * 1.0
@@ -224,7 +237,12 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:sandbox_concurrency_limit),
     do:
       {:too_many_requests, "account_limit",
-       "The account is using all of its sandbox CPU or memory. Pause or delete a sandbox it no longer needs, or ask an account admin to raise the limit; retrying does not help until then."}
+       "The account is using all of its Linux sandbox CPU or memory. Pause or delete a Linux sandbox it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Macs have a limit of their own."}
+
+  defp describe(:sandbox_macos_concurrency_limit),
+    do:
+      {:too_many_requests, "account_limit",
+       "The account is running all the Macs its macOS sandbox limit allows. Pause or delete a Mac it no longer needs, or ask an account admin to raise the limit; retrying does not help until then. Linux sandboxes have a limit of their own."}
 
   defp describe({:platform_not_enabled, platform}) do
     name = if platform == :darwin, do: "macOS", else: "Linux"
@@ -232,6 +250,11 @@ defmodule Tuist.Sandboxes.Query do
     {:forbidden, "platform_not_enabled",
      "#{name} sandboxes are not enabled for this account yet. Retrying does not help; request access at contact@tuist.dev."}
   end
+
+  defp describe(:allowance_exhausted),
+    do:
+      {:forbidden, "allowance_exhausted",
+       "The account has used this month's free runner minutes, which sandboxes share, and has no paid plan to bill more on. Retrying does not help until next month; an account admin can upgrade the plan to keep creating sandboxes."}
 
   defp describe({:rate_limited, seconds}),
     do:
@@ -358,7 +381,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)
@@ -444,8 +467,8 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   # A repository's Mac is a session's build machine, which tests on a
-  # simulator next: it boots one while the session syncs and builds. The
-  # create succeeds without it.
+  # simulator next: it boots one while the session syncs and builds, after
+  # starting the compilation cache proxy. The create succeeds without it.
   defp boot_device_in_background(sandbox) do
     case Devices.boot_in_background(sandbox) do
       {:ok, _command} ->

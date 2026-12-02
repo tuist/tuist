@@ -34,8 +34,19 @@ defmodule TuistWeb.Plugs.AttributionPlugTest do
     assert html_response(conn, 200)
     assert get_resp_header(conn, "cache-control") == ["private, no-store"]
 
-    assert [%{source: "chatgpt.com", medium: "ai", referrer_host: "chatgpt.com", path: "/about"}] =
+    assert [%{source: "chatgpt.com", medium: "ai", referrer_host: "chatgpt.com", path: "/about", site: "tuist.dev"}] =
              landings("landing-test")
+  end
+
+  test "records a landing reported for another site under that site" do
+    Tuist.Marketing.Attribution.record_landing(
+      %{source: "x", campaign: "struo-site-test"},
+      "/changelog",
+      "t.co",
+      "struo.run"
+    )
+
+    assert [%{site: "struo.run", source: "x", path: "/changelog"}] = landings("struo-site-test")
   end
 
   test "does not count a campaign page reached from within the site", %{conn: conn} do

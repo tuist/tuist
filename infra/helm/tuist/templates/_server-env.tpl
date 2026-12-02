@@ -266,12 +266,23 @@ environment.
             # `xcode_version` is validated against (Tuist.Sandboxes.Xcode).
             - name: TUIST_MACOS_SANDBOX_XCODE_VERSIONS
               value: {{ include "tuist.macosSandboxXcodeVersions" . | fromJsonArray | join "," | quote }}
+            {{- with include "tuist.macosSandboxBundles" . | fromJsonArray }}
+            # The Xcode bundles macOS sandboxes serve. A create for one of
+            # their Xcodes boots the bundle holding it (Tuist.Sandboxes.Xcode).
+            - name: TUIST_MACOS_SANDBOX_BUNDLES
+              value: {{ . | toJson | quote }}
+            {{- end }}
             {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires
             # on the sandboxd node connection's TokenReview.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            {{- with .Values.sandboxes.billingStartsAt }}
+            # When sandbox usage starts being billed (Tuist.Sandboxes.Pricing).
+            - name: TUIST_SANDBOXES_BILLING_STARTS_AT
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.sandboxes.archiveAfterHours }}
             # Hours an Amp Orb stays paused on its node before its disks move
             # to object storage (Tuist.Sandboxes.Archives).
@@ -363,12 +374,6 @@ environment.
             - name: TUIST_RUNNERS_SITE_POOLS
               value: {{ join "," . | quote }}
             {{- end }}
-            {{- if eq (include "tuist.runnersFleetRentsMacOS" .) "false" }}
-            # No rented macOS hosts back the site's pools, so their jobs
-            # wait at the site rather than falling back to the rented fleet.
-            - name: TUIST_RUNNERS_RENTED_MACOS_FLEET
-              value: "false"
-            {{- end }}
             {{- with .Values.runnersFleet.shapes }}
             # Same projection as the Linux shapes above, for the macOS
             # fleet. M2-L is the only shape today; this is wired now so
@@ -394,6 +399,13 @@ environment.
             {{- end }}
             - name: TUIST_RUNNER_MACOS_XCODE_VERSIONS
               value: {{ $serverXcodeVersions | toJson | quote }}
+            {{- end }}
+            {{- with include "tuist.macosBundles" . | fromJsonArray }}
+            # The Xcode bundles whose rack pools render, with the Xcodes each
+            # holds. Tahoe profiles are routed to the bundle holding their
+            # Xcode.
+            - name: TUIST_RUNNER_MACOS_BUNDLES
+              value: {{ . | toJson | quote }}
             {{- end }}
             {{- with .Values.runnersFleet.macosVersions }}
             # The macOS releases a macOS profile can pick, each with the

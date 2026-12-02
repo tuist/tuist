@@ -68,6 +68,11 @@ type linuxCloudInitOptions struct {
 	// containerd's config rather than replacing the runtime.
 	KataRuntime bool
 
+	// KataBlockRootfs gives kata-qemu containers a devmapper rootfs over
+	// virtio-blk instead of virtiofs. Bootstrap-time only; see
+	// kataBlockRootfsSetup.
+	KataBlockRootfs bool
+
 	// BootstrapUser is the OS login user the install lands on. Empty (the
 	// Instance default) means the bootstrap runs directly as root with no
 	// privilege-escalation prefix. A non-root value (OVH's "ubuntu")
@@ -171,9 +176,9 @@ RebootWatchdogSec=5min
 // on every box until the disk was full: on 2026-11-04 the Gravelines runners
 // held 51 linux-runner versions each, about 300 GB unpacked, and one crossed
 // the eviction threshold. A day matches tart-kubelet's idle retention for
-// macOS goldens. The percentage thresholds stay at their defaults because the
-// Kura cache boxes share this config and run /data near 80% by design: a lower
-// threshold would empty their image store on every GC pass. The kubelet keeps
+// macOS goldens. Kura cache boxes keep the default percentage thresholds because
+// they run /data near 80% by design: a lower threshold would empty their image
+// store on every GC pass. Kata hosts override them in kubeletConfig. The kubelet keeps
 // last-use times in memory, so a restart (including this config's re-push)
 // starts every unused image's day over.
 // kubeletConfigContent writes it ahead of the reservations, where it sat before
@@ -247,7 +252,17 @@ featureGates:
   MemoryQoS: true
 `
 	if podLevelResourceManagers {
-		block += "  PodLevelResourceManagers: true\n"
+		// InPlacePodLevelResourcesVerticalScaling (beta, on by default in
+		// v1.36) has the kubelet report a Pod-level budget in status.resources
+		// and status.allocatedResources from the Pod's cgroup, which already
+		// holds the RuntimeClass overhead. The scheduler takes the larger of
+		// spec and status and then adds the overhead again (component-helpers
+		// resource.PodRequests), so every running Kata runner with a Pod-level
+		// budget held its overhead twice: a 2 vCPU / 8 GiB runner counted
+		// 16 GiB, not 12. Nothing resizes Pod-level budgets here (sandboxd
+		// resizes containers), so the kubelet leaves those fields unset and
+		// the scheduler counts spec plus overhead once.
+		block += "  PodLevelResourceManagers: true\n  InPlacePodLevelResourcesVerticalScaling: false\n"
 	}
 	block += "memoryThrottlingFactor: 1.0\n"
 	if kubeletMinorAtLeast(k8sMinor, 36) {
@@ -287,13 +302,6 @@ func podLevelResourceManagers(k8sMinor string, kata bool) bool {
 	return kata && kubeletMinorAtLeast(k8sMinor, 36)
 }
 
-// reservedSystemCPUsPlaceholder stands in for the reserved CPU list in the
-// rendered config. Which logical CPUs share a physical core depends on the box
-// (cpu0's sibling is cpu16 on a 16-core Ryzen, cpu1 elsewhere), so
-// kubeletCPUManagerSetup substitutes it from the host's topology. Keeping the
-// placeholder in the rendered text keeps desiredKubeletConfigHash host-agnostic.
-const reservedSystemCPUsPlaceholder = "__TUIST_RESERVED_SYSTEM_CPUS__"
-
 // kubeletReservationBlock holds daemon CPU and memory back from allocatable.
 //
 // On Kata runner hosts (exclusiveCPUs) the kubelet runs the static CPU manager,
@@ -301,11 +309,15 @@ const reservedSystemCPUsPlaceholder = "__TUIST_RESERVED_SYSTEM_CPUS__"
 // keeps every other container on the shared pool. full-pcpus-only makes those
 // cores whole physical cores, so a runner never shares a hyperthread sibling,
 // and rejects a request that is not a multiple of the SMT level. The daemon CPU
-// reservation becomes one whole core (cpu0 and its sibling) instead of
-// 500m + 500m spread across the box: the static policy reserves CPUs by id, and
-// kubeletCPUManagerSetup pins system.slice to that core so kubelet, containerd
-// and sshd stay off the cores Pods get. Allocatable CPU drops by one on a box
-// with two threads per core.
+// reservation is cpu0 alone instead of 500m + 500m spread across the box, and
+// kubeletCPUManagerSetup pins system.slice to cpu0's whole core so kubelet,
+// containerd and sshd stay off the cores Pods get. The kubelet keeps cpu0's
+// sibling out of exclusive assignment too (it counts every core with a
+// reserved thread as reserved), so the sibling stays in the shared pool:
+// allocatable is 31 of 32 and exclusive Pods can take the other 15 whole
+// cores, which is what a 16 vCPU runner with 15 dedicated cores needs.
+// Reserving the whole core made allocatable 30, one CPU short of 15 cores
+// beside the shared Pods.
 //
 // podLevelResourceManagers adds the Topology Manager with pod scope, which is
 // what makes the CPU manager allocate a Pod's `.spec.resources` as one set
@@ -328,7 +340,7 @@ kubeReserved:
   memory: 1Gi
 kubeReserved:
   memory: 1Gi
-reservedSystemCPUs: "` + reservedSystemCPUsPlaceholder + `"
+reservedSystemCPUs: "0"
 cpuManagerPolicy: static
 cpuManagerPolicyOptions:
   full-pcpus-only: "true"
@@ -346,8 +358,9 @@ topologyManagerScope: pod
 const kubeletCPUStatePath = "/var/lib/kubelet/cpu_manager_state"
 
 // kubeletCPUManagerSetup finishes the static CPU manager config written to
-// /var/lib/kubelet/config.yaml just before it: it resolves the reserved core
-// from the host's topology and pins system.slice to it. It runs after the
+// /var/lib/kubelet/config.yaml just before it: it pins system.slice to cpu0's
+// whole core, read from the host's topology (cpu0's sibling is cpu16 on a
+// 16-core Ryzen, cpu1 elsewhere). It runs after the
 // self-join's config write and after the drift loop's re-push.
 //
 // The checkpoint guard is what makes the re-push safe on nodes that joined
@@ -370,14 +383,13 @@ if [ -e "$state" ] && ! grep -q '"policyName":"static"' "$state"; then
 %[3]sTUIST_KUBELET_SHARED_CPUS
   exit 0
 fi
-reserved="$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)"
-case "$reserved" in
-  ''|*[!0-9,-]*) echo "tuist: unexpected cpu0 siblings '$reserved'" >&2; exit 1 ;;
+core="$(cat /sys/devices/system/cpu/cpu0/topology/thread_siblings_list)"
+case "$core" in
+  ''|*[!0-9,-]*) echo "tuist: unexpected cpu0 siblings '$core'" >&2; exit 1 ;;
 esac
-sed -i "s/%[4]s/$reserved/" "$config"
-systemctl set-property system.slice AllowedCPUs="$reserved"
+systemctl set-property system.slice AllowedCPUs="$core"
 TUIST_KUBELET_CPUS
-`, sudo, kubeletCPUStatePath, ensureTrailingNewline(sharedConfig), reservedSystemCPUsPlaceholder)
+`, sudo, kubeletCPUStatePath, ensureTrailingNewline(sharedConfig))
 }
 
 // kubeletCPUSetupFor renders kubeletCPUManagerSetup for hosts that run the
@@ -460,7 +472,15 @@ func clientCAFilePath(opts linuxCloudInitOptions) string {
 // the kubelet rotates its client certificate; every writer of config.yaml goes
 // through here, so none drops the rotation and lets the certificate lapse.
 func (opts linuxCloudInitOptions) kubeletConfig(clusterDNS string, exclusiveCPUs bool) string {
-	return kubeletConfigContent(clusterDNS, clientCAFilePath(opts), opts.K8sMinor, exclusiveCPUs) + kubeletIdentityConfig(opts.NodeCertificates)
+	config := kubeletConfigContent(clusterDNS, clientCAFilePath(opts), opts.K8sMinor, exclusiveCPUs) + kubeletIdentityConfig(opts.NodeCertificates)
+	if opts.KataRuntime {
+		// Reclaim unused images before the host's disk guard holds admission at
+		// 80% used (cleared at 75%). Age-based GC alone cannot do this after a
+		// kubelet restart resets last-use times. Keep this on legacy shared-CPU
+		// Kata hosts too: CPU policy does not change their disk consumers.
+		config += "imageGCHighThresholdPercent: 70\nimageGCLowThresholdPercent: 65\n"
+	}
+	return config
 }
 
 func kubeletIdentityConfig(certificates bool) string {
@@ -679,7 +699,7 @@ func renderLinuxCloudInitWithOptions(opts linuxCloudInitOptions) string {
 	sudo, sudoE := escalation(opts.BootstrapUser)
 	writeFile := writeFileFunc(sudo)
 	podLevel := podLevelResourceManagers(opts.K8sMinor, opts.KataRuntime)
-	body := indent(bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts)), "      ")
+	body := indent(bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel, opts.KataBlockRootfs), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts)), "      ")
 
 	// Optional cluster-CA write_files entry: written so the kubelet's
 	// clientCAFile can verify the apiserver's client cert (see
@@ -744,7 +764,7 @@ func renderLinuxBootstrapScript(opts linuxCloudInitOptions) string {
 	sudo, sudoE := escalation(opts.BootstrapUser)
 	writeFile := writeFileFunc(sudo)
 	podLevel := podLevelResourceManagers(opts.K8sMinor, opts.KataRuntime)
-	body := bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts))
+	body := bootstrapBody(opts.K8sMinor, sudo, sudoE, writeFile, kataSetup(sudo, sudoE, opts.KataRuntime, podLevel, opts.KataBlockRootfs), containerdQuotaSetup(sudo, writeFile, hostsKuraCacheVolumes(opts.Taints)), kubeletCPUSetupFor(sudo, opts))
 
 	heredoc := func(path, content string) string {
 		// `<<'EOF'` keeps the body literal (no shell expansion of $ or `).
@@ -1125,13 +1145,19 @@ const kataVersionStampPath = "/opt/kata/.tuist-kata-version"
 //
 // staticSandboxSizing adds the static-sizing drop-in that hosts running the
 // pod-level resource managers need (kataStaticSandboxSetup).
-func kataSetup(sudo, sudoE string, enabled, staticSandboxSizing bool) string {
+//
+// blockRootfs moves the handler's container rootfs from virtiofs to a
+// devmapper thin device (kataBlockRootfsSetup).
+func kataSetup(sudo, sudoE string, enabled, staticSandboxSizing, blockRootfs bool) string {
 	if !enabled {
 		return ""
 	}
 	dropIns := kataSharedMemorySetup(sudo) + kataVirtiofsSetup(sudo) + kataSandboxCgroupSetup(sudo) + kataGuestEmptyDirSetup(sudo) + kataNeedrestartSetup(sudo)
 	if staticSandboxSizing {
 		dropIns += kataStaticSandboxSetup(sudo)
+	}
+	if blockRootfs {
+		dropIns += "apt_retry " + sudoE + "apt-get install -y thin-provisioning-tools\n" + kataBlockRootfsSetup(sudo)
 	}
 	return fmt.Sprintf(`# ---- Kata Containers %[3]s (runner fleets only) ----
 # Fail loud if containerd predates the v3 config syntax the handler below is
@@ -1160,7 +1186,7 @@ runtime_type = "io.containerd.kata-qemu.v2"
 runtime_path = "/opt/kata/bin/containerd-shim-kata-v2"
 privileged_without_host_devices = true
 pod_annotations = ["io.katacontainers.*"]
-[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.kata-qemu.options]
+%[6]s[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.kata-qemu.options]
 ConfigPath = "/opt/kata/share/defaults/kata-containers/configuration-qemu.toml"
 # SystemdCgroup is set on the handler itself to match kubelet's
 # cgroupDriver: systemd, since the SystemdCgroup rewrite above only touches
@@ -1168,7 +1194,7 @@ ConfigPath = "/opt/kata/share/defaults/kata-containers/configuration-qemu.toml"
 # cgroups at the root; sandbox_cgroup_only does (kataSandboxCgroupSetup).
 SystemdCgroup = true
 TUIST_KATA_EOF
-`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns)
+`, sudo, sudoE, kataVersion, kataVersionStampPath, dropIns, kataHandlerSnapshotter(blockRootfs))
 }
 
 // kataNodeLabels are appended to the kubelet's --node-labels when the fleet runs

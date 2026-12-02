@@ -205,6 +205,7 @@ defmodule TuistTestSupport.Fixtures.RunsFixtures do
       avoided_tests: avoided,
       estimated_tests: Keyword.get(attrs, :estimated_tests, 0),
       avoided_by: Keyword.get(attrs, :avoided_by, if(avoided > 0, do: %{"module_hash" => avoided}, else: %{})),
+      avoided_duration_by: Keyword.get(attrs, :avoided_duration_by, %{}),
       inserted_at: attrs |> Keyword.get(:inserted_at, NaiveDateTime.utc_now()) |> usec()
     }
 

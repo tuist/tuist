@@ -111,7 +111,7 @@ class ReportReplayIntegrationTest {
                 failures.clear()
                 failures.putAll(scenario)
 
-                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withGradleVersion("9.2.1")
+                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withTestedGradleVersion("9.2.1")
                     .withEnvironment(environment).withArguments("test", "--rerun-tasks", "--no-watch-fs", "--stacktrace").build()
 
                 assertEquals(1, metadataDiscoveries.get(), "metadata discovery must not repeat during retries")

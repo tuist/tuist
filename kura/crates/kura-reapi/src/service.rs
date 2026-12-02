@@ -223,6 +223,8 @@ impl SpliceVerificationSlots {
         })
     }
 }
+mod on_demand_backfill;
+
 #[derive(Clone)]
 pub struct ReapiService {
     pub(super) state: SharedState,
@@ -230,6 +232,9 @@ pub struct ReapiService {
     // builds, shared across the service clones tonic hands each server.
     snapshot_cache: std::sync::Arc<SnapshotCache>,
     splice_verifications: SpliceVerificationSlots,
+    // Background pulls of blobs that left this region from entries another
+    // region wrote (see `on_demand_backfill`).
+    on_demand_backfill: std::sync::Arc<on_demand_backfill::OnDemandBackfill>,
 }
 
 #[derive(Clone, Copy)]
@@ -398,6 +403,7 @@ impl ReapiService {
             splice_verifications: SpliceVerificationSlots::new(
                 state.config.reapi_splice_verification_concurrency,
             ),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state,
         }
     }
@@ -2017,6 +2023,7 @@ impl ActionCache for ReapiService {
             return Ok(response);
         }
         let presence_lookup = is_presence_lookup(request.metadata());
+        let module_lookup = reapi_usage_artifact_kind(request.metadata()) == "module";
         let mut materialization_budget =
             std::sync::Mutex::new(MaterializationBudget::new(&self.state));
         let (size_bytes, mut action_result) = match fetch_keyvalue_proto::<reapi::ActionResult>(
@@ -2083,7 +2090,10 @@ impl ActionCache for ReapiService {
             )
         })?;
         if let Some(missing) = presence.evicted {
-            // Delete the dead entry past the replication grace window (a
+            // On a module lookup, an entry another region wrote is kept and
+            // its blobs pulled back in the background (`on_demand_backfill`);
+            // this lookup still misses. Otherwise
+            // delete the dead entry past the replication grace window (a
             // freshly replicated entry's blobs may still be in flight), so
             // the next publish recreates it instead of every reader paying
             // this lookup again.
@@ -2091,6 +2101,10 @@ impl ActionCache for ReapiService {
                 self.state
                     .store
                     .manifest_for_key(ArtifactProducer::Reapi, namespace_id, &key)
+                && self
+                    .on_demand_backfill
+                    .on_missing_blob(&self.state, &manifest, module_lookup)
+                    == on_demand_backfill::MissingBlob::Delete
                 && crate::utils::now_ms().saturating_sub(manifest.version_ms)
                     > SNAPSHOT_CASCADE_GRACE_MS
             {
@@ -4336,7 +4350,7 @@ async fn first_evicted_output(
         )
         .await?
         {
-            return Ok(OutputPresence::evicted(&digest.hash));
+            return Ok(OutputPresence::evicted(digest));
         }
     }
 
@@ -4354,7 +4368,7 @@ async fn first_evicted_output(
         )
         .await?
         {
-            return Ok(OutputPresence::evicted(&tree_digest.hash));
+            return Ok(OutputPresence::evicted(tree_digest));
         }
         // The tree blob survives; a client next fetches every file it lists, so
         // an evicted leaf poisons the replay just as a missing tree would. This
@@ -4392,13 +4406,14 @@ async fn first_evicted_output(
             )
             .await?
             {
-                return Ok(OutputPresence::evicted(&digest.hash));
+                return Ok(OutputPresence::evicted(digest));
             }
         }
     }
 
     Ok(OutputPresence {
         evicted: None,
+        evicted_digest: None,
         present,
     })
 }
@@ -4407,6 +4422,8 @@ async fn first_evicted_output(
 struct OutputPresence {
     /// The hash of the first referenced blob found evicted, if any.
     evicted: Option<String>,
+    /// That blob's digest, so an on-demand backfill can fetch it.
+    evicted_digest: Option<reapi::Digest>,
     /// Blob keys confirmed present while checking, collected so a served entry
     /// can extend their lifetimes. Left empty when `evicted` is set: that entry
     /// is not served and is usually deleted, so refreshing its surviving blobs
@@ -4415,9 +4432,10 @@ struct OutputPresence {
 }
 
 impl OutputPresence {
-    fn evicted(hash: &str) -> Self {
+    fn evicted(digest: &reapi::Digest) -> Self {
         Self {
-            evicted: Some(hash.to_owned()),
+            evicted: Some(digest.hash.clone()),
+            evicted_digest: Some(digest.clone()),
             present: Vec::new(),
         }
     }
@@ -7006,6 +7024,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let insert = |generation: u64| {
@@ -7401,6 +7420,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let insert = |cache_key: String, reconciled_at: Instant| {
@@ -7470,6 +7490,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -7610,6 +7631,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -7719,12 +7741,204 @@ mod tests {
         assert!(!service.served_full_is_current("ios", "ios"));
     }
 
+    // A region keeps a blob alive only while its own clients read it, so an
+    // entry another region wrote can lose its blob here while the writer still
+    // holds it. A module lookup misses, the entry stays, the blob is pulled
+    // back from the writer in the background, and the next lookup hits. When
+    // no region has the blob, or the lookup lacks the module hint, the entry is
+    // deleted as before.
+    #[tokio::test]
+    async fn a_module_lookup_backfills_a_missing_blob_from_the_region_that_wrote_it() {
+        let remote_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind remote listener");
+        let remote_url = format!("http://{}", remote_listener.local_addr().expect("address"));
+        let remote_node_url = remote_url.clone();
+        let remote = test_context(move |config| {
+            config.region = "us-east".into();
+            config.node_url = remote_node_url;
+            config.peers = Vec::new();
+        })
+        .await;
+        let remote_app = crate::http::internal_router(remote.state.clone());
+        tokio::spawn(async move {
+            axum::serve(remote_listener, remote_app)
+                .await
+                .expect("remote server");
+        });
+
+        let local = test_context(|config| {
+            config.region = "eu-west".into();
+            config.peers = Vec::new();
+        })
+        .await;
+        local
+            .state
+            .apply_peer_views(vec![kura_node::sync::roles::PeerView {
+                url: remote_url.clone(),
+                topology: None,
+                private_healthy: true,
+                region: "us-east".into(),
+                serving: true,
+                draining: false,
+            }]);
+        let service = ReapiService::new(local.state.clone());
+
+        let old = crate::utils::now_ms() - 2 * SNAPSHOT_CASCADE_GRACE_MS;
+        let entry_bytes = |blob_hash: [u8; 32]| {
+            reapi::ActionResult {
+                output_files: vec![reapi::OutputFile {
+                    path: "out".into(),
+                    digest: Some(reapi::Digest {
+                        hash: hex::encode(blob_hash),
+                        size_bytes: 7,
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }
+            .encode_to_vec()
+        };
+        let write_entry = |action_hash: [u8; 32], blob_hash: [u8; 32]| {
+            let store = local.state.store.clone();
+            let bytes = entry_bytes(blob_hash);
+            async move {
+                let key = format!("action_cache/{}/10", hex::encode(action_hash));
+                store
+                    .apply_replicated_inline_artifact_from_bytes_with(
+                        crate::store::ApplyProvenance {
+                            origin_region: Some("us-east"),
+                            content_sha256: None,
+                            sync_feed_row: false,
+                        },
+                        ArtifactProducer::Reapi,
+                        "ios",
+                        &key,
+                        "application/octet-stream",
+                        &bytes,
+                        old,
+                        None,
+                        None,
+                    )
+                    .await
+                    .expect("entry should persist");
+                key
+            }
+        };
+        let lookup = |action_hash: [u8; 32], module: bool| {
+            let mut request = Request::new(reapi::GetActionResultRequest {
+                instance_name: "ios".into(),
+                action_digest: Some(reapi::Digest {
+                    hash: hex::encode(action_hash),
+                    size_bytes: 10,
+                }),
+                ..Default::default()
+            });
+            if module {
+                request
+                    .metadata_mut()
+                    .insert("x-tuist-artifact-kind", "module".parse().expect("header"));
+            }
+            request
+        };
+        let get = |action_hash: [u8; 32]| lookup(action_hash, true);
+        let exists = |key: &str| {
+            local
+                .state
+                .store
+                .artifact_manifest_exists(ArtifactProducer::Reapi, "ios", key)
+                .expect("existence check should succeed")
+        };
+
+        // us-east holds the blob; this region lost it.
+        let kept_blob = [0x11u8; 32];
+        let kept_blob_key = blob_key(&format!("{}/7", hex::encode(kept_blob)));
+        let uploads = remote.state.config.tmp_dir.join("uploads");
+        std::fs::create_dir_all(&uploads).expect("uploads dir should create");
+        let path = uploads.join("blob");
+        std::fs::write(&path, b"payload").expect("blob should write");
+        remote
+            .state
+            .store
+            .apply_replicated_artifact_from_path(
+                ArtifactProducer::Reapi,
+                "ios",
+                &kept_blob_key,
+                "application/octet-stream",
+                &path,
+                old,
+            )
+            .await
+            .expect("remote blob should persist");
+
+        // A lookup without the module hint (Bazel) deletes the entry on its
+        // first miss and pulls nothing: that client rebuilds and uploads.
+        let bazel_action = [0x33u8; 32];
+        let bazel_key = write_entry(bazel_action, kept_blob).await;
+        let status = service
+            .get_action_result(lookup(bazel_action, false))
+            .await
+            .expect_err("a lookup without the module hint misses");
+        assert_eq!(status.code(), tonic::Code::NotFound);
+        assert!(
+            !exists(&bazel_key),
+            "a lookup without the module hint deletes the entry"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(
+            !exists(&kept_blob_key),
+            "a lookup without the module hint pulls nothing"
+        );
+
+        let backfilled_action = [0x44u8; 32];
+        let backfilled_key = write_entry(backfilled_action, kept_blob).await;
+
+        let status = service
+            .get_action_result(get(backfilled_action))
+            .await
+            .expect_err("the first lookup misses while the blob is pulled");
+        assert_eq!(status.code(), tonic::Code::NotFound);
+        assert!(
+            exists(&backfilled_key),
+            "the entry is kept while its pull is pending"
+        );
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !exists(&kept_blob_key) {
+            assert!(
+                Instant::now() < deadline,
+                "the blob never arrived from us-east"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        service
+            .get_action_result(get(backfilled_action))
+            .await
+            .expect("the backfilled entry serves");
+
+        // No region holds this blob: the entry goes, as it did before on-demand backfill.
+        let lost_action = [0x55u8; 32];
+        let lost_key = write_entry(lost_action, [0x22u8; 32]).await;
+        service
+            .get_action_result(get(lost_action))
+            .await
+            .expect_err("an entry whose blob no region has misses");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while exists(&lost_key) {
+            assert!(
+                Instant::now() < deadline,
+                "the entry no region can complete was never deleted"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
     #[tokio::test]
     async fn per_key_serve_gates_entries_with_evicted_outputs() {
         let context = test_context(|_| {}).await;
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -7984,6 +8198,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -8226,6 +8441,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let empty = reapi::Digest {
@@ -8270,6 +8486,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let empty = reapi::Digest {
@@ -8346,6 +8563,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let first = vec![0x11; 1024 * 1024];
@@ -8514,6 +8732,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -8644,6 +8863,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -8726,6 +8946,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -8849,6 +9070,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let mut blob_digests: Vec<reapi::Digest> = (0..FIND_MISSING_BATCH_DIGESTS + 1)
@@ -8879,6 +9101,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let first = vec![0x31; FAST_CDC_AVERAGE_CHUNK_BYTES as usize];
@@ -8999,6 +9222,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let chunk = b"hello";
@@ -9390,6 +9614,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let blob_hash = [0x11u8; 32];
@@ -9500,6 +9725,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -9620,6 +9846,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -9698,6 +9925,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -9783,6 +10011,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let store = &context.state.store;
@@ -9874,6 +10103,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         // Stall the build at its memory permit: with no cached index the
@@ -10269,6 +10499,9 @@ mod tests {
                     state: context.state.clone(),
                     snapshot_cache: Default::default(),
                     splice_verifications: SpliceVerificationSlots::new(4),
+                    on_demand_backfill: std::sync::Arc::new(
+                        on_demand_backfill::OnDemandBackfill::new(),
+                    ),
                 };
                 let resource_name = resource.clone();
                 let completed = completed_admission.clone();
@@ -11438,7 +11671,8 @@ mod tests {
                 "cache_grants": { "project": { "write": ["test-tenant/ios"] } },
                 "exp": 4_102_444_800_u64,
             }),
-            &jsonwebtoken::EncodingKey::from_secret(NAMESPACE_POLICY_SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(NAMESPACE_POLICY_SECRET.as_bytes())
+                .expect("a usable secret"),
         )
         .expect("mint a policy token")
     }
@@ -11455,7 +11689,8 @@ mod tests {
                     request_timeout: Duration::from_millis(50),
                     verifier: Some(crate::auth::tuist::JwtVerifier {
                         algorithm: jsonwebtoken::Algorithm::HS256,
-                        keys: crate::auth::tuist::JwtVerifier::secret_keys(NAMESPACE_POLICY_SECRET),
+                        keys: crate::auth::tuist::JwtVerifier::secret_keys(NAMESPACE_POLICY_SECRET)
+                            .expect("a usable secret"),
                         issuer: None,
                         audiences: Vec::new(),
                     }),
@@ -11491,6 +11726,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let token = jsonwebtoken::encode(
@@ -11503,7 +11739,8 @@ mod tests {
                 "cache_origin": "US-IL",
                 "exp": 4_102_444_800_u64,
             }),
-            &jsonwebtoken::EncodingKey::from_secret(NAMESPACE_POLICY_SECRET.as_bytes()),
+            &jsonwebtoken::EncodingKey::from_secret(NAMESPACE_POLICY_SECRET.as_bytes())
+                .expect("a usable secret"),
         )
         .expect("mint a policy token");
 
@@ -11551,6 +11788,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
 
@@ -11660,6 +11898,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let action_result = reapi::ActionResult::default();
@@ -11757,6 +11996,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let leaf = reapi::Directory {
@@ -11798,6 +12038,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let missing = reapi::Digest {
@@ -11823,6 +12064,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let oversized = reapi::Digest {
@@ -11906,6 +12148,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let input = persist_blob(&context, b"input").await;
@@ -11961,6 +12204,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let small = persist_blob(&context, b"tiny").await;
@@ -12030,6 +12274,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let bytes = b"blob-bytes";
@@ -12081,6 +12326,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let oversized_bytes = vec![b'x'; 9 * 1024 * 1024];
@@ -12161,6 +12407,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let bytes = b"present-bytes";
@@ -12217,6 +12464,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let limit = context.state.memory.reapi_materialization_limit_bytes();
@@ -12272,6 +12520,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let budget_bytes = context.state.memory.reapi_response_budget_bytes();
@@ -12334,16 +12583,19 @@ mod tests {
         let first_service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let second_service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let third_service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let bytes = vec![b'b'; 8 * 1024 * 1024];
@@ -12444,6 +12696,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let bytes = b"blob-bytes";
@@ -12500,6 +12753,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let stdout_bytes = vec![b's'; 9 * 1024 * 1024];
@@ -12650,6 +12904,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let first_bytes = b"first output".to_vec();
@@ -12696,6 +12951,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let small = b"small".to_vec();
@@ -12752,6 +13008,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         // Larger than the response budget under this memory config (the same
@@ -12811,6 +13068,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let bytes = vec![b'x'; 2 * 1024 * 1024];
@@ -12891,6 +13149,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         // Larger than the response budget; listed BOTH via "*" and explicitly.
@@ -12929,6 +13188,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         context.state.enter_draining();
@@ -13021,6 +13281,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
 
@@ -13152,6 +13413,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
 
@@ -13278,6 +13540,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
 
@@ -13395,6 +13658,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
 
@@ -13720,6 +13984,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let capabilities = service
@@ -13750,6 +14015,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         // A highly redundant payload so the wire size shrinks visibly; the
@@ -14336,6 +14602,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let reserved_before = memory.floor_reserved_bytes();
@@ -14389,6 +14656,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let reserved_before = memory.floor_reserved_bytes();
@@ -14418,6 +14686,7 @@ mod tests {
         let service = ReapiService {
             snapshot_cache: Default::default(),
             splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
             state: context.state.clone(),
         };
         let (reached, resume) = pause_after_metadata_commit(&context);

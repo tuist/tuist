@@ -52,6 +52,8 @@ k() { "$kubectl" -n "$namespace" "$@"; }
 ds=$(k get daemonset "$daemonset" -o json)
 selector=$(jq -r '.spec.selector.matchLabels | to_entries | map("\(.key)=\(.value)") | join(",")' <<< "$ds")
 want_image=$(jq -r --arg c "$container" '.spec.template.spec.containers[] | select(.name == $c) | .image' <<< "$ds")
+tolerations=$(jq -c '.spec.template.spec.tolerations // []' <<< "$ds")
+node_selector=$(jq -c '.spec.template.spec.nodeSelector // {}' <<< "$ds")
 uid=$(jq -r '.metadata.uid' <<< "$ds")
 # The newest ControllerRevision is the DaemonSet's current template.
 revisions=$(k get controllerrevisions -o json)
@@ -126,31 +128,79 @@ wait_ready() {
   return 1
 }
 
+# Why the DaemonSet no longer schedules onto a node, or nothing: a NoSchedule
+# or NoExecute taint its Pods do not tolerate (such as a hold someone put on a
+# node with disk trouble) or a label its nodeSelector wants that the node lost.
+# The DaemonSet leaves its Pod there but never replaces it. The taints the
+# DaemonSet controller tolerates on its own (a cordon, node pressure) do not
+# count. A node it cannot read counts as scheduled.
+unscheduled_reason() {
+  { k get node "$1" -o json 2>/dev/null || true; } | jq -r --argjson tols "$tolerations" --argjson sel "$node_selector" '
+    . as $n
+    | ([.spec.taints[]? | select(.effect == "NoSchedule" or .effect == "NoExecute")
+        | select(.key | IN("node.kubernetes.io/unschedulable", "node.kubernetes.io/disk-pressure",
+            "node.kubernetes.io/memory-pressure", "node.kubernetes.io/pid-pressure",
+            "node.kubernetes.io/not-ready", "node.kubernetes.io/unreachable") | not)
+        | . as $t
+        | select(any($tols[]; (.effect // "") as $e | ($e == "" or $e == $t.effect)
+            and (if .operator == "Exists" then (.key // "") == "" or .key == $t.key
+                 else .key == $t.key and (.value // "") == ($t.value // "") end)) | not)
+        | "taint \(.key)=\(.value // ""):\(.effect)"]
+      + [$sel | to_entries[] | select($n.metadata.labels[.key] != .value) | "no label \(.key)=\(.value)"])
+    | join(", ")'
+}
+
 replace() {
-  local pod=$1 node=$2
+  local pod=$1 node=$2 reason
+  reason=$(unscheduled_reason "$node")
+  if [ -n "$reason" ]; then
+    echo "::warning::Leaving $pod on $node: the DaemonSet no longer schedules there ($reason), so it would not replace it"
+    return 0
+  fi
   wait_lazy "$pod"
   wait_idle "$pod"
   echo "Replacing $pod on $node (its sandboxes pause and resume)"
   k delete pod "$pod" --wait=true --timeout=180s
-  # The DaemonSet pins its replacement to the node by affinity; the Pod has
-  # no nodeName until the scheduler finds room for it.
-  new=""
-  for _ in $(seq 1 60); do
-    new=$(k get pods -l "$selector" -o json | jq -r --arg n "$node" --arg p "$pod" '
-      [.items[] | select(.metadata.name != $p)
-        | select(.spec.nodeName == $n or any(
-            .spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[]?.matchFields[]?;
-            .key == "metadata.name" and any(.values[]; . == $n)))
-        | .metadata.name][0] // ""')
-    [ -n "$new" ] && break
+  # Wait in steps of at most a minute and look up the node's replacement
+  # again before each: the kubelet can reject or evict one (under
+  # DiskPressure, for instance), and the DaemonSet then creates another.
+  local deadline=$((SECONDS + ready_wait_seconds)) new seen="" left
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    new=$(replacement_on "$node" "$pod")
+    if [ -z "$new" ]; then
+      sleep "$sleep_step"
+      continue
+    fi
+    if [ -n "$seen" ] && [ "$new" != "$seen" ]; then
+      echo "::warning::$seen on $node is gone or failed; waiting for $new instead"
+    fi
+    seen=$new
+    left=$((deadline - SECONDS))
+    [ "$left" -le 60 ] || left=60
+    [ "$left" -ge 1 ] || left=1
+    k wait --for=condition=Ready "pod/$new" --timeout="${left}s" && return 0
     sleep "$sleep_step"
   done
-  [ -n "$new" ] || { echo "::error::No replacement sandboxd Pod on $node"; return 1; }
-  if ! k wait --for=condition=Ready "pod/$new" --timeout="${ready_wait_seconds}s"; then
-    echo "::error::$new on $node was not ready within ${ready_wait_seconds}s: $(k get pod "$new" \
+  if [ -z "$seen" ]; then
+    echo "::error::No replacement sandboxd Pod on $node within ${ready_wait_seconds}s"
+  else
+    echo "::error::$seen on $node was not ready within ${ready_wait_seconds}s: $(k get pod "$seen" \
       -o jsonpath='{.status.conditions[?(@.type=="PodScheduled")].message}' 2>/dev/null || true)"
-    return 1
   fi
+  return 1
+}
+
+# The DaemonSet's Pod for a node other than <old pod>, or nothing. The
+# DaemonSet pins it to the node by affinity, so it has no nodeName until the
+# scheduler finds room for it. A Pod the kubelet rejected or evicted (Failed)
+# or one being deleted does not count: the DaemonSet replaces it.
+replacement_on() {
+  k get pods -l "$selector" -o json | jq -r --arg n "$1" --arg p "$2" '
+    [.items[] | select(.metadata.name != $p and .status.phase != "Failed" and .metadata.deletionTimestamp == null)
+      | select(.spec.nodeName == $n or any(
+          .spec.affinity.nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution.nodeSelectorTerms[]?.matchFields[]?;
+          .key == "metadata.name" and any(.values[]; . == $n)))
+      | .metadata.name][0] // ""'
 }
 
 # upgrade_in_place <pod> <node> <container id> <image to patch in | "" to SIGTERM>

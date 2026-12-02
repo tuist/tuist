@@ -349,6 +349,94 @@ func TestStalledDownloadFailsButSlowOneFinishes(t *testing.T) {
 	}
 }
 
+// restart starts another daemon's cache on the same directory and waits for
+// it to index what it found.
+func restart(t *testing.T, c *Cache, budget int64) *Cache {
+	t.Helper()
+	r, err := New(c.Dir(), budget, nil, NewMetrics(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Filesystem = c.Filesystem
+	<-r.restored
+	return r
+}
+
+func TestRestartKeepsVerifiedBlobsAndNothingElse(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	a := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	kept, keptSize := cas.put("kept across a restart")
+	torn, tornSize := cas.put("torn by a node crash")
+	for _, h := range []string{kept, torn} {
+		size := keptSize
+		if h == torn {
+			size = tornSize
+		}
+		if _, err := readAll(t, c, a, h, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A crash can leave a blob at its size with bytes that never reached
+	// the disk, a download that never finished, and inputs images.
+	ns := filepath.Join(c.Dir(), a.Key())
+	if err := os.WriteFile(filepath.Join(ns, torn+"-"+itoa(tornSize)), []byte(strings.Repeat("x", int(tornSize))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	leftovers := []string{filepath.Join(ns, ".download-1"), filepath.Join(c.Dir(), a.Key()+".inputs-1.ext4")}
+	for _, path := range leftovers {
+		if err := os.WriteFile(path, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(c.Dir(), ".image-1"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	leftovers = append(leftovers, filepath.Join(c.Dir(), ".image-1"))
+
+	r := restart(t, c, 1<<20)
+	if got, err := readAll(t, r, a, kept, keptSize); err != nil || got != "kept across a restart" || cas.readCount("a", kept) != 1 {
+		t.Fatalf("restored blob: %q %v, %d CAS reads", got, err, cas.readCount("a", kept))
+	}
+	if got, err := readAll(t, r, a, torn, tornSize); err != nil || got != "torn by a node crash" || cas.readCount("a", torn) != 2 {
+		t.Fatalf("torn blob: %q %v, %d CAS reads", got, err, cas.readCount("a", torn))
+	}
+	// A restored blob stays its scope's: another project still needs a
+	// credential its CAS accepts.
+	if _, err := readAll(t, r, Scope{Endpoint: endpoint, Instance: "b", Token: "stolen"}, kept, keptSize); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("scope b with a refused credential: %v", err)
+	}
+	for _, path := range leftovers {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s survived the restart: %v", path, err)
+		}
+	}
+}
+
+func TestRestartKeepsTheNewestBlobsWithinTheBudget(t *testing.T) {
+	c, cas, endpoint := setup(t, 1<<20)
+	s := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
+	old, size := cas.put("blob-older")
+	recent, _ := cas.put("blob-newer")
+	for _, h := range []string{old, recent} {
+		if _, err := readAll(t, c, s, h, size); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The older blob was written last, so only its time tells them apart.
+	hour := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(filepath.Join(c.Dir(), s.Key(), old+"-"+itoa(size)), hour, hour); err != nil {
+		t.Fatal(err)
+	}
+
+	r := restart(t, c, 15)
+	if _, err := readAll(t, r, s, recent, size); err != nil || cas.readCount("a", recent) != 1 {
+		t.Fatalf("newer blob: %v, %d CAS reads", err, cas.readCount("a", recent))
+	}
+	if _, err := os.Stat(filepath.Join(c.Dir(), s.Key(), old+"-"+itoa(size))); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("older blob past the budget was kept: %v", err)
+	}
+}
+
 func TestEvictionKeepsTheBudget(t *testing.T) {
 	c, cas, endpoint := setup(t, 25)
 	s := Scope{Endpoint: endpoint, Instance: "a", Token: "token-a"}
@@ -407,19 +495,26 @@ func TestCacheStepsAsideWhenTheDiskIsShort(t *testing.T) {
 	if _, err := readAll(t, c, s, first, size); err != nil {
 		t.Fatal(err)
 	}
-	// Runners filled the disk to 81%: the cache gives back what it holds and
-	// sends the guest to the CAS rather than write more.
+	// Runners filled the disk to 81%: still above the floor, so the cache
+	// keeps serving.
 	available.Store(190)
 	second, _ := cas.put("other-blob")
-	if _, err := readAll(t, c, s, second, size); !errors.Is(err, ErrFull) {
+	if got, err := readAll(t, c, s, second, size); err != nil || got != "other-blob" {
+		t.Fatalf("download at 81%% used: %q %v", got, err)
+	}
+	// At 85% the cache gives back what it holds and sends the guest to the
+	// CAS rather than write more.
+	available.Store(150)
+	third, _ := cas.put("third-blob")
+	if _, err := readAll(t, c, s, third, size); !errors.Is(err, ErrFull) {
 		t.Fatalf("download under disk pressure: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(c.Dir(), s.Key(), first+"-10")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("cached blob kept under disk pressure: %v", err)
 	}
-	// 211 free leaves 201 after the write, above the 200 floor.
-	available.Store(211)
-	if got, err := readAll(t, c, s, second, size); err != nil || got != "other-blob" {
+	// 171 free leaves 161 after the write, above the 160 floor.
+	available.Store(171)
+	if got, err := readAll(t, c, s, third, size); err != nil || got != "third-blob" {
 		t.Fatalf("after the pressure: %q %v", got, err)
 	}
 }

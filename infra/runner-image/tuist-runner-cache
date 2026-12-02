@@ -99,12 +99,12 @@ limit_to_volume() {
     limit=$(cache_limit_bytes "${capacity}")
     replace_line "${env_file}" "TUIST_CACHE_MAX_BYTES=" "${limit}" || return 0
     awk -v label="${label}" -v capacity="${capacity}" -v limit="${limit}" \
-      'BEGIN { printf "The %s volume holds %.1f GB; the cache is limited to %.1f GB.\n", label, capacity / 1e9, limit / 1e9 }' >&2
+      'BEGIN { printf "The %s volume'\''s capacity is %.1f GB; the cache is pruned to stay under %.1f GB.\n", label, capacity / 1e9, limit / 1e9 }' >&2
   else
     limit=$(compilation_cache_limit_bytes "${capacity}")
     replace_line "$(sed -n 's/^XCODE_XCCONFIG_FILE=//p' "${env_file}")" "COMPILATION_CACHE_LIMIT_SIZE = " "${limit}" || return 0
     awk -v label="${label}" -v capacity="${capacity}" -v limit="${limit}" \
-      'BEGIN { printf "The %s volume holds %.1f GB; the cache is limited to two generations of %.1f GB.\n", label, capacity / 1e9, limit / 1e9 }' >&2
+      'BEGIN { printf "The %s volume'\''s capacity is %.1f GB; the cache is pruned to two generations of at most %.1f GB each.\n", label, capacity / 1e9, limit / 1e9 }' >&2
   fi
 }
 

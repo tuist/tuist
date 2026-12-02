@@ -43,9 +43,8 @@ extension AppClient {
 
 #if os(iOS)
     private extension View {
-        /// A sidebar row on the background, like chats in Claude, marked when it is open.
+        /// Marks the current destination without overriding the system navigation transition.
         func sidebarRow(selected: Bool) -> some View {
-            // Dense like Claude's, but still the 44-point tap target the HIG asks for.
             frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
                 .listRowBackground(selected ? Noora.backgroundTertiary : Color.clear)
@@ -67,10 +66,10 @@ struct ThreadsView: View {
     let inbox: ThreadInbox
     /// The Mac's open thread: the list is the middle column of a split view, as in Mail.
     var selection: Binding<String?> = .constant(nil)
-    /// Opens a destination from the iPhone's sidebar, which then closes.
+    /// The organization settings destination, when it takes the detail column's selection.
+    var settingsAccount: String?
+    /// Reveals the selected destination in the adaptive split view.
     var open: (WorkspaceRoute) -> Void = { _ in }
-    /// Opens the palette from the iPhone sidebar's Search.
-    var search: () -> Void = {}
     @State private var showingArchived = false
 
     private var threads: [AppThread] { inbox.threads }
@@ -90,8 +89,6 @@ struct ThreadsView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
     @ScaledMetric(relativeTo: .body) private var iconWidth = 20.0
-    /// The sidebar's bottom controls share one height, which grows with Dynamic Type.
-    @ScaledMetric(relativeTo: .body) private var barHeight = 48.0
 
     var body: some View {
         list
@@ -99,7 +96,6 @@ struct ThreadsView: View {
         .listStyle(.inset)
         #else
         .listStyle(.plain)
-        .bottomGlassBar { sidebarBar }
         #endif
         .scrollContentBackground(.hidden)
         .background(Noora.backgroundPrimary)
@@ -108,18 +104,7 @@ struct ThreadsView: View {
             .overlay { placeholder }
         #endif
         #if os(iOS)
-            // A small name in the corner instead of a large title, so the threads start near the top.
-            .toolbar(.hidden, for: .navigationBar)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                Text(verbatim: "Luft")
-                    .font(.headline)
-                    .foregroundStyle(Noora.labelPrimary)
-                    .accessibilityAddTraits(.isHeader)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(Noora.backgroundPrimary)
-            }
+            .navigationTitle("Luft")
             // Section labels stay short; tappable rows keep their own 44-point minimum.
             .environment(\.defaultMinListRowHeight, 1)
         #else
@@ -185,7 +170,9 @@ struct ThreadsView: View {
         )) {
             // Render what's on the device first, then bring it up to date. Coming back
             // to the tab or the app keeps what it showed and only refreshes it.
-            if !inbox.loaded { await inbox.fetch(client, operation: "cached_threads", cursor: nil) }
+            guard scenePhase == .active else { return }
+            // Background refresh may have updated the store while this view stayed alive.
+            await inbox.fetch(client, operation: "cached_threads", cursor: nil)
             await reload()
             // Then follow the inbox while the app is in front: a thread that starts working,
             // answers or finishes changes its row and section without a pull to refresh.
@@ -218,8 +205,15 @@ struct ThreadsView: View {
 
     @ViewBuilder private var rows: some View {
         #if os(iOS)
-            // The iPhone's sidebar: the other destinations above the threads, like Claude's.
+            #if targetEnvironment(simulator)
+                if SettingsNavigationPreview.requested {
+                    Text("Simulated settings — no account or connection")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            #endif
+            // Top-level destinations precede the account's conversation history.
             Section {
+                sidebarLink("Home", systemImage: "house", to: .list(.home))
                 sidebarLink("Lounges", systemImage: "number", to: .list(.lounges))
                 sidebarLink("DMs", systemImage: "bubble.left.and.text.bubble.right", to: .list(.dms))
                 sidebarLink("Ops", systemImage: "square.stack.3d.up", to: .list(.ops))
@@ -324,57 +318,38 @@ struct ThreadsView: View {
             Button { open(route) } label: {
                 Label(title, systemImage: systemImage).foregroundStyle(Noora.labelPrimary)
             }
-            .sidebarRow(selected: route == .list(client.view.navigation.tab))
+            .sidebarRow(selected: settingsAccount.map { route == .organization($0) }
+                ?? (route == .list(client.view.navigation.tab)))
         }
 
-        /// Profile, Search and New conversation float over the threads as separate glass
-        /// controls of one height, as in Claude and Notes; the threads scroll under them.
-        private var sidebarBar: some View {
-            HStack(spacing: 12) {
-                Button { open(.list(.profile)) } label: {
-                    Text(verbatim: String((client.view.active?.handle ?? client.view.active?.email ?? "?").prefix(1)).uppercased())
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(Noora.labelPrimary)
-                        .frame(width: barHeight, height: barHeight)
-                        .interactiveGlass(in: Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Profile")
-                Button(action: search) {
-                    Label("Search", systemImage: "magnifyingglass")
-                        .foregroundStyle(Noora.labelSecondary)
-                        .padding(.horizontal, 16)
-                        .frame(maxWidth: .infinity, minHeight: barHeight, alignment: .leading)
-                        .contentShape(Capsule())
-                        .interactiveGlass(in: Capsule())
-                }
-                .buttonStyle(.plain)
-                if available {
-                    Button { startConversation() } label: {
-                        Image(systemName: "square.and.pencil")
-                            .font(.body.weight(.medium))
-                            .frame(width: barHeight, height: barHeight)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Noora.primaryLabel)
-                    .tintedInteractiveGlass(Noora.primary, in: Circle())
-                    .accessibilityLabel("New conversation")
-                    .keyboardShortcut("n", modifiers: .command)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-        }
     #endif
 
-    private var archivePicker: some View {
-        Picker("Threads", selection: $showingArchived) {
-            Text("Active").tag(false)
-            Text("Archived").tag(true)
-        }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+    @ViewBuilder private var archivePicker: some View {
+        #if os(iOS)
+            Menu {
+                Picker("Threads", selection: $showingArchived) {
+                    Text("Active").tag(false)
+                    Text("Archived").tag(true)
+                }
+            } label: {
+                HStack {
+                    Text("Threads").font(.headline)
+                    Spacer()
+                    Text(showingArchived ? "Archived" : "Active")
+                    Image(systemName: "line.3.horizontal.decrease")
+                }
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("thread-filter")
+        #else
+            Picker("Threads", selection: $showingArchived) {
+                Text("Active").tag(false)
+                Text("Archived").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        #endif
     }
 
     private var visible: [AppThread] {
@@ -395,7 +370,7 @@ struct ThreadsView: View {
                 ForEach(values) { thread in
                     snoozable(thread) {
                         Button { open(.thread(thread.id)) } label: { row(thread) }
-                            .sidebarRow(selected: client.view.navigation.tab == .threads
+                            .sidebarRow(selected: settingsAccount == nil && client.view.navigation.tab == .threads
                                 && client.view.navigation.thread_id == thread.id)
                     }
                 }
@@ -476,11 +451,19 @@ struct ThreadsView: View {
         let detail = [thread.repository, thread.snooze?.label ?? statusLabel(thread.state)]
             .compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · ")
         return HStack(alignment: .top, spacing: 12) {
-            Image(systemName: thread.section == "archived" ? "archivebox"
-                : thread.section == "snoozed" ? "moon.zzz"
-                : thread.section == "in_progress" ? "circle.dotted" : "bubble.left")
-                .foregroundStyle(thread.section == "in_progress" ? Noora.primary : Noora.labelSecondary)
-                .frame(width: iconWidth)
+            Group {
+                if thread.working, thread.section == "in_progress" {
+                    WorkingIndicator()
+                        .scaleEffect(0.65)
+                        .frame(width: iconWidth, height: 22)
+                } else {
+                    Image(systemName: thread.section == "archived" ? "archivebox"
+                        : thread.section == "snoozed" ? "moon.zzz" : "bubble.left")
+                        .foregroundStyle(Noora.labelSecondary)
+                        .frame(width: iconWidth)
+                }
+            }
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: thread.title ?? thread.goal ?? "").font(.body.weight(.medium))
                     // One line per chat in the iPhone's sidebar, as in Claude's.
@@ -510,6 +493,8 @@ struct ThreadsView: View {
         case "running": String(localized: "Running")
         case "completed": String(localized: "Ready to review")
         case "failed": String(localized: "Needs attention")
+        case "workspace_unavailable": String(localized: "Workspace unavailable")
+        case "resuming_workspace": String(localized: "Resuming workspace")
         case "outcome_unknown": String(localized: "Outcome unknown")
         default: nil
         }

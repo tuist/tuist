@@ -39,9 +39,11 @@ var fleetWideConfigFields = map[string]bool{
 	"ActionsCacheStoreURL":      true,
 	"CustomCacheNamespace":      true,
 	"CustomCacheServiceAccount": true,
+	"BlockCacheVolumes":         true,
 	"VNCRelayPort":              true,
 	"VNCRelayPortCount":         true,
 	"MinGoldensKept":            true,
+	"HostSSHCAPublicKey":        true,
 
 	// Per kind rather than per env: the rack kind sets it on its copy of the
 	// fleet config, so it is hashed like every other field here.

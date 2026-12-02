@@ -1718,3 +1718,207 @@ func TestDiffSnapshotsMergeIntoACloneOfTheBase(t *testing.T) {
 		t.Fatal("a pause wrote into the template memfile")
 	}
 }
+
+func balloonTargets(inst *fakevm.Instance) []float64 {
+	var out []float64
+	for _, c := range inst.Calls() {
+		if c.Method == "PATCH" && c.Path == "/balloon" {
+			amount, _ := c.Body["amount_mib"].(float64)
+			out = append(out, amount)
+		}
+	}
+	return out
+}
+
+func TestBurstingGuestIsHeldToItsMemoryRequest(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	args := protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096, MemoryRequestMB: 1024}
+	if _, err := h.m.Create(ctx, args); !errors.Is(err, ErrShape) {
+		t.Fatalf("a request without a balloon should be refused, got %v", err)
+	}
+	h.m.builder.Balloon = true
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "tiny", Template: "default", VCPUs: 2, MemoryMB: 4096, MemoryRequestMB: 64}); !errors.Is(err, ErrShape) {
+		t.Fatalf("a request under 128 MiB should be refused, got %v", err)
+	}
+	if _, err := h.m.Create(ctx, args); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// The balloon holds the guest above its request, 4096 − 1024 MiB.
+	if got := balloonTargets(h.launcher.Last()); len(got) != 1 || got[0] != 3072 {
+		t.Fatalf("balloon targets after create %v", got)
+	}
+	meta, _ := LoadMetadata(vm.RootDir(h.jailBase, testID))
+	if meta.MemoryRequestMB != 1024 || meta.RequestMB() != 1024 || meta.Info(false).MemoryRequestMB != 1024 {
+		t.Fatalf("metadata %+v", meta)
+	}
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	// A resume sets the target again: a guest OOM may have deflated it.
+	inst := h.launcher.Last()
+	if got := balloonTargets(inst); len(got) != 1 || got[0] != 3072 {
+		t.Fatalf("balloon targets after resume %v", got)
+	}
+	// An OOM deflated it to 2500 MiB and processes still hold the burst:
+	// the guest has nothing available, so the balloon must not take it back.
+	meta, _ = LoadMetadata(vm.RootDir(h.jailBase, testID))
+	mib := func(n int64) *int64 { n <<= 20; return &n }
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 2500, AvailableMemory: mib(0)})
+	h.m.holdBalloon(ctx, inst.API(), meta)
+	if got := balloonTargets(inst); len(got) != 1 {
+		t.Fatalf("re-inflated into memory the guest uses: %v", got)
+	}
+	// Short of memory, the guest gets a step of its balloon back at once
+	// rather than through its own OOM deflation, when its container has
+	// room for it.
+	if given, short := h.m.deflateBalloon(ctx, inst.API(), meta, 4096); given != balloonStepMiB || short {
+		t.Fatalf("deflate with room gave %d MiB, short %v", given, short)
+	}
+	if got := balloonTargets(inst); len(got) != 2 || got[1] != 2500-balloonStepMiB {
+		t.Fatalf("balloon targets for a guest short of memory %v", got)
+	}
+	// Only as much as the container has room for, and the guest asks for
+	// the carve-out to grow; with no room it gets nothing.
+	if given, short := h.m.deflateBalloon(ctx, inst.API(), meta, 300); given != 300 || !short {
+		t.Fatalf("deflate with 300 MiB of room gave %d MiB, short %v", given, short)
+	}
+	if got := balloonTargets(inst); len(got) != 3 || got[2] != 2500-300 {
+		t.Fatalf("balloon targets within the container's room %v", got)
+	}
+	if given, short := h.m.deflateBalloon(ctx, inst.API(), meta, 0); given != 0 || !short {
+		t.Fatalf("deflate without room gave %d MiB, short %v", given, short)
+	}
+	if got := balloonTargets(inst); len(got) != 3 {
+		t.Fatalf("deflated a guest past its container's room: %v", got)
+	}
+	// With room, a guest is left alone.
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 1000, AvailableMemory: mib(1500)})
+	if given, short := h.m.deflateBalloon(ctx, inst.API(), meta, -1); given != 0 || short {
+		t.Fatalf("deflated a guest with room: %d MiB, short %v", given, short)
+	}
+	if got := balloonTargets(inst); len(got) != 3 {
+		t.Fatalf("deflated a guest with room: %v", got)
+	}
+	// Once 1500 MiB is available again it inflates by that, less a margin.
+	h.m.holdBalloon(ctx, inst.API(), meta)
+	if got := balloonTargets(inst); len(got) != 4 || got[3] != 1000+1500-balloonMarginMiB {
+		t.Fatalf("balloon targets after the burst ended %v", got)
+	}
+	// And to the whole target when the guest has room for it.
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 1476, ActualMiB: 1476, AvailableMemory: mib(3000)})
+	h.m.holdBalloon(ctx, inst.API(), meta)
+	if got := balloonTargets(inst); len(got) != 5 || got[4] != 3072 {
+		t.Fatalf("balloon targets with room %v", got)
+	}
+	// A request equal to the guest is no burst: no balloon target.
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "whole", Template: "default", VCPUs: 2, MemoryMB: 4096, MemoryRequestMB: 4096}); err != nil {
+		t.Fatal(err)
+	}
+	if got := balloonTargets(h.launcher.Last()); len(got) != 0 {
+		t.Fatalf("balloon targets without a burst %v", got)
+	}
+}
+
+// A bursting VM may grow by its share of the container's headroom past
+// the margin, never pushing the bursts together past the carve-out, and is
+// never capped below its request.
+func TestBurstCap(t *testing.T) {
+	const gib = 1 << 30
+	const margin = 256 << 20
+	floor := uint64(4*gib + vmOverheadBytes)
+	for _, tc := range []struct {
+		name              string
+		current, headroom uint64
+		share             int
+		want              uint64
+	}{
+		{"alone, room to grow", 5 * gib, 3 * gib, 1, 5*gib + 3*gib - margin},
+		{"two bursts split the room", 5 * gib, 3 * gib, 2, 5*gib + (3*gib-margin)/2},
+		{"carve-out full: held where it is", 6 * gib, margin / 2, 1, 6 * gib},
+		{"under its request: the floor", 1 * gib, 0, 1, floor},
+	} {
+		if got := burstCap(tc.current, tc.headroom, tc.share, floor, margin); got != tc.want {
+			t.Errorf("%s: burstCap = %d MiB, want %d MiB", tc.name, got>>20, tc.want>>20)
+		}
+	}
+}
+
+// Deflates never give guests the container's last deflateMarginMiB, and
+// are unbounded only when the headroom cannot be read.
+func TestDeflateBudget(t *testing.T) {
+	if got := deflateBudgetMiB(1800<<20, true); got != 1800-deflateMarginMiB {
+		t.Fatalf("budget = %d MiB", got)
+	}
+	if got := deflateBudgetMiB(300<<20, true); got != 0 {
+		t.Fatalf("budget under the margin = %d MiB", got)
+	}
+	if got := deflateBudgetMiB(0, false); got != -1 {
+		t.Fatalf("budget without a reading = %d", got)
+	}
+}
+
+func TestResumeSucceedsOnAGuestWhoseRootFilesystemIsFull(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	h.create(t, testID, 10)
+	root := vm.RootDir(h.jailBase, testID)
+	finished := func(inst *fakevm.Instance) bool {
+		for _, req := range inst.Agent.RequestsOf("exec") {
+			if cmd, _ := req["cmd"].([]any); len(cmd) == 3 && cmd[2] == finishConfigureScript {
+				return true
+			}
+		}
+		return false
+	}
+	const full = "configure: hostname file: write /etc/hostname: no space left on device"
+
+	// A full root disk keeps the memory image: the resume restores warm
+	// and finishes what the agent's configure skipped.
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	h.launcher.ConfigureError = full
+	before := len(h.launcher.Instances())
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatalf("resume on a full root filesystem: %v", err)
+	}
+	launched := h.launcher.Instances()[before:]
+	if len(launched) != 1 || !strings.Contains(strings.Join(callPaths(launched[0]), ","), "PUT /snapshot/load") {
+		t.Fatalf("want one warm restore, launched %d", len(launched))
+	}
+	if !finished(launched[0]) {
+		t.Fatal("the skipped configure steps were not run")
+	}
+	if meta, _ := LoadMetadata(root); meta.ColdBoot || meta.State != protocol.StateRunning {
+		t.Fatalf("after the resume: %+v", meta)
+	}
+
+	// Another configure failure still fails the resume, and leaves the
+	// sandbox to cold boot, as the full disk did before.
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	h.launcher.ConfigureError = "configure: mount /dev/vdb on /workspace: invalid argument"
+	if _, err := h.m.Resume(ctx, testID); err == nil {
+		t.Fatal("a failed configure resumed")
+	}
+	if meta, _ := LoadMetadata(root); !meta.ColdBoot || meta.State != protocol.StatePaused {
+		t.Fatalf("after the failed resume: %+v", meta)
+	}
+
+	// A sandbox left to cold boot on a full root disk boots and runs.
+	h.launcher.ConfigureError = full
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatalf("cold boot on a full root filesystem: %v", err)
+	}
+	if paths := strings.Join(callPaths(h.launcher.Last()), ","); strings.Contains(paths, "/snapshot/load") || !finished(h.launcher.Last()) {
+		t.Fatalf("want a cold boot that finished configuring: %v", paths)
+	}
+	if meta, _ := LoadMetadata(root); meta.ColdBoot || meta.State != protocol.StateRunning {
+		t.Fatalf("after the cold boot: %+v", meta)
+	}
+}

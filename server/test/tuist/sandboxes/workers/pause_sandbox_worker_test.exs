@@ -2,6 +2,7 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorkerTest do
   use TuistTestSupport.Cases.DataCase, async: true
   use Mimic
 
+  import Ecto.Query
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.Repo
@@ -41,6 +42,23 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorkerTest do
 
     assert :ok = perform_job(PauseSandboxWorker, %{sandbox_id: sandbox.id, residency_epoch: 3})
     assert :ok = perform_job(PauseSandboxWorker, %{sandbox_id: Ecto.UUID.generate(), residency_epoch: 3})
+  end
+
+  test "succeeds when new work takes the sandbox while the node pauses it" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 3)
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts ->
+      # A command's residency starts outside the sandbox's lock mid-snapshot.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id),
+        set: [residency_work_id: "commands"],
+        inc: [residency_epoch: 1]
+      )
+
+      {:ok, %{}}
+    end)
+
+    assert :ok = perform_job(PauseSandboxWorker, %{sandbox_id: sandbox.id, residency_epoch: 3})
+    assert %Sandbox{state: :running, residency_work_id: "commands"} = Repo.reload!(sandbox)
   end
 
   test "returns the node error so the job retries" do

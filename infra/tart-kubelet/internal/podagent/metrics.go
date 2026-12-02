@@ -136,13 +136,16 @@ var vmProvisionWorkSeconds = prometheus.NewHistogramVec(
 	[]string{"pool", "path"},
 )
 
-// cacheVolumeRootFreeBytes is the runner-cache volume's free space within its
-// budget (--runner-cache-budget-gib, or the quota without one) — the ground
-// truth behind admission and eviction.
+// cacheVolumeRootFreeBytes is the space cache admission sees
+// (CacheSpace.availableBytes): the runner-cache volume's free space within its
+// budget (--runner-cache-budget-gib, or the quota without one), capped by the
+// host's free space above the 15% floor. Until 2026-11-29 it left out the host
+// cap: on 2026-11-28 rack hosts at the floor reported 250 GB free while every
+// background prefetch was refused for capacity.
 var cacheVolumeRootFreeBytes = prometheus.NewGauge(
 	prometheus.GaugeOpts{
 		Name: "tart_kubelet_cache_volume_root_free_bytes",
-		Help: "Free bytes on the runner-cache root volume within its budget.",
+		Help: "Free bytes cache admission sees: the runner-cache volume's free space within its budget, capped by the host's free space above the 15% floor.",
 	},
 )
 
@@ -244,7 +247,7 @@ func init() {
 	)
 }
 
-// RecordVolumeRootFree publishes the runner-cache volume's free bytes within its budget.
+// RecordVolumeRootFree publishes the free bytes cache admission sees.
 func RecordVolumeRootFree(freeBytes uint64) {
 	cacheVolumeRootFreeBytes.Set(float64(freeBytes))
 }

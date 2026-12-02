@@ -536,10 +536,27 @@ kuraActivation:
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
 
+# Best-fit placement on tuist.dev/kura-disk for new Kura StatefulSets and image
+# changes, so small replicas fill busy hosts and large holes stay whole for
+# large standbys. Running replicas keep their scheduler. Its pods inherit
+# kuraController.nodeSelector (general). Roll back assignPods first.
+kuraScheduler:
+  enabled: true
+  assignPods: true
+
 kuraController:
   # Off the processor pool, which has no memory to spare beside the processor.
   nodeSelector:
     node.cluster.x-k8s.io/pool: general
+  # The leader reconciles about 200 instances continuously and sat at about
+  # 470m under the default 500m limit, so passes were throttled.
+  resources:
+    requests:
+      cpu: "500m"
+      memory: "128Mi"
+    limits:
+      cpu: "1"
+      memory: "512Mi"
   # Incident-only Alloy timeout investigation; selections stay in private config.
   # Collect for one hour from the first selected pod's port-4318 sample.
   # No automatic expiry: remove this block through a follow-up PR and normal
@@ -547,9 +564,6 @@ kuraController:
   # Provision the private Secret's instances key before deploying this reference.
   connectivityDiagnostics:
     existingSecret: kura-connectivity-diagnostics
-  # Instance activation remains explicit; keep renewal enabled after activation.
-  servingAuthority:
-    enabled: true
   privateReplication:
     enabled: true
   stableDNS:
@@ -1442,13 +1456,13 @@ ovhFleets:
     # adopting it. Growing the fleet is `baremetal:prep-ovh` on each new box,
     # then this number.
     #
-    # Ten boxes carry the Linux runner fleet: 128 GB each is 32 slots at the
-    # chart's 1 vCPU / 4 GB slot size, so 320 in total. Slots and threads are 1:1
+    # Fifteen boxes carry the Linux runner fleet: 128 GB each is 32 slots at the
+    # chart's 1 vCPU / 4 GB slot size, so 480 in total. Slots and threads are 1:1
     # on this shape, so there is no oversubscription headroom to absorb a burst;
     # capacity grows by box count rather than by packing slots tighter. A box
     # seats at most one 16 vCPU Pod, so the box count is also the ceiling on
     # concurrent 16 vCPU jobs.
-    replicas: 10
+    replicas: 15
     # A fresh join installs this kubelet minor; from v1.36 the Kata host also
     # runs the pod-level resource managers. Keep it at or below the control
     # plane's version. OnDelete: the box only moves when its Machine is deleted
@@ -1482,6 +1496,10 @@ ovhFleets:
       # install kata and apply that label. Without it the box joins Ready and
       # every runner Pod stays unschedulable.
       kataRuntime: true
+      # Kata containers get a devmapper rootfs over virtio-blk instead of
+      # virtiofs (kata_block_rootfs.go in the CAPI provider). A Ready box
+      # without it is drained and converted in place, one box at a time.
+      kataBlockRootfs: true
       # Runner Pods tolerate this taint; nothing else does.
       nodeTaints:
         - key: tuist.dev/runner-tier
@@ -1557,10 +1575,23 @@ rackFleet:
   # b03, against a 569 s median for larch's full pulls from ghcr.io, so every
   # host of both racks is routed. A pull the cache fails falls back to ghcr.io.
   #
-  # 1 TiB holds the prewarmed set through a release (each image is 55-62 GB,
-  # a release beside its predecessor ~578 GB for six images; the seventh,
-  # 27.2 on macOS 27, brings it to an estimated ~675 GB) plus a fetch's
-  # staging. Memory
+  # `prewarm` lists every image a rack pool runs: an image synced only by a
+  # host's digest request is stored untagged, and retention deletes it an hour
+  # after it lands, pulled or not, so the next request fetches it again.
+  #
+  # 4 TiB, from GHCR's manifests at runner-image@0.70.0 (1 TiB filled on
+  # 2026-11-27): the rack's 20 images (10 Xcodes on macOS 26 and 27, 58-76
+  # GB each) are 1,109 GB of distinct blobs; a release adds ~50-60 GB of
+  # runner overlays, kept a day after the rack's last pull. zot stages every
+  # fetch whole in `.sync` (it copies the blobs it already holds into the
+  # staging dir), the hosts ask for a release's 20 digests at once, and the
+  # prewarm's tag fetch of the same image is a separate fetch: ~1.4 TB of
+  # staging. That is ~2.7 TB at a release today. Through the Xcode bundle
+  # overlap, five bundles beside the per-Xcode images add an estimated
+  # ~0.55 TB stored and as much staging, ~3.8 TB at a release. Dropping the
+  # per-Xcode images once the bundles carry every account takes it back
+  # under 1.5 TB: then shrink it to 2048 (a new volume, filled again from
+  # ghcr.io). Memory
   # is larch-store-a's tight resource (12.2 GiB allocatable, ~10.5 GiB already
   # requested by Kura), so the limit is half the chart's default.
   imageCache:
@@ -1569,8 +1600,18 @@ rackFleet:
     nodes:
       - name: larch-store-a
         address: 100.66.71.20
-    sizeGi: 1024
-    prewarm: ["27.2", "27.2-macos-27", "27.1", "27.0", "26.6", "26.3", "26.0.1"]
+    sizeGi: 4096
+    prewarm:
+      - "26.6"
+      - "26.5"
+      - "26.3"
+      - "26.0.1"
+      - "26.1.1"
+      - "26.4.1"
+      - "27.3-beta"
+      - "bundle-27"
+      - "bundle-27-macos-27"
+      - "bundle-26"
     resources:
       requests:
         cpu: 500m
@@ -1719,6 +1760,9 @@ rackFleet:
       power:
         pdu: ber1-pdu-b
         outlet: "8"
+      # No power cable yet, so it cannot boot. Unpark once it is cabled to
+      # outlet 8 and the outlet reads a load.
+      parked: true
     # larch's ten M5 Pro minis, five per chain: a01 to a05 on chain A
     # (larch-tor-a ports 1-5, larch-pdu-a outlets 1-5), b01 to b05 on chain B
     # (larch-tor-b and larch-pdu-b, the same ports and outlets). Serials are
@@ -1833,9 +1877,9 @@ rackFleet:
     maxPods: 5
     # Shared built-in/custom cache budget on the 1858 GiB disk, enforced by
     # tart-kubelet (`--runner-cache-budget-gib`). Planning allowance: 512 GiB
-    # cache + up to 540 GiB goldens (`goldenBudget` below) + 372 GiB guest
+    # cache + up to 470 GiB goldens (`goldenBudget` below) + 372 GiB guest
     # disks (two of the runner image's 200 GB, `disk_size_gb` in
-    # infra/runner-image/runner.pkr.hcl) + 100 GiB host data = 1524 GiB,
+    # infra/runner-image/runner.pkr.hcl) + 100 GiB host data = 1454 GiB,
     # which stays above the 15% (279 GiB) free floor cache admission and the
     # golden GC keep. A bigger guest disk has to come out of the cache or
     # golden budget.
@@ -1889,13 +1933,16 @@ rackFleet:
     enabled: true
     # Every BER1 host runs macOS 27 and Tart 2.41.1.
     stackedImages: true
-    # The 540 GiB of goldens in the disk plan above. Each Xcode's image has its
+    # The goldens in the disk plan above. Each Xcode's image has its
     # own base, about 73 GB on a host (measured 2026-10-28 across b03 to b15:
     # disk outside the cache = 78 GB + 73 GB per golden), and a release of the
-    # same Xcode adds only its overlay, about 2 GB. Seven images fit; the
-    # images beyond them are the ones with the least recent demand, and their
-    # first Pod on a host pulls.
-    goldenBudget: 7
+    # same Xcode adds only its overlay, about 2 GB. The images beyond the
+    # budget are the ones with the least recent demand, and their first Pod on
+    # a host pulls. Seven fit the plan on paper, but on 2026-11-28 hosts holding
+    # seven plus saved sandboxes sat at the 15% free floor, where cache
+    # admission refused every background prefetch (`capacity`) and staging
+    # refused releases; six give back about 73 GB per host.
+    goldenBudget: 6
     autoscaling:
       enabled: true
       minWarmPoolFloor: 0
@@ -1908,75 +1955,65 @@ rackFleet:
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 8
           maxReplicas: 52
-      # 27.2's learned floor reached the old cap of eight on one account's
-      # history (p95 burst 8, p99 11 in the 14 days to 2026-11-23), and
-      # Qonto's fan-outs (p90 8, p99 11, up to 14) move onto it. Sixteen
-      # leaves room for both without hand-tuning; the learned value, not the
-      # cap, decides what the pool holds idle.
-      "27.2":
+      # The Tahoe Xcode 27 bundle (27.0, 27.1, 27.2). Every account's Tahoe
+      # 27.0-27.2 profiles run on it since 2026-11-30, and those Xcodes have
+      # no Tahoe image of their own. Its image ranks in the golden budget by demand
+      # and staging places it only where it fits, so it keeps one runner, as
+      # 26.6 does: on 2026-11-29 11 rack hosts held it within an hour of that
+      # deploy. It learns up to sixteen, as 27.2 does: it now takes the jobs of
+      # the 27.0, 27.1 and 27.2 pools (caps 8, 11 and 16), whose combined
+      # arrivals were p99 14 per minute in the 14 days to 2026-11-30, so eleven
+      # would leave the busiest minutes on cold runners.
+      "bundle-27":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 16
           maxReplicas: 52
-      # Golden Gate (`-macos-27`) pools take their Tahoe twin's settings, so
-      # an account that moves its profile to Golden Gate gets the same warm
-      # runners it had: 27.2 keeps one runner and learns up to sixteen
-      # (Qonto's fan-outs, p90 8, p99 11, up to 14); 26.6 keeps one; 27.1
-      # learns up to eleven; 27.0's 16 vCPU pool learns up to three; the rest
-      # take the rack default above. Learned floors follow each pool's own
-      # jobs, and every floor yields to queued jobs, so a pool nobody picks
-      # costs at most the runner it keeps.
-      "27.2-macos-27":
+        # Its 16 vCPU pool learns up to six, one fan-out of the account that
+        # runs it, rather than the shape's one. On 2026-11-30 that account's
+        # 4- and 6-job fan-outs arrived about 70 minutes apart, and the pool
+        # held its runners only through the last hour's peak: 3 of 4 idle
+        # runners were released at 15:52, a minute before 6 jobs arrived, so
+        # 5 booted cold (30 to 74 s) and one waited 200 s for a whole host.
+        # The pool's p90 queue time that day was 57 s. The spare holds only
+        # while the pool is in use, and the allocator funds it after pools
+        # with more cold jobs when the rack is full.
+        shapes:
+          16vcpu-48gb:
+            autoscaling:
+              enabled: true
+              minWarmPoolFloor: 0
+              maxLearnedWarmPoolFloor: 6
+              maxReplicas: 26
+      # The Golden Gate Xcode 27 bundle, every macOS 27 profile's pool. It
+      # takes Tahoe bundle-27's settings, not a lower floor, so an account
+      # that moves to Golden Gate keeps the warm runners it had (Qonto's
+      # fan-outs reached 14 at once).
+      "bundle-27-macos-27":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 16
           maxReplicas: 52
-      "26.6-macos-27":
+        shapes:
+          16vcpu-48gb:
+            autoscaling:
+              enabled: true
+              minWarmPoolFloor: 0
+              maxLearnedWarmPoolFloor: 3
+              maxReplicas: 26
+      # The Tahoe Xcode 26 bundle (26.0.1, 26.1.1, 26.3, 26.5, 26.6), in
+      # rollout behind `runner_xcode_bundle_rollout`. It keeps one runner so
+      # a host keeps its ~200 GiB image: at floor 0 no host held it, and
+      # tuist's first 11 jobs on 2026-12-01 waited 85 to 92 minutes for the
+      # cold pull. Later jobs started in 1 to 5 s.
+      "bundle-26":
         autoscaling:
           enabled: true
           minWarmPoolFloor: 1
           maxLearnedWarmPoolFloor: 8
           maxReplicas: 52
-      "27.1-macos-27":
-        autoscaling:
-          enabled: true
-          minWarmPoolFloor: 0
-          maxLearnedWarmPoolFloor: 11
-          maxReplicas: 52
-      "27.0-macos-27":
-        shapes:
-          16vcpu-48gb:
-            autoscaling:
-              enabled: true
-              minWarmPoolFloor: 0
-              maxLearnedWarmPoolFloor: 3
-              maxReplicas: 26
-      # 27.1's fan-outs outgrow eight: its p90 burst was 11 in the 14 days to
-      # 2026-11-13, and eight left 14% of its jobs on a cold runner. Funded
-      # first while it is the most recently used pool, so on a full rack the
-      # extra three come out of other pools' idle floors, never their jobs.
-      "27.1":
-        autoscaling:
-          enabled: true
-          minWarmPoolFloor: 0
-          maxLearnedWarmPoolFloor: 11
-          maxReplicas: 52
-      # 27.0's 16 vCPU pool learns up to three warm guests for its fan-outs.
-      # It kept one, a whole host, whatever its history until 2026-11-24, but
-      # had no job in the 14 days before, while 27.1's customer bursts booted
-      # cold for want of the two seats it held. Like every pool, it keeps a
-      # warm guest for a day after a job. The other Xcodes' 16 vCPU pools
-      # keep the shape's scaling below.
-      "27.0":
-        shapes:
-          16vcpu-48gb:
-            autoscaling:
-              enabled: true
-              minWarmPoolFloor: 0
-              maxLearnedWarmPoolFloor: 3
-              maxReplicas: 26
     shapes:
       16vcpu-48gb:
         autoscaling:
@@ -2192,10 +2229,15 @@ rackLinuxFleet:
 # a single-host Scaleway BMC reboot or macOS upgrade doesn't take all
 # xcresult capacity offline.
 macosFleet:
+  # Two Kata runner boxes at a time for in-place host rollouts (kubelet config
+  # re-push, devmapper conversion): 2 of 15 out is about 13% of capacity.
+  linuxRolloutMaxDraining: 2
   # Every Mac host this env runs, including the BER1 rack hosts production
-  # lends it. Keep the three envs on one release.
+  # lends it. Keep the three envs on one release. 2.41.1-tuist.3 is 2.41.1
+  # with USB disk hot-plug (infra/tart-build), which block cache volumes
+  # need; tart-kubelet uses it only on macOS 27 hosts.
   tart:
-    version: "2.41.1"
+    version: "2.41.1-tuist.3"
   # Off the processor pool, which has no memory to spare beside the processor.
   operatorNodeSelector:
     node.cluster.x-k8s.io/pool: general
@@ -2278,199 +2320,18 @@ macosFleet:
     name: tuist-runner-cache
     cidr: 172.16.0.0/22
 
-# Customer-runner Mac mini fleet. 10 M2-L hosts at one guest each plus
-# 3 M4-XL hosts at two = 16 concurrent customer runs.
-#
-# Sized against measured demand, not host count. macOS job concurrency
-# over the 7 days to 2026-08-25 ran p50 3 / p95 5 / p99 6 with a peak of
-# 8, so 14 keeps burst headroom above the observed peak. Trimming the
-# M2-L group to match the peak more tightly saves nothing: a host
-# released from this fleet is parked back in `tuist-pool-` and keeps
-# billing under Apple's 24h floor either way, so the only thing a
-# smaller hostCount buys is queueing, and a queued macOS job pays a
-# full cold boot.
-#
-# Apple's SLA permits two guests per host and Tart enforces it; whether
-# a host runs two is purely a function of how much CPU/RAM tart-kubelet
-# advertises for it, which is why the M4-XL group below fits two of the
-# same 6 vCPU / 14 GB guest the M2-L fits one of. Concurrency is
-# therefore the sum over groups of hosts x guests-per-host, and the
-# autoscaler derives exactly that from the Nodes' advertised memory.
-#
-# Runner images are digest-pinned so subsequent runner-image
-# releases can safely bump all enabled managed environments.
+# Customer runner pools. macOS jobs run only on the rack (`rackFleet`), which
+# reaches the internet from the Tuist IP range customers allowlist; this block
+# holds the catalog the rack's pools render from. Runner images are
+# digest-pinned so subsequent runner-image releases can safely bump all
+# enabled managed environments.
 runnersFleet:
   enabled: true
   customCacheVolumes:
     enabled: true
-  # Scaling this DOWN does not stop the bill. On Machine deletion the
-  # controller renames the host back into the `tuist-pool-` pool and
-  # reinstalls it — the mini stays alive and keeps billing, deliberately,
-  # so Apple's 24h floor never leaks into a deploy flow. Releasing the
-  # hardware is a separate, operator-owned step in the Scaleway console.
-  # Leave the host parked instead if you want it back as burst capacity.
-  #
-  # CAPI deletes the most-recently-created Machines and this fleet sets
-  # no nodeDrainTimeout, so an evicted Pod is not waited on: retire while
-  # the target hosts hold no owned (job-running) runner Pod, or a
-  # customer job dies with the node.
-  #
-  # At 0 since 2026-10-26: production's macOS jobs run only on the BER1 rack,
-  # which reaches the internet from the Tuist IP range customers allowlist.
-  # With no rented hosts the chart renders no rented macOS pools and the server
-  # keeps every macOS job at the rack (`tuist.runnersFleetRentsMacOS`).
-  hostCount: 0
-  # Pre-ordered pool. Operator orders M2-L hosts in the Scaleway
-  # console with names starting with `tuist-pool-` ahead of
-  # bringing this block live (Mac mini lead times can stretch
-  # several days). The CAPI controller claims them on demand;
-  # there is no auto-order fallback.
-  adoptPoolPrefix: "tuist-pool-"
-  # M4-XL host group. Same fleet as the M2-L hosts above — same
-  # `tuist.dev/fleet` Node label, so every Xcode pool schedules across
-  # both and the autoscaler sums one budget — but its own
-  # MachineDeployment because the SKU differs.
-  #
-  # Park the minis BEFORE raising hostCount. Adoption is SKU-exact — the
-  # controller passes this group's `type` straight into AdoptFromPool —
-  # so a host that is missing, still reinstalling, or not named
-  # `tuist-pool-*` cannot be claimed, and it cannot fall back to an M2-L
-  # another group is waiting on. The Machine then sits on
-  # `NoAvailableHost` and this MachineDeployment stays at 0/1.
-  #
-  # On THIS fleet that costs capacity, not the deploy. `helm --wait`
-  # tracks built-in workload kinds, not MachineDeployment or RunnerPool,
-  # and the runners fleet renders no Helm-managed workload pinned to its
-  # nodes — runner Pods come from the runners-controller. So the upgrade
-  # completes and the two slots simply never appear, which shows up as
-  # the MD at 0/1 and a `NoAvailableHost` event rather than as a failure.
-  # `maxReplicas` over-promising in the meantime is harmless: the
-  # allocator derives capacity from the memory Ready nodes actually
-  # advertise and caps there, so it is a ceiling, not a target.
-  #
-  # Do NOT generalise that to the sibling fleets. macosFleet pins the
-  # xcresult-processor Deployment to its nodes with a nodeSelector, so an
-  # unadoptable host there leaves a Deployment unschedulable and really
-  # does wedge `helm --wait` for the full `--timeout 60m` before
-  # `--atomic` rolls production back. That is the case the orphan-reclaim
-  # comment in controllers/macos/orphan_reclaimer.go and the kura
-  # cold-start note in cluster-api-provider-tuist/AGENTS.md describe;
-  # kura-fleet and ovh-fleet have the same shape.
-  #
-  # The other reason to park first is money: Scaleway bills a mini under
-  # Apple's 24h floor whether or not this controller ever adopts it.
-  #
-  # Growing the group: order N more M4-XL minis named `tuist-pool-*`,
-  # bump hostCount, and raise every `xcodeOverrides[*].maxReplicas` below
-  # by 2N. At 3 today; maxReplicas moved 14 -> 16 in the same change.
-  #
-  # Two guests per host, at the same 6 vCPU / 14 GB shape the M2-L
-  # runs — customers see an identical runner, the host just fits two.
-  # Slots, not hosts, are what `xcodeOverrides[*].maxReplicas` bounds,
-  # so raise those by 2 per M4 host added, not by 1.
-  #
-  # Per-slot this is DEARER than the M2-L, not cheaper: EUR 0.49/h over
-  # two guests is EUR 0.245/slot/h against EUR 0.21 for a one-guest
-  # M2-L. What the ~17% premium buys is the 2 TB disk and faster cores
-  # — see runnerCacheVolumeGiB below, which is the real reason to want
-  # these. Growing raw concurrency alone is still cheaper on M2-L.
-  machineGroups:
-    - name: m4
-      hostCount: 0
-      machine:
-        type: M4-XL
-        zone: fr-par-1
-        os: Tahoe
-        # M4 Pro is 14 CPU / 64 GB. Leave the host 2 cores and Apple
-        # Virtualization.framework its reserve, as on the M2-L.
-        #
-        # hostMemoryMB is 2x the 6 vCPU pool's 14336 MB podMemoryMB, not
-        # the ~60 GB the SKU could advertise, so BOTH dimensions bind at
-        # exactly two guests. On CPU alone 12/6 already caps at two,
-        # but that would make the cap an accident of the current shape:
-        # a 4-vCPU macOS shape would let memory admit four and leave
-        # maxPods — which also counts system Pods — as the only thing
-        # between the fleet and an SLA violation.
-        #
-        # These two numbers are also what every macOS shape is sized
-        # against. 28672/12 is 2389 MB per vCPU, the same proportion as
-        # the 6 vCPU / 14 GB shape, so the 12 vCPU / 28 GB shape in
-        # `shapes` above binds at one guest on BOTH dimensions here and
-        # at zero on an M2-L. Keeping that proportion is what lets
-        # `macosFleetAllocatableMemory` keep dividing advertised memory
-        # by podMemoryMB and agree with kube-scheduler; a shape with
-        # more memory per vCPU would force hostMemoryMB up, CPU would
-        # start binding instead, and the 6 vCPU pools' budget would
-        # over-count. Size a new shape from these numbers, not the
-        # other way round.
-        #
-        # Advertising only 28 of 64 GB looks like a lot left on the
-        # table. It isn't reclaimable, and the measurements say it also
-        # isn't wanted. Over 3,251 macOS jobs in the 14 days to
-        # 2026-08-25 (runner_job_machine_metrics, in-guest
-        # active+wired+compressed):
-        #
-        #   peak RSS   p50 7.6 GiB · p90 8.8 GiB · p99 10.0 GiB
-        #              max ever 10.2 GiB, ZERO jobs above 85% of 14 GiB
-        #   peak CPU   p50 100% · 78% of jobs peg all 6 vCPUs
-        #              whole-job average CPU p50 47%, p90 71%
-        #
-        # So the guests are CPU-bound and nowhere near memory-bound —
-        # the 14 GiB ceiling has never been approached, let alone hit.
-        # Bigger guests would move idle RAM from the host into the
-        # guest and buy nothing. More guests is not an option either:
-        # Apple's SLA caps a host at 2 and Tart enforces it, and 6 vCPU
-        # x 2 already takes 12 of 14 cores.
-        #
-        # hostMemoryMB is a scheduling PROMISE, not an allocation, so
-        # the unadvertised ~36 GB is not idle — macOS spends it on the
-        # unified buffer cache, which on this SKU backs two guests' CoW
-        # disk images and a 512 GiB cache volume on a 2 TB disk. That is
-        # the best available use of it.
-        #
-        # That is also why the M4's headroom is monetized as CORES and
-        # not RAM: the 12 vCPU shape in `shapes` above measurably helps
-        # the 78% of jobs that peg all 6 vCPUs, where a larger-memory
-        # shape would help none of them. A 12 vCPU guest takes the whole
-        # advertised CPU budget, so a host runs one of those OR two 6
-        # vCPU guests, never a mix.
-        # Caveat on the numbers: 15s sampling can miss a sub-15s spike,
-        # though compressed pages are counted so sustained pressure
-        # would show.
-        hostCPU: 12
-        hostMemoryMB: 28672
-        # 2 guests x 2 + 1: each guest slot can transiently hold its
-        # running Pod plus the predecessor GC has not collected yet
-        # (observed on a live single-guest node), and the +1 keeps the
-        # same slot of margin the single-guest hosts get at 3 rather
-        # than parking the M4 exactly at its ceiling in precisely that
-        # worst case.
-        #
-        # Margin is free here and its absence is not. hostCPU 12 and
-        # hostMemoryMB 28672 both bind the guest count at 2, so a higher
-        # maxPods admits no extra guest; but at the ceiling the node
-        # rejects Pods with "Too many pods" while
-        # macosFleetAllocatableMemory still counts both its slots as
-        # available, so the allocator keeps targeting a node that cannot
-        # take them until GC catches up (bounded, ~60s per
-        # pod_lifecycle_controller.go, but pointless to invite).
-        #
-        # No slot for hcloud-csi-node: it is kept off macOS by a
-        # `kubernetes.io/os NotIn [darwin]` nodeAffinity, verified zero
-        # across all 15 macOS Nodes.
-        maxPods: 5
-        guestCapacity: 2
-        # Shared built-in/custom cache ceiling on the 2 TB M4. Two running
-        # built-in branches reserve 60 GiB; custom writers and restore staging
-        # use the same budget. Individual custom volumes remain 20 GB.
-        # Cache admission also preserves 15% physical host free space, so this
-        # quota is a ceiling, not guaranteed space or a preallocation.
-        # Planning allowance: 512 GiB cache + 340 GiB overlapping goldens +
-        # 280 GiB guest disks + 100 GiB host data + ~300 GiB free reserve.
-        # Keep M2 at 80 GiB: its ~460 GiB container also holds VM images and
-        # transient clones. Existing M4 Machines are OnDelete: changing this
-        # template alone does not resize them; follow the cache-volume runbook.
-        runnerCacheVolumeGiB: 512
+    # macOS 27 guests get their volumes as USB disks Tart hot-plugs, since
+    # they lose writes to images on the share (podagent.BlockVolumes).
+    block: true
   networkPolicy:
     enabled: true
     rustfsNamespace: rustfs-production
@@ -2501,109 +2362,12 @@ runnersFleet:
   # with no Stripe work (usage is reported gross into the single macOS
   # meter, and prepaid is a money-denominated credit grant, see
   # `Tuist.Runners.Prepaid`).
-  #
-  # Neither shape fits the rented Scaleway SKUs as sized below (an M2-L
-  # advertises 14 GB, an M4-XL 12 CPU / 28 GB and seats one 8 vCPU guest),
-  # which is fine while `hostCount` is 0 and those hosts are only a
-  # fallback until the rack's second site is up.
   shapes:
     - vcpus: 8
       memoryGb: 24
       default: true
     - vcpus: 16
       memoryGb: 48
-      # Scaling for this shape's rented pools only; the rack's pools take
-      # theirs from `rackFleet.runners.shapes`.
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 3
-  # Per-env tuning for the default shape's pools lives in
-  # `xcodeOverrides`, a map keyed by `xcodeVersion`; the chart
-  # template merges each catalog entry with its override at render
-  # time. Every active profile runs through the runners-controller's
-  # compute allocator, which apportions the fleet's GUEST-slot budget
-  # across all macOS pools using the three-tier (floor / load /
-  # headroom) policy. `minWarmPoolFloor` is the always-on warm
-  # guarantee; `maxReplicas: 16` lets either pool absorb the whole
-  # fleet under skewed demand and the allocator caps the joint sum
-  # so the pools don't double-book.
-  #
-  # The budget is slots, not minis: the allocator divides the fleet's
-  # advertised memory by this shape's 14336 MB, so the 10 M2-L hosts are
-  # 10 slots and the 3 M4-XL hosts are 2 each, for 16. These ceilings must
-  # move with that number — the allocator never exceeds a pool's
-  # maxReplicas, so leaving them behind would let an M4 boot but keep
-  # every pool clamped below the capacity it adds, and its second guest
-  # would sit idle.
-  #
-  # Floors follow demand and sum to 3 of the 16-slot budget; the remaining
-  # 13 slots are dynamically apportioned by queue depth across the pools.
-  # Only a warm runner claims a job in under 10 s. 27.0 keeps two: in the
-  # week to 2026-10-22 it had a job in 46 of the 60 weekday working hours
-  # (07:00 to 18:00 UTC) and claimed only 55% of its 1,112 jobs within 10 s
-  # without a floor. Images with jobs in fewer hours (27.1 in 9, the 16 vCPU
-  # pools, older Xcodes) sit cold so an unused runner doesn't tie up a host.
-  #
-  # 26.6 keeps one although it had a job in only 3 of those hours, since
-  # it was the default until 2026-11-16 and `tuist-macos` still resolves
-  # there for existing accounts. That resolution goes through each
-  # account's protected `macos` profile, which stores `xcode_version` at
-  # account creation, so moving the catalog default to 27.2 only
-  # redirected new accounts; existing profiles were deliberately left on
-  # 26.6, and the floor stays with their traffic. Revisit once we open the runners to general signups where the
-  # pool mix is unpredictable in advance.
-  xcodeOverrides:
-    "27.3-beta":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 16
-    "27.2":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 16
-    "27.1":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 16
-    "27.0":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 2
-        maxReplicas: 16
-    "26.6":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 1
-        maxReplicas: 16
-    "26.5":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 16
-    "26.4.1":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 16
-    "26.3":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 16
-    "26.1.1":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 16
-    "26.0.1":
-      autoscaling:
-        enabled: true
-        minWarmPoolFloor: 0
-        maxReplicas: 16
   # Resolved at deploy time from the latest `runner-image@` git tag.
   runnerImageSemver: ""
   # One explicit pool on the BER1 rack fleet for the BER1 Smoke workflow:
@@ -2706,6 +2470,10 @@ buildersFleet:
 sandboxes:
   # Deploy the daemon; account access is controlled by the `sandboxes` flag.
   enabled: true
+  # Sandboxes are billed from general availability: Macs at $0.05 a running
+  # minute, Linux on its rate card, sharing the runners' free minutes and
+  # meters. Usage before this stays covered as early access.
+  billingStartsAt: "2026-12-01T00:00:00Z"
   # Keep 10 remote execution slots ready, the workers' own floor of one each
   # (5 GiB per worker), through the compute allocator. Queued CI jobs still
   # outrank it. 20 saved builds about 1 s (their first 20 actions start
@@ -2721,6 +2489,11 @@ sandboxes:
     tag: "sha-1949e6dfc6f9"
   templateImage:
     tag: "sha-56965cb61732"
+  # The CI-parity `ci` template beside the default, for sessions that ask
+  # for `template: "ci"`, after a ci session ran on canary (2026-11-27). Its
+  # 16 GiB rootfs reserves about 30 GiB per 2x4096 sandbox of diskGiB.
+  ciTemplate:
+    enabled: true
   nodePools:
     - runners-linux
   tolerations:
@@ -2728,7 +2501,12 @@ sandboxes:
       operator: Equal
       value: bare-metal
       effect: NoSchedule
-  maxMemoryGiB: 48
+  # 64 GiB holds seven 8 GiB Orbs per node (48 held five). At 48 our own Orbs
+  # alone filled the fleet's 45-50 slots at weekday peaks, while Linux CI
+  # queued under 40 s at p90 every day of the week to 2026-11-27. The
+  # carve-out only grows into memory no running job holds; drop back to 56
+  # if CI's queue p90 stays above about a minute.
+  maxMemoryGiB: 64
   # Below the chart's 24 while guarantees first take CPU from CI: the
   # daemon's request grows to the floor plus its sandboxes' guarantees, into
   # free CPU and idle warm runners' CPU (which the runners-controller
@@ -2739,9 +2517,16 @@ sandboxes:
   # Memory bursting: guests return the memory they free (and, once idle,
   # their page cache) to the host, and pauses punch zeros out of images.
   balloonFreePageReporting: true
-  # Pauses of a VM restored from its own memory image write only the pages
-  # it changed, merged onto a clone of that image.
+  # Resumes after a failed pre-pause guest sync hang on Full images as well
+  # (3 of 4 from 2026-11-28 to 2026-11-30, against 2 of 2 on Diff), so the
+  # snapshot type is not the cause; sandboxd logs "guest stall diagnostics"
+  # for those guests. Full snapshots would make every pause of a 16 GiB
+  # bursting guest write all of it.
   diffSnapshots: true
+  # New sandboxes run the guest binaries from the template's read-only tools
+  # drive instead of its rootfs (custom images, step 2), after canary built
+  # its default and ci shape snapshots with it.
+  toolsDrive: true
   # What the daemons were started with, so raising maxCpu (read by the
   # server) restarts none of them.
   daemonMaxCpu: "250m"
@@ -2755,10 +2540,24 @@ sandboxes:
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
       tag: sha-11e697e85802
-  # 220 GiB after checkout workspaces: five 4x8192 Orbs on a 20 GiB rootfs
-  # (about 38 GiB each) per node. The nodes have about 830 GiB.
-  # Plus 30 GiB for copies of CI cache volumes below.
-  diskGiB: 270
+    # 100m, not 250m, so the shared Pods fit beside a 16 vCPU runner on 15
+    # dedicated cores. The daemon bursts to about 0.6 CPU in archives and
+    # restores, into idle shared cores above its request. The DaemonSet is
+    # OnDelete: running daemons keep their request until resized in place.
+    daemonResources:
+      requests:
+        cpu: "100m"
+        memory: 512Mi
+      limits:
+        memory: 2Gi
+  # 190 GiB after checkout workspaces and CI cache copies: five 4x8192 Orbs on
+  # a 20 GiB rootfs (about 38 GiB each) per node, 75 across the fleet against
+  # 45-50 at weekday peaks. /data is 828 GiB, but the 350 GB runner-cache
+  # image and the Kata devmapper pool (about 205 GiB) never shrink, and the
+  # kubelet evicts below 15% free, which left room for about five Orbs'
+  # ceilings, not eight (evictions on 2026-11-30). The server also keeps that
+  # 15% free at placement (Tuist.Sandboxes.Capacity).
+  diskGiB: 240
   checkoutWorkspacesGiB: 20
   # Session cache drives, granted only to accounts with the
   # `sandbox_runner_cache` flag. No template placeholder yet, so only
@@ -2773,11 +2572,12 @@ sandboxes:
     archiveStoreEgress: true
     rustfsNamespace: rustfs-production
   macos:
-    # Besides the default 26.6: the Xcode 27 minors, and 26.1.1, which
-    # customers' CI still runs. They rank first in the rack's golden budget
-    # above, so five of its seven images are these and every rack host has
-    # them.
-    xcodeVersions: ["26.1.1", "27.0", "27.1", "27.2"]
+    # Besides the default 26.6: 26.1.1, which customers' CI still runs. The
+    # Xcode 27 minors (27.0, 27.1, 27.2) are served by bundle-27 below.
+    xcodeVersions: ["26.1.1"]
+    # bundle-27 (27.0, 27.1, 27.2). Every rack host already holds it for its
+    # CI pools, so it ranks in the golden budget without adding disk.
+    bundles: ["bundle-27"]
     # A booted 8 vCPU / 8 GiB sandbox VM on the BER1 rack, where macOS
     # sandboxes run. A create of that shape claims it and only adds its
     # workspace volume, instead of the clone and boot that took 17 to 19 s on
@@ -2805,6 +2605,12 @@ kataContainers:
   # exclusivePodFixedMemoryPercent of the budget to this (see values.yaml).
   podFixed:
     memory: "3584Mi"
+  # A 16 vCPU runner on 15 dedicated cores pins 30 of a RISE-L's 31
+  # allocatable CPUs, so the shared Pods beside it get 1.0: DaemonSets
+  # 0.39, the agent sandboxd 0.35 (daemon 100m, vmm floor 250m) and a remote
+  # execution worker without warm slots 0.2. That is 0.94, which leaves room
+  # for 10m here and not 250m.
+  exclusivePodFixedCPU: "10m"
 
 runnersController:
   # Off the processor pool, which has no memory to spare beside the processor.
@@ -2813,10 +2619,14 @@ runnersController:
   # The chart's 256Mi default OOM-killed the manager in a loop (peak working
   # set 258 MB on 2026-11-19). Each restart leaves every macOS host's sandbox
   # grant stale past the server's 15 s window, so no Mac sandbox can be placed.
+  # The chart's 500m CPU limit throttled 74 to 88% of periods on 2026-11-27,
+  # doubling the autoscaler's reconcile time; its 12 workers need more.
   resources:
     requests:
+      cpu: 500m
       memory: 256Mi
     limits:
+      cpu: "2"
       memory: 1Gi
   features:
     dindImage: true
@@ -2884,6 +2694,60 @@ runnersFleetLinux:
   # see infra/cluster-api-provider-tuist/docs/exclusive-runner-cpus.md).
   exclusiveCPUs:
     defaultEnabled: false
+  pools:
+    # A 4 vCPU, 16 GB runner on four dedicated physical cores, for a Redis
+    # benchmark against the shared-core shape (`runs-on:
+    # tuist-bench-4x16-exclusive`). The host counts SMT threads as CPUs, so
+    # 8000m pins four whole cores and guestVCPUs 4 runs one vCPU per core
+    # (4000m alone pinned two cores and built Redis in 36 s against 23 s
+    # shared). Customer jobs never reach it. Scales to zero; remove it once
+    # the decision is made.
+    - name: bench-4x16-exclusive
+      dispatchLabel: tuist-bench-4x16-exclusive
+      runtimeClass: kata-qemu
+      exclusiveCPUs: true
+      guestVCPUs: 4
+      pod:
+        cpuMilli: 8000
+        memoryMB: 16384
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
+        scaleDownCooldownSeconds: 300
+    # The 16vcpu-64gb shape on thirteen dedicated cores (one per vCPU)
+    # and the same shape on shared cores, for a Redis benchmark
+    # (`runs-on: tuist-bench-16x64-exclusive` / `tuist-bench-16x64-shared`).
+    # The shared pool leaves exclusiveCPUs unset so it follows the fleet default
+    # (off); an explicit false would break the exclusive-default render check.
+    # Customer jobs never reach them. Scale to zero; remove them once the
+    # decision is made.
+    - name: bench-16x64-exclusive
+      dispatchLabel: tuist-bench-16x64-exclusive
+      runtimeClass: kata-qemu
+      exclusiveCPUs: true
+      # 13 dedicated cores: the pod pins 26 CPUs (13 whole cores) and the
+      # guest boots with 13 vCPUs, one per core.
+      guestVCPUs: 13
+      pod:
+        cpuMilli: 26000
+        memoryMB: 65536
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
+        scaleDownCooldownSeconds: 300
+    - name: bench-16x64-shared
+      dispatchLabel: tuist-bench-16x64-shared
+      runtimeClass: kata-qemu
+      pod:
+        cpuMilli: 16000
+        memoryMB: 65536
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
+        scaleDownCooldownSeconds: 300
   # Shape-keyed pools backing Runner Profiles. Keep in sync with
   # `:runner_linux_shapes` in `server/config/config.exs`. Long-tail
   # shapes scale to zero (the `shapeAutoscaling` floor of 0); the
@@ -2954,7 +2818,20 @@ runnersFleetLinux:
     - vcpus: 16
       memoryGb: 32
       exclusiveCPUs: true
+      # 15 dedicated cores, one per vCPU: a RISE-L keeps its 16th for the
+      # system. Needs cpu0-only reservedSystemCPUs (31 allocatable) on every
+      # runner host.
+      guestVCPUs: 15
+      # At 30 of a host's 31 CPUs a runner seats only on a host whose
+      # sandboxes request under one CPU, and sandbox growth reclaims idle
+      # runners, so on 2026-12-01 this shape had no seat for 17 minutes.
+      # Four protected warm runners (protectFloorFromSandboxes) hold four
+      # hosts whole: they cover the p95 of this pool's concurrency over the
+      # 14 days to 2026-12-01 (p95 4, p99 7, peak 14). Jobs past them wait
+      # for a host reservation.
       autoscaling:
+        minWarmPoolFloor: 4
+        protectFloorFromSandboxes: true
         maxLearnedWarmPoolFloor: 2
     # Ceiling shape, production-only. On exclusive CPUs since 2026-11-19, under
     # kata-qemu-64g, whose 6400Mi podFixed makes 70.25 GiB per Pod (67.5 GiB
@@ -3000,12 +2877,25 @@ runnersFleetLinux:
     # They moved back to `16vcpu-32gb` the same day, and the idle Pods this
     # pool then held took 16 vCPU seats that pool needed. Only raise these
     # again for sustained demand on this shape.
+    #
+    # That demand is here: one account's Android CI fans out 5 jobs at once
+    # (246 jobs in 139 bursts in the 14 days to 2026-12-01, every weekday),
+    # and the learned floor is 5. Capped at 1, four of every five booted cold:
+    # this pool's queue p90 was 79 s on 2026-11-30 (Linux 58 s), and 5 s with
+    # five warm. The learned floor holds only while the pool had a job in the
+    # last day and yields to every pool's queued jobs, but it holds up to
+    # 5 x 70.25 GiB and five of the fleet's one-per-host 16 vCPU seats.
     - vcpus: 16
       memoryGb: 64
       exclusiveCPUs: true
+      guestVCPUs: 15
+      # Two protected warm runners hold two hosts whole for this shape (see
+      # 16vcpu-32gb above); its peak was 6 over the 14 days to 2026-12-01.
+      # The learned floor above them yields to sandboxes.
       autoscaling:
-        minWarmPoolFloor: 1
-        maxLearnedWarmPoolFloor: 1
+        minWarmPoolFloor: 2
+        protectFloorFromSandboxes: true
+        maxLearnedWarmPoolFloor: 5
 
 # In-cluster Valkey backs the auth rate limiter (Hammer.Redis). The
 # chart wires TUIST_REDIS_URL to the embedded Service; without it the

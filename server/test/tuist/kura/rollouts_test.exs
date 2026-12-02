@@ -111,7 +111,7 @@ defmodule Tuist.Kura.RolloutsTest do
     Repo.get!(Rollout, rollout.id)
   end
 
-  defp stub_held(held_server_ids, hold \\ "FencedImagePin") do
+  defp stub_held(held_server_ids, hold \\ "SpreadUnplaceable") do
     held = MapSet.new(held_server_ids)
 
     stub(Provisioner, :rollout_health, fn server ->
@@ -1289,7 +1289,7 @@ defmodule Tuist.Kura.RolloutsTest do
 
       assert :ok = Rollouts.sync()
       rollout = Rollouts.active_rollout()
-      assert rollout_server(rollout, held_server).held_reason == "FencedImagePin"
+      assert rollout_server(rollout, held_server).held_reason == "SpreadUnplaceable"
 
       {:ok, _} = Kura.activate_server(Repo.get!(Server, canary_server.id), @target_tag)
       assert :ok = Rollouts.sync()
@@ -1306,7 +1306,7 @@ defmodule Tuist.Kura.RolloutsTest do
 
       assert Enum.any?(Rollouts.list_events(rollout), fn event ->
                event.action == "server_held" and event.metadata["server_id"] == held_server.id and
-                 event.metadata["hold"] == "FencedImagePin"
+                 event.metadata["hold"] == "SpreadUnplaceable"
              end)
     end
 
@@ -1366,19 +1366,19 @@ defmodule Tuist.Kura.RolloutsTest do
 
       assert :ok = Rollouts.sync()
       rollout = Rollouts.active_rollout()
-      assert rollout_server(rollout, held_server).held_reason == "FencedImagePin"
+      assert rollout_server(rollout, held_server).held_reason == "SpreadUnplaceable"
 
       stub(Provisioner, :rollout_health, fn _server -> {:error, :timeout} end)
       assert :ok = Rollouts.sync()
 
-      assert rollout_server(rollout, held_server).held_reason == "FencedImagePin"
+      assert rollout_server(rollout, held_server).held_reason == "SpreadUnplaceable"
       assert rollout_server(rollout, other_server).held_reason == nil
     end
 
     test "completing an expedited rollout cancels the held server's deployment" do
       %{server: held_server} = create_active_server()
       %{server: other_server} = create_active_server()
-      stub_held([held_server.id], "FencedReplacement")
+      stub_held([held_server.id], "ReplicaMoveHeld")
 
       assert :ok = Rollouts.sync()
       rollout = Rollouts.active_rollout()

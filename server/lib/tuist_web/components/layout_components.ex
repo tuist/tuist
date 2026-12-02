@@ -174,7 +174,12 @@ defmodule TuistWeb.LayoutComponents do
       app_name: "tuist-web",
       app_version: Tuist.Environment.version(),
       environment: to_string(Tuist.Environment.env()),
-      page_section: assigns.page_section
+      page_section: assigns.page_section,
+      # The cookieless pageview beacon (`shared/js/pageviews.mjs`) runs only
+      # on Tuist's own public pages, never on a self-hosted instance.
+      pageviews:
+        Tuist.Environment.tuist_hosted?() and assigns.page_section in ["marketing", "docs"] and
+          not Map.get(assigns, :analytics_disabled?, false)
     }
 
     assigns =

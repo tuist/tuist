@@ -77,12 +77,12 @@ defmodule TuistWeb.WarningsHeaderPlugTest do
              ]
     end
 
-    test "it returns a deprecation warning if the version is lower than 4.150.0" do
+    test "it returns a deprecation warning if the version is lower than 4.207.0" do
       # Given
       conn =
         :get
         |> conn("/")
-        |> Plug.Conn.put_req_header(Headers.cli_version_header(), "4.149.0")
+        |> Plug.Conn.put_req_header(Headers.cli_version_header(), "4.206.0")
 
       # When
       got = WarningsHeaderPlug.call(conn, %{})
@@ -93,16 +93,16 @@ defmodule TuistWeb.WarningsHeaderPlugTest do
       warning = got |> Plug.Conn.get_resp_header("x-tuist-cloud-warnings") |> List.first()
 
       assert JSON.decode!(Base.decode64!(warning)) == [
-               "Your Tuist version 4.149.0 is deprecated. Please upgrade to the latest version for server-side features to continue working."
+               "Your Tuist version 4.206.0 is deprecated. Please upgrade to the latest version for server-side features to continue working."
              ]
     end
 
-    test "it doesn't return a deprecation warning if the version is higher or equal than 4.150.0" do
+    test "it doesn't return a deprecation warning if the version is higher or equal than 4.207.0" do
       # Given
       conn =
         :get
         |> conn("/")
-        |> Plug.Conn.put_req_header(Headers.cli_version_header(), "4.150.0")
+        |> Plug.Conn.put_req_header(Headers.cli_version_header(), "4.207.0")
 
       # When
       got = WarningsHeaderPlug.call(conn, %{})

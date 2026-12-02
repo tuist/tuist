@@ -15,7 +15,7 @@ defmodule Condukt.MCP.Registry do
 
   alias Condukt.MCP.{Client, Server, Tool}
 
-  defstruct entries: []
+  defstruct entries: [], refresh: nil
 
   @doc """
   Returns an empty registry.
@@ -100,6 +100,13 @@ defmodule Condukt.MCP.Registry do
   """
   def tools(%__MODULE__{entries: entries}) do
     Enum.flat_map(entries, & &1.tools)
+  end
+
+  @doc false
+  def replace(%__MODULE__{} = registry, entry, generation, descriptors) do
+    tools = Tool.inline_tools(entry.client, entry.server, generation, descriptors)
+    updated = %{entry | tools: tools}
+    %{registry | entries: Enum.map(registry.entries, &if(&1 == entry, do: updated, else: &1))}
   end
 
   @doc """

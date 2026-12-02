@@ -30,6 +30,7 @@ defmodule TuistWeb.TestRunLive do
   alias Tuist.Tests.StressNewTests
   alias Tuist.Tests.TestRunDestination
   alias Tuist.Xcode
+  alias TuistWeb.Coverage.Components, as: CoverageComponents
   alias TuistWeb.Errors.NotFoundError
   alias TuistWeb.Helpers.OpenGraph
   alias TuistWeb.RunnerJobLive
@@ -49,6 +50,90 @@ defmodule TuistWeb.TestRunLive do
   @transient_statuses ~w(processing in_progress)
   @run_poll_interval to_timeout(second: 5)
   @settle_delay to_timeout(second: 5)
+
+  @doc """
+  A test run's page opened from `from`, the path and query of the page
+  linking to it (`@current_path_and_query`), whose back button leads back
+  there (`back/3`). `query` adds the run page's own parameters, such as its tab.
+  """
+  def href(account, project, test_run_id, from, query \\ []) do
+    "/#{account.name}/#{project.name}/tests/test-runs/#{test_run_id}?" <> URI.encode_query(query ++ [from: from])
+  end
+
+  @doc """
+  Where a test run's back button leads: the page it was opened from, named
+  for what it is, when `from` is one of the project's pages, and the Test
+  Runs page otherwise. Only a relative path under the project is followed,
+  so a crafted link can't lead anywhere else.
+  """
+  def back(from, account, project) do
+    base = project_path(account, project)
+
+    case origin(from, account, project) do
+      nil ->
+        %{label: dgettext("dashboard_tests", "Test Runs"), href: base <> "/tests/test-runs"}
+
+      from ->
+        segments =
+          from |> URI.parse() |> Map.fetch!(:path) |> String.replace_prefix(base, "") |> String.split("/", trim: true)
+
+        %{label: back_label(segments, from, account, project), href: from}
+    end
+  end
+
+  @doc """
+  Where a page under a test run (one of its test case runs, or a test its
+  selection skipped) leads back to the run: the run's page as it was shown
+  when `from` is that page, so its tab and its own back button are kept, and
+  the run's page with `query` otherwise.
+  """
+  def run_back_href(from, account, project, test_run_id, query \\ []) do
+    path = "#{project_path(account, project)}/tests/test-runs/#{test_run_id}"
+    from = origin(from, account, project)
+
+    cond do
+      from && URI.parse(from).path == path -> from
+      query == [] -> path
+      true -> path <> "?" <> URI.encode_query(query)
+    end
+  end
+
+  defp origin(from, account, project) when is_binary(from) do
+    base = project_path(account, project)
+
+    case URI.parse(from) do
+      %URI{scheme: nil, host: nil, path: path} when is_binary(path) ->
+        if (path == base or String.starts_with?(path, base <> "/")) and not String.contains?(from, ["//", "\\"]),
+          do: from
+
+      _ ->
+        nil
+    end
+  end
+
+  defp origin(_from, _account, _project), do: nil
+
+  defp project_path(account, project), do: "/#{account.name}/#{project.name}"
+
+  defp back_label([], _from, _account, _project), do: dgettext("dashboard_tests", "Overview")
+  defp back_label(["tests"], _from, _account, _project), do: dgettext("dashboard_tests", "Tests")
+  defp back_label(["tests", "test-runs"], _from, _account, _project), do: dgettext("dashboard_tests", "Test Runs")
+  defp back_label(["tests", "test-runs", _id], _from, _account, _project), do: dgettext("dashboard_tests", "Test Run")
+
+  defp back_label(["tests", "test-selection"], _from, _account, _project),
+    do: dgettext("dashboard_tests", "Test Selection")
+
+  defp back_label(["tests", "coverage" | _], from, account, project),
+    do: CoverageComponents.back_to(from, account.name, project.name).label
+
+  defp back_label(["tests", "test-cases", "runs", _id], _from, _account, _project),
+    do: dgettext("dashboard_tests", "Test Case Run")
+
+  defp back_label(["tests", "test-cases", _id], _from, _account, _project), do: dgettext("dashboard_tests", "Test Case")
+  defp back_label(["tests", "flaky-tests"], _from, _account, _project), do: dgettext("dashboard_tests", "Flaky Tests")
+  defp back_label(["tests", "shards"], _from, _account, _project), do: dgettext("dashboard_tests", "Shards")
+  defp back_label(["builds", "build-runs", _id], _from, _account, _project), do: dgettext("dashboard_tests", "Build Run")
+  defp back_label(_segments, _from, _account, _project), do: dgettext("dashboard_tests", "Back")
 
   # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
   def mount(params, _session, %{assigns: %{selected_project: project}} = socket) do
@@ -315,6 +400,7 @@ defmodule TuistWeb.TestRunLive do
       socket
       |> assign(:selected_tab, selected_tab)
       |> assign(:uri, uri)
+      |> assign(:back, back(params["from"], socket.assigns.selected_account, socket.assigns.selected_project))
       |> assign(:available_filters, available_filters)
       |> assign(:active_filters, active_filters)
       |> assign_tab_data(selected_tab, params)

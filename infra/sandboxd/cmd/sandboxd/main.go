@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -305,8 +306,13 @@ func main() {
 	// return the memory they free. Changing it rebuilds shape snapshots the
 	// same way.
 	balloon := os.Getenv("BALLOON_FREE_PAGE_REPORTING") == "true"
+	// Experimental: new sandboxes of a template that carries an initramfs and
+	// a tools drive boot through them, running the guest binaries from the
+	// drive. Changing it rebuilds those templates' shape snapshots; existing
+	// sandboxes keep how they were created.
+	toolsDrive := os.Getenv("TOOLS_DRIVE") == "true"
 	store := &template.Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon); err != nil {
+	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive); err != nil {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
@@ -372,11 +378,17 @@ func main() {
 		BootTimeout: templateBootTimeout, Log: logger, Events: events,
 		CacheDrive: cacheDriveInTemplate,
 		Balloon:    balloon,
+		ToolsDrive: toolsDrive,
 		Observe: func(shape template.Shape, elapsed time.Duration, err error) {
 			if err == nil {
 				metrics.TemplateBuild.WithLabelValues(shape.String()).Observe(elapsed.Seconds())
 			}
 		},
+	}
+	// Each build gets its own capped cgroup, so a build the container has
+	// no room for fails alone instead of OOMing every VM with it.
+	if vmCgroups != nil {
+		builder.Cgroups = vmCgroups
 	}
 	// The node's runner-cache agent seeds workers' repositories from its
 	// checkout masters and takes their exports. It authorizes this Pod by
@@ -521,16 +533,12 @@ func main() {
 	}
 	pruneOtherTemplates()
 
-	go func() {
-		for _, shape := range prebuild {
-			if ctx.Err() != nil {
-				return
-			}
-			if _, err := builder.Ensure(ctx, defaultTemplate, shape); err != nil {
-				logger.Error("prebuilding template shape", "shape", shape.String(), "error", err)
-			}
-		}
-	}()
+	// memoryGrew wakes prebuildTemplate when the server grows the VMs'
+	// container, so shapes it had no room for are built then.
+	memoryGrew := make(chan struct{}, 1)
+	go prebuildTemplate(ctx, logger, builder, prebuild, memoryGrew, func() (template.Template, error) {
+		return store.Get(templateName, manager.DefaultTemplateTag())
+	})
 
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.HandlerFor(registry, promhttp.HandlerOpts{}))
@@ -641,16 +649,33 @@ func main() {
 			serverClient.Run(ctx)
 			close(serverDone)
 		}()
+		lastLimit := capacity.MemoryBytes
 		go watchMemoryLimit(ctx, capacity.MemoryBytes, func(limit uint64) {
 			metrics.MemoryBudgetBytes.Set(float64(limit))
 			logger.Info("memory limit changed", "memory_bytes", limit)
 			serverClient.ReportNow()
+			if limit > lastLimit {
+				select {
+				case memoryGrew <- struct{}{}:
+				default:
+				}
+			}
+			lastLimit = limit
 		})
 	} else {
 		close(serverDone)
 		logger.Info("SERVER_URL not set; running admin-only")
 	}
 
+	// A burst short of memory reports its use now, so the server grows the
+	// carve-out within seconds instead of at the next report.
+	burstPressed := throttle(2*time.Second, func() {
+		if serverClient != nil {
+			serverClient.ReportNow()
+		}
+	})
+	go manager.HoldBalloons(ctx, burstPressed)
+	go manager.CapBursts(ctx, burstPressed)
 	if followCurrent {
 		go followTemplate(ctx, logger, store, builder, manager, templateName, prebuild, keepTag != "", func(current string) { pruneTemplateTags(templateName, current) }, func() {
 			if serverClient != nil {
@@ -842,6 +867,37 @@ func watchMemoryLimit(ctx context.Context, initial uint64, changed func(uint64))
 	}
 }
 
+// prebuildTemplate builds the default template's prebuilt shapes
+// (PREBUILD_SHAPES) at startup, and again each time grew fires. A shape the
+// VMs' container has no room for (Builder.Prebuild) is skipped and tried
+// again on the next growth: a remote execution worker without floor slots
+// starts at 1 GiB and builds its shapes once the server grows it for warm
+// slots, rather than in the first action that needs one. Shapes already
+// built are skipped without a build.
+func prebuildTemplate(ctx context.Context, logger *slog.Logger, builder *template.Builder, shapes []template.Shape,
+	grew <-chan struct{}, current func() (template.Template, error),
+) {
+	for {
+		tmpl, err := current()
+		if err != nil {
+			logger.Warn("resolving the default template to prebuild", "error", err)
+		}
+		for _, shape := range shapes {
+			if err != nil || ctx.Err() != nil {
+				break
+			}
+			if _, buildErr := builder.Prebuild(ctx, tmpl, shape); buildErr != nil {
+				logger.Error("prebuilding template shape", "shape", shape.String(), "error", buildErr)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-grew:
+		}
+	}
+}
+
 // templateFollowInterval is how often a daemon without TEMPLATE_TAG checks
 // its template's current file, and templateRetryAfter how long it waits
 // before building a tag whose shapes failed to build again.
@@ -854,7 +910,9 @@ var (
 // installer completed last. The prebuilt shapes are built first, so the
 // first sandbox on the new tag does not wait for a template boot, and the
 // switch happens only once they are ready; until then creates keep using the
-// previous tag. Sandboxes already created keep their own tag. Tags nothing
+// previous tag. A shape the VMs' container has no room to build
+// (Builder.Prebuild) does not hold the switch back: the first create that
+// needs it builds it. Sandboxes already created keep their own tag. Tags nothing
 // uses any longer are removed after each switch, and report announces the
 // new default to the server.
 func followTemplate(ctx context.Context, logger *slog.Logger, store *template.Store, builder *template.Builder, manager *sandbox.Manager,
@@ -892,7 +950,9 @@ func followTemplate(ctx context.Context, logger *slog.Logger, store *template.St
 		tmpl, err := store.Get(name, tag)
 		if err == nil {
 			for _, shape := range prebuild {
-				if _, err = builder.Ensure(ctx, tmpl, shape); err != nil {
+				// A shape the container has no room for is left to its
+				// first create on the new tag.
+				if _, err = builder.Prebuild(ctx, tmpl, shape); err != nil {
 					break
 				}
 			}
@@ -910,5 +970,22 @@ func followTemplate(ctx context.Context, logger *slog.Logger, store *template.St
 		prune(tag)
 		pruned = true
 		report()
+	}
+}
+
+// throttle returns fn run at most once per interval; calls in between are
+// dropped.
+func throttle(interval time.Duration, fn func()) func() {
+	var mu sync.Mutex
+	var last time.Time
+	return func() {
+		mu.Lock()
+		if time.Since(last) < interval {
+			mu.Unlock()
+			return
+		}
+		last = time.Now()
+		mu.Unlock()
+		fn()
 	}
 }

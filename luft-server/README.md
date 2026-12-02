@@ -23,6 +23,18 @@ The ID token's `sub` is the Tuist user ID (stable); `preferred_username` is the 
 
 Native clients default to `https://luft.work`. Desktop `LUFT_URL` overrides the saved startup origin; `TUIST_URL` does not configure native clients. A custom origin must be a Luft server exposing `GET /.well-known/luft.json` with `luft_oauth_client_id` equal to the fixed public native client ID `6653b77b-b787-4eb2-b955-8380ea5f1478`.
 
+### Personal attention home
+
+`GET /api/accounts/:account_handle/home` returns a private `{status, snapshot, refresh_after_seconds}` envelope. A snapshot contains `generated_at`, `expires_at` and at most eight items with `thread_id`, `title`, `summary`, `priority` (`needs_you` or `worth_knowing`) and an application-assigned selection `reason` (`mention`, `participation` or `carry_forward`). `POST` to the same path requests a refresh. Responses are `Cache-Control: no-store`; clients keep them in memory only, clear them on account/session changes, failed authorisation or offline transitions, and enforce expiry locally.
+
+Visits enqueue the first generation or refresh a snapshot at five minutes old. Per-person/account row locks coalesce work across replicas, explicit refreshes are throttled to 30 seconds, failures back off for 60 seconds, and abandoned attempts can be superseded after three minutes. Generation runs on the exact requesting session's own ChatGPT subscription in the `homes` Oban queue; there are no tools, workspace execution or fallback credentials. With no candidates, generation returns an empty snapshot without calling a model. A generation token prevents an older attempt from replacing newer work.
+
+The deterministic shortlist reserves up to six threads mentioning the person, eight recent owned/shared threads, and four previously surfaced threads, deduplicated. Archived and snoozed threads are excluded. Visibility uses the same account/owner/participant rules as thread reads. Each thread supplies bounded recent human/assistant excerpts and an anchor around the person's latest contribution or mention; attachments and tool results are not supplied. Previous generated prose is never evidence. There is no separate follow feature, semantic search, dependency DAG or exhaustive organisation-wide discovery. This is an advisory snapshot, not proof that no requests remain.
+
+The application records every supplied thread revision and message ID, rechecks source access before model dispatch/publication and on every home read, and suppresses the whole snapshot when an input becomes inaccessible or is deleted. Content may be stale until the next refresh, but expires after at most 30 minutes, sooner for a model-declared hard expiry. Current permissions are checked at request time; already delivered information cannot be recalled. Only the current snapshot is retained per person/account; hourly pruning removes expired snapshots and state dormant for 30 days. Apply migration `20261128000000_create_attention_homes` before deploying the new readers/workers. See `../server/data-export.md` for export and erasure of these Luft-owned tables.
+
+### Native session lifecycle
+
 Boruta owns the downstream authorization-code, PKCE, access-grant and refresh lifecycle. Tuist authenticates the person; Luft creates its own 30-day session to hold encrypted upstream credentials. Boruta grants reference that session's UUID as their resource-owner subject, so separate sign-ins for the same person remain independent. The JWT serializer retains the user identity and account claims native clients display. Bearer authentication checks Boruta's stored grant and the live session; logout removes both the session and its grants and revokes its upstream refresh token, without clearing the person's Tuist browser session.
 
 - `GET /oauth2/authorize`, `/oauth2/apple`, `/oauth2/google` and `/oauth2/github` start authorization-code sign-in with state and PKCE S256. Luft redirects through Tuist OIDC, where every sign-in requires explicit, CSRF-protected consent even when the person is already signed in to Tuist. Luft then returns a single-use code to exactly `luft://oauth-callback` or the desktop loopback URL `http://127.0.0.1:<port>/callback`.
@@ -33,9 +45,36 @@ Boruta owns the downstream authorization-code, PKCE, access-grant and refresh li
 - The API serves `/api/accounts/:account_handle/threads` and `/lounges` locally. `/threads/socket/websocket` terminates in Luft, including inbox and presence channels. `/api/me/ai-subscriptions` (list, `PUT /claude`, `POST /chatgpt/login`, `POST /chatgpt/login/poll`, `DELETE /chatgpt/login`, `DELETE /:provider`) is served by `LuftServer.AISubscriptions`, which keeps the credentials encrypted under a key derived from `SECRET_KEY_BASE` and runs ChatGPT inference against OpenAI's Codex backend directly; ChatGPT sign-in needs `LUFT_CHATGPT_CLIENT_ID`. Each change that succeeds is broadcast to the person's `ai_subscriptions` channel on the same socket. MCP servers live in `LuftServer.MCPServers`: a person's own under `/api/me/mcp-servers` and an organization's under `/api/accounts/:account_handle/mcp-servers`, which every member lists and only admins change. Their OAuth sign-in returns to `/mcp-servers/callback`, which hands the answer to `luft://mcp-callback` for the app to complete with its bearer, and every request to an MCP or authorization server goes over a pinned, SSRF-guarded connection. Discovery drops each tool that breaks a rule and logs the rule. Only identity/organization, preview/project, account deletion and generic device-transport requests go upstream.
 - Local runner registration returns a `luft_runner_local_…` credential once, stores only its SHA-256 hash, and binds it to the exact Luft session. Logout, expiry and revocation invalidate it. Legacy encrypted upstream wrappers remain recognizable but are not newly issued. Preview links and media use the Luft origin; object-storage URLs remain unchanged.
 
+### MCP endpoint discovery
+
+Adding an MCP server requires only `url`; `name` remains an optional explicit
+override. Before saving, Luft sends an unauthenticated, bounded `initialize` over
+the same pinned HTTPS transport as tool calls. A valid JSON or SSE response
+discovers `serverInfo.title`, then `serverInfo.name`, with the endpoint hostname
+as fallback. Names from providers must be printable and at most 64 characters.
+A 401 discovers protected-resource and authorization-server metadata using the
+challenge or well-known locations; its `resource_name` supplies the display name,
+falling back to the hostname. Other failures do not silently become public servers.
+Discovery never registers a client or starts browser authorization.
+
+Create, list and complete responses expose
+`{id,name,url,auth_method,connected,updated_at}`. `auth_method` is `none` or `oauth`:
+`none` is immediately `connected:true` and tool requests omit Authorization;
+`oauth` needs the existing authorize/complete browser flow when disconnected.
+Authorizing a `none` server returns 422 with `code:authorization_not_required`.
+Adding the same URL returns the existing connection unchanged, without probing.
+Existing rows retain `oauth`; remove and re-add to rediscover a changed endpoint.
+
+The `mcp_servers.auth_method` column is non-secret connection metadata. Include it
+in personal/organization exports alongside the saved name and endpoint, selecting
+by the existing `owner` scope. Export `auth_method = 'none' OR access_token IS NOT
+NULL AS connected`, not just token presence. Retention, deletion and encrypted
+credential exclusion are unchanged; tool catalogs and raw discovery responses
+are not persisted. See the Luft storage section of `../server/data-export.md`.
+
 ### Conversation authority and cutover
 
-Threads run on the owner's ChatGPT subscription and offer the originating author's own MCP servers and the thread account's. Execution reloads Tuist authorization; it never chooses another sign-in for the same person. Tuist's built-in MCP tools, workspace/repository and notification APIs retain upstream secrets without owning conversations. Shipping persists reviewed consent before dispatch; an uncertain publication is reconciled by observation, never retried as a new write.
+Threads run on the owner's ChatGPT subscription and offer the originating author's own MCP servers and the thread account's. Execution reloads Tuist authorization; it never chooses another sign-in for the same person. Tuist's built-in MCP tools, workspace/repository and notification APIs retain upstream secrets without owning conversations. Invoking Ship authorizes publication through the organization prompt; the host persists the exact validated snapshot before dispatch. An uncertain publication is reconciled by observation, never retried as a new write.
 
 Luft supervises its durable agent hosts and uses Oban for recovery, shipping, timed snooze and notification jobs. Production replicas require the chart's dedicated distribution cookie and DNS clustering configuration. Keep `SECRET_KEY_BASE` stable and identical across replicas: it protects sessions, checkpoints, results and journal objects. The image includes the trusted native card kit, checksum-pinned NSH compiler and muontrap; it contains no browser frontend.
 
@@ -58,6 +97,23 @@ The existing browser flow remains available without a deployed frontend. It uses
 Cookie-authenticated writes must carry this origin's `Origin` header. Native bearer requests use Luft access JWTs.
 
 Unauthenticated API calls answer `401 {"error": "unauthenticated", "login_url": ...}`.
+
+## Organization prompts
+
+Saved prompts live only in Luft's PostgreSQL database, keyed by the verified Tuist organization ID, not by account handle. Accounts in the same organization share them. Each request reloads Tuist membership: members read/use prompts and organization admins edit them. Personal accounts have no prompt library. Tuist receives no prompt text or prompt mutations.
+
+Apply `20261127000000_create_organization_prompts` before starting new writers. First use persists the standard **Ship**, **Review**, **Rebase** (`update-base`), **Restack** (`refactor-commits`) and **Summarize** prompts. Subsequent reads never overwrite edited standards.
+
+- `GET /api/accounts/:account_handle/prompts` returns `{prompts: [{name,title,body,standard,updated_at}], can_edit}`.
+- `GET /api/accounts/:account_handle/prompts/:name` returns `{prompt: ...}`.
+- `PUT /api/accounts/:account_handle/prompts/:name` creates or edits a prompt with `{title,body}`. Names are 1–64 lowercase ASCII letters, digits or hyphens, starting with a letter; titles are 1–80 characters and bodies 1–12000 bytes. Existing prompts accept partial edits. All responses are `no-store`; cookie writes require the same origin.
+- `DELETE /api/accounts/:account_handle/prompts/:name` deletes a custom prompt, or resets a standard prompt to its original title and body. Changes are audited without copying the body into the audit log.
+
+Send `/name` at the beginning of a normal thread message to invoke it, optionally followed by additional instructions separated by whitespace. Expansion happens on the server for new and existing threads, so existing composers work without a client update. Unknown commands, personal-account messages and decision answers stay literal. The accepted message stores the resolved text and original invocation; retrying the same request UUID preserves it after edits/deletion and never queues another run. Expanded messages keep the existing 16000-byte limit. Prompt text is ordinary user instruction, not a system override.
+
+The native **Ship** action posts to `/api/accounts/:account_handle/threads/:id/ship-prompt` with a retry-stable `request_id`. It snapshots the organization's Ship prompt (the built-in default for personal accounts) into the conversation. An owner's Ship invocation, including an expanded `/ship`, runs with `publish_changes`: after checks, that tool prepares an immutable publication snapshot; a successful run queues the credential-isolated broker without another human diff approval. Failed runs and responses without a prepared publication remain incomplete. The derived `ship_status` is `shipping`, `shipped`, `incomplete` or `outcome_unknown`; a follow-up message clears it. Only confirmed publication marks the thread shipped, and the thread stays open with an Archive action. Existing reviewed endpoints remain available for older clients. Migration `20261129080000_update_default_ship_prompt` replaces only the unchanged old built-in body, preserving organization edits.
+
+On iOS and macOS, **Organization Settings → Saved Prompts** opens the organization's library. Members can read the complete text; admins can create and edit prompts, delete custom prompts, and reset standards after confirmation. A **Saved Prompts** button beside the new-thread and reply composers inserts a command into the draft without sending it. Additional instructions stay in the draft when switching prompts. Personal accounts, lounges/DMs and pending decision answers do not offer the picker. The shared Rust core owns validation, draft insertion and the Luft API calls; queued library calls with an old session generation are rejected after an account switch. Android and GPUI can still invoke slash commands, but do not yet have the library editor or picker.
 
 ## Configuration
 

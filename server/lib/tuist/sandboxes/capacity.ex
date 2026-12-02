@@ -89,6 +89,12 @@ defmodule Tuist.Sandboxes.Capacity do
   @vm_overhead_bytes 64 * @mib
   # Room the filesystem must keep beyond the next memory image.
   @disk_headroom_bytes 1024 * @mib
+  # Share of the data filesystem kept free for the kubelet. The runner hosts
+  # evict at imagefs.available<15% (infra/k8s/clusters/bare-metal.yaml), and
+  # /data also holds the runner-cache image and the Kata devmapper pool, so a
+  # placement that only fits beside the next memory image still drove hosts
+  # into eviction (2026-11-30).
+  @kubelet_free_percent 15
   # Per sandbox beyond its three images: the vmstate file, the capped
   # console log and metadata.
   @sandbox_disk_overhead_bytes 64 * @mib
@@ -119,9 +125,47 @@ defmodule Tuist.Sandboxes.Capacity do
   # How long a node's last confirmed CPU request saves a Kubernetes read.
   @cpu_request_cache_ttl to_timeout(minute: 5)
 
-  def charge_bytes(%{memory_mb: memory_mb}) when is_integer(memory_mb), do: memory_mb * @mib + @vm_overhead_bytes
+  # A sandbox is charged its request and the VMM's overhead, or, bursting
+  # above it, what its VM held (Pss) at the last report, as it is billed.
+  # Its node's daemon caps each burst (`memory.high`) at its share of the
+  # carve-out's headroom, so a burst throttles instead of OOM-killing the
+  # VMM, and `grow_for_bursts/1` grows the carve-out as reports show
+  # bursts using it.
+  #
+  # A warm restore from an archive holds the memory image's stored bytes
+  # until its balloon holds the guest again, however little it held before
+  # its pause, so it is charged at least those while it restores
+  # (`restore_bytes/1`). Charged at its request, an archive of 15.5 GiB for
+  # an 8 GiB request OOM-killed two nodes' vmm containers (production,
+  # 2026-12-01).
+  def charge_bytes(%{memory_mb: memory_mb} = sandbox) when is_integer(memory_mb) do
+    request = memory_mb * @mib + @vm_overhead_bytes
 
-  def pause_bytes(%{memory_mb: memory_mb}) when is_integer(memory_mb), do: memory_mb * @mib
+    used =
+      case {Map.get(sandbox, :memory_limit_mb), Map.get(sandbox, :metered_memory_bytes)} do
+        {limit, used} when is_integer(limit) and is_integer(used) -> used
+        _not_bursting -> 0
+      end
+
+    Enum.max([request, used, restore_bytes(sandbox)])
+  end
+
+  # While it is placed and booting (`creating`), or running before its node
+  # reported the memory loaded (`loading_since`).
+  defp restore_bytes(%{archive_memory: %{"memory_bytes" => bytes} = memory} = sandbox) when is_integer(bytes) do
+    if Map.get(sandbox, :state) == :creating or Map.has_key?(memory, "loading_since"),
+      do: bytes + @vm_overhead_bytes,
+      else: 0
+  end
+
+  defp restore_bytes(_sandbox), do: 0
+
+  @doc "What a sandbox is billed for at least: its memory request and the VMM's overhead."
+  def request_bytes(%{memory_mb: memory_mb}) when is_integer(memory_mb), do: memory_mb * @mib + @vm_overhead_bytes
+
+  # The memory image a pause writes is the size of the whole guest.
+  def pause_bytes(%{memory_mb: memory_mb} = sandbox) when is_integer(memory_mb),
+    do: Sandbox.boot_memory_mb(sandbox) * @mib
 
   @doc "Stores a controller observation, ordered across replicas and bound to a daemon Pod."
   def update_allocation(
@@ -140,12 +184,14 @@ defmodule Tuist.Sandboxes.Capacity do
     # `cpu_free_milli` (their nodes' daemons keep their CPU request), and
     # controllers before reclaimable CPU send no `cpu_reclaimable_milli`.
     warm = Map.get(params, "warm_bytes", 0)
+    warm_cpu = Map.get(params, "warm_cpu_milli", 0)
     cpu_free = params["cpu_free_milli"]
     cpu_reclaimable = Map.get(params, "cpu_reclaimable_milli", 0)
     # Controllers before the per-node budget send no `sibling_memory_bytes`.
     sibling = params["sibling_memory_bytes"]
 
     with true <- count?(warm),
+         true <- count?(warm_cpu),
          true <- is_nil(sibling) or count?(sibling),
          true <- valid_name?(name),
          true <- valid_name?(pod),
@@ -159,6 +205,7 @@ defmodule Tuist.Sandboxes.Capacity do
         allocation_cpu_reclaimable_milli: cpu_reclaimable,
         allocation_reclaim: reclaim,
         allocation_warm_bytes: warm,
+        allocation_warm_cpu_milli: warm_cpu,
         allocation_sibling_memory_bytes: sibling
       })
     else
@@ -318,6 +365,23 @@ defmodule Tuist.Sandboxes.Capacity do
 
   defp warm_bytes(_row, _node), do: 0
 
+  # The CPU request a remote execution worker is kept at for its warm slots
+  # (`allocation_warm_cpu_milli`), under the same conditions as its memory.
+  defp warm_cpu_milli(
+         %SandboxNode{
+           pod_name: pod,
+           allocation_reclaim: false,
+           allocation_observed_at: %DateTime{} = at,
+           allocation_warm_cpu_milli: warm
+         },
+         %{elastic: %{pod_name: pod}}
+       )
+       when is_integer(warm) do
+    if fresh_allocation?(at), do: warm, else: 0
+  end
+
+  defp warm_cpu_milli(_row, _node), do: 0
+
   # A grant authorizes new work, never a speculative memory reservation.
   # Non-elastic nodes remain usable for standalone development daemons.
   # An execution daemon may grow past the memory the grant offers: its
@@ -473,16 +537,39 @@ defmodule Tuist.Sandboxes.Capacity do
   guest memory.
   """
   def reserved_bytes(node_name) when is_binary(node_name) do
-    {count, memory_mb} =
+    {count, memory_mb, burst_bytes} =
       Repo.one(
         from s in Sandbox,
           where:
             s.node_name == ^node_name and
               (s.state in ^@charged_states or (s.purpose == :remote_execution and s.state == :error)),
-          select: {count(s.id), coalesce(sum(s.memory_mb), 0)}
+          select:
+            {count(s.id), coalesce(sum(s.memory_mb), 0),
+             type(
+               fragment(
+                 """
+                 COALESCE(SUM(GREATEST(GREATEST(
+                   CASE WHEN ? IS NOT NULL THEN ? END,
+                   CASE WHEN ? = 'creating' OR ?->>'loading_since' IS NOT NULL
+                     THEN (?->>'memory_bytes')::bigint + ? END
+                 ) - ? * 1048576::bigint - ?, 0)), 0)::bigint
+                 """,
+                 s.memory_limit_mb,
+                 s.metered_memory_bytes,
+                 s.state,
+                 s.archive_memory,
+                 s.archive_memory,
+                 ^@vm_overhead_bytes,
+                 s.memory_mb,
+                 ^@vm_overhead_bytes
+               ),
+               :integer
+             )}
       )
 
-    memory_mb * @mib + count * @vm_overhead_bytes
+    # `charge_bytes/1` of each: the requests, and what bursts and warm
+    # archive restores hold past them.
+    memory_mb * @mib + count * @vm_overhead_bytes + burst_bytes
   end
 
   def free_bytes(%{name: node_name} = node) do
@@ -510,14 +597,32 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   @doc """
-  The most disk a sandbox can ever take on its node: its rootfs clone,
-  workspace image and memory image, plus a little for snapshot state and
-  logs. The rootfs size comes from the node's report of the template.
+  The disk a sandbox reserves on its node: its rootfs clone, workspace
+  image and memory image, plus a little for snapshot state and logs. The
+  rootfs size comes from the node's report of the template.
+
+  A bursting guest boots at its limit, but its memory image is sparse:
+  zero pages are punched out after a pause, and the balloon keeps the guest
+  at its request unless its processes burst. So it is reserved at its
+  request, or at what its VM held at the last report when that is more,
+  never above the guest's size, as its memory is charged. Reserving the
+  whole limit left a 100 GiB budget room for two 4 GiB sandboxes.
   """
-  def disk_ceiling_bytes(%{workspace_gb: workspace_gb, memory_mb: memory_mb} = sandbox, node) do
-    (workspace_gb || 0) * @gib + (memory_mb || 0) * @mib + rootfs_bytes(node, Map.get(sandbox, :template)) +
+  def disk_ceiling_bytes(%{workspace_gb: workspace_gb} = sandbox, node) do
+    (workspace_gb || 0) * @gib + memory_image_bytes(sandbox) + rootfs_bytes(node, Map.get(sandbox, :template)) +
       @sandbox_disk_overhead_bytes
   end
+
+  defp memory_image_bytes(%{memory_mb: memory_mb} = sandbox) when is_integer(memory_mb) do
+    boot = Sandbox.boot_memory_mb(sandbox) * @mib
+
+    case Map.get(sandbox, :metered_memory_bytes) do
+      used when boot > memory_mb * @mib and is_integer(used) -> used |> max(memory_mb * @mib) |> min(boot)
+      _not_bursting_or_unmeasured -> memory_mb * @mib
+    end
+  end
+
+  defp memory_image_bytes(_sandbox), do: 0
 
   defp rootfs_bytes(node, template) do
     sizes =
@@ -563,7 +668,15 @@ defmodule Tuist.Sandboxes.Capacity do
       from(s in Sandbox,
         where: s.node_name == ^node_name,
         where: ^reserved,
-        select: %{id: s.id, state: s.state, workspace_gb: s.workspace_gb, memory_mb: s.memory_mb, template: s.template}
+        select: %{
+          id: s.id,
+          state: s.state,
+          workspace_gb: s.workspace_gb,
+          memory_mb: s.memory_mb,
+          memory_limit_mb: s.memory_limit_mb,
+          metered_memory_bytes: s.metered_memory_bytes,
+          template: s.template
+        }
       )
       |> Repo.all()
       |> Enum.map(&held_disk_bytes(&1, disk_ceiling_bytes(&1, node), paused_use))
@@ -661,8 +774,11 @@ defmodule Tuist.Sandboxes.Capacity do
 
       fits_filesystem =
         case node do
-          %{disk: %{available_bytes: available}} when is_integer(available) -> available >= ceiling + @disk_headroom_bytes
-          _node -> true
+          %{disk: %{available_bytes: available}} when is_integer(available) ->
+            available >= ceiling + @disk_headroom_bytes + kubelet_free_bytes(node)
+
+          _node ->
+            true
         end
 
       if fits_budget and fits_filesystem do
@@ -685,11 +801,18 @@ defmodule Tuist.Sandboxes.Capacity do
   Whether the filesystem has room for the sandbox's next pause, which
   writes a full memory image beside the previous one.
   """
-  def disk_space?(%{disk: %{available_bytes: available}}, sandbox) when is_integer(available) do
-    available >= pause_bytes(sandbox) + @disk_headroom_bytes
+  def disk_space?(%{disk: %{available_bytes: available}} = node, sandbox) when is_integer(available) do
+    available >= pause_bytes(sandbox) + @disk_headroom_bytes + kubelet_free_bytes(node)
   end
 
   def disk_space?(_node, _sandbox), do: true
+
+  # A daemon that reports no filesystem size (an older one) keeps only the
+  # headroom above.
+  defp kubelet_free_bytes(%{disk: %{total_bytes: total}}) when is_integer(total),
+    do: div(total * @kubelet_free_percent, 100)
+
+  defp kubelet_free_bytes(_node), do: 0
 
   def ready_nodes(template) when is_binary(template) do
     Enum.filter(
@@ -711,8 +834,10 @@ defmodule Tuist.Sandboxes.Capacity do
   revokes grants must not starve them: a shared host's floor always takes
   VMs. When nothing fits, a shared host's carve-out grows toward its
   ceiling ahead of queued CI (see `allocation_allows?/2`): a growth the
-  kubelet defers stays asked for, which keeps new runner Pods off the room
-  that running jobs free. `on_grow` runs before it waits for a growth, so
+  kubelet defers stays asked for on every node it tried, not only the last,
+  which keeps new runner Pods off the room that running jobs free and has
+  the runners controller retire idle runners on all of them at once.
+  `on_grow` runs before it waits for a growth, so
   callers can tell that wait for room from the VM's preparation.
   """
   def place_execution(%Sandbox{} = sandbox, image_tag, on_grow \\ fn -> :ok end) do
@@ -737,7 +862,7 @@ defmodule Tuist.Sandboxes.Capacity do
         with {:ok, grown} <-
                candidates
                |> Enum.filter(&execution_fits?(&1, sandbox))
-               |> grow_somewhere(charge, wait_ms(:grow_wait_ms), :reported),
+               |> grow_somewhere(charge, wait_ms(:grow_wait_ms), :reported, keep_deferred: true),
              :ok <- reserve.(grown) do
           {:ok, grown.name}
         else
@@ -774,10 +899,83 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   defp execution_fits?(node, sandbox) do
-    placed_cpu_milli(node.name) + Sandbox.guaranteed_cpu_milli(sandbox) <=
-      min(node.capacity.cpus, node.execution_slots * 2) * 1000 and
+    Sandbox.guaranteed_cpu_milli(sandbox) <= execution_cpu_room_milli(node) and
       disk_space?(node, sandbox) and
       disk_room?(node, sandbox)
+  end
+
+  defp execution_cpu_room_milli(node),
+    do: min(node.capacity.cpus, node.execution_slots * 2) * 1000 - placed_cpu_milli(node.name)
+
+  # Memory of the remote execution VMs reserved but not placed yet, oldest
+  # first, as many as `room` and the node's CPU guarantees take, less what
+  # growths other execution daemons were asked for and have not applied:
+  # placements keep deferred growths (`grow_somewhere/5`), and without this
+  # every node would ask for the whole build's waiting VMs.
+  defp waiting_execution_bytes(node, room) do
+    if execution_daemon?(node) do
+      pending = pending_execution_growth(node.name)
+
+      node
+      |> waiting_execution_bytes_within(room + pending)
+      |> Kernel.-(pending)
+      |> max(0)
+      |> min(room)
+    else
+      0
+    end
+  end
+
+  # Growth asked of the other connected execution daemons beyond both what
+  # they report and what their placed VMs hold.
+  defp pending_execution_growth(node_name) do
+    others =
+      Enum.filter(Nodes.connected_nodes(), &(&1.name != node_name and execution_daemon?(&1) and elastic?(&1)))
+
+    names = Enum.map(others, & &1.name)
+    asked = Map.new(Repo.all(from r in SandboxNode, where: r.name in ^names, select: {r.name, r}))
+
+    held =
+      Map.new(
+        Repo.all(
+          from s in Sandbox,
+            where:
+              s.node_name in ^names and
+                (s.state in ^@charged_states or (s.purpose == :remote_execution and s.state == :error)),
+            group_by: s.node_name,
+            select: {s.node_name, coalesce(sum(s.memory_mb), 0) * ^@mib + count(s.id) * ^@vm_overhead_bytes}
+        )
+      )
+
+    Enum.reduce(others, 0, fn node, total ->
+      case Map.get(asked, node.name) do
+        %SandboxNode{pod_name: pod_name, memory_limit_bytes: limit} when pod_name == node.elastic.pod_name ->
+          applied = max(reported_limit(node) || 0, Map.get(held, node.name, 0) + @daemon_reserve_bytes)
+          total + max(limit - applied, 0)
+
+        _no_growth ->
+          total
+      end
+    end)
+  end
+
+  defp waiting_execution_bytes_within(node, room) do
+    from(s in Sandbox,
+      where:
+        s.purpose == :remote_execution and is_nil(s.node_name) and s.state in ^@charged_states and
+          s.execution_lease_expires_at > ^DateTime.utc_now(),
+      order_by: [asc: s.inserted_at],
+      select: {coalesce(s.guaranteed_cpu_milli, s.vcpus * 1000), s.memory_mb}
+    )
+    |> Repo.all()
+    |> Enum.reduce_while({execution_cpu_room_milli(node), 0}, fn {cpu_milli, memory_mb}, {cpu_room, bytes} ->
+      vm_bytes = memory_mb * @mib + @vm_overhead_bytes
+
+      if cpu_milli <= cpu_room and bytes + vm_bytes <= room,
+        do: {:cont, {cpu_room - cpu_milli, bytes + vm_bytes}},
+        else: {:halt, {cpu_room, bytes}}
+    end)
+    |> elem(1)
   end
 
   defp execution_node?(node, image_tag, sandbox) do
@@ -1015,7 +1213,7 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   defp place_by_growing(ranked, charge, reserve, prefer) do
-    with {:ok, grown} <- grow_somewhere(ranked, charge, wait_ms(:grow_wait_ms), :reported, prefer),
+    with {:ok, grown} <- grow_somewhere(ranked, charge, wait_ms(:grow_wait_ms), :reported, prefer: prefer),
          :ok <- reserve.(grown) do
       {:ok, grown.name, :grown}
     else
@@ -1025,20 +1223,26 @@ defmodule Tuist.Sandboxes.Capacity do
 
   @doc """
   Reserves memory on the sandbox's own node for a resume and marks the
-  row `resuming`. A node that is not connected is not budgeted here; the
-  resume command reports it. Pauses idle sandboxes on the node when the
+  row `resuming`. A node that is not connected answers `:not_connected`
+  and leaves the row paused: a daemon that connects later is a new Pod,
+  whose carve-out starts at its floor, so the resume must be budgeted
+  against it. Pauses idle sandboxes on the node when the
   paused one does not fit as is, and grows an elastic node's carve-out
   when that is not enough.
   """
-  def admit(%Sandbox{platform: :darwin} = sandbox), do: MacosCapacity.admit(sandbox)
+  def admit(sandbox, opts \\ [])
 
-  def admit(%Sandbox{state: :paused, node_name: node_name} = sandbox) when is_binary(node_name) do
-    with :ok <- Concurrency.check(sandbox.account_id, sandbox) do
-      do_admit(sandbox)
+  def admit(%Sandbox{platform: :darwin} = sandbox, _opts), do: MacosCapacity.admit(sandbox)
+
+  def admit(%Sandbox{state: :paused, node_name: node_name} = sandbox, opts) when is_binary(node_name) do
+    quota? = Keyword.get(opts, :quota, true)
+
+    with :ok <- if(quota?, do: Concurrency.check(sandbox.account_id, sandbox), else: :ok) do
+      do_admit(sandbox, quota?)
     end
   end
 
-  defp do_admit(%Sandbox{node_name: node_name} = sandbox) do
+  defp do_admit(%Sandbox{node_name: node_name} = sandbox, quota?) do
     charge = charge_bytes(sandbox)
 
     case Nodes.await_lookup(node_name) do
@@ -1046,7 +1250,7 @@ defmodule Tuist.Sandboxes.Capacity do
         node = Map.put(info, :name, node_name)
 
         reserve = fn node ->
-          reserve(node, charge, fn -> mark_resuming(sandbox) end, fn -> resume_disk_room?(node, sandbox) end)
+          reserve(node, charge, fn -> mark_resuming(sandbox, quota?) end, fn -> resume_disk_room?(node, sandbox) end)
         end
 
         with true <- disk_space?(node, sandbox),
@@ -1057,13 +1261,23 @@ defmodule Tuist.Sandboxes.Capacity do
              :ok <- reserve.(grown) do
           {:ok, Repo.reload!(sandbox)}
         else
-          :ok -> {:ok, Repo.reload!(sandbox)}
-          {:error, reason} when reason in [:sandbox_concurrency_limit, :sandbox_account_busy] -> {:error, reason}
-          _no_room -> {:error, :no_capacity}
+          :ok ->
+            {:ok, Repo.reload!(sandbox)}
+
+          {:error, reason}
+          when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit, :sandbox_account_busy] ->
+            {:error, reason}
+
+          _no_room ->
+            {:error, :no_capacity}
         end
 
-      {:error, :not_connected} ->
-        Repo.transaction(fn -> mark_resuming(sandbox) end)
+      # Not visible after the presence wait. Admitting unbudgeted let a
+      # 16 GiB guest restore into a replacement daemon's 1 GiB carve-out,
+      # which OOM-killed it (production, 2026-11-30). The caller keeps the
+      # sandbox paused and the next resume is budgeted once it connects.
+      {:error, :not_connected} = error ->
+        error
     end
   end
 
@@ -1182,7 +1396,7 @@ defmodule Tuist.Sandboxes.Capacity do
   # the placement that follows waits for the daemon to report it.
   defp grown_in_time?(nodes, sized, prefer) when is_list(nodes) do
     with_space = Enum.filter(nodes, &disk_space?(&1, sized))
-    result = grow_somewhere(with_space, charge_bytes(sized), wait_ms(:admission_grow_wait_ms), :applied, prefer)
+    result = grow_somewhere(with_space, charge_bytes(sized), wait_ms(:admission_grow_wait_ms), :applied, prefer: prefer)
     match?({:ok, _node}, result)
   end
 
@@ -1200,37 +1414,66 @@ defmodule Tuist.Sandboxes.Capacity do
   # earlier attempt left asked for comes first and keeps it, deferred or
   # not: otherwise every attempt during a CI burst would release it and ask
   # every node again.
-  defp grow_somewhere(nodes, charge, wait_ms, until, prefer \\ []) do
+  #
+  # `keep_deferred: true` (remote execution) keeps every deferred growth
+  # asked for and moves on: a cold build places dozens of VMs at once, and
+  # releasing each deferral within the same second left the runners
+  # controller, which retires idle runners for a deferred growth every few
+  # seconds, nothing to act on (production, 2026-11-27: about 30 releases in
+  # 3 s, and workers waited up to a minute for CI jobs to end instead).
+  # `ask_for_growth/2` keeps those asks from adding up past the waiting VMs.
+  defp grow_somewhere(nodes, charge, wait_ms, until, opts \\ []) do
+    keep? = Keyword.get(opts, :keep_deferred, false)
     deadline = System.monotonic_time(:millisecond) + wait_ms
     {growing, others} = nodes |> growable(charge) |> Enum.split_with(&growth_asked?/1)
-    {preferred, others} = Enum.split_with(others, &(&1.name in prefer))
+    {preferred, others} = Enum.split_with(others, &(&1.name in Keyword.get(opts, :prefer, [])))
 
-    case keep_growing(growing, charge, deadline, until) do
-      {:error, _reason} -> try_growing(preferred ++ others, charge, deadline, until)
-      result -> result
+    case keep_growing(growing, charge, deadline, until, keep?) do
+      {:error, _reason} ->
+        try_growing(preferred ++ others, charge, deadline, until, keep?)
+
+      {:deferred, _limit} = deferred when keep? ->
+        case try_growing(preferred ++ others, charge, deadline, until, keep?) do
+          {:error, _reason} -> deferred
+          result -> result
+        end
+
+      result ->
+        result
     end
   end
 
   defp growth_asked?(node), do: (asked_limit(node) || 0) > (reported_limit(node) || 0)
 
-  defp keep_growing(nodes, charge, deadline, until) do
-    Enum.reduce_while(nodes, {:error, :no_capacity}, fn node, _result ->
+  defp keep_growing(nodes, charge, deadline, until, keep?) do
+    Enum.reduce_while(nodes, {:error, :no_capacity}, fn node, result ->
       case grow(node, charge, max(deadline - System.monotonic_time(:millisecond), 0), until) do
-        {:error, _reason} = error -> {:cont, error}
+        {:error, _reason} = error -> {:cont, if(match?({:deferred, _limit}, result), do: result, else: error)}
+        {:deferred, _limit} = deferred when keep? -> {:cont, deferred}
         result -> {:halt, result}
       end
     end)
   end
 
-  defp try_growing([], _charge, _deadline, _until), do: {:error, :no_capacity}
+  defp try_growing([], _charge, _deadline, _until, _keep?), do: {:error, :no_capacity}
 
-  defp try_growing([node | rest], charge, deadline, until) do
+  defp try_growing([node | rest], charge, deadline, until, keep?) do
     remaining = max(deadline - System.monotonic_time(:millisecond), 0)
 
     case grow(node, charge, remaining, until) do
       {:deferred, limit} when rest != [] ->
-        release_growth(node, limit)
-        try_growing(rest, charge, deadline, until)
+        if !keep?, do: release_growth(node, limit)
+
+        case try_growing(rest, charge, deadline, until, keep?) do
+          {:error, _reason} when keep? -> {:deferred, limit}
+          result -> result
+        end
+
+      # A growth that failed outright (a concurrent placement rewrote the
+      # size asked for, or took the grant's last bytes; the resize call
+      # failed) says nothing about the next node.
+      {:error, _reason} when rest != [] ->
+        try_growing(rest, charge, deadline, until, keep?)
 
       result ->
         result
@@ -1252,6 +1495,64 @@ defmodule Tuist.Sandboxes.Capacity do
   def grow(%{name: _node_name} = node, charge, wait_ms, until \\ :reported)
       when is_integer(charge) and is_integer(wait_ms) and until in [:reported, :applied] do
     timed(node.name, :grow, fn -> do_grow(node, charge, wait_ms, until) end)
+  end
+
+  @doc """
+  Grows a node's carve-out by a step when the bursts its sandboxes'
+  latest reports show (`charge_bytes/1`) leave it less than a step of
+  headroom, within the node's grant and ceiling, without waiting for it to
+  land. The node's daemon gives a bursting guest only memory the carve-out
+  holds (its balloon), and the shrink worker gives the memory back once
+  the bursts end.
+
+  When the grant or the ceiling refuses the growth, it makes the step of
+  room by pausing idle sandboxes instead (`relieve_bursts/3`). A sandbox
+  with an active turn or running commands is never paused: a burst that
+  still finds no room waits inside its guest, whose balloon the daemon
+  deflates only as far as the carve-out has room, rather than the host
+  OOM-killing a VM. A growth the kubelet defers pauses nothing: the
+  runners controller retires idle runners to make the room.
+  """
+  def grow_for_bursts(node_name) when is_binary(node_name) do
+    with {:ok, _pid, info} <- Nodes.lookup(node_name),
+         node = Map.put(info, :name, node_name),
+         true <- elastic?(node),
+         current = max(asked_limit(node) || 0, reported_limit(node) || 0),
+         short = reserved_bytes(node_name) + @daemon_reserve_bytes + @carve_out_step_bytes - current,
+         true <- short > 0 do
+      case grow(node, @carve_out_step_bytes, 0, :applied) do
+        {:error, :no_capacity} -> relieve_bursts(node, short)
+        result -> result
+      end
+    else
+      _no_growth_needed -> :unchanged
+    end
+  end
+
+  # Pauses idle sandboxes on the node until `needed` bytes are free: first
+  # those bursting above their request, most above it first, since they
+  # hold the memory the bursts need and are billed for it; then the other
+  # idle ones, longest idle first. `reclaimable/1` and `Sandboxes.pause_idle/2`
+  # leave any sandbox with a residency or running commands alone.
+  defp relieve_bursts(node, needed) do
+    freed =
+      node.name
+      |> reclaimable()
+      |> Enum.sort_by(&(request_bytes(&1) - charge_bytes(&1)))
+      |> Enum.reduce_while(0, fn sandbox, freed ->
+        if freed >= needed, do: {:halt, freed}, else: {:cont, freed + reclaim_one(node, sandbox)}
+      end)
+
+    if freed >= needed do
+      {:relieved, freed}
+    else
+      Logger.info("sandboxes: bursts are short of memory and nothing idle is left to pause",
+        node: node.name,
+        memory_bytes: needed - freed
+      )
+
+      {:error, :no_capacity}
+    end
   end
 
   defp do_grow(node, charge, wait_ms, until) do
@@ -1317,16 +1618,25 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
+  # An execution daemon grows for every remote execution VM waiting for a
+  # node, not only the one asking: a cold build reserves a few dozen at
+  # once, and growing one VM at a time takes a resize and a scheduler round
+  # trip per VM. The batch stays within the node's ceiling and grant, and
+  # falls back to the one VM when they do not hold it.
   defp ask_for_growth(%{name: node_name, elastic: elastic} = node, charge) do
     fn ->
       lock(node_name)
-      needed = reserved_bytes(node_name) + charge + @daemon_reserve_bytes
+      held = reserved_bytes(node_name) + @daemon_reserve_bytes
+      needed = held + charge
 
       if needed > elastic.memory_ceiling_bytes or not allocation_allows?(node, round_up_to_step(needed)),
         do: Repo.rollback(:no_capacity)
 
+      batch = held + max(charge, waiting_execution_bytes(node, elastic.memory_ceiling_bytes - held))
+      batch = if allocation_allows?(node, round_up_to_step(batch)), do: batch, else: needed
+
       current = max(asked_limit(node) || 0, reported_limit(node) || 0)
-      limit = needed |> round_up_to_step() |> min(elastic.memory_ceiling_bytes) |> max(current)
+      limit = batch |> round_up_to_step() |> min(elastic.memory_ceiling_bytes) |> max(current)
 
       %SandboxNode{}
       |> SandboxNode.changeset(%{
@@ -1625,8 +1935,12 @@ defmodule Tuist.Sandboxes.Capacity do
   # The server's own ceiling (`Environment.sandbox_cpu_ceiling_milli/0`,
   # from the chart) wins over the one the daemon reports, so raising it rolls
   # only the server: a daemon restart pauses every sandbox on its node.
-  defp cpu_ceiling_milli(%{elastic: elastic}) do
-    Environment.sandbox_cpu_ceiling_milli() || Map.get(elastic, :cpu_ceiling_milli)
+  # A remote execution worker keeps its own: its ceiling is its slots', not
+  # an agent sandbox daemon's.
+  defp cpu_ceiling_milli(%{elastic: elastic} = node) do
+    if execution_daemon?(node),
+      do: Map.get(elastic, :cpu_ceiling_milli),
+      else: Environment.sandbox_cpu_ceiling_milli() || Map.get(elastic, :cpu_ceiling_milli)
   end
 
   @doc "Moves every connected node's daemon CPU request to its sandboxes' guarantee (`sync_cpu/1`)."
@@ -1696,7 +2010,14 @@ defmodule Tuist.Sandboxes.Capacity do
            &cpu_target(desired, &1, room)
          ) do
       {:ok, milli, applied?} ->
-        if applied?, do: KeyValueStore.put(cache_key, milli, ttl: @cpu_request_cache_ttl)
+        # A request the kubelet has not applied yet drops the cached one:
+        # a later sync back to that value would otherwise read as unchanged
+        # and leave the pending request in place until the cache expired,
+        # as when a reserved host takes a worker's warm slots away.
+        if applied?,
+          do: KeyValueStore.put(cache_key, milli, ttl: @cpu_request_cache_ttl),
+          else: KeyValueStore.invalidate(cache_key)
+
         {:ok, milli}
 
       {:error, reason} ->
@@ -1704,11 +2025,25 @@ defmodule Tuist.Sandboxes.Capacity do
     end
   end
 
-  # A recently paused sandbox keeps its guarantee, like its memory
+  # A remote execution worker's request is its warm slots' CPU
+  # (`warm_cpu_milli/2`), never below its floor: the fleet-wide floor's CPU
+  # is held only on the workers the compute allocator packed it onto, and a
+  # stale or revoked grant leaves only the chart's floor. Its VMs burst into
+  # idle cores like agent sandboxes do.
+  #
+  # Elsewhere a recently paused sandbox keeps its guarantee, like its memory
   # (`recently_paused/1`), unless CI is reclaiming the node.
   defp desired_cpu_milli(%{name: node_name, elastic: %{cpu_floor_milli: floor}} = node) do
-    held = if ci_reclaim?(node_name), do: [], else: recently_paused(node_name)
-    min(floor + guaranteed_cpu_milli(node_name, held), cpu_ceiling_milli(node))
+    if execution_daemon?(node) do
+      SandboxNode
+      |> Repo.get(node_name)
+      |> warm_cpu_milli(node)
+      |> max(floor)
+      |> min(cpu_ceiling_milli(node))
+    else
+      held = if ci_reclaim?(node_name), do: [], else: recently_paused(node_name)
+      min(floor + guaranteed_cpu_milli(node_name, held), cpu_ceiling_milli(node))
+    end
   end
 
   defp guaranteed_cpu_milli(node_name, held) do
@@ -1848,11 +2183,12 @@ defmodule Tuist.Sandboxes.Capacity do
   end
 
   # Millicores no Pod requests and no execution VM on the daemon uses. The
-  # grant counts what Pods request, and the worker's request does not grow
-  # with its guests, so their vCPUs come off it. An idle warm runner's CPU
-  # is not counted: its cores stay exclusive until it is retired. A shared
-  # host without a fresh grant counts as having none; a dedicated host has
-  # its own cores.
+  # grant counts what Pods request, the worker's included, and that request
+  # does not grow with its guests, so their vCPUs come off it; the CPU it
+  # holds for its warm slots is its VMs' and counts as room. An idle warm
+  # runner's CPU is not counted: its cores stay exclusive until it is
+  # retired. A shared host without a fresh grant counts as having none; a
+  # dedicated host has its own cores.
   defp execution_cpu_room(%{name: node_name} = node) do
     available =
       if elastic?(node) do
@@ -1860,10 +2196,11 @@ defmodule Tuist.Sandboxes.Capacity do
           %SandboxNode{
             allocation_reclaim: false,
             allocation_observed_at: %DateTime{} = at,
-            allocation_cpu_free_milli: free
+            allocation_cpu_free_milli: free,
+            allocation_warm_cpu_milli: warm
           }
           when is_integer(free) ->
-            if fresh_allocation?(at), do: free, else: 0
+            if fresh_allocation?(at), do: free + (warm || 0), else: 0
 
           _no_fresh_grant ->
             0
@@ -2010,7 +2347,14 @@ defmodule Tuist.Sandboxes.Capacity do
     sandbox |> Sandbox.update_changeset(%{node_name: node_name}) |> Repo.update!()
   end
 
-  defp mark_resuming(sandbox) do
+  # Housekeeping resumes (refreshing a checkpoint before archiving) pass
+  # `quota?: false`: they pause again right after, and refusing them at the
+  # account limit left accounts that sat at their limit unable to archive.
+  defp mark_resuming(sandbox, false) do
+    sandbox |> Sandbox.update_changeset(%{state: :resuming}) |> Repo.update!()
+  end
+
+  defp mark_resuming(sandbox, true) do
     case Concurrency.admit(sandbox.account_id, sandbox, fn ->
            sandbox |> Sandbox.update_changeset(%{state: :resuming}) |> Repo.update()
          end) do

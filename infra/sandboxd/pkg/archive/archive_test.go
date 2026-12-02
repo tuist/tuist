@@ -257,9 +257,9 @@ func TestTransportErrorsNeverCarryTheSignedURL(t *testing.T) {
 }
 
 func TestSegmentedDownloadFetchesInParallelAndRetriesASegment(t *testing.T) {
-	segment, streams, backoff := downloadSegment, downloadStreams, getRetryBackoff
-	downloadSegment, downloadStreams, getRetryBackoff = 1000, 3, time.Millisecond
-	t.Cleanup(func() { downloadSegment, downloadStreams, getRetryBackoff = segment, streams, backoff })
+	segment, streams, backoff := downloadSegment, DownloadStreams, getRetryBackoff
+	downloadSegment, DownloadStreams, getRetryBackoff = 1000, 3, time.Millisecond
+	t.Cleanup(func() { downloadSegment, DownloadStreams, getRetryBackoff = segment, streams, backoff })
 
 	object := make([]byte, 10_500)
 	for i := range object {

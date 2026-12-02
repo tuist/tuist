@@ -72,6 +72,9 @@ type agent struct {
 	actions *cachevolumes.ActionsCache
 	// maxVolumeBytes is the largest volume this host accepts.
 	maxVolumeBytes int64
+	// diskGuardPercent is the free share of the kubelet's filesystem below
+	// which this node is tainted diskGuardTaintKey; 0 clears the taint.
+	diskGuardPercent int
 	// log receives server request retries; nil is slog.Default.
 	log *slog.Logger
 }
@@ -273,9 +276,77 @@ func (a *agent) reconcileNode() error {
 	if err != nil {
 		return err
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": nodeLabels(node.Labels, masters)}})
+	metadata := map[string]any{"labels": nodeLabels(node.Labels, masters)}
+	body := map[string]any{"metadata": metadata}
+	if available, capacity, err := cachevolumes.FilesystemSpace(a.kubelet); err != nil {
+		a.logger().Warn("disk guard: cannot read the kubelet filesystem", "path", a.kubelet, "error", err)
+	} else if capacity > 0 {
+		free := 100 * float64(available) / float64(capacity)
+		if taints, changed := diskGuardTaints(node.Spec.Taints, free, a.diskGuardPercent); changed {
+			// A merge patch replaces the whole taint list, so it only applies
+			// to the Node version it was computed from; a conflict retries on
+			// the next pass.
+			metadata["resourceVersion"] = node.ResourceVersion
+			body["spec"] = map[string]any{"taints": taints}
+			a.logger().Info("disk guard: changing the node's taint", "free_percent", free, "guard_percent", a.diskGuardPercent, "held", hasTaint(taints, diskGuardTaintKey))
+		}
+	}
+	patch, _ := json.Marshal(body)
 	_, err = a.kube.CoreV1().Nodes().Patch(ctx, a.node, types.MergePatchType, patch, metav1.PatchOptions{})
 	return err
+}
+
+// diskGuardTaintKey holds a runner host whose /data is close to the kubelet's
+// eviction threshold (imagefs.available 15%). The cache, the Kata pool and
+// sandbox jails live outside what the kubelet charges to Pods, so past that
+// threshold it evicts what it can see, sandboxd included, which frees almost
+// nothing and strands the node's sandboxes (2026-11-30). Held earlier, the
+// node takes no new runners, sandboxes or template installs, and the
+// runners-controller reclaims it so the server archives its paused sandboxes
+// while sandboxd still runs.
+//
+// CONTRACT: must match the runners-controller's `diskGuardTaintKey`.
+const diskGuardTaintKey = "tuist.dev/disk-guard"
+
+// diskGuardClearPoints is how many percentage points above the guard the
+// filesystem must recover before the taint lifts, so it does not flap.
+const diskGuardClearPoints = 5
+
+// diskGuardTaints returns taints with the disk guard set or lifted for a
+// filesystem with freePercent free, and whether that changed them.
+func diskGuardTaints(taints []corev1.Taint, freePercent float64, guardPercent int) ([]corev1.Taint, bool) {
+	held := hasTaint(taints, diskGuardTaintKey)
+	hold := held
+	switch {
+	case guardPercent <= 0:
+		hold = false
+	case freePercent < float64(guardPercent):
+		hold = true
+	case freePercent >= float64(guardPercent+diskGuardClearPoints):
+		hold = false
+	}
+	if hold == held {
+		return taints, false
+	}
+	next := make([]corev1.Taint, 0, len(taints)+1)
+	for _, taint := range taints {
+		if taint.Key != diskGuardTaintKey {
+			next = append(next, taint)
+		}
+	}
+	if hold {
+		next = append(next, corev1.Taint{Key: diskGuardTaintKey, Value: "true", Effect: corev1.TaintEffectNoSchedule})
+	}
+	return next, true
+}
+
+func hasTaint(taints []corev1.Taint, key string) bool {
+	for _, taint := range taints {
+		if taint.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 const readinessLabel, readinessValue = "tuist.dev/linux-cache-volumes", "local-images-v1"
@@ -311,6 +382,7 @@ func main() {
 	tokenPath := flag.String("token-path", "/var/run/secrets/kubernetes.io/serviceaccount/token", "Storage agent token")
 	actionsCache := flag.Bool("actions-cache", false, "Serve the GitHub Actions cache to runner Pods on this host")
 	actionsStore := flag.String("actions-cache-store", "", "Endpoint of the store that holds GitHub Actions cache entries; the cache answers its health check only while the store does")
+	diskGuard := flag.Int("disk-guard-free-percent", 0, "Taint this node "+diskGuardTaintKey+" while the kubelet pod directory's filesystem has less than this percentage free, until it has five points more; 0 lifts the taint")
 	flag.Parse()
 	if *url == "" || *node == "" || *maxSlots < 1 || *sizeGB < 1 || *minFreeGB < *sizeGB || *maxGB < *sizeGB || (*actionsCache && *actionsStore == "") {
 		log.Fatal("invalid configuration")
@@ -372,11 +444,12 @@ func main() {
 	}
 	store.MaxSlots = *maxSlots
 	store.MaxVolumeBytes = maxBytes
-	a := &agent{maxVolumeBytes: maxBytes, checkouts: checkouts, space: space, exports: make(chan struct{}, 2), checkoutRequests: make(chan struct{}, 4), dockerRequests: make(chan struct{}, 4), dockerMerges: make(chan struct{}, 2), dockerHeads: transfer.Head, exposeDockerHead: backend.ExposeDockerHead, cloneMaster: backend.CloneMaster, prefetch: &prefetcher{restore: backend.Prefetch, local: backend.HasMaster, observe: metrics.observe, installed: metrics.installed}, observe: metrics.observe, tokenPath: *tokenPath, requests: make(chan struct{}, 4), store: store, root: *root, kube: kube, namespace: *namespace, sandboxNamespace: *sandboxNamespace, sandboxSeeds: make(chan struct{}, 4), node: *node, kubelet: *kubelet, authorizeURL: *url, http: client, log: metrics.logger}
+	a := &agent{maxVolumeBytes: maxBytes, diskGuardPercent: *diskGuard, checkouts: checkouts, space: space, exports: make(chan struct{}, 2), checkoutRequests: make(chan struct{}, 4), dockerRequests: make(chan struct{}, 4), dockerMerges: make(chan struct{}, 2), dockerHeads: transfer.Head, exposeDockerHead: backend.ExposeDockerHead, cloneMaster: backend.CloneMaster, prefetch: &prefetcher{restore: backend.Prefetch, local: backend.HasMaster, observe: metrics.observe, installed: metrics.installed}, observe: metrics.observe, tokenPath: *tokenPath, requests: make(chan struct{}, 4), store: store, root: *root, kube: kube, namespace: *namespace, sandboxNamespace: *sandboxNamespace, sandboxSeeds: make(chan struct{}, 4), node: *node, kubelet: *kubelet, authorizeURL: *url, http: client, log: metrics.logger}
 	if *actionsCache {
 		// Uploads are staged on the cache filesystem, above its reserve, until
 		// they are copied to the store.
 		actions := &cachevolumes.ActionsStore{Root: filepath.Join(*root, "actions-cache"), Reserve: backend.MinFreeBytes, Log: metrics.logger,
+			DirectIO:  cachevolumes.LoopDirectIO(*root),
 			FreeBytes: func(root string) (uint64, error) { return space.free(context.Background(), root) }}
 		pods := &runnerPods{kube: kube, namespace: *namespace, node: *node}
 		index := &cachevolumes.ActionsServer{URL: strings.TrimSuffix(*url, "/authorize") + "/actions-cache", Node: *node, Token: agentToken(*tokenPath), Client: client, Log: metrics.logger}
