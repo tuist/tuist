@@ -118,12 +118,6 @@ jobs:
     env:
       MISE_TASK_RUN_AUTO_INSTALL: "0"
     outputs:
-      cli-should-release: ${{ steps.check.outputs.cli-should-release }}
-      cli-next-version: ${{ steps.check.outputs.cli-next-version }}
-      cli-next-version-number: ${{ steps.check.outputs.cli-next-version-number }}
-      app-should-release: ${{ steps.check.outputs.app-should-release }}
-      app-next-version: ${{ steps.check.outputs.app-next-version }}
-      app-next-version-number: ${{ steps.check.outputs.app-next-version-number }}
       # Server and Kura releases moved out of this pipeline into
       # server-{release,rc,promote}.yml and kura-{release,rc,promote}.yml,
       # which publish canary / RC / stable image tags on their own weekly
@@ -174,13 +168,34 @@ jobs:
       # PRs merged independently stops before canary migrates.
       - name: Check migration versions are unique
         run: .github/scripts/server-migration-versions.sh
+      # git-cliff diffs every commit since each component's last tag to find
+      # the commits touching its paths, and caches each commit's changed files
+      # in .git/git-cliff-core. A fresh checkout recomputes them back to the
+      # oldest tag, ~2 min on the critical path of every run; with the cache
+      # only the commits since it was saved are diffed, in seconds. A commit's
+      # changed files never change, so an old cache is never wrong; the key
+      # carries the git-cliff version in case its cache format does. One
+      # entry a day keeps the cache from churning out others.
       - uses: ./.github/actions/mise
         with:
           install_args: "--locked git-cliff jq"
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - id: cliff-cache
+        run: |
+          echo "prefix=git-cliff-changed-files-$(git-cliff --version | tr ' ' '-')-" >> "$GITHUB_OUTPUT"
+          echo "day=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .git/git-cliff-core
+          key: ${{ steps.cliff-cache.outputs.prefix }}${{ steps.cliff-cache.outputs.day }}
+          restore-keys: |
+            ${{ steps.cliff-cache.outputs.prefix }}
+      # Only the components this workflow releases: the others' releases run
+      # in their own workflows, and the oldest of their tags would set how far
+      # back git-cliff has to diff.
       - id: check
-        run: mise run release:check
+        run: mise run release:check helm capi-scaleway xcresult-processor-image runners-controller stable-egress-controller egress-tree-agent
       - id: deployable
         # A change to any of these paths deploys the server; the build gate
         # of the production cascade ORs this with the fleet/runtime
