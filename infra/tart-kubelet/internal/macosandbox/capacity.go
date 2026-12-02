@@ -37,7 +37,21 @@ type KubeCapacity struct {
 	Kube                                 kubernetes.Interface
 	Node, NodeUID, Namespace, ControlUID string
 	MaxSlots                             int
+	// CIWait bounds how long Reserve waits for CI to give up a slot the
+	// grant offered (ciWait when zero).
+	CIWait time.Duration
 }
+
+// ciWait is how long a reservation waits for CI to retire the idle runner
+// the grant counted as reclaimable before refusing with ErrCapacity, which
+// the server answers by trying the next host. Without a bound the wait ran
+// to the command's 2-minute deadline, which is also the server's, so the
+// server gave up a few milliseconds before the host's answer and recorded
+// "node did not answer in time" (4 creates on 2026-12-01/02, on ber1 b05,
+// b10, b13 and larch a03, each 120.01 s in Reserve). A cold create's boot
+// takes about 20 s, so 45 s leaves room for a second host inside the
+// server's 120 s.
+const ciWait = 45 * time.Second
 
 func (k *KubeCapacity) Allow(ctx context.Context, r *Record) error {
 	node, err := k.Kube.CoreV1().Nodes().Get(ctx, k.Node, metav1.GetOptions{})
@@ -84,6 +98,11 @@ func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
 	if err := k.Hold(ctx, r); err != nil {
 		return err
 	}
+	wait := k.CIWait
+	if wait == 0 {
+		wait = ciWait
+	}
+	deadline := time.Now().Add(wait)
 	for {
 		if err := k.Fits(ctx); err == nil {
 			return nil
@@ -92,6 +111,9 @@ func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
 		}
 		if err := k.Allow(ctx, r); err != nil {
 			return err
+		}
+		if !time.Now().Before(deadline) {
+			return ErrCapacity
 		}
 		// CI gives the slot up by retiring an idle runner; notice it soon.
 		select {

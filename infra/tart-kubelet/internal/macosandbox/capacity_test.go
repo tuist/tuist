@@ -83,6 +83,29 @@ func TestExecutionReservationCountsPendingAndTerminatingCI(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A grant can count an idle runner as reclaimable that CI never retires.
+// The reservation must refuse well before the command's deadline, which the
+// server shares, so the server tries another host instead of timing out.
+func TestReserveRefusesWhenCINeverGivesUpTheSlot(t *testing.T) {
+	k, _, r := capacityFixture()
+	k.CIWait = 300 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for _, name := range []string{"runner-a", "runner-b"} {
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "ci"}, Spec: corev1.PodSpec{NodeName: k.Node, Containers: []corev1.Container{{Name: "ci", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("4"), corev1.ResourceMemory: resource.MustParse("8Gi")}}}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+		if _, err := k.Kube.CoreV1().Pods("ci").Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := k.Reserve(ctx, r)
+	if !errors.Is(err, ErrCapacity) {
+		t.Fatalf("want ErrCapacity, got %v", err)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("refused only at the caller's deadline")
+	}
+}
 func TestRecoveryRecreatesChargeWhileAdmissionRevoked(t *testing.T) {
 	k, n, r := capacityFixture()
 	ctx := context.Background()
