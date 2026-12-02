@@ -3,10 +3,11 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   What a Mac created for a repository with a committed sandbox setup
   (`Tuist.Sandboxes.RepositorySetups`) runs before its commands.
 
-  At create, `start/3` starts the Mac's setup command with the sandbox's own
-  ID, signed in to the account's cache with the CI grant its snapshot's
-  build has (`:repository_mac`, see `Tuist.Sandboxes.CommandCredentials`):
-  the `create_sandbox` MCP tool's callers hold no cache access. It writes the repository's `boot` to
+  At create, `start/4` starts the Mac's setup command with the sandbox's own
+  ID, signed in to the account's cache for the Mac's creator
+  (`{:repository_mac, created_by}`, see `Tuist.Sandboxes.CommandCredentials`,
+  which gives a Mac the `create_sandbox` MCP tool creates for a user the CI
+  grant its snapshot's build has). It writes the repository's `boot` to
   `$HOME/.tuist-sandbox/boot`. A Mac that booted without the repository's
   snapshot also clones the default branch to `$HOME/work/<name>`, where the
   snapshot would have it, with a token minted for that repository's
@@ -123,19 +124,24 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   nothing to run: a Mac that booted from the snapshot, for a repository
   without `boot`.
   """
-  def start(account, %Sandbox{platform: :darwin} = sandbox, %{config: %{} = config, repository: repository} = source) do
+  def start(
+        account,
+        %Sandbox{platform: :darwin} = sandbox,
+        %{config: %{} = config, repository: repository} = source,
+        created_by
+      ) do
     clone? = is_nil(source.snapshot)
 
     if clone? or config.boot do
-      Commands.start(sandbox, setup_params(account, sandbox, repository, config, clone?))
+      Commands.start(sandbox, setup_params(account, sandbox, repository, config, clone?, created_by))
     else
       :ok
     end
   end
 
-  def start(_account, _sandbox, _source), do: :ok
+  def start(_account, _sandbox, _source, _created_by), do: :ok
 
-  defp setup_params(account, sandbox, repository, config, clone?) do
+  defp setup_params(account, sandbox, repository, config, clone?, created_by) do
     url = "https://github.com/" <> repository
     {git_env, _secret} = if clone?, do: Router.credentials(account, url, :account), else: {%{}, nil}
 
@@ -158,7 +164,7 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
       env: Map.put(git_env, "GIT_TERMINAL_PROMPT", "0"),
       cwd: "/",
       timeout_ms: @prebuild_timeout_ms,
-      started_by: :repository_mac
+      started_by: {:repository_mac, created_by}
     }
   end
 end

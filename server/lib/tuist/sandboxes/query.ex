@@ -68,46 +68,6 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
-  # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
-  # A macOS sandbox for a `repository` boots from its Claude Code macOS
-  # snapshot when one is ready, and has one built otherwise.
-  #
-  # When no host has room, the create waits for one inside the request
-  # (25 seconds, retrying placement every few seconds) before it
-  # answers `:no_capacity`, so an agent's create succeeds as soon as a CI job
-  # frees a Mac instead of after its next retry. The wait fits a Mac boot
-  # inside MCP clients' 60-second tool timeout. Creates are also limited per
-  # account (`@creates_per_minute`), so agents retrying in a loop are slowed
-  # down before they reach admission.
-  def run(:create, account, params) do
-    attrs = for {key, value} <- params, key in @create_fields, into: %{}, do: {String.to_existing_atom(key), value}
-    attrs = put_guarantee(attrs, params["guaranteed_vcpus"])
-    # Sandboxes created here are the caller's to end; a lifetime ends the
-    # ones they forget (`Sandboxes.expire_sandboxes/0`).
-    attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
-
-    with :ok <- limit_creates(account),
-         {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
-         # The source's template is the one its snapshot was saved on (a
-         # bundle's, for an Xcode a bundle holds), which a restore keeps.
-         attrs = if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template])), else: attrs),
-         {:ok, created} <-
-           Sandboxes.create_sandbox(account, attrs,
-             from_disk_snapshot: source && source.snapshot,
-             capacity_wait_ms: capacity_wait_ms()
-           ) do
-      ClaudeCodeSnapshots.request_mac_build(source)
-      held = kept(created)
-
-      if source do
-        start_repository_setup(account, held, source)
-        boot_device_in_background(held)
-      end
-
-      {:ok, sandbox(held)}
-    end
-  end
-
   def run(:show, account, params) do
     with {:ok, found} <- find(account, params), do: {:ok, sandbox(found)}
   end
@@ -223,6 +183,50 @@ defmodule Tuist.Sandboxes.Query do
              )
          }
        }}
+    end
+  end
+
+  # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
+  # A macOS sandbox for a `repository` boots from its Claude Code macOS
+  # snapshot when one is ready, and has one built otherwise.
+  #
+  # When no host has room, the create waits for one inside the request
+  # (25 seconds, retrying placement every few seconds) before it
+  # answers `:no_capacity`, so an agent's create succeeds as soon as a CI job
+  # frees a Mac instead of after its next retry. The wait fits a Mac boot
+  # inside MCP clients' 60-second tool timeout. Creates are also limited per
+  # account (`@creates_per_minute`), so agents retrying in a loop are slowed
+  # down before they reach admission.
+  #
+  # `created_by` is whoever creates it (`Devices.boot_in_background/2`): a
+  # repository's Mac signs its compilation cache proxy in with no more cache
+  # access than they have.
+  def run(:create, account, params, created_by) do
+    attrs = for {key, value} <- params, key in @create_fields, into: %{}, do: {String.to_existing_atom(key), value}
+    attrs = put_guarantee(attrs, params["guaranteed_vcpus"])
+    # Sandboxes created here are the caller's to end; a lifetime ends the
+    # ones they forget (`Sandboxes.expire_sandboxes/0`).
+    attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
+
+    with :ok <- limit_creates(account),
+         {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
+         # The source's template is the one its snapshot was saved on (a
+         # bundle's, for an Xcode a bundle holds), which a restore keeps.
+         attrs = if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template])), else: attrs),
+         {:ok, created} <-
+           Sandboxes.create_sandbox(account, attrs,
+             from_disk_snapshot: source && source.snapshot,
+             capacity_wait_ms: capacity_wait_ms()
+           ) do
+      ClaudeCodeSnapshots.request_mac_build(source)
+      held = kept(created)
+
+      if source do
+        start_repository_setup(account, held, source, created_by)
+        boot_device_in_background(held, created_by)
+      end
+
+      {:ok, sandbox(held)}
     end
   end
 
@@ -534,8 +538,8 @@ defmodule Tuist.Sandboxes.Query do
 
   defp snapshot_xcode(_params), do: nil
 
-  defp start_repository_setup(account, sandbox, source) do
-    case RepositoryBoot.start(account, sandbox, source) do
+  defp start_repository_setup(account, sandbox, source, created_by) do
+    case RepositoryBoot.start(account, sandbox, source, created_by) do
       {:error, reason} ->
         Logger.warning("sandboxes: repository setup not started", sandbox_id: sandbox.id, reason: inspect(reason))
 
@@ -546,9 +550,10 @@ defmodule Tuist.Sandboxes.Query do
 
   # A repository's Mac is a session's build machine, which tests on a
   # simulator next: it boots one while the session syncs and builds, after
-  # starting the compilation cache proxy. The create succeeds without it.
-  defp boot_device_in_background(sandbox) do
-    case Devices.boot_in_background(sandbox) do
+  # starting the compilation cache proxy as its creator. The create succeeds
+  # without it.
+  defp boot_device_in_background(sandbox, created_by) do
+    case Devices.boot_in_background(sandbox, created_by) do
       {:ok, _command} ->
         :ok
 

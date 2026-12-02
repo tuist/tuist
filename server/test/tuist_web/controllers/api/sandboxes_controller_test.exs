@@ -8,10 +8,14 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Environment
+  alias Tuist.MCP.Components.Tools.CreateSandbox
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.ClaudeCodeSnapshots
+  alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Devices
+  alias Tuist.Sandboxes.DiskSnapshot
   alias Tuist.Sandboxes.DiskSnapshots
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
@@ -19,6 +23,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Sandboxes.Workers.ArchiveSandboxesWorker
   alias Tuist.Sandboxes.Workers.DeleteUploadWorker
   alias TuistTestSupport.Fixtures.AccountsFixtures
+  alias TuistTestSupport.Fixtures.ProjectsFixtures
   alias TuistWeb.Authentication
 
   setup %{conn: conn} do
@@ -1012,10 +1017,11 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert env["TUIST_OIDC_TOKEN"] != token
     end
 
-    test "a repository Mac's background boot signs it in with the CI grant and starts the compilation cache proxy", %{
+    test "a repository Mac's background boot signs its creator in and starts the compilation cache proxy", %{
       conn: conn
     } do
-      {_conn, account} = member_conn(conn, :user)
+      {conn, account} = member_conn(conn, :user)
+      member = Authentication.authenticated_subject(conn)
 
       sandbox =
         sandbox_fixture(
@@ -1037,9 +1043,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       end)
 
       # The proxy's agent exited at login without a session, so the command
-      # stores one and then starts the agent. Its creator may hold only the
-      # `mcp` preset, so the Mac signs in with its snapshot build's CI grant.
-      assert {:ok, _command} = Devices.boot_in_background(sandbox)
+      # stores one from its creator's cache access and then starts the agent.
+      assert {:ok, _command} = Devices.boot_in_background(sandbox, member)
       assert_received {:env, env}
       assert "tuist-sandbox-" <> _ = token = env["TUIST_OIDC_TOKEN"]
       # It generates the project from source, as the snapshot's build did.
@@ -1053,7 +1058,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       # A Mac created for no repository gets no credential.
       bare = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
-      assert {:ok, _command} = Devices.boot_in_background(bare)
+      assert {:ok, _command} = Devices.boot_in_background(bare, member)
       assert_received {:env, env}
       refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
       refute Map.has_key?(env, "TUIST_GENERATE_CACHE_PROFILE")
@@ -1423,6 +1428,202 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         data: "not base64!"
       })
       |> json_response(:bad_request)
+    end
+  end
+
+  describe "repository Macs" do
+    @macos_setup "mise install\n"
+
+    setup do
+      Logger.put_module_level(Sandboxes, :info)
+      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+
+      admin = AccountsFixtures.user_fixture()
+      organization = AccountsFixtures.organization_fixture(creator: admin, preload: [:account])
+      # Room for every Mac a test creates.
+      account = organization.account |> Ecto.Changeset.change(sandbox_macos_vcpus_limit: 64) |> Repo.update!()
+      member = AccountsFixtures.user_fixture(preload: [:account])
+      :ok = Tuist.Accounts.add_user_to_organization(member, organization, role: :user)
+
+      repository_project =
+        ProjectsFixtures.project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+
+      environment =
+        agent_environment_fixture(account: account, kind: :claude_code, anthropic_environment_id: "ccpool_01repo")
+
+      {:ok, _environment} = Sandboxes.update_agent_environment(environment, %{macos_setup_script: @macos_setup})
+
+      # The repository's Mac snapshot, as its build saves it.
+      {:ok, source} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+      :ok = ClaudeCodeSnapshots.request_mac_build(source)
+
+      snapshot =
+        DiskSnapshot
+        |> Repo.get_by!(repository: "acme/app", platform: :darwin, state: :building)
+        |> Ecto.Changeset.change(state: :ready, node_name: "mac-a", template_tag: "sha-mac")
+        |> Repo.update!()
+
+      test = self()
+
+      stub(Nodes, :connected_nodes, fn ->
+        [%{name: "mac-a", templates: [%{name: "macos", ready: true, tag: "sha-mac"}]}]
+      end)
+
+      stub(Capacity, :place, fn sandbox, _filter ->
+        sandbox |> Ecto.Changeset.change(node_name: "mac-a", node_uid: "node-uid", resident: true) |> Repo.update!()
+        {:ok, "mac-a"}
+      end)
+
+      stub(Nodes, :call, fn
+        "mac-a", "create", args, _opts ->
+          send(test, {:created_from, args[:from_disk_snapshot]})
+          {:ok, %{}}
+
+        "mac-a", _method, _args, _opts ->
+          {:ok, %{}}
+      end)
+
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      stub(Sandboxes, :hold_host_residency, fn _sandbox, _residency -> :ok end)
+
+      stub(Sandboxes, :exec_running, fn _sandbox, _argv, opts ->
+        send(test, {:env, opts[:env]})
+        {:ok, %{exit_code: 0}}
+      end)
+
+      %{account: account, member: member, repository_project: repository_project, snapshot: snapshot}
+    end
+
+    # Creates a Mac for the repository and returns the environment its boot
+    # command, which signs the compilation cache proxy in, launched with.
+    defp create_repository_mac(create, snapshot) do
+      log = capture_log([level: :info], fn -> assert {:ok, _sandbox} = create.() end)
+      assert_received {:created_from, snapshot_id}
+      assert snapshot_id == snapshot.id
+      assert_received {:env, env}
+      {env, log}
+    end
+
+    defp api_create(conn, account) do
+      fn ->
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/sandboxes", %{platform: "darwin", repository: "acme/app"})
+        |> json_response(:created)
+        |> then(&{:ok, &1})
+      end
+    end
+
+    defp boot_grant(env) do
+      {:ok, %{sandbox_command: %{"grant" => grant}}} = CommandCredentials.claims(env["TUIST_OIDC_TOKEN"])
+      grant
+    end
+
+    test "its boot credential is never broader than its creator's cache access", %{
+      account: account,
+      member: member,
+      repository_project: repository_project,
+      snapshot: snapshot
+    } do
+      # A token that may only use sandboxes, limited to one project, can run
+      # commands on the Mac while it boots, so its boot gets no credential.
+      sandboxes_only = %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: false,
+        project_ids: [repository_project.id],
+        token_id: Ecto.UUID.generate()
+      }
+
+      {env, log} =
+        create_repository_mac(api_create(assign(build_conn(), :current_subject, sandboxes_only), account), snapshot)
+
+      assert env["TUIST_URL"]
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+
+      assert log =~
+               ~r/repository Mac boot no cache credential for its creator in \S+ of account #{account.id} by account token #{sandboxes_only.token_id} of account #{account.id}/
+
+      # One that writes its project's cache gets that, on its projects only.
+      project_cache = %{
+        sandboxes_only
+        | scopes: ["account:sandboxes:write", "account:cache:write", "project:cache:write"]
+      }
+
+      {env, _log} =
+        create_repository_mac(api_create(assign(build_conn(), :current_subject, project_cache), account), snapshot)
+
+      assert boot_grant(env) == %{
+               "project_ids" => [repository_project.id],
+               "scopes" => ["account:cache:write", "project:cache:write"]
+             }
+
+      # A member of an account whose cache only tokens write only reads it.
+      {:ok, tokens_only} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
+
+      {env, log} =
+        create_repository_mac(api_create(Authentication.put_current_user(build_conn(), member), tokens_only), snapshot)
+
+      assert boot_grant(env) == %{"all_projects" => true, "scopes" => ["account:cache:read", "project:cache:read"]}
+      assert log =~ "repository Mac boot cache credential account:cache:read,project:cache:read on all projects"
+      assert log =~ "by user #{member.id}"
+    end
+
+    test "a Mac created through MCP for a user signs its proxy in with the snapshot's CI grant", %{
+      account: account,
+      member: member,
+      repository_project: repository_project,
+      snapshot: snapshot
+    } do
+      mcp_create = fn conn ->
+        fn ->
+          assert %{"structuredContent" => %{"platform" => "darwin"}} =
+                   CreateSandbox.call(conn, %{
+                     "account_handle" => account.name,
+                     "platform" => "darwin",
+                     "repository" => "acme/app"
+                   })
+
+          {:ok, :created}
+        end
+      end
+
+      # The MCP tool's OAuth credential holds only the `mcp` preset. The Mac
+      # gets the CI grant on the account's cache even when its member only
+      # reads it, as every session's first build needs.
+      {:ok, account} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
+      oauth = %AuthenticatedAccount{account: member.account, scopes: ["mcp"], all_projects: true, issued_by: member}
+      conn = %Plug.Conn{assigns: %{current_subject: oauth, current_user: member}}
+
+      {env, log} = create_repository_mac(mcp_create.(conn), snapshot)
+      assert boot_grant(env) == %{"all_projects" => true, "scopes" => ["ci"]}
+
+      assert log =~
+               ~r/repository Mac boot cache credential ci on all projects for its creator through MCP in \S+ of account #{account.id} by account token \(exchanged\) of account #{member.account.id} issued by user #{member.id}/
+
+      # The proxy signs in with it while the boot runs.
+      %{"access_token" => access_token} =
+        build_conn()
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/auth/oidc/token", %{token: env["TUIST_OIDC_TOKEN"]})
+        |> json_response(:ok)
+
+      {:ok, claims} = Tuist.Guardian.decode_and_verify(access_token)
+      assert claims["scopes"] == ["ci"]
+      assert claims["all_projects"] == true
+
+      # An account token limited to sandboxes reaches the MCP endpoint too,
+      # and gets no more there than through the API.
+      sandboxes_only = %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: false,
+        project_ids: [repository_project.id]
+      }
+
+      conn = %Plug.Conn{assigns: %{current_subject: sandboxes_only}}
+      {env, _log} = create_repository_mac(mcp_create.(conn), snapshot)
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
     end
   end
 end

@@ -182,7 +182,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # devices and services the disks recorded left its runtimes unavailable
   # (measured, 2026-11). The image's own devices stay, shut down: a Mac
   # restored with them kept its runtimes and devices, and the session's
-  # Mac pre-boots one (`Devices.boot_in_background/1`; measured, 2026-11).
+  # Mac pre-boots one (`Devices.boot_in_background/2`; measured, 2026-11).
   # The script runs without the clone's
   # `GIT_TERMINAL_PROMPT`, which a session's commands lack: Tuist keys its
   # package-manifest cache on the environment, and the variable left the

@@ -1,5 +1,6 @@
 defmodule Tuist.MCP.Components.Tools.SandboxTools do
   @moduledoc false
+  alias Tuist.Accounts.User
   alias Tuist.FeatureFlags
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Sandboxes
@@ -21,7 +22,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
          {:enabled, true} <- {:enabled, FeatureFlags.sandboxes_enabled?(account)},
          :ok <- admin_access(action, conn, account),
          :ok <- guest_access(action, conn, account, args) do
-      case Query.run(action, account, args) do
+      case run(action, account, args, conn) do
         {:ok, data} -> {:ok, data}
         {:error, reason} -> {:error, error_text(Query.error(reason))}
       end
@@ -39,6 +40,20 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   end
 
   defp admin_access(_action, _conn, _account), do: :ok
+
+  # A repository Mac's cache proxy signs in for its creator. One created for a
+  # user, through an `mcp` credential they granted or claimed (`current_user`,
+  # which holds no cache access itself), gets the CI grant its snapshot was
+  # built with, so every session's first build reaches the cache. An account
+  # token reaches this endpoint too, and stays bounded by its own access, as
+  # on the HTTP API: it could otherwise take that grant from the Mac.
+  defp run(:create, account, args, conn) do
+    subject = MCPTool.authenticated_subject(conn.assigns)
+    created_by = if match?(%User{}, conn.assigns[:current_user]), do: {:mcp_user, subject}, else: subject
+    Query.run(:create, account, args, created_by)
+  end
+
+  defp run(action, account, args, _conn), do: Query.run(action, account, args)
 
   # A guest action is logged like the API's exec, in the same format, before it
   # runs: nothing else records who reached inside which sandbox.
