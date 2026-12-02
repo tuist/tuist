@@ -143,7 +143,10 @@ finishes. The production stage (`server-production-stage.yml`, lock
 deploy and remote execution. Inside the canary and production locks,
 `scripts/cascade-order-guard.sh` skips a run whose commit does not contain the
 environment's last deploy, so a slower older run never rolls one back; Helm CI
-runs its `.test.sh`. A push whose run a newer push's run already follows stops
+runs its `.test.sh`. GitHub lets the last job to reach a lock replace its
+pending one, whatever its commit, so before the canary lock
+`scripts/cascade-queue-guard.sh` stops a run when a newer run is already
+waiting for or in the canary stage. A push whose run a newer push's run already follows stops
 in `check-releases` (`superseded`). Keep gates inside the canary stage and
 every production write inside the production stage.
 

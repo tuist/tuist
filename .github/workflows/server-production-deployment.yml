@@ -759,10 +759,37 @@ jobs:
   # release stage's tags, not its result: a failed component release leaves
   # that component on its previous version.
   # --------------------------------------------------------------------------
-  canary:
-    name: Canary
+  # GitHub keeps one pending job per lock, and the last to arrive replaces it,
+  # not the newest commit. A run whose builds were slower would push a newer
+  # run out of the canary queue, so it stops here instead when a newer run is
+  # already waiting for or in the canary stage (cascade-queue-guard.sh).
+  canary-queue:
+    name: Queue for canary
     needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, build-xcresult-processor-release, release, kura-release]
     if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.build-xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && needs.check-releases.outputs.is-hotfix != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      proceed: ${{ steps.guard.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: bash .github/scripts/cascade-queue-guard.sh "Canary / "
+
+  canary:
+    name: Canary
+    needs: [check-releases, build, build-images, build-sandbox-template, build-sandboxd, build-xcresult-processor-release, release, kura-release, canary-queue]
+    if: ${{ always() && needs.build.result == 'success' && needs.build-images.result == 'success' && needs.build-sandbox-template.result == 'success' && needs.build-sandboxd.result == 'success' && needs.build-xcresult-processor-release.result == 'success' && needs.release.outputs.infra-tagged == 'true' && needs.check-releases.outputs.is-hotfix != 'true' && needs.canary-queue.outputs.proceed == 'true' }}
     concurrency:
       group: release-workflow-main-canary
       cancel-in-progress: false
