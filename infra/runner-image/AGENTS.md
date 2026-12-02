@@ -692,6 +692,13 @@ agent + dispatch loop + runner user / launchd wiring on top. A
 Layer 2 rebuild on every runner-image commit costs ~2 min instead
 of the ~30 min an all-in-one rebuild used to cost.
 
+A bundle may ship warmed simulators in admin's home ("Warmed
+simulators" in `infra/macos-xcode-image/AGENTS.md`). Right after
+creating the runner user, the build moves admin's CoreSimulator
+directory into runner's home when its devices hold more than 1 GB. The
+move is a rename on the same volume, so it adds under 1 GB to the
+stacked overlay (measured: 1.18 to 2.10 GB allocated).
+
 ### Stacked images
 
 Every release also publishes each profile as a Tart stacked image,

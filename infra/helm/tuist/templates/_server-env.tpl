@@ -407,6 +407,12 @@ environment.
             - name: TUIST_RUNNER_MACOS_BUNDLES
               value: {{ . | toJson | quote }}
             {{- end }}
+            {{- with .Values.runnersFleet.prebootedSimulators }}
+            # The simulators each profile's image ships pre-booted, which the
+            # runner images docs list.
+            - name: TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS
+              value: {{ . | toJson | quote }}
+            {{- end }}
             {{- with .Values.runnersFleet.macosVersions }}
             # The macOS releases a macOS profile can pick, each with the
             # Xcodes built for it: the same list `tuist.macosCatalogImages`

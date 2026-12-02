@@ -3346,6 +3346,12 @@ runnersFleet:
   # turns on. `server-deployment.yml` resolves the ones the release
   # published. An Xcode with no entry runs its standalone image everywhere.
   runnerImageStackedDigests: {}
+  # The simulators each profile's image ships pre-booted, keyed like
+  # `profiles.json` (`bundle-27`, `bundle-27-macos-27`), each a list of
+  # `{runtime, name}` (`iOS 27.2`, `iPhone 18 Pro`). `server-deployment.yml`
+  # sets it from the release's build-manifest.json; the server renders it in
+  # the runner images docs (`TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS`).
+  prebootedSimulators: {}
   # RunnerPool CRs rendered into `runnersFleet.namespace`. One
   # entry per image variant. Required when `runnersFleet.enabled`
   # is true; the chart fails the render with an empty list.

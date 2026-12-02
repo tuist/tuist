@@ -313,8 +313,18 @@ jobs:
             -var "output_image=tuist-runner" \
             -var "disk_size_gb=${DISK_SIZE_GB}" \
             -var "stacked=true" \
+            -var "prebooted_simulators_path=${RUNNER_TEMP}/prebooted-simulators.json" \
             runner.pkr.hcl
           echo "profile=${PROFILE}" >> "$GITHUB_OUTPUT"
+
+      # The simulators the image ships pre-booted, which the release records
+      # in build-manifest.json for the docs (server-deployment.yml).
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: prebooted-simulators-${{ matrix.xcode }}
+          path: ${{ runner.temp }}/prebooted-simulators.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Restore nvram.bin if missing
         env:
@@ -414,6 +424,15 @@ jobs:
           done
           exit "$missing"
 
+      # A stacked build's pre-booted simulators; a carried profile keeps the
+      # previous release's (runner-image-release-plan.sh).
+      - name: Download pre-booted simulators
+        if: needs.plan.outputs.stacked-build-count != '0'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: prebooted-simulators-*
+          path: prebooted-simulators
+
       - name: Prepare release
         id: notes
         env:
@@ -423,6 +442,13 @@ jobs:
           STACKED_MATRIX: ${{ needs.plan.outputs.stacked-matrix }}
         run: |
           set -euo pipefail
+          for file in prebooted-simulators/prebooted-simulators-*/prebooted-simulators.json; do
+            [ -f "$file" ] || continue
+            xcode="${file#prebooted-simulators/prebooted-simulators-}"
+            xcode="${xcode%/prebooted-simulators.json}"
+            MANIFEST="$(jq -c --arg xcode "$xcode" --slurpfile prebooted "$file" \
+              'map(if .xcode == $xcode then .prebooted_simulators = $prebooted[0] else . end)' <<< "$MANIFEST")"
+          done
           jq . <<< "$MANIFEST" > build-manifest.json
           LATEST_VERSION=$(git tag -l | grep -E "^runner-image@[0-9]+\.[0-9]+\.[0-9]+$" | sort -V | tail -n1)
           {

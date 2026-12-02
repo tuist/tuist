@@ -1207,6 +1207,19 @@ jobs:
               runner_image_stacked_digests="$(jq -c --arg xcode "$xcode" --arg digest "$digest" '. + {($xcode): $digest}' <<< "$runner_image_stacked_digests")"
             done
             echo "RUNNER_IMAGE_STACKED_DIGESTS=$runner_image_stacked_digests" >> "$GITHUB_ENV"
+
+            # The simulators each profile's image ships pre-booted, which the
+            # release recorded in its build-manifest.json, for the docs
+            # ("Pre-booted simulators"). A release without the manifest or the
+            # field leaves the chart's empty default, and the docs say so.
+            runner_image_prebooted_simulators="$(
+              gh release download "runner-image@${runner_image_semver}" --repo "$GITHUB_REPOSITORY" \
+                --pattern build-manifest.json --output - 2>/dev/null \
+                | jq -c 'map(select(.prebooted_simulators | length > 0) | {key: .xcode, value: .prebooted_simulators}) | from_entries' \
+                || echo '{}'
+            )"
+            echo "Pre-booted simulators: $runner_image_prebooted_simulators"
+            echo "RUNNER_IMAGE_PREBOOTED_SIMULATORS=$runner_image_prebooted_simulators" >> "$GITHUB_ENV"
           fi
       - uses: ./.github/actions/mise
         with:
@@ -1642,6 +1655,10 @@ jobs:
               image_sets+=(--set-string "runnersFleet.runnerImageStackedDigests.${xcode//./\\.}=$digest")
               echo "Pinning runnersFleet.runnerImageStackedDigests.$xcode=$digest"
             done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$RUNNER_IMAGE_STACKED_DIGESTS")
+          fi
+          if [ -n "${RUNNER_IMAGE_PREBOOTED_SIMULATORS:-}" ] && [ "$RUNNER_IMAGE_PREBOOTED_SIMULATORS" != '{}' ]; then
+            image_sets+=(--set-json "runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS")
+            echo "Setting runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS"
           fi
           # The explicit macos_runner_image_tag input wins over the
           # resolved runner-image@ semver for the default 26.5 pool. Used

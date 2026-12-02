@@ -55,6 +55,43 @@ defmodule Tuist.DocsTest do
       end
     end
 
+    @tag :tmp_dir
+    test "lists the pre-booted simulators of the deployed runner images", %{tmp_dir: tmp_dir} do
+      source_path = Path.join(tmp_dir, "prebooted.md")
+      File.write!(source_path, "# Images\n\n{{runner_macos_prebooted_simulators}}\n")
+
+      stub(Tuist.Environment, :runner_macos_bundles, fn ->
+        [
+          %{name: "bundle-27", os_version: "macos-26", xcode_versions: ["27.0", "27.2"], flagged: false},
+          %{name: "bundle-27-macos-27", os_version: "macos-27", xcode_versions: ["27.0", "27.2"], flagged: false}
+        ]
+      end)
+
+      stub(Tuist.Environment, :runner_macos_prebooted_simulators, fn ->
+        %{
+          "bundle-27" => [
+            %{runtime: "iOS 27.0", name: "iPhone 18 Pro"},
+            %{runtime: "iOS 27.2", name: "iPhone 18 Pro"},
+            %{runtime: "iOS 27.2", name: "iPhone Duo"}
+          ],
+          "bundle-27-macos-27" => [%{runtime: "iOS 27.2", name: "iPhone 17"}],
+          "26.6" => []
+        }
+      end)
+
+      page = Loader.load_page_source!({:page, source_path})
+
+      assert page.markdown =~ "| Tahoe | 27.0, 27.2 | iPhone 18 Pro (iOS 27.0, iOS 27.2); iPhone Duo (iOS 27.2) |"
+      assert page.markdown =~ "| Golden Gate | 27.0, 27.2 | iPhone 17 (iOS 27.2) |"
+      refute page.markdown =~ "26.6"
+      assert page.body |> Floki.parse_fragment!() |> Floki.find("table tbody tr") |> length() == 2
+
+      stub(Tuist.Environment, :runner_macos_prebooted_simulators, fn -> %{} end)
+
+      assert Loader.load_page_source!({:page, source_path}).markdown =~
+               "No runner image ships pre-booted simulators yet."
+    end
+
     test "Struo guides retain legacy fragments while using the renamed commands and configuration" do
       for {path, fragment} <- [
             {"get-started/struo-project", "project"},

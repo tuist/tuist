@@ -300,6 +300,7 @@ defmodule Tuist.Docs.Loader do
     |> String.replace("{{runner_linux_shapes_table}}", runner_shapes_table(:linux))
     |> String.replace("{{runner_macos_shapes_table}}", runner_shapes_table(:macos))
     |> String.replace("{{runner_macos_xcode_versions}}", runner_xcode_versions_list())
+    |> String.replace("{{runner_macos_prebooted_simulators}}", runner_prebooted_simulators_table())
   end
 
   defp runner_shapes_table(platform) do
@@ -315,6 +316,63 @@ defmodule Tuist.Docs.Loader do
     | --- | --- |
     #{rows}
     """
+  end
+
+  # The simulators each runner image ships pre-booted, from the runner image
+  # release the server was deployed with (`Tuist.Environment.runner_macos_prebooted_simulators/0`).
+  # A bundle profile lists its Xcodes; any other profile is one Xcode, with a
+  # `-macos-<major>` suffix off Tahoe.
+  defp runner_prebooted_simulators_table do
+    bundles = Map.new(Tuist.Environment.runner_macos_bundles(), &{&1.name, &1})
+
+    rows =
+      Tuist.Environment.runner_macos_prebooted_simulators()
+      |> Enum.reject(fn {_profile, devices} -> devices == [] end)
+      |> Enum.map(fn {profile, devices} ->
+        {xcodes, os_version} =
+          case Map.fetch(bundles, profile) do
+            {:ok, bundle} -> {bundle.xcode_versions, bundle.os_version}
+            :error -> prebooted_profile_xcode(profile)
+          end
+
+        macos =
+          case Catalog.find_macos_os_version(os_version) do
+            %{label: label} -> label
+            nil -> os_version
+          end
+
+        {macos, xcodes, devices}
+      end)
+      |> Enum.sort_by(fn {macos, xcodes, _} -> {macos, xcodes} end, :desc)
+      |> Enum.map_join("\n", fn {macos, xcodes, devices} ->
+        "| #{macos} | #{Enum.join(xcodes, ", ")} | #{prebooted_devices(devices)} |"
+      end)
+
+    if rows == "" do
+      "No runner image ships pre-booted simulators yet."
+    else
+      """
+      | macOS | Xcode | Pre-booted simulators |
+      | --- | --- | --- |
+      #{rows}
+      """
+    end
+  end
+
+  defp prebooted_profile_xcode(profile) do
+    case Regex.run(~r/^(.+)-(macos-\d+)$/, profile) do
+      [_, xcode, os_version] -> {[xcode], os_version}
+      nil -> {[profile], nil}
+    end
+  end
+
+  # `iPhone 18 Pro (iOS 27.0, iOS 27.2); iPhone Duo (iOS 27.2)`, devices in the
+  # order the image lists them.
+  defp prebooted_devices(devices) do
+    devices
+    |> Enum.group_by(& &1.name, & &1.runtime)
+    |> Enum.sort_by(fn {name, _} -> Enum.find_index(devices, &(&1.name == name)) end)
+    |> Enum.map_join("; ", fn {name, runtimes} -> "#{name} (#{runtimes |> Enum.uniq() |> Enum.join(", ")})" end)
   end
 
   defp runner_xcode_versions_list do

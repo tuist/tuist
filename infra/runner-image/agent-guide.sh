@@ -4,6 +4,7 @@
 #
 #   agent-guide.sh write <guide path>   prints nothing; writes the guide
 #   agent-guide.sh link <home>          writes the pointers in <home>
+#   agent-guide.sh prebooted            prints the pre-booted simulators (JSON)
 #
 # The image build runs `write` as runner after everything else is installed,
 # so the versions it lists are the ones a sandbox boots with.
@@ -19,12 +20,38 @@ xcodes() {
   done
 }
 
+PREBOOTED=/opt/tuist/prebooted-simulators.json
+
+# Prints, as a JSON array of {runtime, name}, the simulators in this user's
+# device set that the image build booted once (warm-simulators.sh in
+# infra/macos-xcode-image): their data is about 2 GB, a never-booted device's
+# about 18 MB. The runner image release publishes it (build-manifest.json), and
+# the docs render it from there ("Pre-booted simulators").
+prebooted() {
+  local devices="$HOME/Library/Developer/CoreSimulator/Devices" dir warm
+  warm=$(for dir in "$devices"/*/; do
+    [ -d "$dir/data" ] || continue
+    if [ "$(du -sk "$dir/data" | cut -f1)" -gt 512000 ]; then basename "$dir"; fi
+  done | jq -R . | jq -sc .)
+  jq -nc --argjson warm "$warm" \
+    --argjson runtimes "$(xcrun simctl list -j runtimes)" \
+    --argjson devices "$(xcrun simctl list -j devices available)" '
+    ($runtimes.runtimes | map({(.identifier): .name}) | add // {}) as $names
+    | [$devices.devices | to_entries[] | .key as $rt | .value[]
+       | select(.udid | IN($warm[])) | {runtime: ($names[$rt] // $rt), name}]
+    | unique'
+}
+
 simulators() {
+  local warm=""
+  [ -f "$PREBOOTED" ] && warm=$(jq -r '.[] | "\(.runtime)|\(.name)"' "$PREBOOTED")
   # `-- iOS 26.5 --` headers, then one device per line; keep names only.
-  xcrun simctl list devices available | awk '
+  xcrun simctl list devices available | WARM="$warm" awk '
+    BEGIN { m = split(ENVIRON["WARM"], w, "\n"); for (i = 1; i <= m; i++) prebooted[w[i]] = 1 }
     /^-- / { sub(/^-- /, ""); sub(/ --$/, ""); runtime = $0; next }
     /^    / && runtime != "" {
       name = $0; sub(/^ +/, "", name); sub(/ \([0-9A-F]+-[0-9A-F-]+\) \([^()]*\) *$/, "", name)
+      if ((runtime "|" name) in prebooted) name = name " (pre-booted)"
       devices[runtime] = devices[runtime] (devices[runtime] == "" ? "" : ", ") name
       if (!(runtime in seen)) { seen[runtime] = 1; order[++n] = runtime }
     }
@@ -56,7 +83,8 @@ $(xcodes)
 - The active Xcode is \`$(xcode-select -p)\`. A sandbox keeps the Xcode it booted with; another Xcode needs another sandbox.
 
 Simulators, by runtime (\`xcrun simctl list devices available\`; boot one with
-\`xcrun simctl boot "<name>"\`):
+\`xcrun simctl boot "<name>"\`). Those marked pre-booted were booted once when
+the image was built, so their first boot skips a new simulator's one-time setup:
 
 $(simulators)
 
@@ -145,5 +173,6 @@ link() {
 case "${1:-}" in
   write) write "$2" ;;
   link) link "$2" ;;
-  *) echo "usage: $0 write <guide path> | link <home>" >&2; exit 64 ;;
+  prebooted) prebooted ;;
+  *) echo "usage: $0 write <guide path> | link <home> | prebooted" >&2; exit 64 ;;
 esac

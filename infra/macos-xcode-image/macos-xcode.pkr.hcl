@@ -108,6 +108,18 @@ variable "memory_gb" {
   default = 8
 }
 
+variable "warm_simulators" {
+  type        = bool
+  default     = false
+  description = "Boot the most-used iOS simulators once and shut them down (warm-simulators.sh). Opt-in: macos-xcode-image.yml sets it, with 8 vCPU, only for a bundle run that asks for it."
+}
+
+variable "warm_simulator_devices" {
+  type        = string
+  default     = ""
+  description = "Simulators to warm instead of warm-simulators.sh's default set: `<runtime>|<device name>` entries separated by `;` or newlines, the runtime being its id or the end of it (`iOS-26-5`). Empty uses the default."
+}
+
 # macos-tahoe-base ships with a 50 GB disk. Full Xcode is ~40 GB,
 # the brew dev-tool layer adds another ~5 GB, and `xcodebuild
 # -downloadAllPlatforms` pulls ~15 GB of simulator runtimes.
@@ -308,6 +320,29 @@ build {
       # Xcode tools against the active developer dir.
       "/bin/zsh -lc '/usr/bin/xcrun xcresulttool version'",
       "/bin/zsh -lc '/usr/bin/xcrun metal --version'"
+    ]
+  }
+
+  # Opt-in (warm_simulators): boot the iOS simulators customer jobs use most
+  # once and shut them down, so a job's first boot of one is a warm boot: 12
+  # to 22 s instead of 39 to 47 s to bootstatus on a 4 vCPU VM, and less CPU
+  # in the minutes after.
+  # Last, after every Xcode and its runtimes are in place; devices an earlier
+  # build of the same bundle warmed are skipped. They live in admin's home;
+  # infra/runner-image moves them into runner's. The set and the
+  # measurements are in warm-simulators.sh and AGENTS.md.
+  provisioner "file" {
+    source      = "${path.root}/warm-simulators.sh"
+    destination = "/var/tmp/warm-simulators.sh"
+  }
+
+  provisioner "shell" {
+    environment_vars = ["WARM_DEVICES=${var.warm_simulator_devices}"]
+    inline = [
+      "set -euo pipefail",
+      "if ! ${var.warm_simulators}; then echo 'Simulators: not warmed (warm_simulators is off)'; rm -f /var/tmp/warm-simulators.sh; exit 0; fi",
+      "bash /var/tmp/warm-simulators.sh",
+      "rm -f /var/tmp/warm-simulators.sh"
     ]
   }
 }
