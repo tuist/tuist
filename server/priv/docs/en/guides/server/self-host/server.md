@@ -142,7 +142,7 @@ Before enabling insights access, upgrade all tools sharing credentials to versio
 - **Cache:** Supported CLI compilation/module caching, Bazel caching, and Gradle task caching. Cache purges and Remote Asset downloads still require credentials. Clients without support must continue authenticating.
 - **Bazel:** Reporting requires an explicit `TUIST_BAZEL_BES_BACKEND` and compatible Kura. Cache and reporting options are enabled independently. Rerun `tuist bazel setup` after changing credentials or either setting; rerun `tuist cache config` for compilation-cache configuration changes.
 
-Report requests are limited to 8 MB, 60 requests per minute and 10,000 per day per project. Configure shared Valkey for deployment-wide quotas with multiple replicas; otherwise limits are per process. If a configured shared quota backend is unavailable, unsigned reporting is rejected. Add ingress connection, body, and rate limits too.
+Report requests are limited to 8 MB, 60 requests per minute and 10,000 per day per project. Reports are also limited in how many items they hold, such as 20,000 tasks or test cases, and in their overall JSON structure. Large repositories can raise these limits with `TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES`, up to the server's 50 MB request limit, and `TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER`, which multiplies every item and structure limit. A report over a limit is answered with HTTP 413. Raising them lets anyone on the trusted network send proportionally larger requests, so keep ingress body limits in line. Configure shared Valkey for deployment-wide quotas with multiple replicas; otherwise limits are per process. If a configured shared quota backend is unavailable, unsigned reporting is rejected. Add ingress connection, body, and rate limits too.
 
 ### Disable network-trusted access {#disable-network-trusted-publishing}
 
@@ -320,6 +320,8 @@ As an on-premise user, you'll receive a license that you'll need to expose as an
 | `TUIST_SERVER_VERSION_IDENTIFIER` | A label displayed as a badge in the dashboard navbar to identify the server instance (e.g. a version number or branch name) | No | Git branch in dev | `v1.2.3` |
 | `TUIST_WEB` | Enable the web server endpoint | No | `1` | `1` or `0` |
 | `TUIST_NETWORK_TRUSTED_INSIGHTS_ACCESS` | Allow submitting build and test insights without sign-in. See [Network-trusted access](#network-trusted-access) for setup and security requirements. | No | `false` | `true` |
+| `TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES` | The largest body, compressed or decompressed, of a report submitted without sign-in. The server's 50 MB request limit still applies. See [Network-trusted access](#network-trusted-access). | No | `8000000` | `20000000` |
+| `TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER` | Multiplies the item and structure limits of reports submitted without sign-in. See [Network-trusted access](#network-trusted-access). | No | `1` | `3` |
 | `TUIST_NETWORK_TRUSTED_CACHE_ACCESS` | Allow cache reads and writes without sign-in. See [Network-trusted access](#network-trusted-access) for setup and security requirements. | No | `false` | `true` |
 | `TUIST_OTEL_EXPORTER_OTLP_ENDPOINT` | The gRPC endpoint of an OpenTelemetry Collector to send traces to | No | | `http://localhost:4317` |
 | `TUIST_LOKI_URL` | The base URL of a Loki-compatible endpoint to push logs to (e.g. Grafana Alloy or Loki) | No | | `http://localhost:3100` |

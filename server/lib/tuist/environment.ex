@@ -290,6 +290,23 @@ defmodule Tuist.Environment do
     not hosted and enabled == true
   end
 
+  @doc """
+  The largest body, compressed or inflated, a credential-free report may send
+  (`TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES`). The endpoint's parser
+  limit still applies above it.
+  """
+  def network_trusted_insights_max_body_bytes do
+    Application.get_env(:tuist, :network_trusted_insights_max_body_bytes, 8_000_000)
+  end
+
+  @doc """
+  How many times the default item and structure limits a credential-free
+  report may reach (`TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER`).
+  """
+  def network_trusted_insights_limit_multiplier do
+    Application.get_env(:tuist, :network_trusted_insights_limit_multiplier, 1)
+  end
+
   def network_trusted_cache_access_enabled?(
         hosted \\ tuist_hosted?(),
         enabled \\ Application.get_env(:tuist, :network_trusted_cache_access, false)
