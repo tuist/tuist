@@ -46,12 +46,19 @@ defmodule Atlas.MCP.Tools.GetWebTraffic do
   def description do
     "Read the human website traffic of tuist.dev (marketing and documentation pages) and struo.run for a date range. " <>
       "pageviews are pages a browser rendered; visits are entrances (a pageview with no referrer or one from another " <>
-      "site). There are no unique visitors: nothing identifies a person, so the same person returning is another visit. " <>
+      "site), so the same person returning is another visit. visitors are approximate daily unique visitors from a " <>
+      "hash of a daily-rotating salt, the site, IP address and user agent (no IP or user agent is stored), counted " <>
+      "per UTC day and summed over the range: they are visitor-days, not people. The same person on two days counts " <>
+      "twice, people sharing one IP address and browser (an office, a mobile carrier) merge into one, and a device " <>
+      "switching networks (Wi-Fi to mobile data) splits into two. Views without a hash are left out, so visitors " <>
+      "start at visitors_since; a range before it undercounts. " <>
       "Bots are filtered heuristically (declared crawlers, previews, scripts, automated browsers, per-address rate " <>
       "limits), not verified. Internal smoke-test campaigns and scraper/GitHub-mirror referrers are left out of every " <>
       "figure and reported under excluded. Returns per site the totals, the equally long period before (previous_*), " <>
-      "tracking_since and comparable (false when the earlier period predates tracking, so a jump is not growth); a daily " <>
-      "series; and rankings of pages (pageviews, and visits that landed on them), blog_posts (paths under /blog/, each " <>
+      "tracking_since, visitors_since and comparable (false when the earlier period predates tracking, so a jump is not " <>
+      "growth; compare previous_visitors only when visitors_since also predates it); a daily " <>
+      "series (per day, visitors is that day's unique visitors); and rankings of pages (pageviews, visits that landed on " <>
+      "them, and visitors in visitor-days), blog_posts (paths under /blog/, each " <>
       "with first_seen), referrers and campaigns (utm_source/medium/campaign/content of entrances). tuist.dev paths are " <>
       "unlocalized (/ko/blog/x counts as /blog/x). Read-only."
   end

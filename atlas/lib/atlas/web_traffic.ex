@@ -10,9 +10,16 @@ defmodule Atlas.WebTraffic do
   `Atlas.TuistServer`'s read-only ClickHouse proxy and stores no copy.
 
     * A pageview is a page a browser rendered. A visit is an entrance: a
-      pageview with no `Referer` or one from another site. Nothing identifies
-      a visitor, so there are no unique visitors: one person opening the site
-      twice from a search result is two visits.
+      pageview with no `Referer` or one from another site, so one person
+      opening the site twice from a search result is two visits.
+    * Visitors are approximate daily unique visitors, from each row's
+      `visitor_hash` (a SHA-256 of a salt deleted after its UTC day, the site,
+      the IP address and the user agent). They are counted per day and summed
+      over the window, so they are visitor-days, not people: the same person
+      on two days counts twice, people behind one address with the same
+      browser count once, and a browser that switches networks counts twice.
+      Rows without a hash (before hashing shipped, or while the shared salt
+      was unavailable) are left out, so visitors start at `visitors_since`.
     * Humans are approximated, not verified: the beacon runs only after the page
       renders, skips browsers that declare automation (`navigator.webdriver`)
       and prerendered pages nobody opened, and the server drops user agents
@@ -50,10 +57,12 @@ defmodule Atlas.WebTraffic do
   optionally for one `:site`, with `:limit` rows per ranking.
 
   Returns `{:ok, report}` with `sites` (per site: `pageviews`, `visits`,
-  their `previous_*` counts for the equally long window before,
-  `tracking_since` and `comparable`, false when that earlier window predates
+  `visitors` (visitor-days), their `previous_*` counts for the equally long
+  window before, `tracking_since`, `visitors_since` (the first hashed view,
+  nil before any) and `comparable`, false when that earlier window predates
   tracking), `excluded` (internal and scraper pageviews and visits),
-  `series` (per site and day), and the rankings `pages`, `blog_posts`,
+  `series` (per site and day, with that day's unique `visitors`), and the
+  rankings `pages` and `blog_posts` (each with `visitors`, visitor-days),
   `referrers` and `campaigns`. `{:error, :not_configured}` without a
   reachable Tuist server; `{:error, reason}` when a query fails.
   """
@@ -91,9 +100,10 @@ defmodule Atlas.WebTraffic do
                series,
                &%{
                  site: &1["site"],
-                 date: parse_date(&1["day"]),
+                 date: parse_date(&1["date"]),
                  pageviews: int(&1["pageviews"]),
-                 visits: int(&1["visits"])
+                 visits: int(&1["visits"]),
+                 visitors: int(&1["visitors"])
                }
              ),
            pages: Enum.map(pages, &page/1),
@@ -116,6 +126,7 @@ defmodule Atlas.WebTraffic do
     """
     WITH rows AS (
       SELECT site, path, locale, entrance, referrer_host, source, medium, campaign, content, inserted_at,
+             visitor_hash, toDate(inserted_at) AS day,
              inserted_at >= {start_ts:DateTime} AS current,
              multiIf(#{internal}, 'internal',
                      entrance AND (referrer_host IN (#{scrapers}) OR source IN (#{scrapers})), 'scraper',
@@ -135,6 +146,8 @@ defmodule Atlas.WebTraffic do
              countIf(current AND noise = '' AND entrance) AS visits,
              countIf(NOT current AND noise = '') AS previous_pageviews,
              countIf(NOT current AND noise = '' AND entrance) AS previous_visits,
+             uniqExactIf((day, visitor_hash), current AND noise = '' AND visitor_hash != '') AS visitors,
+             uniqExactIf((day, visitor_hash), NOT current AND noise = '' AND visitor_hash != '') AS previous_visitors,
              countIf(current AND noise = 'internal') AS internal_pageviews,
              countIf(current AND noise = 'scraper') AS scraper_visits
       FROM rows
@@ -145,7 +158,8 @@ defmodule Atlas.WebTraffic do
 
   defp tracking_since_sql do
     """
-    SELECT site, toString(min(inserted_at)) AS since
+    SELECT site, toString(min(inserted_at)) AS since,
+           if(countIf(visitor_hash != '') = 0, '', toString(minIf(inserted_at, visitor_hash != ''))) AS visitors_since
     FROM marketing_pageviews
     WHERE ({site:String} = '' OR site = {site:String})
     GROUP BY site
@@ -155,8 +169,9 @@ defmodule Atlas.WebTraffic do
   defp series_sql do
     rows_cte() <>
       """
-      SELECT site, toString(toDate(inserted_at)) AS day,
-             count() AS pageviews, countIf(entrance) AS visits
+      SELECT site, toString(day) AS date,
+             count() AS pageviews, countIf(entrance) AS visits,
+             uniqExactIf(visitor_hash, visitor_hash != '') AS visitors
       FROM rows
       WHERE current AND noise = ''
       GROUP BY site, day
@@ -166,12 +181,14 @@ defmodule Atlas.WebTraffic do
 
   # A page's visits are the visits that started on it (it was their landing
   # page); its pageviews include views reached by links within the site.
+  # Its visitors are the distinct (day, visitor) pairs that viewed it.
   defp pages_sql(filter) do
     rows_cte() <>
       """
       SELECT site, path,
              countIf(current) AS pageviews,
              countIf(current AND entrance) AS visits,
+             uniqExactIf((day, visitor_hash), current AND visitor_hash != '') AS visitors,
              countIf(NOT current) AS previous_pageviews,
              toString(min(inserted_at)) AS first_seen
       FROM rows
@@ -225,6 +242,7 @@ defmodule Atlas.WebTraffic do
   end
 
   defp sites_summary(summary, since, previous_start) do
+    visitors_since = Map.new(since, &{&1["site"], parse_datetime(&1["visitors_since"])})
     since = Map.new(since, &{&1["site"], parse_datetime(&1["since"])})
 
     Enum.map(summary, fn row ->
@@ -236,7 +254,10 @@ defmodule Atlas.WebTraffic do
         visits: int(row["visits"]),
         previous_pageviews: int(row["previous_pageviews"]),
         previous_visits: int(row["previous_visits"]),
+        visitors: int(row["visitors"]),
+        previous_visitors: int(row["previous_visitors"]),
         tracking_since: tracking_since,
+        visitors_since: visitors_since[row["site"]],
         comparable:
           not is_nil(tracking_since) and
             Date.before?(DateTime.to_date(tracking_since), previous_start)
@@ -259,6 +280,7 @@ defmodule Atlas.WebTraffic do
       path: row["path"],
       pageviews: int(row["pageviews"]),
       visits: int(row["visits"]),
+      visitors: int(row["visitors"]),
       previous_pageviews: int(row["previous_pageviews"]),
       first_seen: parse_datetime(row["first_seen"])
     }

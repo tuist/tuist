@@ -26,15 +26,26 @@ defmodule Atlas.MCP.Tools.GetWebTrafficTest do
              visits: 1,
              previous_pageviews: 0,
              previous_visits: 0,
+             visitors: 1,
+             previous_visitors: 0,
              tracking_since: ~U[2026-11-27 09:00:00Z],
+             visitors_since: ~U[2026-11-27 09:00:00Z],
              comparable: false
            }
          ],
          excluded: %{internal_pageviews: 0, scraper_visits: 0, internal_campaigns: [], scraper_hosts: []},
-         series: [%{site: "struo.run", date: ~D[2026-11-27], pageviews: 2, visits: 1}],
+         series: [%{site: "struo.run", date: ~D[2026-11-27], pageviews: 2, visits: 1, visitors: 1}],
          pages: [],
          blog_posts: [
-           %{site: "struo.run", path: "/blog/hello", pageviews: 1, visits: 1, previous_pageviews: 0, first_seen: nil}
+           %{
+             site: "struo.run",
+             path: "/blog/hello",
+             pageviews: 1,
+             visits: 1,
+             visitors: 1,
+             previous_pageviews: 0,
+             first_seen: nil
+           }
          ],
          referrers: [],
          campaigns: []
@@ -49,8 +60,8 @@ defmodule Atlas.MCP.Tools.GetWebTrafficTest do
                "limit" => 5
              })
 
-    assert [%{"comparable" => false, "tracking_since" => "2026-11-27T09:00:00Z"}] = result["sites"]
-    assert [%{"date" => "2026-11-27", "visits" => 1}] = result["series"]
+    assert [%{"comparable" => false, "visitors" => 1, "visitors_since" => "2026-11-27T09:00:00Z"}] = result["sites"]
+    assert [%{"date" => "2026-11-27", "visits" => 1, "visitors" => 1}] = result["series"]
     assert [%{"path" => "/blog/hello"}] = result["blog_posts"]
   end
 

@@ -20,13 +20,24 @@ defmodule Atlas.WebTrafficTest do
                 "visits" => "2",
                 "previous_pageviews" => "3",
                 "previous_visits" => "1",
+                "visitors" => "3",
+                "previous_visitors" => "0",
                 "internal_pageviews" => "1",
                 "scraper_visits" => "1"
               }
             ]
 
           sql =~ "AS since" ->
-            [%{"site" => "tuist.dev", "since" => "2026-11-26 10:00:00.000000"}]
+            [
+              %{
+                "site" => "tuist.dev",
+                "since" => "2026-11-26 10:00:00.000000",
+                "visitors_since" => "2026-11-27 08:00:00.000000"
+              }
+            ]
+
+          sql =~ "AS date" ->
+            [%{"site" => "tuist.dev", "date" => "2026-11-27", "pageviews" => "4", "visits" => "2", "visitors" => "2"}]
 
           true ->
             []
@@ -41,7 +52,22 @@ defmodule Atlas.WebTrafficTest do
 
     # Tracking began inside the earlier window, so its counts are not a baseline.
     assert [%{site: "tuist.dev", pageviews: 4, visits: 2, previous_visits: 1, comparable: false}] = report.sites
+    assert [%{visitors: 3, previous_visitors: 0, visitors_since: ~U[2026-11-27 08:00:00.000000Z]}] = report.sites
     assert %{internal_pageviews: 1, scraper_visits: 1} = report.excluded
+    assert [%{date: ~D[2026-11-27], visitors: 2}] = report.series
+  end
+
+  test "counts visitors as unique hashes per day, summed over days, leaving out views without a hash" do
+    WebTraffic.report(@range, ch_query: ch_query(self()), configured?: fn -> true end)
+
+    assert_received {:sql, summary_sql, _opts}
+    assert summary_sql =~ "uniqExactIf((day, visitor_hash), current AND noise = '' AND visitor_hash != '') AS visitors"
+    assert_received {:sql, _since_sql, _opts}
+    assert_received {:sql, series_sql, _opts}
+    assert series_sql =~ "uniqExactIf(visitor_hash, visitor_hash != '') AS visitors"
+    assert series_sql =~ "GROUP BY site, day"
+    assert_received {:sql, pages_sql, _opts}
+    assert pages_sql =~ "uniqExactIf((day, visitor_hash), current AND visitor_hash != '') AS visitors"
   end
 
   test "classifies internal campaigns and scraper referrers in every query, and passes the site and limit" do
