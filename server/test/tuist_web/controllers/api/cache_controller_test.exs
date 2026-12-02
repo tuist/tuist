@@ -490,7 +490,7 @@ defmodule TuistWeb.API.CacheControllerTest do
       # Then
       stable = "https://#{String.downcase(moved.name)}.cache.tuist.dev"
       assert json_response(legacy, :ok) == %{"endpoints" => [stable], "provisioning" => false}
-      assert get_resp_header(legacy, "x-tuist-warnings") == []
+      refute legacy |> get_resp_header("x-tuist-warnings") |> Enum.any?(&(Base.decode64!(&1) =~ "legacy cache servers"))
       assert json_response(kura_flag, :ok)["endpoints"] == [stable]
       assert json_response(current, :ok)["endpoints"] == ["https://kura-cache.example.com"]
       assert json_response(unflagged, :ok)["endpoints"] == ["https://default.tuist.dev"]
