@@ -189,7 +189,7 @@ public struct XCActivityLogController: XCActivityLogControlling {
         do {
             parsed = try await XCActivityLogParser().parse(
                 xcactivitylogURL: path.url,
-                casAnalyticsDatabasePath: stateDirectory.appending(component: CASAnalyticsDatabase.databaseName),
+                casAnalyticsDatabasePath: CASAnalyticsDatabase.path,
                 legacyCASMetadataPath: stateDirectory
             )
         } catch {

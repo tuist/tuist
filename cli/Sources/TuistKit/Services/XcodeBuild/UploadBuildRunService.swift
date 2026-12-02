@@ -226,8 +226,7 @@ public struct UploadBuildRunService: UploadBuildRunServicing {
             to: xcactivitylogDir.appending(component: activityLogPath.basename)
         )
 
-        let casAnalyticsDatabasePath = Environment.current.stateDirectory
-            .appending(component: CASAnalyticsDatabase.databaseName)
+        let casAnalyticsDatabasePath = CASAnalyticsDatabase.path
         if try await fileSystem.exists(casAnalyticsDatabasePath) {
             // The proxy batches analytics writes into the WAL; fold it into the
             // main db file so this plain file copy observes every flushed row.

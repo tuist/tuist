@@ -45,12 +45,16 @@ public protocol CASAnalyticsDatabasing: Sendable {
 public struct CASAnalyticsDatabase: CASAnalyticsDatabasing {
     public static let databaseName = "cas_analytics.db"
 
+    /// A single proxy serves all checkouts on the account, including clients with
+    /// different XDG state directories. Its transfer database follows its socket.
+    public static var path: AbsolutePath {
+        Environment.current.casProxySocketPath().parentDirectory.appending(component: databaseName)
+    }
+
     private let writer: Writer
 
     public init() throws {
-        writer = try Writer(
-            path: Environment.current.stateDirectory.appending(component: Self.databaseName).pathString
-        )
+        writer = try Writer(path: Self.path.pathString)
     }
 
     /// Folds the WAL into the main database file so a plain file copy of

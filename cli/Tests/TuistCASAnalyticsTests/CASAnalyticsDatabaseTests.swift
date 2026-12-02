@@ -5,6 +5,17 @@ import TuistTesting
 @testable import TuistCASAnalytics
 
 struct CASAnalyticsDatabaseTests {
+    @Test
+    func database_path_is_shared_with_the_proxy_when_client_state_is_overridden() {
+        let proxy = Environment(variables: [:])
+        let client = Environment(variables: ["TUIST_XDG_STATE_HOME": "/isolated-client-state"])
+        let expected = proxy.casProxySocketPath().parentDirectory.appending(component: CASAnalyticsDatabase.databaseName)
+        #expect(client.stateDirectory != proxy.stateDirectory)
+        Environment.$current.withValue(client) {
+            #expect(CASAnalyticsDatabase.path == expected)
+        }
+    }
+
     @Test(.inTemporaryDirectory, .withMockedEnvironment())
     func open_creates_database() async throws {
         let database = try CASAnalyticsDatabase()

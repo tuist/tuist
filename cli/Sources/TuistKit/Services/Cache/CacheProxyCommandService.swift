@@ -89,8 +89,7 @@ struct CacheProxyCommandService {
         // The proxy records per-node transfer analytics into this db, which the
         // build-report upload ships to the server — the same path and schema the
         // Swift CASAnalyticsDatabase defines, so the upload + server pipeline is unchanged.
-        let analyticsDatabasePath = Environment.current.stateDirectory
-            .appending(component: CASAnalyticsDatabase.databaseName)
+        let analyticsDatabasePath = CASAnalyticsDatabase.path
         setenv("TUIST_CAS_ANALYTICS_DB", analyticsDatabasePath.pathString, 1)
         // Create/upgrade the canonical analytics schema before handing off. The
         // Swift CASAnalyticsDatabase owns this schema (the server reads it and
