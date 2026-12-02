@@ -11,6 +11,11 @@ defmodule TuistWeb.Marketing.PageviewController do
   agent filters out declared crawlers, and both go only into the daily visitor
   hash (`Tuist.Marketing.Attribution.visitor_hash/4`). Every request is
   answered 204, counted or not, so the response tells a caller nothing.
+
+  Anyone can send this beacon, and its paths, referrers and campaigns are
+  ranked in Atlas for staff and their agents, so only plain page paths are
+  counted (`Tuist.Marketing.Attribution.page_path?/1`), free-text referrers
+  and campaigns are dropped, and writes are capped per address and per site.
   """
   use TuistWeb, :controller
 
@@ -23,6 +28,11 @@ defmodule TuistWeb.Marketing.PageviewController do
 
   # Far above what a person reading pages sends; past it, views are dropped.
   @views_per_client_per_hour 300
+
+  # Far above either site's real traffic. It bounds what visitors spread over
+  # many addresses can write; past it, the site's views are dropped until the
+  # hour ends.
+  @views_per_site_per_hour 10_000
 
   def create(conn, _params) do
     conn =
@@ -52,13 +62,16 @@ defmodule TuistWeb.Marketing.PageviewController do
          user_agent = conn |> get_req_header("user-agent") |> List.first(),
          true <- Attribution.human_user_agent?(user_agent),
          ip = RemoteIp.get(conn),
+         {page, locale} = page(site, path),
+         true <- Attribution.page_path?(page),
          {:allow, _count} <-
            RateLimit.hit("pageview:#{ip}",
              limit: @views_per_client_per_hour,
              window: to_timeout(hour: 1)
-           ) do
+           ),
+         {:allow, _count} <-
+           RateLimit.hit("pageview-site:#{site}", limit: @views_per_site_per_hour, window: to_timeout(hour: 1)) do
       referrer = if is_binary(payload["r"]), do: payload["r"]
-      {page, locale} = page(site, path)
       entrance = not same_site?(referrer, site)
       referrer_host = Attribution.external_referrer_host(referrer, site)
       attribution = query |> decode_query() |> Attribution.from_params()

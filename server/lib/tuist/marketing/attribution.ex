@@ -45,6 +45,17 @@ defmodule Tuist.Marketing.Attribution do
 
   @max_length 200
 
+  # Values a visitor's browser supplies end up in rankings that Atlas reads to
+  # staff and their agents, so each is held to the shape of the thing it names
+  # rather than stored as free text. A page is URL path characters only
+  # (unreserved ones, without percent-encoding), a referrer is a host name, and
+  # a campaign value is letters (with their combining marks), digits, spaces
+  # and the separators campaign links use. Rejected values are dropped, never
+  # cleaned into something else.
+  @page_path ~r{\A/[A-Za-z0-9._~/-]*\z}
+  @host_name ~r/\A[a-z0-9-]+(\.[a-z0-9-]+)*\z/
+  @campaign_value ~r/\A[\p{L}\p{M}\p{N} ._~+\-:\/@|]+\z/u
+
   # Long enough to choose a username after the identity provider returns.
   @held_ttl to_timeout(hour: 1)
 
@@ -74,14 +85,15 @@ defmodule Tuist.Marketing.Attribution do
 
   @doc """
   The host of a `Referer` from another site, without `www.`, or nil when the
-  header is missing, unparseable or points at `own_host`.
+  header is missing, unparseable, not a host name or points at `own_host`.
   """
   def external_referrer_host(referer, own_host) when is_binary(referer) do
     with %URI{scheme: scheme, host: host} when scheme in ["http", "https"] and is_binary(host) and host != "" <-
            URI.parse(referer),
          host = host |> String.downcase() |> String.replace_prefix("www.", ""),
+         true <- byte_size(host) <= @max_length and Regex.match?(@host_name, host),
          false <- host == normalize_host(own_host) do
-      truncate(host)
+      host
     else
       _ -> nil
     end
@@ -157,6 +169,14 @@ defmodule Tuist.Marketing.Attribution do
   end
 
   def pageview_site(_host), do: nil
+
+  @doc """
+  Whether `path` is a plain page path the pageview beacon may count: URL path
+  characters only, without percent-encoding, at most 200 of them. Anything
+  else is free text a visitor typed into the beacon, not a page of the site.
+  """
+  def page_path?(path) when is_binary(path), do: byte_size(path) <= @max_length and Regex.match?(@page_path, path)
+  def page_path?(_path), do: false
 
   @doc """
   Counts a page a browser rendered on one of `pageview_site/1`'s sites:
@@ -265,7 +285,7 @@ defmodule Tuist.Marketing.Attribution do
       |> String.trim()
       |> truncate()
 
-    if value == "", do: nil, else: value
+    if Regex.match?(@campaign_value, value), do: value
   end
 
   defp clean(_value), do: nil

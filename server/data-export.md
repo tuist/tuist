@@ -1039,7 +1039,10 @@ page's campaign parameters along links within the site.
   Tuist-hosted deployments only. Each row holds the site, the unlocalized path
   and its locale, whether it entered the site from outside, the external
   referring host, the campaign fields of the page URL, the time and
-  `visitor_hash`, used to count approximate unique visitors per UTC day. The
+  `visitor_hash`, used to count approximate unique visitors per UTC day. Views
+  of paths that are not plain URL paths are dropped, and a referring host or
+  campaign value that is not a host name or a plain campaign value is left
+  empty. The
   hash is the first 16 bytes, hex-encoded, of SHA-256 over a random salt of
   the UTC day, the site, the client IP address and the user agent. The IP
   address and user agent are otherwise read only to key a rate limit and drop
