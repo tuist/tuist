@@ -931,6 +931,18 @@ socket, the poller and the caller share a replica:
   at a time and answers one it already ran with the same arguments as done.
   On 2026-11-30, 3 of the 9 macOS create failures since 11-26 were rollout
   disconnects.
+- A Linux archive restore whose node connection dropped is not failed
+  either: sandboxd keeps restoring (create runs detached from the socket)
+  until `expires_at_unix`, but refuses a second create under an id it holds.
+  So `restore_call/5` waits for the node to reconnect and polls its `status`
+  until the restore leaves `creating`, up to the restore's own deadline;
+  only a node that does not hold the sandbox (the command never reached it,
+  or the restore failed there) gets the same create once more. It never
+  restores elsewhere meanwhile: two copies race for the archive, which lost
+  both in production on 2026-11-26 (`reconcile_reported/3`). A followed
+  restore keeps its archive until `memory_loaded` (or two hours), as a
+  report that adopts one does, since the answer saying whether memory was
+  pending was lost.
 - A failed macOS create holds nothing. It never ran (`last_active_at` is
   nil), so `boot/5` deletes it from its host at once and the row keeps
   `error` and its `error_message` with no node, `node_uid` or `resident`:

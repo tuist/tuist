@@ -1378,6 +1378,89 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert Repo.reload!(sandbox).archive_key == nil
     end
 
+    # A server rollout closes the node's socket while it downloads the archive
+    # (production, 2026-12). The node keeps restoring, refuses a second create
+    # under the same id, and a second copy elsewhere would race it for the
+    # archive, so the restore is followed on that node instead.
+    test "a restore whose node connection dropped is followed on that node once it reconnects", %{account: account} do
+      memory = %{"tail_offset" => 900, "tail_sha256" => "tail", "compat" => "zen5"}
+      sandbox = archived_orb(account, archive_memory: memory)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed, _filter, _opts ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", _args, _opts -> {:error, :node_disconnected} end)
+      expect(Nodes, :await_lookup, 2, fn "node-b", _wait_ms -> {:ok, self(), %{name: "node-b"}} end)
+      id = sandbox.id
+      expect(Nodes, :call, fn "node-b", "status", %{sandbox_id: ^id}, _opts -> {:ok, %{"state" => "creating"}} end)
+
+      expect(Nodes, :call, fn "node-b", "status", %{sandbox_id: ^id}, _opts ->
+        {:ok, %{"state" => "running", "template_tag" => "sha-new"}}
+      end)
+
+      stub(Nodes, :call, fn "node-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      stub(Storage, :delete_object, fn _key, _account -> flunk("the archive went while its memory may be loading") end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b", template_tag: "sha-new"}} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{archive_key: key, archive_memory: %{"loading_since" => _}} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
+    end
+
+    test "a restore the node never received is sent to it again once it reconnects", %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", args, _opts ->
+        send(self(), {:first_create, args})
+        {:error, :not_connected}
+      end)
+
+      expect(Nodes, :await_lookup, fn "node-b", _wait_ms -> {:ok, self(), %{name: "node-b"}} end)
+      expect(Nodes, :call, fn "node-b", "status", _args, _opts -> {:error, "sandbox not found: #{sandbox.id}"} end)
+
+      expect(Nodes, :call, fn "node-b", "create", args, opts ->
+        assert_received {:first_create, ^args}
+        assert opts[:timeout] <= to_timeout(second: 200)
+        {:ok, %{"template_tag" => "sha-new"}}
+      end)
+
+      stub(Nodes, :call, fn "node-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      expect(Storage, :delete_object, fn key, _account when key == sandbox.archive_key -> :ok end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b"}} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+    end
+
+    test "a restore whose node does not come back keeps the Orb archived", %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", _args, _opts -> {:error, :node_disconnected} end)
+      expect(Nodes, :await_lookup, fn "node-b", _wait_ms -> {:error, :not_connected} end)
+      reject(&Storage.delete_object/2)
+
+      assert {:error, :node_disconnected} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{state: :archived, node_name: nil, archive_key: key} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
+    end
+
     test "a failed restore keeps the Orb archived for the next spawn", %{account: account} do
       sandbox = archived_orb(account)
       stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)

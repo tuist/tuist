@@ -62,8 +62,11 @@ defmodule Tuist.Sandboxes do
   # 240 seconds per request.
   @restore_timeout to_timeout(second: 200)
   @macos_restore_timeout to_timeout(minute: 31)
-  # A tart-kubelet restart reconnects its host in about 7 s (2026-11).
-  @macos_reconnect_wait_ms 20_000
+  # How often a restore whose node connection dropped asks the node about it.
+  @restore_poll_ms 2_000
+  # How long a node whose connection dropped gets to reconnect. A
+  # tart-kubelet restart reconnects its host in about 7 s (2026-11).
+  @reconnect_wait_ms 20_000
   # A rolling deploy can close a node's socket once per replacement replica.
   @macos_create_reconnects 3
   @exec_default_timeout_ms 60_000
@@ -1048,9 +1051,10 @@ defmodule Tuist.Sandboxes do
   defp place_and_create(sandbox, args, {:archive, source}, _prefer) do
     expires_at = DateTime.add(DateTime.utc_now(), @restore_timeout, :millisecond)
     restore_args = Map.merge(args, %{from_archive: source, expires_at_unix: DateTime.to_unix(expires_at)})
+    deadline = System.monotonic_time(:millisecond) + @restore_timeout
 
     with {:ok, node_name} <- place_restore(sandbox),
-         {:ok, data} <- create_call(node_name, restore_args, timeout: @restore_timeout) do
+         {:ok, data} <- restore_call(sandbox, node_name, restore_args, deadline) do
       {:ok, node_name, data}
     end
   end
@@ -1209,7 +1213,7 @@ defmodule Tuist.Sandboxes do
   defp macos_create_call(sandbox, args, timeout, reconnects) do
     case node_call(sandbox, "create", args, timeout: timeout) do
       {:error, reason} = error when reason in [:not_connected, :node_disconnected] and reconnects > 0 ->
-        case Nodes.await_lookup(sandbox.node_name, @macos_reconnect_wait_ms) do
+        case Nodes.await_lookup(sandbox.node_name, @reconnect_wait_ms) do
           {:ok, _pid, _info} ->
             Logger.info("sandboxes: macOS host dropped the create, sending it again",
               sandbox_id: sandbox.id,
@@ -1227,6 +1231,69 @@ defmodule Tuist.Sandboxes do
         result
     end
   end
+
+  # A server rollout closes every node socket, but the node keeps restoring
+  # (lifecycle commands run detached from the connection) until
+  # `expires_at_unix`. So the restore is followed on that node once it
+  # reconnects, through its `status`, up to the same deadline. It is never
+  # restored on another node meanwhile: two copies race for the archive
+  # (`reconcile_reported/3`). A Linux node refuses a second create under an id
+  # it holds, so the create goes again only when the node does not hold the
+  # sandbox: the command never reached it, or the restore failed there.
+  defp restore_call(sandbox, node_name, args, deadline, resent? \\ false) do
+    case create_call(node_name, args, timeout: max(deadline - System.monotonic_time(:millisecond), 0)) do
+      {:error, reason} when reason in [:not_connected, :node_disconnected] ->
+        Logger.info("sandboxes: restore lost its node connection, following it on the node",
+          sandbox_id: sandbox.id,
+          node: node_name,
+          reason: inspect(reason)
+        )
+
+        follow_restore(sandbox, node_name, args, deadline, resent?, {:error, reason})
+
+      result ->
+        result
+    end
+  end
+
+  defp follow_restore(sandbox, node_name, args, deadline, resent?, last) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    with true <- remaining > 0,
+         {:ok, _pid, _info} <- Nodes.await_lookup(node_name, min(@reconnect_wait_ms, remaining)) do
+      case Nodes.call(node_name, "status", %{sandbox_id: sandbox.id}, []) do
+        {:ok, %{"state" => "running"} = info} ->
+          # The answer that would say whether the memory is still loading was
+          # lost, so the archive is kept until `memory_loaded`, as when a
+          # report adopts the restore (`keep_restore_archive/2`).
+          {:ok, %{"template_tag" => info["template_tag"], "memory_pending" => true}}
+
+        {:ok, %{"state" => "creating"}} ->
+          Process.sleep(min(restore_poll_ms(), remaining))
+          follow_restore(sandbox, node_name, args, deadline, resent?, last)
+
+        {:ok, %{"state" => "error"} = info} ->
+          {:error, info["error"] || "restore failed on the node"}
+
+        {:error, reason} = error when reason in [:not_connected, :node_disconnected] ->
+          follow_restore(sandbox, node_name, args, deadline, resent?, error)
+
+        {:error, "sandbox not found" <> _} when not resent? ->
+          restore_call(sandbox, node_name, args, deadline, true)
+
+        {:error, _reason} ->
+          last
+
+        {:ok, _info} ->
+          last
+      end
+    else
+      _ -> last
+    end
+  end
+
+  defp restore_poll_ms,
+    do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:restore_poll_ms, @restore_poll_ms)
 
   defp place_macos_create(sandbox, []), do: Capacity.place(sandbox)
   defp place_macos_create(sandbox, refused), do: Capacity.place(sandbox, &(&1.name not in refused))
@@ -1302,7 +1369,7 @@ defmodule Tuist.Sandboxes do
   # connection only dropped may still be running it. The delete answers
   # success for a sandbox the host does not hold.
   defp reconnected_and_cleared?(sandbox, node_name) do
-    with {:ok, _pid, _info} <- Nodes.await_lookup(node_name, @macos_reconnect_wait_ms),
+    with {:ok, _pid, _info} <- Nodes.await_lookup(node_name, @reconnect_wait_ms),
          {:ok, _data} <- node_call(%{sandbox | node_name: node_name}, "delete", %{sandbox_id: sandbox.id}, []) do
       true
     else
