@@ -1006,13 +1006,17 @@ const (
 	vmOverheadBytes      = 64 << 20
 )
 
-// burstCap is a cap of a bursting VM holding current bytes: its share of
-// the container's headroom past margin on top of what it holds, so the
-// bursts together never fill the carve-out, and never below floor, its
-// request and overhead, which the server has placed for it.
-func burstCap(current, headroom uint64, share int, floor, margin uint64) uint64 {
+// burstCap is a cap of a bursting VM holding held bytes that reclaim cannot
+// drop: its share of the container's headroom past margin on top of them,
+// so the bursts together never fill the carve-out, and never below floor,
+// its request and overhead, which the server has placed for it. held leaves
+// out the VM's droppable page cache because the headroom already counts it
+// as free: on top of memory.current, a VM's cache counted twice let its
+// guest's anonymous memory pass the container's limit, which OOM-killed the
+// vmm container with every VM in it (production, 2026-12-01).
+func burstCap(held, headroom uint64, share int, floor, margin uint64) uint64 {
 	room := headroom - min(headroom, margin)
-	return max(floor, current+room/uint64(max(share, 1))) //nolint:gosec // share is positive.
+	return max(floor, held+room/uint64(max(share, 1))) //nolint:gosec // share is positive.
 }
 
 // CapBursts keeps every running bursting guest's cgroup capped at its
@@ -1039,9 +1043,9 @@ func (m *Manager) CapBursts(ctx context.Context, pressed func()) {
 			continue
 		}
 		type burst struct {
-			id      string
-			floor   uint64
-			current uint64
+			id    string
+			floor uint64
+			held  uint64
 		}
 		var bursts []burst
 		m.mu.Lock()
@@ -1057,8 +1061,8 @@ func (m *Manager) CapBursts(ctx context.Context, pressed func()) {
 			if meta.BalloonTargetMiB() <= 0 {
 				continue
 			}
-			if current, ok := m.cgroups.MemoryCurrent(meta.ID); ok {
-				bursts = append(bursts, burst{meta.ID, uint64(meta.RequestMB())<<20 + vmOverheadBytes, current}) //nolint:gosec // Shapes are positive.
+			if held, ok := m.cgroups.MemoryHeld(meta.ID); ok {
+				bursts = append(bursts, burst{meta.ID, uint64(meta.RequestMB())<<20 + vmOverheadBytes, held}) //nolint:gosec // Shapes are positive.
 			}
 		}
 		m.mu.Unlock()
@@ -1066,10 +1070,10 @@ func (m *Manager) CapBursts(ctx context.Context, pressed func()) {
 		seen := make(map[string]caps, len(bursts))
 		for _, b := range bursts {
 			want := caps{
-				high: burstCap(b.current, headroom, len(bursts), b.floor, burstHighMarginBytes),
-				max:  burstCap(b.current, headroom, len(bursts), b.floor, burstMaxMarginBytes),
+				high: burstCap(b.held, headroom, len(bursts), b.floor, burstHighMarginBytes),
+				max:  burstCap(b.held, headroom, len(bursts), b.floor, burstMaxMarginBytes),
 			}
-			if b.current > b.floor && b.current+burstHighMarginBytes/2 >= want.high {
+			if b.held > b.floor && b.held+burstHighMarginBytes/2 >= want.high {
 				capped = true
 			}
 			// Rewriting unchanged caps costs syscalls per VM four times a

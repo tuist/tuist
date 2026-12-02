@@ -226,6 +226,18 @@ func TestSetupVMCgroupsWeighsVMsByTheirGuarantee(t *testing.T) {
 	if _, ok := cgroups.MemoryCurrent("never-opened"); ok {
 		t.Fatal("read the memory of a VM without a cgroup")
 	}
+	// What it holds leaves out the page cache reclaim can drop, but not a
+	// mapped file such as a restored guest's memory: 30000 of file pages,
+	// 4000 of them mapped.
+	if err := os.WriteFile(filepath.Join(dir, "vm-four", "memory.stat"), []byte("anon 90000\nfile 30000\nfile_mapped 4000\ninactive_file 20000\nactive_file 10000\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := cgroups.MemoryHeld("four"); !ok || got != 123456-(30000-4000) {
+		t.Fatalf("held = %d, %v; want %d", got, ok, 123456-(30000-4000))
+	}
+	if _, ok := cgroups.MemoryHeld("never-opened"); ok {
+		t.Fatal("read the held memory of a VM without a cgroup")
+	}
 	// A burst cap is set and lifted; a reopened cgroup starts uncapped.
 	if got := read("vm-four/memory.high"); got != "max" {
 		t.Fatalf("memory.high after open = %q", got)
@@ -247,7 +259,7 @@ func TestSetupVMCgroupsWeighsVMsByTheirGuarantee(t *testing.T) {
 	}
 	// cgroupfs removes a cgroup's interface files with it; a plain
 	// directory needs them gone first.
-	for _, name := range []string{"cpu.weight", "memory.low", "memory.high", "memory.max", "memory.current"} {
+	for _, name := range []string{"cpu.weight", "memory.low", "memory.high", "memory.max", "memory.current", "memory.stat"} {
 		_ = os.Remove(filepath.Join(dir, "vm-four", name))
 	}
 	if err := cgroups.Remove("four"); err != nil {
