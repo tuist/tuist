@@ -124,6 +124,7 @@ Tuist/Dependencies/graph.json
 !.agents/setup-macos
 !.agents/resume
 !.agents/sandbox-prebuild
+!.agents/sandbox-boot
 .amp/portals/
 mise.local.toml
 *.p12
