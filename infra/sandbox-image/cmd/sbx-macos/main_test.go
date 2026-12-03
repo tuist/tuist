@@ -122,6 +122,27 @@ func TestConnectSplicesLoopbackPortAndReportsClosedPorts(t *testing.T) {
 		t.Fatalf("out=%q", out.String())
 	}
 
+	// The host keeps its side open after the guest server's reply, as for
+	// any forwarded HTTP request: the server ending the connection ends it.
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		_, _ = conn.Write([]byte("bye"))
+		conn.Close()
+	}()
+	open, keep := io.Pipe()
+	defer keep.Close()
+	out.Reset()
+	started := time.Now()
+	if err = connect(port, open, &out); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second || !strings.HasSuffix(out.String(), "\nbye") {
+		t.Fatalf("connect returned after %v with out=%q", elapsed, out.String())
+	}
+
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

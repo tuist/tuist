@@ -356,7 +356,7 @@ func connect(port int, in io.Reader, out io.Writer) error {
 		return errors.New("nothing is listening on the port")
 	}
 	defer conn.Close()
-	return spliceStdio(conn, in, out)
+	return spliceStdio(conn, in, out, 0)
 }
 
 // waitNetwork waits for the guest's default route. A guest restored from a

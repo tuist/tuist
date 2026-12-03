@@ -201,19 +201,23 @@ func take(port int, id string, in io.Reader, out io.Writer) error {
 	if _, err = io.ReadFull(conn, reply); err != nil || string(reply) != "+\n" {
 		return errors.New("the connection is gone")
 	}
-	return spliceStdio(conn, in, out)
+	return spliceStdio(conn, in, out, halfCloseGrace)
 }
 
-// halfCloseGrace is how long spliceStdio still passes in to conn after conn
+// halfCloseGrace is how long the take op still passes in to conn after conn
 // ended its side. The host normally closes in sooner; the cap covers a host
 // that went away without closing it.
 const halfCloseGrace = 10 * time.Second
 
 // spliceStdio writes a "connected" line, then copies in to conn and conn to
-// out until conn ends, passing in's end of stream on as a half close. Bytes
-// from in still reach conn after conn half closed, such as a reply to a
-// guest process that sent its request and closed its write side.
-func spliceStdio(conn net.Conn, in io.Reader, out io.Writer) error {
+// out until conn ends, passing in's end of stream on as a half close. For up
+// to grace after conn ends, bytes from in still reach conn: a reverse
+// forward's guest process is a client that may send its request and close
+// its write side before the reply comes. A forward's guest process is the
+// server, whose end is the end of the connection, so connect passes 0: the
+// client's end of stream would otherwise come grace late, as every forward
+// to a server that closes did (2026-12-03, 10 s per connection).
+func spliceStdio(conn net.Conn, in io.Reader, out io.Writer, grace time.Duration) error {
 	if err := json.NewEncoder(out).Encode(response{Type: "connected"}); err != nil {
 		return err
 	}
@@ -224,9 +228,11 @@ func spliceStdio(conn net.Conn, in io.Reader, out io.Writer) error {
 		closeWrite(conn)
 	}()
 	_, err := io.Copy(out, conn)
-	select {
-	case <-sent:
-	case <-time.After(halfCloseGrace):
+	if grace > 0 {
+		select {
+		case <-sent:
+		case <-time.After(grace):
+		}
 	}
 	return err
 }
