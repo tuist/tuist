@@ -181,20 +181,23 @@ defmodule Tuist.Sandboxes.CommandCredentials do
         if scopes(guest) == [], do: nil, else: Map.take(guest, ["all_projects", "project_ids", "scopes"])
 
       true ->
-        guest_scopes = scopes(guest)
-        shared = grant |> Map.get("scopes") |> AccountToken.expand_scopes() |> Enum.filter(&(&1 in guest_scopes))
-
-        projects =
-          case {grant, guest} do
-            {%{"all_projects" => true}, %{"all_projects" => true}} -> %{"all_projects" => true}
-            {%{"all_projects" => true}, _} -> %{"project_ids" => Map.get(guest, "project_ids", [])}
-            {_, %{"all_projects" => true}} -> %{"project_ids" => Map.get(grant, "project_ids", [])}
-            _ -> %{"project_ids" => Enum.filter(grant["project_ids"] || [], &(&1 in (guest["project_ids"] || [])))}
-          end
-
-        if shared == [], do: nil, else: Map.put(projects, "scopes", shared)
+        shared_grant(grant, guest)
     end
   end
+
+  defp shared_grant(grant, guest) do
+    guest_scopes = scopes(guest)
+    shared = grant |> Map.get("scopes") |> AccountToken.expand_scopes() |> Enum.filter(&(&1 in guest_scopes))
+
+    if shared == [], do: nil, else: Map.put(shared_projects(grant, guest), "scopes", shared)
+  end
+
+  defp shared_projects(%{"all_projects" => true}, %{"all_projects" => true}), do: %{"all_projects" => true}
+  defp shared_projects(%{"all_projects" => true}, guest), do: %{"project_ids" => Map.get(guest, "project_ids", [])}
+  defp shared_projects(grant, %{"all_projects" => true}), do: %{"project_ids" => Map.get(grant, "project_ids", [])}
+
+  defp shared_projects(grant, guest),
+    do: %{"project_ids" => Enum.filter(grant["project_ids"] || [], &(&1 in (guest["project_ids"] || [])))}
 
   defp credentialed?(:snapshot_build, sandbox), do: snapshot_builder?(sandbox)
 
