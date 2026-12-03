@@ -1608,7 +1608,7 @@ rackFleet:
       - "bundle-27"
       - "bundle-27-macos-27"
       - "bundle-26"
-      - "27.3-beta"
+      - "bundle-pre"
     resources:
       requests:
         cpu: 500m
