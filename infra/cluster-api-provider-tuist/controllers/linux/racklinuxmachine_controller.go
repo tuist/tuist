@@ -61,7 +61,7 @@ var controlPlaneVersionPattern = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)`)
 type RunRackScript func(ctx context.Context, user, host string, privateKey []byte, script string, timeout time.Duration, hk *bootstrap.HostKeyState) (string, error)
 
 func runRackScriptOverSSH(ctx context.Context, user, host string, privateKey []byte, script string, timeout time.Duration, hk *bootstrap.HostKeyState) (string, error) {
-	return runOverSSH(ctx, user, host, privateKey, "sudo -n bash -s", script, timeout, hk)
+	return runOverSSH(ctx, dialRackSSH, user, host, privateKey, "sudo -n bash -s", script, timeout, hk)
 }
 
 // RackLinuxMachineReconciler makes the RackLinuxHost a machine is named after

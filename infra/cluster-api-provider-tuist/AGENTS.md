@@ -1706,7 +1706,11 @@ presents. The Tailscale API does not say which key a device joined with, so
 the hand-out record is what tells the two apart. A host a stick installed
 after its seed was handed out is still held to the install's key and fails its
 converge with a host key mismatch; deleting `host-fingerprint` from its
-`rack-linux-<host UUID>-<device ID>-bootstrap` Secret pins it on first use.
+`rack-linux-<host UUID>-<device ID>-bootstrap` Secret pins it on first use. Rack dials ask for the host's ed25519 key first (`dialRackSSH`), the only
+key an install gives a host: openssh-server's package scripts later add ECDSA
+and RSA keys, which Go's client otherwise prefers, and the host would answer
+with a key nobody pinned. A host pinned to another key type, or with no ed25519
+key, is dialed again with the default algorithms; the pin must match either way.
 The boot MAC is `spec.bootMAC`, or the management port the
 machine announced (its `RackLinuxCandidate`, below), in `status.bootMAC`; a
 host with neither is `Registering` until its stick announces it. The host takes
