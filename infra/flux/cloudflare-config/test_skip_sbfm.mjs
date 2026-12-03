@@ -194,7 +194,7 @@ test('marketing rule permits only reads on dashboard host', () => {
   assert.equal(exempt(marketingRule, '/pricing', 'GET', 'search.tuist.dev'), false);
 });
 
-test('marketing HTML trailing slashes are counted without opening other paths', () => {
+test('marketing HTML trailing slashes are exempt and counted without opening other paths', () => {
   const localized = ['/blog/', '/blog/2024/02/07/unveiling-tuist-4-and-tuist-cloud/',
     '/cache/', '/runners/', '/pricing/', '/changelog/release/', '/customers/example/', '/newsletter/issues/12/'];
   const paths = [...localized, '/compare/', '/build-systems/', '/case-studies/example/'];
@@ -209,6 +209,7 @@ test('marketing HTML trailing slashes are counted without opening other paths', 
     '/blog/bazel/timeline.json/', '/blog/rss.xml/', '/rss.xml/',
     '/changelog/rss.xml/', '/changelog/atom.xml/',
     '/blog/2024/02/07/example/iframe.html/', '/es/blog/2024/02/07/example/iframe.html/'];
+  checkPaths(paths, (p, m) => exempt(marketingRule, p, m), true, methods);
   checkPaths(paths, either, false, writes);
   checkPaths(protectedPaths, either, false, methods);
   for (const [index, file] of ['public-pages-rate-limit.yaml', 'verified-crawlers-rate-limit.yaml'].entries()) {
@@ -260,6 +261,8 @@ test('both crawler classes count header-free public reads and retain existing pu
   const files = ['public-pages-rate-limit.yaml', 'verified-crawlers-rate-limit.yaml'];
   const counts = files.map((file) => expression(file, 'countingExpression'));
   assert.equal(counts[0].replace('not cf.client.bot', 'cf.client.bot'), counts[1]);
+  const marketingPattern = marketingRule.match(/matches r"([^"]+)"/)[1];
+  assert.ok(counts[0].includes(`matches r"${marketingPattern}"`));
 
   for (const [index, file] of files.entries()) {
     const rule = expression(file);
