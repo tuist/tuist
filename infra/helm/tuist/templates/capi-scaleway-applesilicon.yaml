@@ -749,6 +749,13 @@ spec:
             {{- if .Values.rackFleet.borrow.enabled }}
             - --rack-lease-fleet-name={{ include "tuist.rackFleetName" . }}
             - --rack-lease-hosts={{ join "," .Values.rackFleet.borrow.hosts }}
+            {{- /* A borrow-only env pushes the VM egress firewall to its lent
+            hosts too, so it passes the gateways their VMs may reach. */}}
+            {{- if not .Values.rackFleet.enabled }}
+            {{- with .Values.rackFleet.vmCacheGatewayCIDRs }}
+            - --rackhost-vm-cache-gateway-cidrs={{ join "," . }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- with .Values.macosFleet.apiServerURL }}
             - --api-server-url={{ . }}

@@ -1812,6 +1812,10 @@ rackFleet:
       power:
         pdu: larch-pdu-a
         outlet: "5"
+      # Lent to staging to find the ~1.3 Gbit/s ceiling between rack VMs and
+      # larch-store-a without customer jobs on the host. On larch-tor-a, the
+      # store's switch. Return it when that test is done.
+      lendTo: staging
     - name: larch-runner-b01
       site: larch
       serial: C6CVQ4FNJ3

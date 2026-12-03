@@ -1153,6 +1153,13 @@ rackFleet:
     enabled: true
     hosts:
       - ber1-runner-b01
+      # Borrowed from production to measure the rack VMs' throughput to
+      # larch-store-a with no customer jobs on the host.
+      - larch-runner-a05
+  # larch-store-a's runner entrance, so the VMs on larch-runner-a05 reach the
+  # larch store through the VM egress firewall as production's do.
+  vmCacheGatewayCIDRs:
+    - 10.20.0.11/32
   # Until staging takes ber1-runner-b01 over, it runs under the identity
   # staging's operator minted for it while the rack was here
   # (tart-kubelet-tuist-tuist-rack-fleet-ber1-runner-b01), which is not this
