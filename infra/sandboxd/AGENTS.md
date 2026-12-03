@@ -933,12 +933,39 @@ snapshot (with and without a cache drive), after a warm resume, and cold booted
 from a disk snapshot and from its archive, runs the drive's binaries,
 read-only.
 
+`soak.sh <kubectl-context> [flags]` soaks one node for hours rather than
+checking one flow: bugs such as the balloon re-inflation that ran
+Firecracker out of VMAs, or the diff snapshot lost to a cancelled pause
+(10c254d2b5), take many cycles, not scale. It builds `cmd/sandbox-soak`,
+copies it into the sandboxd Pod's vmm container (which survives the daemon's
+restarts; nothing is added to the image) and runs `sandbox-soak run` there
+against the admin API. Each round, `-sandboxes` sandboxes burst their memory
+(256 KiB maps, every other one unmapped), dwell while the balloon
+re-inflates, pause and resume, take a pause cut mid-snapshot, pause again;
+then soak.sh restarts the daemon in place as the deploy does (arm, toggle the
+image between `<tag>` and `<tag>@<digest>`) while half of them keep pausing;
+then each archives with memory (lazy disks by default) to a store on the
+Pod's loopback, is deleted, and restores warm. The same binary runs in every
+guest (`hold`, `ctl`, `burst`): a holder keeps a buffer with a SHA-256 per
+MiB and a `/dev/shm` file, rewritten in part before each pause and checked
+after, with the guest's boot id, so corruption, zeroed pages and a cold boot
+each fail the cycle. The driver samples each Firecracker's line count in
+`/proc/<pid>/maps`. The output is JSON lines ending in a summary (counts,
+latency percentiles, the VMA peaks), kept in the evidence directory with
+the daemon's log. The server has no rows for admin sandboxes and shrinks
+the carve-out to its floor, so raise `sandboxes.memoryGiB` to
+`SOAK_MEMORY_GIB` (32) for the soak window; the script refuses to start
+below it. Soak ids (`soak-<UTC minute>-<n>`) never have a UUID's length,
+which the server would delete as its own.
+
 ### Admin API
 
 `POST /v1/sandboxes {id?,template,template_tag?,vcpus,memory_mb,workspace_gb,hostname,from_disk_snapshot?,cache_image?,from_archive?}`
 returns `{id, boot_ms}`; `POST /v1/sandboxes/{id}/{pause,resume,delete}`
 (`pause` takes an optional `{sync_disks}`); `POST
 /v1/sandboxes/{id}/save_disks {snapshot_id}`; `POST
+/v1/sandboxes/{id}/archive {part_size,part_urls,memory,lazy_disks}`
+(`archive`, unsealed) and `POST
 /v1/disk_snapshots/{id}/archive {part_size,part_urls}` (`archive_disks`);
 `POST /v1/sandboxes/{id}/exec {cmd,env,cwd,timeout_ms}` returns
 `{stdout,stderr,exit_code,duration_ms}`; `POST

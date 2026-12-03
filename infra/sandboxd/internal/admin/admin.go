@@ -49,6 +49,15 @@ type archiveDisksRequest struct {
 	PartURLs []string `json:"part_urls"`
 }
 
+// archiveRequest is protocol.ArchiveArgs without the seal: the admin API
+// writes unsealed archives.
+type archiveRequest struct {
+	PartSize  int64    `json:"part_size"`
+	PartURLs  []string `json:"part_urls"`
+	Memory    bool     `json:"memory"`
+	LazyDisks bool     `json:"lazy_disks"`
+}
+
 type pauseRequest struct {
 	SyncDisks bool `json:"sync_disks"`
 }
@@ -89,6 +98,7 @@ func NewHandler(backend Backend, log *slog.Logger) http.Handler {
 	mux.HandleFunc("POST /v1/sandboxes/{id}/pause", h.pause)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/resume", h.resume)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/save_disks", h.saveDisks)
+	mux.HandleFunc("POST /v1/sandboxes/{id}/archive", h.archive)
 	mux.HandleFunc("POST /v1/disk_snapshots/{id}/archive", h.archiveDisks)
 	mux.HandleFunc("POST /v1/sandboxes/{id}/delete", h.delete)
 	mux.HandleFunc("DELETE /v1/sandboxes/{id}", h.delete)
@@ -244,6 +254,26 @@ func (h *handler) saveDisks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := h.backend.SaveDisks(r.Context(), protocol.SaveDisksArgs{SandboxID: id, SnapshotID: req.SnapshotID})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (h *handler) archive(w http.ResponseWriter, r *http.Request) {
+	id, ok := segment(w, r, "id")
+	if !ok {
+		return
+	}
+	var req archiveRequest
+	if err := decode(r, &req); err != nil {
+		writeError(w, err)
+		return
+	}
+	res, err := h.backend.Archive(r.Context(), protocol.ArchiveArgs{
+		SandboxID: id, PartSize: req.PartSize, PartURLs: req.PartURLs, Memory: req.Memory, LazyDisks: req.LazyDisks,
+	})
 	if err != nil {
 		writeError(w, err)
 		return

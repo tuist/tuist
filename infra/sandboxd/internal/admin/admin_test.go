@@ -18,8 +18,9 @@ import (
 )
 
 type fakeBackend struct {
-	created []protocol.CreateArgs
-	built   []string
+	created  []protocol.CreateArgs
+	archived []protocol.ArchiveArgs
+	built    []string
 }
 
 func (f *fakeBackend) Create(ctx context.Context, args protocol.CreateArgs) (protocol.CreateResult, error) {
@@ -44,7 +45,8 @@ func (f *fakeBackend) SaveDisks(ctx context.Context, args protocol.SaveDisksArgs
 }
 func (f *fakeBackend) DeleteDisks(ctx context.Context, id string) error { return nil }
 func (f *fakeBackend) Archive(ctx context.Context, args protocol.ArchiveArgs) (protocol.ArchiveResult, error) {
-	return protocol.ArchiveResult{}, nil
+	f.archived = append(f.archived, args)
+	return protocol.ArchiveResult{Bytes: 7, TailOffset: 3}, nil
 }
 func (f *fakeBackend) ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksArgs) (protocol.ArchiveResult, error) {
 	return protocol.ArchiveResult{}, nil
@@ -140,6 +142,14 @@ func TestAdminAPI(t *testing.T) {
 	status, out = do(t, srv, "POST", "/v1/sandboxes/a/resume", "")
 	if status != http.StatusOK || out["restore_ms"] != float64(3) {
 		t.Fatalf("resume %d %v", status, out)
+	}
+	status, out = do(t, srv, "POST", "/v1/sandboxes/a/archive", `{"part_size":64,"part_urls":["http://s/a?partNumber=1"],"memory":true,"lazy_disks":true}`)
+	if status != http.StatusOK || out["bytes"] != float64(7) || out["tail_offset"] != float64(3) {
+		t.Fatalf("archive %d %v", status, out)
+	}
+	if len(backend.archived) != 1 || backend.archived[0].SandboxID != "a" || backend.archived[0].PartSize != 64 ||
+		len(backend.archived[0].PartURLs) != 1 || !backend.archived[0].Memory || !backend.archived[0].LazyDisks {
+		t.Fatalf("archive args %+v", backend.archived)
 	}
 	status, _ = do(t, srv, "POST", "/v1/sandboxes/a/delete", "")
 	if status != http.StatusOK {
