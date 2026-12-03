@@ -6774,6 +6774,46 @@ fn reclaimed_bytes(path: &str, before: &HashMap<String, u64>) -> u64 {
         .sum()
 }
 
+/// Refuses a path that is not a compilation-cache store, so `--drain` and
+/// `--prune` cannot answer 0 for a path they did nothing to. A store holds
+/// `v1.N` generation directories, or our publication spool before its first
+/// generation; the directory Xcode is given as COMPILATION_CACHE_CAS_PATH holds
+/// one store per lane (`plugin`, `builtin`, ...), which the error names.
+pub fn check_store_path(cas_path: &str) -> Result<(), String> {
+    let is_store = |path: &Path| {
+        path.join("tuist-spool").is_dir()
+            || std::fs::read_dir(path).is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    entry.file_name().to_string_lossy().starts_with("v1.")
+                        && entry.file_type().is_ok_and(|kind| kind.is_dir())
+                })
+            })
+    };
+    let path = Path::new(cas_path);
+    if is_store(path) {
+        return Ok(());
+    }
+    let mut stores: Vec<String> = std::fs::read_dir(path)
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|child| child.is_dir() && is_store(child))
+                .map(|child| child.display().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    stores.sort();
+    Err(if stores.is_empty() {
+        format!("{cas_path} is not a compilation-cache store: it holds no v1.N generation and no tuist-spool")
+    } else {
+        format!(
+            "{cas_path} is not a compilation-cache store but holds the stores {}; pass each one",
+            stores.join(", ")
+        )
+    })
+}
+
 /// What `prune_store` did to a store.
 #[derive(Debug, PartialEq, Eq)]
 pub struct StorePrune {
