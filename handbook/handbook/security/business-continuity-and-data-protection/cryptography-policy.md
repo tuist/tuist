@@ -46,7 +46,7 @@ The following table details Tuist GmbH's approved encryption algorithms:
 
 ## Exceptions
 
-Requests for an exception to this policy must be submitted to the IT Manager for approval.
+Requests for an exception to this policy must be submitted to the CTO for approval.
 
 A documented exception is required prior to moving, copying, or storing customer or company confidential data on any
 media or removable device; all portable devices and removable media containing sensitive data must be encrypted using
@@ -54,7 +54,7 @@ approved standards and mechanisms.
 
 ## Violations & enforcement
 
-Any known violations of this policy should be reported to the IT Manager. Violations of this policy can result in immediate
+Any known violations of this policy should be reported to the CTO. Violations of this policy can result in immediate
 withdrawal or suspension of system and network privileges and/or disciplinary action in accordance with company
 procedures up to and including termination of employment.
 

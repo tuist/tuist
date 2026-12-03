@@ -279,12 +279,22 @@ type RunnerPoolAutoscaling struct {
 	// +optional
 	MaxLearnedWarmPoolFloor int32 `json:"maxLearnedWarmPoolFloor,omitempty"`
 
+	// MinLearnedWarmPoolFloor raises the learned floor to at least this
+	// many while the pool is in use (work now or a job in the last hour),
+	// still capped by MaxLearnedWarmPoolFloor. For a pool where one
+	// account's fan-outs are larger than the pool's 90th percentile burst.
+	// 0, the default, keeps the learned value.
+	// +optional
+	MinLearnedWarmPoolFloor int32 `json:"minLearnedWarmPoolFloor,omitempty"`
+
 	// ProtectFloorFromSandboxes keeps the pool's MinWarmPoolFloor idle
 	// runners on Linux from being reclaimed by sandbox carve-outs: they are
 	// not reported as reclaimable CPU or memory and are never retired for a
 	// carve-out's growth. A runner that fills a whole host then holds that
-	// host whole, so the shape always has seats for its floor. Warm runners
-	// above the floor stay reclaimable.
+	// host whole, so the shape always has seats for its floor. Each floor
+	// seat no idle runner holds yet marks a host for the server to place new
+	// sandbox work on last (annotation tuist.dev/sandbox-avoid-for) until a
+	// runner seats. Warm runners above the floor stay reclaimable.
 	// +optional
 	ProtectFloorFromSandboxes bool `json:"protectFloorFromSandboxes,omitempty"`
 

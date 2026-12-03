@@ -203,6 +203,20 @@ variable "go_sha256_darwin_arm64" {
   default     = "91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4"
 }
 
+variable "axe_version" {
+  type        = string
+  description = "AXe, the simulator input and accessibility CLI. https://github.com/cameroncooke/AXe/releases."
+  # renovate: datasource=github-releases depName=cameroncooke/AXe
+  default = "2.2.0"
+}
+
+variable "axe_sha256" {
+  type        = string
+  description = "SHA256 of AXe-macOS-v<version>-universal.tar.gz, the release asset's digest on GitHub."
+  # Carried with `axe_version`, like `buildkite_agent_sha256_darwin_arm64`.
+  default = "456772eeec29cc3a4bcdf7f8fa46dfea39aa5e21350feea027e7e7c2f1c76922"
+}
+
 variable "jdk21_release" {
   type        = string
   description = "Temurin JDK 21 release tag, as on https://github.com/adoptium/temurin21-binaries/releases."
@@ -666,6 +680,32 @@ build {
       "echo 'admin' | sudo -S tar -C /usr/local -xzf go.tar.gz",
       "echo 'admin' | sudo -S ln -sf /usr/local/go/bin/go /usr/local/go/bin/gofmt /usr/local/bin/",
       "rm go.tar.gz"
+    ]
+  }
+
+  # AXe drives a booted simulator headless: taps, swipes, typing, keys and
+  # its accessibility tree, through the private SimulatorKit frameworks
+  # Apple offers no public API for. The sandbox device tools
+  # (server/lib/tuist/sandboxes/devices.ex) call /opt/axe/axe; measured on
+  # Xcode 26.6 it drove two simulators at once with no Simulator.app window.
+  # Pinned rather than taken from its Homebrew tap, which serves only the
+  # newest release, so an AXe change reaches sandboxes only in a reviewed
+  # bump. The universal archive ships signed; the tap's is signed ad hoc at
+  # install. AXe is GPL-3.0-only: it runs unmodified as its own process, and
+  # none of its code may be linked into Tuist's.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "cd /tmp",
+      "curl -fsSL -o axe.tar.gz https://github.com/cameroncooke/AXe/releases/download/v${var.axe_version}/AXe-macOS-v${var.axe_version}-universal.tar.gz",
+      "echo '${var.axe_sha256}  axe.tar.gz' | shasum -a 256 -c -",
+      "echo 'admin' | sudo -S mkdir -p /opt/axe",
+      "echo 'admin' | sudo -S tar -C /opt/axe --no-same-owner -xzf axe.tar.gz",
+      # The archive's top directory is 0700, which root's extraction keeps and
+      # which would hide AXe from runner (measured on 2.2.0).
+      "echo 'admin' | sudo -S chmod -R go+rX,go-w /opt/axe",
+      "rm axe.tar.gz",
+      "/opt/axe/axe --version | grep -qF '${var.axe_version}'"
     ]
   }
 
@@ -1175,6 +1215,31 @@ build {
       "set -euo pipefail",
       "sudo -u runner -H /bin/zsh -lc 'git config --global --add safe.directory \"*\"'",
       "sudo -u runner -H /bin/zsh -lc 'set -e; tmp=$(sudo mktemp -d /private/tmp/safe-dir.XXXXXX); trap \"sudo rm -rf $tmp\" EXIT; sudo chmod 755 $tmp; sudo /usr/bin/git init -q $tmp/r; for g in git /usr/bin/git; do $g -C $tmp/r rev-parse --git-dir >/dev/null || { echo \"sanity check: $g refused a root-owned repository for runner; safe.directory is not set\" >&2; exit 1; }; done'"
+    ]
+  }
+
+  # GitHub's SSH host keys in the system known_hosts, as GitHub-hosted macOS
+  # images ship them. Without them an SSH fetch from github.com stops at the
+  # "continue connecting (yes/no)?" prompt, and the Buildkite agent runs steps
+  # under a PTY, so the prompt waits until the job times out. A customer job
+  # whose `url.git@github.com:.insteadOf https://github.com/` sent its SwiftPM
+  # and script fetches over SSH hung silently for 60 minutes (2026-12-02).
+  # With the keys the same fetch fails at once with `Permission denied
+  # (publickey)` when the job has no key. The keys come from GitHub's meta API
+  # over TLS, so a rebuild follows a rotation; /etc/ssh/ssh_known_hosts is read
+  # whatever HOME a step sets.
+  #
+  # The check asserts the behaviour: as `runner`, with no key, ssh in batch
+  # mode (which refuses an unknown host key instead of prompting) must get as
+  # far as GitHub refusing the key.
+  provisioner "shell" {
+    inline = [
+      "set -euo pipefail",
+      "keys=$(curl -fsSL --retry 3 https://api.github.com/meta | /opt/homebrew/bin/jq -r '.ssh_keys[] | \"github.com \" + .')",
+      "printf '%s\\n' \"$keys\" | grep -q '^github.com ssh-ed25519 ' || { echo 'GitHub meta API returned no ed25519 SSH host key' >&2; exit 1; }",
+      "printf '%s\\n' \"$keys\" | sudo tee -a /etc/ssh/ssh_known_hosts >/dev/null",
+      "sudo chmod 644 /etc/ssh/ssh_known_hosts",
+      "sudo -u runner -H /bin/zsh -lc 'out=$(ssh -o BatchMode=yes -o ConnectTimeout=20 -T git@github.com </dev/null 2>&1 || true); case \"$out\" in *\"Permission denied (publickey)\"*|*\"successfully authenticated\"*) ;; *) echo \"sanity check: ssh to github.com did not pass host key verification for runner: $out\" >&2; exit 1;; esac'"
     ]
   }
 

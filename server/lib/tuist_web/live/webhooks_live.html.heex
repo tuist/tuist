@@ -170,7 +170,7 @@
               <.dropdown id={"webhook-endpoint-actions-#{endpoint.id}"} icon_only>
                 <:icon><.dots_vertical /></:icon>
 
-                <.dropdown_item
+                <.menu_item
                   label={dgettext("dashboard_account", "Rotate secret")}
                   value="rotate"
                   on_click="rotate_endpoint_signing_secret"
@@ -182,9 +182,9 @@
                     )
                   }
                 >
-                  <:left_icon><.reload /></:left_icon>
-                </.dropdown_item>
-                <.dropdown_item
+                  <:icon><.reload /></:icon>
+                </.menu_item>
+                <.menu_item
                   label={dgettext("dashboard_account", "Delete endpoint")}
                   value="delete"
                   on_click="delete_endpoint"
@@ -196,8 +196,8 @@
                     )
                   }
                 >
-                  <:left_icon><.trash /></:left_icon>
-                </.dropdown_item>
+                  <:icon><.trash /></:icon>
+                </.menu_item>
               </.dropdown>
             </div>
           </:button>

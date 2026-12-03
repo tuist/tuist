@@ -83,6 +83,8 @@ defmodule Tuist.Sandboxes.Archives do
 
   alias Tuist.Accounts.Account
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
+  alias Tuist.Kura.VolumeKeys
   alias Tuist.Repo
   alias Tuist.Runners.Sites
   alias Tuist.Sandboxes
@@ -107,6 +109,9 @@ defmodule Tuist.Sandboxes.Archives do
   require Logger
 
   @mib 1024 * 1024
+  # HKDF salt of archive keys, so they never equal a Kura volume passphrase
+  # derived from the same tenant key.
+  @archive_key_salt "tuist-sandbox-archive/v1"
   @gib 1024 * @mib
   @default_archive_budget_bytes 100 * @gib
   @empty_sha256 "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -251,6 +256,27 @@ defmodule Tuist.Sandboxes.Archives do
       true ->
         false
     end
+  end
+
+  @doc """
+  Whether a Linux node is about to free disk: an Orb archive uploads from
+  it, or an archive of the oldest paused Orb on some nodes is due
+  (`make_node_room/2`) and not yet uploading. A CI move-off scheduled for
+  later (`move_off_node/1`) does not count: most never run. A Linux restore
+  every node refused waits for it (`Tuist.Sandboxes`).
+  """
+  def freeing_room? do
+    worker = Oban.Worker.to_string(ArchiveSandboxesWorker)
+
+    Repo.exists?(
+      from s in Sandbox,
+        where: s.platform == :linux and not is_nil(s.node_name) and not is_nil(s.archive_upload_id)
+    ) or
+      Repo.exists?(
+        from j in Oban.Job,
+          where: j.worker == ^worker and j.state in ["available", "executing"],
+          where: not is_nil(fragment("?->>'node_names'", j.args))
+      )
   end
 
   @doc """
@@ -605,6 +631,7 @@ defmodule Tuist.Sandboxes.Archives do
 
       case start_upload(account, node, sandbox, key) do
         {:ok, upload} ->
+          upload = with_seal(upload, account, node)
           # Publish ownership and its recovery job together. No connection is
           # checked out while the node transfers or object readability is polled.
           {:ok, _} =
@@ -699,7 +726,7 @@ defmodule Tuist.Sandboxes.Archives do
   # A macOS host archives the VM's disk delta alone: its checkpoint is
   # encrypted for that Mac, so a moved session cold boots.
   defp transfer(%{sandbox: sandbox} = upload) do
-    args = %{sandbox_id: sandbox.id, part_size: upload.part_size, part_urls: upload.urls}
+    args = put_seal(%{sandbox_id: sandbox.id, part_size: upload.part_size, part_urls: upload.urls}, upload)
 
     args =
       if sandbox.platform == :darwin,
@@ -735,6 +762,7 @@ defmodule Tuist.Sandboxes.Archives do
                 archive_bytes: bytes,
                 archive_sha256: sha256,
                 archive_memory: archive_memory(data, fresh.node_name),
+                archive_seal: archive_seal(data, upload),
                 archived_at: now()
               })
               |> Repo.update()
@@ -989,7 +1017,7 @@ defmodule Tuist.Sandboxes.Archives do
 
       case start_upload(account, node, snapshot, key) do
         {:ok, upload} ->
-          upload = Map.put(upload, :snapshot, snapshot)
+          upload = upload |> with_seal(account, node) |> Map.put(:snapshot, snapshot)
           if claim(upload), do: upload |> transfer_disks() |> finish_disks(upload), else: skip(upload)
 
         {:error, reason} ->
@@ -1023,11 +1051,10 @@ defmodule Tuist.Sandboxes.Archives do
     Nodes.call(
       snapshot.node_name,
       "archive_disks",
-      Nodes.command_args(snapshot.node_name, %{
-        snapshot_id: snapshot.id,
-        part_size: upload.part_size,
-        part_urls: upload.urls
-      }),
+      Nodes.command_args(
+        snapshot.node_name,
+        put_seal(%{snapshot_id: snapshot.id, part_size: upload.part_size, part_urls: upload.urls}, upload)
+      ),
       timeout: @archive_timeout
     )
   end
@@ -1047,6 +1074,7 @@ defmodule Tuist.Sandboxes.Archives do
                archive_upload_id: nil,
                archive_bytes: bytes,
                archive_sha256: sha256,
+               archive_seal: archive_seal(data, upload),
                archived_at: now,
                updated_at: now
              ]
@@ -1151,17 +1179,21 @@ defmodule Tuist.Sandboxes.Archives do
 
   defp download_source(%{archive_key: key, archive_bytes: bytes, archive_sha256: sha256} = subject)
        when is_binary(key) and is_integer(bytes) and is_binary(sha256) do
-    with {:ok, actor} <- actor(subject) do
+    with {:ok, actor} <- actor(subject),
+         {:ok, seal} <- restore_seal(subject) do
       url = Storage.generate_download_url(key, actor, expires_in: @url_ttl_seconds)
 
-      case Map.get(subject, :archive_memory) do
-        %{"tail_offset" => offset, "tail_sha256" => tail_sha256} = memory ->
-          source = %{url: url, bytes: bytes, sha256: sha256, tail_offset: offset, tail_sha256: tail_sha256}
-          {:ok, if(memory["lazy_disks"], do: Map.put(source, :lazy_disks, true), else: source)}
+      source =
+        case Map.get(subject, :archive_memory) do
+          %{"tail_offset" => offset, "tail_sha256" => tail_sha256} = memory ->
+            source = %{url: url, bytes: bytes, sha256: sha256, tail_offset: offset, tail_sha256: tail_sha256}
+            if memory["lazy_disks"], do: Map.put(source, :lazy_disks, true), else: source
 
-        _ ->
-          {:ok, %{url: url, bytes: bytes, sha256: sha256}}
-      end
+          _ ->
+            %{url: url, bytes: bytes, sha256: sha256}
+        end
+
+      {:ok, if(seal, do: Map.put(source, :seal, seal), else: source)}
     end
   end
 
@@ -1271,6 +1303,7 @@ defmodule Tuist.Sandboxes.Archives do
             archive_bytes: nil,
             archive_sha256: nil,
             archive_memory: nil,
+            archive_seal: nil,
             archived_at: nil,
             archive_attempted_at: nil
           ]
@@ -1820,6 +1853,58 @@ defmodule Tuist.Sandboxes.Archives do
         into: %{},
         do: {id, {config, target}}
   end
+
+  @doc """
+  Whether an archive was sealed on its node, which only nodes whose hello
+  sets `sealed_archives` can open.
+  """
+  def sealed?(%{archive_seal: %{"id" => _}}), do: true
+  def sealed?(_subject), do: false
+
+  # An upload is sealed when the account opted in, its node seals and the
+  # server holds root keys. The ID binds the sealed bytes to this upload, not
+  # to its object key, which an offload to account storage changes. Any
+  # failure to derive the key uploads unsealed, as before.
+  defp with_seal(upload, account, node) do
+    with true <- Map.get(node, :sealed_archives) == true,
+         true <- FeatureFlags.sandbox_sealed_archives_enabled?(account),
+         true <- VolumeKeys.available?(),
+         {:ok, tenant_key} <- VolumeKeys.ensure_active_key(account),
+         id = "#{account.id}/#{upload.upload_id}",
+         {:ok, key} <- VolumeKeys.derive_key(account, tenant_key, @archive_key_salt, id) do
+      Map.put(upload, :seal, %{key: key, id: id, key_version: tenant_key.version})
+    else
+      {:error, reason} ->
+        Logger.warning("sandboxes: archiving unsealed, no archive key", account_id: account.id, reason: inspect(reason))
+        upload
+
+      _ ->
+        upload
+    end
+  end
+
+  defp put_seal(args, %{seal: %{key: key, id: id}}), do: Map.put(args, :seal, %{key: Base.encode64(key), id: id})
+  defp put_seal(args, _upload), do: args
+
+  # Recorded only when the node says it sealed: an older daemon ignores the
+  # seal and uploads an unsealed archive, which restores as before.
+  defp archive_seal(%{"sealed" => true}, %{seal: %{id: id, key_version: version}}),
+    do: %{"id" => id, "key_version" => version}
+
+  defp archive_seal(_data, _upload), do: nil
+
+  defp restore_seal(%{archive_seal: %{"id" => id, "key_version" => version}, account_id: account_id}) do
+    with %Account{} = account <- Repo.get(Account, account_id),
+         %{} = tenant_key <- VolumeKeys.key_version(account, version),
+         {:ok, key} <- VolumeKeys.derive_key(account, tenant_key, @archive_key_salt, id) do
+      {:ok, %{key: Base.encode64(key), id: id}}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :archive_key_missing}
+    end
+  end
+
+  defp restore_seal(_subject), do: {:ok, nil}
 
   defp connected_node(node_name) do
     case Enum.find(Nodes.connected_nodes(), &(&1.name == node_name)) do

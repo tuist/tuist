@@ -1,32 +1,40 @@
 {{/*
+Shard storage targets (rack and public stores). The server and the
+processor both read and write snapshot blobs through them.
+*/}}
+{{- define "tuist.shardStorageEnv" -}}
+{{- if .Values.server.externalSecrets.shardStorage.item }}
+- name: TUIST_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "tuist.componentName" (dict "root" . "component" "server-external-secrets") }}
+      key: shard-storage-targets
+{{- else if .Values.server.externalSecrets.shardStorage.secret }}
+# Published by the separate shard-storage release; absent until it syncs.
+- name: TUIST_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ .Values.server.externalSecrets.shardStorage.secret }}
+      key: targets.json
+      optional: true
+{{- end }}
+{{- with .Values.server.externalSecrets.shardStorage.publicSecret }}
+# Published by the separate public (RustFS) store release.
+- name: TUIST_PUBLIC_SHARD_STORAGE_TARGETS
+  valueFrom:
+    secretKeyRef:
+      name: {{ . }}
+      key: targets.json
+      optional: true
+{{- end }}
+{{- end }}
+
+{{/*
 The server container's database, vault, ClickHouse, cluster and integration
 environment.
 */}}
 {{- define "tuist.serverContainerEnv" }}{{- $objectStorageAccessKey := include "tuist.objectStorageAccessKey" . }}{{- $objectStorageSecretKey := include "tuist.objectStorageSecretKey" . }}{{- $registryRuntimeSecretName := .Values.registry.runtimeSecretName | default (include "tuist.componentName" (dict "root" . "component" "registry-runtime")) }}{{- $secretName := include "tuist.componentName" (dict "root" . "component" "app-secrets") }}
-            {{- if .Values.server.externalSecrets.shardStorage.item }}
-            - name: TUIST_SHARD_STORAGE_TARGETS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "tuist.componentName" (dict "root" . "component" "server-external-secrets") }}
-                  key: shard-storage-targets
-            {{- else if .Values.server.externalSecrets.shardStorage.secret }}
-            # Published by the separate shard-storage release; absent until it syncs.
-            - name: TUIST_SHARD_STORAGE_TARGETS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ .Values.server.externalSecrets.shardStorage.secret }}
-                  key: targets.json
-                  optional: true
-            {{- end }}
-            {{- with .Values.server.externalSecrets.shardStorage.publicSecret }}
-            # Published by the separate public (RustFS) store release.
-            - name: TUIST_PUBLIC_SHARD_STORAGE_TARGETS
-              valueFrom:
-                secretKeyRef:
-                  name: {{ . }}
-                  key: targets.json
-                  optional: true
-            {{- end }}
+            {{- include "tuist.shardStorageEnv" . | trim | nindent 12 }}
             {{- if eq .Values.postgresql.mode "cnpg" }}
             # Managed CNPG uses the least-privilege runtime role
             # (`tuist_web` by default). Self-hosted chart installs without
@@ -278,6 +286,12 @@ environment.
             # on the sandboxd node connection's TokenReview.
             - name: TUIST_SANDBOXES_NAMESPACE
               value: {{ .Values.sandboxes.namespace | default "tuist-sandboxes" | quote }}
+            {{- if .Values.sandboxes.encryptedData.enabled }}
+            # The only identity POST /_internal/sandboxes/node-key releases
+            # node keys to (Tuist.Sandboxes.NodeKeys).
+            - name: TUIST_SANDBOXD_SERVICE_ACCOUNT_USERNAME
+              value: "system:serviceaccount:{{ .Values.sandboxes.namespace | default "tuist-sandboxes" }}:{{ include "tuist.componentName" (dict "root" . "component" "sandboxd") }}"
+            {{- end }}
             {{- with .Values.sandboxes.billingStartsAt }}
             # When sandbox usage starts being billed (Tuist.Sandboxes.Pricing).
             - name: TUIST_SANDBOXES_BILLING_STARTS_AT
@@ -434,6 +448,10 @@ environment.
             {{- include "tuist.googleEnv" . | nindent 12 }}
             {{- include "tuist.stripePricesEnv" . | nindent 12 }}
             {{- include "tuist.mailingEnv" . | nindent 12 }}
+            {{- with .Values.server.trustedProxies }}
+            - name: TUIST_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- if .Values.server.cluster.enabled }}
             - name: TUIST_CLUSTER_DNS_SERVICE
               value: {{ include "tuist.serverHeadlessServiceName" . | quote }}
@@ -489,14 +507,14 @@ environment.
                   name: {{ $secretName }}
                   key: object-storage-secret-key
             {{- end }}
-            {{- if or .Values.cache.enabled .Values.server.cacheEndpointUrl }}
+            {{- with .Values.server.cacheEndpointUrl }}
             - name: TUIST_CACHE_ENDPOINTS
-              value: {{ .Values.server.cacheEndpointUrl | default (printf "http://%s:%v" (include "tuist.componentName" (dict "root" . "component" "cache")) .Values.cache.service.port) | quote }}
+              value: {{ . | quote }}
             {{- end }}
             - name: TUIST_CACHE_S3_BUCKET_NAME
-              value: {{ .Values.cache.s3.bucket | quote }}
+              value: {{ .Values.server.cacheS3.bucket | quote }}
             - name: TUIST_CACHE_XCODE_S3_BUCKET_NAME
-              value: {{ .Values.cache.s3.xcodeCacheBucket | quote }}
+              value: {{ .Values.server.cacheS3.xcodeCacheBucket | quote }}
             {{- with .Values.kuraVolumesCSI.lvmRegions }}
             - name: TUIST_KURA_LVM_REGIONS
               value: {{ join "," . | quote }}

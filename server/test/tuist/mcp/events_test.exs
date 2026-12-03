@@ -27,6 +27,205 @@ defmodule Tuist.MCP.EventsTest do
 
   setup :set_mimic_from_context
 
+  @events_meta %{
+    "io.modelcontextprotocol/clientCapabilities" => %{
+      "extensions" => %{"io.modelcontextprotocol/events" => %{}}
+    }
+  }
+
+  test "legacy subscriptions retain IDs, refresh verification and idempotent unsubscribe alongside opt-ins" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    token = claimed_token_fixture(user)
+
+    conn =
+      :post
+      |> Phoenix.ConnTest.build_conn("/mcp")
+      |> Plug.Conn.assign(:current_user, user)
+      |> Plug.Conn.assign(:current_subject, %AuthenticatedAccount{
+        account: user.account,
+        scopes: token.scopes,
+        all_projects: true,
+        token_id: token.id
+      })
+
+    params = %{
+      "name" => "ci_job.failed",
+      "arguments" => %{"account_handle" => user.account.name},
+      "delivery" => %{
+        "mode" => "webhook",
+        "url" => "https://example.com/events",
+        "secret" => "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
+      }
+    }
+
+    expect(Callback, :verify, 2, fn _url, _secret, _id -> :ok end)
+    assert {:ok, %{"id" => legacy_id}} = Events.subscribe(conn, params)
+    assert {:ok, %{"id" => ^legacy_id}} = Events.subscribe(conn, params)
+
+    digest =
+      :crypto.hash(:sha256, "#{user.id}:#{token.id}:https://example.com/events:ci_job.failed:account:#{user.account.id}")
+
+    assert legacy_id == "sub_" <> Base.url_encode64(digest, padding: false)
+    assert Repo.get!(Subscription, legacy_id).protocol == :legacy
+
+    extension_params = Map.put(params, "_meta", @events_meta)
+    assert {:ok, %{"id" => extension_id}} = Events.subscribe(conn, extension_params)
+    refute extension_id == legacy_id
+    assert Repo.get!(Subscription, extension_id).protocol == :extension
+    assert Repo.get!(Subscription, legacy_id).protocol == :legacy
+
+    assert :ok =
+             Publisher.publish(
+               "ci_job.failed",
+               %{
+                 "account_id" => user.account.id,
+                 "workflow_job_id" => "job-1",
+                 "workflow_run_id" => "run-1"
+               },
+               "mixed-source"
+             )
+
+    fanout = Repo.one!(from job in Oban.Job, where: job.worker == ^inspect(FanoutWorker))
+    assert :ok = FanoutWorker.perform(fanout)
+    deliveries = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(DeliveryWorker))
+    assert length(deliveries) == 2
+    legacy_delivery = Enum.find(deliveries, &(&1.args["subscription_id"] == legacy_id))
+    extension_delivery = Enum.find(deliveries, &(&1.args["subscription_id"] == extension_id))
+    assert legacy_delivery.args["message_id"] == legacy_delivery.args["event_id"]
+    refute extension_delivery.args["message_id"] == extension_delivery.args["event_id"]
+    refute legacy_delivery.args["event_id"] == extension_delivery.args["event_id"]
+
+    assert {:ok, %{}} = Events.unsubscribe(conn, extension_params)
+    assert {:error, -32_023, _, _} = Events.unsubscribe(conn, extension_params)
+    assert Repo.get!(Subscription, legacy_id)
+    assert {:ok, %{}} = Events.unsubscribe(conn, params)
+    assert {:ok, %{}} = Events.unsubscribe(conn, params)
+
+    for {reason, legacy_reason} <- [
+          {:timeout, "timeout"},
+          {:connection_refused, "unreachable"},
+          {:http_5xx, "challenge_failed"},
+          {:invalid_url, "invalid_url"}
+        ] do
+      expect(Callback, :verify, fn _url, _secret, _id -> {:error, reason} end)
+
+      assert {:error, -32_015, "Callback verification failed", %{"reason" => ^legacy_reason}} =
+               Events.subscribe(conn, params)
+    end
+  end
+
+  test "pre-upgrade subscriptions retain webhook identities, 410 and timeout removal, and silent revocation" do
+    user = AccountsFixtures.user_fixture(preload: [:account])
+    project = ProjectsFixtures.project_fixture(account: user.account)
+    token = claimed_token_fixture(user)
+
+    for outcome <- [:gone, :timeout, :revoked] do
+      subscription =
+        %Subscription{}
+        |> Subscription.changeset(%{
+          id: "sub_legacy_#{outcome}",
+          user_id: user.id,
+          account_token_id: token.id,
+          account_id: user.account.id,
+          project_id: project.id,
+          event_name: "build.failed",
+          callback_url: "https://example.com/events",
+          signing_secret: "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32)),
+          refresh_before: DateTime.utc_now() |> DateTime.add(3600, :second) |> DateTime.truncate(:second)
+        })
+        |> Repo.insert!()
+
+      source = "legacy:#{outcome}"
+
+      assert :ok =
+               Publisher.publish(
+                 "build.failed",
+                 %{"project_id" => project.id, "build_system" => "xcode", "build_id" => Ecto.UUID.generate()},
+                 source
+               )
+
+      fanout =
+        Repo.one!(
+          from job in Oban.Job,
+            where: job.worker == ^inspect(FanoutWorker) and fragment("?->>'source_id' = ?", job.args, ^source)
+        )
+
+      assert :ok = FanoutWorker.perform(fanout)
+
+      delivery =
+        Repo.one!(
+          from job in Oban.Job,
+            where:
+              job.worker == ^inspect(DeliveryWorker) and fragment("?->>'subscription_id' = ?", job.args, ^subscription.id)
+        )
+
+      expected_id = "evt_" <> Base.url_encode64(:crypto.hash(:sha256, "#{subscription.id}:#{source}"), padding: false)
+      assert delivery.args["body"]["eventId"] == expected_id
+      assert delivery.args["message_id"] == expected_id
+
+      case outcome do
+        :gone ->
+          expect(Callback, :post, fn _url, _secret, _id, ^expected_id, _body -> {:ok, %Req.Response{status: 410}} end)
+          # An already queued pre-upgrade job has no message_id either.
+          assert :ok = DeliveryWorker.perform(%{delivery | args: Map.delete(delivery.args, "message_id")})
+
+        :timeout ->
+          Repo.update_all(from(s in Subscription, where: s.id == ^subscription.id),
+            set: [consecutive_timeouts: 1, first_timeout_at: DateTime.add(DateTime.utc_now(), -301, :second)]
+          )
+
+          expect(Callback, :post, 2, fn _url, _secret, _id, ^expected_id, _body -> {:error, :timeout} end)
+          assert {:error, :timeout} = DeliveryWorker.perform(delivery)
+          assert Repo.get!(Subscription, subscription.id)
+          assert :ok = DeliveryWorker.perform(delivery)
+
+        :revoked ->
+          Repo.update_all(from(registration in AgentRegistration, where: registration.account_token_id == ^token.id),
+            set: [status: :revoked]
+          )
+
+          reject(Callback, :post, 5)
+          assert :ok = DeliveryWorker.perform(delivery)
+      end
+
+      refute Repo.get(Subscription, subscription.id)
+    end
+  end
+
+  test "endpoint verification covers refreshes but never another principal" do
+    expect(Callback, :verify, 2, fn "https://example.com/events", _secret, _id -> :ok end)
+
+    for _ <- 1..2 do
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      token = claimed_token_fixture(user)
+
+      conn =
+        :post
+        |> Phoenix.ConnTest.build_conn("/mcp")
+        |> Plug.Conn.assign(:current_user, user)
+        |> Plug.Conn.assign(:current_subject, %AuthenticatedAccount{
+          account: user.account,
+          scopes: token.scopes,
+          all_projects: true,
+          token_id: token.id
+        })
+
+      params = %{
+        "_meta" => @events_meta,
+        "name" => "ci_job.failed",
+        "arguments" => %{"account_handle" => user.account.name},
+        "delivery" => %{
+          "mode" => "webhook",
+          "url" => "https://example.com/events",
+          "secret" => "whsec_" <> Base.encode64(:crypto.strong_rand_bytes(32))
+        }
+      }
+
+      assert {:ok, %{"id" => id}} = Events.subscribe(conn, params)
+      assert {:ok, %{"id" => ^id}} = Events.subscribe(conn, params)
+    end
+  end
+
   defp claimed_token_fixture(user, account \\ nil) do
     token = AccountsFixtures.account_token_fixture(account: account || user.account, scopes: ["mcp"])
 
@@ -85,6 +284,7 @@ defmodule Tuist.MCP.EventsTest do
       |> Plug.Conn.assign(:current_subject, subject)
 
     params = %{
+      "_meta" => @events_meta,
       "name" => "test_case.marked_flaky",
       "ttlMs" => 1,
       "arguments" => %{"account_handle" => user.account.name, "project_handle" => project.name},
@@ -95,7 +295,7 @@ defmodule Tuist.MCP.EventsTest do
       }
     }
 
-    expect(Callback, :verify, 2, fn "https://example.com/events", _secret, _id -> :ok end)
+    expect(Callback, :verify, fn "https://example.com/events", _secret, _id -> :ok end)
 
     assert {:ok, %{"id" => id, "refreshBefore" => refresh_before}} = Events.subscribe(conn, params)
     assert {:ok, refresh_before, _offset} = DateTime.from_iso8601(refresh_before)
@@ -106,7 +306,7 @@ defmodule Tuist.MCP.EventsTest do
     assert {:ok, %{"id" => ^id}} = Events.subscribe(conn, params)
     assert {:ok, %{}} = Events.unsubscribe(conn, params)
     assert Repo.get(Subscription, id) == nil
-    assert {:ok, %{}} = Events.unsubscribe(conn, params)
+    assert {:error, -32_023, _, %{"kind" => "subscription"}} = Events.unsubscribe(conn, params)
   end
 
   test "a claimed auth.md agent can subscribe and keeps delivery across token rotation" do
@@ -159,6 +359,7 @@ defmodule Tuist.MCP.EventsTest do
     assert conn.assigns.current_user.id == user.id
 
     params = %{
+      "_meta" => @events_meta,
       "name" => "test_run.failed",
       "arguments" => %{"account_handle" => user.account.name, "project_handle" => project.name},
       "delivery" => %{
@@ -168,7 +369,7 @@ defmodule Tuist.MCP.EventsTest do
       }
     }
 
-    expect(Callback, :verify, 2, fn _url, _secret, _id -> :ok end)
+    expect(Callback, :verify, fn _url, _secret, _id -> :ok end)
     assert {:ok, %{"id" => id}} = Events.subscribe(conn, params)
     assert %Subscription{agent_registration_id: registration_id} = Repo.get!(Subscription, id)
     assert registration_id == registration.id
@@ -200,6 +401,7 @@ defmodule Tuist.MCP.EventsTest do
     |> AgentAuthCredential.revoke_changeset(DateTime.truncate(DateTime.utc_now(), :second))
     |> Repo.update!()
 
+    expect_termination(id)
     assert :ok = DeliveryWorker.perform(delivery)
     assert Repo.get(Subscription, id) == nil
   end
@@ -222,7 +424,7 @@ defmodule Tuist.MCP.EventsTest do
       |> Plug.Conn.assign(:current_subject, subject)
       |> Plug.Conn.assign(:current_user, user)
 
-    expect(Callback, :verify, 3, fn "https://example.com/events", _secret, _id -> :ok end)
+    expect(Callback, :verify, fn "https://example.com/events", _secret, _id -> :ok end)
 
     for name <- ["build.failed", "test_run.failed", "ci_job.failed"] do
       arguments =
@@ -234,6 +436,7 @@ defmodule Tuist.MCP.EventsTest do
 
       assert {:ok, %{"id" => id}} =
                Events.subscribe(conn, %{
+                 "_meta" => @events_meta,
                  "name" => name,
                  "arguments" => arguments,
                  "delivery" => %{
@@ -295,9 +498,10 @@ defmodule Tuist.MCP.EventsTest do
         expires_at: System.system_time(:second) - 60
       })
 
-    expect(Callback, :verify, 2, fn _url, _secret, _id -> :ok end)
+    expect(Callback, :verify, fn _url, _secret, _id -> :ok end)
 
     params = %{
+      "_meta" => @events_meta,
       "name" => "build.failed",
       "arguments" => %{"account_handle" => user.account.name, "project_handle" => project.name},
       "delivery" => %{
@@ -367,9 +571,10 @@ defmodule Tuist.MCP.EventsTest do
     |> Ecto.Changeset.change(refresh_token_revoked_at: DateTime.utc_now())
     |> Repo.update!()
 
+    expect_termination(id)
     assert :ok = DeliveryWorker.perform(delivery_job)
     assert Repo.get(Subscription, id) == nil
-    assert {:ok, %{}} = Events.unsubscribe(rotated_conn, params)
+    assert {:error, -32_024, "Forbidden"} = Events.unsubscribe(rotated_conn, params)
   end
 
   test "a published flaky test event reaches the signed callback" do
@@ -382,6 +587,7 @@ defmodule Tuist.MCP.EventsTest do
       %Subscription{}
       |> Subscription.changeset(%{
         id: "sub_" <> Ecto.UUID.generate(),
+        protocol: :extension,
         user_id: user.id,
         account_token_id: token.id,
         account_id: user.account.id,
@@ -419,7 +625,8 @@ defmodule Tuist.MCP.EventsTest do
       body = options[:body]
 
       assert headers["x-mcp-subscription-id"] == subscription.id
-      assert headers["webhook-id"] == delivery_job.args["event_id"]
+      assert headers["webhook-id"] == delivery_job.args["message_id"]
+      refute headers["webhook-id"] == delivery_job.args["event_id"]
 
       assert headers["webhook-signature"] ==
                Callback.sign(headers["webhook-id"], headers["webhook-timestamp"], body, subscription.signing_secret)
@@ -431,6 +638,23 @@ defmodule Tuist.MCP.EventsTest do
     end)
 
     assert :ok = DeliveryWorker.perform(delivery_job)
+
+    legacy_job = %{delivery_job | args: Map.delete(delivery_job.args, "message_id")}
+
+    expect(Callback, :post, fn _url, _secret, _id, message_id, _body ->
+      assert message_id == legacy_job.args["event_id"]
+      {:ok, %Req.Response{status: 200}}
+    end)
+
+    assert :ok = DeliveryWorker.perform(legacy_job)
+
+    expect(Callback, :post, fn _url, _secret, _id, message_id, _body ->
+      assert message_id == delivery_job.args["message_id"]
+      {:ok, %Req.Response{status: 410}}
+    end)
+
+    assert {:discard, :event_rejected} = DeliveryWorker.perform(delivery_job)
+    assert Repo.get!(Subscription, subscription.id)
 
     expect(Callback, :post, fn _url, _secret, _id, _event_id, _body -> {:error, :timeout} end)
     assert {:error, :timeout} = DeliveryWorker.perform(delivery_job)
@@ -450,9 +674,8 @@ defmodule Tuist.MCP.EventsTest do
       set: [first_timeout_at: DateTime.add(DateTime.utc_now(), -301, :second)]
     )
 
-    assert :ok = DeliveryWorker.perform(delivery_job)
-    assert Repo.get(Subscription, subscription.id) == nil
-    assert :ok = DeliveryWorker.perform(delivery_job)
+    assert {:error, :timeout} = DeliveryWorker.perform(delivery_job)
+    assert Repo.get!(Subscription, subscription.id)
   end
 
   test "fan-out queues every subscriber across pagination boundaries" do
@@ -465,6 +688,7 @@ defmodule Tuist.MCP.EventsTest do
       %Subscription{}
       |> Subscription.changeset(%{
         id: "sub_page_#{number}",
+        protocol: :extension,
         user_id: user.id,
         account_token_id: token.id,
         account_id: user.account.id,
@@ -490,6 +714,10 @@ defmodule Tuist.MCP.EventsTest do
     assert :ok = FanoutWorker.perform(fanout)
     assert :ok = FanoutWorker.perform(fanout)
     assert Repo.aggregate(from(job in Oban.Job, where: job.worker == ^inspect(DeliveryWorker)), :count, :id) == 101
+
+    deliveries = Repo.all(from job in Oban.Job, where: job.worker == ^inspect(DeliveryWorker))
+    assert deliveries |> Enum.map(& &1.args["event_id"]) |> Enum.uniq() |> length() == 1
+    assert deliveries |> Enum.map(& &1.args["message_id"]) |> Enum.uniq() |> length() == 101
 
     assert :ok =
              Publisher.publish(
@@ -634,6 +862,7 @@ defmodule Tuist.MCP.EventsTest do
       |> Plug.Conn.assign(:current_subject, subject)
       |> Plug.Conn.assign(:current_user, subscriber)
       |> Events.subscribe(%{
+        "_meta" => @events_meta,
         "name" => "pulse_symptom.opened",
         "arguments" => %{"account_handle" => handle},
         "delivery" => %{
@@ -670,6 +899,8 @@ defmodule Tuist.MCP.EventsTest do
 
     expect(Callback, :post, fn _url, _secret, ^id, _event_id, body ->
       assert %{"name" => "pulse_symptom.opened", "data" => payload} = JSON.decode!(body)
+      descriptor = Enum.find(Events.list()["events"], &(&1["name"] == "pulse_symptom.opened"))
+      assert {:ok, ^payload} = JSV.validate(payload, JSV.build!(descriptor["payloadSchema"]))
 
       assert payload == %{
                "account_handle" => account.name,
@@ -692,6 +923,7 @@ defmodule Tuist.MCP.EventsTest do
     assert :ok = DeliveryWorker.perform(delivery)
 
     stub(Tuist.FeatureFlags, :pulse_enabled?, fn _ -> false end)
+    expect_termination(id)
     assert :ok = DeliveryWorker.perform(delivery)
     assert Repo.get(Subscription, id) == nil
   end
@@ -808,6 +1040,7 @@ defmodule Tuist.MCP.EventsTest do
       %Subscription{}
       |> Subscription.changeset(%{
         id: "sub_revoked_#{Ecto.UUID.generate()}",
+        protocol: :extension,
         user_id: user.id,
         account_token_id: token.id,
         account_id: user.account.id,
@@ -834,6 +1067,7 @@ defmodule Tuist.MCP.EventsTest do
     )
 
     delivery_job = Repo.one!(from job in Oban.Job, where: job.worker == ^inspect(DeliveryWorker))
+    expect_termination(subscription.id)
     assert :ok = DeliveryWorker.perform(delivery_job)
     assert Repo.get(Subscription, subscription.id) == nil
   end
@@ -862,5 +1096,14 @@ defmodule Tuist.MCP.EventsTest do
     assert :ok = PruneExpiredSubscriptionsWorker.perform(%Oban.Job{})
     assert Repo.aggregate(Subscription, :count, :id) == 1
     assert Repo.one!(from s in Subscription, select: s.id) =~ "sub_active_"
+  end
+
+  defp expect_termination(id) do
+    expect(Callback, :post, fn _url, _secret, ^id, message_id, body ->
+      assert String.starts_with?(message_id, "msg_terminated_")
+      assert %{"type" => "terminated", "error" => %{"code" => -32_024}} = JSON.decode!(body)
+      refute Map.has_key?(JSON.decode!(body), "data")
+      {:ok, %Req.Response{status: 200}}
+    end)
   end
 end

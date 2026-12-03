@@ -137,7 +137,7 @@ defmodule TuistWeb.PulseSymptomsLive do
           label={range_label(@params["range"])}
           secondary_text={dgettext("dashboard_pulse", "Period:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={range <- ~w(24h 7d 30d)}
             value={range}
             label={range_label(range)}
@@ -232,15 +232,13 @@ defmodule TuistWeb.PulseSymptomsLive do
               label={sort_label(@sort_by)}
               secondary_text={dgettext("dashboard", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={field <- sorts()}
                 value={field}
                 label={sort_label(field)}
                 patch={sort_patch(assigns, field)}
-                data-selected={@sort_by == field}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@sort_by == field}
+              />
             </.dropdown>
             <.filter_dropdown
               id="symptoms-filter-dropdown"

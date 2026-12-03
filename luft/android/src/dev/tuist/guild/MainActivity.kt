@@ -94,6 +94,9 @@ class MainActivity : Activity() {
     private var scrolledPlace: String? = null
     private var scrollToLatest = false
     private var keepBottomOffset = false
+    /** What the open conversation's latest content was at the last render, and whether it changed while the reader was away from the end. */
+    private var latestMark: String? = null
+    private var unseenActivity = false
     private var presence: Runnable? = null
     /** The inbox's live socket while the threads list shows, and the profile and generation it follows. */
     private var inboxLive: Live? = null
@@ -393,13 +396,22 @@ class MainActivity : Activity() {
         val focusedInput = (currentFocus as? EditText)?.takeIf { it.id == searchInputId || it.id == replyInputId }
         val selection = focusedInput?.selectionStart ?: -1
         // Lounges and DMs re-render as messages and presence arrive; keep the reader where they were.
-        // The threads list reloads as threads change, so it keeps its place too.
+        // The threads list reloads as threads change, so it keeps its place too, and so does an
+        // open thread while the agent answers.
         val place = if (screen == "lounges" || screen == "dms") "$screen/${roomId.orEmpty()}"
-            else if (screen == "threads" && threadId == null && conversation == null) "threads" else null
+            else if (screen == "threads") "threads/${threadId.orEmpty()}" else null
         val previous = lastScroll?.takeIf { place != null && place == scrolledPlace }
         val previousY = previous?.scrollY ?: 0
         val previousBottom = (previous?.getChildAt(0)?.height ?: 0) - previousY
         val atLatest = previous == null || previousBottom - previous.height <= dp(16)
+        // An open thread, lounge or DM: what its newest content is, to notice activity while the reader is away from the end.
+        val chat = releaseSurface == null && (room != null || (screen == "threads" && threadId != null && conversation != null))
+        val mark = if (!chat) null else room?.let { "room/${it.optLong("last_position")}" } ?: conversation?.let { thread ->
+            val messages = thread.optJSONArray("messages").objects()
+            "thread/${messages.size}/${messages.lastOrNull()?.string("content")?.length}/${thread.optBoolean("working")}"
+        }
+        unseenActivity = chat && previous != null && (unseenActivity || (!atLatest && mark != latestMark))
+        latestMark = mark
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (16 * resources.displayMetrics.density).toInt()
@@ -413,7 +425,8 @@ class MainActivity : Activity() {
         root.setBackgroundColor(noora("surface-background-primary"))
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply { addView(content) }
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val scrollArea = FrameLayout(this).apply { addView(scroll, FrameLayout.LayoutParams(-1, -1)) }
+        root.addView(scrollArea, LinearLayout.LayoutParams(-1, 0, 1f))
         if (releaseSurface != null) releaseText(getString(R.string.releases), heading = true)
         else if (screen != "home") text(getString(tabLabel(screen) ?: R.string.previews), 28f)
         if (busy) text(getString(R.string.loading))
@@ -429,15 +442,17 @@ class MainActivity : Activity() {
         // A conversation takes the whole screen, as on iOS; Back returns to the inbox.
         if (releaseSurface == null && !(screen == "threads" && threadId != null) && roomId == null) root.addView(tabBar())
         setContentView(root)
-        // Lounges read like a chat: the newest messages are at the bottom. Follow them only when
-        // the reader was already there or just sent one; earlier messages load above the reader.
+        // Threads, lounges and DMs read like a chat: the newest messages are at the bottom. Follow them
+        // only when the reader was already there or just sent one; earlier messages load above the reader.
         val shown = content
         when {
-            room != null && (scrollToLatest || (atLatest && !keepBottomOffset)) -> scroll.post { scroll.scrollTo(0, shown.height) }
+            chat && (scrollToLatest || (atLatest && !keepBottomOffset)) -> scroll.post { scroll.scrollTo(0, shown.height) }
             keepBottomOffset -> scroll.post { scroll.scrollTo(0, shown.height - previousBottom) }
             previous != null -> scroll.post { scroll.scrollTo(0, previousY) }
         }
         scrollToLatest = false; keepBottomOffset = false
+        if (chat) scrollArea.addView(jumpToLatest(scroll), FrameLayout.LayoutParams(dp(48), dp(48),
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(8) })
         syncLive()
         lastScroll = scroll
         scrolledPlace = place
@@ -532,6 +547,48 @@ class MainActivity : Activity() {
             setColor(noora(if (primary) "button-primary-background" else "button-secondary-background"))
             if (!primary) setStroke(dp(1), noora("surface-border-primary"))
         }
+    }
+
+    /**
+     * A round button over a conversation's bottom edge, shown while its end is out of view, that
+     * scrolls there. A dot in Noora's accent, and its spoken label, mark activity that arrived meanwhile.
+     */
+    private fun jumpToLatest(scroll: ScrollView): View {
+        val dot = View(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(noora("button-primary-background")) }
+            elevation = dp(4).toFloat()
+        }
+        val jump = android.widget.ImageButton(this).apply {
+            setImageDrawable(getDrawable(R.drawable.jump_arrow_downward)!!.mutate().apply { setTint(noora("button-secondary-label")) })
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(noora("button-secondary-background"))
+                setStroke(dp(1), noora("surface-border-primary"))
+            }
+            elevation = dp(3).toFloat()
+            setOnClickListener { scroll.smoothScrollTo(0, scroll.getChildAt(0).height) }
+        }
+        val button = FrameLayout(this).apply {
+            visibility = View.GONE
+            addView(jump, FrameLayout.LayoutParams(-1, -1))
+            addView(dot, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP or Gravity.END).apply { topMargin = dp(4); marginEnd = dp(4) })
+        }
+        fun sync() {
+            if (lastScroll !== scroll) return
+            val atEnd = scroll.getChildAt(0).height - scroll.scrollY - scroll.height <= dp(16)
+            if (atEnd) unseenActivity = false
+            button.visibility = if (atEnd) View.GONE else View.VISIBLE
+            dot.visibility = if (unseenActivity) View.VISIBLE else View.GONE
+            jump.contentDescription = getString(if (unseenActivity) R.string.jump_to_latest_new else R.string.jump_to_latest)
+        }
+        // After render restores the reader's place, which is also posted.
+        scroll.post {
+            sync()
+            scroll.setOnScrollChangeListener { _, _, _, _, _ -> sync() }
+            scroll.getChildAt(0).addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sync() }
+        }
+        return button
     }
 
     // Releases are online-only, ephemeral review surfaces. Never save them in a Bundle or queue mutations.
@@ -1993,7 +2050,7 @@ class MainActivity : Activity() {
         button(R.string.send, primary = true) {
             if (reply.isBlank()) return@button
             call("send_message", JSONObject().put("id", thread.optString("id")).put("content", reply)) { data ->
-                reply = ""; show(data as? JSONObject)
+                reply = ""; scrollToLatest = true; show(data as? JSONObject)
             }
         }
     }

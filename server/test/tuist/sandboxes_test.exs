@@ -320,12 +320,16 @@ defmodule Tuist.SandboxesTest do
 
     test "a create refused for room records no events and, with capacity_wait_ms, waits for room on the same row" do
       account = account_fixture()
+      refused_ref = TuistTestSupport.TelemetryCapture.attach_event_handlers([[:tuist, :sandboxes, :refused]])
       expect(Capacity, :place, 3, fn _ -> {:error, :no_capacity} end)
 
       assert {:error, :no_capacity} = Sandboxes.create_sandbox(account, %{}, capacity_wait_ms: 25)
 
       assert [%Sandbox{state: :error, node_name: nil} = refused] = Sandboxes.list_sandboxes(account)
       assert events(refused) == []
+      # One refusal for the create, however many placements it waited through.
+      assert_received {[:tuist, :sandboxes, :refused], ^refused_ref, %{count: 1}, %{operation: :create}}
+      refute_received {[:tuist, :sandboxes, :refused], ^refused_ref, _measurements, _metadata}
 
       expect(Capacity, :place, 2, fn _ -> {:error, :no_capacity} end)
       expect(Capacity, :place, fn _ -> {:ok, "node-a"} end)

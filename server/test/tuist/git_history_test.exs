@@ -879,10 +879,12 @@ defmodule Tuist.GitHistoryTest do
     test "a truncated listing is asked for again only after the file retention", %{repository: repository} do
       GitHistory.record_listing(repository, "c", [%{path: "Sources/A.swift", git_blob_id: "a1"}], truncated: true)
 
+      now = DateTime.truncate(DateTime.utc_now(), :second)
+      Mimic.stub(DateTime, :utc_now, fn -> now end)
       age_listing(repository, "c", 30)
       assert GitHistory.missing_listings(repository, ["c"]) == []
 
-      age_listing(repository, "c", 90)
+      Mimic.stub(DateTime, :utc_now, fn -> DateTime.add(now, 1, :second) end)
       assert GitHistory.missing_listings(repository, ["c"]) == ["c"]
     end
   end

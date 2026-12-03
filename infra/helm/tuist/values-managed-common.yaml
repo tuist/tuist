@@ -121,6 +121,11 @@ server:
     type: ClusterIP
     port: 80
     targetPort: 8080
+  # The main ingress controller's Pods, listed by the platform chart's
+  # headless Service. Runner Pods share their Pod network, so a private peer
+  # alone must not be enough to speak for a client.
+  trustedProxies:
+    - platform-ingress-nginx-controller-peers.platform.svc.cluster.local
 
   # Once events ingress. gRPC does not go through the main ingress controller
   # or through Cloudflare:
@@ -504,8 +509,6 @@ kuraRuntime:
 
 # Everything below = external. The managed deployment never runs embedded
 # Postgres / ClickHouse / object storage / observability stacks.
-cache:
-  enabled: false
 
 # CloudNativePG-managed in-cluster Postgres for the managed envs. Each
 # env overlay tunes instance count + storage size; the rest of the
@@ -694,13 +697,17 @@ runnersFleet:
     - name: "bundle-26"
       xcodeVersions: ["26.0.1", "26.1.1", "26.3", "26.5", "26.6"]
       pullGiB: 220
-    # `bundle-prerelease` (pre-release Xcodes of any major, built by
-    # runner-image releases from infra/runner-image/profiles.json) renders no
-    # pools yet: its 16 vCPU / 48 GB pool,
-    # `tuist-tuist-runner-pool-macos-ber1-bundle-prerelease-16vcpu-48gb`, is 64
-    # characters, over the 63 a label value takes, and failed the production
-    # deploy on 2026-12-02. 27.3-beta keeps its own pools until the bundle has
-    # a shorter pool name.
+    # Pre-release Xcodes of any major (betas and RCs), apart from the stable
+    # bundles so a new beta rebuilds only this image. While it holds one
+    # Xcode, it is built on that Xcode's own base
+    # (`infra/runner-image/base-xcode-versions.json`), whose beta channel tag
+    # moves with each beta; a second pre-release makes it a chained bundle.
+    # Named `bundle-pre`, not `bundle-prerelease`: the longer key's 16 vCPU /
+    # 48 GB pool name was 64 characters, over the 63 a label value takes, and
+    # failed the production deploy on 2026-12-02. Its pools render, and
+    # replace 27.3-beta's, once a runner image release publishes it.
+    - name: "bundle-pre"
+      xcodeVersions: ["27.3-beta"]
   macosVersions:
     - osVersion: "macos-26"
       productVersion: "26.6.2"

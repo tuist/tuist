@@ -1,4 +1,4 @@
-#if os(iOS) && targetEnvironment(simulator)
+#if os(macOS) || (os(iOS) && targetEnvironment(simulator))
     import Foundation
 
     /// Signed-out fixtures for exercising the actual workspace and settings views.
@@ -9,15 +9,31 @@
             "id": "00000000-0000-4000-8000-000000000001", "name": "Personal preview tools",
             "url": "https://example.invalid/mcp", "auth_method": "oauth", "connected": false,
         ]]
+        private static var secondServers: [[String: Any]] = [[
+            "id": "00000000-0000-4000-8000-000000000002", "name": "Alex's tools",
+            "url": "https://example.invalid/alex/mcp", "auth_method": "none", "connected": true,
+        ]]
         static var requested: Bool {
-            ProcessInfo.processInfo.arguments.contains("-LuftSettingsPreview")
+            #if os(macOS)
+                // Distribution copies never impersonate a signed-in fixture account.
+                guard Bundle.main.object(forInfoDictionaryKey: "LuftPreviewUpdatesEnabled") as? Bool != true else { return false }
+            #endif
+            return ProcessInfo.processInfo.arguments.contains("-LuftSettingsPreview")
         }
 
         static var session: AppSessionView {
-            let personal = ProcessInfo.processInfo.arguments.contains("-LuftPersonalAccount")
+            if ProcessInfo.processInfo.arguments.contains("-LuftSignedOut") {
+                return AppSessionView()
+            }
+            let noOrganizations = ProcessInfo.processInfo.arguments.contains("-LuftNoOrganizations")
+            let personal = noOrganizations || (ProcessInfo.processInfo.arguments.contains("-LuftPersonalAccount")
+                && !ProcessInfo.processInfo.arguments.contains("-LuftOrganizationWorkspace"))
             return AppSessionView(
                 profiles: [AppProfile(
                     id: "preview", server: "https://example.invalid", handle: "preview", email: "preview@example.invalid",
+                    rejected: false, push_enabled: false
+                ), AppProfile(
+                    id: "alex", server: "https://example.invalid", handle: "alex", email: "alex@example.invalid",
                     rejected: false, push_enabled: false
                 )],
                 accounts: [
@@ -39,14 +55,33 @@
                         rejected: false,
                         selected: !personal
                     ),
-                ],
+                    AppAccount(
+                        profile_id: "preview", name: "design", server: "https://example.invalid", handle: "preview",
+                        personal: false, rejected: false, selected: false
+                    ),
+                    AppAccount(
+                        profile_id: "alex", name: "alex-team", server: "https://example.invalid", handle: "alex",
+                        personal: false, rejected: false, selected: false
+                    ),
+                ].filter { $0.personal || !noOrganizations },
                 active_profile_id: "preview", generation: 1,
                 navigation: AppNavigation(tab: .ops, path: "/ops")
             )
         }
 
         static func call(_ operation: String, _ args: [String: Any], view: inout AppSessionView) throws -> [String: Any] {
+            let profileID = args["profile_id"] as? String ?? view.active_profile_id
+            if let profileID, !view.profiles.contains(where: { $0.id == profileID }) {
+                throw unavailable
+            }
             switch operation {
+            case "sign_out":
+                view.profiles.removeAll { $0.id == profileID }
+                view.accounts.removeAll { $0.profile_id == profileID }
+                if view.active_profile_id == profileID {
+                    view.active_profile_id = view.profiles.first?.id
+                }
+                return ["push_unregister_failed": false]
             case "navigate", "select_tab":
                 let path = args["url"] as? String ?? "/\(args["tab"] as? String ?? "ops")"
                 if path == "/threads/new" {
@@ -76,6 +111,18 @@
                 view.generation += 1
                 return [:]
             case "organizations": return ["organizations": []]
+            case "lounges": return ["available": true, "lounges": [], "directs": []]
+            case "palette":
+                let labels = args["labels"] as? [String: String] ?? [:]
+                let query = args["query"] as? String ?? ""
+                let destinations = ["home", "threads", "lounges", "dms", "profile", "ops"].map {
+                    ["kind": "destination", "id": $0, "title": labels[$0] ?? $0, "url": "/\($0)"]
+                }
+                let items = destinations + [
+                    ["kind": "thread", "id": "preview-thread", "title": "Review navigation", "url": "/threads/preview-thread"],
+                    ["kind": "action", "id": "new_conversation", "title": "New conversation", "url": "/threads/new"],
+                ]
+                return ["items": items.filter { query.isEmpty || ($0["title"] ?? "").localizedCaseInsensitiveContains(query) }]
             case "cached_threads", "threads":
                 return ["available": true, "threads": [
                     ["id": "preview-thread", "title": "Review navigation", "section": "in_progress", "state": "running"],
@@ -86,26 +133,38 @@
                     "id": "preview-thread", "title": "Review navigation", "working": false, "state": "completed",
                     "messages": [[
                         "id": "preview-message", "role": "assistant",
-                        "content": "Simulated thread — no account or connection. Personal settings belong in the sidebar.",
+                        "content": "Simulated thread — no account or connection.",
                     ]],
                 ]
             case "snooze_options": return ["options": []]
             case "ai_subscriptions":
-                return ["subscriptions": [["provider": "chatgpt", "connected": false, "login_available": false]]]
+                return ["subscriptions": [["provider": "chatgpt", "connected": profileID == "alex", "login_available": false]]]
             case "mcp_servers":
+                if args["account_handle"] as? String == "alex-team", profileID != "alex" {
+                    throw unavailable
+                }
                 let organization = args["account_handle"] != nil
-                if !organization { return ["servers": personalServers] }
+                if !organization {
+                    return ["servers": profileID == "alex" ? secondServers : personalServers]
+                }
                 return ["servers": [[
                     "id": "00000000-0000-4000-8000-000000000001",
-                    "name": organization ? "Shared preview tools" : "Personal preview tools",
+                    "name": args["account_handle"] as? String == "example" ? "Shared preview tools" : "Design preview tools",
                     "url": "https://example.invalid/mcp", "connected": true,
                 ]]]
             case "add_mcp_server":
+                guard let value = args["url"] as? String, let url = URL(string: value),
+                      url.scheme == "https", url.host != nil
+                else { throw AppClientError(message: "Enter the server's HTTPS URL.") }
                 let server: [String: Any] = [
                     "id": UUID().uuidString, "name": "Discovered preview tools",
                     "url": args["url"] as? String ?? "", "auth_method": "none", "connected": true,
                 ]
-                personalServers.append(server)
+                if profileID == "alex" {
+                    secondServers.append(server)
+                } else {
+                    personalServers.append(server)
+                }
                 return ["server": server]
             case "authorize_mcp_server":
                 if let index = personalServers.firstIndex(where: { $0["id"] as? String == args["id"] as? String }) {
@@ -113,14 +172,22 @@
                 }
                 return [:]
             case "remove_mcp_server":
-                personalServers.removeAll { $0["id"] as? String == args["id"] as? String }
+                if profileID == "alex" {
+                    secondServers.removeAll { $0["id"] as? String == args["id"] as? String }
+                } else {
+                    personalServers.removeAll { $0["id"] as? String == args["id"] as? String }
+                }
                 return [:]
             case "prompts":
-                guard args["account_handle"] as? String == "example" else {
+                guard let handle = args["account_handle"] as? String, ["example", "design", "alex-team"].contains(handle),
+                      handle != "alex-team" || profileID == "alex"
+                else {
                     throw AppClientError(message: "Prompt not found in this organization.")
                 }
                 return ["prompts": [[
-                    "name": "ship", "title": "Ship", "body": "Simulated organization prompt", "standard": true,
+                    "name": handle == "example" ? "ship" : "review",
+                    "title": handle == "example" ? "Ship" : "Review",
+                    "body": "Simulated organization prompt", "standard": true,
                 ]], "can_edit": false]
             case "presence", "presence_disconnect", "flush_outbox": return [:]
             default: throw unavailable

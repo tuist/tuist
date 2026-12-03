@@ -1544,4 +1544,97 @@ defmodule Tuist.GitHistory.FileChangesTest do
       assert changes(repository, "c") == %{}
     end
   end
+
+  describe "a commit uploaded as a diff" do
+    defp upload(repository, sha, base, diff) do
+      entries =
+        Enum.map(diff, fn
+          {path, {"D", _blob, _mode}} -> %{path: path, status: "D", git_blob_id: "", mode: 0}
+          {path, {status, blob, mode}} -> %{path: path, status: status, git_blob_id: blob, mode: mode}
+        end)
+
+      result = GitHistory.record_upload(repository, sha, entries, base)
+      settle()
+      result
+    end
+
+    defp uploaded_tree(repository, sha), do: Map.new(GitHistory.commit_files(repository, sha), &{&1.path, &1.git_blob_id})
+
+    test "gives the base's files with the diff applied, its modes included", %{repository: repository} do
+      commits(repository, [{"a", []}, {"b", ["a"]}])
+      head(repository, "main", "b")
+      list(repository, "a", %{"A.swift" => "a1", "B.swift" => "b1", "run.sh" => "r1"})
+
+      assert upload(repository, "b", "a", %{
+               "A.swift" => {"M", "a2", @mode},
+               "B.swift" => {"D", "", 0},
+               "C.swift" => {"A", "c1", @executable},
+               "run.sh" => {"M", "r1", @executable}
+             }) == :written
+
+      assert files(repository, "b") == %{
+               "A.swift" => {"a2", @mode},
+               "C.swift" => {"c1", @executable},
+               "run.sh" => {"r1", @executable}
+             }
+
+      assert GitHistory.listing_complete?(repository, "b")
+      assert GitHistory.missing_listings(repository, ["b"]) == []
+      assert listing(repository, "b").files_count == 3
+      assert repository |> GitHistory.changed_files("a", "b") |> Enum.map(& &1.path) == ["A.swift", "B.swift", "C.swift"]
+    end
+
+    test "takes diffs past one request parameter", %{repository: repository} do
+      commits(repository, [{"a", []}, {"b", ["a"]}])
+      head(repository, "main", "b")
+      prefix = String.duplicate("deeply/nested/directory/", 4)
+      base = Map.new(1..20_000, &{"#{prefix}File#{&1}.swift", "a#{&1}"})
+      list(repository, "a", base)
+
+      diff = Map.new(1..20_000, &{"#{prefix}File#{&1}.swift", {"M", "b#{&1}", @mode}})
+      assert upload(repository, "b", "a", diff) == :written
+      assert uploaded_tree(repository, "b") == Map.new(1..20_000, &{"#{prefix}File#{&1}.swift", "b#{&1}"})
+      assert length(GitHistory.changed_files(repository, "a", "b")) == 20_000
+      assert map_size(GitHistory.blobs_at(repository, "b", Map.keys(base))) == 20_000
+    end
+
+    test "is rejected when it doesn't apply, and the tree is taken instead", %{repository: repository} do
+      commits(repository, [{"a", []}, {"b", ["a"]}])
+      head(repository, "main", "b")
+      list(repository, "a", %{"A.swift" => "a1"})
+
+      # Adds a path the base has.
+      assert upload(repository, "b", "a", %{"A.swift" => {"A", "a2", @mode}}) == :rejected
+      assert GitHistory.missing_listings(repository, ["b"]) == ["b"]
+      refute GitHistory.listing_complete?(repository, "b")
+
+      tree = [%{path: "A.swift", git_blob_id: "a2", mode: @mode}]
+      assert GitHistory.record_upload(repository, "b", tree) == :written
+      assert uploaded_tree(repository, "b") == %{"A.swift" => "a2"}
+    end
+
+    test "is rejected once the base's files are no longer known", %{repository: repository} do
+      commits(repository, [{"a", []}, {"b", ["a"]}])
+      head(repository, "main", "b")
+      assert upload(repository, "b", "a", %{"A.swift" => {"M", "a2", @mode}}) == :rejected
+      assert GitHistory.missing_listings(repository, ["b"]) == ["b"]
+    end
+
+    test "is offered bases: written ancestors nearest first, then commits sharing a parent", %{repository: repository} do
+      # main: a - b - c; the pull request's head h forks at a; m1 merges h into b,
+      # m2 merges h into c (the base branch moved).
+      commits(repository, [{"a", []}, {"b", ["a"]}, {"c", ["b"]}, {"h", ["a"]}, {"m1", ["b", "h"]}, {"m2", ["c", "h"]}])
+      head(repository, "main", "c")
+      head(repository, "feature", "h")
+      list(repository, "a", %{"A.swift" => "a1"})
+      list(repository, "b", %{"A.swift" => "a2"})
+      assert upload(repository, "m1", "b", %{"H.swift" => {"A", "h1", @mode}}) == :written
+
+      # `c` and `h` aren't written; `a` and `b` are both two commits away
+      # (ties by SHA), and `m1` shares the head `h` with `m2`.
+      assert FileChanges.bases(repository, "m2") == ["a", "b", "m1"]
+      # A commit the graph doesn't have yet is placed by its parents.
+      assert FileChanges.bases(repository, "m3", ["c", "h"]) == ["a", "b", "m1"]
+    end
+  end
 end

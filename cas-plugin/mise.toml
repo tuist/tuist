@@ -1,15 +1,14 @@
 [tools]
-# llvm-tools reads the coverage profiles `tuist cargo nextest run` records.
+# llvm-tools reads the coverage profiles `tuist cargo test` records.
 rust = { version = "1.94.1", profile = "default", components = "clippy,rustfmt,llvm-tools" }
-# A canary: no stable release has coverage-based test selection for `tuist cargo nextest run` yet
-# (first in 4.220.0-canary.43). Move to stable once one does.
-tuist = "4.220.0-canary.51"
-"aqua:nextest-rs/nextest/cargo-nextest" = "0.9.152"
+# A canary: no stable release has per-test coverage evidence for plain `tuist cargo test` yet
+# (first in 4.220.0-canary.53). Move to stable once one does.
+tuist = "4.220.0-canary.62"
 
 [tasks.build]
 description = "Build the release cas-plugin dylib and tuist-cas-proxy binary for the host arch"
 run = "tuist cargo build --locked --release --lib --bin tuist-cas-proxy"
 
 [tasks.test]
-description = "Run the cas-plugin tests with nextest, reporting their results and coverage to Tuist and skipping the tests a change can't affect"
-run = "tuist cargo nextest run --locked --no-fail-fast"
+description = "Run the cas-plugin tests, reporting their results and coverage to Tuist and skipping the tests a change can't affect"
+run = "tuist cargo test --locked --no-fail-fast"

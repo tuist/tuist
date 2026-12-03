@@ -158,6 +158,7 @@ defmodule Tuist.MixProject do
       # responses. Revert to a Hex version once the fix is released.
       {:emcp, github: "addstar34/emcp", ref: "c687e279cf4f550f69934549a1303312ed3a23b5", override: true},
       {:ex_json_schema, "~> 0.11.5"},
+      {:jsv, "~> 0.27"},
       {:ua_parser, "~> 1.8"},
       {:money, "~> 1.15"},
       {:image, "~> 0.60"},

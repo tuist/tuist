@@ -297,6 +297,25 @@ defmodule Tuist.Kura.RunnerCacheTest do
     assert server_regions(account) == []
   end
 
+  test "keeps a site's node without traffic while the account's jobs still run at the site" do
+    stub(Tuist.Environment, :kura_available_region_ids, fn -> ["ber1-runners"] end)
+    with_site_jobs = account_with_profiles([:macos], site_job: false)
+    without_site_jobs = account_with_profiles([:macos], site_job: false)
+    rollups = Enum.map([with_site_jobs, without_site_jobs], &served_hits(&1, "ber1-runners", Date.utc_today()))
+
+    assert :ok = RunnerCache.reconcile()
+    assert server_regions(with_site_jobs) == ["ber1-runners"]
+    assert server_regions(without_site_jobs) == ["ber1-runners"]
+
+    Enum.each(rollups, &Repo.update!(Ecto.Changeset.change(&1, date: Date.add(Date.utc_today(), -8))))
+    claimed_job(with_site_jobs, @site_macos_pool, site: "ber1", workflow_run_id: System.unique_integer([:positive]))
+    claimed_job(without_site_jobs, @rented_macos_pool, workflow_run_id: System.unique_integer([:positive]))
+    assert :ok = RunnerCache.reconcile()
+
+    assert server_regions(with_site_jobs) == ["ber1-runners"]
+    assert server_regions(without_site_jobs) == []
+  end
+
   test "keeps a site's nodes when its traffic cannot be read" do
     stub(Tuist.Environment, :kura_available_region_ids, fn -> ["ber1-runners"] end)
     account = account_with_profiles([:macos], site_job: false)

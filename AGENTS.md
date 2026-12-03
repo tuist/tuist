@@ -12,7 +12,6 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 | [cli/](cli/AGENTS.md) | Swift CLI, project generation, caching, and server client |
 | [server/](server/AGENTS.md) | Phoenix application, analytics, and native build/test processors |
 | [codebase-search/](codebase-search/AGENTS.md) | Bounded hosted source-code search |
-| [cache/](cache/AGENTS.md) | Cache service |
 | [registry/](registry/AGENTS.md) | Stateless package registry read frontend |
 | [pulse/](pulse/AGENTS.md) | Pulse, Tuist's observability database |
 | [kura/](kura/AGENTS.md) | Rust distributed cache mesh |
@@ -61,7 +60,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 
 Use conventional commits with the affected subsystem as scope, for example
 `fix(cli): resolve cache artifact upload issue`. Established scopes are `app`,
-`android`, `server`, `atlas`, `codebase-search`, `cache`, `registry`, `code`,
+`android`, `server`, `atlas`, `codebase-search`, `registry`, `code`,
 `slack`, `pulse`, `kura`, `luft-server`, `cli`, `tuist-ex`, `noora`, `condukt`, `skills`, `search`, `status`,
 `grafana-datasource`, `docs`, and `handbook`.
 

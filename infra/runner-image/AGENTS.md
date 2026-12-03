@@ -756,7 +756,7 @@ Active profiles are the single source of truth in
 
 ```json
 // infra/runner-image/profiles.json
-["27.3-beta", "bundle-27", "bundle-27-macos-27", "bundle-26", "bundle-prerelease", ...]   // newest first
+["27.3-beta", "bundle-27", "bundle-27-macos-27", "bundle-26", "bundle-pre", ...]   // newest first
 ```
 
 Beta entries follow the `<major>.<minor>-beta` shape (matching the
@@ -795,11 +795,11 @@ routes only accounts on the server's `runner_xcode_bundle_rollout` flag, so
 its Xcodes keep their own profiles and pools until the flag is dropped.
 Every Tahoe Xcode is in a bundle: bundle-27 (27.0-27.2), bundle-26 (26.0.1,
 26.1.1, 26.3, 26.5, 26.6; five Xcodes on a 330 GB disk) and
-bundle-prerelease (betas and RCs of any major). While bundle-prerelease
+bundle-pre (betas and RCs of any major). While bundle-pre
 holds one Xcode, `base-xcode-versions.json` builds it on that Xcode's own
 base (`27.3-beta`, whose channel tag moves with each beta, so a new beta
 rebuilds it with no repo edit); a second pre-release makes it a chained
-bundle on `macos-tahoe-xcode:bundle-prerelease`. Other jobs on a bundle keep its
+bundle on `macos-tahoe-xcode:bundle-pre`. Other jobs on a bundle keep its
 default Xcode (the last one it added). The rack image cache's `prewarm`
 accepts bundle names (`bundle-27`) as well as catalog Xcodes. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the

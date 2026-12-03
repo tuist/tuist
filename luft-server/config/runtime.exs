@@ -3,6 +3,20 @@ import Config
 config :luft_server, dns_cluster_query: System.get_env("DNS_CLUSTER_QUERY")
 config :luft_server, git_endpoint: System.get_env("LUFT_GIT_ENDPOINT")
 
+# Dedicated keys for stored credentials, newest first, comma-separated
+# (`LuftServer.CredentialEncryption`). Unset, credentials use SECRET_KEY_BASE.
+credential_encryption_keys =
+  "CREDENTIAL_ENCRYPTION_KEYS"
+  |> System.get_env("")
+  |> String.split(",", trim: true)
+  |> Enum.map(&String.trim/1)
+
+if Enum.any?(credential_encryption_keys, &(byte_size(&1) < 32)) do
+  raise "every CREDENTIAL_ENCRYPTION_KEYS key must be at least 32 bytes (mix phx.gen.secret)."
+end
+
+config :luft_server, credential_encryption_keys: credential_encryption_keys
+
 if System.get_env("PHX_SERVER") do
   config :luft_server, LuftServerWeb.Endpoint, server: true
 end

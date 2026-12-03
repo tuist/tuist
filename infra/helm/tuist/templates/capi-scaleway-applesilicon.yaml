@@ -904,6 +904,9 @@ spec:
             - --tailscale-egress-namespace={{ .Values.macosFleet.tailscaleEgress.namespace }}
             - --tailscale-egress-magicdns-suffix={{ required "macosFleet.tailscaleEgress.magicDNSSuffix is required when tailscaleEgress.enabled" .Values.macosFleet.tailscaleEgress.magicDNSSuffix }}
             - --tailscale-egress-proxy-tags={{ required "macosFleet.tailscaleEgress.proxyTags is required when tailscaleEgress.enabled" .Values.macosFleet.tailscaleEgress.proxyTags }}
+            {{- if .Values.macosFleet.sandboxPortRelay }}
+            - --sandbox-port-relay
+            {{- end }}
             {{- end }}
             {{- if .Values.macosFleet.adoptPoolPrefix }}
             # Orphan-reclaim sweep + delete-path pool-prefix fallback.

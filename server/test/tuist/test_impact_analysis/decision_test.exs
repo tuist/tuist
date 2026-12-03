@@ -1,12 +1,14 @@
 defmodule Tuist.TestImpactAnalysis.DecisionTest do
   use TuistTestSupport.Cases.DataCase, async: false
 
-  alias Tuist.TestImpactAnalysis.Candidate
+  alias Tuist.IngestRepo
+  alias Tuist.Repo
+  alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Carry
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Runs
-  alias Tuist.TestImpactAnalysis.Snapshots
   alias Tuist.Tests.Coverage.Reported
+  alias Tuist.Tests.Selections
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
   alias TuistTestSupport.Fixtures.ProjectsFixtures
@@ -98,34 +100,29 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
   defp decide(project, head_sha, changed_files, baseline_sha \\ "c1") do
     {:ok, %{run: run}} = Runs.create(project, params(head_sha, changed_files, baseline_sha))
     %{tests: tests} = Decision.stored(project.id, run.id)
-
-    result = %{
-      decisions: Map.new(tests, &{&1.test_case_id, &1}),
-      evidence: tests |> Enum.map(& &1.evidence_snapshot_id) |> Enum.uniq()
-    }
-
-    {run, result}
+    {run, %{decisions: Map.new(tests, &{&1.test_case_id, &1})}}
   end
 
-  # Each test's `{decision, reason}` by name, named from the checkpoint at
-  # `sha`.
-  defp by_name(project, %{decisions: decisions}, sha \\ "c1") do
-    snapshot = Snapshots.at(project.id, sha, "App", "")
-    tests = Candidate.evaluate(project.id, snapshot, [])
-    named = Snapshots.names(project.id, snapshot, Enum.map(tests, & &1.idx))
-    names = Map.new(tests, &{&1.test_case_id, named[&1.idx].name})
+  # Each test's `{decision, reason}` by name.
+  defp by_name(%{decisions: decisions}), do: Map.new(decisions, fn {_id, d} -> {d.name, {d.decision, d.reason}} end)
 
-    Map.new(decisions, fn {id, d} -> {names[id], {d.decision, d.reason}} end)
+  defp count(project, table) do
+    [[count]] =
+      IngestRepo.query!("SELECT count() FROM #{table} FINAL WHERE project_id = {project_id:Int64}", %{
+        project_id: project.id
+      }).rows
+
+    count
   end
 
-  test "a full run writes a checkpoint that decides each test with its reason", %{project: project} do
+  test "a full run's evidence decides each test with its reason", %{project: project} do
     {_run, result} = decide(project, "c2", [changed("Sources/Math.swift", "m2"), changed("Sources/Zeta.swift", "z2", [])])
 
     # The changed file that selected it, and none for a test no file decided.
     assert result.decisions |> Map.values() |> Enum.map(& &1.matched_path) |> Enum.frequencies() ==
              %{"Sources/Math.swift" => 1, nil => 4}
 
-    assert by_name(project, result) == %{
+    assert by_name(result) == %{
              "testAdd()" => {:selected, :impacted},
              "testSub()" => {:skipped, :unaffected},
              "testUpper()" => {:skipped, :unaffected},
@@ -137,7 +134,7 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
   test "selects a changed test file's whole suite, and nothing for a file only an older client's target scope includes",
        %{project: project} do
     {_run, result} = decide(project, "c2", [changed(@test_file, "t2")])
-    decisions = by_name(project, result)
+    decisions = by_name(result)
     # testSub() never executed the test file; its suite did.
     assert decisions["testAdd()"] == {:selected, :test_file_changed}
     assert decisions["testSub()"] == {:selected, :test_file_changed}
@@ -146,13 +143,13 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     # The baseline's run sent a `target` scope holding Boot.swift, as older
     # clients do: it's dropped, so Boot.swift is in no evidence.
     {_run, result} = decide(project, "c3", [changed("Sources/Boot.swift", "b2", ["CoreTests"])])
-    assert by_name(project, result)["testCore()"] == {:skipped, :unaffected}
-    assert by_name(project, result)["testAdd()"] == {:skipped, :unaffected}
+    assert by_name(result)["testCore()"] == {:skipped, :unaffected}
+    assert by_name(result)["testAdd()"] == {:skipped, :unaffected}
 
     # Only a tracked pattern makes a file no evidence includes run anything.
     {_run, result} = decide(project, "c4", [changed("Resources/Image.png", "i2", ["CoreTests"])])
 
-    assert by_name(project, result) == %{
+    assert by_name(result) == %{
              "testAdd()" => {:skipped, :unaffected},
              "testSub()" => {:skipped, :unaffected},
              "testUpper()" => {:skipped, :unaffected},
@@ -164,14 +161,14 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
   # 5,000 paths of 250 bytes are 1.3 MB, ten times what open-source
   # ClickHouse accepts in one parameter by default.
   test "reads a diff of long paths in parameters ClickHouse accepts", %{project: project} do
-    snapshot = Snapshots.at(project.id, "c1", "App", "")
-    deep = for i <- 1..5_000, do: changed("Sources/#{String.duplicate("Deep/", 46)}File#{i}'s.swift", "d#{i}", [])
-    tests = Candidate.evaluate(project.id, snapshot, deep ++ [changed("Sources/Math.swift", "m2")])
+    deep = for i <- 1..4_999, do: changed("Sources/#{String.duplicate("Deep/", 46)}File#{i}'s.swift", "d#{i}", [])
+    {_run, result} = decide(project, "c2", deep ++ [changed("Sources/Math.swift", "m2")])
 
-    assert tests |> Enum.reject(&(&1.reason == :unaffected)) |> Enum.map(& &1.reason) |> Enum.sort() == [
-             :impacted,
-             :no_evidence
-           ]
+    assert result.decisions
+           |> Map.values()
+           |> Enum.reject(&(&1.reason == :unaffected))
+           |> Enum.map(& &1.reason)
+           |> Enum.sort() == [:impacted, :no_evidence]
   end
 
   test "decides nothing, without a diff, when hashing skipped every module", %{project: project} do
@@ -183,13 +180,13 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
   end
 
   # A run's fold at its creation comes before its results are processed:
-  # a checkpoint written then would hold no tests, and its id would stop the
-  # fold after processing from writing the real one.
-  test "writes no snapshot for a run whose results aren't processed yet", %{project: project, account: account} do
+  # a baseline written then would hold no tests.
+  test "records nothing for a run whose results aren't processed yet", %{project: project, account: account} do
     id = UUIDv7.generate()
     attrs = %{id: id, git_commit_sha: "c2", test_modules: []}
+    confirmations = count(project, "test_evidence_confirmations")
     CoverageFixtures.run_with_coverage(project, account, files(), attrs)
-    assert Snapshots.at(project.id, "c2", "App", "") == nil
+    assert Repo.get_by(Baseline, project_id: project.id, commit_sha: "c2") == nil
 
     modules = [
       %{
@@ -201,34 +198,31 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     ]
 
     CoverageFixtures.run_with_coverage(project, account, files(), %{attrs | test_modules: modules})
-    assert %{checkpoint: %{tests_count: 1}} = Snapshots.at(project.id, "c2", "App", "")
+    assert %{test_run_ids: [^id]} = Repo.get_by(Baseline, project_id: project.id, commit_sha: "c2")
+    # Without evidence of its own, testAdd() records no confirmation.
+    assert count(project, "test_evidence_confirmations") == confirmations
   end
 
   test "a later full run that ran the same lines points to the line sets already stored",
        %{project: project, account: account} do
-    count = fn table ->
-      [[count]] =
-        Snapshots.query!("SELECT count() FROM #{table} FINAL WHERE project_id = {project_id:Int64}", %{
-          project_id: project.id
-        })
-
-      count
-    end
-
-    sets = count.("test_impact_line_sets")
-    refs = count.("test_impact_snapshot_lines")
+    sets = count(project, "test_impact_line_sets")
+    confirmations = count(project, "test_evidence_confirmations")
+    versions = count(project, "test_evidence_versions")
 
     # Math.swift's content changed without changing the lines the tests ran.
     full_run(project, account, "c2", files(%{"Sources/Math.swift" => "m2"}))
 
-    assert %{checkpoint: %{commit_sha: "c2"}} = Snapshots.at(project.id, "c2", "App", "")
-    assert count.("test_impact_line_sets") == sets
-    assert count.("test_impact_snapshot_lines") == 2 * refs
+    assert %{commit_sha: "c2"} = Repo.get_by(Baseline, project_id: project.id, commit_sha: "c2")
+    assert count(project, "test_impact_line_sets") == sets
+    assert count(project, "test_evidence_confirmations") == 2 * confirmations
+    # Only testAdd() executed Math.swift: it alone has a new version.
+    assert count(project, "test_evidence_versions") == versions + 1
   end
 
   test "a changed file no evidence includes selects nothing, so the branch's previous run decides what it ran",
        %{project: project, account: account} do
     # Both pushes change Math.swift and add an image no evidence includes.
+    CoverageFixtures.seed_listing(account, "c2", @paths ++ ["Package.resolved"])
     changes = [changed("Sources/Math.swift", "m2"), changed("Resources/Image.png", "i1")]
 
     {:ok, %{run: previous_run}} = Runs.create(project, params("c2", changes))
@@ -262,9 +256,8 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     })
 
     {_run, result} = decide(project, "c3", changes)
-    assert %{overlay: %{commit_sha: "c2"}} = Snapshots.at(project.id, "c2", "App", "")
 
-    assert by_name(project, result) == %{
+    assert by_name(result) == %{
              # The previous run ran it with the same Math.swift; the image no
              # evidence includes doesn't select it.
              "testAdd()" => {:skipped, :unaffected},
@@ -275,10 +268,12 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
            }
   end
 
-  test "a failure at a newer baseline stands against older evidence the branch's overlay keeps",
+  test "a failure at a newer baseline stands against an older pass over the same files",
        %{project: project, account: account} do
     CoverageFixtures.seed_history(account, [CoverageFixtures.commit("p1", ["c1"], 5)])
-    CoverageFixtures.seed_listing(account, "c2", @paths ++ ["Package.resolved"])
+    # Every run's client uploads its commit's listing, which tells whether
+    # its tracked files are the baseline's.
+    for sha <- ~w(c2 p1), do: CoverageFixtures.seed_listing(account, sha, @paths ++ ["Package.resolved"])
     test_case = fn name, suite, status -> %{name: name, test_suite_name: suite, status: status, duration: 10} end
 
     scope = fn suite, name, files ->
@@ -354,54 +349,46 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     })
 
     {run, result} = decide(project, "c3", previous, "c2")
-    assert length(result.evidence) == 2
 
-    assert by_name(project, result, "c2") == %{
+    assert by_name(result) == %{
              # Ran on the previous push's tree, with the same Math.swift.
              "testAdd()" => {:skipped, :unaffected},
              "testDiv()" => {:selected, :impacted},
              "testSub()" => {:skipped, :unaffected},
-             # The overlay's pass is c1's, older than c2's failure.
+             # Its pass over the same files at c1 is older than c2's failure.
              "testUpper()" => {:selected, :failed_last_run},
              "sum()" => {:selected, :no_evidence},
              "testCore()" => {:skipped, :unaffected}
            }
 
-    # The skip list is read in c2's numbering, not the overlay's c1 one.
-    snapshot = Snapshots.at(project.id, "c2", "App", "")
-    tests = Candidate.evaluate(project.id, snapshot, [])
-    named = Snapshots.names(project.id, snapshot, Enum.map(tests, & &1.idx))
-    names = Map.new(tests, &{&1.test_case_id, named[&1.idx].name})
-
-    assert project.id |> Carry.skipped_tests(run.id) |> Enum.map(&names[&1.test_case_id]) |> Enum.sort() ==
+    assert project.id |> Carry.skipped_tests(run.id) |> Enum.map(& &1.name) |> Enum.sort() ==
              ["testAdd()", "testCore()", "testSub()"]
   end
 
-  test "lists the files a test depends on in a snapshot", %{project: project} do
-    snapshot = Snapshots.at(project.id, "c1", "App", "")
-    tests = Candidate.evaluate(project.id, snapshot, [])
-    named = Snapshots.names(project.id, snapshot, Enum.map(tests, & &1.idx))
-    names = Map.new(tests, &{named[&1.idx].name, &1.test_case_id})
+  test "lists the files a test depends on at its run's baseline", %{project: project} do
+    {run, result} = decide(project, "c2", [changed("Sources/Math.swift", "m2")])
+    {:ok, run} = Tuist.TestImpactAnalysis.Storage.get_run(project.id, run.id)
+    ids = Map.new(result.decisions, fn {id, d} -> {d.name, id} end)
+    paths = &Selections.baseline_covered_paths(run, %{test_case_id: ids[&1]})
 
-    assert Snapshots.test_files(project.id, snapshot, names["testAdd()"]) == [
-             %{path: "Sources/Math.swift"},
-             %{path: @test_file}
-           ]
-
+    assert paths.("testAdd()") == ["Sources/Math.swift", @test_file]
+    # Its suite's test file, which testAdd() executed.
+    assert paths.("testSub()") == ["Sources/Sub.swift", @test_file]
     # The older client's target scope over Boot.swift isn't read.
-    assert Snapshots.test_files(project.id, snapshot, names["testCore()"]) == [%{path: "Sources/Core.swift"}]
-
-    assert Snapshots.test_files(project.id, snapshot, Ecto.UUID.generate()) == nil
+    assert paths.("testCore()") == ["Sources/Core.swift"]
+    assert paths.("sum()") == []
   end
 
   test "skips what the branch's previous run already ran against the same files, and not what it left stale",
        %{project: project, account: account} do
     # c2 changes Math.swift and Strings.swift; its selective run executes
     # testAdd() and sum(), which records no evidence.
+    CoverageFixtures.seed_listing(account, "c2", @paths ++ ["Package.resolved"])
     previous = [changed("Sources/Math.swift", "m2"), changed("Sources/Strings.swift", "s2")]
     {:ok, %{run: impact_run}} = Runs.create(project, params("c2", previous))
+    c2_blobs = %{"Sources/Math.swift" => "m2", "Sources/Strings.swift" => "s2"}
 
-    CoverageFixtures.run_with_coverage(project, account, files(), %{
+    CoverageFixtures.run_with_coverage(project, account, files(c2_blobs), %{
       git_commit_sha: "c2",
       git_branch: "feature",
       partial: true,
@@ -433,27 +420,18 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
       }
     })
 
-    # The overlay ends with the checkpoint it numbers its tests by.
-    {overlay, checkpoint} =
-      Snapshots.latest_branch_overlay(project.id, "feature", %{scheme: "App", platform: ""}, "c3", DateTime.utc_now())
-
-    assert DateTime.compare(overlay.expires_at, checkpoint.expires_at) != :gt
-
-    # A second full run at c1 writes c1 a newer checkpoint; the overlay
-    # keeps the one it was written against.
+    # A second full run at c1 makes c1 a newer baseline.
     full_run(project, account, "c1", files())
 
     # c3 carries the same two blobs and changes Sub.swift too.
     {_run, result} = decide(project, "c3", previous ++ [changed("Sources/Sub.swift", "b3")])
 
-    assert length(result.evidence) == 2
-
-    assert by_name(project, result) == %{
+    assert by_name(result) == %{
              # Ran on c2's tree with Math.swift at m2 and passed.
              "testAdd()" => {:skipped, :unaffected},
-             # Sub.swift changed since both candidates.
+             # Sub.swift changed since every run of it.
              "testSub()" => {:selected, :impacted},
-             # c2 didn't run it although Strings.swift changed: stale there.
+             # c2 didn't run it, and Strings.swift changed.
              "testUpper()" => {:selected, :impacted},
              # c2 ran it, but without evidence it's still unknown what it executed.
              "sum()" => {:selected, :no_evidence},
@@ -467,7 +445,7 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     test_case = fn name, suite -> %{name: name, test_suite_name: suite, status: "success", duration: 10} end
 
     # c2 changes Math.swift, now two lines, and Strings.swift; its selective
-    # run executes only testAdd(), over both lines, so the overlay replaces it.
+    # run executes only testAdd(), over both lines.
     previous = [changed("Sources/Math.swift", "m2"), changed("Sources/Strings.swift", "s2")]
     {:ok, %{run: previous_run}} = Runs.create(project, params("c2", previous))
     c2_blobs = %{"Sources/Math.swift" => "m2", "Sources/Strings.swift" => "s2"}
@@ -502,7 +480,7 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
     # c3 changes Sub.swift too. testAdd() is skipped through c2's run, where
     # it ran over Math.swift at m2, and testCore() through the baseline.
     {run, result} = decide(project, "c3", previous ++ [changed("Sources/Sub.swift", "b3")])
-    assert %{"testAdd()" => {:skipped, :unaffected}, "testCore()" => {:skipped, :unaffected}} = by_name(project, result)
+    assert %{"testAdd()" => {:skipped, :unaffected}, "testCore()" => {:skipped, :unaffected}} = by_name(result)
 
     c3_files = with_math.(files(Map.put(c2_blobs, "Sources/Sub.swift", "b3"), 0), 0)
 
@@ -534,20 +512,5 @@ defmodule Tuist.TestImpactAnalysis.DecisionTest do
              "Sources/Core.swift" => [[1, 1]],
              "Sources/Math.swift" => [[1, 2]]
            }
-  end
-
-  describe "compose/3" do
-    test "keeps the paths whose blobs differ between the two trees" do
-      previous = [changed("A", "a2"), changed("B", "b2"), %{path: "C", status: "D", blob: "", affected_modules: []}]
-      between = [%{path: "D", from: "d1", to: "d2"}, %{path: "B", from: "b1", to: "b1"}]
-      current = [changed("A", "a2"), changed("B", "b3")]
-
-      assert previous |> Decision.compose(between, current) |> Enum.map(&{&1.path, &1.status, &1.blob}) == [
-               # B moved on; C was deleted only in the previous tree; D changed between the checkpoints.
-               {"B", "M", "b3"},
-               {"C", "M", nil},
-               {"D", "M", "d2"}
-             ]
-    end
   end
 end

@@ -7,6 +7,8 @@ defmodule LuftServerWeb.MCPServersControllerTest do
   alias LuftServer.MCPServers.Server
   alias LuftServer.NativeAuth
   alias LuftServer.Repo
+  alias LuftServer.Threads.Participant
+  alias LuftServer.Threads.Thread
 
   setup do
     Req.Test.set_req_test_to_shared()
@@ -256,6 +258,68 @@ defmodule LuftServerWeb.MCPServersControllerTest do
     refute inspect(events) =~ "the-code"
   end
 
+  test "a person shares their own server with a thread they can read, and stops sharing it",
+       %{bearer: bearer} do
+    thread = thread(owner_id: 1, account_id: 100)
+    base = "/api/accounts/team/threads/#{thread.id}/mcp-servers"
+
+    %{"server" => %{"id" => id}} =
+      authorized(bearer)
+      |> post("/api/me/mcp-servers", %{url: "https://mcp.example/mcp"})
+      |> json_response(200)
+
+    %{"server" => %{"id" => team_id}} =
+      authorized(bearer)
+      |> post("/api/accounts/team/mcp-servers", %{url: "https://mcp.example/mcp"})
+      |> json_response(200)
+
+    assert %{"servers" => [%{"id" => ^id, "shared" => false}]} =
+             authorized(bearer) |> get(base) |> json_response(200)
+
+    assert authorized(bearer) |> put(base <> "/#{id}/share") |> response(204)
+    # Sharing again changes nothing.
+    assert authorized(bearer) |> put(base <> "/#{id}/share") |> response(204)
+
+    assert %{"servers" => [%{"id" => ^id, "shared" => true}]} =
+             authorized(bearer) |> get(base) |> json_response(200)
+
+    # An organization's server isn't the person's to share.
+    assert authorized(bearer) |> put(base <> "/#{team_id}/share") |> json_response(404)
+
+    # Someone who can't read the thread can't share into it, and once they can,
+    # they still can't share somebody else's server.
+    other = other_bearer("2")
+    assert other |> authorized() |> get(base) |> json_response(404)
+    assert other |> authorized() |> put(base <> "/#{id}/share") |> json_response(404)
+    Repo.insert!(%Participant{thread_id: thread.id, user_id: 2})
+    assert other |> authorized() |> put(base <> "/#{id}/share") |> json_response(404)
+    assert %{"servers" => []} = other |> authorized() |> get(base) |> json_response(200)
+
+    assert authorized(bearer) |> delete(base <> "/#{id}/share") |> response(204)
+    assert authorized(bearer) |> delete(base <> "/#{id}/share") |> response(204)
+
+    assert %{"servers" => [%{"shared" => false}]} =
+             authorized(bearer) |> get(base) |> json_response(200)
+
+    assert [
+             %{action: "mcp_server.shared", details: shared},
+             %{action: "mcp_server.unshared", details: unshared}
+           ] =
+             Enum.filter(
+               audit_events(),
+               &(&1.action in ["mcp_server.shared", "mcp_server.unshared"])
+             )
+
+    for details <- [shared, unshared] do
+      assert %{"thread_id" => thread_id, "host" => "mcp.example"} = details
+      assert thread_id == thread.id
+    end
+
+    assert authorized(bearer)
+           |> get("/api/accounts/team/threads/not-a-thread/mcp-servers")
+           |> json_response(404)
+  end
+
   test "a credential that no longer decrypts reads as disconnected, with a warning", %{
     bearer: bearer
   } do
@@ -381,6 +445,24 @@ defmodule LuftServerWeb.MCPServersControllerTest do
           Req.Test.json(conn, %{access_token: "access-1", token_type: "Bearer", expires_in: 3600})
       end
     end)
+  end
+
+  defp thread(attrs) do
+    Repo.insert!(
+      struct!(
+        %Thread{
+          account_handle: "team",
+          request_id: Ecto.UUID.generate(),
+          request_hash: <<1>>,
+          title: "Test",
+          goal: "hello",
+          revision: 1,
+          provider: "chatgpt",
+          model: "model"
+        },
+        attrs
+      )
+    )
   end
 
   defp audit_events do

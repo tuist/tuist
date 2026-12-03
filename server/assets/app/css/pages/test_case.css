@@ -93,15 +93,7 @@
     }
   }
 
-  & .noora-dropdown-item:not([data-selected]) [data-part="right-icon"] svg {
-    visibility: hidden;
-  }
-
   & [data-part="analytics"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
-
     & > [data-part="analytics-body"] {
       display: flex;
       flex-direction: row;
@@ -544,10 +536,6 @@
   }
 
   & [data-part="test-case-runs-card"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
-
     & > [data-part="test-case-runs-section"] {
       gap: var(--noora-spacing-8);
 

@@ -64,7 +64,9 @@ use crate::{
     multipart::{error::MultipartError, part::MultipartPart, upload::MultipartUpload},
     reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_key, recipe_referenced_blob_keys},
     segment::{
-        generation::SegmentGeneration, reader::SegmentReader, reference::SegmentReference,
+        generation::SegmentGeneration,
+        reader::{FileChunk, SegmentReader, read_resident},
+        reference::SegmentReference,
         state::SegmentState,
     },
     startup::RecoveryError,
@@ -117,10 +119,20 @@ pub const EXISTENCE_CACHE_CAPACITY: usize = 65_536;
 const EXISTENCE_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const SEGMENT_COPY_BUFFER_BYTES: usize = 256 * 1024;
 const SEGMENT_POSITIONED_WRITE_SLOTS: usize = 32;
-// Two commit threads keep one long RocksDB write (a large namespace-delete
-// batch, a write stall) from queueing every other commit behind it; more would bring back the write
-// group handoffs a pool of concurrent writers pays for.
-const METADATA_COMMIT_THREADS: usize = 2;
+/// Metadata commit threads for a runtime of `runtime_workers` threads.
+///
+/// Two keep one long RocksDB write (a large namespace-delete batch, a write
+/// stall) from queueing every other commit behind it. Four commit more under
+/// concurrent writers once there are cores to run them on; with fewer they
+/// bring back the write group handoffs a pool of concurrent writers pays for.
+///
+/// The runtime's worker count stands in for those cores: it is how the node
+/// is told what CPU it has (`KURA_TOKIO_WORKER_THREADS`, or else the cores
+/// its affinity and CPU limit allow). A container with a CPU request and no
+/// limit looks like its whole host by either measure.
+fn metadata_commit_threads(runtime_workers: usize) -> usize {
+    if runtime_workers >= 8 { 4 } else { 2 }
+}
 const METADATA_COMMIT_QUEUE_DEPTH: usize = 64;
 const MULTIPART_CAPACITY_ERROR: &str = "multipart capacity exhausted";
 // The production backfill averaged thousands of reverse rows per action-cache
@@ -521,7 +533,67 @@ pub enum ArtifactReader {
     FileRange(SegmentReader),
 }
 
+/// One chunk of an artifact on its way into a response frame: bytes already
+/// in memory, or a file range the framer reads itself.
+pub enum ArtifactChunk {
+    Owned(Vec<u8>),
+    File(FileChunk),
+}
+
+impl ArtifactChunk {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Owned(bytes) => bytes.len(),
+            Self::File(chunk) => chunk.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Appends the chunk's bytes to `dst`, reading a file range straight
+    /// into it. `dst` needs [`ArtifactChunk::len`] bytes of spare capacity
+    /// for that read to skip the intermediate copy.
+    pub fn write_into(&self, dst: &mut impl bytes::BufMut) -> std::io::Result<()> {
+        match self {
+            Self::Owned(bytes) => {
+                dst.put_slice(bytes);
+                Ok(())
+            }
+            Self::File(chunk) => chunk.read_into(dst),
+        }
+    }
+
+    pub fn into_bytes(self) -> std::io::Result<Vec<u8>> {
+        match self {
+            Self::Owned(bytes) => Ok(bytes),
+            Self::File(chunk) => {
+                let mut bytes = Vec::with_capacity(chunk.len());
+                chunk.read_into(&mut bytes)?;
+                Ok(bytes)
+            }
+        }
+    }
+}
+
 impl ArtifactReader {
+    /// The next chunk of at most `max_bytes`, or `None` at the end. Unlike
+    /// [`ArtifactReader::read_chunk_owned`], a file-backed chunk is left for
+    /// the caller to read into the buffer it is filling.
+    pub async fn next_chunk(&mut self, max_bytes: usize) -> std::io::Result<Option<ArtifactChunk>> {
+        match self {
+            Self::Inline { .. } => {
+                let bytes = self.read_chunk_owned(max_bytes).await?;
+                Ok((!bytes.is_empty()).then_some(ArtifactChunk::Owned(bytes)))
+            }
+            Self::FileRange(reader) => Ok(reader
+                .next_file_chunk(max_bytes)
+                .await?
+                .map(ArtifactChunk::File)),
+        }
+    }
+
     pub async fn read_chunk_owned(&mut self, max_bytes: usize) -> std::io::Result<Vec<u8>> {
         if max_bytes == 0 {
             return Err(std::io::Error::new(
@@ -1569,7 +1641,12 @@ impl Store {
                 .map(Duration::from_millis),
             relaxed_unsynced_segment_bytes: AtomicU64::new(0),
             commit_threads: CommitThreads::new(
-                METADATA_COMMIT_THREADS,
+                // The store opens on the runtime that will serve it. Opened
+                // outside one, it takes the smaller count.
+                metadata_commit_threads(
+                    tokio::runtime::Handle::try_current()
+                        .map_or(0, |runtime| runtime.metrics().num_workers()),
+                ),
                 METADATA_COMMIT_QUEUE_DEPTH,
             )
             .map_err(|error| format!("failed to start metadata commit threads: {error}"))?,
@@ -2419,6 +2496,32 @@ impl Store {
         Ok(None)
     }
 
+    /// Runs `read` over an inline artifact's bytes where RocksDB holds them,
+    /// for a caller that only decodes them: [`Store::read_artifact_bytes`]
+    /// copies them into a vector first. `manifest` must be inline.
+    pub async fn read_inline_artifact_with<T>(
+        &self,
+        manifest: &ArtifactManifest,
+        read: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, String> {
+        debug_assert!(manifest.inline, "only inline artifacts live in RocksDB");
+        let value = {
+            let bytes = self
+                .db
+                .get_pinned_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    manifest.artifact_id.as_bytes(),
+                )
+                .map_err(|error| format!("failed to read inline artifact bytes: {error}"))?
+                .ok_or_else(|| "inline artifact bytes are missing".to_string())?;
+            read(&bytes)
+        };
+        self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
+            .await?;
+        self.note_artifact_exists(&manifest.artifact_id);
+        Ok(value)
+    }
+
     pub async fn read_artifact_bytes(
         &self,
         manifest: &ArtifactManifest,
@@ -2438,11 +2541,7 @@ impl Store {
                 .segment_offset
                 .ok_or_else(|| "segment-backed manifest is missing segment offset".to_string())?;
             let handle = self.segment_handle(segment_id).await?;
-            let size = manifest.size;
-            let bytes =
-                tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), offset, size))
-                    .await
-                    .map_err(|error| format!("failed to join segment read task: {error}"))??;
+            let bytes = read_file_range(handle, offset, manifest.size).await?;
             self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
                 .await?;
             self.note_artifact_exists(&manifest.artifact_id);
@@ -2451,11 +2550,7 @@ impl Store {
 
         if let Some(blob_path) = &manifest.blob_path {
             let handle = self.blob_handle(blob_path).await?;
-            let size = manifest.size;
-            let bytes =
-                tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), 0, size))
-                    .await
-                    .map_err(|error| format!("failed to join blob read task: {error}"))??;
+            let bytes = read_file_range(handle, 0, manifest.size).await?;
             self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
                 .await?;
             self.note_artifact_exists(&manifest.artifact_id);
@@ -2495,9 +2590,10 @@ impl Store {
     }
 
     /// Reads several artifacts with at most one blocking-pool task, returning
-    /// one result per manifest in order. A small batch read otherwise pays a
-    /// blocking-pool hand-off (a futex wake of an idle thread) per blob, which
-    /// costs far more than a page-cache `pread` of a few KiB. Errors are per
+    /// one result per manifest in order. Small blobs that are in the page
+    /// cache are copied out on the calling thread; the rest share
+    /// one blocking-pool task, since a hand-off (a futex wake of an idle
+    /// thread) per blob costs far more than a `pread` of a few KiB. Errors are per
     /// manifest and not promotion-tolerant: callers retry a failed item through
     /// [`Store::read_artifact_bytes_tolerating_promotion`].
     pub async fn read_artifacts_bytes(
@@ -2522,12 +2618,19 @@ impl Store {
             } else {
                 Err("manifest does not have a readable storage location".to_string())
             };
-            match target {
-                Ok((handle, offset)) => {
+            let (handle, offset) = match target {
+                Ok(target) => target,
+                Err(error) => {
+                    results.push(Some(Err(error)));
+                    continue;
+                }
+            };
+            match read_resident(&handle, offset, manifest.size).await {
+                Some(bytes) => results.push(Some(Ok(bytes))),
+                None => {
                     results.push(None);
                     reads.push((index, handle, offset, manifest.size));
                 }
-                Err(error) => results.push(Some(Err(error))),
             }
         }
         if !reads.is_empty() {
@@ -2905,13 +3008,8 @@ impl Store {
         let pending: Vec<usize> = if self.segment_ring_is_aging() {
             (0..keys.len()).collect()
         } else {
-            (0..keys.len())
-                .filter(|&index| {
-                    let cached = self.existence_cache_contains(id(index));
-                    present[index] = cached;
-                    !cached
-                })
-                .collect()
+            self.existence_cache.contains_many(id, &mut present);
+            (0..keys.len()).filter(|&index| !present[index]).collect()
         };
 
         let manifests = self.manifests_retained_batch(pending.iter().map(|&index| id(index)))?;
@@ -2972,11 +3070,63 @@ impl Store {
             .collect()
     }
 
+    /// Batched [`Store::fetch_artifact_for_serving`] for `BatchReadBlobs`,
+    /// answering the same per key: one manifest-cache lock and one RocksDB
+    /// multi-get resolve the batch, and one segment-state snapshot queues the
+    /// promotion of every blob served from an Old segment.
+    ///
+    /// Unlike the presence scan, rows read from RocksDB are admitted to the
+    /// manifest cache, as the per-key path admits them: these are the blobs a
+    /// client is reading.
+    pub fn fetch_artifacts_for_serving(
+        &self,
+        producer: ArtifactProducer,
+        namespace_id: &str,
+        keys: &[&str],
+    ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
+        let ids: Vec<[u8; 64]> = keys
+            .iter()
+            .map(|key| {
+                let mut id = [0_u8; 64];
+                artifact_storage_id_in(&mut id, producer, &self.tenant_id, namespace_id, key);
+                id
+            })
+            .collect();
+        let manifests = self.manifests_retained_batch_with(
+            ids.iter().map(artifact_id_str),
+            ManifestBatchAdmission::Admit,
+        )?;
+        let segment_state = self.segment_state_snapshot();
+        for manifest in manifests.iter().flatten() {
+            if let Some(segment_id) = manifest.segment_id.as_deref()
+                && segment_state.generations.get(segment_id) == Some(&SegmentGeneration::Old)
+            {
+                self.enqueue_promotion(&manifest.artifact_id, RefreshTrigger::Serve);
+            }
+        }
+        Ok(manifests)
+    }
+
     /// [`Store::manifest_retained`] for many ids under one manifest-cache lock
     /// and one RocksDB multi-get, without admitting the rows it reads.
     fn manifests_retained_batch<'a>(
         &self,
         artifact_ids: impl ExactSizeIterator<Item = &'a str>,
+    ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
+        self.manifests_retained_batch_with(artifact_ids, ManifestBatchAdmission::Skip)
+    }
+
+    /// Resolves many manifests under one manifest-cache lock and one RocksDB
+    /// multi-get, in request order.
+    ///
+    /// Counts each id the cache could not answer as one miss, repeats of an
+    /// id included, but reads and admits a repeated id once. Nothing is
+    /// admitted when the read fails, and an admitting lookup counts nothing
+    /// either, so its caller's per-key retry does not count the batch twice.
+    fn manifests_retained_batch_with<'a>(
+        &self,
+        artifact_ids: impl ExactSizeIterator<Item = &'a str>,
+        admission: ManifestBatchAdmission,
     ) -> Result<Vec<Option<Arc<ArtifactManifest>>>, String> {
         let mut manifests = Vec::with_capacity(artifact_ids.len());
         let mut misses = Vec::new();
@@ -2993,24 +3143,79 @@ impl Store {
                 manifests.push(manifest);
             }
         }
-        let metrics = self.io.metrics();
-        metrics.record_manifest_cache_lookups("hit", (manifests.len() - misses.len()) as u64);
-        metrics.record_manifest_cache_lookups("miss", misses.len() as u64);
+        let (hits, missed) = (manifests.len() - misses.len(), misses.len());
+        let record_lookups = || {
+            let metrics = self.io.metrics();
+            metrics.record_manifest_cache_lookups("hit", hits as u64);
+            metrics.record_manifest_cache_lookups("miss", missed as u64);
+        };
         if misses.is_empty() {
+            record_lookups();
             return Ok(manifests);
         }
 
+        // Repeats of a missed id take the first occurrence's row.
+        let mut first_miss = HashMap::with_capacity_and_hasher(misses.len(), ArtifactIdBuildHasher);
+        let mut repeats = Vec::new();
+        misses.retain(
+            |&(index, artifact_id)| match first_miss.entry(artifact_id) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(index);
+                    true
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    repeats.push((index, *entry.get()));
+                    false
+                }
+            },
+        );
         let rows = self.db.batched_multi_get_cf(
             self.cf(ROCKSDB_CF_MANIFESTS),
             misses.iter().map(|(_, artifact_id)| artifact_id.as_bytes()),
             false,
         );
-        for ((index, artifact_id), row) in misses.into_iter().zip(rows) {
-            let row =
-                row.map_err(|error| format!("failed to read manifest from RocksDB: {error}"))?;
-            if let Some(bytes) = row {
-                manifests[index] = Some(Arc::new(decode_manifest_record(artifact_id, &bytes)?));
+        let mut read = Vec::new();
+        let decoded = misses.into_iter().zip(rows).try_for_each(
+            |((index, artifact_id), row)| -> Result<(), String> {
+                let row =
+                    row.map_err(|error| format!("failed to read manifest from RocksDB: {error}"))?;
+                if let Some(bytes) = row {
+                    manifests[index] = Some(Arc::new(decode_manifest_record(artifact_id, &bytes)?));
+                    read.push(index);
+                }
+                Ok(())
+            },
+        );
+        if let Err(error) = decoded {
+            // A presence scan fails as a whole, so its lookups are counted
+            // here. A serving lookup is retried per key, which counts them.
+            if admission == ManifestBatchAdmission::Skip {
+                record_lookups();
             }
+            return Err(error);
+        }
+        for (index, first) in repeats {
+            manifests[index] = manifests[first].clone();
+        }
+        record_lookups();
+        if admission == ManifestBatchAdmission::Admit && !read.is_empty() {
+            if !self.memory.allow_manifest_cache_admission() {
+                for _ in &read {
+                    self.record_manifest_cache_pressure_skip();
+                }
+                return Ok(manifests);
+            }
+            let mut cache = self
+                .manifest_cache
+                .lock()
+                .expect("manifest cache lock poisoned");
+            for index in read {
+                if let Some(manifest) = &manifests[index] {
+                    let result = cache.insert_retained(manifest.clone());
+                    self.record_manifest_cache_insert(result);
+                }
+            }
+            self.record_manifest_cache_state(&cache);
         }
         Ok(manifests)
     }
@@ -11640,24 +11845,8 @@ impl LinkedAccessOrder {
 
     fn touch(&mut self, key: Arc<str>, previous: Option<u64>) -> u64 {
         if let Some(id) = previous {
-            let tail = self.tail;
-            let entry = self.node_mut(id);
-            entry.key = Some(key);
-            if id == tail {
-                return id;
-            }
-            let previous = entry.previous;
-            let next = entry.next;
-            entry.previous = tail;
-            entry.next = 0;
-            if previous == 0 {
-                self.head = next;
-            } else {
-                self.node_mut(previous).next = next;
-            }
-            self.node_mut(next).previous = previous;
-            self.node_mut(self.tail).next = id;
-            self.tail = id;
+            self.node_mut(id).key = Some(key);
+            self.touch_existing(id);
             return id;
         }
         let id = self.allocate(key);
@@ -11668,6 +11857,28 @@ impl LinkedAccessOrder {
         }
         self.tail = id;
         id
+    }
+
+    /// Marks a linked node as most recently used without replacing its key,
+    /// so a cache hit neither clones nor drops the shared key.
+    fn touch_existing(&mut self, id: u64) {
+        let tail = self.tail;
+        if id == tail {
+            return;
+        }
+        let entry = self.node_mut(id);
+        let previous = entry.previous;
+        let next = entry.next;
+        entry.previous = tail;
+        entry.next = 0;
+        if previous == 0 {
+            self.head = next;
+        } else {
+            self.node_mut(previous).next = next;
+        }
+        self.node_mut(next).previous = previous;
+        self.node_mut(tail).next = id;
+        self.tail = id;
     }
 
     fn unlink(&mut self, id: u64) -> Option<Arc<str>> {
@@ -11807,7 +12018,7 @@ mod linked_access_order_tests {
 }
 
 struct ManifestCache {
-    entries: HashMap<Arc<str>, CachedManifest>,
+    entries: HashMap<Arc<str>, CachedManifest, SeededArtifactIdBuildHasher>,
     total_bytes: usize,
     access: LinkedAccessOrder,
     max_bytes: usize,
@@ -11832,8 +12043,35 @@ impl ShardedExistenceCache {
         }
     }
 
+    fn shard_index(artifact_id: &str) -> usize {
+        // The map inside a shard indexes with the low bits and tags with the
+        // top seven, so the shard takes bits from neither.
+        ((artifact_id_hash(artifact_id) >> 40) % EXISTENCE_CACHE_SHARDS as u64) as usize
+    }
+
     fn shard(&self, artifact_id: &str) -> &StdMutex<ExistenceCache> {
-        &self.shards[(stripe_hash(artifact_id) % EXISTENCE_CACHE_SHARDS as u64) as usize]
+        &self.shards[Self::shard_index(artifact_id)]
+    }
+
+    /// [`ShardedExistenceCache::contains`] for a batch: `present[index]`
+    /// receives the answer for `id(index)`. A batch spreads over every shard,
+    /// so answering it id by id moved each shard's lock between cores once per
+    /// id; this takes each shard's lock once and answers that shard's ids in
+    /// request order, which leaves every shard's recency order as it was.
+    fn contains_many<'a>(&self, id: impl Fn(usize) -> &'a str, present: &mut [bool]) {
+        let mut by_shard: Vec<(usize, usize)> = (0..present.len())
+            .map(|index| (Self::shard_index(id(index)), index))
+            .collect();
+        by_shard.sort_unstable();
+        let now = Instant::now();
+        for shard_ids in by_shard.chunk_by(|left, right| left.0 == right.0) {
+            let mut shard = self.shards[shard_ids[0].0]
+                .lock()
+                .expect("existence cache lock poisoned");
+            for &(_, index) in shard_ids {
+                present[index] = shard.contains_at(id(index), now);
+            }
+        }
     }
 
     fn contains(&self, artifact_id: &str) -> bool {
@@ -11873,10 +12111,81 @@ impl ShardedExistenceCache {
 }
 
 struct ExistenceCache {
-    entries: HashMap<Arc<str>, CachedExistence>,
-    access: AccessOrder,
+    entries: HashMap<Arc<str>, CachedExistence, ArtifactIdBuildHasher>,
+    access: LinkedAccessOrder,
     capacity: usize,
     ttl: Duration,
+}
+
+/// Hashes artifact storage ids eight bytes at a time, without a key. Every id
+/// is the hex of a SHA-256 over the producer, this node's tenant, the
+/// namespace and the key (`artifact_storage_id`), so ids spread evenly on
+/// their own and the keyed SipHash the default hasher runs over all 64 bytes
+/// cost more than the lookup it protected. A writer can still search offline
+/// for keys whose ids share a bucket; what that buys is slower lookups in one
+/// shard, whose size the cache's capacity bounds.
+#[derive(Clone, Copy, Default)]
+struct ArtifactIdBuildHasher;
+
+impl std::hash::BuildHasher for ArtifactIdBuildHasher {
+    type Hasher = ArtifactIdHasher;
+
+    fn build_hasher(&self) -> ArtifactIdHasher {
+        ArtifactIdHasher(0)
+    }
+}
+
+struct ArtifactIdHasher(u64);
+
+impl std::hash::Hasher for ArtifactIdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let word = u64::from_le_bytes(chunk.try_into().expect("chunk is eight bytes"));
+            self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+        for &byte in chunks.remainder() {
+            self.0 = (self.0.rotate_left(5) ^ u64::from(byte)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+
+    // Multiplication only carries upwards, so fold the high half down for the
+    // low bits the map indexes with.
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
+
+/// [`ArtifactIdBuildHasher`] started from a state drawn when the map is
+/// created, for the manifest cache. That cache is one map behind one lock, so
+/// keys chosen to share a bucket would slow every lookup, not one shard's;
+/// without the seed nobody can choose them ahead of time.
+#[derive(Clone, Copy)]
+struct SeededArtifactIdBuildHasher(u64);
+
+impl Default for SeededArtifactIdBuildHasher {
+    fn default() -> Self {
+        use std::hash::{BuildHasher as _, Hasher as _};
+
+        Self(std::hash::RandomState::new().build_hasher().finish())
+    }
+}
+
+impl std::hash::BuildHasher for SeededArtifactIdBuildHasher {
+    type Hasher = ArtifactIdHasher;
+
+    fn build_hasher(&self) -> ArtifactIdHasher {
+        ArtifactIdHasher(self.0)
+    }
+}
+
+fn artifact_id_hash(artifact_id: &str) -> u64 {
+    use std::hash::Hasher as _;
+
+    let mut hasher = ArtifactIdHasher(0);
+    hasher.write(artifact_id.as_bytes());
+    hasher.finish()
 }
 
 struct CachedExistence {
@@ -11890,6 +12199,14 @@ struct CachedManifest {
     access_order: u64,
 }
 
+/// Whether a batched manifest lookup admits the rows it read from RocksDB to
+/// the manifest cache.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ManifestBatchAdmission {
+    Admit,
+    Skip,
+}
+
 enum ManifestCacheInsertResult {
     Admitted { evicted: usize },
     Updated { evicted: usize },
@@ -11899,7 +12216,7 @@ enum ManifestCacheInsertResult {
 impl ManifestCache {
     fn new(max_bytes: usize) -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: HashMap::default(),
             total_bytes: 0,
             access: LinkedAccessOrder::new(),
             max_bytes,
@@ -11914,14 +12231,12 @@ impl ManifestCache {
         self.total_bytes
     }
 
+    /// A hit is one map lookup and a relink of the row's recency node, which
+    /// already holds the row's key: every serving read runs this under the
+    /// cache's one lock.
     fn get(&mut self, artifact_id: &str) -> Option<Arc<ArtifactManifest>> {
-        let (key, previous_order) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, cached)| (key.clone(), cached.access_order))?;
-        let access_order = self.access.touch(key, Some(previous_order));
-        let cached = self.entries.get_mut(artifact_id)?;
-        cached.access_order = access_order;
+        let cached = self.entries.get(artifact_id)?;
+        self.access.touch_existing(cached.access_order);
         Some(cached.manifest.clone())
     }
 
@@ -12032,44 +12347,44 @@ fn row_budget_bytes(limit_bytes: usize) -> usize {
 impl ExistenceCache {
     fn new(capacity: usize, ttl: Duration) -> Self {
         Self {
-            entries: HashMap::new(),
-            access: AccessOrder::new(),
+            entries: HashMap::default(),
+            access: LinkedAccessOrder::new(),
             capacity,
             ttl,
         }
     }
 
     fn contains(&mut self, artifact_id: &str) -> bool {
-        let Some((key, inserted_at, previous_order)) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, entry)| (key.clone(), entry.inserted_at, entry.access_order))
-        else {
+        self.contains_at(artifact_id, Instant::now())
+    }
+
+    fn contains_at(&mut self, artifact_id: &str, now: Instant) -> bool {
+        let Some(entry) = self.entries.get(artifact_id) else {
             return false;
         };
-        if Instant::now().duration_since(inserted_at) > self.ttl {
+        let access_order = entry.access_order;
+        if now.saturating_duration_since(entry.inserted_at) > self.ttl {
             self.entries.remove(artifact_id);
-            self.access.forget(previous_order);
+            self.access.forget(access_order);
             return false;
         }
-        let access_order = self.access.touch(key, Some(previous_order));
-        if let Some(entry) = self.entries.get_mut(artifact_id) {
-            entry.access_order = access_order;
-        }
+        self.access.touch_existing(access_order);
         true
     }
 
     fn insert(&mut self, artifact_id: &str) {
-        let (key, previous_order) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, entry)| (key.clone(), Some(entry.access_order)))
-            .unwrap_or_else(|| (Arc::from(artifact_id), None));
-        let access_order = self.access.touch(key.clone(), previous_order);
+        let inserted_at = Instant::now();
+        if let Some(entry) = self.entries.get_mut(artifact_id) {
+            entry.inserted_at = inserted_at;
+            self.access.touch_existing(entry.access_order);
+            return;
+        }
+        let key: Arc<str> = Arc::from(artifact_id);
+        let access_order = self.access.touch(key.clone(), None);
         self.entries.insert(
             key,
             CachedExistence {
-                inserted_at: Instant::now(),
+                inserted_at,
                 access_order,
             },
         );
@@ -12691,6 +13006,21 @@ where
     }
     bytes.truncate(size);
     Ok(bytes)
+}
+
+/// Reads `size` bytes at `offset` of a segment or blob file: on the calling
+/// thread when [`read_resident`] can, in a blocking-pool task otherwise.
+async fn read_file_range(
+    handle: Arc<PersistentFile>,
+    offset: u64,
+    size: u64,
+) -> Result<Vec<u8>, String> {
+    if let Some(bytes) = read_resident(&handle, offset, size).await {
+        return Ok(bytes);
+    }
+    tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), offset, size))
+        .await
+        .map_err(|error| format!("failed to join artifact read task: {error}"))?
 }
 
 fn read_bytes_at(file: &std::fs::File, offset: u64, size: u64) -> Result<Vec<u8>, String> {
@@ -15455,6 +15785,94 @@ mod tests {
         }
     }
 
+    // A batch answers, and refreshes recency, exactly as its ids looked up
+    // one at a time would.
+    #[test]
+    fn existence_cache_batch_lookup_matches_per_id_lookups() {
+        let ids: Vec<String> = (0..256)
+            .map(|index| {
+                artifact_storage_id(
+                    ArtifactProducer::Reapi,
+                    "tenant",
+                    "ios",
+                    &format!("blob/{index}"),
+                )
+            })
+            .collect();
+        let caches = [(); 2].map(|()| {
+            ShardedExistenceCache::new(EXISTENCE_CACHE_SHARDS * 3, Duration::from_secs(60))
+        });
+        let [batched, per_id] = &caches;
+        for cache in &caches {
+            for id in ids.iter().step_by(2) {
+                cache.insert(id);
+            }
+        }
+
+        // Every id, present or not, then some of them again.
+        let lookups: Vec<&str> = ids.iter().chain(&ids[..40]).map(String::as_str).collect();
+        let mut present = vec![false; lookups.len()];
+        batched.contains_many(|index| lookups[index], &mut present);
+        let expected: Vec<bool> = lookups.iter().map(|id| per_id.contains(id)).collect();
+        assert_eq!(present, expected);
+        assert!(present.contains(&true) && present.contains(&false));
+
+        // The lookups left both caches evicting in the same order.
+        for cache in &caches {
+            for id in ids.iter().skip(1).step_by(2).take(96) {
+                cache.insert(id);
+            }
+        }
+        // Entries past their lifetime are dropped by a batch as they are by
+        // a lookup, and nothing else is.
+        for cache in &caches {
+            for id in ids.iter().step_by(3) {
+                let mut shard = cache.shard(id).lock().expect("existence cache lock");
+                if let Some(entry) = shard.entries.get_mut(id.as_str()) {
+                    entry.inserted_at = entry
+                        .inserted_at
+                        .checked_sub(Duration::from_secs(120))
+                        .expect("the monotonic clock is older than two lifetimes");
+                }
+            }
+        }
+        let lookups: Vec<&str> = ids.iter().step_by(5).map(String::as_str).collect();
+        let mut present = vec![false; lookups.len()];
+        batched.contains_many(|index| lookups[index], &mut present);
+        let expected: Vec<bool> = lookups.iter().map(|id| per_id.contains(id)).collect();
+        assert_eq!(present, expected);
+        for id in &ids {
+            assert_eq!(batched.contains(id), per_id.contains(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn existence_cache_reinsert_refreshes_recency_and_ttl() {
+        let ttl = Duration::from_secs(1);
+        let mut cache = ExistenceCache::new(3, ttl);
+        for id in ["a", "b", "c"] {
+            cache.insert(id);
+        }
+        // Age every entry past its lifetime without sleeping.
+        for entry in cache.entries.values_mut() {
+            entry.inserted_at = entry
+                .inserted_at
+                .checked_sub(ttl * 2)
+                .expect("the monotonic clock is older than two lifetimes");
+        }
+        // Noting "a" again makes "b" the least recently used and restarts
+        // "a"'s lifetime.
+        cache.insert("a");
+        cache.insert("d");
+        assert!(!cache.contains("b"), "LRU entry should have been evicted");
+        assert!(
+            cache.contains("a"),
+            "a re-noted entry outlives its first TTL"
+        );
+        assert!(!cache.contains("c"), "an entry noted once still expires");
+        assert_eq!(cache.access.len, cache.entries.len());
+    }
+
     #[test]
     #[ignore = "performance benchmark run manually"]
     fn existence_cache_shared_key_benchmark() {
@@ -15540,7 +15958,7 @@ mod tests {
         }
         assert_eq!(cache.entries.len(), capacity);
         assert_eq!(
-            cache.access.order.len(),
+            cache.access.len,
             cache.entries.len(),
             "access-order index must mirror the entry map exactly"
         );
@@ -18240,6 +18658,93 @@ mod tests {
         );
     }
 
+    // A group read copies what it can out of the page cache and reads the
+    // rest in one blocking task: blobs too long to copy on the worker, and blobs whose
+    // pages are not resident. Each result has to land on its own manifest
+    // whichever way it was read.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn grouped_reads_return_each_blob_whether_its_pages_are_resident_or_not() {
+        let (_temp_dir, _config, store) = temp_store();
+        let body = |seed: usize, len: usize| -> Vec<u8> {
+            (0..len)
+                .map(|index| ((index + seed) * 31 % 251) as u8)
+                .collect()
+        };
+        let bodies = [
+            body(1, 10_000),
+            body(2, 700 * 1_024),
+            body(3, 3_000),
+            body(4, 300 * 1_024),
+        ];
+        let items: Vec<(String, &[u8])> = bodies
+            .iter()
+            .enumerate()
+            .map(|(index, body)| (format!("blob-{index}"), body.as_slice()))
+            .collect();
+        let items: Vec<(&str, &[u8])> = items
+            .iter()
+            .map(|(key, body)| (key.as_str(), *body))
+            .collect();
+        let manifests: Vec<ArtifactManifest> = store
+            .persist_artifacts_from_bytes_and_replicate(
+                ArtifactProducer::Reapi,
+                "ios",
+                "application/octet-stream",
+                &items,
+            )
+            .await
+            .into_iter()
+            .map(|persisted| persisted.expect("grouped persist should succeed").manifest)
+            .collect();
+        let unreadable = ArtifactManifest {
+            segment_offset: None,
+            ..manifests[0].clone()
+        };
+        let group: Vec<&ArtifactManifest> = manifests[..2]
+            .iter()
+            .chain([&unreadable])
+            .chain(&manifests[2..])
+            .collect();
+        let assert_group_reads = |reads: Vec<Result<Vec<u8>, String>>| {
+            let mut reads = reads.into_iter();
+            for body in &bodies[..2] {
+                assert_eq!(&reads.next().unwrap().expect("readable"), body);
+            }
+            reads
+                .next()
+                .unwrap()
+                .expect_err("a manifest without an offset");
+            for body in &bodies[2..] {
+                assert_eq!(&reads.next().unwrap().expect("readable"), body);
+            }
+            assert!(reads.next().is_none());
+        };
+
+        assert_group_reads(store.read_artifacts_bytes(&group).await);
+
+        // Drop the middle of the segment from the page cache, so the group
+        // holds resident and cold blobs side by side where the kernel obliges.
+        let segment_id = manifests[0].segment_id.as_deref().expect("segment-backed");
+        let segment = std::fs::File::open(store.segment_path(segment_id)).expect("segment exists");
+        rustix::fs::fsync(&segment).expect("sync segment");
+        rustix::fs::fadvise(
+            &segment,
+            manifests[1].segment_offset.expect("segment offset"),
+            std::num::NonZeroU64::new((bodies[1].len() + bodies[2].len()) as u64),
+            rustix::fs::Advice::DontNeed,
+        )
+        .expect("drop cached pages");
+
+        assert_group_reads(store.read_artifacts_bytes(&group).await);
+        for (manifest, body) in manifests.iter().zip(&bodies) {
+            assert_eq!(
+                &store.read_artifact_bytes(manifest).await.expect("readable"),
+                body
+            );
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn grouped_persist_stores_a_repeated_key_once_and_reports_later_copies_present() {
         let (_temp_dir, _config, store) = temp_store();
@@ -19298,6 +19803,179 @@ mod tests {
             vec![false],
             "a blob whose segment left the ring must not be vouched for"
         );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_matches_the_per_key_answer() {
+        let (_temp_dir, _config, store) = temp_store();
+        store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/segment",
+                "application/octet-stream",
+                b"segment",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store
+            .persist_inline_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/inline",
+                "application/octet-stream",
+                b"inline",
+            )
+            .await
+            .expect("failed to persist inline artifact");
+        let keys = [
+            "blob/segment",
+            "blob/absent",
+            "blob/inline",
+            "blob/segment",
+            "blob/absent",
+        ];
+
+        for manifest_cache_is_warm in [false, true] {
+            if !manifest_cache_is_warm {
+                store.trim_manifest_cache_to(0, "test");
+            }
+            let batched = store
+                .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "ios", &keys)
+                .expect("batched lookup should succeed");
+            let mut per_key = Vec::new();
+            for key in keys {
+                per_key.push(
+                    store
+                        .fetch_artifact_for_serving_retained(ArtifactProducer::Reapi, "ios", key)
+                        .await
+                        .expect("per-key lookup should succeed"),
+                );
+            }
+            assert_eq!(
+                batched
+                    .iter()
+                    .map(|manifest| manifest.is_some())
+                    .collect::<Vec<_>>(),
+                vec![true, false, true, true, false]
+            );
+            assert_eq!(batched, per_key);
+        }
+        assert!(
+            store
+                .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "android", &keys)
+                .expect("batched lookup should succeed")
+                .iter()
+                .all(Option::is_none),
+            "another namespace's keys must not resolve"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_admits_the_manifests_it_reads() {
+        let (_temp_dir, _config, store) = temp_store();
+        let manifest = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/served",
+                "application/octet-stream",
+                b"served",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store.trim_manifest_cache_to(0, "test");
+
+        let served = store
+            .fetch_artifacts_for_serving(
+                ArtifactProducer::Reapi,
+                "ios",
+                &["blob/served", "blob/served"],
+            )
+            .expect("batched lookup should succeed");
+
+        assert!(
+            Arc::ptr_eq(
+                served[0].as_ref().expect("first occurrence"),
+                served[1].as_ref().expect("repeat")
+            ),
+            "a repeated digest is read once"
+        );
+        assert_eq!(
+            store.manifest_cache_get(&manifest.artifact_id),
+            Some(manifest),
+            "a served manifest is cached, as the per-key serving lookup caches it"
+        );
+        let metrics = store.io.metrics().render();
+        assert!(
+            !metrics.lines().any(|line| {
+                line.starts_with("kura_manifest_cache_admissions")
+                    && line.contains("result=\"updated\"")
+            }),
+            "a repeated digest is admitted once, not admitted and then replaced"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_skips_admission_under_memory_pressure() {
+        let (_temp_dir, _config, store) =
+            temp_store_at_pressure(crate::memory::MemoryPressure::Constrained);
+        let manifest = store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob/served",
+                "application/octet-stream",
+                b"served",
+            )
+            .await
+            .expect("failed to persist artifact");
+        store.trim_manifest_cache_to(0, "test");
+
+        let served = store
+            .fetch_artifacts_for_serving(ArtifactProducer::Reapi, "ios", &["blob/served"])
+            .expect("batched lookup should succeed");
+
+        assert_eq!(served[0].as_deref(), Some(&manifest));
+        assert!(
+            store.manifest_cache_get(&manifest.artifact_id).is_none(),
+            "a node under memory pressure answers without growing the manifest cache"
+        );
+    }
+
+    #[tokio::test]
+    async fn batched_serving_lookup_queues_the_promotion_of_aged_blobs() {
+        let (_temp_dir, _config, store) = temp_store();
+        let aged_id = store_with_one_aged_blob(&store).await;
+        store
+            .persist_artifact_from_bytes(
+                ArtifactProducer::Reapi,
+                "ios",
+                "blob-live",
+                "application/octet-stream",
+                b"live",
+            )
+            .await
+            .expect("failed to persist artifact");
+
+        let served = store
+            .fetch_artifacts_for_serving(
+                ArtifactProducer::Reapi,
+                "ios",
+                &["blob-aged", "blob-absent", "blob-live", "blob-aged"],
+            )
+            .expect("batched lookup should succeed");
+
+        assert_eq!(
+            served
+                .iter()
+                .map(|manifest| manifest.is_some())
+                .collect::<Vec<_>>(),
+            vec![true, false, true, true]
+        );
+        let queue = store.promotion_queue.lock().expect("queue lock");
+        assert_eq!(queue.depth(), 1, "only the aged blob is queued, once");
+        assert_eq!(queue.pending.get(&aged_id), Some(&RefreshTrigger::Serve));
     }
 
     #[tokio::test]

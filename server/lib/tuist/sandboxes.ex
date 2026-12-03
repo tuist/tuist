@@ -61,12 +61,22 @@ defmodule Tuist.Sandboxes do
   # A restore downloads the archive before it boots. Amp's dispatch allows
   # 240 seconds per request.
   @restore_timeout to_timeout(second: 200)
+  # A restore every node refuses while an Orb archive uploads waits for the
+  # room inside `@restore_timeout`, placing again this often and keeping
+  # this much of it for the restore itself (they take about 11 s).
+  @restore_room_poll_ms to_timeout(second: 10)
+  @restore_room_reserve_ms to_timeout(minute: 1)
   @macos_restore_timeout to_timeout(minute: 31)
-  # A tart-kubelet restart reconnects its host in about 7 s (2026-11).
-  @macos_reconnect_wait_ms 20_000
+  # How often a restore whose node connection dropped asks the node about it.
+  @restore_poll_ms 2_000
+  # How long a node whose connection dropped gets to reconnect. A
+  # tart-kubelet restart reconnects its host in about 7 s (2026-11).
+  @reconnect_wait_ms 20_000
   # A rolling deploy can close a node's socket once per replacement replica.
   @macos_create_reconnects 3
   @exec_default_timeout_ms 60_000
+  # The caller dials the node's port relay right after `open_port/2`.
+  @port_ticket_ttl_seconds 60
   @exec_max_timeout_ms 600_000
   # sandboxd ends an exec `timeout_ms` plus 10 s after it starts, then
   # takes up to 5 s more to kill the guest process (a macOS host 5 s in
@@ -807,6 +817,7 @@ defmodule Tuist.Sandboxes do
       |> create_args(hostname)
       |> with_xcode_version(sandbox)
       |> with_cache(sandbox, source, cache)
+      |> with_rootfs_source(source)
 
     deadline = System.monotonic_time(:millisecond) + capacity_wait_ms
 
@@ -877,6 +888,8 @@ defmodule Tuist.Sandboxes do
           refusals: restore_refusals(sandbox, reason)
         )
 
+        count_refusal(sandbox, :restore, reason)
+
         {:ok, _} =
           sandbox
           |> Repo.reload!()
@@ -893,6 +906,7 @@ defmodule Tuist.Sandboxes do
       # as `create_sandbox/3` records no `created` one (see its docs).
       {:error, :no_capacity} ->
         Logger.info("sandboxes: no node had room for the sandbox", sandbox_id: sandbox.id)
+        count_refusal(sandbox, :create, :no_capacity)
 
         sandbox
         |> Repo.reload!()
@@ -970,7 +984,9 @@ defmodule Tuist.Sandboxes do
   # every node refuses it for room, until `deadline`. A refused placement
   # holds no node (a refusing macOS host is released before the next is
   # tried), so each attempt starts from the row as it is. Restores are never
-  # retried here: their callers keep the archive and retry themselves.
+  # retried here: their callers keep the archive and retry themselves, and a
+  # Linux restore waits only for an archive freeing room
+  # (`place_restore_waiting/2`).
   defp place_and_create_waiting(sandbox, args, source, prefer, deadline) do
     case place_and_create(sandbox, args, source, prefer) do
       {:error, :no_capacity} = refused when not (is_tuple(source) and elem(source, 0) == :archive) ->
@@ -997,6 +1013,14 @@ defmodule Tuist.Sandboxes do
     do: Map.put(args, :cache, cache)
 
   defp with_cache(args, _sandbox, _source, _cache), do: args
+
+  # A Linux node booting a repository disk snapshot of an older template tag
+  # takes its current kernel and tools drive when the snapshot's rootfs has
+  # the same source (sandboxd's `CreateArgs.RootfsSource`).
+  defp with_rootfs_source(args, %DiskSnapshot{platform: :linux, rootfs_source: source}) when is_binary(source),
+    do: Map.put(args, :rootfs_source, source)
+
+  defp with_rootfs_source(args, _source), do: args
 
   # The host selects a macOS sandbox's Xcode in the guest before handing it
   # over, as a CI runner does at its claim. The template names it, so a create
@@ -1046,12 +1070,16 @@ defmodule Tuist.Sandboxes do
   # The node gives up on the restore when the server stops waiting for it,
   # rather than finishing it while the caller's retry restores elsewhere.
   defp place_and_create(sandbox, args, {:archive, source}, _prefer) do
-    expires_at = DateTime.add(DateTime.utc_now(), @restore_timeout, :millisecond)
-    restore_args = Map.merge(args, %{from_archive: source, expires_at_unix: DateTime.to_unix(expires_at)})
+    deadline = System.monotonic_time(:millisecond) + @restore_timeout
 
-    with {:ok, node_name} <- place_restore(sandbox),
-         {:ok, data} <- create_call(node_name, restore_args, timeout: @restore_timeout) do
-      {:ok, node_name, data}
+    with {:ok, node_name} <- place_restore_waiting(sandbox, deadline) do
+      remaining_ms = deadline - System.monotonic_time(:millisecond)
+      expires_at = DateTime.add(DateTime.utc_now(), remaining_ms, :millisecond)
+      restore_args = Map.merge(args, %{from_archive: source, expires_at_unix: DateTime.to_unix(expires_at)})
+
+      with {:ok, data} <- restore_call(sandbox, node_name, restore_args, deadline) do
+        {:ok, node_name, data}
+      end
     end
   end
 
@@ -1205,11 +1233,18 @@ defmodule Tuist.Sandboxes do
   # So the same create goes again to that host once it reconnects: the host
   # runs creates one at a time, and answers one it already ran with the same
   # arguments as done. On 2026-11-30, 3 of the 9 macOS create failures since
-  # 11-26 came from the 13:55 rollout.
+  # 11-26 came from the 13:55 rollout. It waits for a connection other than
+  # the one the create went out on (`Nodes.await_reconnect/3`).
   defp macos_create_call(sandbox, args, timeout, reconnects) do
+    sent_on =
+      case Nodes.lookup(sandbox.node_name) do
+        {:ok, pid, _info} -> pid
+        _ -> nil
+      end
+
     case node_call(sandbox, "create", args, timeout: timeout) do
       {:error, reason} = error when reason in [:not_connected, :node_disconnected] and reconnects > 0 ->
-        case Nodes.await_lookup(sandbox.node_name, @macos_reconnect_wait_ms) do
+        case Nodes.await_reconnect(sandbox.node_name, sent_on, @reconnect_wait_ms) do
           {:ok, _pid, _info} ->
             Logger.info("sandboxes: macOS host dropped the create, sending it again",
               sandbox_id: sandbox.id,
@@ -1227,6 +1262,69 @@ defmodule Tuist.Sandboxes do
         result
     end
   end
+
+  # A server rollout closes every node socket, but the node keeps restoring
+  # (lifecycle commands run detached from the connection) until
+  # `expires_at_unix`. So the restore is followed on that node once it
+  # reconnects, through its `status`, up to the same deadline. It is never
+  # restored on another node meanwhile: two copies race for the archive
+  # (`reconcile_reported/3`). A Linux node refuses a second create under an id
+  # it holds, so the create goes again only when the node does not hold the
+  # sandbox: the command never reached it, or the restore failed there.
+  defp restore_call(sandbox, node_name, args, deadline, resent? \\ false) do
+    case create_call(node_name, args, timeout: max(deadline - System.monotonic_time(:millisecond), 0)) do
+      {:error, reason} when reason in [:not_connected, :node_disconnected] ->
+        Logger.info("sandboxes: restore lost its node connection, following it on the node",
+          sandbox_id: sandbox.id,
+          node: node_name,
+          reason: inspect(reason)
+        )
+
+        follow_restore(sandbox, node_name, args, deadline, resent?, {:error, reason})
+
+      result ->
+        result
+    end
+  end
+
+  defp follow_restore(sandbox, node_name, args, deadline, resent?, last) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    with true <- remaining > 0,
+         {:ok, _pid, _info} <- Nodes.await_lookup(node_name, min(@reconnect_wait_ms, remaining)) do
+      case Nodes.call(node_name, "status", %{sandbox_id: sandbox.id}, []) do
+        {:ok, %{"state" => "running"} = info} ->
+          # The answer that would say whether the memory is still loading was
+          # lost, so the archive is kept until `memory_loaded`, as when a
+          # report adopts the restore (`keep_restore_archive/2`).
+          {:ok, %{"template_tag" => info["template_tag"], "memory_pending" => true}}
+
+        {:ok, %{"state" => "creating"}} ->
+          Process.sleep(min(restore_poll_ms(), remaining))
+          follow_restore(sandbox, node_name, args, deadline, resent?, last)
+
+        {:ok, %{"state" => "error"} = info} ->
+          {:error, info["error"] || "restore failed on the node"}
+
+        {:error, reason} = error when reason in [:not_connected, :node_disconnected] ->
+          follow_restore(sandbox, node_name, args, deadline, resent?, error)
+
+        {:error, "sandbox not found" <> _} when not resent? ->
+          restore_call(sandbox, node_name, args, deadline, true)
+
+        {:error, _reason} ->
+          last
+
+        {:ok, _info} ->
+          last
+      end
+    else
+      _ -> last
+    end
+  end
+
+  defp restore_poll_ms,
+    do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:restore_poll_ms, @restore_poll_ms)
 
   defp place_macos_create(sandbox, []), do: Capacity.place(sandbox)
   defp place_macos_create(sandbox, refused), do: Capacity.place(sandbox, &(&1.name not in refused))
@@ -1302,7 +1400,7 @@ defmodule Tuist.Sandboxes do
   # connection only dropped may still be running it. The delete answers
   # success for a sandbox the host does not hold.
   defp reconnected_and_cleared?(sandbox, node_name) do
-    with {:ok, _pid, _info} <- Nodes.await_lookup(node_name, @macos_reconnect_wait_ms),
+    with {:ok, _pid, _info} <- Nodes.await_lookup(node_name, @reconnect_wait_ms),
          {:ok, _data} <- node_call(%{sandbox | node_name: node_name}, "delete", %{sandbox_id: sandbox.id}, []) do
       true
     else
@@ -1420,7 +1518,7 @@ defmodule Tuist.Sandboxes do
   defp place_restore(sandbox, archive, prefer) do
     subject = archive || sandbox
     site = Archives.restore_site(subject)
-    on_site = restore_nodes(site, Archives.lazy_disks?(subject))
+    on_site = restore_nodes(site, Archives.lazy_disks?(subject), Archives.sealed?(subject))
 
     case Archives.memory_compat(subject) do
       nil when is_nil(site) and prefer == [] ->
@@ -1441,6 +1539,33 @@ defmodule Tuist.Sandboxes do
     end
   end
 
+  # When every node refuses the restore for room while an Orb archive is
+  # queued or uploading, the disk it frees arrives within a minute or two
+  # (uploads took 80 to 110 s on 2026-12-03, when 38 restores failed in 15
+  # minutes waiting for them), so the restore places again until then
+  # instead of failing for Amp to retry. It waits inside the restore's own
+  # budget, so Amp never waits longer than for a slow restore.
+  defp place_restore_waiting(sandbox, deadline) do
+    case place_restore(sandbox) do
+      {:error, :no_capacity} = refused ->
+        poll_ms = restore_room_poll_ms()
+
+        if System.monotonic_time(:millisecond) + poll_ms + @restore_room_reserve_ms < deadline and
+             Archives.freeing_room?() do
+          Process.sleep(poll_ms)
+          sandbox |> Repo.reload!() |> release_node() |> place_restore_waiting(deadline)
+        else
+          refused
+        end
+
+      placed ->
+        placed
+    end
+  end
+
+  defp restore_room_poll_ms,
+    do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:restore_room_poll_ms, @restore_room_poll_ms)
+
   # A Mac already running the archived image restores without a pull. A
   # restore never claims a warm VM.
   # `archive` is the sandbox itself, or the disk snapshot it is created from.
@@ -1459,11 +1584,13 @@ defmodule Tuist.Sandboxes do
     end
   end
 
-  # An archive with lazy disks restores only on nodes that read them.
-  defp restore_nodes(site, lazy_disks?) do
+  # An archive with lazy disks, or a sealed one, restores only on nodes
+  # that read them.
+  defp restore_nodes(site, lazy_disks?, sealed?) do
     fn node ->
       (is_nil(site) or Sites.shard_storage_site(node.name) == site) and
-        (not lazy_disks? or Map.get(node, :lazy_disks) == true)
+        (not lazy_disks? or Map.get(node, :lazy_disks) == true) and
+        (not sealed? or Map.get(node, :sealed_archives) == true)
     end
   end
 
@@ -1476,6 +1603,15 @@ defmodule Tuist.Sandboxes do
   end
 
   defp restore_refusals(_sandbox, _reason), do: nil
+
+  # A create or archive restore every node or host refused for room, for the
+  # "Linux sandboxes refused for room fleet-wide" alert. On 2026-12-02 every Linux node refused
+  # restores on its disk budget for two hours and nothing paged.
+  defp count_refusal(%Sandbox{platform: platform}, operation, :no_capacity) do
+    :telemetry.execute([:tuist, :sandboxes, :refused], %{count: 1}, %{platform: platform, operation: operation})
+  end
+
+  defp count_refusal(_sandbox, _operation, _reason), do: :ok
 
   # `avoid`: the node the archive was written from and the nodes still
   # loading another restore (`Archives.restoring_nodes/0`).
@@ -2071,6 +2207,81 @@ defmodule Tuist.Sandboxes do
         {:error, reason}
     end
   end
+
+  @doc """
+  Admits one TCP connection to `port` on a macOS sandbox's guest loopback,
+  resuming the sandbox first. Returns the node's port relay address and a
+  single-use `ticket` to send there as `tuist-port-ticket <ticket>\\n`
+  within `expires_at`; the node holds only the ticket's hash
+  (`infra/tart-kubelet/macos-sandboxes.md`). Linux sandboxes answer
+  `:ports_unsupported`.
+  """
+  def open_port(%Sandbox{platform: :darwin} = sandbox, port) when is_integer(port) and port in 1..65_535,
+    do: admit_port(sandbox, "open_port", %{port: port})
+
+  def open_port(%Sandbox{platform: :darwin}, _port), do: {:error, :invalid_port}
+  def open_port(%Sandbox{}, _port), do: {:error, :ports_unsupported}
+
+  @doc """
+  Admits a reverse forward on `port` of a macOS sandbox's guest loopback
+  (`tuist sandbox port-forward -R`), like `open_port/2`. Without a
+  `connection` the ticket opens the guest listener, and the relay connection
+  then carries newline-delimited JSON: `{"type":"listening"}`, then
+  `{"type":"connection","id":…}` for each connection a guest process made.
+  With one, the ticket carries that connection's bytes; a connection is
+  claimed once, within about 50 s of its announcement, else
+  `:connection_gone`. The caller's machine decides where each connection
+  goes: the guest never dials out for it.
+  """
+  def open_reverse_port(sandbox, port, connection \\ nil)
+
+  def open_reverse_port(%Sandbox{platform: :darwin} = sandbox, port, connection)
+      when is_integer(port) and port in 1..65_535 do
+    cond do
+      is_nil(connection) ->
+        admit_port(sandbox, "open_reverse_port", %{port: port})
+
+      is_binary(connection) and connection =~ ~r/\A[0-9a-f]{32}\z/ ->
+        admit_port(sandbox, "open_reverse_port", %{port: port, connection_id: connection})
+
+      true ->
+        {:error, :connection_gone}
+    end
+  end
+
+  def open_reverse_port(%Sandbox{platform: :darwin}, _port, _connection), do: {:error, :invalid_port}
+  def open_reverse_port(%Sandbox{}, _port, _connection), do: {:error, :ports_unsupported}
+
+  defp admit_port(sandbox, op, args) do
+    ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+    expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
+
+    args =
+      Map.merge(args, %{
+        sandbox_id: sandbox.id,
+        ticket_sha256: :sha256 |> :crypto.hash(ticket) |> Base.encode16(case: :lower),
+        expires_at_ms: DateTime.to_unix(expires_at, :millisecond)
+      })
+
+    with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
+         {:ok, %{"relay_host" => host, "relay_port" => relay_port}} when is_binary(host) and host != "" <-
+           node_call(running, op, args, []) do
+      record_activity(running)
+      {:ok, %{relay_host: host, relay_port: relay_port, ticket: ticket, expires_at: expires_at}}
+    else
+      {:ok, %Sandbox{}} -> {:error, :no_node}
+      {:ok, _answer} -> {:error, :ports_unsupported}
+      # Hosts that predate port forwarding (or reverse forwards), or run
+      # without a port relay.
+      {:error, "unsupported macOS sandbox operation" <> _} -> {:error, :ports_unsupported}
+      {:error, "port forwarding is not enabled" <> _} -> {:error, :ports_unsupported}
+      {:error, "the connection is gone" <> _} -> {:error, :connection_gone}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc "Restarts the idle clock after a forwarded connection ends."
+  def port_closed(%Sandbox{} = sandbox), do: record_activity(sandbox)
 
   # A sandbox on a shared node is paused as soon as it is idle
   # (`schedule_pause/1`), and its row says running until the node's snapshot

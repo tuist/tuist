@@ -289,7 +289,7 @@ defmodule AtlasWeb.TimeOffComponents do
       phx-value-id={@booking.id}
       phx-value-decision="approved"
     >
-      <.dropdown_item
+      <.menu_item
         id={"reject-holiday-#{@booking.id}"}
         value="reject"
         label={gettext("Reject")}
@@ -315,7 +315,7 @@ defmodule AtlasWeb.TimeOffComponents do
       phx-click="edit_request"
       phx-value-id={@booking.id}
     >
-      <.dropdown_item
+      <.menu_item
         id={"cancel-holiday-#{@booking.id}"}
         value="cancel"
         label={gettext("Cancel holiday")}

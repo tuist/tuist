@@ -488,6 +488,58 @@ func TestReservation_PrefersAHostHoldingNoSandboxSession(t *testing.T) {
 	}
 }
 
+// A native sandbox execution holds its slot until the session ends, so a host
+// running one can never seat a shape that needs the whole host. Production,
+// 2026-12-02 17:40: the 16 vCPU pool reserved such a host and held it to the
+// timeout while its Pods stayed Pending.
+func TestReservation_SkipsAHostAMacOSSandboxExecutionHolds(t *testing.T) {
+	pool := largePool()
+	requesting := func(pod *corev1.Pod, cpu int64) *corev1.Pod {
+		pod.Spec.Containers = []corev1.Container{{Name: "vm", Resources: corev1.ResourceRequirements{Requests: corev1.ResourceList{
+			corev1.ResourceCPU: *resource.NewQuantity(cpu, resource.DecimalSI),
+		}}}}
+		return pod
+	}
+	starved := requesting(pendingPod("large-0", pool.Name, 5*time.Minute), 12)
+	execution := requesting(&corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "macos-sbx-0", Namespace: "tuist-sandboxes", Labels: map[string]string{macosSandboxRole: "execution"}},
+		Spec:       corev1.PodSpec{NodeName: "m4-a"},
+		Status:     corev1.PodStatus{Phase: corev1.PodRunning},
+	}, 6)
+
+	r := reservationReconciler(pool, smallPool(), m4Node("m4-a"), m4Node("m4-b"), starved, execution,
+		requesting(placedPod("idle-a", "macos-26-6", "m4-a", ""), 6),
+		requesting(placedPod("idle-b", "macos-26-6", "m4-b", ""), 6),
+	)
+	r.SandboxesNamespace = "tuist-sandboxes"
+	// Demand for the queued job, and the sandbox reclaim a reservation of
+	// m4-a would publish before tainting it.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(scaling.Signals{Queued: 1})
+	}))
+	defer server.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("test-token"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.SignalsClient = scaling.NewClient(server.URL)
+	r.SignalsClient.TokenPath = token
+	if err := r.reconcileReservation(context.Background(), pool, []corev1.Pod{*starved}); err != nil {
+		t.Fatalf("reconcileReservation: %v", err)
+	}
+
+	if isReserved(nodeByName(t, r, "m4-a")) {
+		t.Error("m4-a was reserved although its sandbox execution leaves no room for the shape")
+	}
+	if !isReserved(nodeByName(t, r, "m4-b")) {
+		t.Error("m4-b seats the shape once its idle runner is retired and should be reserved")
+	}
+}
+
 // Holding the image never outranks convergence: waiting on a customer job
 // can take longer than a pull.
 func TestReservation_PrefersConvergenceOverTheImage(t *testing.T) {

@@ -29,6 +29,9 @@ defmodule Tuist.Sandboxes.Devices do
   @not_booted 4
   @device_not_found 5
   @app_not_found 6
+  @input_unavailable 7
+  @element_not_found 8
+  @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
 
@@ -90,6 +93,54 @@ defmodule Tuist.Sandboxes.Devices do
 
   @open_url_script @prelude <> @require_booted <> ~s(xcrun simctl openurl "$TUIST_DEVICE" "$TUIST_URL" >&2 || exit 1\n)
 
+  # AXe (installed by infra/runner-image) needs a UDID for every command, so
+  # the device, `booted` or a booted device's whole name or UDID, resolves to
+  # one first. Images built before it answer `input_unavailable`.
+  @resolve_udid """
+  axe=/opt/axe/axe
+  [ -x "$axe" ] || exit #{@input_unavailable}
+  udid="$(xcrun simctl list devices booted | sed -nE 's/^ +(.*) \\(([0-9A-F-]{36})\\) \\(Booted\\).*/\\1|\\2/p' | while IFS='|' read -r name id; do
+    if [ "$TUIST_DEVICE" = booted ] || [ "$TUIST_DEVICE" = "$name" ] || [ "$TUIST_DEVICE" = "$id" ]; then echo "$id"; break; fi
+  done)"
+  [ -n "$udid" ] || exit #{@not_booted}
+  """
+
+  # One input per call. Text goes through stdin, never the command line; a
+  # tap by label or ID waits up to 5 seconds for the element to appear.
+  @input_script @prelude <>
+                  @resolve_udid <>
+                  """
+                  run() { out="$("$axe" --output json "$@" --udid "$udid" 2>&1)" && return 0
+                    case "$out" in *'"elementNotFound"'*) exit #{@element_not_found} ;; esac
+                    printf '%s\\n' "$out" >&2; exit 1; }
+                  case "$TUIST_INPUT" in
+                    tap)
+                      if [ -n "${TUIST_ID:-}" ]; then run tap --id "$TUIST_ID" --wait-timeout 5
+                      elif [ -n "${TUIST_LABEL:-}" ]; then run tap --label "$TUIST_LABEL" --wait-timeout 5
+                      else run tap -x "$TUIST_X" -y "$TUIST_Y"; fi ;;
+                    swipe) run swipe --start-x "$TUIST_X" --start-y "$TUIST_Y" --end-x "$TUIST_END_X" --end-y "$TUIST_END_Y" ;;
+                    type)
+                      out="$(printf '%s' "$TUIST_TEXT" | "$axe" --output json type --stdin --udid "$udid" 2>&1)" || { printf '%s\\n' "$out" >&2; exit 1; } ;;
+                    key) run key "$TUIST_KEY" ;;
+                    button) run button "$TUIST_BUTTON" ;;
+                    *) exit 1 ;;
+                  esac
+                  printf '%s' "$udid"
+                  """
+
+  # Reading the tree fails for a moment while an app launches or a screen
+  # changes ("No translation object returned"), as it did twice on a busy
+  # production Mac on 2026-12-02, so the read gets three tries a second apart.
+  @describe_ui_script @prelude <>
+                        @resolve_udid <>
+                        """
+                        for attempt in 1 2 3; do
+                          tree="$("$axe" describe-ui --minimal-keys --udid "$udid")" && { printf '%s\\n%s' "$udid" "$tree"; exit 0; }
+                          sleep 1
+                        done
+                        exit 1
+                        """
+
   # The compilation cache proxy's launch agent ran at login, before the Mac
   # had a Tuist session (its snapshot's build removes the one it stored), and
   # `tuist cache-proxy` exits cleanly when signed out, so nothing restarts it:
@@ -98,9 +149,8 @@ defmodule Tuist.Sandboxes.Devices do
   # the proxy, measured 2026-12-01). This command's identity signs the CLI in
   # (`tuist auth token` stores the session, as any token lookup does) and the
   # agent starts on it. A running proxy is left alone. The identity is the
-  # Mac's own, not its creator's: MCP and Claude Code session credentials hold
-  # only the `mcp` preset, which grants no account cache access, so a
-  # creator's identity left the proxy stopped on every session's Mac.
+  # Mac's creator's, so it never exceeds their cache access; without any, the
+  # command gets no credential and the proxy stays stopped.
   @start_cache_proxy_script """
   target="$HOME/.local/state/tuist/cas-launch-target.json"
   if [ -n "${TUIST_OIDC_TOKEN:-}" ] && [ -f "$target" ]; then
@@ -160,16 +210,17 @@ defmodule Tuist.Sandboxes.Devices do
   about a minute after (measured on Xcode 27.2, 2026-11).
 
   Before that it starts the compilation cache proxy, signed in with the CI
-  grant the Mac's snapshot was built with (`:repository_mac`, see
+  grant the Mac's snapshot was built with, bounded by the cache access of
+  `created_by`, who created the Mac (`{:repository_mac, created_by}`, see
   `Tuist.Sandboxes.CommandCredentials`).
   """
-  def boot_in_background(%Sandbox{platform: :darwin} = sandbox) do
+  def boot_in_background(%Sandbox{platform: :darwin} = sandbox, created_by) do
     # It boots the simulator while the repository's setup runs.
     Commands.start(sandbox, %{
       command: "/bin/bash",
       args: ["-c", @background_boot_script],
       timeout_ms: to_timeout(minute: 5),
-      started_by: :repository_mac,
+      started_by: {:repository_mac, created_by},
       await_setup: false
     })
   end
@@ -194,6 +245,105 @@ defmodule Tuist.Sandboxes.Devices do
   def open_url(%Sandbox{} = sandbox, url, device \\ nil) do
     env = %{"TUIST_DEVICE" => device || "booted", "TUIST_URL" => url}
     with {:ok, _} <- run(sandbox, @open_url_script, env, 60, device), do: {:ok, %{url: url, device: env["TUIST_DEVICE"]}}
+  end
+
+  @doc false
+  def input_script, do: @input_script
+
+  @doc """
+  Sends one input to `device` (default: the booted one) with AXe: `tap` at
+  `x`/`y` points, or on the element with accessibility `id` or `label`;
+  `swipe` from `x`/`y` to `end_x`/`end_y`; `type` of `text`; `key` (a HID
+  usage code, such as 40 for Return); or `button` (`home`, `lock`,
+  `side-button`, `siri`, `apple-pay`). Coordinates are points, the units the
+  accessibility tree's frames use, not screenshot pixels. Returns the input
+  and the device's UDID.
+  """
+  def input(%Sandbox{} = sandbox, params) do
+    with {:ok, env} <- input_env(params),
+         {:ok, udid} <- run(sandbox, @input_script, env, 60, params["device"]) do
+      {:ok, %{input: params["input"], device: udid}}
+    end
+  end
+
+  @doc """
+  The accessibility tree of `device` (default: the booted one): each element's
+  label, identifier, value, frame (in points), role and type, with its
+  children. Returns the device's UDID and the root `elements`.
+  """
+  def describe_ui(%Sandbox{} = sandbox, device \\ nil) do
+    env = %{"TUIST_DEVICE" => device || "booted"}
+
+    with {:ok, stdout} <- run(sandbox, @describe_ui_script, env, 60, device),
+         [udid, json] <- String.split(stdout, "\n", parts: 2),
+         {:ok, elements} <- decode_elements(json) do
+      {:ok, %{device: udid, elements: elements}}
+    else
+      {:error, _reason} = error -> error
+      _ -> {:error, {:simulator_failed, "The sandbox sent no accessibility tree."}}
+    end
+  end
+
+  defp decode_elements(json) do
+    case JSON.decode(json) do
+      {:ok, elements} when is_list(elements) -> {:ok, elements}
+      {:ok, %{} = element} -> {:ok, [element]}
+      _ -> :error
+    end
+  end
+
+  defp input_env(params) do
+    base = %{"TUIST_DEVICE" => params["device"] || "booted", "TUIST_INPUT" => params["input"]}
+
+    case input_env(params["input"], params) do
+      {:ok, env} -> {:ok, Map.merge(base, env)}
+      {:error, message} -> {:error, {:invalid_input, message}}
+    end
+  end
+
+  defp input_env("tap", params) do
+    cond do
+      present?(params["id"]) -> {:ok, %{"TUIST_ID" => params["id"]}}
+      present?(params["label"]) -> {:ok, %{"TUIST_LABEL" => params["label"]}}
+      points?(params, ["x", "y"]) -> {:ok, points(params, x: "x", y: "y")}
+      true -> {:error, "A tap needs `x` and `y`, an `id` or a `label`."}
+    end
+  end
+
+  defp input_env("swipe", params) do
+    if points?(params, ["x", "y", "end_x", "end_y"]),
+      do: {:ok, points(params, x: "x", y: "y", end_x: "end_x", end_y: "end_y")},
+      else: {:error, "A swipe needs `x`, `y`, `end_x` and `end_y`."}
+  end
+
+  defp input_env("type", params) do
+    if present?(params["text"]), do: {:ok, %{"TUIST_TEXT" => params["text"]}}, else: {:error, "Typing needs `text`."}
+  end
+
+  defp input_env("key", %{"key" => key}) when is_integer(key) and key in 0..255,
+    do: {:ok, %{"TUIST_KEY" => Integer.to_string(key)}}
+
+  defp input_env("key", _params),
+    do: {:error, "A key needs `key`, a HID usage code from 0 to 255, such as 40 for Return."}
+
+  defp input_env("button", params) do
+    if params["button"] in @buttons,
+      do: {:ok, %{"TUIST_BUTTON" => params["button"]}},
+      else: {:error, "A button needs `button`: one of #{Enum.join(@buttons, ", ")}."}
+  end
+
+  defp input_env(_input, _params), do: {:error, "`input` is one of tap, swipe, type, key or button."}
+
+  defp present?(value), do: is_binary(value) and value != ""
+  defp points?(params, keys), do: Enum.all?(keys, &(is_number(params[&1]) and params[&1] >= 0))
+
+  # AXe takes points as decimals; integers and floats both print as plain numbers.
+  defp points(params, keys) do
+    Map.new(keys, fn {name, key} ->
+      value = params[key]
+      text = if is_float(value), do: :erlang.float_to_binary(value, [:compact, decimals: 2]), else: to_string(value)
+      {"TUIST_" <> String.upcase(Atom.to_string(name)), text}
+    end)
   end
 
   @doc """
@@ -227,14 +377,18 @@ defmodule Tuist.Sandboxes.Devices do
   defp run(sandbox, script, env, timeout_seconds, device) do
     case Sandboxes.exec(sandbox, ["/bin/bash", "-c", script], env: env, timeout_ms: timeout_seconds * 1000) do
       {:ok, %{exit_code: 0, stdout: stdout}} -> {:ok, stdout}
-      {:ok, %{exit_code: @unsupported}} -> {:error, :devices_unsupported}
-      {:ok, %{exit_code: @not_booted}} -> {:error, {:device_not_booted, device}}
-      {:ok, %{exit_code: @device_not_found}} -> {:error, {:device_not_found, device}}
-      {:ok, %{exit_code: @app_not_found}} -> {:error, :app_not_found}
-      {:ok, %{stderr: stderr}} -> {:error, {:simulator_failed, stderr}}
+      {:ok, %{exit_code: exit_code, stderr: stderr}} -> {:error, exit_error(exit_code, device, stderr)}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  defp exit_error(@unsupported, _device, _stderr), do: :devices_unsupported
+  defp exit_error(@not_booted, device, _stderr), do: {:device_not_booted, device}
+  defp exit_error(@device_not_found, device, _stderr), do: {:device_not_found, device}
+  defp exit_error(@app_not_found, _device, _stderr), do: :app_not_found
+  defp exit_error(@input_unavailable, _device, _stderr), do: :input_unavailable
+  defp exit_error(@element_not_found, _device, _stderr), do: :element_not_found
+  defp exit_error(_exit_code, _device, stderr), do: {:simulator_failed, stderr}
 
   defp devices(stdout) do
     case JSON.decode(stdout) do

@@ -133,6 +133,23 @@ run of this workflow in HEAD's history with a successful `… / Deploy to tuist`
 job. Do not use the deployments API: other workflows record deployments to the
 same environment. When the base cannot be resolved, the push deploys.
 
+Consecutive runs overlap: there is no workflow-level lock. The release stage
+(`server-release-stage.yml`, lock `release-workflow-main-release`) recomputes
+versions inside its lock, since they come from the latest tags; builds run
+beside it. The canary stage (`server-canary-stage.yml`, lock
+`release-workflow-main-canary`) holds canary from the deploy until every gate
+finishes. The production stage (`server-production-stage.yml`, lock
+`release-workflow-main-production`, shared by the hotfix leg) spans the server
+deploy and remote execution. Inside the canary and production locks,
+`scripts/cascade-order-guard.sh` skips a run whose commit does not contain the
+environment's last deploy, so a slower older run never rolls one back; Helm CI
+runs its `.test.sh`. GitHub lets the last job to reach a lock replace its
+pending one, whatever its commit, so before the canary lock
+`scripts/cascade-queue-guard.sh` stops a run when a newer run is already
+waiting for or in the canary stage. A push whose run a newer push's run already follows stops
+in `check-releases` (`superseded`). Keep gates inside the canary stage and
+every production write inside the production stage.
+
 tart-kubelet (with its embedded macOS sandbox tools) ships inside the
 `capi-scaleway@` operator image, and the operator's drift loop pushes it to the
 macOS hosts after the Helm upgrade. Canary's deploy waits up to 20 minutes for
@@ -718,6 +735,15 @@ covered only by the production schedule.
   an announcement's age), and the cascade passes the deployed images to the
   probes: Linux checks `EXPECTED_LINUX_IMAGE`, the macOS probe requires its
   `TUIST_RUNNER_IMAGE` to be one of `EXPECTED_MACOS_IMAGES`.
+- Production rolls staged macOS runner images out through candidate pools
+  (`scripts/runner-image-candidates.sh`, tested by its `.test.sh`): a line the
+  deploy would move stays on its image, the release's image runs on the
+  line's `…-candidate` pool for accounts on `runner_image_candidate_rollout`,
+  and the first deploy after a two-hour soak promotes it. The
+  `tuist-runner-image-candidates` ConfigMap records each candidate's start;
+  annotating it `tuist.dev/runner-image-candidates-hold=true` holds every
+  promotion, and a release that skips staging promotes at once. A rollback
+  of the line's own image soaks like any release unless it skips staging.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
   cascade, like macOS's `runner-image-release.yml`: build, tag, stage on canary
   and production (up to an hour), then dispatch the deployment.

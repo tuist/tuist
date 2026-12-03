@@ -11,6 +11,8 @@ import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.Inflater
+import java.util.zip.InflaterInputStream
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -18,6 +20,12 @@ import kotlin.test.assertTrue
 
 class NetworkTrustedPublishingIntegrationTest {
     @TempDir lateinit var directory: File
+
+    // Credential-free reports are sent as raw DEFLATE.
+    private fun RecordedRequest.deflatedBody(): String {
+        assertEquals("deflate", getHeader("Content-Encoding"))
+        return InflaterInputStream(body.inputStream(), Inflater(true)).readBytes().toString(Charsets.UTF_8)
+    }
 
     @Test fun `tests publish without credentials and do not read quarantine or attach an existing build`() {
         val requests = LinkedBlockingQueue<RecordedRequest>()
@@ -76,7 +84,7 @@ class NetworkTrustedPublishingIntegrationTest {
             }
             val testReport = assertNotNull(report, result.output)
             assertEquals("employee-123", testReport.getHeader("x-tuist-actor-id"))
-            val body = testReport.body.readUtf8()
+            val body = testReport.deflatedBody()
             assertTrue(body.contains("ExampleTest"), body)
             assertTrue(!body.contains("gradle_build_id"), body)
             assertTrue(!body.contains("shard_plan_id"), body)
@@ -141,7 +149,7 @@ class NetworkTrustedPublishingIntegrationTest {
                 assertEquals("/api/projects/test/network-trusted/gradle/builds", report.path)
                 assertNull(report.getHeader("Authorization"))
                 assertEquals("employee-123", report.getHeader("x-tuist-actor-id"))
-                val body = report.body.readUtf8()
+                val body = report.deflatedBody()
                 assertTrue(!body.contains("git_remote_url_origin"), body)
                 assertTrue(!body.contains("private-user") && !body.contains("private-password"), body)
                 assertTrue(result.output.contains("server-assigned-id"), result.output)

@@ -10,8 +10,9 @@ struct LuftApp: App {
         @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     #endif
 
-    /// One client for the window and, on the Mac, Settings, which registers runners.
+    /// Account and update state shared by workspace windows and the Mac's Settings window.
     @State private var client = AppClient.shared
+    @State private var updater = PreviewUpdater(client: AppClient.shared)
 
     var body: some Scene {
         WindowGroup(id: WorkspaceCommands.window) {
@@ -37,7 +38,7 @@ struct LuftApp: App {
                 } else if ProcessInfo.processInfo.arguments.contains("-LuftSandboxPreview") {
                     SandboxReadyPreview()
                 } else {
-                    AppWorkspace(client: client)
+                    AppWorkspace(client: client, updater: updater)
                 }
             #elseif os(macOS)
                 if ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") {
@@ -51,10 +52,10 @@ struct LuftApp: App {
                 {
                     CardPreview()
                 } else {
-                    AppWorkspace(client: client)
+                    AppWorkspace(client: client, updater: updater)
                 }
             #else
-                AppWorkspace(client: client)
+                AppWorkspace(client: client, updater: updater)
             #endif
         }
         .commands { WorkspaceCommands() }
@@ -62,10 +63,10 @@ struct LuftApp: App {
             .defaultSize(width: 960, height: 640)
         #endif
         #if os(macOS)
-            // Luft ▸ Settings… (⌘,): runs threads on this Mac.
-            Settings { SettingsView(client: client) }
-                // The window follows the pane: short until the runner is installed.
-                .windowResizability(.contentSize)
+            // Luft ▸ Settings… (⌘,): app, account and organization preferences.
+            Settings { SettingsView(client: client, updater: updater) }
+                .defaultSize(width: 800, height: 600)
+                .windowResizability(.contentMinSize)
         #endif
     }
 

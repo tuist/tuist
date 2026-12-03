@@ -168,7 +168,7 @@ resources = ["apple/Resources/en.lproj/Localizable.strings", "macos/Resources/Ap
 [[target]]
 name = "LuftLiveActivitySimulator"
 kind = "luft_widget_extension"
-srcs = ["ios/LiveActivity/*.swift"]
+srcs = ["ios/LiveActivity/*.swift", "apple/Sources/LuftStroke.swift"]
 [target.attrs]
 sdk_variant = "simulator"
 bundle_id = "dev.tuist.code.live-activity"
@@ -177,7 +177,7 @@ info_plist = "ios/LiveActivity/Info.plist"
 [[target]]
 name = "LuftLiveActivityDevice"
 kind = "luft_widget_extension"
-srcs = ["ios/LiveActivity/*.swift"]
+srcs = ["ios/LiveActivity/*.swift", "apple/Sources/LuftStroke.swift"]
 [target.attrs]
 sdk_variant = "device"
 bundle_id = "dev.tuist.code.live-activity"

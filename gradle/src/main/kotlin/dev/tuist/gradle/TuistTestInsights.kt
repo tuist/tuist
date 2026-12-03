@@ -25,10 +25,10 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
 import java.util.UUID
+import org.gradle.api.model.ObjectFactory
 import javax.inject.Inject
 
 // --- Data classes ---
@@ -401,6 +401,9 @@ abstract class TuistTestInsightsService :
     OperationCompletionListener,
     AutoCloseable {
 
+    @get:Inject
+    abstract val objects: ObjectFactory
+
     interface Params : BuildServiceParameters {
         val url: Property<String>
         val project: Property<String>
@@ -590,7 +593,9 @@ abstract class TuistTestInsightsService :
         }
 
         // GitHub uploads the summary when the step ends, so it must be written before Gradle returns.
-        val shouldUploadInBackground = (parameters.uploadInBackground.orNull ?: !ciDetector.isCi()) && !jobSummary.isEnabled
+        val shouldUploadInBackground = (parameters.uploadInBackground.orNull ?: !ciDetector.isCi()) && !jobSummary.isEnabled &&
+            // A JVM that exits with the build kills a background upload.
+            ProcessLifetime.outlivesBuild(objects)
 
         if (shouldUploadInBackground) {
             logger.lifecycle("Tuist: Uploading test insights in the background...")
@@ -719,14 +724,11 @@ abstract class TuistTestInsightsService :
                 try {
                     connection.requestMethod = "POST"
                     connection.doOutput = true
-                    connection.setRequestProperty("Content-Type", "application/json")
                     ActorIdentifier.resolve(override = parameters.actorId.orNull)?.let {
                         connection.setRequestProperty(ActorIdentifier.HEADER, it)
                     }
 
-                    OutputStreamWriter(connection.outputStream, Charsets.UTF_8).use { writer ->
-                        Gson().toJson(outgoingReport, writer)
-                    }
+                    connection.writeReport(outgoingReport, config)
 
                     when (val status = connection.responseCode) {
                         HttpURLConnection.HTTP_OK -> {

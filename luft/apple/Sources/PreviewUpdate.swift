@@ -38,6 +38,8 @@ final class PreviewUpdater {
             // The simulator cannot install device builds.
             return
         #else
+            // Only distribution copies opt in; a local build must never replace itself with a preview.
+            guard Bundle.main.object(forInfoDictionaryKey: "LuftPreviewUpdatesEnabled") as? Bool == true else { return }
             guard client.view.active != nil, let binaryID = Self.binaryID else { return }
             #if os(macOS)
                 let platform = "macos"

@@ -38,6 +38,14 @@ defmodule Tuist.Tests.SelectionsTest do
           duration: 500
         },
         %{test_case_id: reset, module_name: "AuthTests", suite_name: "SessionTests", name: "test_reset()", duration: 200},
+        # Ran at the baseline without a duration.
+        %{
+          test_case_id: gone,
+          module_name: "SearchTests",
+          suite_name: "SearchGoneTests",
+          name: "test_gone()",
+          duration: 0
+        },
         %{
           test_case_id: UUIDv7.generate(),
           module_name: "BillingTests",
@@ -195,7 +203,7 @@ defmodule Tuist.Tests.SelectionsTest do
       # and test_reset() (coverage).
       assert Selections.skipped_durations(run) == %{"module_hash" => 1000, "coverage" => 700}
 
-      IngestRepo.query!("DELETE FROM test_impact_run_decisions WHERE test_impact_run_id = {id:UUID}", %{"id" => run.id})
+      IngestRepo.query!("DELETE FROM test_impact_run_selected WHERE test_impact_run_id = {id:UUID}", %{"id" => run.id})
 
       # The baseline's requested tests the test run didn't execute: not
       # test_load(), which it ran.
@@ -260,17 +268,14 @@ defmodule Tuist.Tests.SelectionsTest do
 
     test "lists no tests coverage decided while the run's decision is incomplete", %{project: project} do
       test = %{test_case_id: UUIDv7.generate(), module_name: "AppTests", suite_name: "AppTests", name: "test_a()"}
-      run = TestSelectionFixtures.run_fixture(project_id: project.id, requested_modules: ["AppTests"])
-      snapshot = TestSelectionFixtures.snapshot_fixture(project_id: project.id, tests: [test])
-
-      # Its storing stopped after one bitmap of the two tests it decided.
-      TestSelectionFixtures.decision_fixture(
-        project_id: project.id,
-        run_id: run.id,
-        snapshot: snapshot,
-        tests: [Map.merge(test, %{reason: "impacted", matched_path: "Sources/A.swift"})],
-        decided: 2
-      )
+      # Its storing stopped after one of the two tests it selected.
+      run =
+        TestSelectionFixtures.run_fixture(
+          project_id: project.id,
+          requested_modules: ["AppTests"],
+          selected: [Map.merge(test, %{reason: "impacted", matched_path: "Sources/A.swift"})],
+          selected_count: 2
+        )
 
       TestSelectionFixtures.diff_fixture(project_id: project.id, changed_files: [%{path: "Sources/A.swift"}])
 
@@ -323,8 +328,8 @@ defmodule Tuist.Tests.SelectionsTest do
           matched_path: "Package.resolved",
           selected: [],
           rule_trace: [%{rule: "tracked_files", selected: 0, skipped: 0, verdict: "abort"}],
-          requested_count: 7,
-          selected_count: 3,
+          requested_count: 8,
+          selected_count: 4,
           skipped_count: 4
         )
 
@@ -335,11 +340,12 @@ defmodule Tuist.Tests.SelectionsTest do
       assert Enum.map(rows, &{&1.name, &1.decision, &1.reason, &1.matched_path}) == [
                {"test_refresh()", "selected", "tracked_file_changed", "Package.resolved"},
                {"test_reset()", "selected", "tracked_file_changed", "Package.resolved"},
+               {"test_gone()", "selected", "tracked_file_changed", "Package.resolved"},
                {"test_load()", "selected", "tracked_file_changed", "Package.resolved"},
                {"test_total()", "skipped", "module_skipped", ""}
              ]
 
-      assert {[_, _, _], _meta} = Selections.run_tests(run, test_run.id, reason: "tracked_file_changed")
+      assert {[_, _, _, _], _meta} = Selections.run_tests(run, test_run.id, reason: "tracked_file_changed")
       # Derived rows come first here, and their ids must still be UUID strings.
       assert Enum.all?(rows, &match?({:ok, _}, Ecto.UUID.cast(&1.test_case_id)))
       assert Enum.all?(rows, &(byte_size(&1.test_case_id) == 36))
@@ -355,6 +361,7 @@ defmodule Tuist.Tests.SelectionsTest do
       {rows, _meta} = Selections.run_tests(run, test_run.id)
 
       assert rows |> Enum.map(&{&1.name, &1.decision, &1.reason}) |> Enum.sort() == [
+               {"test_gone()", "selected", "diff_too_large"},
                {"test_load()", "selected", "diff_too_large"},
                {"test_refresh()", "selected", "diff_too_large"},
                {"test_reset()", "selected", "diff_too_large"},
@@ -382,7 +389,7 @@ defmodule Tuist.Tests.SelectionsTest do
   end
 
   describe "baseline_covered_paths/2" do
-    test "lists the files a test depends on in the checkpoint its run's decision was numbered by", %{
+    test "lists the files a test executed in the version its run's baseline runs confirmed", %{
       project: project
     } do
       test = %{
@@ -404,10 +411,12 @@ defmodule Tuist.Tests.SelectionsTest do
           ]
         )
 
-      # A newer checkpoint at the baseline that the decision didn't use.
-      TestSelectionFixtures.snapshot_fixture(
+      # A newer version that the baseline runs didn't confirm.
+      TestSelectionFixtures.evidence_fixture(
         project_id: project.id,
-        tests: [Map.put(test, :files, ["Sources/Other.swift"])]
+        test: test,
+        files: ["Sources/Other.swift"],
+        at: NaiveDateTime.add(NaiveDateTime.utc_now(), 60)
       )
 
       assert Selections.baseline_covered_paths(run, test) == [
@@ -416,7 +425,7 @@ defmodule Tuist.Tests.SelectionsTest do
              ]
     end
 
-    test "reads the snapshot at the baseline for the run's scope without a decision", %{project: project} do
+    test "reads the test's newest version for a run without baseline runs", %{project: project} do
       test = %{
         test_case_id: UUIDv7.generate(),
         module_name: "AuthTests",
@@ -424,23 +433,22 @@ defmodule Tuist.Tests.SelectionsTest do
         name: "test_refresh()"
       }
 
-      TestSelectionFixtures.snapshot_fixture(
+      TestSelectionFixtures.evidence_fixture(
         project_id: project.id,
-        commit_sha: "b1",
-        tests: [Map.put(test, :files, ["Sources/Session.swift", "Sources/Auth.swift"])]
+        test: test,
+        files: ["Sources/Other.swift"],
+        at: NaiveDateTime.add(NaiveDateTime.utc_now(), -60)
       )
 
-      TestSelectionFixtures.snapshot_fixture(
+      TestSelectionFixtures.evidence_fixture(
         project_id: project.id,
-        commit_sha: "b1",
-        scheme: "Other",
-        tests: [Map.put(test, :files, ["Sources/Other.swift"])]
+        test: test,
+        files: ["Sources/Session.swift", "Sources/Auth.swift"]
       )
 
       run = TestSelectionFixtures.run_fixture(project_id: project.id, outcome: "fallback", baseline_sha: "b1")
 
       assert Selections.baseline_covered_paths(run, test) == ["Sources/Auth.swift", "Sources/Session.swift"]
-      assert Selections.baseline_covered_paths(%{run | baseline_sha: "b2"}, test) == []
       assert Selections.baseline_covered_paths(%{run | baseline_sha: nil}, test) == []
     end
   end

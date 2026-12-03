@@ -367,6 +367,24 @@ defmodule Tuist.Kura.ClaimProposalsTest do
       assert [%ClaimProposal{status: :superseded, resolved_by: "sweep"}] = Repo.all(ClaimProposal)
     end
 
+    test "an account's own ceiling lets sizing grow it past its plan's", %{account: account, server: server} do
+      seed_churn_rollups(account, 14, @today)
+      pin!(server, "256Gi")
+      :ok = PlacerClaims.put_ceiling(account, "512Gi")
+
+      assert {:ok, %{open: 1}} = ClaimProposals.sweep(@today)
+
+      assert %ClaimProposal{direction: :grow, current_claim_size: "256Gi", recommended_claim_size: recommended} =
+               ClaimProposals.open_proposal_for(account)
+
+      {:ok, recommended_bytes} = Regions.parse_storage_quantity(recommended)
+      assert recommended_bytes > 256 * @gibibyte and recommended_bytes <= 512 * @gibibyte
+
+      # Handing the ceiling back to the plan clamps the account again.
+      :ok = PlacerClaims.put_ceiling(account, nil)
+      assert {:ok, %{open: 0}} = ClaimProposals.sweep(@today)
+    end
+
     test "resolves every account's plan without a query per account" do
       # The sweep asks each account for its plan on every pass, and
       # `Billing.effective_plan/1` only answers from memory when subscriptions

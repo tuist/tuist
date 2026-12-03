@@ -135,15 +135,13 @@ defmodule TuistWeb.CargoOverviewLive do
       label={@label}
       secondary_text={dgettext("dashboard_projects", "Environment:")}
     >
-      <.dropdown_item
+      <.menu_item
         :for={value <- ["any", "ci", "local"]}
         value={value}
         label={environment_label(value)}
         patch={"?#{Query.put(@uri.query, "#{@prefix}-environment", value)}"}
-        data-selected={@environment == value}
-      >
-        <:right_icon :if={@environment == value}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@environment == value}
+      />
     </.dropdown>
     <.date_picker
       id={"cargo-#{@prefix}-date-range-picker"}

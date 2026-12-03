@@ -47,7 +47,7 @@ msgstr ""
 msgid "Account settings"
 msgstr ""
 
-#: lib/tuist_web/components/cargo_cache_inspection.ex:334
+#: lib/tuist_web/components/cargo_cache_inspection.ex:330
 #: lib/tuist_web/components/percentile_dropdown_widget.ex:125
 #: lib/tuist_web/components/percentile_dropdown_widget.ex:129
 #: lib/tuist_web/live/gradle_tasks_live.ex:435
@@ -89,7 +89,7 @@ msgid "Bundles"
 msgstr ""
 
 #: lib/tuist_web/components/runs/ran_by_badge.ex:54
-#: lib/tuist_web/live/once_runs_live.ex:912
+#: lib/tuist_web/live/once_runs_live.ex:906
 #, elixir-autogen, elixir-format
 msgid "CI"
 msgstr ""
@@ -221,8 +221,8 @@ msgstr ""
 #: lib/tuist_web/components/app_components.ex:91
 #: lib/tuist_web/live/mix_build_live.html.heex:348
 #: lib/tuist_web/live/pulse_error_live.ex:299
-#: lib/tuist_web/live/pulse_live.ex:602
-#: lib/tuist_web/live/pulse_symptoms_live.ex:407
+#: lib/tuist_web/live/pulse_live.ex:600
+#: lib/tuist_web/live/pulse_symptoms_live.ex:405
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr ""
@@ -275,8 +275,8 @@ msgstr ""
 #: lib/tuist_web/components/app_components.ex:53
 #: lib/tuist_web/components/app_components.ex:83
 #: lib/tuist_web/live/pulse_error_live.ex:290
-#: lib/tuist_web/live/pulse_live.ex:593
-#: lib/tuist_web/live/pulse_symptoms_live.ex:394
+#: lib/tuist_web/live/pulse_live.ex:591
+#: lib/tuist_web/live/pulse_symptoms_live.ex:392
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr ""
@@ -1016,7 +1016,7 @@ msgstr ""
 
 #: lib/tuist_web/live/ops_accounts_live.html.heex:24
 #: lib/tuist_web/live/ops_database_live.html.heex:139
-#: lib/tuist_web/live/ops_database_table_live.html.heex:100
+#: lib/tuist_web/live/ops_database_table_live.html.heex:98
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
@@ -1250,7 +1250,7 @@ msgid "Turkey"
 msgstr ""
 
 #: lib/tuist_web/live/ops_accounts_live.html.heex:27
-#: lib/tuist_web/live/ops_database_table_live.html.heex:103
+#: lib/tuist_web/live/ops_database_table_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "Type"
 msgstr ""
@@ -1433,7 +1433,7 @@ msgid "Capacity"
 msgstr ""
 
 #: lib/tuist_web/live/ops_database_table_live.html.heex:29
-#: lib/tuist_web/live/ops_database_table_live.html.heex:97
+#: lib/tuist_web/live/ops_database_table_live.html.heex:95
 #, elixir-autogen, elixir-format
 msgid "Columns"
 msgstr ""
@@ -1480,7 +1480,7 @@ msgstr ""
 msgid "Database"
 msgstr ""
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:109
+#: lib/tuist_web/live/ops_database_table_live.html.heex:107
 #, elixir-autogen, elixir-format
 msgid "Default"
 msgstr ""
@@ -1521,8 +1521,8 @@ msgid "Export"
 msgstr ""
 
 #: lib/tuist_web/live/ops_database_table_live.html.heex:42
-#: lib/tuist_web/live/pulse_live.ex:410
-#: lib/tuist_web/live/pulse_symptoms_live.ex:247
+#: lib/tuist_web/live/pulse_live.ex:408
+#: lib/tuist_web/live/pulse_symptoms_live.ex:245
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr ""
@@ -1623,12 +1623,12 @@ msgstr ""
 msgid "No replicas attached"
 msgstr ""
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:79
+#: lib/tuist_web/live/ops_database_table_live.html.heex:77
 #, elixir-autogen, elixir-format
 msgid "No rows"
 msgstr ""
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:81
+#: lib/tuist_web/live/ops_database_table_live.html.heex:79
 #, elixir-autogen, elixir-format
 msgid "No rows match the current filter on this page."
 msgstr ""
@@ -1663,7 +1663,7 @@ msgstr ""
 msgid "Nothing is holding a lock right now."
 msgstr ""
 
-#: lib/tuist_web/live/ops_database_table_live.html.heex:106
+#: lib/tuist_web/live/ops_database_table_live.html.heex:104
 #, elixir-autogen, elixir-format
 msgid "Nullable"
 msgstr ""
@@ -3015,13 +3015,13 @@ msgstr ""
 
 #: lib/tuist_web/live/mix_build_live.ex:279
 #: lib/tuist_web/live/mix_build_live.ex:320
-#: lib/tuist_web/live/pulse_live.ex:629
+#: lib/tuist_web/live/pulse_live.ex:627
 #: lib/tuist_web/live/toolchain_cache_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "No data"
 msgstr ""
 
-#: lib/tuist_web/components/reapi_cache_outputs.ex:172
+#: lib/tuist_web/components/reapi_cache_outputs.ex:171
 #: lib/tuist_web/live/mix_build_live.ex:344
 #, elixir-autogen, elixir-format
 msgid "All results"

@@ -145,6 +145,8 @@
           box-shadow: var(--noora-border-small-default);
           border-radius: var(--noora-radius-4) var(--noora-radius-4) 0 0;
           width: 100%;
+          min-width: 0;
+          max-width: none;
           max-height: 60vh;
         }
       }

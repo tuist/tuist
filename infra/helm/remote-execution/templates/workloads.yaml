@@ -35,6 +35,11 @@ infra/sandboxd/AGENTS.md, "Process model". */}}
 {{- if empty $shared.nodeSelector }}
 {{- fail "workers.sharedHosts.nodeSelector must select the runner hosts the workers share" }}
 {{- end }}
+{{- range $shared.tolerations }}
+{{- if or (eq (.key | default "") "tuist.dev/disk-guard") (and (empty .key) (eq (.operator | default "") "Exists")) }}
+{{- fail "workers.sharedHosts.tolerations must not tolerate tuist.dev/disk-guard: a replacement worker's template install would push a host the guard holds into the kubelet's disk eviction (see the workers' tolerations below)" }}
+{{- end }}
+{{- end }}
 {{- else if ne (index .Values.workers.nodeSelector "tuist.dev/workload") "remote-execution" }}
 {{- fail "execution workers require the dedicated remote-execution node selector" }}
 {{- end }}
@@ -224,6 +229,16 @@ spec:
       {{- if $shared.enabled }}
       priorityClassName: {{ .Release.Name }}-workers
       nodeSelector: {{ merge (dict "kubernetes.io/arch" "amd64" "kubernetes.io/os" "linux") $shared.nodeSelector | toYaml | nindent 8 }}
+      # Never tolerate tuist.dev/disk-guard (the check above fails the
+      # render). The runner-cache-volumes agent holds a host with it below
+      # 20% free on /data, before the kubelet evicts at 15%, so the host takes
+      # no new runners, sandboxes or template installs. The worker's init
+      # container is one (about 19 GiB): a replacement would push the host
+      # into DiskPressure, where the DaemonSet's built-in disk-pressure
+      # toleration recreates the evicted worker over and over (production,
+      # every ~15 min). NoSchedule leaves the running worker and its VMs in
+      # place, so while a host is held the DaemonSet reports it misscheduled
+      # (desired 0) until the taint lifts at 25% free. That is expected.
       {{- with $shared.tolerations }}
       tolerations: {{ toYaml . | nindent 8 }}
       {{- end }}

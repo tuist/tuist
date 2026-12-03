@@ -170,15 +170,13 @@ defmodule TuistWeb.Components.CargoCacheInspection do
             label={CargoCache.sort_label(@sort)}
             secondary_text={dgettext("dashboard_builds", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={sort <- CargoCache.sorts(@section)}
               value={sort}
               label={CargoCache.sort_label(sort)}
               patch={CargoCache.patch(@uri, @section, "sort", sort)}
-              data-selected={@sort == sort}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@sort == sort}
+            />
           </.dropdown>
           <.dropdown
             id="cargo-cache-status-filter"
@@ -189,15 +187,13 @@ defmodule TuistWeb.Components.CargoCacheInspection do
             }
           >
             <:icon><.filter /></:icon>
-            <.dropdown_item
+            <.menu_item
               :for={status <- ["all" | CargoCache.statuses(@section)]}
               value={status}
               label={CargoCache.status_label(status)}
               patch={CargoCache.patch(@uri, @section, "status", status)}
-              data-selected={@status == status}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@status == status}
+            />
           </.dropdown>
         </div>
         <%= if @section == "cacheable-tasks" do %>

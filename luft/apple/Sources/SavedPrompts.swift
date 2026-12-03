@@ -21,37 +21,134 @@ extension AppClient {
 struct SavedPromptsView: View {
     let client: AppClient
     let accountHandle: String
+    let embedded: Bool
     var pick: ((SavedPrompt) -> Void)?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.settingsProfileID) private var profileID
     @State private var prompts: [SavedPrompt]?
     @State private var canEdit = false
     @State private var error: String?
     @State private var editing: SettingsSheet?
     @State private var revision = 0
     @State private var generation: UInt64
+    @State private var selection: SavedPrompt.ID?
 
-    init(client: AppClient, accountHandle: String, pick: ((SavedPrompt) -> Void)? = nil) {
+    init(client: AppClient, accountHandle: String, embedded: Bool = false, pick: ((SavedPrompt) -> Void)? = nil) {
         self.client = client
         self.accountHandle = accountHandle
+        self.embedded = embedded
         self.pick = pick
         _generation = State(initialValue: client.view.generation)
     }
 
     var body: some View {
+        Group {
+            #if os(macOS)
+                if embedded {
+                    settingsLibrary
+                } else {
+                    library
+                }
+            #else
+                library
+            #endif
+        }
+        .sheet(item: $editing) { $0.content }
+        .task(id: revision) { await reload() }
+        .onChange(of: client.view.generation) { _, value in
+            if embedded {
+                generation = value
+                revision += 1
+            } else {
+                dismiss()
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: embedded ? 0 : 540, minHeight: embedded ? 0 : 460)
+        #endif
+    }
+
+    #if os(macOS)
+        private var settingsLibrary: some View {
+            VStack(alignment: .leading, spacing: 12) {
+                Table(prompts ?? [], selection: $selection) {
+                    TableColumn("Title", value: \.title)
+                    TableColumn("Command") { prompt in
+                        Text(verbatim: "/\(prompt.name)")
+                            .font(.system(.body, design: .monospaced))
+                    }
+                    TableColumn("Type") { prompt in
+                        Text(prompt.standard ? "Standard" : "Custom")
+                            .foregroundStyle(.secondary)
+                    }
+                    .width(80)
+                }
+                .tableStyle(.inset(alternatesRowBackgrounds: false))
+                .frame(height: 180)
+                .scrollContentBackground(.hidden)
+                .accessibilityIdentifier("settings-prompts")
+                .contextMenu(forSelectionType: SavedPrompt.ID.self) { items in
+                    if let prompt = prompts?.first(where: { items.contains($0.id) }) {
+                        Button("Open…") { edit(prompt) }
+                    }
+                } primaryAction: { items in
+                    if let prompt = prompts?.first(where: { items.contains($0.id) }) {
+                        edit(prompt)
+                    }
+                }
+                .overlay {
+                    if prompts == nil, error == nil {
+                        ProgressView("Loading prompts…")
+                    } else if prompts?.isEmpty == true {
+                        Text("No saved prompts.").foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    if canEdit {
+                        Button("New Prompt") { edit(nil) }
+                    }
+                    Button("Open…") {
+                        if let prompt = prompts?.first(where: { $0.id == selection }) {
+                            edit(prompt)
+                        }
+                    }
+                    .disabled(selection == nil)
+                    Spacer()
+                }
+                Text("Prompts are shared with this organization and stored in Luft. Only admins can change them.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let error {
+                    Text(verbatim: error).foregroundStyle(Noora.labelDestructive)
+                    Button("Retry") { revision += 1 }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+        }
+    #endif
+
+    private var library: some View {
         NavigationStack {
             List {
                 Section {
                     if let prompts {
                         ForEach(prompts) { prompt in
                             Button {
-                                if let pick { pick(prompt); dismiss() }
-                                else { edit(prompt) }
+                                if let pick {
+                                    pick(prompt); dismiss()
+                                } else {
+                                    edit(prompt)
+                                }
                             } label: {
                                 VStack(alignment: .leading, spacing: 4) {
                                     HStack {
                                         Text(verbatim: prompt.title).font(.headline)
                                         Spacer()
-                                        if prompt.standard { Text("Standard").font(.caption).foregroundStyle(.secondary) }
+                                        if prompt.standard {
+                                            Text("Standard").font(.caption).foregroundStyle(.secondary)
+                                        }
                                     }
                                     Text(verbatim: "/\(prompt.name)").font(.system(.caption, design: .monospaced))
                                         .foregroundStyle(.secondary)
@@ -65,7 +162,9 @@ struct SavedPromptsView: View {
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("saved-prompt-\(prompt.name)")
                         }
-                        if prompts.isEmpty { Text("No saved prompts.") }
+                        if prompts.isEmpty {
+                            Text("No saved prompts.")
+                        }
                     } else if error == nil {
                         ProgressView("Loading prompts…")
                     }
@@ -87,31 +186,29 @@ struct SavedPromptsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Noora.backgroundPrimary)
-            .navigationTitle("Saved Prompts")
+            .navigationTitle(embedded ? Text("Organizations") : Text("Saved Prompts"))
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
             #endif
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                    if !embedded {
+                        ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                    }
                     if canEdit, pick == nil {
                         ToolbarItem(placement: .primaryAction) { Button("New Prompt", systemImage: "plus") { edit(nil) } }
                     }
                 }
-                .sheet(item: $editing) { $0.content }
-                .task(id: revision) { await reload() }
                 .refreshable { await reload() }
-                .onChange(of: client.view.generation) { _, _ in dismiss() }
         }
-        #if os(macOS)
-        .frame(minWidth: 540, minHeight: 460)
-        #endif
     }
 
     private func reload() async {
         guard generation == client.view.generation else { dismiss(); return }
         error = nil
         do {
-            let data = try await client.call("prompts", ["account_handle": accountHandle, "if_generation": generation])
+            let data = try await client.call(
+                "prompts", ["account_handle": accountHandle, "if_generation": generation], profileID: profileID
+            )
             guard !Task.isCancelled, generation == client.view.generation else { return }
             prompts = try JSONDecoder().decode(
                 [SavedPrompt].self,
@@ -132,18 +229,24 @@ struct SavedPromptsView: View {
                 else { throw AppClientError(message: String(localized: "The account changed. Reopen Saved Prompts.")) }
                 _ = try await client.call(
                     "save_prompt",
-                    ["account_handle": accountHandle, "name": name, "title": title, "body": body, "if_generation": generation]
+                    ["account_handle": accountHandle, "name": name, "title": title, "body": body, "if_generation": generation],
+                    profileID: profileID
                 )
-                if generation == client.view.generation { revision += 1 }
+                if generation == client.view.generation {
+                    revision += 1
+                }
             }, remove: {
                 guard generation == client.view.generation,
                       let prompt
                 else { throw AppClientError(message: String(localized: "The account changed. Reopen Saved Prompts.")) }
                 _ = try await client.call(
                     "delete_prompt",
-                    ["account_handle": accountHandle, "name": prompt.name, "if_generation": generation]
+                    ["account_handle": accountHandle, "name": prompt.name, "if_generation": generation],
+                    profileID: profileID
                 )
-                if generation == client.view.generation { revision += 1 }
+                if generation == client.view.generation {
+                    revision += 1
+                }
             })
         }
     }

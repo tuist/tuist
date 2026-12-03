@@ -16,17 +16,17 @@ msgstr ""
 msgid "Group by:"
 msgstr ""
 
-#: lib/tuist_web/components/chart_type_toggle.ex:65
+#: lib/tuist_web/components/chart_type_toggle.ex:63
 #, elixir-autogen, elixir-format
 msgid "Line"
 msgstr ""
 
-#: lib/tuist_web/components/chart_type_toggle.ex:66
+#: lib/tuist_web/components/chart_type_toggle.ex:64
 #, elixir-autogen, elixir-format
 msgid "Scatter plot"
 msgstr ""
 
-#: lib/tuist_web/components/chart_type_toggle.ex:67
+#: lib/tuist_web/components/chart_type_toggle.ex:65
 #, elixir-autogen, elixir-format
 msgid "Bar"
 msgstr ""

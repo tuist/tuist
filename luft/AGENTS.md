@@ -12,7 +12,9 @@ Luft keeps its own session on every platform. Do not read or write the shipping 
 ## UI and UX
 
 - Deliver new features with consistent functional completeness across SwiftUI on Apple platforms, Android, and GPUI. Prioritize UI polish in SwiftUI for now; iterate on Android and GPUI visual and interaction polish later. All three must accomplish the intended functionality and meet basic platform and accessibility correctness from the start.
-- Design and implement UI around the target platform's native conventions and current guidelines: Apple's Human Interface Guidelines on iOS and macOS, Android's Material Design and platform guidance, and the equivalent guidelines for other platforms. Use platform-standard controls and patterns for navigation, loading feedback, settings discoverability, accessibility, and input rather than imposing one shared interaction model across platforms.
+- SwiftUI: follow Apple's Human Interface Guidelines and established Apple app patterns for the target platform. Use macOS conventions on macOS and iOS conventions on iOS; shared SwiftUI code does not justify sharing the same navigation, settings, or presentation pattern.
+- Android: follow current Material Design and Android platform guidance, informed by established Android apps. Use Android-native navigation, settings, dialogs, input, and accessibility behavior rather than copying the Apple UI.
+- GPUI: follow the design guidance and established native app patterns of each target platform. GPUI is a rendering framework, not a platform convention; adapt windowing, menus, navigation, settings, keyboard interaction, and accessibility to the host instead of imposing one cross-platform interaction model.
 - Before choosing a UI pattern, consult the relevant platform guidance and inspect how established apps on that platform handle the same interaction. Use those examples to inform the implementation, not just its appearance; a familiar look alone does not make an interaction native.
 
 ## Architecture

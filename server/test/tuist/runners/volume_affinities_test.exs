@@ -221,6 +221,7 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
         node_name: "mac-00",
         can_publish: true,
         status: "published",
+        published_generation: 5,
         size_bytes: head_size_bytes,
         inserted_at: DateTime.utc_now(:second)
       })
@@ -289,8 +290,17 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
     })
   end
 
+  # Each of `volumes` is a volume (advertised as `true`, as older hosts do) or
+  # `{volume, generation}`, the newest generation of it the Node holds.
   defp node_labels(volumes, capacity_gib) do
-    labels = Map.new(volumes, &{"tuist.dev/cache-volume-" <> String.slice(CacheVolumes.scope(&1), 0, 48), "true"})
+    labels =
+      Map.new(volumes, fn
+        {volume, generation} ->
+          {"tuist.dev/cache-volume-" <> String.slice(CacheVolumes.scope(volume), 0, 48), Integer.to_string(generation)}
+
+        volume ->
+          {"tuist.dev/cache-volume-" <> String.slice(CacheVolumes.scope(volume), 0, 48), "true"}
+      end)
 
     if capacity_gib,
       do: Map.put(labels, "tuist.dev/cache-volume-capacity-gib", Integer.to_string(capacity_gib)),
@@ -312,7 +322,19 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       account = AccountsFixtures.account_fixture()
       volumes = macos_volumes(account)
       fleet = "macos-#{System.unique_integer([:positive])}"
-      nodes = %{"mac-01" => node_labels([], 500), "mac-02" => node_labels([volumes.xcode, volumes.module], 500)}
+      stub_fleet(fleet, %{"mac-01" => [], "mac-02" => [volumes.xcode, volumes.module]})
+
+      %{
+        account: account,
+        volumes: volumes,
+        fleet: fleet,
+        build: queued_macos(account, "CI", "Build", DateTime.utc_now())
+      }
+    end
+
+    # The fleet's Nodes, each advertising the masters of `volumes` it holds.
+    defp stub_fleet(fleet, holdings) do
+      nodes = Map.new(holdings, fn {name, volumes} -> {name, node_labels(volumes, 500)} end)
 
       stub(K8sClient, :get_runner_pool, fn _namespace, ^fleet -> {:ok, %{"spec" => %{"fleetSelector" => fleet}}} end)
 
@@ -321,8 +343,6 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       end)
 
       stub(K8sClient, :get_node, fn name -> {:ok, %{"metadata" => %{"labels" => nodes[name]}}} end)
-
-      %{account: account, fleet: fleet, build: queued_macos(account, "CI", "Build", DateTime.utc_now())}
     end
 
     test "passes a young job over while another Node holding its volumes has an idle runner", %{
@@ -358,6 +378,75 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
 
       assert VolumeAffinities.select_candidate([overdue], "mac-01", tolerance_seconds: 30, fleet_name: fleet) ==
                {overdue, :no_residency}
+    end
+
+    test "ages a job from when it joined the queue, not from its build's enqueue", %{account: account, fleet: fleet} do
+      # A Buildkite step that waited on an earlier step carries its build's
+      # `scheduled_at` as `enqueued_at`, but is only queued once runnable.
+      VolumeAffinities.note_idle(fleet, "mac-02")
+      now = DateTime.utc_now()
+
+      shard =
+        account
+        |> queued_macos("CI", "Build", DateTime.add(now, -13 * 60, :second))
+        |> Map.put(:inserted_at, DateTime.truncate(now, :second))
+
+      assert VolumeAffinities.select_candidate([shard], "mac-01", tolerance_seconds: 30, fleet_name: fleet) == nil
+    end
+
+    test "passes a young job over while an idle Node holds more of its volumes", %{
+      volumes: volumes,
+      fleet: fleet,
+      build: build
+    } do
+      stub_fleet(fleet, %{"mac-01" => [volumes.xcode], "mac-02" => [volumes.xcode, volumes.module]})
+      VolumeAffinities.note_idle(fleet, "mac-02")
+
+      assert VolumeAffinities.select_candidate([build], "mac-01", tolerance_seconds: 30, fleet_name: fleet) == nil
+    end
+
+    test "keeps a young job when no idle Node holds more of its volumes", %{
+      volumes: volumes,
+      fleet: fleet,
+      build: build
+    } do
+      stub_fleet(fleet, %{"mac-01" => [volumes.xcode], "mac-02" => [volumes.module]})
+      VolumeAffinities.note_idle(fleet, "mac-02")
+
+      assert VolumeAffinities.select_candidate([build], "mac-01", tolerance_seconds: 30, fleet_name: fleet) ==
+               {build, :head_resident}
+    end
+
+    test "passes a young job over while an idle Node holds its volumes at their saved HEAD", %{
+      volumes: volumes,
+      fleet: fleet,
+      build: build
+    } do
+      # Both Nodes hold every volume, but this one holds an xcode cache two saves
+      # behind the HEAD (generation 5).
+      stub_fleet(fleet, %{
+        "mac-01" => [{volumes.xcode, 3}, {volumes.module, 5}],
+        "mac-02" => [{volumes.xcode, 5}, {volumes.module, 5}]
+      })
+
+      VolumeAffinities.note_idle(fleet, "mac-02")
+
+      assert VolumeAffinities.select_candidate([build], "mac-01", tolerance_seconds: 30, fleet_name: fleet) == nil
+
+      assert VolumeAffinities.select_candidate([build], "mac-02", tolerance_seconds: 30, fleet_name: fleet) ==
+               {build, :head_resident}
+    end
+
+    test "keeps a young job when idle Nodes hold no newer copy", %{volumes: volumes, fleet: fleet, build: build} do
+      stub_fleet(fleet, %{
+        "mac-01" => [{volumes.xcode, 4}, {volumes.module, 5}],
+        "mac-02" => [{volumes.xcode, 4}, volumes.module]
+      })
+
+      VolumeAffinities.note_idle(fleet, "mac-02")
+
+      assert VolumeAffinities.select_candidate([build], "mac-01", tolerance_seconds: 30, fleet_name: fleet) ==
+               {build, :head_resident}
     end
 
     test "passes over only the jobs held elsewhere", %{fleet: fleet, build: build} do
@@ -512,6 +601,18 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       stub_fleet([{"mac-01", node_labels(held, 90)}, {"mac-03", node_labels(held, 100)}])
 
       assert VolumeAffinities.preferred_nodes("macos-ber1", builds, 5) == ["mac-03", "mac-01", "mac-03"]
+    end
+
+    test "prefers the holder of the saved HEAD over one with an older copy and more room", %{
+      volumes: volumes,
+      builds: builds
+    } do
+      stub_fleet([
+        {"mac-01", node_labels([{volumes.xcode, 4}, {volumes.module, 5}], 500)},
+        {"mac-03", node_labels([{volumes.xcode, 5}, {volumes.module, 5}], 90)}
+      ])
+
+      assert VolumeAffinities.preferred_nodes("macos-ber1", Enum.take(builds, 1), 5) == ["mac-03"]
     end
 
     test "prefers the holder of more of the job's volumes", %{volumes: volumes, builds: builds} do

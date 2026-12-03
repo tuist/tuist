@@ -526,8 +526,20 @@ defmodule Tuist.Tests.Coverage do
   # past `max_insert_block_size` rows (about a million), far above any report.
   defp insert_encoded_file(schema, path) do
     %{header: header, insert_sql: sql, insert_opts: opts} = Bufferable.compile_time_prepare(schema)
-    IngestRepo.query!(sql, Stream.concat([header], File.stream!(path, 1_048_576)), opts)
+
+    IngestRepo.query!(
+      sql,
+      Stream.concat([header], File.stream!(path, 1_048_576)),
+      Keyword.put(opts, :timeout, insert_timeout())
+    )
   end
+
+  @doc """
+  How long one streamed coverage insert may hold its ClickHouse connection. A
+  report's rows go in as a single insert so readers see all of them or none,
+  and a large one takes longer to send than the pool's 15 s default.
+  """
+  def insert_timeout, do: to_timeout(minute: 2)
 
   defp with_scratch_file(fun) do
     path = Path.join(System.tmp_dir!(), "tuist-coverage-#{UUIDv7.generate()}.rowbinary")
@@ -997,7 +1009,7 @@ defmodule Tuist.Tests.Coverage do
 
   @doc """
   `report_files_for_runs/3`'s choice of reports as raw SQL, for raw queries
-  that read `coverage_run_files` themselves (`Tuist.TestImpactAnalysis.Snapshots`):
+  that read `coverage_run_files` themselves (`Tuist.TestImpactAnalysis.TestEvidence`):
   the `(test_run_id, shard_index, inserted_at)` of each shard's report the
   runs' newest totals pin, read from `coverage_runs` alone. It reads the
   parameters `{project_id:Int64}` and `{run_ids:Array(UUID)}`, so a query

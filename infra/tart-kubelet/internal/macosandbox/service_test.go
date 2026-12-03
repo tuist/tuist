@@ -264,3 +264,46 @@ func TestConfigServesTemplatesWithTheDefaultFirst(t *testing.T) {
 		}
 	}
 }
+
+// A host keeps its server connection while its control Pod is replaced,
+// so a deploy does not cut the server off from its sandboxes while the new
+// control's template is prepared (2026-12-02: up to six minutes).
+func TestServerConnectionOutlivesItsControlUntilReplaced(t *testing.T) {
+	s := &Service{}
+	connect := func(uid string) *bool {
+		closed := false
+		s.closeConnection("control Pod " + uid + " connects")
+		s.conn = serverConn{stop: func() { closed = true }, control: uid}
+		return &closed
+	}
+	start := time.Now()
+	old := connect("old")
+	s.retireConnection(start, "control Pod changed")
+	s.expireConnection(start.Add(10*time.Minute), true)
+	if *old {
+		t.Fatal("closed while a replacement control Pod was prepared")
+	}
+	replacement := connect("new")
+	if !*old || *replacement {
+		t.Fatal("the replacement's connection did not take over")
+	}
+
+	// A control Pod that is removed and not replaced closes it.
+	s.retireConnection(start, "control Pod deleted")
+	s.expireConnection(start.Add(retireWithoutControl-time.Second), false)
+	if *replacement {
+		t.Fatal("closed before the gap a DaemonSet roll needs")
+	}
+	s.expireConnection(start.Add(retireWithoutControl), false)
+	if !*replacement || s.conn.stop != nil {
+		t.Fatal("kept a connection no control Pod replaced")
+	}
+
+	// A replacement that never gets ready does not keep it forever.
+	stuck := connect("stuck")
+	s.retireConnection(start, "control Pod changed")
+	s.expireConnection(start.Add(retireMax), true)
+	if !*stuck {
+		t.Fatal("kept a connection past retireMax")
+	}
+}

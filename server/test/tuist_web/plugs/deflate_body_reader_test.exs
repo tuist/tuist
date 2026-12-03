@@ -1,5 +1,6 @@
 defmodule TuistWeb.Plugs.DeflateBodyReaderTest do
   use ExUnit.Case, async: true
+  use Mimic
 
   import Plug.Test
 
@@ -64,6 +65,23 @@ defmodule TuistWeb.Plugs.DeflateBodyReaderTest do
       assert_raise RequestTooLargeError, fn ->
         parse(payload, headers, 50_000_000, path)
       end
+    end
+  end
+
+  test "a self-hosted credential-free body limit raises the cap but never past the parser's" do
+    stub(Tuist.Environment, :network_trusted_insights_max_body_bytes, fn -> 20_000_000 end)
+    path = "/api/projects/organization/project/gradle/builds"
+    body = JSON.encode!(%{"padding" => String.duplicate("a", 8_000_001)})
+
+    for {payload, headers} <- [{body, @json}, {deflate(body), [{"content-encoding", "deflate"} | @json]}] do
+      parsed = parse(payload, headers, 50_000_000, path)
+      assert byte_size(parsed.body_params["padding"]) == 8_000_001
+    end
+
+    larger = JSON.encode!(%{"padding" => String.duplicate("a", 12_000_000)})
+
+    for {payload, headers} <- [{larger, @json}, {deflate(larger), [{"content-encoding", "deflate"} | @json]}] do
+      assert_raise RequestTooLargeError, fn -> parse(payload, headers, 10_000_000, path) end
     end
   end
 

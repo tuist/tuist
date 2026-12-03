@@ -220,15 +220,13 @@ defmodule TuistWeb.SnapshotCommitLive do
             label={@set_name || dgettext("dashboard_snapshots", "All")}
             secondary_text={dgettext("dashboard_snapshots", "Set:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={set_name <- [nil | @commit.set_names]}
               value={set_name || "all"}
               label={set_name || dgettext("dashboard_snapshots", "All")}
               patch={commit_query(assigns, set: set_name, status: nil, group: nil, image: nil)}
-              data-selected={@set_name == set_name}
-            >
-              <:right_icon :if={@set_name == set_name}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@set_name == set_name}
+            />
           </.dropdown>
         </:filters>
       </SnapshotBuildLive.images_card>

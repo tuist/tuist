@@ -116,3 +116,8 @@ kuraGatewayNetworkPolicy:
 
 clusterPortsHostPolicy:
   enabled: true
+
+hostSSHHostPolicy:
+  enabled: true
+  provider:
+    namespace: tuist-canary

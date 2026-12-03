@@ -32,7 +32,7 @@ defmodule Tuist.Tests.Coverage.Commits do
   alias Tuist.GitHistory
   alias Tuist.Projects.Project
   alias Tuist.Repo
-  alias Tuist.TestImpactAnalysis.Snapshots
+  alias Tuist.TestImpactAnalysis.Fold
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Deltas
   alias Tuist.Tests.Coverage.ExcludedPaths
@@ -145,10 +145,12 @@ defmodule Tuist.Tests.Coverage.Commits do
       # than that one or finding the branch already holds it, moves nothing.
       if row.git_repository_id > 0, do: GitHistory.sync_coverage_places(row.git_repository_id, [sha])
 
-      # The test maps coverage-based test selection and coverage carry will
-      # read are written, for every project with coverage, but not from a
-      # fold that read part of a run.
-      if not Keyword.get(opts, :incomplete, false), do: Snapshots.record(project, runs)
+      # The evidence coverage-based test selection and coverage carry read
+      # is recorded, for every project with coverage, but not from a fold
+      # that read part of a run, nor from the completion signal's
+      # (`record_evidence: false`).
+      if not Keyword.get(opts, :incomplete, false) and Keyword.get(opts, :record_evidence, true),
+        do: Fold.record(project, runs)
 
       summary = summary(project.id, sha)
       if Deltas.complete?(summary), do: Deltas.enqueue(project.id, sha)
@@ -283,12 +285,18 @@ defmodule Tuist.Tests.Coverage.Commits do
   }
 
   # The row the commit's runs make, unwritten, or nil when there is none,
-  # with the runs that count.
+  # with the runs that count. The row holds the reported coverage's carry
+  # plan under `:carry`, which `publish/1` stores beside it.
   defp fold(project, sha, previous, opts) do
     runs = runs(project.id, sha)
+    computed = Reported.compute(project, sha, runs: runs)
+    {row, runs} = fold(project, sha, previous, {runs, without_files(computed)}, opts)
+    {row && Map.put(row, :carry, computed && computed.carry), runs}
+  end
+
+  defp fold(project, sha, previous, {runs, reported}, opts) do
     dirty = dirty_runs(project.id, sha)
     dirty_ci = Enum.filter(dirty, & &1.is_ci)
-    reported = project |> Reported.compute(sha, runs: runs) |> without_files()
 
     cond do
       # Every scheme was skipped whole, so no run measured the commit, but
@@ -606,7 +614,11 @@ defmodule Tuist.Tests.Coverage.Commits do
   defp utc(%DateTime{} = at), do: at
 
   # Under the commit's lock, so a signal kept for it is applied exactly once.
+  # An exact figure's carry plan is stored under the version it publishes,
+  # which a file's page reads instead of folding the commit again
+  # (`Reported.file/4`).
   defp publish(row) do
+    {carry, row} = Map.pop(row, :carry)
     now = DateTime.truncate(DateTime.utc_now(), :second)
     row = Map.merge(row, %{inserted_at: now, updated_at: now})
 
@@ -620,6 +632,9 @@ defmodule Tuist.Tests.Coverage.Commits do
       on_conflict: {:replace_all_except, [:project_id, :git_commit_sha, :inserted_at]},
       conflict_target: [:project_id, :git_commit_sha]
     )
+
+    if carry && row.reported_kind == "reported",
+      do: Reported.store_carry(row.project_id, row.git_commit_sha, row.version, carry)
 
     summary(row.project_id, row.git_commit_sha)
   end
@@ -658,12 +673,22 @@ defmodule Tuist.Tests.Coverage.Commits do
   for what their fold reads to reach every replica
   (`Tuist.Tests.Coverage.RunInputs`). Past that it keeps the signal for the
   fold it schedules, and returns nil too. `wait_ms:` sets how long it waits.
+
+  It records no test evidence: every run's report schedules a fold of the
+  commit (`CommitWorker`) that records it, and recording a large suite's
+  runs takes minutes, which the CI job waiting on the signal must not.
   """
   def signal_complete(%Project{} = project, sha, opts \\ []) do
     gated_at = RunInputs.gated_at()
 
     with status when status != :wait <- RunInputs.await(project.id, sha, Keyword.get(opts, :wait_ms, @signal_wait_ms)),
-         opts = [complete: true, completeness: "signal", incomplete: status != :ready, gated_at: gated_at],
+         opts = [
+           complete: true,
+           completeness: "signal",
+           incomplete: status != :ready,
+           gated_at: gated_at,
+           record_evidence: false
+         ],
          summary when summary != :wait <- recompute(project, sha, opts) do
       with {:incomplete, missing} <- status, do: CommitWorker.enqueue_follow_up(project.id, sha, missing)
       summary

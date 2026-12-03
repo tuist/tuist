@@ -56,6 +56,12 @@ const (
 	// would let only the first guest on a host ever open a session.
 	// Apple's SLA caps N at 2.
 	DashboardVNCRelayPort = 5900
+
+	// SandboxPortRelayPort is where tart-kubelet takes ticketed macOS sandbox
+	// port forwards (infra/tart-kubelet/macos-sandboxes.md) when the fleet
+	// turns them on (--sandbox-port-relay). It is one per host, unlike the VNC
+	// relay, because one listener serves every guest's tickets.
+	SandboxPortRelayPort = 5910
 )
 
 // ScalewayAppleSiliconMachineReconciler reconciles ScalewayAppleSiliconMachine objects.

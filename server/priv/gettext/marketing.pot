@@ -2294,16 +2294,6 @@ msgstr ""
 msgid "Each download from a cache is one request. Every cache shares one allowance each billing period, and requests from Tuist Runners count at half."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1014
-#, elixir-autogen, elixir-format
-msgid "Egress is the data your builds download from Tuist's caches, across the Module, Xcode, Gradle, and Bazel caches, and every download is one request. Both share one free allowance each billing period. Uploads and storage are free."
-msgstr ""
-
-#: lib/tuist_web/marketing/controllers/marketing_html.ex:29
-#, elixir-autogen, elixir-format
-msgid "Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
-msgstr ""
-
 #: lib/tuist_web/marketing/controllers/marketing_html.ex:46
 #, elixir-autogen, elixir-format
 msgid "How are requests counted?"
@@ -3128,4 +3118,14 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:175
 #, elixir-autogen, elixir-format
 msgid "Runners that start in seconds, scale with your team, and access your shared cache on the same private network."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_html.ex:29
+#, elixir-autogen, elixir-format
+msgid "Egress is measured as the bytes we send over the network, so compressed downloads count at their compressed size. Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
+msgstr ""
+
+#: lib/tuist_web/marketing/controllers/marketing_controller.ex:1014
+#, elixir-autogen, elixir-format
+msgid "Egress is the data your builds download from Tuist's caches, across the Module, Xcode, Gradle, and Bazel caches, measured as the bytes sent over the network, so compressed downloads count at their compressed size. Every download is one request. Both share one free allowance each billing period. Uploads and storage are free."
 msgstr ""

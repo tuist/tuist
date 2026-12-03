@@ -3,10 +3,15 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -89,5 +94,188 @@ func TestStartReusesOnlyARunningWorkerWithTheSameID(t *testing.T) {
 func TestRejectsMalformedEnvironmentBeforeSpawn(t *testing.T) {
 	if _, err := command(request{Cmd: []string{"/usr/bin/true"}, Env: map[string]string{"BAD=KEY": "secret"}}); err == nil {
 		t.Fatal("invalid environment accepted")
+	}
+}
+
+func TestConnectSplicesLoopbackPortAndReportsClosedPorts(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		data, _ := io.ReadAll(conn)
+		_, _ = conn.Write(append([]byte("echo:"), data...))
+	}()
+	port := listener.Addr().(*net.TCPAddr).Port
+	var out bytes.Buffer
+	if err = connect(port, strings.NewReader("GET / HTTP/1.1\r\n\r\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "{\"type\":\"connected\",\"running\":false,\"exit_code\":0}\necho:GET / HTTP/1.1\r\n\r\n"
+	if out.String() != want {
+		t.Fatalf("out=%q", out.String())
+	}
+
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedPort := closed.Addr().(*net.TCPAddr).Port
+	closed.Close()
+	out.Reset()
+	if err = connect(closedPort, strings.NewReader(""), &out); err == nil || out.Len() != 0 {
+		t.Fatalf("err=%v out=%q", err, out.String())
+	}
+	if err = connect(70000, strings.NewReader(""), &out); err == nil {
+		t.Fatal("accepted an invalid port")
+	}
+
+	// The request line's newline is not stream data, but a stream that
+	// starts with a blank line keeps it.
+	rest, _ := io.ReadAll(afterRequestLine(strings.NewReader("\r\n\nGET")))
+	if string(rest) != "\nGET" {
+		t.Fatalf("rest=%q", rest)
+	}
+}
+
+func TestReverseForwardCarriesAGuestConnectionToTheTakeOp(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	previous := reverseDir
+	reverseDir = func() string { return dir }
+	defer func() { reverseDir = previous }()
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	hostIn, hostStdin := io.Pipe()
+	hostStdout, hostOut := io.Pipe()
+	listened := make(chan error, 1)
+	go func() { listened <- listenReverse(port, hostIn, hostOut); hostOut.Close() }()
+	lines := bufio.NewReader(hostStdout)
+	readLine := func() response {
+		t.Helper()
+		line, err := lines.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r response
+		if err = json.Unmarshal(line, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := readLine(); r.Type != "listening" {
+		t.Fatalf("first line %+v", r)
+	}
+
+	// A guest process, such as the simulator's app, connects to the port.
+	app, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	accepted := readLine()
+	if accepted.Type != "accepted" || accepted.ID == "" {
+		t.Fatalf("accept line %+v", accepted)
+	}
+	if err = take(port, "nope", strings.NewReader(""), io.Discard); err == nil {
+		t.Fatal("took an unknown connection")
+	}
+
+	if _, err = app.Write([]byte("GET /from-guest")); err != nil {
+		t.Fatal(err)
+	}
+	app.(*net.TCPConn).CloseWrite()
+	var out bytes.Buffer
+	if err = take(port, accepted.ID, strings.NewReader("200 from client"), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "{\"type\":\"connected\",\"running\":false,\"exit_code\":0}\nGET /from-guest"
+	if out.String() != want {
+		t.Fatalf("take out=%q", out.String())
+	}
+	reply, _ := io.ReadAll(app)
+	if string(reply) != "200 from client" {
+		t.Fatalf("app got %q", reply)
+	}
+	if err = take(port, accepted.ID, strings.NewReader(""), io.Discard); err == nil {
+		t.Fatal("took a connection twice")
+	}
+
+	// The host ending the forward closes the listener and its socket.
+	hostStdin.Close()
+	if err = <-listened; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+		t.Fatal("port still listening")
+	}
+	if _, err = os.Stat(reverseSocket(port)); !os.IsNotExist(err) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+}
+
+// The host ends a forward by killing its `tart exec`, which can leave the
+// listen op's stdin open; the port must still free up, or the next forward on
+// it fails with "address already in use".
+func TestReverseForwardFreesThePortWhenTheHostIsGoneWithoutClosingStdin(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	previous, previousHeartbeat := reverseDir, listenHeartbeat
+	reverseDir = func() string { return dir }
+	listenHeartbeat = 20 * time.Millisecond
+	defer func() { reverseDir, listenHeartbeat = previous, previousHeartbeat }()
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	hostIn, hostStdin := io.Pipe()
+	defer hostStdin.Close()
+	hostStdout, hostOut := io.Pipe()
+	listened := make(chan error, 1)
+	go func() { listened <- listenReverse(port, hostIn, hostOut) }()
+	lines := bufio.NewReader(hostStdout)
+	if line, err := lines.ReadBytes('\n'); err != nil || !bytes.Contains(line, []byte(`"listening"`)) {
+		t.Fatalf("first line %q, %v", line, err)
+	}
+
+	// The host is gone: nothing reads the output, and stdin stays open.
+	hostStdout.Close()
+	select {
+	case err = <-listened:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("listen op still running")
+	}
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("port not freed: %v", err)
+	}
+	l.Close()
+	if _, err = os.Stat(reverseSocket(port)); !os.IsNotExist(err) {
+		t.Fatalf("socket left behind: %v", err)
 	}
 }

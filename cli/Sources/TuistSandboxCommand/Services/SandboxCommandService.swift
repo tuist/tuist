@@ -18,6 +18,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
     case notAGitRepository(String)
     case notMacOS
     case noBootedSimulator(String?)
+    case portsUnsupported
 
     var errorDescription: String? {
         switch self {
@@ -36,6 +37,8 @@ enum SandboxCommandError: LocalizedError, Equatable {
             return "\(path) is not in a Git repository. Sync mirrors a Git worktree."
         case .notMacOS:
             return "Screenshots need a macOS sandbox. Create one with `tuist sandbox create --platform macos`."
+        case .portsUnsupported:
+            return "Only macOS sandboxes forward ports today. Create one with `tuist sandbox create --platform macos`."
         case let .noBootedSimulator(device):
             let boot = device.map { "xcrun simctl boot \"\($0)\"" } ?? "xcrun simctl boot \"<name>\""
             return "\(device.map { "The simulator \($0) is not booted" } ?? "No simulator is booted") in the sandbox. "
@@ -54,6 +57,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let sandboxesService: SandboxesServicing
     private let repositorySnapshotsService: RepositorySnapshotsServicing
     private let commandRunner: CommandRunning
+    private let serverAuthenticationController: ServerAuthenticationControlling
     private let now: @Sendable () -> Date
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private let onWait: @Sendable (String) -> Void
@@ -65,6 +69,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         sandboxesService: SandboxesServicing = SandboxesService(),
         repositorySnapshotsService: RepositorySnapshotsServicing = RepositorySnapshotsService(),
         commandRunner: CommandRunning = CommandRunner(),
+        serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
         now: @escaping @Sendable () -> Date = { Date() },
         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
         onWait: @escaping @Sendable (String) -> Void = { SandboxCommandService.note($0) }
@@ -75,6 +80,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         self.sandboxesService = sandboxesService
         self.repositorySnapshotsService = repositorySnapshotsService
         self.commandRunner = commandRunner
+        self.serverAuthenticationController = serverAuthenticationController
         self.now = now
         self.sleep = sleep
         self.onWait = onWait
@@ -399,6 +405,114 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         let result = try await screenshot.capture(target, device: device, to: local)
         try output(result, options: options) {
             "Saved the \(target.rawValue) screenshot (\($0.width)×\($0.height)) to \($0.path)."
+        }
+    }
+
+    /// Forwards connections to a local port to a port on the sandbox's loopback until the process ends.
+    func portForward(options: SandboxOptions.Values, sandboxID: String, ports: String) async throws {
+        let (localPort, sandboxPort) = try SandboxPortForward.ports(ports)
+        let (accountHandle, serverURL) = try await resolve(options)
+        // Fail before listening when the sandbox is missing or cannot forward; servers that send no platform try.
+        let sandbox = try await sandboxesService.getSandbox(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID
+        )
+        if let platform = sandbox.platform, platform != .darwin { throw SandboxCommandError.portsUnsupported }
+        let listener = try SandboxPortForward.listen(port: localPort)
+        let authentication = serverAuthenticationController
+        let forward = SandboxPortForward(
+            url: SandboxPortForward.connectURL(
+                serverURL: serverURL,
+                accountHandle: accountHandle,
+                sandboxID: sandboxID,
+                port: sandboxPort
+            ),
+            token: {
+                guard let token = try await authentication.authenticationToken(serverURL: serverURL, refreshIfNeeded: true)
+                else { throw ServerSessionControllerError.unauthenticated }
+                return token.value
+            },
+            urlSession: .tuistShared,
+            onNote: { Self.note($0) }
+        )
+        try output(SandboxPortForwarding(localPort: listener.port, port: sandboxPort), options: options) {
+            "Forwarding 127.0.0.1:\($0.localPort) to port \($0.port) of sandbox \(sandboxID). Press Ctrl-C to stop."
+        }
+        try await forward.serve(listener: listener.socket)
+    }
+
+    /// Forwards connections made to a port on the sandbox's loopback to a target this machine reaches, until the
+    /// process ends.
+    func reversePortForward(options: SandboxOptions.Values, sandboxID: String, target: String) async throws {
+        let (sandboxPort, host, port) = try SandboxPortForward.reverseTarget(target)
+        let (accountHandle, serverURL) = try await resolve(options)
+        let sandbox = try await sandboxesService.getSandbox(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID
+        )
+        if let platform = sandbox.platform, platform != .darwin { throw SandboxCommandError.portsUnsupported }
+        let authentication = serverAuthenticationController
+        let forward = SandboxPortForward(
+            url: SandboxPortForward.listenURL(
+                serverURL: serverURL,
+                accountHandle: accountHandle,
+                sandboxID: sandboxID,
+                port: sandboxPort
+            ),
+            token: {
+                guard let token = try await authentication.authenticationToken(serverURL: serverURL, refreshIfNeeded: true)
+                else { throw ServerSessionControllerError.unauthenticated }
+                return token.value
+            },
+            urlSession: .tuistShared,
+            onNote: { Self.note($0) }
+        )
+        let json = options.json
+        try await forward.serveReverse(
+            connectURL: { connection in
+                SandboxPortForward.connectURL(
+                    serverURL: serverURL,
+                    accountHandle: accountHandle,
+                    sandboxID: sandboxID,
+                    port: sandboxPort,
+                    connection: connection
+                )
+            },
+            host: host,
+            port: port,
+            onListening: {
+                let listening = SandboxReverseForwarding(port: sandboxPort, host: host, targetPort: port)
+                if json {
+                    try? Noora.current.json(listening)
+                } else {
+                    Noora.current.passthrough(
+                        "Forwarding port \(sandboxPort) of sandbox \(sandboxID) to \(host):\(port). Press Ctrl-C to stop.\n"
+                    )
+                }
+            }
+        )
+    }
+
+    private struct SandboxReverseForwarding: Codable {
+        let port: Int
+        let host: String
+        let targetPort: Int
+
+        enum CodingKeys: String, CodingKey {
+            case port, host
+            case targetPort = "target_port"
+        }
+    }
+
+    private struct SandboxPortForwarding: Codable {
+        let localPort: Int
+        let port: Int
+
+        enum CodingKeys: String, CodingKey {
+            case localPort = "local_port"
+            case port
         }
     }
 

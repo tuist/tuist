@@ -136,8 +136,7 @@ jobs:
         # The repo's default Workflow Permissions is set to
         # "Read and write permissions", so the auto GITHUB_TOKEN
         # already has packages:write and can push (and create) the
-        # ghcr.io/tuist/atlas package under the tuist org. Matches
-        # what cache-release.yml uses for ghcr.io/tuist/cache.
+        # ghcr.io/tuist/atlas package under the tuist org.
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
           registry: ghcr.io

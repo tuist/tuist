@@ -29,8 +29,11 @@
   & [data-part="content"] {
     display: flex;
     flex-direction: row;
+    /* Slides toward its trigger like the menu: down when it opens below,
+       up when zag flips it above for lack of room. */
+    --noora-date-picker-enter: translateY(-0.25rem);
     opacity: 0;
-    transform: translateY(-0.25rem);
+    transform: var(--noora-date-picker-enter);
     transition:
       opacity 150ms var(--ease-out-cubic),
       transform 150ms var(--ease-out-cubic);
@@ -47,16 +50,20 @@
     }
   }
 
+  & [data-part="content"][data-placement^="top"] {
+    --noora-date-picker-enter: translateY(0.25rem);
+  }
+
   & [data-part="content"][data-state="open"] {
     opacity: 1;
-    transform: translateY(0);
+    transform: none;
     transition:
       opacity 200ms var(--ease-out-cubic),
       transform 200ms var(--ease-out-cubic);
 
     @starting-style {
       opacity: 0;
-      transform: translateY(-0.25rem);
+      transform: var(--noora-date-picker-enter);
     }
   }
 

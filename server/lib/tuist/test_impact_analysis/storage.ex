@@ -1,7 +1,7 @@
 defmodule Tuist.TestImpactAnalysis.Storage do
   @moduledoc """
   Writes and reads coverage-based test selection's diffs and impact runs.
-  What a run decided per test is stored as bitmaps
+  What a run decided per test is stored as its selected tests
   (`Tuist.TestImpactAnalysis.Decision`). Like shard plans, they are written to and read back from
   `IngestRepo`, with its retries: the client creates an impact run and asks for
   a shard plan pointing to it seconds apart, and `IngestRepo` is the
@@ -16,12 +16,79 @@ defmodule Tuist.TestImpactAnalysis.Storage do
 
   @changed_files_limit 5_000
   @build_context_value_limit 1_024
+  @param_bytes Application.compile_env(:tuist, [__MODULE__, :param_bytes], 100_000)
+
+  @doc """
+  Runs `sql` with its parameters in the request body (`multipart`) rather
+  than the URL, whose 1 MiB limit a list of tests, paths or file sets
+  outgrows at scale. The driver names multipart fields from string keys.
+  `repo:` picks the repository (`IngestRepo` by default); other options go
+  to it.
+  """
+  def query!(sql, params, opts \\ []) do
+    {repo, opts} = Keyword.pop(opts, :repo, IngestRepo)
+    repo.query!(sql, Map.new(params, fn {key, value} -> {to_string(key), value} end), Keyword.put(opts, :multipart, true))
+  end
+
+  @doc """
+  Binds `values` as one array for `query!/3`: `{sql, params}`, where `sql`
+  concatenates parameters `name_0`, `name_1`, … of `type` back into the
+  array. ClickHouse refuses a field past `http_max_field_value_size` (128 KiB
+  by default), which a list of paths and blobs outgrows, so each parameter
+  stays under it.
+  """
+  def array_param(name, type, values) do
+    chunks =
+      Enum.chunk_while(
+        values,
+        {[], 0},
+        fn value, {chunk, size} ->
+          value_size = param_size(value)
+
+          if chunk != [] and size + value_size > @param_bytes,
+            do: {:cont, Enum.reverse(chunk), {[value], value_size}},
+            else: {:cont, {[value | chunk], size + value_size}}
+        end,
+        fn
+          {[], _size} -> {:cont, {[], 0}}
+          {chunk, _size} -> {:cont, Enum.reverse(chunk), {[], 0}}
+        end
+      )
+
+    chunks = if chunks == [], do: [[]], else: chunks
+    names = Enum.map(0..(length(chunks) - 1), &"#{name}_#{&1}")
+
+    {"arrayConcat(#{Enum.map_join(names, ", ", &"{#{&1}:#{type}}")})", names |> Enum.zip(chunks) |> Map.new()}
+  end
+
+  @doc """
+  Binds `values`, strings without commas, as one `Array(String)` for
+  `query!/3`: `{sql, params}`, where `sql` splits parameters `name_0`,
+  `name_1`, … of comma-joined values back into the array, leaving out empty
+  values. A string is one literal, where ClickHouse holds an array
+  parameter's every element as a literal while analysing, so a list of
+  hundreds of thousands of line sets is sent this way, each parameter under
+  `http_max_field_value_size` as in `array_param/3`.
+  """
+  def joined_param(name, values) do
+    {_sql, params} = array_param(name, "Array(String)", Enum.map(values, &to_string/1))
+    parts = Enum.map(0..(map_size(params) - 1), &"#{name}_#{&1}")
+
+    {"arrayFilter(x -> x != '', arrayConcat(#{Enum.map_join(parts, ", ", &"splitByChar(',', {#{&1}:String})")}))",
+     Map.new(params, fn {key, chunk} -> {key, Enum.join(chunk, ",")} end)}
+  end
+
+  # The bytes a value takes in the field, with quotes and separators.
+  defp param_size(value) when is_binary(value), do: byte_size(value) + 4
+  defp param_size(value) when is_tuple(value), do: value |> Tuple.to_list() |> Enum.map(&param_size/1) |> Enum.sum()
+  defp param_size(_value), do: 24
 
   @doc """
   Stores the diff between a baseline and the checked-out commit. `changed_files`
   are maps with `path`, `status`, `blob` (absent for deleted files) and
-  `affected_modules`. Only the first 5,000 are kept; `changed_files_count`,
-  which defaults to how many were given, keeps the diff's total size.
+  `affected_modules`, all of them: released clients send at most the first
+  5,000 of a larger diff, and `changed_files_count`, which defaults to how
+  many were given, keeps its total size.
   """
   def put_diff(%{project_id: project_id, commit_sha: commit_sha, baseline_sha: baseline_sha} = attrs) do
     changed_files = Map.get(attrs, :changed_files, [])
@@ -32,9 +99,7 @@ defmodule Tuist.TestImpactAnalysis.Storage do
         commit_sha: commit_sha,
         baseline_sha: baseline_sha,
         changed_files:
-          changed_files
-          |> Enum.take(@changed_files_limit)
-          |> Enum.map(&{&1.path, &1.status, Map.get(&1, :blob) || "", Map.get(&1, :affected_modules) || []}),
+          Enum.map(changed_files, &{&1.path, &1.status, Map.get(&1, :blob) || "", Map.get(&1, :affected_modules) || []}),
         changed_files_count: Map.get(attrs, :changed_files_count) || length(changed_files),
         inserted_at: NaiveDateTime.utc_now()
       }

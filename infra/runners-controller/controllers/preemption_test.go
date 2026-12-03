@@ -14,6 +14,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -656,5 +657,129 @@ func TestPreemption_PrefersHostsHoldingTheStarvedPoolsImage(t *testing.T) {
 
 	if marked := markedPods(t, c, "macos-ber1-27-0"); strings.Join(marked, ",") != "xcode-idle-3=ber1" {
 		t.Fatalf("marked = %v, want xcode-idle-3 (the idle runner on b07, which holds the smoke pool's image)", marked)
+	}
+}
+
+// The 2026-12-03 09:43 shape: a 16 vCPU pool, which seats once per host,
+// starved for 2 runners while an 8 vCPU sibling held idle runners across
+// the fleet. Preemption must empty whole hosts, not half-hosts.
+func TestPlanWholeHostPreemption_EmptiesWholeHosts(t *testing.T) {
+	var nodes []*corev1.Node
+	for i := 1; i <= 5; i++ {
+		nodes = append(nodes, macosNodeWithResources(fmt.Sprintf("b%02d", i), rackFleet, 16, 2*macosGuestMemoryMB))
+	}
+	pods := []corev1.Pod{
+		*warmDarwinPod("small-b01-a", "small", "b01", time.Hour),
+		*warmDarwinPod("small-b01-b", "small", "b01", time.Hour),
+		*warmDarwinPod("small-b02", "small", "b02", 2*time.Hour), // beside a job
+		*busyDarwinPod("small-busy-b02", "small", "b02"),
+		*warmDarwinPod("small-b03", "small", "b03", 3*time.Hour), // beside a pool with nothing to spare
+		*warmDarwinPod("beta-b03", "beta", "b03", time.Hour),
+		*warmDarwinPod("small-b04", "small", "b04", 4*time.Hour), // beside a sandbox
+		*warmDarwinPod("small-b05", "small", "b05", 30*time.Minute),
+	}
+	sandbox := corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "macos-sbx", Labels: map[string]string{macosSandboxRole: "execution"}},
+		Spec: corev1.PodSpec{NodeName: "b04", Containers: []corev1.Container{{Name: "vm", Resources: corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: *resource.NewQuantity(8, resource.DecimalSI)},
+		}}}},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	}
+	byName := func(names ...string) []*corev1.Pod {
+		var out []*corev1.Pod
+		for _, name := range names {
+			for i := range pods {
+				if pods[i].Name == name {
+					out = append(out, &pods[i])
+				}
+			}
+		}
+		return out
+	}
+	small := &preemptionPool{name: "small", cost: 1, replicas: 7, allocated: 1,
+		preemptible: byName("small-b04", "small-b03", "small-b02", "small-b01-a", "small-b01-b", "small-b05")}
+	beta := &preemptionPool{name: "beta", cost: 1, replicas: 1, allocated: 1, preemptible: byName("beta-b03")}
+	big := &preemptionPool{name: "big", cost: 2, queued: 2, rejected: 2, replicas: 2, allocated: 2}
+	inputs := []*preemptionPool{small, beta, big}
+
+	plan := planWholeHostPreemption("small", nodes, inputs, pods, []corev1.Pod{sandbox}, nil, preemptionNow)
+	var got []string
+	for _, pod := range plan.chosen {
+		got = append(got, pod.Name)
+	}
+	// b05 has the fewest runners to retire, then b01. The oldest warm
+	// runners, on b02, b03 and b04, share their host with a job, a runner
+	// that cannot go, or a sandbox, so retiring them frees no whole host.
+	if strings.Join(got, ",") != "small-b01-a,small-b01-b,small-b05" {
+		t.Fatalf("chosen = %v, want the runners on b01 and b05", got)
+	}
+	if strings.Join(plan.starved, ",") != "big" {
+		t.Errorf("starved = %v, want big", plan.starved)
+	}
+
+	// A sibling that marked its half of a host this round has that host
+	// finished first, so the pools agree on which hosts to empty.
+	pods[0].Annotations = map[string]string{preemptedForAnnotation: "big", preemptedAtAnnotation: preemptionNow.Format(time.RFC3339)}
+	beta2 := warmDarwinPod("beta-b01", "beta", "b01", time.Hour)
+	pods[1] = *beta2
+	beta.preemptible = []*corev1.Pod{&pods[1]}
+	beta.allocated = 0
+	small.preemptible = byName("small-b04", "small-b03", "small-b02", "small-b05")
+	plan = planWholeHostPreemption("beta", nodes, inputs, pods, []corev1.Pod{sandbox}, nil, preemptionNow)
+	if len(plan.chosen) != 1 || plan.chosen[0].Name != "beta-b01" {
+		t.Fatalf("chosen = %v, want beta-b01 (finishing the host small started emptying)", plan.chosen)
+	}
+}
+
+func TestAutoscaler_PreemptsWholeHostsForAOncePerHostShape(t *testing.T) {
+	small := darwinRackPool("macos-ber1-bundle-27", 5)
+	small.Spec.PodCPUMilli = 8000
+	small.Status.LastScaleDownAt = ptr.To(metav1.NewTime(preemptionNow.Add(-time.Minute)))
+	big := darwinRackPool("macos-ber1-bundle-27-16vcpu", 2)
+	big.Spec.PodCPUMilli = 16000
+	big.Spec.PodMemoryMB = 2 * macosGuestMemoryMB
+
+	objs := []client.Object{small, big}
+	for i := 1; i <= 4; i++ {
+		objs = append(objs, macosNodeWithResources(fmt.Sprintf("ber1-runner-b%02d", i), rackFleet, 16, 2*macosGuestMemoryMB))
+	}
+	objs = append(objs,
+		warmDarwinPod("small-b01-a", small.Name, "ber1-runner-b01", 10*time.Minute),
+		warmDarwinPod("small-b01-b", small.Name, "ber1-runner-b01", 10*time.Minute),
+		warmDarwinPod("small-b02", small.Name, "ber1-runner-b02", time.Hour),
+		busyDarwinPod("small-busy-b02", small.Name, "ber1-runner-b02"),
+		warmDarwinPod("small-b03", small.Name, "ber1-runner-b03", 20*time.Minute),
+		busyDarwinPod("big-busy-b04", big.Name, "ber1-runner-b04"),
+		rejectedPod("big-pending-0", big.Name, 20*time.Second, insufficientCPU),
+		rejectedPod("big-pending-1", big.Name, 20*time.Second, insufficientCPU),
+	)
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = tuistv1.AddToScheme(scheme)
+	c := fake.NewClientBuilder().WithScheme(scheme).WithObjects(objs...).WithStatusSubresource(&tuistv1.RunnerPool{}).Build()
+	signals := map[string]scaling.Signals{
+		small.Name: {Fleet: small.Name, Claimed: 1, Occupied: 1},
+		big.Name:   {Fleet: big.Name, Claimed: 1, Occupied: 1, Queued: 2},
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(signals[r.URL.Query().Get("fleet")])
+	}))
+	t.Cleanup(server.Close)
+	tokenPath := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(tokenPath, []byte("test-token"), 0o600)
+	sc := scaling.NewClient(server.URL)
+	sc.TokenPath = tokenPath
+	r := &AutoscalerReconciler{Client: c, Scheme: scheme, SignalsClient: sc, PollInterval: time.Millisecond, Now: func() time.Time { return preemptionNow }}
+
+	reconcileOnce(t, r, small.Name)
+
+	// The byte planner would retire the oldest warm runner first, small-b02,
+	// whose host keeps a job and seats no 16 vCPU runner.
+	got := markedPods(t, c, small.Name)
+	want := "small-b01-a=" + big.Name + ",small-b01-b=" + big.Name + ",small-b03=" + big.Name
+	if strings.Join(got, ",") != want {
+		t.Fatalf("marked = %v, want %s (b03 and b01 emptied whole)", got, want)
 	}
 }

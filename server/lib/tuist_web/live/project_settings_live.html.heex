@@ -73,30 +73,24 @@
         <:icon :if={@selected_project.default_previews_visibility == :public}>
           <.icon name="world" />
         </:icon>
-        <.dropdown_item
+        <.menu_item
           value="private"
           label={dgettext("dashboard_projects", "Only organization members")}
           phx-click="update_preview_access"
           phx-value-visibility="private"
-          data-selected={@selected_project.default_previews_visibility == :private}
+          selected={@selected_project.default_previews_visibility == :private}
         >
-          <:left_icon><.icon name="lock" /></:left_icon>
-          <:right_icon :if={@selected_project.default_previews_visibility == :private}>
-            <.icon name="check" />
-          </:right_icon>
-        </.dropdown_item>
-        <.dropdown_item
+          <:icon><.icon name="lock" /></:icon>
+        </.menu_item>
+        <.menu_item
           value="public"
           label={dgettext("dashboard_projects", "Anyone with the link")}
           phx-click="update_preview_access"
           phx-value-visibility="public"
-          data-selected={@selected_project.default_previews_visibility == :public}
+          selected={@selected_project.default_previews_visibility == :public}
         >
-          <:left_icon><.icon name="world" /></:left_icon>
-          <:right_icon :if={@selected_project.default_previews_visibility == :public}>
-            <.icon name="check" />
-          </:right_icon>
-        </.dropdown_item>
+          <:icon><.icon name="world" /></:icon>
+        </.menu_item>
       </.dropdown>
     </div>
   </.card_section>

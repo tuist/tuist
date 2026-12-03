@@ -180,7 +180,11 @@ defmodule Noora.Menu do
     doc: "Identifies the item, so it must be unique within the menu; sent with the menu's `on_select` event"
   )
 
-  attr(:label, :string, required: true, doc: "The item's text")
+  attr(:label, :string,
+    default: nil,
+    doc: "The item's text. Required unless the item renders its own content in the inner block."
+  )
+
   attr(:sublabel, :string, default: nil, doc: "Secondary text shown in parentheses after the label")
   attr(:description, :string, default: nil, doc: "A second line under the label. The item grows to fit it.")
 
@@ -229,6 +233,11 @@ defmodule Noora.Menu do
   slot(:image, doc: "A 20px image before the label, such as an avatar or a logo")
   slot(:extra, doc: "Trailing content before the check, such as a shortcut key or a badge")
 
+  slot(:inner_block,
+    doc:
+      "Custom content in place of the label, sublabel, and description, such as a chart legend row. Typeahead and search read its text."
+  )
+
   def menu_item(assigns) do
     assigns = assign(assigns, :link?, not (is_nil(assigns.href) and is_nil(assigns.navigate) and is_nil(assigns.patch)))
 
@@ -271,7 +280,7 @@ defmodule Noora.Menu do
   end
 
   defp menu_item_content(assigns) do
-    assigns = assign(assigns, :label_title, if(String.length(assigns.label) > 24, do: assigns.label))
+    assigns = assign(assigns, :label_title, if(assigns.label && String.length(assigns.label) > 24, do: assigns.label))
 
     ~H"""
     <div :if={not is_nil(@checked)} data-part="checkbox">
@@ -279,7 +288,10 @@ defmodule Noora.Menu do
     </div>
     <div :if={has_slot_content?(@image, assigns)} data-part="image">{render_slot(@image)}</div>
     <div :if={has_slot_content?(@icon, assigns)} data-part="icon">{render_slot(@icon)}</div>
-    <div data-part="body">
+    <div :if={has_slot_content?(@inner_block, assigns)} data-part="body">
+      {render_slot(@inner_block)}
+    </div>
+    <div :if={not has_slot_content?(@inner_block, assigns)} data-part="body">
       <div data-part="text">
         <span :if={@truncate == "end"} data-part="label" title={@label_title}>{@label}</span>
         <span :if={@truncate == "middle"} data-part="label" data-truncate="middle">

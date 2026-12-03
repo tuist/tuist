@@ -719,10 +719,61 @@ k8s-monitoring:
       # rule matches __journal__systemd_unit, but kernel lines carry no
       # unit, so "^$" (empty unit) is kept too — that's where the
       # OOM/segfault/qemu-kill evidence for a microVM teardown shows up.
+      #
+      # ssh.service and the SSH session scopes are the host's access
+      # record: sshd's logins (a tuist-diag certificate's KeyID names its
+      # approver, thread and approval) and refusals, and every sudo command
+      # run from an SSH session. Without them that record lives only on the
+      # host it is about.
       units:
         - "^$"
         - "containerd.service"
         - "kubelet.service"
+        - "ssh.service"
+        - "session-[0-9]+[.]scope"
+    # An SSH session scope holds whatever its user's processes write to the
+    # journal (`logger`), so only sudo's and sshd's lines leave the host:
+    # the rest is the session's own output, which a tuist-diag shell could
+    # use to forge the record or to send data past its egress block.
+    extraDiscoveryRules: |
+      rule {
+        source_labels = ["__journal__systemd_unit"]
+        regex = "session-[0-9]+[.]scope"
+        target_label = "__tmp_session_scope"
+        replacement = "1"
+      }
+      rule {
+        source_labels = ["__journal_syslog_identifier"]
+        regex = "sudo|sshd|sshd-session"
+        target_label = "__tmp_session_scope"
+        replacement = ""
+      }
+      rule {
+        source_labels = ["__tmp_session_scope"]
+        regex = "1"
+        action = "drop"
+      }
+      // One stream for every session, not a label value per session.
+      rule {
+        source_labels = ["__journal__systemd_unit"]
+        regex = "session-[0-9]+[.]scope"
+        target_label = "unit"
+        replacement = "ssh-session"
+      }
+      rule {
+        source_labels = ["__journal__systemd_unit"]
+        regex = "session-[0-9]+[.]scope"
+        target_label = "service_name"
+        replacement = "ssh-session"
+      }
+    # The OVH nodes' sshd faces the internet, so ssh.service is mostly
+    # scanners. Keep logins, certificate use and anything about tuist-diag.
+    extraLogProcessingStages: |
+      stage.match {
+        selector = `{unit="ssh.service"} !~ "Accepted |tuist-diag|ID .*CA "`
+        action = "drop"
+        drop_counter_reason = "sshd_scanner_noise"
+      }
 
   # Picks up any Pod/Service annotated with prometheus.io/scrape=true.
   # Upstream defaults to the k8s.grafana.com/* annotation namespace; we

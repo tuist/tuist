@@ -292,6 +292,7 @@ func policyKnobs(pool *tuistv1.RunnerPool) scaling.PolicyKnobs {
 	return scaling.PolicyKnobs{
 		MinWarmPoolFloor:        pool.Spec.Autoscaling.MinWarmPoolFloorOrDefault(),
 		MaxLearnedWarmPoolFloor: pool.Spec.Autoscaling.MaxLearnedWarmPoolFloor,
+		MinLearnedWarmPoolFloor: pool.Spec.Autoscaling.MinLearnedWarmPoolFloor,
 		MaxReplicas:             pool.Spec.Autoscaling.MaxReplicas,
 		IgnoreRecentPeak:        !pool.Spec.Autoscaling.HoldRecentPeakOrDefault(),
 	}

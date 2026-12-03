@@ -4,6 +4,7 @@ defmodule TuistWeb.API.CacheController do
 
   alias OpenApiSpex.Schema
   alias Tuist.Accounts
+  alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Accounts.User
   alias Tuist.API.Pipeline
   alias Tuist.Authorization
@@ -193,25 +194,8 @@ defmodule TuistWeb.API.CacheController do
       end
 
     conn
-    |> maybe_warn_legacy_cache_retirement(technology, endpoints)
     |> put_resp_header("cache-control", cache_control)
     |> json(%{endpoints: Enum.reject(endpoints, &is_nil/1), provisioning: provisioning})
-  end
-
-  # Only clients still routed to the Tuist-hosted legacy cache nodes are told,
-  # and only when this answer actually hands them one: `:kura` clients never
-  # get them, and self-hosted servers list their own nodes in the same table.
-  defp maybe_warn_legacy_cache_retirement(conn, :kura, _endpoints), do: conn
-
-  defp maybe_warn_legacy_cache_retirement(conn, _technology, endpoints) do
-    if Tuist.Environment.tuist_hosted?() and Enum.any?(endpoints, &(&1 in CacheEndpoints.active_endpoint_urls())) do
-      TuistWeb.WarningsHeaderPlug.put_warning(
-        conn,
-        "This Tuist version uses legacy cache servers that shut down on January 15, 2027. Upgrade to Tuist 4.209.0 or later to keep using the remote cache."
-      )
-    else
-      conn
-    end
   end
 
   defp technology(conn) do
@@ -416,15 +400,16 @@ defmodule TuistWeb.API.CacheController do
          |> authorized_account_handle(conn)
          |> free_tier_exhausted_account() do
       nil ->
+        subject = Authentication.authenticated_subject(conn)
+        ttl = cache_token_ttl(subject, conn.assigns[:credential_expires_at])
+
         {:ok, token, claims} =
-          conn
-          |> Authentication.authenticated_subject()
-          |> Cache.issue_cache_token(scope: params[:full_handle], origin: RemoteIp.origin(conn))
+          Cache.issue_cache_token(subject, scope: params[:full_handle], origin: RemoteIp.origin(conn), ttl: ttl)
 
         json(
           conn,
           Map.merge(
-            %{token: token, expires_in: Cache.cache_token_ttl_seconds()},
+            %{token: token, expires_in: ttl},
             writable(params[:full_handle], claims)
           )
         )
@@ -433,6 +418,27 @@ defmodule TuistWeb.API.CacheController do
         render_free_tier_exhausted(conn, account)
     end
   end
+
+  # A cache token minted with an account token that cannot be refreshed, such
+  # as one exchanged for a workload identity or a sandbox command (five
+  # minutes for a repository Mac's boot), ends with it instead of buying half
+  # an hour of cache access. Credentials that refresh every few minutes (a
+  # user's session, a token a user granted, `issued_by`, or an agent
+  # registration's) keep the full lifetime.
+  # The floor stays above the 60 seconds before expiry at which the CLI, the
+  # Gradle plugin and Bazel's credential helper exchange again, so a token
+  # minted near its credential's end is not stale on arrival.
+  @min_capped_cache_token_ttl_seconds 120
+
+  defp cache_token_ttl(%AuthenticatedAccount{issued_by: nil, agent_registration_id: nil}, expires_at)
+       when is_integer(expires_at),
+       do:
+         expires_at
+         |> Kernel.-(System.system_time(:second))
+         |> max(@min_capped_cache_token_ttl_seconds)
+         |> min(Cache.cache_token_ttl_seconds())
+
+  defp cache_token_ttl(_subject, _expires_at), do: Cache.cache_token_ttl_seconds()
 
   # Clients skip uploads the token cannot make. Only a project-scoped token
   # answers for a single project.

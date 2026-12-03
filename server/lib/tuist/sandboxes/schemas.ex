@@ -186,6 +186,25 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def response(:open_url), do: object("SandboxURLOpened", %{url: %Schema{type: :string}, device: %Schema{type: :string}})
 
+  def response(:device_input),
+    do:
+      object("SandboxDeviceInput", %{
+        input: %Schema{type: :string},
+        device: %Schema{type: :string, description: "The UDID of the device that received the input."}
+      })
+
+  def response(:device_ui),
+    do:
+      object("SandboxDeviceUI", %{
+        device: %Schema{type: :string, description: "The UDID of the device read."},
+        elements:
+          array(%Schema{
+            type: :object,
+            description:
+              "An accessibility element: its `AXLabel`, `AXUniqueId`, `AXValue`, `frame` (`x`, `y`, `width`, `height` in points), `role`, `type`, `enabled` and `children`."
+          })
+      })
+
   def response(:screenshot),
     do:
       object("SandboxScreenshot", %{
@@ -335,6 +354,49 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  defp fields(:device_input) do
+    point = fn description -> %Schema{type: :number, minimum: 0, description: description} end
+
+    %{
+      sandbox_id: uuid(),
+      device: device_input("A booted device, by name or ID. Defaults to the booted one."),
+      input: %Schema{
+        type: :string,
+        enum: ["tap", "swipe", "type", "key", "button"],
+        description:
+          "`tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`) or `button` (`button`)."
+      },
+      x: point.("Points from the left, as the accessibility tree's frames give them; not screenshot pixels."),
+      y: point.("Points from the top."),
+      end_x: point.("Where a swipe ends, in points from the left."),
+      end_y: point.("Where a swipe ends, in points from the top."),
+      id: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 200,
+        description: "Tap the element with this accessibility identifier."
+      },
+      label: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 200,
+        description: "Tap the element with this accessibility label."
+      },
+      text: %Schema{type: :string, minLength: 1, maxLength: 2000, description: "Text to type into the focused field."},
+      key: %Schema{
+        type: :integer,
+        minimum: 0,
+        maximum: 255,
+        description: "A HID usage code, such as 40 for Return or 42 for Backspace."
+      },
+      button: %Schema{type: :string, enum: ["home", "lock", "side-button", "siri", "apple-pay"]}
+    }
+  end
+
+  defp fields(:device_ui) do
+    %{sandbox_id: uuid(), device: device_input("A booted device, by name or ID. Defaults to the booted one.")}
+  end
+
   defp fields(:screenshot) do
     %{
       sandbox_id: uuid(),
@@ -382,6 +444,7 @@ defmodule Tuist.Sandboxes.Schemas do
   defp required(:create_snapshot_build), do: [:account_handle, :repository]
   defp required(:boot_device), do: [:account_handle, :sandbox_id, :device]
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
+  defp required(:device_input), do: [:account_handle, :sandbox_id, :input]
   defp required(_action), do: [:account_handle, :sandbox_id]
 
   def parameters(action) do

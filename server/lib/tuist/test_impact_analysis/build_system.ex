@@ -6,8 +6,8 @@ defmodule Tuist.TestImpactAnalysis.BuildSystem do
   - its block in the baseline and runs requests (`xcode`, `mix`, `gradle`; Cargo
     sends none), whose keys an impact run stores as its `build_context`;
   - the key of that block that scopes baselines (`scheme`), which the
-    generic `scope` of a request takes precedence over: a baseline's
-    checkpoint must be of the same scheme, and a request without one accepts
+    generic `scope` of a request takes precedence over: a baseline
+    must be of the same scheme, and a request without one accepts
     any;
   - how a shard plan distributes a selection: Xcode's and Gradle's by the suites with
     selected tests, each shard reading the skip list of its own suites; Mix's

@@ -51,6 +51,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
       firecracker_version: nil,
       snapshot_compat: nil,
       lazy_disks: false,
+      sealed_archives: false,
       archives: false,
       cpu_guarantees: false,
       cache_grants: false,
@@ -246,6 +247,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
     |> maybe_merge(:firecracker_version, frame["firecracker_version"], & &1)
     |> maybe_merge(:snapshot_compat, frame["snapshot_compat"], &string/1)
     |> maybe_merge(:lazy_disks, frame["lazy_disks"], &(&1 == true))
+    |> maybe_merge(:sealed_archives, frame["sealed_archives"], &(&1 == true))
     |> maybe_merge(:archives, frame["archives"], &(&1 == true))
     |> maybe_merge(:cpu_guarantees, frame["cpu_guarantees"], &(&1 == true))
     |> maybe_merge(:cache_grants, frame["cache_grants"], &(&1 == true))
@@ -301,6 +303,7 @@ defmodule TuistWeb.SandboxNodeWebSock do
         tag: template["tag"],
         ready: template["ready"] == true,
         rootfs_bytes: template["rootfs_bytes"],
+        rootfs_source: if(is_binary(template["rootfs_source"]), do: template["rootfs_source"]),
         warm: for(shape <- List.wrap(template["warm"]), is_binary(shape), do: shape)
       }
     end

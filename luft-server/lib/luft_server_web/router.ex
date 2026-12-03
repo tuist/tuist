@@ -77,6 +77,14 @@ defmodule LuftServerWeb.Router do
       delete prefix <> "/mcp-servers/:id", MCPServersController, :delete
     end
 
+    # A person's own servers in a thread they can read, and whether each is
+    # shared with it.
+    scope "/accounts/:account_handle/threads/:thread_id/mcp-servers" do
+      get "/", MCPServersController, :thread_index
+      put "/:id/share", MCPServersController, :share
+      delete "/:id/share", MCPServersController, :unshare
+    end
+
     get "/organizations", OrganizationsController, :index
     post "/organizations", OrganizationsController, :create
 

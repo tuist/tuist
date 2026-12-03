@@ -64,6 +64,34 @@ defmodule TuistEx.HTTPTest do
     assert {:error, _reason} = HTTP.request(:get, url)
   end
 
+  test "request/5 deflates a JSON body when asked" do
+    parent = self()
+    {:ok, socket} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, port} = :inet.port(socket)
+
+    spawn_link(fn ->
+      {:ok, client} = :gen_tcp.accept(socket)
+      send(parent, {:request, read_request(client, "")})
+      :gen_tcp.send(client, "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")
+      :gen_tcp.close(client)
+    end)
+
+    body = %{shas: [String.duplicate("a", 40), String.duplicate("b", 40)]}
+
+    assert {:ok, 200, %{}} =
+             HTTP.request(:post, "http://127.0.0.1:#{port}/", body, [], deflate: true)
+
+    assert_receive {:request, {headers, compressed}}
+    assert headers =~ ~r/content-encoding: deflate/i
+
+    z = :zlib.open()
+    :ok = :zlib.inflateInit(z, -15)
+    inflated = z |> :zlib.inflate(compressed) |> IO.iodata_to_binary()
+    :zlib.close(z)
+
+    assert JSON.decode!(inflated) == %{"shas" => body.shas}
+  end
+
   @tag :tmp_dir
   test "request/4 deflates a body holding a JSON file, reading the file into it", %{
     tmp_dir: dir

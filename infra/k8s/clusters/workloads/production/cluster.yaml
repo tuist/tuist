@@ -154,9 +154,14 @@ spec:
         # need additional capacity while Pulse remains online. Keep server
         # surge and single-node-failure headroom when sizing this pool; retire
         # migration capacity only after checking the final workload placement.
+        # Nodes nine and ten hold the server at its HPA maximum of 7 replicas
+        # at 1.5 CPU each, plus a rollout's surge pod (~32.6 of 40 cores
+        # requested), and still leave room to lose one node. Each server
+        # replica needs its own node (required anti-affinity), so keep this
+        # count above the server's maxReplicas.
         - class: hcloud-worker
           name: md-0
-          replicas: 8
+          replicas: 10
           failureDomain: fsn1
           rollout:
             strategy:

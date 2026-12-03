@@ -1925,6 +1925,7 @@ defmodule TuistWeb.API.TestsControllerTest do
         TestSelectionFixtures.run_fixture(
           project_id: project.id,
           baseline_sha: "0f0f0f0f0f0f",
+          baseline_run_ids: [UUIDv7.generate()],
           requested_count: 10,
           selected: [%{name: "test_a()"}],
           skipped_count: 9

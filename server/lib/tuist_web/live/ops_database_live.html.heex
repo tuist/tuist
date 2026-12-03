@@ -447,38 +447,38 @@
                   id="ops-db-export"
                   label={dgettext("dashboard", "Export")}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     value="markdown"
                     label={dgettext("dashboard", "Copy as Markdown")}
                     on_click="export"
                     phx-value-format="markdown"
                   >
-                    <:left_icon><.copy /></:left_icon>
-                  </.dropdown_item>
-                  <.dropdown_item
+                    <:icon><.copy /></:icon>
+                  </.menu_item>
+                  <.menu_item
                     value="json"
                     label={dgettext("dashboard", "Copy as JSON")}
                     on_click="export"
                     phx-value-format="json"
                   >
-                    <:left_icon><.copy /></:left_icon>
-                  </.dropdown_item>
-                  <.dropdown_item
+                    <:icon><.copy /></:icon>
+                  </.menu_item>
+                  <.menu_item
                     value="csv"
                     label={dgettext("dashboard", "Copy as CSV")}
                     on_click="export"
                     phx-value-format="csv"
                   >
-                    <:left_icon><.copy /></:left_icon>
-                  </.dropdown_item>
-                  <.dropdown_item
+                    <:icon><.copy /></:icon>
+                  </.menu_item>
+                  <.menu_item
                     value="download-csv"
                     label={dgettext("dashboard", "Download CSV")}
                     on_click="export"
                     phx-value-format="download-csv"
                   >
-                    <:left_icon><.download /></:left_icon>
-                  </.dropdown_item>
+                    <:icon><.download /></:icon>
+                  </.menu_item>
                 </.dropdown>
               </div>
               <p data-part="ops-db-meta">

@@ -1,12 +1,13 @@
 defmodule Tuist.MCP.Components.Tools.SandboxTools do
   @moduledoc false
+  alias Tuist.Accounts.User
   alias Tuist.FeatureFlags
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Query
 
   # The device actions run fixed commands in the guest.
-  @guest_actions [:devices, :boot_device, :launch_app, :open_url, :screenshot]
+  @guest_actions [:devices, :boot_device, :launch_app, :open_url, :device_input, :device_ui, :screenshot]
 
   # Snapshot builds keep setup-script output, which can hold secrets: only
   # account administrators read them, as in the HTTP API. Starting a build
@@ -21,7 +22,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
          {:enabled, true} <- {:enabled, FeatureFlags.sandboxes_enabled?(account)},
          :ok <- admin_access(action, conn, account),
          :ok <- guest_access(action, conn, account, args) do
-      case Query.run(action, account, args) do
+      case run(action, account, args, conn) do
         {:ok, data} -> {:ok, data}
         {:error, reason} -> {:error, error_text(Query.error(reason))}
       end
@@ -39,6 +40,20 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   end
 
   defp admin_access(_action, _conn, _account), do: :ok
+
+  # A repository Mac's cache proxy signs in for its creator. One created for a
+  # user, through an `mcp` credential they granted or claimed (`current_user`,
+  # which holds no cache access itself), gets the CI grant its snapshot was
+  # built with, so every session's first build reaches the cache. An account
+  # token reaches this endpoint too, and stays bounded by its own access, as
+  # on the HTTP API: it could otherwise take that grant from the Mac.
+  defp run(:create, account, args, conn) do
+    subject = MCPTool.authenticated_subject(conn.assigns)
+    created_by = if match?(%User{}, conn.assigns[:current_user]), do: {:mcp_user, subject}, else: subject
+    Query.run(:create, account, args, created_by)
+  end
+
+  defp run(action, account, args, _conn), do: Query.run(action, account, args)
 
   # A guest action is logged like the API's exec, in the same format, before it
   # runs: nothing else records who reached inside which sandbox.
@@ -67,6 +82,10 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
 
   # Only the action, never its device, path, bundle ID or URL.
   defp guest_kind(:screenshot, %{"target" => "screen"}), do: "mcp screenshot of the screen"
+  # The kind of input, never its text, label or coordinates.
+  defp guest_kind(:device_input, %{"input" => input}) when input in ~w(tap swipe type key button),
+    do: "mcp device_input #{input}"
+
   defp guest_kind(action, _args), do: "mcp #{action}"
 
   defp bearer(conn) do
@@ -390,6 +409,42 @@ defmodule Tuist.MCP.Components.Tools.OpenSandboxURL do
       "Open a URL on a booted device of a sandbox: a web page in the browser (Safari on an iOS simulator), or an app's deep link to go to one of its screens. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:open_url, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.SendSandboxDeviceInput do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "send_sandbox_device_input",
+    title: "Send Input to Sandbox Device",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:device_input)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:device_input))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Send one input to a booted device of a sandbox, as a finger or keyboard would: `tap` at `x`/`y` or on the element with accessibility `id` or `label` (waiting up to 5 seconds for it), `swipe` from `x`/`y` to `end_x`/`end_y`, `type` `text` into the focused field, press a `key` (a HID usage code, such as 40 for Return) or a hardware `button` (`home`, `lock`). Coordinates are points, as `get_sandbox_device_ui` reports frames, not screenshot pixels: prefer tapping by `id` or `label` from it. Check the result with `get_sandbox_screenshot`. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_input, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.GetSandboxDeviceUI do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "get_sandbox_device_ui",
+    title: "Get Sandbox Device UI",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:device_ui)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:device_ui))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Read the accessibility tree of a booted device of a sandbox: each element's label, identifier, value, frame in points, role and type, nested by its children. Use it to find what to tap with `send_sandbox_device_input` and to check text on screen without a screenshot. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:device_ui, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.GetSandboxScreenshot do

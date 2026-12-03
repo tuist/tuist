@@ -9,9 +9,8 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
   alias Tuist.ClickHouseRepo
   alias Tuist.GitHistory
   alias Tuist.IngestRepo
+  alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.TestImpactAnalysis.Baselines
-  alias Tuist.TestImpactAnalysis.Snapshot
-  alias Tuist.TestImpactAnalysis.Snapshots
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.Reported
@@ -936,6 +935,19 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     end
   end
 
+  defp baselines(project, sha \\ nil) do
+    query = from(b in Baseline, where: b.project_id == ^project.id, order_by: b.ran_at)
+    query = if sha, do: where(query, [b], b.commit_sha == ^sha), else: query
+    Repo.all(query)
+  end
+
+  defp confirmed_commits(project) do
+    "SELECT DISTINCT commit_sha FROM test_evidence_confirmations FINAL WHERE project_id = {project_id:Int64}"
+    |> IngestRepo.query!(%{project_id: project.id})
+    |> Map.fetch!(:rows)
+    |> Enum.map(&hd/1)
+  end
+
   describe "folding a commit whose evidence may have expired" do
     # A full run of AppTests at `sha`: testAdd() with evidence over A.swift.
     defp evidenced_run(project, account, sha, attrs \\ %{}) do
@@ -1004,43 +1016,69 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       ])
     end
 
-    defp snapshots(project), do: Repo.all(from(s in Snapshot, where: s.project_id == ^project.id, order_by: s.id))
+    defp confirmations(project) do
+      [[count]] =
+        IngestRepo.query!(
+          "SELECT count() FROM test_evidence_confirmations FINAL WHERE project_id = {project_id:Int64}",
+          %{project_id: project.id}
+        ).rows
 
-    test "writes no test map from a run whose evidence may be gone", %{account: account, project: project} do
+      count
+    end
+
+    test "records no evidence or baseline from a run whose evidence may be gone", %{account: account, project: project} do
       CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
       run = evidenced_run(project, account, "old", %{recompute: false})
       report_days_ago(run, 3)
 
       Commits.recompute(project, "old")
 
-      assert snapshots(project) == []
+      assert baselines(project) == []
+      assert confirmations(project) == 0
     end
 
-    test "keeps the commit's checkpoint when a run arrives beside one whose evidence may be gone",
+    test "never makes a baseline over a run whose evidence may be gone",
          %{account: account, project: project} do
       CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
       first = evidenced_run(project, account, "old")
-      assert [%Snapshot{kind: :checkpoint} = checkpoint] = snapshots(project)
+      assert [%Baseline{test_run_ids: [first_id]}] = baselines(project)
+      assert first_id == first.id
 
       # Days later the first run's evidence is expiring and another full run
-      # of the scope reports at the commit: a checkpoint over both would
-      # read whatever is left of the first run's evidence.
+      # of the scope reports at the commit: a baseline over both would hold
+      # a run whose evidence may be gone.
       report_days_ago(first, 3)
-      evidenced_run(project, account, "old")
+      second = evidenced_run(project, account, "old")
 
-      assert snapshots(project) == [checkpoint]
-      assert %{checkpoint: ^checkpoint} = Snapshots.at(project.id, "old", "App", "")
+      assert project |> baselines() |> Enum.map(& &1.test_run_ids) |> Enum.sort() ==
+               Enum.sort([[first.id], [second.id]])
     end
 
-    test "writes the checkpoint of a scope that has none from its runs whose evidence is whole",
+    test "makes the baseline of a scope that has none from its runs whose evidence is whole",
          %{account: account, project: project} do
       CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
       first = evidenced_run(project, account, "old", %{recompute: false})
       report_days_ago(first, 3)
       second = evidenced_run(project, account, "old")
 
-      assert [%Snapshot{kind: :checkpoint, test_run_ids: [run_id], tests_count: 1}] = snapshots(project)
+      assert [%Baseline{test_run_ids: [run_id]}] = baselines(project)
       assert run_id == second.id
+      assert confirmations(project) == 1
+    end
+
+    test "the completion signal leaves the evidence to the fold the run's report scheduled",
+         %{account: account, project: project} do
+      CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
+      evidenced_run(project, account, "old", %{recompute: false})
+
+      assert %{complete: true} = Commits.signal_complete(project, "old", wait_ms: 0)
+      assert confirmations(project) == 0
+      assert baselines(project) == []
+
+      Commits.recompute(project, "old")
+
+      assert confirmations(project) == 1
+      assert [%Baseline{}] = baselines(project)
     end
   end
 
@@ -1172,27 +1210,24 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
     end
 
     # An impact run at `sha` deciding the tests of the `requested` modules
-    # from `base`'s checkpoint: those of the `skipped` ones skipped one by
+    # against `base`'s baseline: those of the `skipped` ones skipped one by
     # one, the others selected. `attrs` add to it (`skipped_modules`).
     defp impact_run(project, sha, requested, skipped, attrs \\ []) do
-      [checkpoint] = checkpoints(project, "base")
+      [baseline] = baselines(project, "base")
 
       tests =
         """
-        SELECT test_idx, toString(test_case_id), module_name FROM test_impact_snapshot_tests FINAL
-        WHERE project_id = {project_id:Int64} AND snapshot_id = {id:UUID}
+        SELECT DISTINCT toString(assumeNotNull(test_case_id)), module_name, suite_name, name FROM test_case_runs
+        WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
+          AND module_name IN {modules:Array(String)} AND test_case_id IS NOT NULL
         """
-        |> Snapshots.query!(%{project_id: project.id, id: checkpoint.id})
-        |> Enum.filter(fn [_idx, _id, module] -> module in requested end)
-        |> Enum.map(fn [idx, id, module] ->
-          %{
-            idx: idx,
-            test_case_id: id,
-            reason: if(module in skipped, do: "unaffected", else: "impacted"),
-            matched_path: ""
-          }
+        |> IngestRepo.query!(%{project_id: project.id, run_ids: baseline.test_run_ids, modules: requested})
+        |> Map.fetch!(:rows)
+        |> Enum.map(fn [id, module, suite, name] ->
+          %{test_case_id: id, module_name: module, suite_name: suite, name: name, matched_path: ""}
         end)
 
+      {skip, select} = Enum.split_with(tests, &(&1.module_name in skipped))
       hashed = attrs |> Keyword.get(:skipped_modules, %{}) |> Map.values() |> Enum.sum()
 
       impact =
@@ -1201,54 +1236,44 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
             project_id: project.id,
             commit_sha: sha,
             baseline_sha: "base",
-            skipped_count: Enum.count(tests, &(&1.reason == "unaffected")) + hashed
+            baseline_run_ids: baseline.test_run_ids,
+            requested_modules: requested,
+            selected: Enum.map(select, &Map.put(&1, :reason, "impacted")),
+            skipped: skip,
+            skipped_count: length(skip) + hashed
           ] ++ attrs
         )
 
-      snapshot = %{id: checkpoint.id, tests: tests}
-      TestSelectionFixtures.decision_fixture(project_id: project.id, run_id: impact.id, snapshot: snapshot, tests: tests)
       TestSelectionFixtures.diff_fixture(project_id: project.id, commit_sha: sha, baseline_sha: "base")
       impact
     end
 
-    defp checkpoints(project, sha),
-      do:
-        Repo.all(
-          from(s in Snapshot, where: s.project_id == ^project.id and s.commit_sha == ^sha and s.kind == :checkpoint)
-        )
-
-    test "writes no checkpoint for a run whose every skip was carried, so selection keeps the full run's", %{
+    test "makes no baseline of a run whose every skip was carried, so selection keeps the full run's", %{
       account: account,
       project: project
     } do
       full_run(project, account, NaiveDateTime.utc_now())
       selective_run(project, account, "head", "text")
 
-      assert checkpoints(project, "head") == []
-      assert project |> snapshots() |> Enum.filter(&(&1.commit_sha == "head")) == []
+      assert baselines(project, "head") == []
       assert %{carried_tests_count: 2, carried_from: ["base"]} = Reported.compute(project, "head")
       assert {:ok, %{sha: "base", distance: 3}} = Baselines.resolve(project, %{commit_sha: "tip", scheme: "App"})
     end
 
-    test "writes an overlay, not a checkpoint, for a run whose impact run skipped only targets by hash, even reported full",
+    test "makes no baseline of a run whose impact run skipped only targets by hash, even reported full",
          %{account: account, project: project} do
       full_run(project, account, NaiveDateTime.utc_now())
-      [original] = checkpoints(project, "base")
       impact = impact_run(project, "head", ["AppTests"], [], skipped_modules: %{"TextKitTests" => 2})
       selective_run(project, account, "head", "text", %{partial: false, test_impact_run_id: impact.id})
 
-      assert checkpoints(project, "head") == []
-
-      assert [%Snapshot{kind: :overlay, checkpoint_id: checkpoint_id}] =
-               project |> snapshots() |> Enum.filter(&(&1.commit_sha == "head"))
-
-      assert checkpoint_id == original.id
+      assert baselines(project, "head") == []
+      # Its evidence still counts: testAdd() passed at head.
+      assert "head" in confirmed_commits(project)
     end
 
-    test "writes an overlay, not a checkpoint, for a run whose impact run skipped single tests, though reported full",
+    test "makes no baseline of a run whose impact run skipped single tests, though reported full",
          %{account: account, project: project} do
       full_run(project, account, NaiveDateTime.utc_now())
-      [original] = checkpoints(project, "base")
       impact = impact_run(project, "head", ["AppTests", "TextKitTests"], ["TextKitTests"])
 
       # TextKitTests changed, so it was built, and its tests were skipped in
@@ -1259,17 +1284,13 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
         test_impact_run_id: impact.id
       })
 
-      assert checkpoints(project, "head") == []
-
-      assert [%Snapshot{kind: :overlay, checkpoint_id: checkpoint_id}] =
-               project |> snapshots() |> Enum.filter(&(&1.commit_sha == "head"))
-
-      assert checkpoint_id == original.id
+      assert baselines(project, "head") == []
+      assert "head" in confirmed_commits(project)
       assert {:ok, %{sha: "base", distance: 3}} = Baselines.resolve(project, %{commit_sha: "tip", scheme: "App"})
       assert %{carried_tests_count: 2} = Reported.compute(project, "head")
     end
 
-    test "writes an overlay for a run whose impact run counts single tests skipped, though its decision is unreadable",
+    test "makes no baseline of a run whose impact run counts single tests skipped, though its decision is unreadable",
          %{account: account, project: project} do
       full_run(project, account, NaiveDateTime.utc_now())
 
@@ -1287,8 +1308,8 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       TestSelectionFixtures.diff_fixture(project_id: project.id, commit_sha: "head", baseline_sha: "base")
       selective_run(project, account, "head", "text", %{test_impact_run_id: impact.id})
 
-      assert checkpoints(project, "head") == []
-      assert [%Snapshot{kind: :overlay}] = project |> snapshots() |> Enum.filter(&(&1.commit_sha == "head"))
+      assert baselines(project, "head") == []
+      assert "head" in confirmed_commits(project)
     end
 
     test "carries a target without tests it skipped without a gap, at its commit and the next that skips it", %{
@@ -1300,16 +1321,16 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
       assert %{carried_tests_count: 2, gap_reasons: reasons} = Reported.compute(project, "head")
       refute :target_without_history in Coverage.GapReasons.decode(reasons)
-      assert checkpoints(project, "head") == []
+      assert baselines(project, "head") == []
 
       selective_run(project, account, "tip", "text", %{hits: [{"EmptyKitTests", :local, "empty"}]})
 
       assert %{carried_tests_count: 2, gap_reasons: reasons} = Reported.compute(project, "tip")
       refute :target_without_history in Coverage.GapReasons.decode(reasons)
-      assert checkpoints(project, "tip") == []
+      assert baselines(project, "tip") == []
     end
 
-    test "writes no checkpoint for a run whose only skip is a target without tests", %{
+    test "makes no baseline of a run whose only skip is a target without tests", %{
       account: account,
       project: project
     } do
@@ -1328,10 +1349,10 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       hashed(project, head, [{"AppTests", :miss, "app-head"}, {"EmptyKitTests", :local, "empty"}])
 
       assert %{kind: "measured"} = Reported.compute(project, "head")
-      assert checkpoints(project, "head") == []
+      assert baselines(project, "head") == []
     end
 
-    test "writes no checkpoint when a target without tests it skipped was built under another hash", %{
+    test "makes no baseline when a target without tests it skipped was built under another hash", %{
       account: account,
       project: project
     } do
@@ -1340,10 +1361,10 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
       assert %{carried_tests_count: 2, gap_reasons: reasons} = Reported.compute(project, "head")
       assert :target_without_history in Coverage.GapReasons.decode(reasons)
-      assert checkpoints(project, "head") == []
+      assert baselines(project, "head") == []
     end
 
-    test "writes no checkpoint when only a failed run built a target without tests it skipped", %{
+    test "makes no baseline when only a failed run built a target without tests it skipped", %{
       account: account,
       project: project
     } do
@@ -1356,15 +1377,15 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
 
       assert %{carried_tests_count: 2, gap_reasons: reasons} = Reported.compute(project, "head")
       assert :target_without_history in Coverage.GapReasons.decode(reasons)
-      assert checkpoints(project, "head") == []
+      assert baselines(project, "head") == []
     end
 
-    test "on a pull request's merge checkout writes no checkpoint", %{account: account, project: project} do
+    test "on a pull request's merge checkout makes no baseline", %{account: account, project: project} do
       full_run(project, account, NaiveDateTime.utc_now())
       selective_run(project, account, "head", "text", %{git_ref: "refs/pull/7/merge"})
 
       assert %{carried_tests_count: 2} = Reported.compute(project, "head")
-      assert checkpoints(project, "head") == []
+      assert baselines(project, "head") == []
     end
   end
 

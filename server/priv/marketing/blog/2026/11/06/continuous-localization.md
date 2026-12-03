@@ -14,9 +14,7 @@ We've always cared about this, but the localization tools we tried never kept up
 
 Earlier this year, we [wrote about an experiment with LLM-powered localization](/blog/2026/04/28/localization-with-llms). Since then, we've started using [Glossia](https://github.com/glossia/glossia) at Tuist. Glossia is a **personal open-source project of mine**, separate from Tuist, where I've been exploring how translation could keep up with software development. I call the approach **continuous localization**: the system watches for changes, identifies which translations they affect, and translates and validates them in the background. Tuist gives me a real codebase and a multilingual community to learn from, although I still merge the translation pull requests myself.
 
-## Update: we built l10n
-
-We have since built [l10n](https://github.com/tuist/l10n), an open-source Rust CLI that brings the repository translation pipeline we explored in Glossia into a tool you can run yourself. We wanted to keep the source content, translation guidance, validation commands, and translation history together in Git, with a workflow that a team can run in its own CI.
+That work led us to build [l10n](https://github.com/tuist/l10n), an open-source Rust CLI that brings the repository translation pipeline we explored in Glossia into a tool you can run yourself. We wanted to keep the source content, translation guidance, validation commands, and translation history together in Git, with a workflow that a team can run in its own CI.
 
 With l10n, you describe your sources and target languages in `L10N.md` and add context and locale guidance alongside your content. The CLI supports Markdown, JSON, YAML, gettext catalogs, Apple strings, and Android XML. It records translation inputs and output hashes in `.10n/` locks so it can skip unchanged work and detect manual translation edits before replacing outputs with stale inputs. We build l10n with [Struo](https://github.com/tuist/struo), and teams can opt into translation caching through Tuist.
 

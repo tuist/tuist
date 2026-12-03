@@ -108,6 +108,27 @@ defmodule Tuist.Sandboxes.Nodes do
   end
 
   @doc """
+  `await_lookup/2` for a node whose connection `gone_pid` just dropped: only
+  another connection counts. The dropped socket's presence outlives it for a
+  moment (on every replica when its own replica shut down), and a call to it
+  answers `:node_disconnected` at once, so waiting for any presence spent
+  every resend of a create within milliseconds, before the host had
+  reconnected (2026-12-02: 3 creates, each 2 s before the host was back).
+  """
+  def await_reconnect(node_name, gone_pid, wait_ms) do
+    await(
+      fn ->
+        case lookup(node_name) do
+          {:ok, pid, _info} = found when pid != gone_pid -> found
+          {:ok, _pid, _info} -> {:retry, {:error, :not_connected}}
+          not_found -> {:retry, not_found}
+        end
+      end,
+      wait_ms
+    )
+  end
+
+  @doc """
   Calls `fun` until it returns something other than `{:retry, last}`, for
   at most `wait_ms`, and then answers `last`.
   """

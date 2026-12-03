@@ -472,7 +472,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     stub_node(test_pid)
 
     assert {:ok, %{id: id}} =
-             Query.run(:create, account, %{"platform" => "darwin", "repository" => "acme/app"})
+             Query.run(
+               :create,
+               account,
+               %{"platform" => "darwin", "repository" => "acme/app"},
+               {:mcp_user, user_fixture()}
+             )
 
     setup_command = Repo.get!(SandboxCommand, id)
     assert setup_command.command =~ "'https://github.com/acme/app' '1' 'bin/prebuild' 'bin/boot'"
@@ -486,7 +491,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     # The clone's token reaches only the setup command, which waits for nothing.
     assert setup_env["GIT_CONFIG_VALUE_0"] =~ "AUTHORIZATION: basic"
     # MCP callers hold no cache access, so the prebuild signs in with the Mac's own CI grant.
-    assert is_binary(setup_env["TUIST_OIDC_TOKEN"])
+    assert {:ok, %{sandbox_command: %{"grant" => %{"all_projects" => true, "scopes" => ["ci"]}}}} =
+             CommandCredentials.claims(setup_env["TUIST_OIDC_TOKEN"])
+
     assert setup_env["TUIST_GENERATE_CACHE_PROFILE"] == "none"
     refute setup_env["TUIST_COMMAND"] =~ "__tuist_sandbox_setup"
 

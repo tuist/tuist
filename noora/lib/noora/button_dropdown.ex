@@ -4,6 +4,8 @@ defmodule Noora.ButtonDropdown do
 
   The component renders a button that has a main clickable area and a separate dropdown trigger area,
   allowing users to perform a primary action or access additional options via a dropdown menu.
+  The menu is `Noora.Menu`'s panel, and its items are `Noora.Menu.menu_item/1` and
+  `Noora.Menu.menu_separator/1`.
 
   ## Example
 
@@ -11,8 +13,8 @@ defmodule Noora.ButtonDropdown do
   <.button_dropdown id="actions-menu" label="Button" size="large">
     <:icon_left><.chevron_left /></:icon_left>
     <:icon_right><.chevron_right /></:icon_right>
-    <.dropdown_item label="Option 1" on_click="option_1" />
-    <.dropdown_item label="Option 2" on_click="option_2" />
+    <.menu_item value="option-1" label="Option 1" on_click="option_1" />
+    <.menu_item value="option-2" label="Option 2" on_click="option_2" />
   </.button_dropdown>
   ```
   """
@@ -90,10 +92,11 @@ defmodule Noora.ButtonDropdown do
     </.portal>
     <div
       id={@id}
-      class="noora-button-dropdown"
+      class="noora-button-dropdown noora-menu"
       phx-hook="NooraDropdown"
       phx-update="ignore"
       data-size={@size}
+      data-disabled={@disabled}
       data-loop-focus
       data-typeahead
       data-close-on-select={to_string(@close_on_select)}
@@ -121,7 +124,7 @@ defmodule Noora.ButtonDropdown do
         </div>
       </button>
       <div data-part="positioner">
-        <div class="noora-dropdown-content" data-part="content">
+        <div class="noora-dropdown-content noora-menu-panel" data-part="content">
           <div id={@id <> "-content-target"} data-part="items"></div>
         </div>
       </div>

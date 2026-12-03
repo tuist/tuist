@@ -21,6 +21,7 @@ func main() {
 	flag.StringVar(&opts.OutDir, "out", "", "directory for rootfs.ext4 and metadata.json")
 	flag.StringVar(&opts.TemplateName, "template", "default", "template name recorded in metadata.json")
 	flag.StringVar(&opts.Kernel, "kernel", "", "kernel version recorded in metadata.json")
+	flag.StringVar(&opts.RootfsSource, "rootfs-source", "", "what the rootfs is built from apart from the tools drive's binaries, recorded in metadata.json")
 	flag.StringVar(&guestBin, "guest-bin", "", "directory with sbx-init, sbx-agent, sbx-worker and sbx-executor")
 	flag.StringVar(&templatePrepare, "template-prepare", "", "scripts/template-prepare.sh")
 	flag.BoolVar(&opts.EmbeddedExecutor, "embedded-executor", false, "add /etc/tuist-embedded-executor")

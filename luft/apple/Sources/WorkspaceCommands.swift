@@ -45,7 +45,12 @@ extension AppNavigation.Tab {
         case .threads: "Threads"
         case .lounges: "Lounges"
         case .dms: "DMs"
-        case .profile: "Profile"
+        case .profile:
+            #if os(macOS)
+                "Account Settings…"
+            #else
+                "Profile"
+            #endif
         case .ops: "Ops"
         }
     }

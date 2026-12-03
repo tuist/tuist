@@ -32,8 +32,8 @@ msgstr ""
 #: lib/tuist_web/live/snapshot_commit_live.ex:226
 #: lib/tuist_web/live/snapshots_live.html.heex:208
 #: lib/tuist_web/live/snapshots_live.html.heex:214
-#: lib/tuist_web/live/snapshots_live.html.heex:226
-#: lib/tuist_web/live/snapshots_live.html.heex:238
+#: lib/tuist_web/live/snapshots_live.html.heex:224
+#: lib/tuist_web/live/snapshots_live.html.heex:236
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr ""
@@ -210,7 +210,7 @@ msgstr ""
 msgid "No images in this category."
 msgstr ""
 
-#: lib/tuist_web/live/snapshots_live.html.heex:263
+#: lib/tuist_web/live/snapshots_live.html.heex:257
 #, elixir-autogen, elixir-format
 msgid "No snapshots match this search."
 msgstr ""
@@ -390,7 +390,7 @@ msgstr ""
 msgid "since yesterday"
 msgstr ""
 
-#: lib/tuist_web/live/snapshots_live.html.heex:256
+#: lib/tuist_web/live/snapshots_live.html.heex:250
 #, elixir-autogen, elixir-format
 msgid "%{count} of %{total}"
 msgstr ""
@@ -421,7 +421,7 @@ msgstr ""
 msgid "Search snapshots..."
 msgstr ""
 
-#: lib/tuist_web/live/snapshots_live.html.heex:227
+#: lib/tuist_web/live/snapshots_live.html.heex:225
 #, elixir-autogen, elixir-format
 msgid "Group:"
 msgstr ""
@@ -436,7 +436,7 @@ msgstr ""
 msgid "Show older versions"
 msgstr ""
 
-#: lib/tuist_web/live/snapshots_live.html.heex:232
+#: lib/tuist_web/live/snapshots_live.html.heex:230
 #, elixir-autogen, elixir-format
 msgid "Search groups..."
 msgstr ""

@@ -223,7 +223,7 @@
         empty={ready? && @transfer_analytics.result.total == 0}
       >
         <:select>
-          <.dropdown_item
+          <.menu_item
             value="combined"
             phx-click="select_transfer_type"
             phx-value-type="combined"
@@ -239,8 +239,8 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
-          <.dropdown_item
+          </.menu_item>
+          <.menu_item
             value="downloads"
             phx-click="select_transfer_type"
             phx-value-type="downloads"
@@ -256,8 +256,8 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
-          <.dropdown_item
+          </.menu_item>
+          <.menu_item
             value="uploads"
             phx-click="select_transfer_type"
             phx-value-type="uploads"
@@ -273,7 +273,7 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
+          </.menu_item>
         </:select>
       </.widget>
       <.widget
@@ -309,7 +309,7 @@
         empty={ready? && @latency_analytics.result.total == 0}
       >
         <:select>
-          <.dropdown_item
+          <.menu_item
             value="combined"
             phx-click="select_latency_type"
             phx-value-type="combined"
@@ -328,8 +328,8 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
-          <.dropdown_item
+          </.menu_item>
+          <.menu_item
             value="read"
             phx-click="select_latency_type"
             phx-value-type="read"
@@ -348,8 +348,8 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
-          <.dropdown_item
+          </.menu_item>
+          <.menu_item
             value="write"
             phx-click="select_latency_type"
             phx-value-type="write"
@@ -368,7 +368,7 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
+          </.menu_item>
         </:select>
       </.widget>
       <.widget
@@ -404,7 +404,7 @@
         empty={ready? && @throughput_analytics.result.total == 0}
       >
         <:select>
-          <.dropdown_item
+          <.menu_item
             value="combined"
             phx-click="select_throughput_type"
             phx-value-type="combined"
@@ -423,8 +423,8 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
-          <.dropdown_item
+          </.menu_item>
+          <.menu_item
             value="downloads"
             phx-click="select_throughput_type"
             phx-value-type="downloads"
@@ -443,8 +443,8 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
-          <.dropdown_item
+          </.menu_item>
+          <.menu_item
             value="uploads"
             phx-click="select_throughput_type"
             phx-value-type="uploads"
@@ -463,7 +463,7 @@
                   else: dgettext("dashboard", "N/A")}
               </span>
             </div>
-          </.dropdown_item>
+          </.menu_item>
         </:select>
       </.widget>
     </div>

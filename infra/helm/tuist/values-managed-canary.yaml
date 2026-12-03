@@ -53,6 +53,9 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  cacheS3:
+    bucket: tuist-cas-canary
+    xcodeCacheBucket: tuist-xcode-cache-canary
   # The Symptoms evaluator (infra/helm/symptoms, release `symptoms` in
   # `symptoms-canary`) trusts this server's exact ServiceAccount principal.
   # Sync stays disabled until this environment enrolls a Pulse account.
@@ -391,15 +394,6 @@ clickhouse:
   # Exercise the shared application-user memory guard before production with a
   # smaller pre-production budget.
   maxMemoryUsageForUserBytes: "4294967296"
-
-cache:
-  extraEnv:
-    - name: XCODE_DATABASE_INTERACTIONS_ENABLED
-      value: "false"
-  s3:
-    bucket: tuist-cas-canary
-    xcodeCacheBucket: tuist-xcode-cache-canary
-    registryBucket: tuist-registry-canary
 
 # Docker Hub pull-through cache. Reuses the canary object-storage bucket
 # under a `docker-mirror` prefix. Runner `docker pull`s route through it

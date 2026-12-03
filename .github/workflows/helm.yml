@@ -41,7 +41,12 @@ on:
       - .github/scripts/helm-move-release-objects*
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
+      - .github/scripts/trusted-proxies-preflight*
+      - .github/scripts/cascade-order-guard*
+      - .github/scripts/cascade-queue-guard*
       - .github/scripts/sandboxd-upgrade*
+      - .github/scripts/cilium-health-pairs*
+      - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
       - server/lib/tuist_web/draining.ex
@@ -62,7 +67,12 @@ on:
       - .github/scripts/helm-move-release-objects*
       - .github/scripts/tart-kubelet-rollout-gate*
       - .github/scripts/production-source-guard*
+      - .github/scripts/trusted-proxies-preflight*
+      - .github/scripts/cascade-order-guard*
+      - .github/scripts/cascade-queue-guard*
       - .github/scripts/sandboxd-upgrade*
+      - .github/scripts/cilium-health-pairs*
+      - .github/scripts/cilium-udp-probe*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
       - server/lib/tuist_web/draining.ex
@@ -182,6 +192,8 @@ jobs:
         run: bash infra/helm/k8s-monitoring/test-runner-queue-time-alert.sh
       - name: Test runner 16 vCPU queue alert
         run: bash infra/helm/k8s-monitoring/test-runner-16vcpu-queue-alert.sh
+      - name: Test Linux sandbox refusal alert
+        run: bash infra/helm/k8s-monitoring/test-sandbox-refusal-alert.sh
       - name: Test remote execution alerts
         run: bash infra/helm/k8s-monitoring/test-remote-execution-alerts.sh
       - name: Test threat indicator alerts
@@ -344,8 +356,20 @@ jobs:
         run: bash .github/scripts/tart-kubelet-rollout-gate.test.sh
       - name: Production deploys only ship commits main contains
         run: bash .github/scripts/production-source-guard.test.sh
+      - name: Server deploys refuse trusted proxies the cluster cannot resolve
+        run: |
+          mise use -g yq@4.52.5
+          bash .github/scripts/trusted-proxies-preflight.test.sh
+      - name: Overlapping cascade runs never deploy an older commit over a newer one
+        run: bash .github/scripts/cascade-order-guard.test.sh
+      - name: An older cascade run never pushes a newer one out of the canary queue
+        run: bash .github/scripts/cascade-queue-guard.test.sh
       - name: In-place sandboxd upgrades hand over only to an armed daemon
         run: bash .github/scripts/sandboxd-upgrade.test.sh
+      - name: Cilium rollouts read just-started, hung and stale agents as not known to pass
+        run: bash .github/scripts/cilium-health-pairs.test.sh
+      - name: Cilium's UDP probes name every node pair whose datagrams never arrived
+        run: bash .github/scripts/cilium-udp-probe.test.sh
       # The xcresult processor chart renders the tuist chart's processor
       # templates for the tuist release it names, which the loop above cannot
       # express either.

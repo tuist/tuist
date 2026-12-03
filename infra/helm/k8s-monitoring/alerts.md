@@ -3432,6 +3432,45 @@ fires:
 3. Sandbox CPU per host: agent `sandboxd` and `remote-execution-workers`
    Pods in `tuist-sandboxes`. A reservation cannot clear a host whose
    sandboxes hold more than one CPU; the job waits until one shrinks or ends.
+   Hosts annotated `tuist.dev/sandbox-avoid-for=<pool>` take new sandbox
+   work only when no other host can and empty for the pool's unseated floor;
+   if they still hold sessions, the rest of the fleet is out of sandbox room
+   (usually the disk budget).
+
+### Linux sandboxes refused for room fleet-wide
+
+More than two Linux sandbox creates or archive restores in 15 minutes found
+no node with room. Rule `sandboxes-linux-refused-for-room`, folder `Alerts`,
+group `Sandboxes`, recorded in
+[`sandbox-refusal-alert-rules.json`](sandbox-refusal-alert-rules.json) and
+created through `POST /api/v1/provisioning/alert-rules` with
+`X-Disable-Provenance: true`. Merging the file does not provision Grafana:
+change the live rule and the file together.
+
+```promql
+sum by (cluster, env) (
+  increase(tuist_sandboxes_refusals_total{env="production", platform="linux"}[15m])
+) > 2
+```
+
+- Pending period 5 minutes; severity warning; no `affected_service`.
+  `noDataState` OK: the counter has no series until a server pod refuses.
+- The server counts a refusal once per create, after `capacity_wait_ms`, and
+  once per failed archive restore (`Tuist.Sandboxes.count_refusal/3`).
+- `test-sandbox-refusal-alert.sh` checks the expression with promtool.
+
+On 2026-12-02 every Linux node refused Amp Orb restores on its disk budget
+from about 09:50 to 12:00 UTC (12 on `disk_budget`, 3 on `cpu`), and the
+Orbs stayed unreachable without a page; an isolated refusal at 12:03 came
+after it, which this rule ignores. When it fires:
+
+1. The server's `reason=:no_capacity` log lines: their `refusals=` list
+   names each node's reason (`disk_budget`, `cpu`, `memory`,
+   `growth_failed`).
+2. Nodes out for `tuist.dev/disk-guard` or `tuist.dev/reserved-for`, and
+   whether a `sandboxd` rollout or node replacement just shrank the fleet.
+3. Errored rows on the refusing nodes whose jails the node still reports:
+   they hold disk until deleted.
 
 ### Runner fleet out of macOS capacity
 

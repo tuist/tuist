@@ -7,8 +7,6 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
   alias Tuist.Shards
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Runs
-  alias Tuist.TestImpactAnalysis.Snapshot
-  alias Tuist.TestImpactAnalysis.Snapshots
   alias Tuist.TestImpactAnalysis.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -100,12 +98,10 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
     end
   end
 
-  defp named_selected(project, %{snapshot_id: snapshot_id, tests: tests}) do
-    tests = Enum.filter(tests, &(&1.decision == :selected))
-    names = Snapshots.names(project.id, %{checkpoint: %Snapshot{id: snapshot_id}}, Enum.map(tests, & &1.idx))
-
+  defp named_selected(_project, %{tests: tests}) do
     tests
-    |> Enum.map(&{&1.module_name, &1.suite_name, names[&1.idx].name, to_string(&1.reason), &1.matched_path})
+    |> Enum.filter(&(&1.decision == :selected))
+    |> Enum.map(&{&1.module_name, &1.suite_name, &1.name, to_string(&1.reason), &1.matched_path})
     |> Enum.sort()
   end
 
@@ -117,7 +113,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert run.commit_sha == "c2"
       assert run.baseline_run_ids == [baseline.id]
       assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 2, 3}
-      assert run.rules_version == "4"
+      assert run.rules_version == "5"
       assert List.last(run.rule_trace).rule == "unaffected"
       assert run.build_context == %{"scheme" => "App"}
 
@@ -462,6 +458,69 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
 
       assert {:ok, %{run: %{outcome: "selected"}}} = Runs.create(project, params())
       assert GitHistory.missing_listings(repository_id, ["c2"]) == ["c2"]
+    end
+  end
+
+  describe "a baseline the server resolves" do
+    # c1 on main with its file changes written; c2's files uploaded as a diff
+    # from it, as a new client does before it asks for a selection.
+    setup %{repository_id: repository_id} do
+      GitHistory.record_branch_head(repository_id, "main", "c1", "main")
+      Oban.drain_queue(queue: :coverage_deltas, with_recursion: true, with_safety: false)
+      :ok
+    end
+
+    defp upload_c2(repository_id, entries), do: GitHistory.record_upload(repository_id, "c2", entries, "c1")
+
+    defp resolving(attrs \\ %{}),
+      do: attrs |> params() |> Map.drop([:baseline_sha, :changed_files]) |> Map.put(:resolve_baseline, true)
+
+    test "takes the diff from both commits' stored files", %{project: project, repository_id: repository_id} do
+      assert upload_c2(repository_id, [%{path: "Sources/Math.swift", status: "M", git_blob_id: "new", mode: 0o100644}]) ==
+               :written
+
+      assert {:ok, %{run: run}} = Runs.create(project, resolving())
+
+      assert run.outcome == "selected"
+      assert run.baseline_sha == "c1"
+      assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 2, 3}
+      assert {"AppTests", "MathTests", "testAdd()", "impacted", "Sources/Math.swift"} in selected(project, run)
+
+      assert {:ok, %{changed_files: [%{path: "Sources/Math.swift", status: "M", blob: "new"}], changed_files_count: 1}} =
+               Storage.get_diff(project.id, "c2", "c1")
+    end
+
+    test "decides and stores a diff past 5,000 files whole", %{project: project, repository_id: repository_id} do
+      added =
+        for index <- 1..5_001, do: %{path: "Docs/#{index}.md", status: "A", git_blob_id: "d#{index}", mode: 0o100644}
+
+      assert upload_c2(repository_id, added) == :written
+
+      assert {:ok, %{run: run}} = Runs.create(project, resolving())
+
+      assert run.outcome == "selected"
+      assert {:ok, %{changed_files_count: 5_001, changed_files: files}} = Storage.get_diff(project.id, "c2", "c1")
+      assert length(files) == 5_001
+    end
+
+    test "asks for the client's diff from the baseline, recording nothing, while the checkout's files aren't stored",
+         %{project: project} do
+      assert Runs.create(project, resolving()) == {:diff_required, "c1"}
+      assert Storage.get_diff(project.id, "c2", "c1") == {:error, :not_found}
+    end
+
+    test "falls back on a dirty checkout, keeping the changes the client marked dirty", %{project: project} do
+      dirty = [%{path: "Sources/Math.swift", status: "M", blob: "wip", affected_modules: [], dirty: true}]
+
+      assert {:ok, %{run: run}} = Runs.create(project, %{dirty: true} |> resolving() |> Map.put(:changed_files, dirty))
+
+      assert {run.outcome, run.reason} == {"fallback", "dirty_checkout"}
+      assert [%{path: "Sources/Math.swift"}] = Storage.dirty_files(project.id, run.id)
+    end
+
+    test "records the walk's reason when there's no baseline", %{project: project} do
+      assert {:ok, %{run: run}} = Runs.create(project, resolving(%{head_sha: "unknown"}))
+      assert {run.outcome, run.reason} == {"fallback", "history_unknown"}
     end
   end
 

@@ -66,29 +66,79 @@ subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:openobserve-instance-deployment.yml"}
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:cnpg-restore-drill.yml"}
 ---
-# Everything `admin` can do in a namespace, plus the custom resources our
-# app charts render. Bound per namespace with RoleBindings, never cluster-wide.
+# What the namespace-scoped app charts render (Slack, Noora, Typesense, MDM,
+# tuist-ops, Luft, Pulse) and what Helm needs to install them. Bound per
+# namespace with RoleBindings, never cluster-wide.
+#
+# Explicit rules, not an aggregation of `admin`: `admin` (through `edit`)
+# carries `impersonate` on ServiceAccounts and `create` on
+# `serviceaccounts/token`, and on our clusters pomerium's
+# `tuist-edit-live-debug` adds `pods/ephemeralcontainers` to `edit`. Bound in
+# `observability`, impersonating k8s-monitoring's alloy-operator (cluster-wide
+# `*` on Secrets and RBAC) was cluster-admin, and no admission policy sees an
+# impersonated request. Aggregation would also pull in any future chart's edit
+# role. So this role restates what the charts use and nothing that takes on
+# another identity: no impersonation, tokens or ephemeral containers, no RBAC
+# writes, and from External Secrets only ExternalSecrets (a SecretStore or
+# PushSecret can copy a Secret anywhere). `test-ci-deployers.sh` checks it
+# against a real API server.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: tuist-ci-namespace-deployer
-aggregationRule:
-  clusterRoleSelectors:
-    - matchLabels:
-        rbac.authorization.k8s.io/aggregate-to-admin: "true"
-    - matchLabels:
-        tuist.dev/aggregate-to-ci-namespace-deployer: "true"
-rules: []
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: tuist-ci-namespace-deployer-custom-resources
-  labels:
-    tuist.dev/aggregate-to-ci-namespace-deployer: "true"
 rules:
+  - apiGroups: [""]
+    resources:
+      - configmaps
+      - endpoints
+      - events
+      - persistentvolumeclaims
+      - pods
+      - pods/log
+      - replicationcontrollers
+      - serviceaccounts
+      - services
+      - resourcequotas
+      - limitranges
+    verbs: ["get", "list", "watch"]
+  # Helm keeps release state in Secrets of the release namespace.
+  - apiGroups: [""]
+    resources: ["configmaps", "persistentvolumeclaims", "secrets", "serviceaccounts", "services"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: [""]
+    resources: ["pods/exec", "pods/attach", "pods/portforward"]
+    verbs: ["get", "create"]
+  - apiGroups: [""]
+    resources: ["pods/eviction"]
+    verbs: ["create"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "deployments/scale", "statefulsets", "statefulsets/scale", "daemonsets", "replicasets", "replicasets/scale", "controllerrevisions"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  - apiGroups: ["autoscaling"]
+    resources: ["horizontalpodautoscalers"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["policy"]
+    resources: ["poddisruptionbudgets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses", "networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "list", "watch"]
+  # ExternalSecrets only; `tuist-ci-externalsecret-items` below limits which
+  # 1Password items each namespace's deployer may name.
   - apiGroups: ["external-secrets.io"]
-    resources: ["externalsecrets", "secretstores", "pushsecrets"]
+    resources: ["externalsecrets"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
   - apiGroups: ["cert-manager.io"]
     resources: ["certificates", "issuers"]
@@ -278,8 +328,111 @@ spec:
   policyName: tuist-ci-observability-pulse-pods
   validationActions: ["Deny"]
 ---
-# Staging only in practice (the workflow runs in server-k8s-staging), harmless
-# elsewhere: the namespace is the server release's sandbox namespace.
+# The `onepassword` ClusterSecretStore reads the whole environment vault,
+# including `kubeconfig: tuist-<env>`, and still serves the namespaces the
+# scoped deployers write to (their per-app vaults are not created yet; see
+# "Before commit 4" in infra/k8s/ci-deployers.md). An ExternalSecret is a
+# request to that store, so these deployers may only name the 1Password items
+# their own charts use, by exact item name, through `data[].remoteRef` or
+# `dataFrom[].extract`: no `find`, no generator or store override. The lists
+# match the live ExternalSecrets of 2026-12-02 and the per-app vault table.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-externalsecret-items
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["external-secrets.io"]
+        apiVersions: ["*"]
+        resources: ["externalsecrets"]
+        operations: ["CREATE", "UPDATE"]
+  matchConditions:
+    - name: namespace-scoped-deployers
+      expression: >-
+        request.userInfo.groups.exists(g, g in [
+          'github-actions:workflow:pulse-deployment.yml',
+          'github-actions:workflow:pulse-metric-split.yml',
+          'github-actions:workflow:slack-deployment.yml',
+          'github-actions:workflow:noora-storybook-deployment.yml',
+          'github-actions:workflow:typesense-deployment.yml',
+          'github-actions:workflow:mdm-deployment.yml',
+          'github-actions:workflow:tuist-ops-deployment.yml',
+          'github-actions:workflow:luft-server-deployment.yml'])
+  variables:
+    - name: allowed
+      expression: >-
+        {
+          'observability': ['PULSE_TOKEN', 'PULSE_S3_CREDENTIALS', 'PULSE_SENTRY_WRITER', 'PULSE_SYMPTOMS_READER'],
+          'slack': ['SLACK_INVITATION_APP'],
+          'typesense': ['TYPESENSE_API_KEY', 'SEARCH_GITHUB_TOKEN'],
+          'mdm': ['MDM', 'MDM_PG_BACKUP', 'TUIST_OPS_BOT'],
+          'tuist-ops': ['TUIST_OPS_BOT', 'TUIST_OPS_PG_BACKUP'],
+          'luft': ['LUFT_SERVER', 'LUFT_SERVER_CLUSTER_COOKIE', 'LUFT_GIT_S3', 'CHATGPT_OAUTH']
+        }
+    - name: items
+      expression: >-
+        request.namespace in variables.allowed ? variables.allowed[request.namespace] : []
+    - name: data
+      expression: "has(object.spec.data) ? object.spec.data : []"
+    - name: dataFrom
+      expression: "has(object.spec.dataFrom) ? object.spec.dataFrom : []"
+  validations:
+    - expression: >-
+        variables.data.all(d, !has(d.sourceRef) && has(d.remoteRef) &&
+          d.remoteRef.key.split('/')[0] in variables.items)
+      messageExpression: >-
+        'CI may only read these 1Password items in ' + request.namespace + ': ' +
+        variables.items.join(', ')
+    - expression: >-
+        variables.dataFrom.all(d, !has(d.sourceRef) && !has(d.find) && has(d.extract) &&
+          d.extract.key.split('/')[0] in variables.items)
+      messageExpression: >-
+        'CI may only extract these 1Password items in ' + request.namespace + ', without find, generators or other stores: ' +
+        variables.items.join(', ')
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-externalsecret-items
+spec:
+  policyName: tuist-ci-externalsecret-items
+  validationActions: ["Deny"]
+---
+# staging-sandbox-ownership.yml (.github/scripts/staging-sandbox-ownership.sh)
+# reads five named objects in tuist-sandboxes and JSON-patches their Helm
+# ownership labels and annotations. The namespace runs the privileged sandboxd
+# and KVM DaemonSets, so it cannot enforce Pod Security, and `admin` there
+# (impersonate sandboxd, or patch a DaemonSet template) would be node root.
+# This Role names the five objects, and the policy below rejects any change
+# beyond labels and annotations. Staging only in practice (the workflow runs
+# in server-k8s-staging), harmless elsewhere.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-staging-sandbox-ownership
+  namespace: tuist-sandboxes
+rules:
+  - apiGroups: [""]
+    resources: ["serviceaccounts"]
+    resourceNames: ["tuist-macos-sandboxd"]
+    verbs: ["get", "patch"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    resourceNames: ["tuist-tuist-macos-sandbox-reader"]
+    verbs: ["get", "patch"]
+  # The API server checks escalation on every Role and RoleBinding update, a
+  # label too. The policy below keeps the rules, role and subjects unchanged.
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles"]
+    resourceNames: ["tuist-tuist-macos-sandbox-reader"]
+    verbs: ["escalate", "bind"]
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    resourceNames: ["tuist-macos-sandboxd-runners", "tuist-macos-sandboxd-rack"]
+    verbs: ["get", "patch"]
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -287,10 +440,66 @@ metadata:
   namespace: tuist-sandboxes
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: admin
+  kind: Role
+  name: tuist-ci-staging-sandbox-ownership
 subjects:
   - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:staging-sandbox-ownership.yml"}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: tuist-ci-sandbox-ownership-metadata-only
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: tuist-sandboxes
+    resourceRules:
+      - apiGroups: ["", "apps", "rbac.authorization.k8s.io"]
+        apiVersions: ["*"]
+        resources: ["serviceaccounts", "daemonsets", "roles", "rolebindings"]
+        operations: ["UPDATE"]
+  matchConditions:
+    - name: sandbox-ownership-workflow
+      expression: >-
+        'github-actions:workflow:staging-sandbox-ownership.yml' in request.userInfo.groups
+  validations:
+    - expression: >-
+        (has(object.metadata.ownerReferences) ? object.metadata.ownerReferences : []) ==
+          (has(oldObject.metadata.ownerReferences) ? oldObject.metadata.ownerReferences : []) &&
+        (has(object.metadata.finalizers) ? object.metadata.finalizers : []) ==
+          (has(oldObject.metadata.finalizers) ? oldObject.metadata.finalizers : [])
+      message: Sandbox ownership repair may change only labels and annotations.
+    - expression: >-
+        request.resource.resource != 'daemonsets' || object.spec == oldObject.spec
+      message: Sandbox ownership repair may not change a DaemonSet's spec.
+    - expression: >-
+        request.resource.resource != 'roles' ||
+        (has(object.rules) ? object.rules : []) == (has(oldObject.rules) ? oldObject.rules : [])
+      message: Sandbox ownership repair may not change a Role's rules.
+    - expression: >-
+        request.resource.resource != 'rolebindings' ||
+        (object.roleRef == oldObject.roleRef &&
+         (has(object.subjects) ? object.subjects : []) == (has(oldObject.subjects) ? oldObject.subjects : []))
+      message: Sandbox ownership repair may not change a RoleBinding's role or subjects.
+    - expression: >-
+        request.resource.resource != 'serviceaccounts' ||
+        ((has(object.secrets) ? object.secrets : []) == (has(oldObject.secrets) ? oldObject.secrets : []) &&
+         (has(object.imagePullSecrets) ? object.imagePullSecrets : []) ==
+           (has(oldObject.imagePullSecrets) ? oldObject.imagePullSecrets : []) &&
+         has(object.automountServiceAccountToken) == has(oldObject.automountServiceAccountToken) &&
+         (!has(object.automountServiceAccountToken) ||
+          object.automountServiceAccountToken == oldObject.automountServiceAccountToken))
+      message: Sandbox ownership repair may not change a ServiceAccount's secrets or token mounting.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: tuist-ci-sandbox-ownership-metadata-only
+spec:
+  policyName: tuist-ci-sandbox-ownership-metadata-only
+  validationActions: ["Deny"]
 ---
 # Runner image releases read the fleet and announce upcoming images in a
 # ConfigMap next to the RunnerPools.

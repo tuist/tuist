@@ -23,7 +23,7 @@
         label={environment_label(@analytics_environment)}
         secondary_text={dgettext("dashboard_gradle", "Environment:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={environment <- ~w(any local ci)}
           value={environment}
           label={environment_label(environment)}
@@ -34,10 +34,8 @@
               "before" => nil
             })
           }
-          data-selected={@analytics_environment == environment}
-        >
-          <:right_icon :if={@analytics_environment == environment}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@analytics_environment == environment}
+        />
       </.dropdown>
       <.date_picker
         id="bottlenecks-period"
@@ -136,7 +134,7 @@
           }
         >
           <:select :if={metric.id == "task_duration"}>
-            <.dropdown_item
+            <.menu_item
               :for={option <- duration_options()}
               value={option.field}
               phx-click="select_duration_metric"
@@ -153,7 +151,7 @@
                 <span data-part="separator">-</span>
                 <span data-part="value">{duration(Map.fetch!(result.metrics.total, option.field))}</span>
               </div>
-            </.dropdown_item>
+            </.menu_item>
           </:select>
         </.widget>
       </div>
@@ -234,15 +232,13 @@
           label={sort_label(@sort_by)}
           secondary_text={dgettext("dashboard_gradle", "Sort by:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={{field, label} <- sort_options()}
             value={field}
             label={label}
             patch={sort_patch(assigns, field)}
-            data-selected={@sort_by == field}
-          >
-            <:right_icon><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@sort_by == field}
+          />
         </.dropdown>
         <.filter_dropdown
           id="bottlenecks-filter-dropdown"
@@ -393,7 +389,7 @@
             }
             secondary_text={dgettext("dashboard_gradle", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={
                 {field, label} <- [
                   {"ran_at", dgettext("dashboard_gradle", "Ran at")},
@@ -403,10 +399,8 @@
               value={field}
               label={label}
               patch={execution_sort_patch(assigns, field)}
-              data-selected={@execution_sort == field}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@execution_sort == field}
+            />
           </.dropdown>
           <.filter_dropdown
             id="bottlenecks-detail-filter-dropdown"

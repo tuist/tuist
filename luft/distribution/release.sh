@@ -147,6 +147,24 @@ sign() {
     verify "$1" "$2"
 }
 
+# cargo-packager 0.11.7 downloads AppRun into its tool cache with mode 0764 and
+# copies it into the AppDir as is, while the appimagetool it pulls from the
+# plugin's `continuous` release rejects AppDir executables that others cannot
+# run (since build 370). It skips tools that already exist, so seed a verified
+# AppRun with mode 0755 at the path it would download to.
+apprun() {
+    local cache=${XDG_CACHE_HOME:-}
+    [[ $cache == /* ]] || cache=$HOME/.cache
+    local path=$cache/.cargo-packager/AppImage/AppRun-x86_64
+    mkdir -p "$(dirname "$path")"
+    if ! echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $path" | sha256sum -c --status - 2>/dev/null; then
+        curl -fsSL --retry 3 -o "$path.tmp" https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+        echo "f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f  $path.tmp" | sha256sum -c --status - || fail 'AppRun checksum mismatch'
+        mv "$path.tmp" "$path"
+    fi
+    chmod 0755 "$path"
+}
+
 check_tools() {
     local expected actual
     expected=$(yq -p toml -r '.tools."github:tuist/struo"' "$ROOT/mise.toml")
@@ -216,6 +234,7 @@ build() (
     cp "$ROOT/gpui/resources/icon.png" "$stage/icon.png"
     icon "$stage/icon.png" "$stage/icon.ico"
     printf 'nsis\n' > "$stage/tuist-installation"
+    test "$fmt" != appimage || apprun
     (
         while IFS= read -r name; do unset "$name"; done < <(compgen -A variable CARGO_PACKAGER_SIGN_)
         cargo-packager --config "$stage/packager.json"

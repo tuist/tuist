@@ -31,12 +31,18 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   before its disks are saved.
 
   A Mac created for a repository (`Sandbox.repository`) starts the command
-  that signs its compilation cache proxy in (`Devices.boot_in_background/1`)
-  as `:repository_mac`, with the same CI preset as its snapshot's build. Its
-  creator's cache access does not bound it: the `create_sandbox` MCP tool's
-  callers (OAuth clients and Claude Code sessions) hold only the `mcp`
-  preset, and the proxy needs the account's cache for every session's first
-  build. Only the server starts commands as it.
+  that signs its compilation cache proxy in (`Devices.boot_in_background/2`)
+  as `{:repository_mac, created_by}`. Whoever may create a sandbox can also
+  run commands in it and read that credential, so through the API it gets
+  what its creator's own command would: the CI preset only when they may
+  write the account's cache, and only on their projects. Otherwise an
+  account token limited to sandboxes could take the whole account's cache,
+  previews and reports. A Mac the `create_sandbox` MCP tool creates for a
+  user (`{:mcp_user, subject}`, an `mcp` credential they granted or claimed,
+  which holds no cache access itself) gets the CI preset its snapshot was
+  built with, so every session's first build reaches the cache. Each
+  issuance is logged with the creator, the only record of whose access the
+  Mac's proxy holds. Only the server starts commands as it.
   """
 
   import Ecto.Query
@@ -68,7 +74,10 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
       env = Sandboxes.tuist_env(account, sandbox)
 
-      case grant(subject, account) do
+      grant = grant(subject, account)
+      log_repository_mac_grant(subject, sandbox, grant)
+
+      case grant do
         nil -> env
         grant -> Map.put(env, "TUIST_OIDC_TOKEN", sign(command, grant))
       end
@@ -79,11 +88,32 @@ defmodule Tuist.Sandboxes.CommandCredentials do
 
   defp credentialed?(:snapshot_build, sandbox), do: snapshot_builder?(sandbox)
 
-  defp credentialed?(:repository_mac, %Sandbox{platform: :darwin, repository: repository} = sandbox),
+  defp credentialed?({:repository_mac, _created_by}, %Sandbox{platform: :darwin, repository: repository} = sandbox),
     do: is_binary(repository) and Sandboxes.member_sandbox?(sandbox)
 
-  defp credentialed?(:repository_mac, _sandbox), do: false
+  defp credentialed?({:repository_mac, _created_by}, _sandbox), do: false
   defp credentialed?(_subject, sandbox), do: Sandboxes.member_sandbox?(sandbox)
+
+  defp log_repository_mac_grant({:repository_mac, created_by}, sandbox, grant) do
+    issued =
+      case grant do
+        nil -> "no cache credential"
+        %{"scopes" => scopes} = grant -> "cache credential #{Enum.join(scopes, ",")} on #{grant_projects(grant)}"
+      end
+
+    {via, subject} =
+      case created_by do
+        {:mcp_user, subject} -> {" through MCP", subject}
+        subject -> {"", subject}
+      end
+
+    Sandboxes.log_guest_action(sandbox, "repository Mac boot #{issued} for its creator#{via}", subject)
+  end
+
+  defp log_repository_mac_grant(_subject, _sandbox, _grant), do: :ok
+
+  defp grant_projects(%{"all_projects" => true}), do: "all projects"
+  defp grant_projects(%{"project_ids" => project_ids}), do: "projects #{Enum.join(project_ids, ",")}"
 
   # A builder has its build's id (`DiskSnapshots.start_build/3`).
   defp snapshot_builder?(%Sandbox{id: id, agent_environment_id: agent_environment_id}),
@@ -95,8 +125,10 @@ defmodule Tuist.Sandboxes.CommandCredentials do
           )
         )
 
-  defp grant(builder, _account) when builder in [:snapshot_build, :repository_mac],
-    do: %{"all_projects" => true, "scopes" => [AccountToken.ci_scope()]}
+  defp grant(:snapshot_build, _account), do: %{"all_projects" => true, "scopes" => [AccountToken.ci_scope()]}
+
+  defp grant({:repository_mac, {:mcp_user, _subject}}, account), do: grant(:snapshot_build, account)
+  defp grant({:repository_mac, created_by}, account), do: grant(created_by, account)
 
   defp grant(subject, %Account{} = account) do
     cond do

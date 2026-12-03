@@ -42,9 +42,12 @@ installs Google Chrome on that first start. `sbx-init` creates `/run/lock`,
 which Amp's app installer locks.
 
 Agents get the project's Tuist data without setup. The Tuist CLI is at
-`/usr/local/bin/tuist`, pinned by `TUIST_VERSION`/`TUIST_SHA256` to a release
-that signs in with the sandbox's workload identity.
-`.github/workflows/update-tuist-cli.yml` bumps both with `mise.toml`'s pin.
+`/usr/local/bin/tuist`, pinned by `TUIST_VERSION`/`TUIST_SHA256` in
+`tuist-cli.env` to a release that signs in with the sandbox's workload
+identity. `.github/workflows/update-tuist-cli.yml` bumps both with
+`mise.toml`'s pin. The tools drive carries it and binds it over the rootfs's
+copy, and the pin file is outside the rootfs source, so a bump reaches
+repository disk snapshots without making them unusable.
 Struo is at `/usr/local/bin/struo`, pinned by `STRUO_VERSION`/`STRUO_SHA256`, with
 `libasound2t64`, which its binary links. Thread agents build and test with it
 first (`Tuist.Threads.Agent`), and it reports progress to the file every
@@ -123,10 +126,11 @@ the host is not amd64, and formats the rootfs natively with `mkfs.ext4 -d`.
 Build args: `KERNEL_URL` (Firecracker CI 6.1.155 by default), `KERNEL_SHA256`
 (verified when non-empty), `NODE_MAJOR`, `ANT_VERSION`, `AGENT_BROWSER_VERSION`, `AMP_WAYLAND_LAYER`,
 `VERSION` (stamped into `sbx-agent`'s `agent_version`), `AMP_VERSION` (pinned
-Linux amd64 CLI, verified against its published SHA-256), `TUIST_VERSION` and
+Linux amd64 CLI, verified against its published SHA-256), `STRUO_VERSION` and `STRUO_SHA256` (the release's
+`struo-<version>-x86_64-unknown-linux-gnu.tar.gz` and its `.sha256`). The
+Tuist CLI is not a build arg: `tuist-cli.env` holds `TUIST_VERSION` and
 `TUIST_SHA256` (the release's `tuist-linux-x86_64.tar.gz` and its line in
-`SHASUMS256.txt`), `STRUO_VERSION` and `STRUO_SHA256` (the release's
-`struo-<version>-x86_64-unknown-linux-gnu.tar.gz` and its `.sha256`).
+`SHASUMS256.txt`).
 
 `GUEST_IMAGE` (default `guest`, the stage above) names what the template
 boots, and `TEMPLATE_NAME` (default `default`) what `metadata.json` records.
@@ -169,6 +173,15 @@ and says so on the console (`sbx-boot:` lines in `firecracker.log`).
 The rootfs keeps its own copies of the binaries until every node boots this
 way; sbx-imagebuild still writes them. `validate-tools-drive.sh` in sandboxd
 deletes them from the rootfs and boots on KVM.
+
+`metadata.json`'s `rootfs_source` (`sbx-imagebuild -rootfs-source`, from
+`.github/scripts/sandbox-rootfs-source.sh`) is the last commit that changed
+the rootfs's inputs, leaving out the binaries the drive binds over it, tests
+and documentation. A repository disk snapshot of an older tag with the same
+source boots the current tag's drive (sandboxd's `create`), so a guest
+binary change no longer makes those snapshots unusable. A binary that needs
+something new in the rootfs has to change an input the script counts, such
+as the Dockerfile.
 
 ## Image builder
 

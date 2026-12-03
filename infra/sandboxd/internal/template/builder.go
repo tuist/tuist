@@ -389,7 +389,7 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 	if err != nil {
 		return fmt.Errorf("waiting for guest agent: %w: %s", err, vm.LogTail(filepath.Join(root, vm.LogFileName), 4096))
 	}
-	log.Info("template guest booted", "boot", time.Since(bootStart), "agent_version", pong.AgentVersion)
+	log.Info("template guest booted", "boot", time.Since(bootStart), "agent_version", pong.AgentVersion, "agent_protocol", pong.ProtocolVersion)
 
 	// REAPI guests always start from an empty workspace. Format it once in
 	// the trusted template, then unmount it before snapshotting. Every action

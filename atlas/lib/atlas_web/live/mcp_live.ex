@@ -448,16 +448,16 @@ defmodule AtlasWeb.MCPLive do
                     icon_only
                   >
                     <:icon><.dots_vertical /></:icon>
-                    <.dropdown_item
+                    <.menu_item
                       :if={entry.server.auth_type == :oauth2}
                       id={"mcp-connect-#{entry.server.name}"}
                       value="connect"
                       href={~p"/mcps/#{entry.server.name}/authorize?return_to=/admin/mcps"}
                       label={action_label(entry.status)}
                     >
-                      <:left_icon><.arrow_right /></:left_icon>
-                    </.dropdown_item>
-                    <.dropdown_item
+                      <:icon><.arrow_right /></:icon>
+                    </.menu_item>
+                    <.menu_item
                       :if={@can_manage? && Map.has_key?(@configuration_ids, entry.server.name)}
                       id={"mcp-edit-#{entry.server.name}"}
                       value="edit"
@@ -465,9 +465,9 @@ defmodule AtlasWeb.MCPLive do
                       phx-value-id={@configuration_ids[entry.server.name]}
                       label={gettext("Edit")}
                     >
-                      <:left_icon><.pencil /></:left_icon>
-                    </.dropdown_item>
-                    <.dropdown_item
+                      <:icon><.pencil /></:icon>
+                    </.menu_item>
+                    <.menu_item
                       :if={@can_manage? && Map.has_key?(@configuration_ids, entry.server.name)}
                       id={"mcp-remove-#{entry.server.name}"}
                       value="delete"
@@ -475,8 +475,8 @@ defmodule AtlasWeb.MCPLive do
                       phx-value-id={@configuration_ids[entry.server.name]}
                       label={gettext("Delete")}
                     >
-                      <:left_icon><.trash /></:left_icon>
-                    </.dropdown_item>
+                      <:icon><.trash /></:icon>
+                    </.menu_item>
                   </.dropdown>
                 </:button>
               </.button_cell>

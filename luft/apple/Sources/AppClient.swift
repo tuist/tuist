@@ -340,12 +340,16 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     /// Launch arguments are consumed once, after the core boots.
     func start() async {
         guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else { return }
-        #if targetEnvironment(simulator)
+        #if os(macOS) || targetEnvironment(simulator)
             if SettingsNavigationPreview.requested {
+                guard !booted else { return }
                 view = SettingsNavigationPreview.session
                 booted = true
+                await PushNotifications.shared.attach(self)
                 return
             }
+        #endif
+        #if targetEnvironment(simulator)
             guard !WorkspacePreview.requested else { return }
         #endif
         guard !started else { return }
@@ -381,16 +385,19 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         await perform("navigate", ["url": url.absoluteString])
     }
 
-    func call(_ operation: String, _ args: [String: Any] = [:]) async throws -> [String: Any] {
+    func call(_ operation: String, _ args: [String: Any] = [:], profileID: String? = nil) async throws -> [String: Any] {
         guard !ProcessInfo.processInfo.arguments.contains("-LuftHomePreview") else {
             throw AppClientError(message: "Home preview has no production session")
         }
         var operation = operation
         var args = args
-        #if targetEnvironment(simulator)
+        if let profileID { args["profile_id"] = profileID }
+        #if os(macOS) || targetEnvironment(simulator)
             if SettingsNavigationPreview.requested {
                 return try SettingsNavigationPreview.call(operation, args, view: &view)
             }
+        #endif
+        #if targetEnvironment(simulator)
             if ModuleBuilderPreview.requested {
                 // Exercise the normal thread UI without ever consulting a saved identity.
                 args = ["action": "thread_call", "operation": operation, "args": args]
@@ -530,11 +537,11 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
     /// Signs in to an MCP server in the browser. The core remembers which list
     /// the sign-in belongs to; the browser's `luft://mcp-callback` completes it.
     /// Cancelling in the browser is not an error.
-    func authorizeMCPServer(_ id: String, accountHandle: String?) async throws {
+    func authorizeMCPServer(_ id: String, accountHandle: String?, profileID: String? = nil) async throws {
         var arguments: [String: Any] = ["id": id]
         if let accountHandle { arguments["account_handle"] = accountHandle }
-        let data = try await call("authorize_mcp_server", arguments)
-        #if os(iOS) && targetEnvironment(simulator)
+        let data = try await call("authorize_mcp_server", arguments, profileID: profileID)
+        #if os(macOS) || targetEnvironment(simulator)
             if SettingsNavigationPreview.requested { return }
         #endif
         guard let text = data["url"] as? String, let url = URL(string: text) else {
@@ -569,7 +576,7 @@ final class AppClient: NSObject, ASWebAuthenticationPresentationContextProviding
         }
         mcpBrowser = nil
         guard let callback else { return }
-        _ = try await call("complete_mcp_server", ["url": callback.absoluteString])
+        _ = try await call("complete_mcp_server", ["url": callback.absoluteString], profileID: profileID)
     }
 
     func presentationAnchor(for _: ASWebAuthenticationSession) -> ASPresentationAnchor {

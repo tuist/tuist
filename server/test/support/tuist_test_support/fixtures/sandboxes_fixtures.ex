@@ -140,6 +140,7 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       node_name: Keyword.get(opts, :node_name, "node-a"),
       template: Keyword.get(opts, :template, "default"),
       template_tag: Keyword.get(opts, :template_tag, "sha-abc"),
+      rootfs_source: Keyword.get(opts, :rootfs_source),
       workspace_gb: Keyword.get(opts, :workspace_gb, 10),
       platform: Keyword.get(opts, :platform, :linux),
       disk_bytes: Keyword.get(opts, :disk_bytes),

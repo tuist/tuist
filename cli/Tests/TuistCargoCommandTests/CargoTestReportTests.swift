@@ -234,6 +234,56 @@ struct CargoTestReportTests {
         #expect(read(truncated, headings) == nil)
     }
 
+    @Test func readsBinariesWhoseTestsLetAChildRunThroughWhileListing() throws {
+        let heading = "Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)"
+        // A passing test's child run, inherited by the runner's replay: libtest flushes the child's `test <name> ... `
+        // only with its result, so the runner took that line as the test's own and passed the rest through.
+        let replayed = summary("""
+        test tests::passes ... ok
+
+        running 1 test
+        ok
+
+        test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s
+
+        test tests::spawns ... ok
+        """, passed: 2)
+        // Plain libtest: the child's whole run, among the binary's own lines.
+        let interleaved = summary("""
+        test tests::passes ... ok
+
+        running 1 test
+        test tests::spawns ... ok
+
+        test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.01s
+
+        test tests::spawns ... ok
+        """, passed: 2)
+        for output in [replayed, interleaved] {
+            let report = try #require(read(output, heading))
+            let cases = try #require(report.modules[0]["test_cases"] as? [[String: Any]])
+            #expect(cases.map { $0["name"] as? String } == ["passes", "spawns"])
+            #expect(cases.map { $0["status"] as? String } == ["success", "success"])
+            #expect(report.duration == 250)
+        }
+
+        let headings = heading + "\nRunning tests/api.rs (target/debug/deps/api-0123456789abcdef)"
+        // A binary that stopped before its summary, followed by the next binary's run.
+        #expect(read("running 2 tests\ntest tests::passes ... ok\n" + summary("test reads ... ok", passed: 1), headings) == nil)
+        // A line of the binary's own printed inside the child's run is never counted, so its summary doesn't match.
+        #expect(read(summary("""
+        test tests::passes ... ok
+
+        running 1 test
+        test tests::other ... ok
+        test tests::spawns ... ok
+
+        test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s
+
+        test tests::spawns ... ok
+        """, passed: 3), heading) == nil)
+    }
+
     @Test func rejectsIncompleteMismatchedAndDuplicateResults() {
         let heading = "Running unittests src/lib.rs (target/debug/deps/store-0123456789abcdef)"
         #expect(read("running 2 tests\ntest one ... ok\n", heading) == nil)

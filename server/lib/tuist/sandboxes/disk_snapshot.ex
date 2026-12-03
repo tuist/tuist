@@ -45,6 +45,11 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :node_name, :string
     field :template, :string
     field :template_tag, :string
+    # What the rootfs was built from apart from the tools drive's binaries,
+    # as the node reported for `template_tag` (sandboxd's TemplateInfo).
+    # A template of another tag with the same source boots the snapshot
+    # with its own guest binaries.
+    field :rootfs_source, :string
     field :workspace_gb, :integer
     field :state, Ecto.Enum, values: @states, default: :saving
     field :last_used_at, :utc_datetime
@@ -53,6 +58,8 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
     field :archive_upload_id, :string
     field :archive_bytes, :integer
     field :archive_sha256, :string
+    # `%{"key_version" => v, "id" => id}` of a sealed archive (`Archives`).
+    field :archive_seal, :map
     field :archived_at, :utc_datetime
     field :archive_attempted_at, :utc_datetime
     field :repository, :string
@@ -80,6 +87,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :node_name,
       :template,
       :template_tag,
+      :rootfs_source,
       :workspace_gb,
       :last_used_at,
       :agent_environment_id,
@@ -141,6 +149,7 @@ defmodule Tuist.Sandboxes.DiskSnapshot do
       :archive_upload_id,
       :archive_bytes,
       :archive_sha256,
+      :archive_seal,
       :archived_at,
       :archive_attempted_at
     ])

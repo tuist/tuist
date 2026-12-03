@@ -9,7 +9,7 @@ the workflow never merges it automatically.
 ## Access
 
 - Create a dedicated Atlas inference token bound to a profile that supports
-  non-streaming OpenAI-compatible Chat Completions and JSON-array output. Do not
+  non-streaming OpenAI-compatible Chat Completions and strict JSON-schema array responses. Do not
   use Atlas's internal `inference` role token: its 1,200-token output cap is too
   small for whole gettext, Apple strings, and Android catalogs.
 - Store that token as the GitHub repository secret `L10N_ATLAS_API_KEY`. Never put
@@ -26,9 +26,22 @@ the workflow never merges it automatically.
 - Disable the Glossia app's translation automation for this repository before
   enabling this workflow so two engines cannot write the same catalogs.
 
-Atlas is only the inference relay. Translation memory through Struo is disabled
-in this workflow; root `struo.toml` remains the Atlas application's build-cache
-configuration and is not reused for translations.
+Atlas is only the inference relay. The action restores and saves `.l10n/cache`
+through GitHub Actions, including validated units when a later translation fails.
+Optional translation caching through Struo is disabled in this workflow; root
+`struo.toml` remains the Atlas application's build-cache configuration and is not
+reused for translations. The completion timeout defaults to 600 seconds and can
+be overridden with `L10N_REQUEST_TIMEOUT_SECONDS`.
+
+The workflow enables `L10N_STRUCTURED_OUTPUT=true` for Atlas to constrain each
+response to the requested batch length. l10n still validates the response and
+catalog before accepting it; existing validated memory remains reusable.
+
+On translation failure, the workflow retains the plan and validated unit-cache
+JSON as a seven-day diagnostic artifact. These contain only translations of this
+public repository's sources, not provider credentials. Together with the checked
+out commit and logged restored-cache key, they allow reproducing the missing-unit
+batches without discarding successful translation memory.
 
 ## Lock migration and manual edits
 
@@ -52,7 +65,14 @@ generated branch without an API credential or local memory, and asserts zero
 changed paths, translated units, and cached units. This checks lock reuse, not
 just a warm translation cache.
 
-The l10n 0.1.3 action restores an open translation PR's outputs and locks before
+After a successful run, dispatch the full workflow with `verified_model` set to
+the resolved Atlas alias (currently `Translator`). This mode supplies no provider
+credential to either profile resolution or translation, makes no model-discovery
+request, and requires the first pass to report zero changed paths, translated
+units, and cached units too. A stale or incorrect alias fails rather than making
+completions. Leave this input empty for normal translation runs.
+
+The l10n action restores an open translation PR's outputs and locks before
 translating. Its isolated three-way merge preserves newer main changes and
 rejects ownership changes or conflicts without modifying the checkout. Restored
 paths, including deletions, are included when updating the PR. An unchanged fresh

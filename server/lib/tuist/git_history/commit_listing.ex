@@ -19,6 +19,12 @@ defmodule Tuist.GitHistory.CommitListing do
   rather than from uploaded files: it has no rows in `git_commit_files`, so
   its files are known only while those changes are current, and it counts
   as missing otherwise.
+
+  `base_sha` is set when the commit's files were staged as a diff from that
+  commit (`Tuist.GitHistory.CommitDiff`) rather than as a listing, with
+  `diff_count` the paths it changed and `diff_staged_at` the staging's rows'
+  shared time: a write applies them to the base's
+  files, so the commit's files are complete only once that write is done.
   """
   use Ecto.Schema
 
@@ -34,5 +40,8 @@ defmodule Tuist.GitHistory.CommitListing do
     field :changes_position, :integer
     field :changes_expires_at, :utc_datetime
     field :changes_count, :integer
+    field :base_sha, :string
+    field :diff_count, :integer
+    field :diff_staged_at, :utc_datetime_usec
   end
 end

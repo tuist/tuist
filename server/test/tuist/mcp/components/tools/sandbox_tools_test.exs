@@ -14,15 +14,18 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.GetRepositorySnapshotBuild
   alias Tuist.MCP.Components.Tools.GetSandbox
   alias Tuist.MCP.Components.Tools.GetSandboxAnalytics
+  alias Tuist.MCP.Components.Tools.GetSandboxDeviceUI
   alias Tuist.MCP.Components.Tools.GetSandboxScreenshot
   alias Tuist.MCP.Components.Tools.LaunchSandboxApp
   alias Tuist.MCP.Components.Tools.ListRepositorySnapshotBuilds
   alias Tuist.MCP.Components.Tools.ListSandboxDevices
   alias Tuist.MCP.Components.Tools.ListSandboxes
   alias Tuist.MCP.Components.Tools.OpenSandboxURL
+  alias Tuist.MCP.Components.Tools.SendSandboxDeviceInput
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
+  alias Tuist.Sandboxes.Devices
   alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Sandbox
   alias TuistTestSupport.Fixtures.AccountsFixtures
@@ -278,7 +281,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
       jpeg = Base.encode64(<<0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3>>)
 
       expect(Sandboxes, :exec, fn %Sandbox{id: ^id}, ["/bin/bash", "-c", script], opts ->
-        assert script == Tuist.Sandboxes.Devices.screenshot_script()
+        assert script == Devices.screenshot_script()
         assert opts[:env] == %{"TUIST_TARGET" => "device", "TUIST_DEVICE" => "iPhone 18 Pro"}
 
         {:ok,
@@ -319,6 +322,109 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
                BootSandboxDevice.call(conn, Map.put(args, "device", "iPhone 1"))
 
       assert text =~ "iPhone 1"
+    end
+
+    test "input reaches the fixed script only through its environment", %{conn: conn, args: args, sandbox_id: id} do
+      udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+      text = "x\"; rm -rf ~; echo \""
+
+      expect(Sandboxes, :exec, 3, fn %Sandbox{id: ^id}, ["/bin/bash", "-c", script], opts ->
+        assert script == Devices.input_script()
+        refute script =~ "rm -rf"
+        send(self(), {:env, opts[:env]})
+        {:ok, %{exit_code: 0, stdout: udid, stderr: ""}}
+      end)
+
+      assert %{"structuredContent" => %{"input" => "type", "device" => ^udid}} =
+               SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "type", "text" => text}))
+
+      assert_received {:env, %{"TUIST_INPUT" => "type", "TUIST_TEXT" => ^text, "TUIST_DEVICE" => "booted"}}
+
+      SendSandboxDeviceInput.call(
+        conn,
+        Map.merge(args, %{
+          "input" => "swipe",
+          "x" => 200,
+          "y" => 600.5,
+          "end_x" => 200,
+          "end_y" => 0,
+          "device" => "iPhone 17 Pro"
+        })
+      )
+
+      assert_received {:env,
+                       %{
+                         "TUIST_X" => "200",
+                         "TUIST_Y" => "600.5",
+                         "TUIST_END_X" => "200",
+                         "TUIST_END_Y" => "0",
+                         "TUIST_DEVICE" => "iPhone 17 Pro"
+                       }}
+
+      # An element wins over coordinates.
+      SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "tap", "label" => "General", "x" => 1, "y" => 2}))
+      assert_received {:env, %{"TUIST_LABEL" => "General"} = env}
+      refute Map.has_key?(env, "TUIST_X")
+    end
+
+    test "an incomplete input fails before anything runs in the sandbox", %{conn: conn, args: args} do
+      reject(Sandboxes, :exec, 3)
+
+      for input <- [
+            %{"input" => "tap", "x" => 10},
+            %{"input" => "swipe", "x" => 1, "y" => 1, "end_x" => 1},
+            %{"input" => "type"}
+          ] do
+        assert %{"isError" => true, "content" => [%{"text" => "code: invalid_input\n" <> _}]} =
+                 SendSandboxDeviceInput.call(conn, Map.merge(args, input))
+      end
+    end
+
+    test "a missing element and an image without AXe have their own codes", %{conn: conn, args: args} do
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        exit_code = if opts[:env]["TUIST_LABEL"], do: 8, else: 7
+        {:ok, %{exit_code: exit_code, stdout: "", stderr: ""}}
+      end)
+
+      assert %{"isError" => true, "content" => [%{"text" => "code: element_not_found\n" <> _}]} =
+               SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "tap", "label" => "Nope"}))
+
+      assert %{"isError" => true, "content" => [%{"text" => "code: input_unavailable\n" <> _}]} =
+               GetSandboxDeviceUI.call(conn, args)
+    end
+
+    test "the accessibility tree comes back with the device it was read from", %{conn: conn, args: args} do
+      udid = "14E64967-F42A-4222-BF04-BD8EBDD5B1FC"
+
+      tree = [
+        %{
+          "AXLabel" => "Settings",
+          "frame" => %{"x" => 0, "y" => 0, "width" => 402, "height" => 874},
+          "children" => [%{"AXLabel" => "General", "AXUniqueId" => "com.apple.settings.general", "children" => []}]
+        }
+      ]
+
+      expect(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        assert opts[:env] == %{"TUIST_DEVICE" => "booted"}
+        {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(tree), stderr: ""}}
+      end)
+
+      assert %{"structuredContent" => %{"device" => ^udid, "elements" => [%{"AXLabel" => "Settings", "children" => [_]}]}} =
+               GetSandboxDeviceUI.call(conn, args)
+    end
+
+    test "the log names the kind of input, never its text", %{conn: conn, args: args} do
+      Logger.put_module_level(Sandboxes, :info)
+      on_exit(fn -> Logger.delete_module_level(Sandboxes) end)
+      stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "UDID", stderr: ""}} end)
+
+      log =
+        capture_log([level: :info], fn ->
+          SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "type", "text" => "hunter2-password"}))
+        end)
+
+      assert log =~ "mcp device_input type"
+      refute log =~ "hunter2-password"
     end
 
     test "a Linux sandbox answers devices_unsupported without running anything", %{conn: conn, account: account} do

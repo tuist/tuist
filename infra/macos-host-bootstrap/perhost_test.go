@@ -41,6 +41,7 @@ var fleetWideConfigFields = map[string]bool{
 	"CustomCacheServiceAccount": true,
 	"BlockCacheVolumes":         true,
 	"VNCRelayPort":              true,
+	"SandboxPortRelayPort":      true,
 	"VNCRelayPortCount":         true,
 	"MinGoldensKept":            true,
 	"HostSSHCAPublicKey":        true,

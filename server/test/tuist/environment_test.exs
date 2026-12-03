@@ -911,7 +911,7 @@ defmodule Tuist.EnvironmentTest do
     assert Environment.oidc_signing_key(%{}) == nil
   end
 
-  test "cache webhooks accept the Kamal cache's key and each of Kura's own" do
+  test "cache webhooks accept the legacy cache service's key and each of Kura's own" do
     # server/mise.toml sets TUIST_CACHE_API_KEY, which wins over the map.
     cache_key = Environment.cache_api_key(%{"cache_api_key" => "cache"})
 

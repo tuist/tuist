@@ -191,6 +191,34 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, ^origin} = Capacity.place(new_sandbox(template), fn _node -> true end, avoid: [origin])
     end
 
+    test "packs onto a node the runners controller asks to avoid only once no other node has room", %{template: template} do
+      avoided = connect(node_name(), template)
+      other = connect(node_name(), template)
+      # The avoided node runs the most sandboxes, which packing would pick.
+      sandbox_fixture(template: template, state: :running, node_name: avoided, residency_work_id: "work", memory_mb: 4096)
+
+      Repo.insert!(%SandboxNode{
+        name: avoided,
+        pod_name: "sandboxd-#{avoided}",
+        memory_limit_bytes: 20 * @gib,
+        allocation_observed_at: DateTime.utc_now(),
+        allocation_reclaim: false,
+        allocation_memory_bytes: 20 * @gib,
+        allocation_free_bytes: 20 * @gib,
+        allocation_avoid: true
+      })
+
+      assert {:ok, ^other} = Capacity.place(new_sandbox(template))
+
+      # (4096 + 8192 + 4096 + 3 x 64) MiB leaves no room for another 4 GiB on the
+      # other node's 19.5 GiB budget, and its residents are busy.
+      sandbox_fixture(template: template, state: :running, node_name: other, residency_work_id: "work", memory_mb: 8192)
+      sandbox_fixture(template: template, state: :running, node_name: other, residency_work_id: "work", memory_mb: 4096)
+      reject(&Nodes.call/4)
+
+      assert {:ok, ^avoided} = Capacity.place(new_sandbox(template))
+    end
+
     test "answers no_node when no connected node has the template ready", %{template: template} do
       connect(node_name(), template, %{templates: [%{name: template, tag: "sha-1", ready: false}]})
       connect(node_name(), "other-#{template}")
@@ -454,6 +482,42 @@ defmodule Tuist.Sandboxes.CapacityTest do
         })
 
       assert {:ok, ^roomy} = Capacity.place(new_sandbox(template))
+    end
+
+    test "needs free space above the kubelet's line for the new sandbox's whole ceiling", %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+
+      # 20 GiB above the 150 GiB line takes a memory image and fits the
+      # budget, but not the 10 + 8 + 4 GiB a sandbox can grow to.
+      node =
+        connect(node_name(), template, %{
+          templates: templates,
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 171 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
+        })
+
+      sandbox = new_sandbox(template, workspace_gb: 10)
+
+      assert {:error, :no_capacity} = Capacity.place(sandbox)
+      assert Capacity.refusal_reasons(sandbox, [node]) == %{node => :filesystem}
+    end
+
+    test "counts the ceilings placed since the node's last report against its free space, not the reported ones",
+         %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+      name = node_name()
+      reported = sandbox_fixture(template: template, state: :running, node_name: name, memory_mb: 4096, workspace_gb: 10)
+
+      # 50 GiB above the line: two 22 GiB ceilings fit, a third does not.
+      # The reported sandbox's writes are already out of available_bytes.
+      connect(name, template, %{
+        templates: templates,
+        sandboxes: [%{id: reported.id, state: "running"}],
+        disk: %{total_bytes: 1000 * @gib, available_bytes: 201 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
+      })
+
+      assert {:ok, ^name} = Capacity.place(new_sandbox(template, workspace_gb: 10))
+      assert {:ok, ^name} = Capacity.place(new_sandbox(template, workspace_gb: 10))
+      assert {:error, :no_capacity} = Capacity.place(new_sandbox(template, workspace_gb: 10))
     end
   end
 
@@ -1149,6 +1213,44 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Repo.get!(SandboxNode, node).memory_limit_bytes == 9 * @gib
     end
 
+    test "execution VMs skip a host the disk guard holds, even within its floor, until the guard lifts" do
+      {node, image} = connect_execution(%{})
+      set_grant(node, allocation_reclaim: true, allocation_disk_guard: true)
+      reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+
+      # The 9 GiB floor has room, which a revoked grant alone would use.
+      assert {:error, :no_capacity} = Capacity.place_execution(execution_vm(), image)
+
+      set_grant(node, allocation_reclaim: false, allocation_disk_guard: false)
+      assert {:ok, ^node} = Capacity.place_execution(execution_vm(), image)
+    end
+
+    test "execution VMs need free space above the kubelet's line for their whole ceiling, whatever their budget" do
+      # The worker's budget takes many VMs, but the filesystem it shares
+      # with the host's agent daemon has 50 GiB above the 150 GiB line:
+      # one 30 + 4 GiB ceiling.
+      {node, image} =
+        connect_execution(%{
+          disk: %{total_bytes: 1000 * @gib, available_bytes: 201 * @gib, sandboxes_bytes: 0, budget_bytes: 500 * @gib}
+        })
+
+      reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+
+      vm = fn ->
+        sandbox_fixture(
+          purpose: :remote_execution,
+          template: "bazel",
+          state: :creating,
+          node_name: nil,
+          memory_mb: 4096,
+          workspace_gb: 30
+        )
+      end
+
+      assert {:ok, ^node} = Capacity.place_execution(vm.(), image)
+      assert {:error, :no_capacity} = Capacity.place_execution(vm.(), image)
+    end
+
     test "execution VMs go to the host with the most free CPU before the most free memory" do
       # Exclusive-CPU runners hold most of the roomier host's cores.
       {busy, image} =
@@ -1167,6 +1269,30 @@ defmodule Tuist.Sandboxes.CapacityTest do
       # The grant does not count the guests: with one 2-vCPU VM, 2 cores
       # are left on the quiet host against 3 on the busy one.
       assert {:ok, ^busy} = Capacity.place_execution(execution_vm(), image)
+    end
+
+    test "an execution placement skips a host another placement holds instead of queueing on it" do
+      {busy, image} =
+        connect_execution(%{
+          capacity: %{memory_bytes: 13 * @gib, cpus: 16},
+          elastic: %{memory_floor_bytes: 13 * @gib, memory_ceiling_bytes: 17 * @gib}
+        })
+
+      {quiet, ^image} = connect_execution(%{})
+      set_grant(busy, allocation_cpu_free_milli: 3_000)
+      set_grant(quiet, allocation_cpu_free_milli: 4_000)
+      reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+
+      # Another server's placement holds the best host's lock.
+      {:ok, other} = Postgrex.start_link(Keyword.take(Repo.config(), [:hostname, :port, :username, :password, :database]))
+      host = String.replace_suffix(quiet, Nodes.execution_daemon_suffix(), "")
+      Postgrex.query!(other, "SELECT pg_advisory_lock(7302, hashtext($1))", [host])
+
+      placing = Task.async(fn -> Capacity.place_execution(execution_vm(), image) end)
+      assert {:ok, {:ok, ^busy}} = Task.yield(placing, 2_000)
+
+      Postgrex.query!(other, "SELECT pg_advisory_unlock(7302, hashtext($1))", [host])
+      assert {:ok, ^quiet} = Capacity.place_execution(execution_vm(), image)
     end
 
     test "execution VMs grow a shared host's carve-out past the grant, up to its ceiling" do

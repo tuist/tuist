@@ -137,7 +137,7 @@ defmodule AtlasWeb.Admin.UsersLive do
                     <.dropdown id={"admin-user-actions-#{user.id}"} icon_only>
                       <:icon><.dots_vertical /></:icon>
 
-                      <.dropdown_item
+                      <.menu_item
                         label={gettext("Manage roles")}
                         value="manage_roles"
                         phx-click={
@@ -146,10 +146,10 @@ defmodule AtlasWeb.Admin.UsersLive do
                           )
                         }
                       >
-                        <:left_icon><.user /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.user /></:icon>
+                      </.menu_item>
 
-                      <.dropdown_item
+                      <.menu_item
                         :if={user.id != @current_user.id}
                         label={gettext("Delete user")}
                         value="delete_user"
@@ -159,8 +159,8 @@ defmodule AtlasWeb.Admin.UsersLive do
                           )
                         }
                       >
-                        <:left_icon><.trash /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.trash /></:icon>
+                      </.menu_item>
                     </.dropdown>
                   </div>
                 </:button>

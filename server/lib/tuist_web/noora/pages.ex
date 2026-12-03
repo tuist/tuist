@@ -82,7 +82,9 @@ defmodule TuistWeb.Noora.Pages do
     Pages.Toggle,
     # Line divider and text divider merged into one component
     Pages.ContentDivider,
-    Pages.DatePicker
+    Pages.DatePicker,
+    # Dropdown, Button dropdown, Select and Filter list Menu's items
+    Pages.Dropdown
   ]
 
   @doc """

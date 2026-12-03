@@ -7,7 +7,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
   alias Tuist.ClickHouse.Inserts
   alias Tuist.IngestRepo
   alias Tuist.Repo
-  alias Tuist.TestImpactAnalysis.Snapshot
+  alias Tuist.TestImpactAnalysis.Baseline
   alias Tuist.Tests.Coverage.Commits
   alias Tuist.Tests.Coverage.RunInputs
   alias Tuist.Tests.Coverage.Workers.CommitWorker
@@ -284,7 +284,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
       summary = Commits.summary(project.id, "abc123")
       assert %{covered_lines: 1, reported_kind: "partial"} = summary
       assert :run_data_unavailable in Commits.gap_reasons(summary)
-      assert Repo.aggregate(Snapshot, :count) == 0
+      assert Repo.aggregate(Baseline, :count) == 0
 
       assert [follow_up] = all_enqueued(worker: CommitWorker)
       assert DateTime.diff(follow_up.scheduled_at, DateTime.utc_now()) in 590..600
@@ -295,7 +295,7 @@ defmodule Tuist.Tests.Coverage.RunInputsTest do
       summary = Commits.summary(project.id, "abc123")
       assert summary.reported_kind != "partial"
       refute :run_data_unavailable in Commits.gap_reasons(summary)
-      assert Repo.aggregate(Snapshot, :count) > 0
+      assert Repo.aggregate(Baseline, :count) > 0
     end
 
     test "folds no more once the input is twice the deadline old", %{account: account, project: project} do

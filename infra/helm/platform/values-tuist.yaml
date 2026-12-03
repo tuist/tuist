@@ -315,6 +315,9 @@ kuraGatewayNetworkPolicy:
 clusterPortsHostPolicy:
   enabled: true
 
+hostSSHHostPolicy:
+  enabled: true
+
 # luft.work serves Luft (infra/helm/luft-server), which runs only in
 # this cluster, so only production runs its external-dns. The Cloudflare token
 # in `cloudflare-api-token` needs Zone.DNS:Edit on luft.work for both it and the

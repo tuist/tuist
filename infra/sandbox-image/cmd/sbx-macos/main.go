@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -31,6 +32,10 @@ type request struct {
 	Env       map[string]string `json:"env"`
 	Cwd       string            `json:"cwd"`
 	TimeoutMS int64             `json:"timeout_ms"`
+	// Port is the guest loopback port the connect op dials, or the listen
+	// and take ops of a reverse forward listen on; take names its
+	// connection in ID.
+	Port int `json:"port"`
 }
 type response struct {
 	Type     string `json:"type,omitempty"`
@@ -46,6 +51,9 @@ type response struct {
 }
 
 var outputMu sync.Mutex
+
+// stdinRest is stdin after the request.
+var stdinRest io.Reader = os.Stdin
 
 func emit(r response) {
 	outputMu.Lock()
@@ -64,10 +72,14 @@ func main() {
 		return
 	}
 	var req request
-	if err := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&req); err != nil {
+	decoder := json.NewDecoder(io.LimitReader(os.Stdin, 1<<20))
+	if err := decoder.Decode(&req); err != nil {
 		emit(response{Error: "invalid request"})
 		os.Exit(1)
 	}
+	// The decoder reads ahead: what it buffered past the request line belongs
+	// to the stream a connect op splices. The line's own newline does not.
+	stdinRest = io.MultiReader(afterRequestLine(decoder.Buffered()), os.Stdin)
 	if len(os.Args) == 2 && strings.HasPrefix(os.Args[1], "--worker=") {
 		if req.ID != strings.TrimPrefix(os.Args[1], "--worker=") {
 			os.Exit(1)
@@ -303,9 +315,48 @@ func dispatch(req request) error {
 		}
 		emit(current)
 		return nil
+	case "connect":
+		return connect(req.Port, stdinRest, os.Stdout)
+	case "listen":
+		return listenReverse(req.Port, stdinRest, os.Stdout)
+	case "take":
+		return take(req.Port, req.ID, stdinRest, os.Stdout)
 	default:
 		return errors.New("unknown operation")
 	}
+}
+
+// afterRequestLine drops the newline that ends the JSON request from what the
+// decoder buffered after it. A newline still unread on stdin cannot be told
+// apart from stream bytes, so the host sends the request and its newline in
+// one write before any stream bytes.
+func afterRequestLine(buffered io.Reader) io.Reader {
+	data, _ := io.ReadAll(buffered)
+	data = bytes.TrimPrefix(data, []byte("\r"))
+	return bytes.NewReader(bytes.TrimPrefix(data, []byte("\n")))
+}
+
+// connect splices the bridge's stdin and stdout with a TCP port on the
+// guest's loopback, for a host port forward. It never dials another address,
+// so a forward cannot reach past the guest. After a "connected" line the rest
+// of stdout is the port's raw bytes; a dial failure is an ordinary error line.
+func connect(port int, in io.Reader, out io.Writer) error {
+	if port < 1 || port > 65535 {
+		return errors.New("invalid port")
+	}
+	var conn net.Conn
+	var err error
+	for _, host := range []string{"127.0.0.1", "::1"} {
+		conn, err = net.DialTimeout("tcp", net.JoinHostPort(host, fmt.Sprint(port)), 5*time.Second)
+		if err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return errors.New("nothing is listening on the port")
+	}
+	defer conn.Close()
+	return spliceStdio(conn, in, out)
 }
 
 // waitNetwork waits for the guest's default route. A guest restored from a

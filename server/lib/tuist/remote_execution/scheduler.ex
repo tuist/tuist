@@ -42,6 +42,13 @@ defmodule Tuist.RemoteExecution.Scheduler do
   # for its preparation.
   @size_memory_ms 86_400_000
   @initial_prepare_ms 50
+  # Reserves and placements of one account run at most this many at a time.
+  # Each waits for the account's advisory lock, then a node's, holding a
+  # pooled database connection: on 2026-12-02 a burst left the scheduler's
+  # pod none of its 15 free, and prepares took nine times as long. Twelve
+  # was no faster than six: placements still queued on node locks
+  # (`Capacity.place_execution/3` spreads them across nodes instead).
+  @max_preparing 6
   # A VM is assigned only while its last renewal leaves most of the lease.
   @fresh_lease_ms 40_000
   # A cached project credential must outlive the longest action it is given to.
@@ -156,6 +163,10 @@ defmodule Tuist.RemoteExecution.Scheduler do
              tasks: %{},
              tokens: %{},
              blocked_on: nil,
+             # `{cpu_milli, memory_mb}` the account's rows with a lapsed lease
+             # still charge (`VMs.lapsed_charge/1`): no VM here, but
+             # `VMs.reserve/3` counts them until the reaper deletes them.
+             lapsed: {0, 0},
              # Whether the last placement found no node with room. Until one
              # succeeds, the placements on the way wait on node room too.
              short_of_room: false,
@@ -344,7 +355,9 @@ defmodule Tuist.RemoteExecution.Scheduler do
     Process.send_after(self(), :renew, @renew_ms)
     ids = for {id, %{sandbox: %{}}} <- state.vms, do: id
     sent_at = now_ms()
-    {:noreply, start_task(state, {:renew, ids, sent_at}, fn -> VMs.renew(ids) end)}
+    account_id = state.account_id
+
+    {:noreply, start_task(state, {:renew, ids, sent_at}, fn -> {VMs.renew(ids), VMs.lapsed_charge(account_id)} end)}
   end
 
   def handle_info(:refresh, state) do
@@ -680,9 +693,11 @@ defmodule Tuist.RemoteExecution.Scheduler do
         |> put_vm(%{id: sandbox.id, sandbox: sandbox, state: :retiring, renewed_at: now_ms(), memory_gb: memory_gb})
         |> retire(sandbox.id, not_before)
 
-      # At the cap: other VMs of the account are still being deleted.
-      :busy ->
-        %{state | blocked_on: :cap}
+      # At the cap: other VMs of the account are still being deleted, or rows
+      # this scheduler does not hold charge it. Learning their charge keeps
+      # `fits?/2` from starting reserves the database refuses on every deletion.
+      {:busy, lapsed} ->
+        %{state | blocked_on: :cap, lapsed: lapsed}
 
       _ ->
         state
@@ -701,7 +716,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
     state
   end
 
-  defp handle_task({:renew, ids, sent_at}, renewed, state) when is_list(renewed) do
+  defp handle_task({:renew, ids, sent_at}, {renewed, lapsed}, state) when is_list(renewed) do
     renewed = MapSet.new(renewed)
 
     vms =
@@ -712,7 +727,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
         end
       end)
 
-    reconcile(%{state | vms: vms})
+    reconcile(%{state | vms: vms, lapsed: lapsed})
   end
 
   defp handle_task({:renew, _ids, _sent_at}, _error, state), do: state
@@ -827,8 +842,9 @@ defmodule Tuist.RemoteExecution.Scheduler do
   # Charges each queued operation's wait since its last mark to what it was
   # waiting on, then records what it waits on now: a VM of its size being
   # prepared (`vm_preparing`), the account's limits (`account_limit`), node
-  # room (`node_capacity`) or the backoff after unavailable nodes
-  # (`prepare_backoff`). Time before the first mark is `scheduling`. Oldest operations claim the VMs on the way first.
+  # room (`node_capacity`), the backoff after unavailable nodes
+  # (`prepare_backoff`) or the scheduler's limit on prepares in flight
+  # (`prepare_limit`). Time before the first mark is `scheduling`. Oldest operations claim the VMs on the way first.
   # While placements find no node with room, or one waits for a carve-out
   # to grow, a VM on the way is waiting for room, not for its preparation,
   # so it is charged to `node_capacity`.
@@ -836,13 +852,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
   defp mark_waits(state) do
     now = now_ms()
 
-    blocked =
-      cond do
-        state.blocked_on == :node -> :node_capacity
-        state.blocked_on == :cap -> :account_limit
-        now < state.prepare_after -> :prepare_backoff
-        true -> :account_limit
-      end
+    blocked = blocked_cause(state, now)
 
     {ops, _coming} =
       state.queue
@@ -866,17 +876,35 @@ defmodule Tuist.RemoteExecution.Scheduler do
     %{state | ops: ops}
   end
 
+  # What a queued operation without a VM on the way waits on.
+  defp blocked_cause(state, now) do
+    cond do
+      state.blocked_on == :node -> :node_capacity
+      state.blocked_on == :cap -> :account_limit
+      now < state.prepare_after -> :prepare_backoff
+      preparing(state) >= prepare_slots(state) -> limit_cause(state)
+      true -> :account_limit
+    end
+  end
+
+  defp limit_cause(%{short_of_room: true}), do: :node_capacity
+  defp limit_cause(_state), do: :prepare_limit
+
   defp charge_wait(op, now),
     do: %{op | waits: Map.update(op.waits, op.wait_cause, now - op.wait_mark, &(&1 + now - op.wait_mark)), wait_mark: now}
 
   # Prepares VMs of the wanted sizes in order while the account's limits hold
   # them. A size that does not fit waits for capacity instead of letting later,
   # smaller ones take it. For queued work, ready VMs no queued action needs,
-  # warm ones included, make room.
+  # warm ones included, make room. Past `@max_preparing` in flight the rest
+  # wait for one to finish.
   defp prepare(state, [], _demand), do: state
 
   defp prepare(state, [{size, reason} | wanted], demand) do
     cond do
+      preparing(state) >= prepare_slots(state) ->
+        state
+
       fits?(state, size) ->
         state |> start_prepare(size) |> prepare(wanted, demand)
 
@@ -918,6 +946,16 @@ defmodule Tuist.RemoteExecution.Scheduler do
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
 
+  # After a placement found no node with room, every VM deletion and tick
+  # retried up to `@max_preparing` placements, and most found none again:
+  # on 2026-12-03 a cold Kura benchmark logged 2,250 such prepares against
+  # 2,352 placed, and actions waited 4,721 s for the slots they held. Until
+  # one placement succeeds, one is tried at a time.
+  defp prepare_slots(%{short_of_room: true}), do: 1
+  defp prepare_slots(_state), do: @max_preparing
+
+  defp preparing(state), do: Enum.count(Map.values(state.vms), &(&1.state == :reserving))
+
   defp coming_sizes(state) do
     state.vms
     |> Map.values()
@@ -925,14 +963,17 @@ defmodule Tuist.RemoteExecution.Scheduler do
     |> Enum.frequencies_by(& &1.memory_gb)
   end
 
-  # Every VM the scheduler holds charges the account until its deletion is
-  # acknowledged, the same rule `VMs.reserve/3` enforces. A busy bursting VM
-  # charges its action's guarantee (`guarantee/3`), the others their shape's vCPUs.
+  # What `VMs.reserve/3` charges: every VM the scheduler holds, at its shape,
+  # until its deletion is acknowledged, plus the rows with a lapsed lease. A
+  # busy bursting VM's action guarantee (`guarantee/3`) does not change what
+  # its row charges, so it does not count here: below the shape, reserves
+  # the database refuses would be started on every deletion (2026-12-02:
+  # 39,629 refusals in a 4-build burst).
   defp fits?(state, size) do
     {cpu_milli, memory_mb} =
-      Enum.reduce(Map.values(state.vms), {0, 0}, fn vm, {cpu_milli, memory_mb} ->
+      Enum.reduce(Map.values(state.vms), state.lapsed, fn vm, {cpu_milli, memory_mb} ->
         shape = Settings.shape(vm.memory_gb)
-        {cpu_milli + (Map.get(vm, :guarantee_milli) || shape.vcpus * 1000), memory_mb + shape.memory_mb}
+        {cpu_milli + shape.vcpus * 1000, memory_mb + shape.memory_mb}
       end)
 
     shape = Settings.shape(size)
@@ -989,7 +1030,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
     |> start_task({:prepare, placeholder}, fn ->
       case VMs.reserve(account_id, settings, memory_gb) do
         {:ok, sandbox} -> VMs.prepare(sandbox, settings, fn -> send(scheduler, {:growing, placeholder}) end)
-        {:error, :busy} -> :busy
+        {:error, :busy} -> {:busy, VMs.lapsed_charge(account_id)}
       end
     end)
   end
@@ -1015,7 +1056,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
         {:ok, _sandbox} -> "ok"
         {:error, _sandbox, nil} -> "no_node"
         {:error, _sandbox, _not_before} -> "unavailable"
-        :busy -> "at_capacity"
+        {:busy, _lapsed} -> "at_capacity"
         _ -> "failed"
       end
 

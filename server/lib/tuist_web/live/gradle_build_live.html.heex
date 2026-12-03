@@ -254,7 +254,7 @@
             }
             secondary_text={dgettext("dashboard_gradle", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="started_at"
               label={dgettext("dashboard_gradle", "Started after")}
               patch={
@@ -263,11 +263,9 @@
                 |> Query.put("tasks-sort-order", "asc")
                 |> Query.drop("tasks-page")}"
               }
-              data-selected={@tasks_sort_by == "started_at"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@tasks_sort_by == "started_at"}
+            />
+            <.menu_item
               value="task_path"
               label={dgettext("dashboard_gradle", "Task")}
               patch={
@@ -276,11 +274,9 @@
                 |> Query.put("tasks-sort-order", "asc")
                 |> Query.drop("tasks-page")}"
               }
-              data-selected={@tasks_sort_by == "task_path"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@tasks_sort_by == "task_path"}
+            />
+            <.menu_item
               value="duration_ms"
               label={dgettext("dashboard_gradle", "Duration")}
               patch={
@@ -289,10 +285,8 @@
                 |> Query.put("tasks-sort-order", "asc")
                 |> Query.drop("tasks-page")}"
               }
-              data-selected={@tasks_sort_by == "duration_ms"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@tasks_sort_by == "duration_ms"}
+            />
           </.dropdown>
           <.filter_dropdown
             id="tasks-filter-dropdown"
@@ -511,38 +505,30 @@
               label={configuration_operations_sort_label(@configuration_operations_sort_by)}
               secondary_text={dgettext("dashboard_gradle", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 value="started_at"
                 label={dgettext("dashboard_gradle", "Started after")}
                 patch={configuration_operations_sort_patch(@uri.query, "started_at", "asc")}
-                data-selected={@configuration_operations_sort_by == "started_at"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@configuration_operations_sort_by == "started_at"}
+              />
+              <.menu_item
                 value="duration_ms"
                 label={dgettext("dashboard_gradle", "Duration")}
                 patch={configuration_operations_sort_patch(@uri.query, "duration_ms", "desc")}
-                data-selected={@configuration_operations_sort_by == "duration_ms"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@configuration_operations_sort_by == "duration_ms"}
+              />
+              <.menu_item
                 value="phase"
                 label={dgettext("dashboard_gradle", "Phase")}
                 patch={configuration_operations_sort_patch(@uri.query, "phase", "asc")}
-                data-selected={@configuration_operations_sort_by == "phase"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@configuration_operations_sort_by == "phase"}
+              />
+              <.menu_item
                 value="scope"
                 label={dgettext("dashboard_gradle", "Configured unit")}
                 patch={configuration_operations_sort_patch(@uri.query, "scope", "asc")}
-                data-selected={@configuration_operations_sort_by == "scope"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@configuration_operations_sort_by == "scope"}
+              />
             </.dropdown>
             <.filter_dropdown
               id="configuration-operations-filter-dropdown"
@@ -711,38 +697,30 @@
               label={artifact_transforms_sort_label(@artifact_transforms_sort_by)}
               secondary_text={dgettext("dashboard_gradle", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 value="transformer_name"
                 label={dgettext("dashboard_gradle", "Transform")}
                 patch={artifact_transforms_sort_patch(@uri.query, "transformer_name", "asc")}
-                data-selected={@artifact_transforms_sort_by == "transformer_name"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@artifact_transforms_sort_by == "transformer_name"}
+              />
+              <.menu_item
                 value="artifact_name"
                 label={dgettext("dashboard_gradle", "Artifact")}
                 patch={artifact_transforms_sort_patch(@uri.query, "artifact_name", "asc")}
-                data-selected={@artifact_transforms_sort_by == "artifact_name"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@artifact_transforms_sort_by == "artifact_name"}
+              />
+              <.menu_item
                 value="subject_name"
                 label={dgettext("dashboard_gradle", "Subject")}
                 patch={artifact_transforms_sort_patch(@uri.query, "subject_name", "asc")}
-                data-selected={@artifact_transforms_sort_by == "subject_name"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@artifact_transforms_sort_by == "subject_name"}
+              />
+              <.menu_item
                 value="duration_ms"
                 label={dgettext("dashboard_gradle", "Duration")}
                 patch={artifact_transforms_sort_patch(@uri.query, "duration_ms", "desc")}
-                data-selected={@artifact_transforms_sort_by == "duration_ms"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@artifact_transforms_sort_by == "duration_ms"}
+              />
             </.dropdown>
             <.filter_dropdown
               id="artifact-transforms-filter-dropdown"
@@ -1109,7 +1087,7 @@
               }
               secondary_text={dgettext("dashboard_gradle", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 value="duration_ms"
                 label={dgettext("dashboard_gradle", "Duration")}
                 patch={
@@ -1118,11 +1096,9 @@
                   |> Query.put("cacheable-tasks-sort-order", "desc")
                   |> Query.drop("cacheable-tasks-page")}"
                 }
-                data-selected={@cacheable_tasks_sort_by == "duration_ms"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@cacheable_tasks_sort_by == "duration_ms"}
+              />
+              <.menu_item
                 value="cache_artifact_size"
                 label={dgettext("dashboard_gradle", "Size")}
                 patch={
@@ -1131,10 +1107,8 @@
                   |> Query.put("cacheable-tasks-sort-order", "desc")
                   |> Query.drop("cacheable-tasks-page")}"
                 }
-                data-selected={@cacheable_tasks_sort_by == "cache_artifact_size"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@cacheable_tasks_sort_by == "cache_artifact_size"}
+              />
             </.dropdown>
             <.filter_dropdown
               id="cacheable-tasks-filter-dropdown"

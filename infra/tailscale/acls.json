@@ -196,6 +196,13 @@
 		//               server dials it through the same egress Service
 		//               (server/lib/tuist/runners/interactive_sessions.ex).
 		//               Two guests is Apple's cap, hence 5901.
+		//   :5910       tart-kubelet's macOS sandbox port relay
+		//               (SandboxPortRelayPort in
+		//               scalewayapplesiliconmachine_controller.go). The server
+		//               dials it with a single-use ticket for one guest
+		//               loopback port (infra/tart-kubelet/macos-sandboxes.md).
+		//               Nothing listens until the fleet turns on
+		//               macosFleet.sandboxPortRelay.
 		//
 		// The grants are per env pair, so a staging cluster cannot reach a
 		// production mini at the tailnet layer, independently of which
@@ -203,17 +210,17 @@
 		{
 			"src": ["tag:tuist-k8s-staging"],
 			"dst": ["tag:tuist-macmini-staging"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 		{
 			"src": ["tag:tuist-k8s-canary"],
 			"dst": ["tag:tuist-macmini-canary"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 		{
 			"src": ["tag:tuist-k8s-production"],
 			"dst": ["tag:tuist-macmini-production"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9091", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 
 		// The same path to runner hosts, minus :9091: runner and builder
@@ -222,17 +229,17 @@
 		{
 			"src": ["tag:tuist-k8s-staging"],
 			"dst": ["tag:tuist-runner-host-staging"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 		{
 			"src": ["tag:tuist-k8s-canary"],
 			"dst": ["tag:tuist-runner-host-canary"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 		{
 			"src": ["tag:tuist-k8s-production"],
 			"dst": ["tag:tuist-runner-host-production"],
-			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901"],
+			"ip":  ["tcp:22", "tcp:8080", "tcp:9100", "tcp:5900-5901", "tcp:5910"],
 		},
 
 		// ---------------------------------------------------------------

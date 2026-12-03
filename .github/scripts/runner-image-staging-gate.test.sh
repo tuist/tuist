@@ -128,6 +128,20 @@ expect "$new" "$new_stacked" "the only hosts missing an image NotReady or cordon
 hosts "b06:True:false:"
 expect "$new" "$new_stacked" "no host holding the current images"
 
+# A line's candidate pool runs the digest a phased rollout names, not the
+# line's: it neither holds the line nor gives the line its digest.
+candidate="sha256:$(printf 'e%.0s' {1..64})"
+cp "$scratch/pools.json" "$scratch/pools-without-candidate.json"
+jq --arg image "$repo@$candidate" '.items += [{metadata: {namespace: "tuist-runners", labels: {
+  "tuist.dev/xcode-version": "26.6", "tuist.dev/runner-image-variant": "standalone",
+  "tuist.dev/runner-image-candidate": "true"}}, spec: {image: $image}}]' \
+  "$scratch/pools-without-candidate.json" > "$scratch/pools.json"
+hosts "b03:True:false:$repo@$old,$repo@$candidate" "b05:True:false:$repo@$old_stacked,$repo@$new_stacked"
+expect "$old" "$new_stacked" "a candidate pool beside a line still staging the release"
+hosts "b03:True:false:$repo@$old,$repo@$new" "b04:True:false:$repo@$candidate" "b05:True:false:$repo@$old_stacked,$repo@$new_stacked"
+expect "$new" "$new_stacked" "a candidate pool on hosts that never staged the release"
+mv "$scratch/pools-without-candidate.json" "$scratch/pools.json"
+
 # After the hour a pool moves once three quarters of its hosts hold the new
 # image, and keeps holding below that (2026-11-27: a full image cache staged
 # nothing, and the hour alone moved every pool onto images few hosts held).

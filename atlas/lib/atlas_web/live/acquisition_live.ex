@@ -235,15 +235,13 @@ defmodule AtlasWeb.AcquisitionLive do
       label={if @source, do: source_label(@source), else: gettext("Any")}
       secondary_text={gettext("Source:")}
     >
-      <.dropdown_item
+      <.menu_item
         :for={source <- [nil | source_choices(@funnel, @source)]}
         value={source || "any"}
         label={if source, do: source, else: gettext("Any")}
         patch={page_path(assigns, %{"source" => source})}
-        data-selected={@source == source}
-      >
-        <:right_icon :if={@source == source}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@source == source}
+      />
     </.dropdown>
     <.date_picker
       id="acquisition-date-range-picker"

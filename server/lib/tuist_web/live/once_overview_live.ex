@@ -116,15 +116,13 @@ defmodule TuistWeb.OnceOverviewLive do
             label={@analytics_environment_label}
             secondary_text={dgettext("dashboard_projects", "Environment:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={environment <- ~w(any ci local)}
               value={environment}
               label={environment_label(environment)}
               patch={"?#{Query.put(@uri.query, "analytics-environment", environment)}"}
-              data-selected={@analytics_environment == environment}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@analytics_environment == environment}
+            />
           </.dropdown>
           <.date_picker
             id="once-overview-date-range-picker"
@@ -323,30 +321,24 @@ defmodule TuistWeb.OnceOverviewLive do
             label={@builds_environment_label}
             secondary_text={dgettext("dashboard_projects", "Environment:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="any"
               label={dgettext("dashboard_projects", "Any")}
               patch={"?#{Query.put(@uri.query, "builds-environment", "any")}"}
-              data-selected={@builds_environment == "any"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@builds_environment == "any"}
+            />
+            <.menu_item
               value="ci"
               label={dgettext("dashboard_projects", "CI")}
               patch={"?#{Query.put(@uri.query, "builds-environment", "ci")}"}
-              data-selected={@builds_environment == "ci"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              selected={@builds_environment == "ci"}
+            />
+            <.menu_item
               value="local"
               label={dgettext("dashboard_projects", "Local")}
               patch={"?#{Query.put(@uri.query, "builds-environment", "local")}"}
-              data-selected={@builds_environment == "local"}
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@builds_environment == "local"}
+            />
           </.dropdown>
           <.date_picker
             id="builds-date-range-picker"

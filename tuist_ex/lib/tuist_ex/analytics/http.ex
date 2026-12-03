@@ -90,7 +90,7 @@ defmodule TuistEx.Analytics.HTTP do
           report_headers ++ runner_headers(suffix, options)
 
       response =
-        case Keyword.take(options, [:timeout]) do
+        case Keyword.take(options, [:timeout, :deflate]) do
           [] -> HTTP.request(method, url, body, headers)
           timeouts -> HTTP.request(method, url, body, headers, timeouts)
         end

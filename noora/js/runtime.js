@@ -7,7 +7,6 @@ import NooraDatePicker from "./DatePicker/index.js";
 import NooraDigitInput from "./DigitInput.js";
 import NooraDitherWave from "./DitherWave.js";
 import NooraDropdown from "./Dropdown.js";
-import NooraDropdownCheckbox from "./DropdownCheckbox.js";
 import NooraIconTransition from "./IconTransition.js";
 import NooraModal from "./Modal.js";
 import NooraPopover from "./Popover.js";
@@ -32,7 +31,6 @@ const Hooks = {
   NooraDigitInput,
   NooraDitherWave,
   NooraDropdown,
-  NooraDropdownCheckbox,
   // The shared menu hook; Noora.Menu uses this name.
   NooraMenu: NooraDropdown,
   NooraIconTransition,

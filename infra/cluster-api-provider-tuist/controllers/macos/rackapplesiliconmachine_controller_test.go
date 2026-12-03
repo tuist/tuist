@@ -816,7 +816,7 @@ func TestEgressServiceIsShapedLikeTheScalewayKinds(t *testing.T) {
 	for _, p := range svc.Spec.Ports {
 		ports = append(ports, p.Name)
 	}
-	for _, want := range []string{"node-exporter", "tart-kubelet", "pod-metrics", "vnc-relay", "ssh"} {
+	for _, want := range []string{"node-exporter", "tart-kubelet", "pod-metrics", "vnc-relay", "sandbox-ports", "ssh"} {
 		if !containsString(ports, want) {
 			t.Errorf("port %q missing from %v", want, ports)
 		}

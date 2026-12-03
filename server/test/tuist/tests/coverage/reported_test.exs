@@ -1052,7 +1052,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     target_only_runs(project, account, head: :skipped)
     expire_evidence(project)
 
-    # The baseline's checkpoint holds the target's tests' lines.
+    # The baseline's evidence holds the target's processes' lines.
     assert %{kind: "reported", carried_tests_count: 2, carried_from: ["base"]} = Reported.compute(project, "head")
   end
 
@@ -1325,7 +1325,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
              Reported.compute(project, "head")
   end
 
-  test "carries from the scheme's nearest checkpoint, although another scheme left that commit partial", %{
+  test "carries from the scheme's nearest baseline, although another scheme left that commit partial", %{
     project: project,
     account: account
   } do
@@ -1339,7 +1339,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     base_run(project, account)
 
     # Another scheme's caller narrowed its run at the base: the base's figure
-    # is partial, while its App checkpoint holds every App test.
+    # is partial, while its App baseline holds every App test.
     CoverageFixtures.run_with_coverage(project, account, [file("Sources/Math.swift", [1, 0, 0])], %{
       git_commit_sha: "base",
       scheme: "Other",
@@ -1353,7 +1353,7 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     assert %{kind: "reported", carried_tests_count: 1, carried_from: ["base"]} = Reported.compute(project, "head")
   end
 
-  test "carries from another platform's checkpoint when the scheme has none on the run's platform", %{
+  test "carries from another platform's baseline when the scheme has none on the run's platform", %{
     project: project,
     account: account
   } do
@@ -1363,11 +1363,11 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
     assert %{kind: "reported", carried_tests_count: 1, carried_from: ["base"]} = Reported.compute(project, "head")
   end
 
-  # The branch's previous run (`p1`) ran testTrim() over the base's
-  # checkpoint, and main's newer checkpoint (`main2`) added testSub(), so the
-  # two number testTrim() differently. The merge of main into the branch
-  # skips testTrim() through the overlay and testSub() through main2.
-  test "carries a test selection skipped through the branch's overlay from that overlay's row", %{
+  # The branch's previous run (`p1`) ran testTrim() over Text.swift at
+  # text-p1, and main's newer baseline (`main2`) added testSub(). The merge
+  # of main into the branch skips testTrim() on p1's evidence and testSub()
+  # on main2's.
+  test "carries a test selection skipped on the branch's previous run from that run's evidence", %{
     project: project,
     account: account
   } do
@@ -1472,10 +1472,8 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
         xcode: %{scheme: "App"}
       })
 
-    # testSub() was decided by main2, the primary checkpoint; testTrim() by the overlay.
-    decided = Map.new(Carry.skipped_tests(project.id, m_impact.id), &{&1.suite_name, &1.decision})
-    assert %{"SubTests" => {main2, main2, _}, "TextTests" => {main2, overlay, _}} = decided
-    refute overlay == main2
+    assert project.id |> Carry.skipped_tests(m_impact.id) |> Enum.map(& &1.suite_name) |> Enum.sort() ==
+             ["SubTests", "TextTests"]
 
     CoverageFixtures.run_with_coverage(
       project,
@@ -1522,6 +1520,47 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     assert %{kind: "partial", covered_lines: 2, carried_tests_count: 0} = reported = Reported.compute(project, "head")
     assert reasons(reported) == [:evidence_without_lines]
+  end
+
+  # A gettext catalog `cover` attributes a module to: the evidence names it
+  # without lines, and its layout holds no executable lines.
+  test "evidence without lines only for a file without executable lines still carries", %{
+    project: project,
+    account: account
+  } do
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      [file("Sources/Math.swift", [1, 1, 0]), file("Sources/Text.swift", [1, 1, 1, 0]), file("priv/default.po", [])],
+      %{
+        git_commit_sha: "base",
+        scheme: "App",
+        test_modules: modules([test_case("testAdd()", "MathTests"), test_case("testTrim()", "TextTests")]),
+        coverage_evidence: %{
+          paths: ["Sources/Math.swift", "Sources/Text.swift", "priv/default.po"],
+          scopes: [
+            %{kind: "test", module: "AppTests", suite: "MathTests", name: "testAdd()", files: [0], lines: [[1, 2]]},
+            %{
+              kind: "test",
+              module: "AppTests",
+              suite: "TextTests",
+              name: "testTrim()",
+              files: [1, 2],
+              lines: [[1, 2], []]
+            }
+          ]
+        }
+      }
+    )
+
+    head_run(
+      project,
+      account,
+      [file("Sources/Math.swift", [1, 1, 0]), file("Sources/Text.swift", [0, 0, 0, 0]), file("priv/default.po", [])]
+    )
+
+    assert %{kind: "reported", covered_lines: 4, executable_lines: 7, carried_tests_count: 1} =
+             Reported.compute(project, "head")
   end
 
   test "the pages read what the commit's published version settled, until it is folded again", %{
@@ -2373,6 +2412,35 @@ defmodule Tuist.Tests.Coverage.ReportedTest do
 
     assert %{carried_lines: [], covered_lines: 2} = Commits.file_detail(project.id, "head", "Sources/Math.swift")
     assert Commits.file_detail(project.id, "head", "Sources/Text.swift", measured: true) == nil
+  end
+
+  test "a carried commit's files keep their carried lines once the evidence versions they came from are pruned", %{
+    project: project,
+    account: account
+  } do
+    base_run(project, account)
+    CoverageFixtures.seed_listing(account, "head", ["Sources/Math.swift", "Sources/Text.swift", "Tests/AppTests.swift"])
+
+    head_run(project, account, [
+      file("Sources/Math.swift", [1, 1, 0]),
+      file("Tests/AppTests.swift", [1, 0], is_test: true)
+    ])
+
+    # Later runs push the versions the commit carried from out of each test's
+    # newest ones, deleting them with their confirmations.
+    for table <- ~w(test_evidence_confirmations test_evidence_versions) do
+      IngestRepo.query!("DELETE FROM #{table} WHERE project_id = {project_id:Int64}", %{project_id: project.id},
+        settings: [lightweight_deletes_sync: 2]
+      )
+    end
+
+    assert %{reported_kind: "reported"} = Commits.summary(project.id, "head")
+
+    assert %{lines: [{1, 0}, {2, 0}, {3, 0}, {4, 0}], carried_lines: [1, 2, 3], covered_lines: 3} =
+             Commits.file_detail(project.id, "head", "Sources/Text.swift")
+
+    assert %{carried_lines: [], covered_lines: 2} = Commits.file_detail(project.id, "head", "Sources/Math.swift")
+    assert Commits.file_detail(project.id, "head", "Sources/Missing.swift") == nil
   end
 
   test "is the measured figure when Tuist skipped nothing", %{project: project, account: account} do

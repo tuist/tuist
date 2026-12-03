@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
   alias Tuist.Accounts.Account
   alias Tuist.Environment
+  alias Tuist.FeatureFlags
   alias Tuist.Kura
   alias Tuist.Repo
   alias Tuist.Runners.Sites
@@ -655,6 +656,82 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert %Sandbox{state: :archived, archive_memory: %{"lazy_disks" => true, "node" => "node-a"}} =
                Repo.reload!(sandbox)
+    end
+
+    test "seals an opted-in account's archive on a node that seals, and restores it with the same key",
+         %{account: account} do
+      sandbox = paused_orb(account)
+      root_key = :crypto.strong_rand_bytes(32)
+      stub(Environment, :kura_volume_root_keys, fn -> [{"root-a", root_key}] end)
+      stub(FeatureFlags, :sandbox_sealed_archives_enabled?, fn %Account{id: id} -> id == account.id end)
+      stub(Nodes, :connected_nodes, fn -> [Map.put(@node, :sealed_archives, true)] end)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+      expect(Nodes, :call, fn "node-a", "archive", %{seal: %{key: key, id: id}}, _opts ->
+        send(self(), {:sealed_with, Base.decode64!(key), id})
+        {:ok, data} = archive_result()
+        {:ok, Map.put(data, "sealed", true)}
+      end)
+
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      expect(Storage, :object_exists?, fn _key, _account -> true end)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
+      stub(Storage, :generate_download_url, fn _key, _actor, _opts -> "https://archive" end)
+
+      Archives.run()
+
+      assert_received {:sealed_with, key, id}
+      assert byte_size(key) == 32
+      # The upload's ID, not the object key an offload replaces.
+      assert id == "#{account.id}/upload-1"
+      archived = Repo.reload!(sandbox)
+      assert %Sandbox{state: :archived, archive_seal: %{"id" => ^id, "key_version" => 1}} = archived
+      assert {:ok, %{seal: %{key: restore_key, id: ^id}}} = Archives.restore_source(archived)
+      assert Base.decode64!(restore_key) == key
+      assert Archives.sealed?(archived)
+    end
+
+    test "records no seal when the node archived without one", %{account: account} do
+      sandbox = paused_orb(account)
+      root_key = :crypto.strong_rand_bytes(32)
+      stub(Environment, :kura_volume_root_keys, fn -> [{"root-a", root_key}] end)
+      stub(FeatureFlags, :sandbox_sealed_archives_enabled?, fn _account -> true end)
+      stub(Nodes, :connected_nodes, fn -> [Map.put(@node, :sealed_archives, true)] end)
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+      # An older daemon ignores the seal and answers no `sealed`.
+      expect(Nodes, :call, fn "node-a", "archive", %{seal: _}, _opts -> archive_result() end)
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      expect(Storage, :object_exists?, fn _key, _account -> true end)
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:ok, %{}} end)
+      stub(Storage, :generate_download_url, fn _key, _actor, _opts -> "https://archive" end)
+
+      Archives.run()
+
+      archived = Repo.reload!(sandbox)
+      assert %Sandbox{state: :archived, archive_seal: nil} = archived
+      assert {:ok, source} = Archives.restore_source(archived)
+      refute Map.has_key?(source, :seal)
+    end
+
+    test "sends no seal to a node that does not seal, or for an account without the flag", %{account: account} do
+      root_key = :crypto.strong_rand_bytes(32)
+      stub(Environment, :kura_volume_root_keys, fn -> [{"root-a", root_key}] end)
+
+      for {sealing_node?, flag?} <- [{false, true}, {true, false}] do
+        paused_orb(account)
+        stub(FeatureFlags, :sandbox_sealed_archives_enabled?, fn _account -> flag? end)
+        stub(Nodes, :connected_nodes, fn -> [Map.put(@node, :sealed_archives, sealing_node?)] end)
+        expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+        expect(Nodes, :call, fn "node-a", "archive", args, _opts ->
+          refute Map.has_key?(args, :seal)
+          {:error, :timeout}
+        end)
+
+        stub(Storage, :multipart_abort, fn _key, _id, _account -> :ok end)
+        Archives.run()
+        Repo.update_all(Sandbox, set: [state: :deleted])
+      end
     end
 
     test "does nothing but clean up while no threshold is configured", %{account: account} do
@@ -1378,6 +1455,89 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert Repo.reload!(sandbox).archive_key == nil
     end
 
+    # A server rollout closes the node's socket while it downloads the archive
+    # (production, 2026-12). The node keeps restoring, refuses a second create
+    # under the same id, and a second copy elsewhere would race it for the
+    # archive, so the restore is followed on that node instead.
+    test "a restore whose node connection dropped is followed on that node once it reconnects", %{account: account} do
+      memory = %{"tail_offset" => 900, "tail_sha256" => "tail", "compat" => "zen5"}
+      sandbox = archived_orb(account, archive_memory: memory)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed, _filter, _opts ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", _args, _opts -> {:error, :node_disconnected} end)
+      expect(Nodes, :await_lookup, 2, fn "node-b", _wait_ms -> {:ok, self(), %{name: "node-b"}} end)
+      id = sandbox.id
+      expect(Nodes, :call, fn "node-b", "status", %{sandbox_id: ^id}, _opts -> {:ok, %{"state" => "creating"}} end)
+
+      expect(Nodes, :call, fn "node-b", "status", %{sandbox_id: ^id}, _opts ->
+        {:ok, %{"state" => "running", "template_tag" => "sha-new"}}
+      end)
+
+      stub(Nodes, :call, fn "node-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      stub(Storage, :delete_object, fn _key, _account -> flunk("the archive went while its memory may be loading") end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b", template_tag: "sha-new"}} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{archive_key: key, archive_memory: %{"loading_since" => _}} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
+    end
+
+    test "a restore the node never received is sent to it again once it reconnects", %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", args, _opts ->
+        send(self(), {:first_create, args})
+        {:error, :not_connected}
+      end)
+
+      expect(Nodes, :await_lookup, fn "node-b", _wait_ms -> {:ok, self(), %{name: "node-b"}} end)
+      expect(Nodes, :call, fn "node-b", "status", _args, _opts -> {:error, "sandbox not found: #{sandbox.id}"} end)
+
+      expect(Nodes, :call, fn "node-b", "create", args, opts ->
+        assert_received {:first_create, ^args}
+        assert opts[:timeout] <= to_timeout(second: 200)
+        {:ok, %{"template_tag" => "sha-new"}}
+      end)
+
+      stub(Nodes, :call, fn "node-b", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+      expect(Storage, :delete_object, fn key, _account when key == sandbox.archive_key -> :ok end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-b"}} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+    end
+
+    test "a restore whose node does not come back keeps the Orb archived", %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      expect(Capacity, :place, fn placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-b"}))
+        {:ok, "node-b"}
+      end)
+
+      expect(Nodes, :call, fn "node-b", "create", _args, _opts -> {:error, :node_disconnected} end)
+      expect(Nodes, :await_lookup, fn "node-b", _wait_ms -> {:error, :not_connected} end)
+      reject(&Storage.delete_object/2)
+
+      assert {:error, :node_disconnected} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{state: :archived, node_name: nil, archive_key: key} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
+    end
+
     test "a failed restore keeps the Orb archived for the next spawn", %{account: account} do
       sandbox = archived_orb(account)
       stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
@@ -1395,6 +1555,38 @@ defmodule Tuist.Sandboxes.ArchivesTest do
 
       assert %Sandbox{state: :archived, node_name: nil, archive_key: key} = Repo.reload!(sandbox)
       assert key == sandbox.archive_key
+    end
+
+    test "a restore every node refuses waits for an archive upload freeing room, and fails at once without one",
+         %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      # Nothing is freeing room: Amp gets the refusal now and retries.
+      expect(Capacity, :place, fn _placed -> {:error, :no_capacity} end)
+
+      assert {:error, :no_capacity} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{state: :archived, node_name: nil} = Repo.reload!(sandbox)
+
+      # Another Orb uploads from node-a, so the restore places again until
+      # that room arrives instead of failing.
+      uploading = paused_orb(account, archive_upload_id: "upload-1")
+      refute uploading.id == sandbox.id
+      expect(Capacity, :place, 2, fn _placed -> {:error, :no_capacity} end)
+
+      expect(Capacity, :place, fn %Sandbox{node_name: nil} = placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-a"}))
+        {:ok, "node-a"}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{from_archive: _}, _opts -> {:ok, %{"template_tag" => "sha-new"}} end)
+      stub(Storage, :delete_object, fn _key, _account -> :ok end)
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-a"}} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
     end
 
     test "pausing an archived Orb is a no-op and deleting it deletes the archive", %{account: account} do

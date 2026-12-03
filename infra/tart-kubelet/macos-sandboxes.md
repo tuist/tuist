@@ -359,6 +359,28 @@ busy. A durable finished work ID in reports recovers a missed exit event without
 ending a newer turn. Snapshots stay coupled to this host, its Apple runtime,
 disks, devices and pinned tool paths; this is not migration or host-loss recovery.
 
+Port forwards reach a TCP port on the guest's own loopback, for example
+serve-sim on 3200. With `--sandbox-port-relay-port` set, the host listens on
+`--node-ip` at that port. The server authorizes the caller, mints a ticket and
+sends its SHA-256 with `open_port {sandbox_id, port, ticket_sha256,
+expires_at_ms}`; the host resumes a paused sandbox, keeps only the hash (for at
+most five minutes) and answers with the relay address, under `--vnc-relay-host`
+when set, so the server dials it through the per-Mac egress Service like the
+VNC relay. The CAPI operator renders the flag with port 5910
+(`SandboxPortRelayPort`) when the chart's `macosFleet.sandboxPortRelay` is on
+(`--sandbox-port-relay`); every egress Service declares that port as
+`sandbox-ports`, and `infra/tailscale/acls.json` grants `tcp:5910`, which must
+be applied to the tailnet by hand before the server can reach it. Turning the
+value on changes every host's config hash, so enable it one environment at a
+time.
+The server bridges the API's WebSocket
+(`GET /api/accounts/:h/sandboxes/:id/ports/:port/connect`) to it. The caller dials it and
+sends `tuist-port-ticket <ticket>\n`, the VNC relay's preface shape. The host
+honours a ticket once, counts the connection as guest work (it holds idle
+eviction, up to one hour) and splices it with `sbx-macos`'s `connect` op, which
+dials only `127.0.0.1` or `::1` in the guest, so a forward never reaches the
+host or another guest. Code: `internal/macosandbox/ports.go`.
+
 Deletion journals its intent, fences the process, removes the VM, environment
 share and log, then removes the reservation and fsyncs journal deletion. Interrupted
 deletes retry after restart. The existing server 14-day cleanup applies; orphan

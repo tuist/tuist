@@ -480,30 +480,24 @@
               }
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 value="name"
                 label={dgettext("dashboard_builds", "Module")}
                 patch={module_breakdown_dropdown_item_patch_sort("name", @uri)}
-                data-selected={@module_breakdown_sort_by == "name"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@module_breakdown_sort_by == "name"}
+              />
+              <.menu_item
                 value="build-duration"
                 label={dgettext("dashboard_builds", "Build duration")}
                 patch={module_breakdown_dropdown_item_patch_sort("build-duration", @uri)}
-                data-selected={@module_breakdown_sort_by == "build-duration"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@module_breakdown_sort_by == "build-duration"}
+              />
+              <.menu_item
                 value="compilation-duration"
                 label={dgettext("dashboard_builds", "Compilation duration")}
                 patch={module_breakdown_dropdown_item_patch_sort("compilation-duration", @uri)}
-                data-selected={@module_breakdown_sort_by == "compilation-duration"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@module_breakdown_sort_by == "compilation-duration"}
+              />
             </.dropdown>
             <.filter_dropdown
               id="filter-dropdown"
@@ -633,22 +627,18 @@
               }
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 value="compilation-duration"
                 label={dgettext("dashboard_builds", "Compilation duration")}
                 patch={file_breakdown_dropdown_item_patch_sort("compilation-duration", @uri)}
-                data-selected={@file_breakdown_sort_by == "compilation-duration"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@file_breakdown_sort_by == "compilation-duration"}
+              />
+              <.menu_item
                 value="file"
                 label={dgettext("dashboard_builds", "File")}
                 patch={file_breakdown_dropdown_item_patch_sort("file", @uri)}
-                data-selected={@file_breakdown_sort_by == "file"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@file_breakdown_sort_by == "file"}
+              />
             </.dropdown>
             <.filter_dropdown
               id="filter-dropdown"
@@ -1400,30 +1390,24 @@
                   }
                   secondary_text={dgettext("dashboard_builds", "Sort by:")}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     value="node-id"
                     patch={cas_outputs_dropdown_item_patch_sort("node-id", @uri)}
-                    data-selected={@cas_outputs_sort_by == "node-id"}
-                  >
-                    {dgettext("dashboard_builds", "Key")}
-                    <:right_icon><.check /></:right_icon>
-                  </.dropdown_item>
-                  <.dropdown_item
+                    selected={@cas_outputs_sort_by == "node-id"}
+                    label={dgettext("dashboard_builds", "Key")}
+                  />
+                  <.menu_item
                     value="size"
                     patch={cas_outputs_dropdown_item_patch_sort("size", @uri)}
-                    data-selected={@cas_outputs_sort_by == "size"}
-                  >
-                    {dgettext("dashboard_builds", "Size")}
-                    <:right_icon><.check /></:right_icon>
-                  </.dropdown_item>
-                  <.dropdown_item
+                    selected={@cas_outputs_sort_by == "size"}
+                    label={dgettext("dashboard_builds", "Size")}
+                  />
+                  <.menu_item
                     value="compressed-size"
                     patch={cas_outputs_dropdown_item_patch_sort("compressed-size", @uri)}
-                    data-selected={@cas_outputs_sort_by == "compressed-size"}
-                  >
-                    {dgettext("dashboard_builds", "Compressed Size")}
-                    <:right_icon><.check /></:right_icon>
-                  </.dropdown_item>
+                    selected={@cas_outputs_sort_by == "compressed-size"}
+                    label={dgettext("dashboard_builds", "Compressed Size")}
+                  />
                 </.dropdown>
                 <.filter_dropdown
                   id="cas-outputs-filter-dropdown"

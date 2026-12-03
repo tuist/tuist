@@ -94,13 +94,11 @@ Kura is a mesh, and it is deployed with rolling updates, so nodes running differ
 
 **Release.** Releasing an OVHcloud or Scaleway Elastic Metal box wipes and reinstalls it before it can be re-adopted. This does not cancel its provider subscription. The Dedibox fleet has been retired and its provisioning support removed.
 
-## The fleet being retired
+## The retired fleet
 
-The older cache service is an Elixir application in a container, fronted by nginx, running on hosts managed with NixOS and deployed with Colmena and Kamal. Its configuration lives in `cache/platform/` and its host list in `cache/config/deploy*.yml`.
+The older cache service was an Elixir application in a container, fronted by nginx, running on NixOS hosts deployed with Colmena and Kamal. Its hosted fleet (`cache-*.tuist.dev`) was retired on 2026-12-02: every client was routed to Kura, and the servers, volumes, DNS records and deployment configuration were deleted. The application itself remains in `cache/` as the image the self-hosted Helm chart can run.
 
-It is still serving production traffic across roughly ten regions while Kura regions come up beside it. It is being retired region by region rather than in one cutover, and nothing new should be built on it. If you need the provisioning and deployment detail for a host that is still in service, `cache/platform/` and `cache/AGENTS.md` have it.
-
-NixOS applies only to that fleet. New cache nodes do not use it.
+NixOS is no longer used for cache nodes.
 
 ## Related
 

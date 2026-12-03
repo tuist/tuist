@@ -171,13 +171,20 @@ defmodule Tuist.Kura.VolumeKeys do
   @doc """
   The 32-byte passphrase of `volume_id` under `tenant_key`.
   """
-  def volume_passphrase(%Account{id: account_id} = account, %TenantKey{account_id: account_id} = tenant_key, volume_id)
-      when is_binary(volume_id) do
+  def volume_passphrase(%Account{} = account, %TenantKey{} = tenant_key, volume_id) when is_binary(volume_id),
+    do: derive_key(account, tenant_key, @volume_key_salt, volume_id)
+
+  @doc """
+  A 32-byte key for `id` under `tenant_key`, as `volume_passphrase/3` but
+  with `salt` naming what it is for, so keys for one purpose never equal
+  keys for another. Sandbox archives use it (`Tuist.Sandboxes.Archives`).
+  """
+  def derive_key(%Account{id: account_id} = account, %TenantKey{account_id: account_id} = tenant_key, salt, id)
+      when is_binary(salt) and is_binary(id) do
     tenant_id = Identity.tenant_id(account)
 
     with {:ok, shares} <- unwrap_shares(tenant_id, tenant_key) do
-      {:ok,
-       HKDF.derive(IO.iodata_to_binary(shares), @volume_key_salt, tenant_id <> <<0>> <> volume_id, @passphrase_bytes)}
+      {:ok, HKDF.derive(IO.iodata_to_binary(shares), salt, tenant_id <> <<0>> <> id, @passphrase_bytes)}
     end
   end
 

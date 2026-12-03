@@ -32,9 +32,9 @@ defmodule Tuist.Tests.Coverage.GapReasons do
     listing, or no ancestor measured the schemes).
   - `unbuilt_file_uncarried`: a file no run at the commit compiled is
     unchanged, but tests whose coverage wasn't carried covered some of it.
-  - `evidence_expired`: ancestor runs collected evidence, but no test map
+  - `evidence_expired`: ancestor runs collected evidence, but no baseline
     that hasn't expired holds any of them
-    (`Tuist.TestImpactAnalysis.Snapshots`).
+    (`Tuist.TestImpactAnalysis.Baseline`).
   - `overlapped`: an ancestor run recorded the test only as overlapping
     another test of its process (Swift Testing running in parallel), so
     nothing could be attributed to it.

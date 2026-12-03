@@ -29,6 +29,9 @@ var Files = []string{
 	"usr/local/bin/sbx-worker",
 	"usr/local/bin/sbx-executor",
 	"usr/local/bin/sbx-template-prepare",
+	// The Tuist CLI (tuist-cli.env), so its bumps reach repository disk
+	// snapshots without changing their rootfs.
+	"usr/local/bin/tuist",
 }
 
 const (

@@ -9,7 +9,11 @@ defmodule LuftServer.MCPServers do
   an organization's admins connect for its members' threads. Callers decide
   who may act for an owner; this module only scopes rows by it.
 
-  Adding, authorizing and removing a server is recorded in `LuftServer.Audit`
+  A person's own servers are offered in a thread other people take part in
+  only once they share them with that thread (`share/4`); the caller checks
+  the person can read the thread.
+
+  Adding, authorizing, removing, sharing and unsharing a server is recorded in `LuftServer.Audit`
   with the acting person, in the same transaction as the change, so a removed
   server can still be traced to who added it and where it pointed.
 
@@ -31,6 +35,7 @@ defmodule LuftServer.MCPServers do
   alias LuftServer.Audit
   alias LuftServer.MCPServers.OAuth
   alias LuftServer.MCPServers.Server
+  alias LuftServer.MCPServers.ThreadShare
   alias LuftServer.Repo
   alias LuftServer.SignInLimit
 
@@ -309,6 +314,72 @@ defmodule LuftServer.MCPServers do
       :error ->
         :ok
     end
+  end
+
+  @doc "The IDs of the owner's servers shared with the thread."
+  def shared_with(owner, thread_id) when is_binary(owner) do
+    MapSet.new(
+      Repo.all(
+        from t in ThreadShare,
+          join: s in Server,
+          on: s.id == t.server_id,
+          where: s.owner == ^owner and t.thread_id == ^thread_id,
+          select: t.server_id
+      )
+    )
+  end
+
+  @doc """
+  Shares one of a person's own servers with a thread, so their runs in it may
+  call it. Only `user:` owners share: an organization's servers are offered in
+  all its threads already. Sharing again changes nothing and records nothing.
+  """
+  def share(actor, owner, server_id, thread_id) when is_binary(actor) do
+    with "user:" <> _ <- owner,
+         {:ok, thread_id} <- Ecto.UUID.cast(thread_id) do
+      locked(owner, fn -> insert_share(actor, owner, server_id, thread_id) end)
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp insert_share(actor, owner, server_id, thread_id) do
+    case get(owner, server_id) do
+      %Server{} = server ->
+        share = %{thread_id: thread_id, server_id: server.id, user_sub: actor, inserted_at: now()}
+
+        # Sharing again inserts nothing and records nothing.
+        with {1, _} <- Repo.insert_all(ThreadShare, [share], on_conflict: :nothing) do
+          record!(actor, "mcp_server.shared", server, %{"thread_id" => thread_id})
+        end
+
+        :ok
+
+      nil ->
+        {:error, :not_found}
+    end
+  end
+
+  @doc "Stops offering the server in the thread. Unsharing what isn't shared records nothing."
+  def unshare(actor, owner, server_id, thread_id) when is_binary(actor) do
+    case Ecto.UUID.cast(thread_id) do
+      {:ok, thread_id} ->
+        locked(owner, fn -> delete_share(actor, owner, server_id, thread_id) end)
+
+      :error ->
+        :ok
+    end
+  end
+
+  defp delete_share(actor, owner, server_id, thread_id) do
+    query = from t in ThreadShare, where: t.thread_id == ^thread_id
+
+    with %Server{} = server <- get(owner, server_id),
+         {1, _} <- Repo.delete_all(where(query, [t], t.server_id == ^server.id)) do
+      record!(actor, "mcp_server.unshared", server, %{"thread_id" => thread_id})
+    end
+
+    :ok
   end
 
   @doc """

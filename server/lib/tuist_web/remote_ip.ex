@@ -10,6 +10,8 @@ defmodule TuistWeb.RemoteIp do
 
   import Bitwise
 
+  alias TuistWeb.TrustedProxies
+
   # One CIDR per line: .github/workflows/cloudflare-ip-ranges.yml reads this
   # list and fails when it drifts from Cloudflare's published ranges.
   @cloudflare_cidrs ~w(
@@ -185,7 +187,7 @@ defmodule TuistWeb.RemoteIp do
   defp forwarded_client_ip(_peer_address, nil), do: nil
 
   defp forwarded_client_ip(peer_address, forwarded_for) do
-    if private_address?(peer_address) do
+    if trusted_proxy?(peer_address) do
       forwarded_for
       |> forwarded_ips()
       |> Enum.reverse()
@@ -230,15 +232,26 @@ defmodule TuistWeb.RemoteIp do
   # rather than at the edge, so the edge address reaches the application
   # nowhere else.
   #
-  # Believed only from a private peer, which is the whole of its security. The
+  # Believed only from a trusted proxy, which is the whole of its security. The
   # ingress overwrites any inbound value of this header, so it cannot be
-  # asserted by a client that reaches the origin directly — and such a client
-  # carries a public address, which fails the peer check before the header is
-  # read at all.
+  # asserted by a client that comes through the ingress, and a client that
+  # reaches the origin directly fails the peer check before the header is read
+  # at all.
   defp trusted_cloudflare_hop?(peer_address, forwarded_for, edge_address) do
     cloudflare_address?(peer_address) or
-      (private_address?(peer_address) and
+      (trusted_proxy?(peer_address) and
          (cloudflare_address?(edge_address) or cloudflare_address?(last_forwarded_ip(forwarded_for))))
+  end
+
+  # A private peer is a proxy only where nothing untrusted shares its network.
+  # In a cluster every Pod is private, including the runners that execute
+  # customer CI and can call the server's Service directly, so there the
+  # ingress Pods are named (`TuistWeb.TrustedProxies`) and only they count.
+  defp trusted_proxy?(peer_address) do
+    case TrustedProxies.ranges() do
+      nil -> private_address?(peer_address)
+      ranges -> Enum.any?(ranges, &address_in_range?(unmap_v4(peer_address), &1))
+    end
   end
 
   defp last_forwarded_ip(nil), do: nil

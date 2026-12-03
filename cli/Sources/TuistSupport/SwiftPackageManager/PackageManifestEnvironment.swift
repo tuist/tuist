@@ -92,6 +92,9 @@ public enum PackageManifestEnvironment {
             "TUIST_OIDC_TOKEN",
             "STRUO_PROGRESS",
             "ONCE_PROGRESS",
+            // Set only on the Mac that builds a repository's disk snapshot, so with it
+            // the sessions restored from the snapshot never matched its manifests.
+            "TUIST_SANDBOX_SNAPSHOT",
             // Test sharding identifies each run (`TUIST_SHARD_REFERENCE`, `TUIST_SHARD_PLAN_ID`)
             // and shard (`TUIST_SHARD_INDEX`), and CI exports them job-wide.
             "TUIST_SHARD_*",

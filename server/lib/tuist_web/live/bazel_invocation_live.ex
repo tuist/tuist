@@ -607,15 +607,13 @@ defmodule TuistWeb.BazelInvocationLive do
               label={remote_sort_label(@remote_sort_by)}
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={sort_by <- ~w(duration started-at)}
                 value={sort_by}
                 label={remote_sort_label(sort_by)}
                 patch={remote_path(assigns, 1, sort_by)}
-                data-selected={@remote_sort_by == sort_by}
-              >
-                <:right_icon :if={@remote_sort_by == sort_by}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@remote_sort_by == sort_by}
+              />
             </.dropdown>
           </div>
           <%!-- A re-sort or page change keeps the current rows until the new ones arrive. --%>

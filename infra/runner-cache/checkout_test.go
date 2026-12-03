@@ -801,6 +801,25 @@ func TestCheckoutEvictionSkipsMastersInUse(t *testing.T) {
 	}
 }
 
+// Pressure eviction takes a checkout the server no longer lists for this host
+// before a listed one, even one used less recently.
+func TestCheckoutEvictionTakesUnlistedMastersFirst(t *testing.T) {
+	c, _ := newCheckouts(t)
+	c.Process(context.Background(), exportFrom(t, c, "listed", checkoutTestCommit, nil))
+	other := exportFrom(t, c, "unlisted", checkoutTestCommit, nil)
+	other.Scope = strings.Repeat("b", 64)
+	c.Process(context.Background(), other)
+	old := time.Now().Add(-48 * time.Hour)
+	_ = os.Chtimes(c.Master(checkoutTestScope, 1), old, old)
+	c.Unlisted = func(scope string) bool { return scope == other.Scope }
+
+	removed := 0
+	c.Evict(func() bool { removed++; return removed > 1 })
+	if c.Master(other.Scope, 1) != "" || c.Master(checkoutTestScope, 1) == "" {
+		t.Fatal("pressure eviction took a listed checkout before an unlisted one")
+	}
+}
+
 func TestCheckoutBuildRefusedForRoomIsRetriedByMaintain(t *testing.T) {
 	c, _ := newCheckouts(t)
 	c.ready, c.queue = true, make(chan string, checkoutQueue)

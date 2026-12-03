@@ -363,7 +363,115 @@ func TestDiskGuardedHostIsNoCapacityAndReclaimsItsSandboxes(t *testing.T) {
 	if reason := nodeFilterReason(node); reason != nodeFilteredDiskGuard {
 		t.Fatalf("nodeFilterReason = %q, want %q", reason, nodeFilteredDiskGuard)
 	}
-	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim {
-		t.Fatalf("a disk-guarded host must be reclaimed: %+v", allocation)
+	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim || !allocation.DiskGuard {
+		t.Fatalf("a disk-guarded host must be reclaimed and flagged so the server places no remote action there: %+v", allocation)
+	}
+	// A reclaim for another reason, such as a cordon, leaves remote
+	// execution its floor, so it must not read as the disk guard.
+	node.Spec.Taints = nil
+	node.Spec.Unschedulable = true
+	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim || allocation.DiskGuard {
+		t.Fatalf("a cordoned host must be reclaimed without the disk guard: %+v", allocation)
+	}
+}
+
+// A protected floor whose runner needs nearly a whole host seats only where
+// no sandbox holds CPU. Each floor seat no idle runner holds yet gets a host,
+// the one with the least sandbox CPU, whose grants then ask the server to
+// avoid it. Nothing is revoked or shrunk: the server still places there when
+// no other host can. Hosts a runner of the shape already holds are left
+// alone, and a host stops being avoided once the floor is seated.
+func TestSandboxAllocationsAvoidHostsForAnUnseatedProtectedFloor(t *testing.T) {
+	big := linuxFleetPool("big", 2, 32768, 2, 10)
+	big.Spec.PodCPUMilli = 30000
+	big.Spec.Autoscaling.ProtectFloorFromSandboxes = true
+	small := linuxFleetPool("small", 1, 8192, 1, 10)
+	small.Spec.PodCPUMilli = 2000
+	riseL := func(name string) *corev1.Node { return linuxNodeWithResources(name, "runners-linux", 31, 125*1024) }
+	withCPU := func(pod *corev1.Pod, cores string) *corev1.Pod {
+		pod.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = resource.MustParse(cores)
+		return pod
+	}
+	seated := withCPU(idleLinuxRunner("big-warm", big.Name, "node-a", 32, time.Hour), "30")
+	seated.UID = "big-warm"
+	objects := []client.Object{big, small, riseL("node-a"), riseL("node-b"), riseL("node-c"), riseL("node-d"),
+		seated,
+		withCPU(sandboxDaemonPod("daemon-a", "node-a", 1, 1, false), "350m"),
+		withCPU(sandboxDaemonPod("daemon-b", "node-b", 8, 8, false), "6"),
+		withCPU(sandboxDaemonPod("daemon-c", "node-c", 4, 4, false), "2"),
+		withCPU(sandboxDaemonPod("daemon-d", "node-d", 1, 1, false), "350m"),
+		withCPU(busyLinuxRunner("big-job", big.Name, "node-d", 32), "30"),
+		withCPU(idleLinuxRunner("small-warm", small.Name, "node-c", 8, time.Hour), "2"),
+	}
+	for _, node := range []string{"node-b", "node-c"} {
+		worker := sandboxDaemonPod("worker-"+node, node, 2, 2, false)
+		worker.Labels = map[string]string{executionDaemonLabel: "true"}
+		objects = append(objects, withCPU(worker, "200m"))
+	}
+	r, c := sandboxFixture(t, objects...)
+	grants := map[string]scaling.SandboxAllocation{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		var grant scaling.SandboxAllocation
+		if err := json.NewDecoder(req.Body).Decode(&grant); err != nil {
+			t.Error(err)
+		}
+		grants[grant.Node] = grant
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	r.SignalsClient = sandboxAllocationClient(t)
+	r.SignalsClient.BaseURL = server.URL
+	r.SandboxesNamespace = "tuist-sandboxes"
+	fleet := &fleetAllocation{members: map[string]fleetMember{big.Name: {pool: big}, small.Name: {pool: small}}}
+	avoidedFor := func() map[string]string {
+		out := map[string]string{}
+		for _, name := range []string{"node-a", "node-b", "node-c", "node-d"} {
+			node := &corev1.Node{}
+			if err := c.Get(context.Background(), client.ObjectKey{Name: name}, node); err != nil {
+				t.Fatal(err)
+			}
+			if v := node.Annotations[sandboxAvoidForAnnotation]; v != "" {
+				out[name] = v
+			}
+		}
+		return out
+	}
+
+	if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
+		t.Fatal(err)
+	}
+	// One of the two seats is held on node-a; node-d holds a job. Of node-b
+	// (6 CPUs of sandboxes) and node-c (2), node-c empties soonest.
+	if got := avoidedFor(); len(got) != 1 || got["node-c"] != big.Name {
+		t.Fatalf("avoided hosts = %v, want only node-c for %s", got, big.Name)
+	}
+	for _, name := range []string{"node-c", "node-c.remote-execution"} {
+		if grant := grants[name]; !grant.Avoid || grant.Reclaim {
+			t.Fatalf("%s: an avoided host's grant must carry avoid without being revoked: %+v", name, grant)
+		}
+	}
+	// The room is what it would be without avoid, so placement can still
+	// fall back to the host.
+	if grant := grants["node-c"]; grant.MemoryBytes <= 4*gib || grant.CPUFreeMilli == 0 {
+		t.Fatalf("an avoided host keeps its room: %+v", grant)
+	}
+	if grants["node-b"].Avoid || grants["node-b.remote-execution"].Avoid {
+		t.Fatal("an open host must not be avoided")
+	}
+
+	// Once a second idle runner of the floor is seated, node-c reopens.
+	second := withCPU(idleLinuxRunner("big-warm-2", big.Name, "node-b", 32, time.Hour), "30")
+	second.UID = "big-warm-2"
+	if err := c.Create(context.Background(), second); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.publishSandboxAllocations(context.Background(), big, fleet); err != nil {
+		t.Fatal(err)
+	}
+	if got := avoidedFor(); len(got) != 0 {
+		t.Fatalf("a seated floor must stop avoiding its hosts, still avoided: %v", got)
+	}
+	if grants["node-c"].Avoid || grants["node-c.remote-execution"].Avoid {
+		t.Fatalf("reopened host's grants still avoided: %+v %+v", grants["node-c"], grants["node-c.remote-execution"])
 	}
 }

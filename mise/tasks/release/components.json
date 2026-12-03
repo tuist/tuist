@@ -91,14 +91,6 @@
       ]
     },
     {
-      "name": "cache",
-      "tag_prefix": "cache@",
-      "tag_regex": "^cache@[0-9]+\\.[0-9]+\\.[0-9]+$",
-      "cliff_config": "cache/cliff.toml",
-      "initial_version": "0.1.0",
-      "include_paths": ["cache/**/*", "infra/certificate-trust/policy.json", "infra/certificate-trust/pem-store.sh"]
-    },
-    {
       "name": "atlas",
       "tag_prefix": "atlas@",
       "tag_regex": "^atlas@[0-9]+\\.[0-9]+\\.[0-9]+$",

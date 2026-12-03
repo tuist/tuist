@@ -18,7 +18,8 @@ defmodule Tuist.Kura.RunnerCache do
   enables, once their cache traffic comes from any site: their node there
   served hits in the last seven days, or a build in one of the CI runs of their
   jobs claimed at the site (`runner_workflow_jobs.site`) hit the remote cache in
-  that window. Traffic from one site admits the account at every site, so its
+  that window. An account that already holds a node there keeps it while it
+  has jobs claimed at the site in the window, whatever its traffic. Traffic from one site admits the account at every site, so its
   node at each rack is already filled by replication when its jobs move there.
   A rack pool spans every site whose runners are on, so the site a job was
   claimed at, not its pool, says where it ran. Jobs at no site get the public
@@ -212,16 +213,35 @@ defmodule Tuist.Kura.RunnerCache do
   # runs hit the remote cache, wherever that cache was: before the account has
   # a node at the site, its site jobs reach the public regions instead. Builds
   # are matched by CI run, so a build from another job of a run that also ran
-  # at the site counts too.
+  # at the site counts too. An account that already holds a node in the region
+  # keeps it while it has jobs at the site, whatever its traffic: the window
+  # counts only Xcode cache hits, so an account whose site jobs read only the
+  # module cache, or whose builds stop reporting cacheable tasks, would
+  # otherwise lose the node its next job needs.
   defp site_traffic_account_ids(account_ids, %Regions{id: region_id} = region, sites) do
     since = DateTime.add(DateTime.utc_now(), -@site_traffic_window_days * 86_400, :second)
     served = served_account_ids(region_id, account_ids, DateTime.to_date(since))
     site_runs = site_job_runs(MapSet.difference(account_ids, served), region, sites, since)
 
+    kept =
+      site_runs
+      |> MapSet.new(&elem(&1, 0))
+      |> MapSet.intersection(node_holder_account_ids(region_id))
+
     case remote_cache_run_account_ids(site_runs, since) do
-      {:ok, building} -> {:ok, MapSet.union(served, building)}
+      {:ok, building} -> {:ok, served |> MapSet.union(kept) |> MapSet.union(building)}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  defp node_holder_account_ids(region_id) do
+    from(s in Server,
+      where: s.region == ^region_id and s.status not in [:destroying, :destroyed],
+      distinct: true,
+      select: s.account_id
+    )
+    |> Repo.all()
+    |> MapSet.new()
   end
 
   defp served_account_ids(region_id, account_ids, since_date) do

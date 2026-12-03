@@ -34,6 +34,7 @@ on:
       - .github/scripts/runner-image-staging-gate*
       - .github/scripts/runner-image-release-plan*
       - .github/scripts/runner-image-line-probes-plan*
+      - .github/scripts/runner-image-candidates*
       - .github/actions/reclaim-tart-disk/**
   workflow_dispatch:
     inputs:
@@ -104,6 +105,7 @@ jobs:
       - run: bash .github/scripts/runner-image-staging-gate.test.sh
       - run: bash .github/scripts/runner-image-release-plan.test.sh
       - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
+      - run: bash .github/scripts/runner-image-candidates.test.sh
 
   plan:
     name: Plan runner image release
@@ -196,11 +198,22 @@ jobs:
           # the 100 GiB the disk budget check requires. Set before the command:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
           # bundle-26's five Xcodes and 21 simulator runtimes use about 194 GiB
-          # (release 46606175821), so it takes 330 GB, leaving a job about 113 GiB.
-          # bundle-prerelease holds one Xcode while it is built on that Xcode's
+          # (release 46606175821), so it took 330 GB, leaving a job about 113 GiB.
+          # Pre-booted simulators (macos-xcode-image warm_simulators) take up to
+          # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
+          # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
+          # container past its base's; a Golden Gate one cannot, so its bundle's
+          # Layer 1 is built at the 260 GB it runs with.
+          # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
+          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
+          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
+          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # smaller than its base ("ASIF overlay block count shrinks the stacked
+          # disk", release 46934513973). The guest cannot grow its container past
+          # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
@@ -302,11 +315,22 @@ jobs:
           # the 100 GiB the disk budget check requires. Set before the command:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
           # bundle-26's five Xcodes and 21 simulator runtimes use about 194 GiB
-          # (release 46606175821), so it takes 330 GB, leaving a job about 113 GiB.
-          # bundle-prerelease holds one Xcode while it is built on that Xcode's
+          # (release 46606175821), so it took 330 GB, leaving a job about 113 GiB.
+          # Pre-booted simulators (macos-xcode-image warm_simulators) take up to
+          # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
+          # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
+          # container past its base's; a Golden Gate one cannot, so its bundle's
+          # Layer 1 is built at the 260 GB it runs with.
+          # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
+          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
+          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
+          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # smaller than its base ("ASIF overlay block count shrinks the stacked
+          # disk", release 46934513973). The guest cannot grow its container past
+          # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \

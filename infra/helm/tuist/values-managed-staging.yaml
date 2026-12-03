@@ -120,6 +120,9 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  cacheS3:
+    bucket: tuist-stag-storage
+    xcodeCacheBucket: tuist-xcode-cache-staging
   # The Symptoms evaluator (infra/helm/symptoms, release `symptoms` in
   # `symptoms-staging`) trusts this server's exact ServiceAccount principal.
   symptoms:
@@ -500,15 +503,6 @@ clickhouse:
     backup:
       enabled: true
 
-cache:
-  extraEnv:
-    - name: XCODE_DATABASE_INTERACTIONS_ENABLED
-      value: "false"
-  s3:
-    bucket: tuist-stag-storage
-    xcodeCacheBucket: tuist-xcode-cache-staging
-    registryBucket: ""
-
 # Docker Hub pull-through cache. Reuses the staging object-storage bucket
 # under a `docker-mirror` prefix.
 registryCache:
@@ -816,6 +810,9 @@ macosFleet:
   # Service (values.yaml).
   tailscaleEgress:
     proxyTags: tag:tuist-k8s-staging
+  # macOS sandbox port forwarding, staging first (values.yaml). Needs
+  # tcp:5910 in the tailnet ACL (infra/tailscale/acls.json, applied by hand).
+  sandboxPortRelay: true
   enabled: true
   replicas: 1
   # Revoke tart-kubelet identities whose machine, lease and Node are gone.
@@ -976,13 +973,20 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      tag: sha-b5987f8dd760
+      # Carries the data-key init container's binary and tools.
+      tag: sha-9ea21235a054
+  # Qualifying sandbox encryption at rest on the one runners-linux node. The
+  # volume is a sparse file on /data, which remote execution and CI share, so
+  # /data counts only what sandboxes hold, up to diskGiB.
+  encryptedData:
+    enabled: true
+    sizeGB: 72
   prebuildShapes: "16x16384"
   # Memory bursting prototype: measure how much memory guests return.
   balloonFreePageReporting: true
   # Memory bursting: pauses write only what the guest changed.
   diffSnapshots: true
-  diskGiB: 100
+  diskGiB: 60
   archiveAfterHours: 24
   admin:
     enabled: true
@@ -1043,10 +1047,13 @@ runnersFleetLinux:
     hostPath: /var/lib/kubelet/tuist-runner-cache
     provisioning:
       enabled: true
-      # 150 rather than the 200 default: the staging RISE-S /data (412 GB) also
-      # holds the Kata devmapper pool, sandbox and remote-execution templates,
-      # and sandboxd's blob cache stops storing below 20% free.
-      sizeGB: 150
+      # 100 rather than the 200 default: the staging RISE-S /data (412 GB) also
+      # holds the Kata devmapper pool (~104 GB), the encrypted sandboxes file
+      # (~67 GB), images and the remote-execution template. At 150 the host
+      # sat at 17% free with the remote execution template installed, under
+      # the 20% disk guard and short of the 25% that lifts it (2026-12-03);
+      # the cache used 8.5 GB of its 150.
+      sizeGB: 100
     dockerCache:
       enabled: true
     actionsCache:

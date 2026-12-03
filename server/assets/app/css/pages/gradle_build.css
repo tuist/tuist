@@ -157,10 +157,6 @@
     gap: var(--noora-spacing-8);
     padding: var(--noora-spacing-8);
 
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
-
     & [data-part="filters"] {
       display: flex;
       gap: var(--noora-spacing-6);
@@ -367,10 +363,6 @@
         gap: var(--noora-spacing-4);
       }
 
-      & .noora-dropdown-item:not([data-selected]) svg {
-        visibility: hidden;
-      }
-
       & .noora-text-input {
         width: 330px;
       }
@@ -386,10 +378,6 @@
   & [data-part="cacheable-tasks-outer-section"] {
     gap: var(--noora-spacing-8);
     padding: var(--noora-spacing-8);
-
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
 
     & > [data-part="cacheable-tasks-card-section"] {
       gap: var(--noora-spacing-5);
