@@ -516,6 +516,11 @@ defmodule TuistWeb.RunnerVolumesLive do
   # Managed caches show what they hold rather than their storage key.
   def display_name(%{key: "tuist-xcode"}), do: dgettext("dashboard_runners", "Xcode cache")
   def display_name(%{key: "tuist-module"}), do: dgettext("dashboard_runners", "Module cache")
+  def display_name(%{key: "tuist-xcode-" <> name}), do: dgettext("dashboard_runners", "Xcode cache (%{name})", name: name)
+
+  def display_name(%{key: "tuist-module-" <> name}),
+    do: dgettext("dashboard_runners", "Module cache (%{name})", name: name)
+
   def display_name(%{key: "tuist-gradle"}), do: dgettext("dashboard_runners", "Gradle cache")
   def display_name(%{key: "docker"}), do: dgettext("dashboard_runners", "Image cache")
   def display_name(%{key: key}), do: key

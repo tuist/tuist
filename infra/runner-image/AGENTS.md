@@ -286,9 +286,11 @@ added to catch that failed on `admin`'s unwritable cache instead.
   `MANAGED_XCODE_CACHE_LIMIT_BYTES`. Nothing reaches the runner's environment
   until a job asks: the `tuist/module-cache` and `tuist/xcode-cache` actions,
   Buildkite plugins and GitLab snippets (`ci/runner-caches/`) run
-  `/usr/local/bin/tuist-runner-cache activate <cache> [--size NGB]`, which
-  attaches the volume with `tuist-cache-volume`, passing the size, once per job
-  (`<cache>.attached`), prints the
+  `/usr/local/bin/tuist-runner-cache activate <cache> [--size NGB] [--key NAME]`,
+  which attaches the volume with `tuist-cache-volume`, passing the size, once per
+  job (`<cache>.attached` records the key; a later key only warns). `--key` turns
+  the staged key into `<key>-NAME` (`tuist-xcode-rider`) at the same path, so
+  the xcconfig, drain and prune are unchanged. The helper prints the
   environment for the integration to export, chains a workflow-set
   `XCODE_XCCONFIG_FILE` last (a relative one resolved against the step's
   working directory), and leaves `<cache>.used`. It exits 3 without exporting

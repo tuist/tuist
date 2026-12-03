@@ -441,7 +441,7 @@ msgstr ""
 #: lib/tuist_web/live/runner_jobs_live.html.heex:569
 #: lib/tuist_web/live/runner_jobs_live.html.heex:577
 #: lib/tuist_web/live/runner_jobs_live.html.heex:598
-#: lib/tuist_web/live/runner_volumes_live.ex:682
+#: lib/tuist_web/live/runner_volumes_live.ex:687
 #: lib/tuist_web/live/runner_workflow_live.ex:303
 #: lib/tuist_web/live/runner_workflow_live.ex:304
 #: lib/tuist_web/live/runner_workflow_live.ex:311
@@ -557,7 +557,7 @@ msgstr ""
 #: lib/tuist_web/live/runner_volumes_live.ex:316
 #: lib/tuist_web/live/runner_volumes_live.ex:326
 #: lib/tuist_web/live/runner_volumes_live.ex:412
-#: lib/tuist_web/live/runner_volumes_live.ex:648
+#: lib/tuist_web/live/runner_volumes_live.ex:653
 #: lib/tuist_web/live/runner_workflows_live.ex:282
 #: lib/tuist_web/live/runner_workflows_live.ex:284
 #: lib/tuist_web/live/runners_live.ex:435
@@ -1428,7 +1428,7 @@ msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:234
 #: lib/tuist_web/live/runner_volumes_live.ex:225
-#: lib/tuist_web/live/runner_volumes_live.ex:568
+#: lib/tuist_web/live/runner_volumes_live.ex:573
 #: lib/tuist_web/live/runner_volumes_live.html.heex:235
 #: lib/tuist_web/live/runner_volumes_live.html.heex:344
 #: lib/tuist_web/live/runner_volumes_live.html.heex:558
@@ -1446,17 +1446,17 @@ msgstr ""
 msgid "Could not update volume. Please retry."
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:708
+#: lib/tuist_web/live/runner_volumes_live.ex:713
 #, elixir-autogen, elixir-format
 msgid "Deleted"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:707
+#: lib/tuist_web/live/runner_volumes_live.ex:712
 #, elixir-autogen, elixir-format
 msgid "Deletion pending"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:710
+#: lib/tuist_web/live/runner_volumes_live.ex:715
 #, elixir-autogen, elixir-format
 msgid "Empty"
 msgstr ""
@@ -1479,7 +1479,7 @@ msgstr ""
 msgid "No recorded uses"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:709
+#: lib/tuist_web/live/runner_volumes_live.ex:714
 #, elixir-autogen, elixir-format
 msgid "Ready"
 msgstr ""
@@ -1494,7 +1494,7 @@ msgstr ""
 #: lib/tuist_web/components/dashboard_navigation.ex:32
 #: lib/tuist_web/live/runner_job_live.ex:177
 #: lib/tuist_web/live/runner_volumes_live.ex:31
-#: lib/tuist_web/live/runner_volumes_live.ex:566
+#: lib/tuist_web/live/runner_volumes_live.ex:571
 #: lib/tuist_web/live/runner_volumes_live.html.heex:7
 #: lib/tuist_web/live/runner_volumes_live.html.heex:32
 #: lib/tuist_web/live/runner_volumes_live.html.heex:44
@@ -1504,7 +1504,7 @@ msgstr ""
 msgid "Volumes"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:556
+#: lib/tuist_web/live/runner_volumes_live.ex:561
 #, elixir-autogen, elixir-format
 msgid "%{count} copy unmeasured"
 msgid_plural "%{count} copies unmeasured"
@@ -1518,7 +1518,7 @@ msgstr ""
 
 #: lib/tuist_web/live/runner_job_live.ex:231
 #: lib/tuist_web/live/runner_volumes_live.ex:224
-#: lib/tuist_web/live/runner_volumes_live.ex:567
+#: lib/tuist_web/live/runner_volumes_live.ex:572
 #: lib/tuist_web/live/runner_volumes_live.html.heex:224
 #: lib/tuist_web/live/runner_volumes_live.html.heex:398
 #: lib/tuist_web/live/runner_volumes_live.html.heex:555
@@ -1551,7 +1551,7 @@ msgstr ""
 msgid "Search volumes or repositories"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:686
+#: lib/tuist_web/live/runner_volumes_live.ex:691
 #, elixir-autogen, elixir-format
 msgid "Summed across saved snapshots and job copies, including copies awaiting deletion. Shared data may be counted more than once; these are not unique physical bytes or a billing amount."
 msgstr ""
@@ -1736,7 +1736,7 @@ msgstr ""
 msgid "View the full log"
 msgstr ""
 
-#: lib/tuist_web/live/runner_volumes_live.ex:519
+#: lib/tuist_web/live/runner_volumes_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "Gradle cache"
 msgstr ""
@@ -1828,7 +1828,7 @@ msgid "Size"
 msgstr ""
 
 #: lib/tuist_web/live/runner_profiles_live.html.heex:209
-#: lib/tuist_web/live/runner_volumes_live.ex:520
+#: lib/tuist_web/live/runner_volumes_live.ex:525
 #, elixir-autogen, elixir-format
 msgid "Image cache"
 msgstr ""
@@ -1985,4 +1985,14 @@ msgstr ""
 #: lib/tuist_web/live/runners_live.ex:588
 #, elixir-autogen, elixir-format
 msgid "Concurrency limit"
+msgstr ""
+
+#: lib/tuist_web/live/runner_volumes_live.ex:522
+#, elixir-autogen, elixir-format
+msgid "Module cache (%{name})"
+msgstr ""
+
+#: lib/tuist_web/live/runner_volumes_live.ex:519
+#, elixir-autogen, elixir-format
+msgid "Xcode cache (%{name})"
 msgstr ""

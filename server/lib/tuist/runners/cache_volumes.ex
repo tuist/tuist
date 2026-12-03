@@ -1243,8 +1243,10 @@ defmodule Tuist.Runners.CacheVolumes do
   def storage_name(volume), do: volume.platform <> "-" <> scope(volume)
 
   @doc """
-  The capacity a volume under `key` starts at when no size is requested.
+  The capacity a volume under `key` starts at when no size is requested. A keyed
+  Xcode cache (`tuist-xcode-<key>`) starts where the shared one does.
   """
+  def default_volume_bytes("tuist-xcode-" <> _), do: @managed_volume_bytes["tuist-xcode"]
   def default_volume_bytes(key), do: Map.get(@managed_volume_bytes, key, @volume_bytes)
 
   @doc """

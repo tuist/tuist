@@ -269,6 +269,9 @@ defmodule Tuist.Runners.CacheVolumesTest do
 
     assert {:ok, %{volume_bytes: 30_000_000_000}} =
              CacheVolumes.allocate_for_job(job, identity(), Map.put(attrs("xcode"), :key, "tuist-xcode"))
+
+    assert {:ok, %{volume_bytes: 30_000_000_000}} =
+             CacheVolumes.allocate_for_job(job, identity(), Map.put(attrs("rider"), :key, "tuist-xcode-rider"))
   end
 
   test "Linux allocation remains idempotent with the format conflict target", %{job: job} do

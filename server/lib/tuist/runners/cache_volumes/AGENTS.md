@@ -143,7 +143,8 @@ these schemas persist volume identities and per-job uses.
 - Allocation picks each use's capacity (`runner_cache_volume_uses.volume_bytes`).
   The host sends `requested_volume_bytes` (whole GB, 1 to 100; anything else is no
   request) and `max_volume_bytes` (absent: 32 GB). Each key has a default capacity
-  (`default_volume_bytes/1`): 30 GB for `tuist-xcode`, 20 GB for every other key.
+  (`default_volume_bytes/1`): 30 GB for `tuist-xcode` and keyed
+  `tuist-xcode-<key>` Xcode caches, 20 GB for every other key.
   With a saved head the capacity is the larger of the lineage capacity (the head
   use's `volume_bytes`, else the key default) and the request; without one it is
   the request or the key default. A capacity above the host maximum rolls back and
