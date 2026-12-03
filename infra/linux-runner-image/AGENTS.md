@@ -20,7 +20,8 @@ GitHub, GitLab and API jobs; Buildkite and Bitrise still need this image.
 The job image must be glibc-based (not Alpine) and carry libssl3 for the
 runner's HTTPS (stock `ubuntu` has it, `debian:*-slim` does not). Without
 ICU, which stock Ubuntu and Debian lack, `run-job.sh` starts the runner
-with .NET invariant globalization.
+with .NET invariant globalization, and an image that runs as root (most
+do) runs its jobs as root, as GitHub's container jobs do.
 
 ## What's in the image
 

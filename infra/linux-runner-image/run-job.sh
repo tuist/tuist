@@ -47,6 +47,12 @@ if [ -n "${TUIST_AGENT_ROOT:-}" ]; then
   if ! compgen -G "/usr/lib/*/libicuuc.so.*" >/dev/null && ! compgen -G "/usr/lib/libicuuc.so.*" >/dev/null; then
     export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-1}"
   fi
+  # Most images run as root, which the runner refuses without this. Their
+  # jobs run as root then, as GitHub's container jobs do, inside the VM. An
+  # image that sets its own USER keeps it.
+  if [ "$(id -u)" = 0 ]; then
+    export RUNNER_ALLOW_RUNASROOT=1
+  fi
 else
   AGENT_BIN=/usr/local/bin
   AGENT_SHARE=/usr/local/share/tuist
