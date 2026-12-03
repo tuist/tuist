@@ -2244,6 +2244,9 @@ macosFleet:
   # Service (values.yaml).
   tailscaleEgress:
     proxyTags: tag:tuist-k8s-production
+  # macOS sandbox port forwarding (values.yaml). Needs tcp:5910 in the
+  # tailnet ACL (infra/tailscale/acls.json, applied by hand).
+  sandboxPortRelay: true
   replicas: 2
   # Revoke tart-kubelet identities whose machine, lease and Node are gone.
   nodeIdentitySweep:

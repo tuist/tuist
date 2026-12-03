@@ -767,6 +767,9 @@ macosFleet:
   # Service (values.yaml).
   tailscaleEgress:
     proxyTags: tag:tuist-k8s-canary
+  # macOS sandbox port forwarding (values.yaml). Needs tcp:5910 in the
+  # tailnet ACL (infra/tailscale/acls.json, applied by hand).
+  sandboxPortRelay: true
   replicas: 1
   # The minis drop inbound :22 from everything except the tailnet, loopback
   # and this list, so internet SSH scan traffic can't exhaust launchd's ssh
