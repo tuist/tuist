@@ -5,7 +5,7 @@
 # stdout, which callers compare across runs; progress goes to stderr.
 # Two modes:
 #
-#   wg-port    Host network, port 51871, small datagrams. Proves WireGuard's
+#   wg-port    Host network, port 51871, 512-byte datagrams. Proves WireGuard's
 #              port is open between every pair, in both directions, before
 #              WireGuard is turned on: once both ends of a pair publish keys,
 #              Cilium sends their pod traffic only over that port. Only valid
@@ -113,7 +113,7 @@ for name, ip in peers:
     if name == me:
         continue
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    size = 64
+    size = 512  # room for the header with any node name (at most 253 bytes)
     if mode == "full-size":
         s.setsockopt(socket.IPPROTO_IP, 10, 2)  # IP_MTU_DISCOVER = IP_PMTUDISC_DO
         s.connect((ip, port))

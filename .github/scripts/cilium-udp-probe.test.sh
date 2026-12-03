@@ -56,4 +56,26 @@ log node-1 "HEARD node-10" DONE
 log node-10 "HEARD node-100" DONE
 check "names match exactly" 1 "node-1 -> node-10"
 
+# The probe's own sender and listener over loopback, in both modes, from a
+# node with a long name (the OVH and Robot nodes' names are 48+ bytes): the
+# listener must accept each datagram as the size it claims.
+long=tuist-tuist-ovh-fleet-gra-runners-cache-86mxj-ztjxp-with-a-longer-suffix
+awk "/^LISTENER='/{f=1;next} f&&/^'\$/{f=0} f" "$here/cilium-udp-probe.sh" > "$work/listener.py"
+awk "/^SENDER='/{f=1;next} f&&/^'\$/{f=0} f" "$here/cilium-udp-probe.sh" > "$work/sender.py"
+for mode in wg-port full-size; do
+  port=$((47000 + RANDOM % 1000))
+  python3 -u "$work/listener.py" "$port" > "$work/heard-$mode.txt" 2>&1 &
+  pid=$!
+  sleep 1
+  python3 "$work/sender.py" "$long" "$port" "$mode" "$long 127.0.0.1" "peer 127.0.0.1" > /dev/null 2>&1 || true
+  sleep 1
+  kill "$pid" 2>/dev/null || true
+  if grep -qx "HEARD $long" "$work/heard-$mode.txt"; then
+    echo "ok   $mode datagram from a long node name is accepted"
+  else
+    echo "FAIL $mode datagram from a long node name is accepted:"; cat "$work/heard-$mode.txt"
+    fail=1
+  fi
+done
+
 exit "$fail"
