@@ -86,6 +86,21 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorkerTest do
     assert %Sandbox{state: :paused} = Repo.reload!(sandbox)
   end
 
+  test "snoozes while a macOS host keeps a port forward open, then pauses once it closed" do
+    sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 6)
+    args = %{sandbox_id: sandbox.id, residency_epoch: 6}
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:error, "sandbox has active work"} end)
+
+    assert {:snooze, 15} = perform_job(PauseSandboxWorker, args)
+    assert %Sandbox{state: :running} = Repo.reload!(sandbox)
+
+    expect(Nodes, :call, fn "node-a", "pause", _args, _opts -> {:ok, %{}} end)
+
+    assert :ok = perform_job(PauseSandboxWorker, args)
+    assert %Sandbox{state: :paused} = Repo.reload!(sandbox)
+  end
+
   test "snoozes while a restore's disks still load, then pauses once they are whole" do
     sandbox = sandbox_fixture(state: :running, node_name: "node-a", residency_epoch: 2)
     args = %{sandbox_id: sandbox.id, residency_epoch: 2}

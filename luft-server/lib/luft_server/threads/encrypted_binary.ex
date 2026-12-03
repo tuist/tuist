@@ -1,15 +1,19 @@
 defmodule LuftServer.Threads.EncryptedBinary do
   @moduledoc """
-  Authenticated, non-expiring storage for thread checkpoints and tool results.
+  Authenticated, non-expiring storage for thread checkpoints and tool results,
+  under the data keys of `LuftServer.CredentialEncryption` with a dedicated salt.
 
-  Uses Luft's endpoint secret with a dedicated salt. Legacy Tuist.Vault values
-  must be decrypted at their source and re-encrypted through this type during
-  import; ciphertext from the old key/format is never accepted as live data.
-  Rotating SECRET_KEY_BASE requires decrypting and re-encrypting stored values.
+  Legacy Tuist.Vault values must be decrypted at their source and re-encrypted
+  through this type during import; ciphertext from the old key/format is never
+  accepted as live data.
   """
   use Ecto.Type
 
+  alias LuftServer.CredentialEncryption
+
   @salt "luft thread encrypted binary v1"
+
+  def salt, do: @salt
 
   def type, do: :binary
 
@@ -17,22 +21,12 @@ defmodule LuftServer.Threads.EncryptedBinary do
   def cast(_value), do: :error
 
   def dump(value) when is_binary(value),
-    do: {:ok, Plug.Crypto.encrypt(secret(), @salt, value, max_age: :infinity)}
+    do: {:ok, CredentialEncryption.encrypt(@salt, value, CredentialEncryption.secrets(:data))}
 
   def dump(_value), do: :error
 
-  def load(value) when is_binary(value) do
-    case Plug.Crypto.decrypt(secret(), @salt, value, max_age: :infinity) do
-      {:ok, plaintext} when is_binary(plaintext) -> {:ok, plaintext}
-      _ -> :error
-    end
-  end
+  def load(value) when is_binary(value),
+    do: CredentialEncryption.decrypt(@salt, value, CredentialEncryption.secrets(:data))
 
   def load(_value), do: :error
-
-  defp secret do
-    :luft_server
-    |> Application.fetch_env!(LuftServerWeb.Endpoint)
-    |> Keyword.fetch!(:secret_key_base)
-  end
 end

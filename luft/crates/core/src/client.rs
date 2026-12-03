@@ -8,12 +8,12 @@ use tuist_oauth::{LUFT_CLIENT_ID, Pkce, Provider, authorization_url, endpoint};
 use url::Url;
 use web_time::{SystemTime, UNIX_EPOCH};
 
+use crate::request::{BUSY, NOT_FOUND, Result, Transport, is_uuid, segment, successful, text};
 use crate::store::{self, OFFLINE, Store};
-use crate::threads::{Threads, Transport};
+use crate::threads::Threads;
 use crate::updates;
 
 const CALLBACK: &str = "luft://oauth-callback";
-pub(crate) type Result<T> = std::result::Result<T, &'static str>;
 
 /// Called synchronously, on the caller's background thread, never reentrantly.
 /// Errors are deliberately opaque; host/server text must not leak credentials.
@@ -297,13 +297,24 @@ impl MobileClient {
                 Ok(Value::Null)
             }
             "sign_out" => {
-                self.presence.disconnect(&mut HostSocket { host });
-                let push_unregister_failed = !self.push_unregister(host);
-                let profile = self.vault.active_profile_id.clone();
-                self.remove_active(host)?;
-                if let Some(profile) = profile {
-                    self.clear_store(&profile, host)?;
+                let index = match args.get("profile_id") {
+                    None => self
+                        .vault
+                        .profiles
+                        .iter()
+                        .position(|p| Some(&p.id) == self.vault.active_profile_id.as_ref()),
+                    Some(_) => Some(self.profile(args)?),
+                };
+                let Some(index) = index else {
+                    return Ok(json!({"push_unregister_failed":false}));
+                };
+                let profile = self.vault.profiles[index].id.clone();
+                if self.vault.active_profile_id.as_ref() == Some(&profile) {
+                    self.presence.disconnect(&mut HostSocket { host });
                 }
+                let push_unregister_failed = !self.push_unregister(index, host);
+                self.remove_profile(&profile, host)?;
+                self.clear_store(&profile, host)?;
                 Ok(json!({"push_unregister_failed":push_unregister_failed}))
             }
             "organizations" => self.organizations(host),
@@ -441,7 +452,7 @@ impl MobileClient {
             // by a handle the edge picks for each. Opening one refreshes the
             // bearer first, which the edge needs to open it.
             "live_connect" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
                 let id = text(args, "id")?;
                 // `inbox` follows the whole inbox: the server pushes when any
                 // of the person's threads in the account changes.
@@ -455,8 +466,12 @@ impl MobileClient {
                 // A thread syncs from the revision the store has, so the
                 // server sends only what changed since; without a store it
                 // reloads on each change, as before.
-                let sync = match self.store(index, host) {
-                    Ok(store) if is_uuid(id) => Some(store.revision(id)?),
+                // Only a thread has a stored revision. `inbox` and
+                // `ai_subscriptions` must not open a store: there is one open
+                // store, so opening another profile's closes the active one
+                // and supersedes its in-flight reads.
+                let sync = match is_uuid(id).then(|| self.store(index, host)) {
+                    Some(Ok(store)) => Some(store.revision(id)?),
                     _ => None,
                 };
                 self.live
@@ -467,7 +482,7 @@ impl MobileClient {
             // A `diff` is stored here and never reaches the edge: `changed`
             // says the stored thread changed, so the edge reads it again.
             "live_receive" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
                 let account = self.account(index).to_string();
                 let mut out = self.live.receive(
                     text(args, "socket")?,
@@ -668,7 +683,7 @@ impl MobileClient {
                 {
                     return Err("The account changed. Reopen Saved Prompts.");
                 }
-                let index = self.active()?;
+                let index = self.profile(args)?;
                 let server = server_url(&self.vault.profiles[index].server)?;
                 crate::prompts::call(
                     &server,
@@ -688,7 +703,8 @@ impl MobileClient {
             "live_activity_starter_unregister" => self.live_activity_starter_unregister(args, host),
             "open_notification" => self.open_notification(args, host),
             "delete_account" => {
-                let index = self.active()?;
+                let index = self.profile(args)?;
+                let profile = self.vault.profiles[index].id.clone();
                 let handle = &self.vault.profiles[index].handle;
                 if !segment(handle) {
                     return Err("Invalid account");
@@ -698,7 +714,7 @@ impl MobileClient {
                     &format!("api/accounts/{handle}"),
                 );
                 self.api(index, "DELETE", url, host)?;
-                self.remove_active(host)?;
+                self.remove_profile(&profile, host)?;
                 Ok(Value::Null)
             }
             _ => Err("Unknown operation"),
@@ -868,11 +884,7 @@ impl MobileClient {
         {
             return Err("The owner must authorize future messages with their current sign-in");
         }
-        if matches!(
-            op,
-            "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-        ) && args.get("request_id").is_none()
-        {
+        if crate::threads::keyed_write(op) && args.get("request_id").is_none() {
             let server = server_url(&self.vault.profiles[index].server)?;
             args["request_id"] = json!(self.threads.request_key(&server, &account, op, &args)?);
         }
@@ -909,10 +921,7 @@ impl MobileClient {
             (Ok(view), _) => {
                 // Polls must not forget a lost answer's retry key while the
                 // person is still looking at the pending question.
-                if matches!(
-                    op,
-                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-                ) {
+                if crate::threads::keyed_write(op) {
                     self.threads.settle();
                 }
                 Ok(view)
@@ -921,10 +930,7 @@ impl MobileClient {
             // disk, a database from a newer build) mustn't turn that into an error.
             (Err(error), Ok(mut data)) => {
                 log(host, &format!("store: {error}"));
-                if matches!(
-                    op,
-                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-                ) {
+                if crate::threads::keyed_write(op) {
                     self.threads.settle();
                 }
                 data["freshness"] = json!({"state": "live"});
@@ -1068,16 +1074,31 @@ impl MobileClient {
         Ok(())
     }
 
-    fn remove_active(&mut self, host: &mut dyn Host) -> Result<()> {
+    fn remove_profile(&mut self, profile: &str, host: &mut dyn Host) -> Result<()> {
         let mut next = self.vault.clone();
-        next.profiles
-            .retain(|p| Some(&p.id) != next.active_profile_id.as_ref());
-        next.active_profile_id = next
-            .profiles
-            .iter()
-            .find(|p| !p.rejected && !p.memberships_rejected)
-            .map(|p| p.id.clone());
+        next.profiles.retain(|p| p.id != profile);
+        if next.active_profile_id.as_deref() == Some(profile) {
+            next.active_profile_id = next
+                .profiles
+                .iter()
+                .find(|p| !p.rejected && !p.memberships_rejected)
+                .map(|p| p.id.clone());
+        }
         self.commit(next, host)
+    }
+
+    /// Settings may target a saved account without selecting it as the workspace.
+    fn profile(&self, args: &Value) -> Result<usize> {
+        match args.get("profile_id") {
+            None => self.active(),
+            Some(Value::String(id)) => self
+                .vault
+                .profiles
+                .iter()
+                .position(|p| p.id == *id)
+                .ok_or("Unknown profile"),
+            Some(_) => Err("Invalid profile"),
+        }
     }
 
     fn active(&self) -> Result<usize> {
@@ -1444,9 +1465,9 @@ impl MobileClient {
     }
 
     /// The person's AI subscriptions (`crate::ai_subscriptions`) with the
-    /// active profile's session.
+    /// selected settings profile's session (the active one by default).
     fn ai_subscriptions(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
-        let index = self.active()?;
+        let index = self.profile(args)?;
         let server = server_url(&self.vault.profiles[index].server)?;
         crate::ai_subscriptions::call(
             &server,
@@ -1460,11 +1481,11 @@ impl MobileClient {
         )
     }
 
-    /// MCP servers (`crate::mcp_servers`) with the active profile's session. A
+    /// MCP servers (`crate::mcp_servers`) with the selected profile's session. A
     /// sign-in started in another profile can't complete in this one, and
     /// stays pending for that profile unless this one starts its own.
     fn mcp_servers(&mut self, op: &str, args: &Value, host: &mut dyn Host) -> Result<Value> {
-        let index = self.active()?;
+        let index = self.profile(args)?;
         let profile = self.vault.profiles[index].id.clone();
         let server = server_url(&self.vault.profiles[index].server)?;
         let mine = matches!(&self.mcp_authorization, Some((owner, _)) if *owner == profile);
@@ -1734,10 +1755,7 @@ impl MobileClient {
     /// registration the server wasn't told about stays live for as long as the
     /// grant could be refreshed. Returns whether this device is unregistered,
     /// so the edge can invalidate its device token when it isn't.
-    fn push_unregister(&mut self, host: &mut dyn Host) -> bool {
-        let Ok(index) = self.active() else {
-            return true;
-        };
+    fn push_unregister(&mut self, index: usize, host: &mut dyn Host) -> bool {
         let Some(installation) = self.vault.profiles[index].push_installation.clone() else {
             return true;
         };
@@ -2077,22 +2095,9 @@ fn http(
     Ok((status, data))
 }
 
-pub(crate) const NOT_FOUND: &str = "Resource not found or server unsupported";
 const UNSUPPORTED_SERVER: &str =
     "This server doesn't support signing in from Luft; ask your administrator to update it";
-const BUSY: &str = "The thread is busy; try again when it finishes";
-const REFUSED: &str = "The server refused the request";
 const RUNNER_NEEDS_NETWORK: &str = "Connect to the internet to start a thread on a runner";
-pub(crate) fn successful((status, data): (u64, Value)) -> Result<Value> {
-    match status {
-        200..=299 => Ok(data),
-        400 | 422 => Err(REFUSED),
-        401 | 403 => Err("Access denied"),
-        404 => Err(NOT_FOUND),
-        409 => Err(BUSY),
-        _ => Err("Server request failed"),
-    }
-}
 
 /// Whether a queued write that failed with `error` may succeed later, so the
 /// flush stops and keeps it, rather than marking it failed. Only answers that
@@ -2135,30 +2140,6 @@ fn form(pairs: &[(&str, &str)]) -> String {
     url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(pairs.iter().copied())
         .finish()
-}
-pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .filter(|v| !v.trim().is_empty())
-        .ok_or("Missing required argument")
-}
-/// A lowercase hyphenated UUID, as the server's installation IDs are.
-pub(crate) fn is_uuid(v: &str) -> bool {
-    v.len() == 36
-        && v.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-            }
-        })
-}
-pub(crate) fn segment(v: &str) -> bool {
-    !v.is_empty()
-        && v != "."
-        && v != ".."
-        && v.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
 fn validate_filters(data: &Value, args: &Value) -> Result<()> {

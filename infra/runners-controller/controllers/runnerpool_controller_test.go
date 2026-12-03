@@ -206,6 +206,30 @@ func TestIsStaleExclusiveCPUs(t *testing.T) {
 	}
 }
 
+func TestIsStaleAgentImage(t *testing.T) {
+	pool := newLinuxKataPool("pool", 1, 1)
+	pod := warmLinuxRunnerPod("pod", "image", pool.Name, "")
+	if isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod without an agent is current for a pool without one")
+	}
+	pool.Spec.AgentImage = "agent@sha256:a"
+	if !isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod built before the pool gained an agent image should be stale")
+	}
+	pod.Annotations = map[string]string{podtemplate.AgentImageAnnotation: "agent@sha256:a"}
+	if isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod built with the pool's agent image should not be stale")
+	}
+	pool.Spec.AgentImage = "agent@sha256:b"
+	if !isStaleAgentImage(pod, pool) || !isStaleRunner(pod, pool) {
+		t.Fatal("a Pod built with an older agent image should be stale")
+	}
+	pool.Spec.AgentImage = ""
+	if !isStaleAgentImage(pod, pool) {
+		t.Fatal("a Pod with an agent should be stale once the pool drops it")
+	}
+}
+
 func TestPodPhaseReplicaCounts(t *testing.T) {
 	pending := newRunnerPod("p-pending", "img", corev1.PodPending, "p")
 	running := newRunnerPod("p-running", "img", corev1.PodRunning, "p")

@@ -736,7 +736,12 @@ defmodule Tuist.Kura do
         {raised, lowered} =
           changes
           |> Enum.map(fn {server, _candidate, raised?} ->
-            {server |> Server.lifecycle_changeset(%{storage_claim_size: claim_size}) |> Repo.update!(), raised?}
+            # Cleared so the reconciler's next tick takes this row first and
+            # applies the new claim, rather than in turn behind the fleet.
+            {server
+             |> Server.lifecycle_changeset(%{storage_claim_size: claim_size})
+             |> Ecto.Changeset.put_change(:reconciled_at, nil)
+             |> Repo.update!(), raised?}
           end)
           |> Enum.split_with(fn {_server, raised?} -> raised? end)
 

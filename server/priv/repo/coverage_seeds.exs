@@ -986,10 +986,13 @@ published =
   |> Enum.count(fn entry ->
     commit_sha = sha.(entry.commit.label)
 
+    # The worker's fold records the runs' test evidence; the signal does not.
+    result = Commits.recompute(project, commit_sha)
+
     result =
       if entry.commit.signal and entry.commit.schemes != [],
         do: Commits.signal_complete(project, commit_sha),
-        else: Commits.recompute(project, commit_sha)
+        else: result
 
     result != nil
   end)

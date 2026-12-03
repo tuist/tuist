@@ -31,6 +31,19 @@ externalSecret:
     name: onepassword
     kind: ClusterSecretStore
 
+# Dedicated keys for stored credentials (AI subscriptions, MCP servers) and
+# data (notification tokens, thread checkpoints, tool results, agent journals)
+# (CREDENTIAL_ENCRYPTION_KEYS), from externalSecret.item's
+# credential_encryption_keys field: comma-separated, newest first, each at
+# least 32 bytes. The server refuses to boot in production without them.
+# legacyFallback (credentials) and dataLegacyFallback (data) keep values still
+# under SECRET_KEY_BASE readable until
+# `LuftServer.CredentialEncryption.reencrypt_stored/0` has moved them.
+credentialEncryption:
+  enabled: false
+  legacyFallback: false
+  dataLegacyFallback: false
+
 # Public OAuth client ID for ChatGPT subscription sign-in
 # (LUFT_CHATGPT_CLIENT_ID), read through externalSecret's store. Without it
 # ChatGPT can't connect. Enable only after the item exists in the
@@ -48,7 +61,12 @@ postgresql:
   owner: luft_server
   image:
     repository: ghcr.io/cloudnative-pg/postgresql
-    tag: "16.4"
+    # 16.16 fixes the 2026-11-12 CVE batch (CVE-2026-6460 and the other
+    # CVSS 8.8 low-privilege RCE issues). CNPG no longer ships bare `X.Y`
+    # operand tags, so this uses the maintained `-standard-bookworm`
+    # flavor (base moves bullseye->bookworm). Cluster is C-collation, so
+    # no collation REINDEX is required.
+    tag: "16.16-standard-bookworm"
   resources:
     requests:
       cpu: 50m
@@ -90,3 +108,9 @@ podAnnotations: {}
 
 probes:
   path: /healthz
+
+# A stopping replica drains its agent sessions before it exits: the agent
+# runner waits up to 25 s for them and the supervisor gives it 35 s
+# (`LuftServer.Application`). Kubernetes' default of 30 s kills the pod in the
+# middle of that, so keep this above the runner's shutdown time.
+terminationGracePeriodSeconds: 60

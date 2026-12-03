@@ -8,7 +8,8 @@
   schemas and regenerate OpenAPI; never edit generated files.
 - The server enforces roles (members and `account:sandboxes:write` tokens reach
   every sandbox, but only administrators run commands in or upload to one that
-  serves an integration, answered 403 `forbidden`; read-only viewers none); the CLI does not check them. `--account` overrides the project
+  serves an integration, or one whose creator holds cache access the caller
+  lacks, answered 403 `forbidden`; read-only viewers none); the CLI does not check them. `--account` overrides the project
   full-handle account.
 - `exec` joins the arguments after `--` with spaces and the server runs them with
   `bash -l`; it streams stdout and stderr and exits with the command's exit status
@@ -36,8 +37,8 @@
   send it. `status` and `bucket` are open strings: never switch on them exhaustively.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
-  its `tuist.toml` (`[sandbox.macos]`), which the server reads. `snapshot-builds`
-  goes through `RepositorySnapshotsService` and mirrors the MCP snapshot build
+  its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
+  goes through `PrebuildsService` and mirrors the MCP prebuild
   tools. `create --repository` implies macOS like `--xcode`;
   `tuist_mac_start` passes the worktree's github.com `origin` and drops the flag
   for CLIs that predate it.
@@ -75,6 +76,28 @@
   fails after a long wait), which become typed errors. MCP's
   `get_sandbox_screenshot` (`Tuist.Sandboxes.Devices`) returns a scaled JPEG
   with the same checks; keep the two scripts' device matching in step.
+- `port-forward` (`SandboxPortForward`) listens on `127.0.0.1` (`PORT` or
+  `LOCAL:SANDBOX`, local `0` picks a free port) and opens one WebSocket per
+  accepted connection to `GET .../sandboxes/:id/ports/:port/connect`, whose
+  binary frames carry that connection; each takes a fresh bearer token, so a
+  long forward outlives one token. A WebSocket has no half close, so either
+  side's end of stream closes both. It refuses non-macOS sandboxes before
+  listening; the server answers `ports_unsupported` for them and for hosts
+  without a port relay. It runs until interrupted.
+  `-R SANDBOX_PORT:HOST:PORT` forwards the other way, like `ssh -R`: one
+  WebSocket to `.../ports/:port/listen` carries newline-delimited JSON
+  (`listening`, then `connection` with an ID per guest connection), and each
+  announced connection is dialed to the target from this machine and claimed
+  with `.../ports/:port/connect?connection=<id>`. The sandbox never picks a
+  destination. A dropped listen is reopened, up to five failures in a row.
+  Each forwarded connection (both directions) asks for a resumable session
+  (`?session=new`). When the 101 names one (`x-tuist-port-session`, read after
+  a ping confirms the WebSocket opened), frames carry the host's records
+  (`SandboxForwardRecord`, specified in tart-kubelet's `sessions.go`) and a
+  dropped WebSocket, such as on a server deploy, is replaced with
+  `?session=<id>` for up to 55 s; `SandboxForwardSession` keeps the local bytes
+  the sandbox has not acknowledged so nothing is lost or repeated. Without the
+  header (an older server or host) the frames carry raw bytes as before.
 - `sync` (`SandboxSync`) mirrors the worktree's non-ignored files one way, file
   by file, like Amp's Mac satellites, to `$HOME/work/<name>` by default, where
   `<name>` comes from the `origin` remote's URL (else the directory's): a

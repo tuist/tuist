@@ -28,15 +28,22 @@ deadline=$(($(date +%s) + ${GATE_MINUTES:-35} * 60))
 run_probe() {
   local attempt="$1" correlation
   correlation="${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-${ENVIRONMENT}-$(date +%s)-${attempt}"
-  gh workflow run runners-acceptance.yml --repo "${GITHUB_REPOSITORY}" --ref "${ref}" \
+  local dispatched
+  dispatched="$(gh workflow run runners-acceptance.yml --repo "${GITHUB_REPOSITORY}" --ref "${ref}" \
     -f environment="${ENVIRONMENT}" -f correlation_id="${correlation}" \
     -f expected_linux_image="${EXPECTED_LINUX_IMAGE:-}" \
     -f expected_macos_images="${EXPECTED_MACOS_IMAGES:-}" \
-    -f docker_cache="${DOCKER_CACHE:-true}"
+    -f docker_cache="${DOCKER_CACHE:-true}")"
+  echo "${dispatched}"
 
-  run_id=""
+  # gh prints the new run's URL. Searching the run list by correlation ID is
+  # only the fallback: on 2026-12-02 the filtered list did not show a
+  # dispatched run for 4 minutes twice in a row, failing passing probes, so
+  # the fallback lists every event: the correlation ID alone is unique.
+  run_id="$(grep -oE '/actions/runs/[0-9]+' <<< "${dispatched}" | head -n1 | grep -oE '[0-9]+$' || true)"
   for _ in $(seq 1 36); do
-    run_id="$(gh_retry gh run list --repo "${GITHUB_REPOSITORY}" --workflow runners-acceptance.yml --event workflow_dispatch \
+    [ -n "${run_id}" ] && break
+    run_id="$(gh_retry gh run list --repo "${GITHUB_REPOSITORY}" --workflow runners-acceptance.yml \
       --limit 30 --json databaseId,displayTitle \
       --jq "[.[] | select(.displayTitle | contains(\"${correlation}\"))][0].databaseId // empty")"
     [ -n "${run_id}" ] && break

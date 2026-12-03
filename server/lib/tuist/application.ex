@@ -419,6 +419,7 @@ defmodule Tuist.Application do
         redis_children() ++
         [
           TuistWeb.Draining,
+          TuistWeb.TrustedProxies,
           TuistWeb.Endpoint,
           {Oban, Application.fetch_env!(:tuist, Oban)}
         ] ++

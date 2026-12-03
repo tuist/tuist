@@ -32,8 +32,11 @@ on:
       - infra/certificate-trust/controls/**
       - .github/workflows/runner-image-release.yml
       - .github/scripts/runner-image-staging-gate*
+      - .github/scripts/runner-image-announce*
       - .github/scripts/runner-image-release-plan*
       - .github/scripts/runner-image-line-probes-plan*
+      - .github/scripts/runner-image-candidates*
+      - .github/scripts/ghcr-mount-base*
       - .github/actions/reclaim-tart-disk/**
   workflow_dispatch:
     inputs:
@@ -102,8 +105,11 @@ jobs:
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - run: bash .github/scripts/runner-image-staging-gate.test.sh
+      - run: bash .github/scripts/runner-image-announce.test.sh
       - run: bash .github/scripts/runner-image-release-plan.test.sh
       - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
+      - run: bash .github/scripts/runner-image-candidates.test.sh
+      - run: bash .github/scripts/ghcr-mount-base.test.sh
 
   plan:
     name: Plan runner image release
@@ -196,11 +202,22 @@ jobs:
           # the 100 GiB the disk budget check requires. Set before the command:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
           # bundle-26's five Xcodes and 21 simulator runtimes use about 194 GiB
-          # (release 46606175821), so it takes 330 GB, leaving a job about 113 GiB.
-          # bundle-prerelease holds one Xcode while it is built on that Xcode's
+          # (release 46606175821), so it took 330 GB, leaving a job about 113 GiB.
+          # Pre-booted simulators (macos-xcode-image warm_simulators) take up to
+          # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
+          # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
+          # container past its base's; a Golden Gate one cannot, so its bundle's
+          # Layer 1 is built at the 260 GB it runs with.
+          # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
+          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
+          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
+          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # smaller than its base ("ASIF overlay block count shrinks the stacked
+          # disk", release 46934513973). The guest cannot grow its container past
+          # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
             -var "output_image=tuist-runner" \
@@ -224,6 +241,16 @@ jobs:
             cp "$HOME/.tart/vms/nvram-restore/nvram.bin" "$BUNDLE/nvram.bin"
             tart delete nvram-restore
           fi
+
+      # Tart uploads every base layer tuist-runner lacks rather than mounting
+      # it from the base's repository; the first push on a new base took up
+      # to 65 minutes. Best effort (.github/scripts/ghcr-mount-base.sh).
+      - name: Mount the base's layers into tuist-runner
+        env:
+          BASE_IMAGE: ${{ matrix.base }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner
 
       - name: Push profile to GHCR
         timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 150 || 90 }}
@@ -251,8 +278,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release == 'true' && needs.plan.outputs.stacked-build-count != '0'
     runs-on: [self-hosted, macos, bare-metal, macos-27, "${{ matrix.builder }}"]
-    # A bundle's first stacked push uploads its whole base too (167 GB for
-    # bundle-26), since Tart does not mount blobs from macos-tahoe-xcode.
+    # A bundle's first stacked push on a new base would upload the whole base
+    # (167 GB for bundle-26) if mounting it beforehand fails.
     timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 240 || 150 }}
     strategy:
       fail-fast: true
@@ -302,11 +329,22 @@ jobs:
           # the 100 GiB the disk budget check requires. Set before the command:
           # macOS's /bin/bash 3.2 ends a $( ) at the case pattern's ")".
           # bundle-26's five Xcodes and 21 simulator runtimes use about 194 GiB
-          # (release 46606175821), so it takes 330 GB, leaving a job about 113 GiB.
-          # bundle-prerelease holds one Xcode while it is built on that Xcode's
+          # (release 46606175821), so it took 330 GB, leaving a job about 113 GiB.
+          # Pre-booted simulators (macos-xcode-image warm_simulators) take up to
+          # about 24 GiB more of a job's disk (release 46896218146), so bundle-26
+          # takes 350 GB and the Tahoe bundle-27 270 GB. A Tahoe image grows its
+          # container past its base's; a Golden Gate one cannot, so its bundle's
+          # Layer 1 is built at the 260 GB it runs with.
+          # bundle-pre holds one Xcode while it is built on that Xcode's
           # own base, so it keeps a single Xcode's disk.
+          # Golden Gate bundles: 264, not 260. Tart sizes a stacked disk in
+          # 512-byte blocks, but the 260 GB Layer 1 base was rounded up to a
+          # 4096-byte multiple (260000002048), so a 260 GB runner layer is
+          # smaller than its base ("ASIF overlay block count shrinks the stacked
+          # disk", release 46934513973). The guest cannot grow its container past
+          # the base, which leaves the 4 GB above it unpartitioned.
           DISK_SIZE_GB=200
-          case "$XCODE" in bundle-26) DISK_SIZE_GB=330 ;; bundle-prerelease) ;; bundle-*) DISK_SIZE_GB=240 ;; esac
+          case "$XCODE" in bundle-26) DISK_SIZE_GB=350 ;; bundle-pre) ;; bundle-*-macos-27) DISK_SIZE_GB=264 ;; bundle-27) DISK_SIZE_GB=270 ;; bundle-*) DISK_SIZE_GB=240 ;; esac
           export PATH="$PWD/stacked-tart:$PATH"
           env -u GITHUB_TOKEN -u MISE_GITHUB_TOKEN packer build \
             -var "base_image=${BASE_IMAGE}" \
@@ -341,6 +379,16 @@ jobs:
             tart delete nvram-restore
           fi
 
+      # Tart uploads every base layer tuist-runner lacks rather than mounting
+      # it from the base's repository; the first push on a new base took up
+      # to 65 minutes. Best effort (.github/scripts/ghcr-mount-base.sh).
+      - name: Mount the base's layers into tuist-runner
+        env:
+          BASE_IMAGE: ${{ matrix.base }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner
+
       - name: Push profile to GHCR
         timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 150 || 90 }}
         uses: ./.github/actions/tart-push
@@ -353,6 +401,37 @@ jobs:
       - name: Cleanup
         if: always()
         run: tart delete tuist-runner 2>/dev/null || true
+
+  # Keeps `tuist-runner:base-<profile>` on each profile's base, which the rack's
+  # image cache prewarms so it holds a moved base in the repository it serves
+  # runner images from before this run pushes one built on it
+  # (.github/scripts/ghcr-mount-base.sh). macos-xcode-image.yml tags a base as
+  # soon as it publishes one; this covers bases published before it did and
+  # releases dispatched by hand. Best effort, beside the builds.
+  tag-bases:
+    name: Tag the runner image bases for the rack's image cache
+    if: github.repository == 'tuist/tuist' && github.event_name != 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked jq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - name: Tag each profile's base in tuist-runner
+        env:
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for profile in $(jq -r '.[]' infra/runner-image/profiles.json); do
+            .github/scripts/ghcr-mount-base.sh "$(.github/scripts/runner-image-base.sh "$profile")" \
+              tuist/tuist-runner "base-${profile//./-}"
+          done
 
   carry:
     name: Re-tag unchanged runner images
@@ -395,6 +474,8 @@ jobs:
       contains(fromJSON('["success", "skipped"]'), needs.build-stacked.result) &&
       contains(fromJSON('["success", "skipped"]'), needs.carry.result)
     runs-on: tuist-linux
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -471,7 +552,7 @@ jobs:
       - id: release-token
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
       - name: Create runner-image GitHub Release
@@ -553,7 +634,8 @@ jobs:
         # resolves every tag again, because a tag can exist before this run
         # builds it (an earlier run of the same version pushed it, then
         # failed) and the build then moves it to a new digest. Each write
-        # names the images published so far, records in
+        # (runner-image-announce.sh) names the images published so far, keeps
+        # the current image of each key not resolved yet, records in
         # `announced-at-by-image` when each key first named its current
         # digest (the staging gate's hour counts from there), and moves
         # `announced-at` to its own time. The step ends once every tag
@@ -574,7 +656,6 @@ jobs:
           digests='{}'
           stacked_digests='{}'
           announced=''
-          announced_at='{}'
           while :; do
             # Whether every build and re-tag job has finished, read before
             # the tags so a job that finishes in between is resolved again on
@@ -608,26 +689,8 @@ jobs:
             current="$(jq -cn --argjson standalone "$digests" --argjson stacked "$stacked_digests" '
               ($standalone | with_entries(.key += ".standalone")) + ($stacked | with_entries(.key += ".stacked"))')"
             if [ "$current" != "$announced" ] && [ "$current" != '{}' ]; then
-              now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-              # A key keeps its time while its digest stays the same.
-              announced_at="$(jq -cn --argjson current "$current" --argjson previous "${announced:-"{}"}" \
-                --argjson times "$announced_at" --arg now "$now" '
-                $current | with_entries(.value = (if $previous[.key] == .value then $times[.key] else $now end))')"
-              args=()
-              while IFS=$'\t' read -r key digest; do
-                args+=(--from-literal "${key}=ghcr.io/tuist/tuist-runner@${digest}")
-              done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$current")
-              kubectl create configmap tuist-upcoming-runner-images --namespace "$namespace" "${args[@]}" \
-                --dry-run=client -o yaml |
-                kubectl label --local -f - tuist.dev/upcoming-runner-images=true -o yaml |
-                kubectl annotate --local -f - \
-                  "tuist.dev/runner-image-release=${VERSION}" \
-                  "tuist.dev/runner-image-announced-at=${now}" \
-                  "tuist.dev/runner-image-announced-at-by-image=${announced_at}" \
-                  "tuist.dev/runner-image-staging=${STAGING}" -o yaml |
-                kubectl apply --server-side --field-manager=runner-image-release --force-conflicts -f -
-              changed="$(jq -r --arg now "$now" '[to_entries[] | select(.value == $now) | .key] | join(", ")' <<< "$announced_at")"
-              echo "Announced $(( ${#args[@]} / 2 )) of $(( $(wc -w <<< "$profiles") * 2 )) images at ${now}; new digests: ${changed}."
+              .github/scripts/runner-image-announce.sh "$namespace" \
+                "$(jq -c 'map_values("ghcr.io/tuist/tuist-runner@" + .)' <<< "$current")" "$VERSION" "$STAGING"
               announced="$current"
             fi
             [ "$pending" -eq 0 ] && [ "$running" -eq 0 ] && break
@@ -660,7 +723,7 @@ jobs:
               echo "::warning::Could not check which runner images the hosts have staged; deploying."
               exit 0
             fi
-            if [ "$gated" = "$want" ]; then
+            if [ "$(jq -c '{digests, stacked}' <<< "$gated")" = "$want" ]; then
               echo "The hosts serving every pool hold its new image."
               exit 0
             fi

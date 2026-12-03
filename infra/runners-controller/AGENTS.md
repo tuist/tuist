@@ -70,7 +70,9 @@ cancellable and leaves the reserve intact. See
   or a job in the last hour) it keeps that many runners idle above load,
   capped by `maxLearnedWarmPoolFloor` (0, the default, turns it off); a quiet
   pool keeps one (`LearnedSpare`), so one fan-out does not hold its burst's
-  seats for a day. The allocator funds it in the floor tier alongside
+  seats for a day. `minLearnedWarmPoolFloor` raises the in-use spare for a
+  pool where one account's fan-outs exceed the pool-wide 90th percentile
+  burst. The allocator funds it in the floor tier alongside
   `minWarmPoolFloor`. Set the cap to what an idle pool may cost; the
   learned value follows demand, so floors need no hand-tuning when demand
   moves between pools. `tuist_runners_autoscaler_learned_warm_floor_replicas`
@@ -168,10 +170,17 @@ cancellable and leaves the reserve intact. See
     (runners dashboard, "Idle runners preempted for a starved sibling
     pool"). A mark older than `preemptionSettle` is ignored.
 
-  Bytes are fleet-wide, like the allocator's budget, so preemption can
-  free two small seats on different hosts for a starved 12 vCPU guest
-  that needs one whole host. Accumulating a whole host is the node
-  reservation's job (below).
+  Bytes are fleet-wide, like the allocator's budget, so on its own the
+  plan can free two small seats on different hosts for a guest that needs
+  one whole host. On macOS, when every starved pool's shape seats at most
+  once per host, preemption empties whole hosts instead
+  (`controllers/preemption_whole_host.go`): one host per starved Pod whose
+  every occupant is a preemptible idle runner of a pool with surplus (no
+  job, sandbox execution, seat in flight or starved pool's Pod), a host a
+  sibling already started emptying first, then golden-image hosts, fewest
+  runners, name. It also stops half-host retirements from using up the
+  surplus the fast reservation needs. When no host qualifies, the node
+  reservation (below) waits out the jobs instead.
 
   The capacity unit is allocatable memory bytes on both platforms; only
   what the per-Pod cost includes differs:
@@ -219,7 +228,16 @@ cancellable and leaves the reserve intact. See
     `autoscaling.protectFloorFromSandboxes` keeps its `minWarmPoolFloor`
     longest-standing idle runners out of both the retirement and the grant's
     reclaimable CPU and memory (`sandboxProtectedRunners`), so a shape that
-    fills a host (16 vCPU on 15 dedicated cores) keeps that many hosts whole. Retired runners are
+    fills a host (16 vCPU on 15 dedicated cores) keeps that many hosts whole.
+    For each floor seat no idle runner holds yet, the sandbox reporter marks
+    a host to avoid (`controllers/sandbox_floor_hosts.go`): the one with the
+    least sandbox CPU that could seat the shape, annotated
+    `tuist.dev/sandbox-avoid-for=<pool>`. Its grants carry `avoid`, so the
+    server places new sessions and remote execution VMs there only when no
+    other host can, and remote execution's warm slots go there last. Nothing
+    is revoked or refused, so the host empties as its sessions end while the
+    rest of the fleet has room. The annotation comes off once the floor is
+    seated. Retired runners are
     remembered per node for `preemptionSettle`, because a retired Pod can
     leave the API before the kubelet applies the growth, and the next tick
     would otherwise retire another runner for it. While a growth waits, and
@@ -1239,7 +1257,17 @@ token holders (`poller`, `metrics`, `shell`) run `--sidecar-image`
 target) rather than the pool's image, which a custom image may
 replace; unset falls back to the pool's image. `dind-externals`
 holds no token and stays on the pool's image, since it copies that
-image's own runner externals:
+image's own runner externals.
+
+A pool whose image Tuist did not build sets `spec.agentImage` (the
+linux-runner-image `agent` target; Helm sets it on `osVersions`
+entries with `externalImage: true`). Build then requires a sidecar
+image, an `agent` init container copies `/opt/tuist-agent` into the
+`tuist-agent` emptyDir, the runner runs Tuist's binaries from
+`/opt/tuist` (`TUIST_AGENT_ROOT`), and `dind-externals` copies the
+externals from the agent image instead. Only `runner` runs the job
+image. Changing `agentImage` replaces the pool's idle Pods
+(`isStaleAgentImage`):
 
 - **`poller` init container** — the only container that mounts the
   audience-scoped projected token (`tuist-runner-token`). Runs

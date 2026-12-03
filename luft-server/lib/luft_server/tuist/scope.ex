@@ -1,13 +1,52 @@
 defmodule LuftServer.Tuist.Scope do
-  @moduledoc "An authoritative, request-scoped projection of Tuist identity and membership."
+  @moduledoc """
+  Tuist's projection of identity and membership for one sign-in and account.
+
+  Tuist is the only source: nothing here is stored in Luft's database. An
+  answer is reused on this node for `Config.scope_cache_ttl_ms/0` (30 seconds),
+  so a request does not wait on Tuist each time, and that is how long a removed
+  member or a revoked permission can keep working. `fresh: true` always asks
+  Tuist; long-lived sockets use it for their periodic authority check, so they
+  never stretch the bound.
+  """
 
   alias LuftServer.Config
   alias LuftServer.Sessions
+  alias LuftServer.Tuist.ScopeCache
 
   @enforce_keys [:user_id, :account_id, :organization_id, :people, :can_create_threads]
   defstruct [:user_id, :account_id, :organization_id, :people, :can_create_threads]
 
-  def load(session, handle) when is_binary(handle) do
+  def load(session, handle, opts \\ [])
+
+  def load(session, handle, opts) when is_binary(handle) do
+    key = {session.id, handle}
+    ttl = Config.scope_cache_ttl_ms()
+
+    with false <- Keyword.get(opts, :fresh, false),
+         {:ok, scope} <- ScopeCache.fetch(key, ttl) do
+      {:ok, scope}
+    else
+      _ -> session |> request(handle) |> remember(key, ttl)
+    end
+  end
+
+  defp remember({:ok, scope} = loaded, key, ttl) do
+    if ttl > 0, do: ScopeCache.put(key, scope)
+    loaded
+  end
+
+  # Tuist said no: stop serving the earlier yes. An unreachable Tuist is not an
+  # answer, so the entry lives out its own time to live.
+  defp remember({:error, reason} = refused, key, _ttl)
+       when reason in [:unauthorized, :not_found] do
+    ScopeCache.delete(key)
+    refused
+  end
+
+  defp remember(error, _key, _ttl), do: error
+
+  defp request(session, handle) do
     with {:ok, token} <- Sessions.access_token(session),
          {:ok, response} <-
            Req.get(

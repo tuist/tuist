@@ -21,7 +21,7 @@ struct LuftLiveActivityWidget: Widget {
             let tint = lead?.tint ?? context.state.summary.tint
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    LuftActivityIcon(symbol: symbol, tint: tint, size: 32)
+                    LuftActivityMark(width: 28).frame(height: 28)
                 }
                 DynamicIslandExpandedRegion(.center) {
                     Text(lead?.headline ?? context.state.summary.headline)

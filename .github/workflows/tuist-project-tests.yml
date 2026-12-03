@@ -663,11 +663,13 @@ jobs:
   # whatever they concluded (a fork's runs report nothing, so it has nothing to
   # complete); on main only when unit and app passed, after acceptance has
   # reported. A CLI release older than `tuist coverage complete` skips the
-  # signal, and the commit stays in progress.
+  # signal, and the commit stays in progress. It only calls the server, so it
+  # runs on Linux and keeps a macOS slot free at peak; the Linux CLI reads
+  # tuist.toml, not Tuist.swift, so the project's handle is passed explicitly.
   coverage-complete:
     name: Complete Coverage
     needs: [unit-tests, app-tests, acceptance-tests]
-    runs-on: tuist-macos
+    runs-on: tuist-linux
     timeout-minutes: 15
     permissions:
       contents: read
@@ -697,7 +699,7 @@ jobs:
         run: |
           help=$(tuist coverage complete --help 2>/dev/null || true)
           if grep -qE "^USAGE: tuist coverage complete( |$)" <<< "$help"; then
-            tuist coverage complete
+            tuist coverage complete --full-handle tuist/tuist
           else
             echo "::notice::$(tuist version) has no 'tuist coverage complete'; the commit stays in progress until a release with it is pinned."
           fi

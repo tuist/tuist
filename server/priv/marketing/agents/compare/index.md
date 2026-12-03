@@ -1,6 +1,6 @@
 # Compare Tuist with other developer tools
 
-Faster runners run wasted work faster. Tuist helps you skip that work, then size machines for what remains. Choose build infrastructure by the work your team needs to do. Compare Tuist with Develocity, Namespace, and Buildkite across setup, execution environments, caching, test visibility, and the way people, agents, and CI work together.
+Choose build infrastructure by the work your team needs to do. Start with Tuist caching on existing CI or evaluate managed runners directly, then expand the capabilities that fit. Compare Tuist with Develocity, Namespace, and Buildkite across setup, execution environments, caching, test visibility, and the way people, agents, and CI work together.
 
 ## What is Tuist?
 
@@ -25,6 +25,10 @@ Start with one representative change, the current environment, and a known failu
 Include service charges, execution usage, and the team's operational work. Separate a change in machine capacity from a change in avoided work, and compare the complete workflow under current plan terms rather than an isolated unit rate.
 
 Follow the [documentation](/en/docs-markdown/guides/get-started), choose one supported capability, and consult [pricing](/marketing-markdown/pricing) for current terms. Adoption does not have to begin with moving CI or changing agents.
+
+## Compare a category
+
+[Remote build cache options for Xcode, Gradle, and Bazel](/marketing-markdown/compare/remote-build-cache) lists the managed and self-hosted caches teams most often evaluate, A to Z, with what each one's documentation says it caches and where Tuist fits.
 
 ## Compare project and build tools
 

@@ -169,7 +169,7 @@ defmodule Tuist.Runners.CacheVolumes.Schemas do
 
     base = if schema.items, do: Map.put(base, "items", json_schema(schema.items)), else: base
 
-    Enum.reduce([:enum, :minimum, :maximum, :minLength, :maxLength, :format], base, fn key, acc ->
+    Enum.reduce([:enum, :minimum, :maximum, :minLength, :maxLength, :pattern, :format], base, fn key, acc ->
       if value = Map.get(schema, key), do: Map.put(acc, to_string(key), value), else: acc
     end)
   end

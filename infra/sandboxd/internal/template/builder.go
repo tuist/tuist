@@ -90,6 +90,11 @@ type Builder struct {
 	// initramfs and a tools drive (Template.HasTools) through them, so its
 	// guests run the binaries on the drive instead of the rootfs's.
 	ToolsDrive bool
+	// ToolsPmem attaches that tools drive as a read-only virtio-pmem device
+	// instead of a block drive when the template's initramfs takes one
+	// (InitrdTakesPmem), so guests read the binaries through DAX from the
+	// host's shared pages and their memory snapshots never hold them.
+	ToolsPmem bool
 	// Cgroups, when set, spawns every build into its own capped cgroup and
 	// lets Prebuild skip a shape the container has no room for.
 	Cgroups BuildCgroups
@@ -252,6 +257,7 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 		return err
 	}
 	tools := b.ToolsDrive && t.HasTools()
+	toolsPmem := tools && b.ToolsPmem && InitrdTakesPmem(t.Initrd())
 	if tools {
 		if err := LinkTools(t, root); err != nil {
 			return err
@@ -362,6 +368,9 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 			if !tools {
 				return nil
 			}
+			if toolsPmem {
+				return api.PutPmem(ctx, firecracker.ToolsPmem(inst.GuestPath(firecracker.ToolsPath)))
+			}
 			return api.PutDrive(ctx, firecracker.ToolsDrive(inst.GuestPath(firecracker.ToolsPath)))
 		}},
 		{"network-interface", func() error {
@@ -389,7 +398,7 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 	if err != nil {
 		return fmt.Errorf("waiting for guest agent: %w: %s", err, vm.LogTail(filepath.Join(root, vm.LogFileName), 4096))
 	}
-	log.Info("template guest booted", "boot", time.Since(bootStart), "agent_version", pong.AgentVersion)
+	log.Info("template guest booted", "boot", time.Since(bootStart), "agent_version", pong.AgentVersion, "agent_protocol", pong.ProtocolVersion)
 
 	// REAPI guests always start from an empty workspace. Format it once in
 	// the trusted template, then unmount it before snapshotting. Every action
@@ -475,7 +484,7 @@ func (b *Builder) build(ctx context.Context, t Template, shape Shape) (err error
 	meta := Metadata{
 		Name: t.Name, Tag: t.Tag, Kernel: t.seedKernel(), VCPUs: shape.VCPUs, MemoryMB: shape.MemoryMB,
 		WorkspaceGB: workspaceGB, FirecrackerVersion: b.FirecrackerVersion, BuiltAt: time.Now().UTC(),
-		WorkspacePrepared: preparedWorkspace, CacheDrive: b.CacheDrive, Balloon: b.Balloon, ToolsDrive: tools,
+		WorkspacePrepared: preparedWorkspace, CacheDrive: b.CacheDrive, Balloon: b.Balloon, ToolsDrive: tools, ToolsPmem: toolsPmem,
 	}
 	if err := writeJSON(filepath.Join(staging, MetadataFile), meta); err != nil {
 		return err

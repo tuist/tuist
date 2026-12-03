@@ -123,15 +123,13 @@ defmodule TuistWeb.BazelOverviewLive do
             label={@analytics_environment_label}
             secondary_text={dgettext("dashboard_projects", "Environment:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={{value, label} <- environment_options()}
               value={value}
               label={label}
               patch={"?#{Query.put(@uri.query, "analytics-environment", value)}"}
-              data-selected={@analytics_environment == value}
-            >
-              <:right_icon :if={@analytics_environment == value}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@analytics_environment == value}
+            />
           </.dropdown>
           <.date_picker
             id="bazel-analytics-date-range-picker"
@@ -315,15 +313,13 @@ defmodule TuistWeb.BazelOverviewLive do
             label={@invocations_environment_label}
             secondary_text={dgettext("dashboard_projects", "Environment:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={{value, label} <- environment_options()}
               value={value}
               label={label}
               patch={"?#{Query.put(@uri.query, "builds-environment", value)}"}
-              data-selected={@invocations_environment == value}
-            >
-              <:right_icon :if={@invocations_environment == value}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@invocations_environment == value}
+            />
           </.dropdown>
           <.date_picker
             id="bazel-invocations-date-range-picker"

@@ -1,0 +1,22 @@
+# Staging-only Cilium values, layered over cilium-values.yaml by
+# .github/workflows/cilium-apply.yml and k8s:bootstrap-workload. An env
+# without a cilium-values-<env>.yaml gets the shared values alone.
+#
+# WireGuard transparent encryption (Atlas spec 94, short-term step 2).
+# The overlay was VXLAN in the clear: pod traffic between nodes crossed
+# Hetzner's network and, from OVH, Vultr and the rack, the internet,
+# carrying in-cluster plaintext links (Postgres, Erlang distribution,
+# ClickHouse, Valkey, runner APIs). Staging proves it before canary and
+# production. The rack edges forward 51871/udp to a cluster-network rack
+# host (rack_linux_converge.go), so production's rack storage node can take
+# part once production's own overlay turns it on.
+#
+# Pod-to-pod only for now. nodeEncryption (host-network traffic, such as
+# the host-network Kura gateways) follows as its own step, so an MTU or
+# connectivity regression here points at one change.
+#
+# WireGuard is X25519: this closes today's eavesdropping gap, not the
+# post-quantum one.
+encryption:
+  enabled: true
+  type: wireguard

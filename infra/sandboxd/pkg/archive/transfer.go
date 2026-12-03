@@ -54,6 +54,8 @@ type Uploader struct {
 	hash   hash.Hash
 	bytes  int64
 	closed bool
+	// pace caps the bytes per second the parts go out at; zero is no cap.
+	pace int64
 }
 
 type pendingPart struct {
@@ -79,10 +81,22 @@ func NewUploader(ctx context.Context, client *http.Client, urls []string, partSi
 	return u, nil
 }
 
+// Pace caps the upload at bytesPerSecond, one part at a time, so a
+// background archive leaves the node's bandwidth to the transfers someone
+// waits for. Call it before the first Write.
+func (u *Uploader) Pace(bytesPerSecond int64) { u.pace = bytesPerSecond }
+
 func (u *Uploader) run() {
 	defer close(u.done)
+	var next time.Time
 	for part := range u.queue {
 		if u.err == nil {
+			if err := u.awaitPace(&next, len(part.data)); err != nil {
+				u.err = err
+				close(u.failed)
+				u.free <- part.data[:0]
+				continue
+			}
 			etag, err := put(u.ctx, u.client, u.urls[part.number-1], part.data, part.number)
 			if err != nil {
 				u.err = err
@@ -93,6 +107,27 @@ func (u *Uploader) run() {
 		}
 		u.free <- part.data[:0]
 	}
+}
+
+// awaitPace waits until a part of n bytes may start, and books its share of
+// the pace: the parts start no faster than pace bytes per second allows.
+func (u *Uploader) awaitPace(next *time.Time, n int) error {
+	if u.pace <= 0 {
+		return nil
+	}
+	now := time.Now()
+	if wait := next.Sub(now); wait > 0 {
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-u.ctx.Done():
+			return u.ctx.Err()
+		}
+		now = *next
+	}
+	*next = now.Add(time.Duration(float64(n) / float64(u.pace) * float64(time.Second)))
+	return nil
 }
 
 func (u *Uploader) Write(p []byte) (int, error) {

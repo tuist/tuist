@@ -134,12 +134,19 @@ struct ReplyComposer: View {
                     Image(systemName: "plus").font(.system(size: 17, weight: .medium))
                         .foregroundStyle(Noora.labelPrimary)
                 }
+                #if os(macOS)
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .frame(width: Self.field, height: Self.field)
+                .tint(Noora.labelPrimary)
+                #else
                 .menuStyle(.button)
                 .glassButtonStyle()
                 .controlSize(.large)
                 .buttonBorderShape(.circle)
                 .frame(width: Self.target, height: Self.target)
                 .padding(-2)
+                #endif
                 .accessibilityLabel("Add attachments")
                 .disabled(sending || importing || attachments.wrappedValue.count >= 4)
             }
@@ -205,28 +212,49 @@ struct ReplyComposer: View {
             }
             .foregroundStyle(Noora.labelPrimary)
             .interactiveGlass(in: RoundedRectangle(cornerRadius: Self.field / 2))
-            sendButton.padding(-2)
+            #if os(macOS)
+                sendButton
+            #else
+                sendButton.padding(-2)
+            #endif
         }
     }
 
     private var sendButton: some View {
         Button(action: send) {
-            ZStack {
-                // As big as the field, like Amp's send button.
-                Circle().fill(Noora.primary).padding((Self.target - Self.field) / 2)
-                if sending {
-                    ProgressView().controlSize(.small).tint(Noora.primaryLabel)
-                } else {
-                    Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Noora.primaryLabel)
+            #if os(macOS)
+                Group {
+                    if sending {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                    }
                 }
-            }
-            .frame(width: Self.target, height: Self.target)
-            .contentShape(Rectangle())
+                .frame(width: 24, height: 24)
+            #else
+                ZStack {
+                    // As big as the field, like Amp's send button.
+                    Circle().fill(Noora.primary).padding((Self.target - Self.field) / 2)
+                    if sending {
+                        ProgressView().controlSize(.small).tint(Noora.primaryLabel)
+                    } else {
+                        Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(Noora.primaryLabel)
+                    }
+                }
+                .frame(width: Self.target, height: Self.target)
+                .contentShape(Rectangle())
+            #endif
         }
+        #if os(macOS)
+        .buttonStyle(.borderedProminent)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
+        #else
         .buttonStyle(.plain)
-        .disabled(!canSend)
         .opacity(canSend || sending ? 1 : 0.35)
+        #endif
+        .disabled(!canSend)
         .keyboardShortcut(.return, modifiers: .command)
         .accessibilityLabel("Send")
     }

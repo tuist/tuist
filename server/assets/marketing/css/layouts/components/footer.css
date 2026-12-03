@@ -154,9 +154,9 @@
         }
       }
 
-      /* The locale list renders in body-small for consistency (noora's
-         dropdown items default to body-medium). */
-      & .noora-dropdown-item {
+      /* The locale list renders in body-small for consistency (Noora's
+         menu items default to body-medium). */
+      & .noora-menu-item {
         font: var(--noora-font-weight-regular) var(--noora-font-body-small);
       }
     }

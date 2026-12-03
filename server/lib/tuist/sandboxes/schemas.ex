@@ -5,11 +5,22 @@ defmodule Tuist.Sandboxes.Schemas do
 
   @statuses ["active", "idle", "starting", "resuming", "paused", "archived", "failed"]
   @sorts ["created", "last_active", "identifier"]
+  @device_actions [
+    :devices,
+    :create_device,
+    :boot_device,
+    :launch_app,
+    :open_url,
+    :device_input,
+    :device_ui,
+    :screenshot,
+    :delete_device
+  ]
 
   def statuses, do: @statuses
   def sorts, do: @sorts
 
-  def snapshot_build(logs? \\ false) do
+  def prebuild(logs? \\ false) do
     text = %Schema{type: :string, nullable: true}
     date = %Schema{type: :string, format: "date-time", nullable: true}
 
@@ -37,7 +48,7 @@ defmodule Tuist.Sandboxes.Schemas do
     }
 
     fields = if logs?, do: Map.merge(fields, %{stdout: text, stderr: text}), else: fields
-    object(if(logs?, do: "RepositorySnapshotBuildDetails", else: "RepositorySnapshotBuild"), fields)
+    object(if(logs?, do: "PrebuildDetails", else: "Prebuild"), fields)
   end
 
   def sandbox do
@@ -180,11 +191,34 @@ defmodule Tuist.Sandboxes.Schemas do
   def response(:list), do: object("Sandboxes", %{sandboxes: array(sandbox()), pagination_metadata: pagination()})
   def response(:devices), do: object("SandboxDevices", %{devices: array(device())})
   def response(:boot_device), do: device()
+  def response(:create_device), do: device()
+
+  def response(:delete_device),
+    do: object("SandboxDeviceDeleted", %{id: %Schema{type: :string}, deleted: %Schema{type: :boolean}})
 
   def response(:launch_app),
     do: object("SandboxAppLaunch", %{app_id: %Schema{type: :string}, device: %Schema{type: :string}})
 
   def response(:open_url), do: object("SandboxURLOpened", %{url: %Schema{type: :string}, device: %Schema{type: :string}})
+
+  def response(:device_input),
+    do:
+      object("SandboxDeviceInput", %{
+        input: %Schema{type: :string},
+        device: %Schema{type: :string, description: "The UDID of the device that received the input."}
+      })
+
+  def response(:device_ui),
+    do:
+      object("SandboxDeviceUI", %{
+        device: %Schema{type: :string, description: "The UDID of the device read."},
+        elements:
+          array(%Schema{
+            type: :object,
+            description:
+              "An accessibility element: its `AXLabel`, `AXUniqueId`, `AXValue`, `frame` (`x`, `y`, `width`, `height` in points), `role`, `type`, `enabled` and `children`."
+          })
+      })
 
   def response(:screenshot),
     do:
@@ -196,11 +230,17 @@ defmodule Tuist.Sandboxes.Schemas do
         height: integer()
       })
 
-  def response(:list_snapshot_builds),
-    do: object("RepositorySnapshotBuilds", %{builds: array(snapshot_build()), pagination_metadata: pagination()})
+  def response(:list_prebuilds),
+    do: object("Prebuilds", %{prebuilds: array(prebuild()), pagination_metadata: pagination()})
 
-  def response(:show_snapshot_build), do: snapshot_build(true)
-  def response(:create_snapshot_build), do: snapshot_build()
+  def response(:show_prebuild), do: prebuild(true)
+  def response(:create_prebuild), do: prebuild()
+
+  def response(:simulators), do: object("Simulators", %{simulators: array(simulator())})
+  def response(:create_simulator), do: simulator()
+
+  def response(:delete_simulator),
+    do: object("SimulatorDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
@@ -263,10 +303,41 @@ defmodule Tuist.Sandboxes.Schemas do
         state: %Schema{type: :string, description: "`Booted`, `Shutdown` or `Booting`; an open string."}
       })
 
+  def simulator,
+    do:
+      object("Simulator", %{
+        id: %Schema{type: :string, format: "uuid"},
+        sandbox_id: %Schema{
+          type: :string,
+          format: "uuid",
+          description: "The account's Mac the simulator runs on. Pass it to the device tools with `session`."
+        },
+        session: %Schema{
+          type: :string,
+          description:
+            "The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator."
+        },
+        device_type: %Schema{type: :string},
+        device_id: %Schema{type: :string, nullable: true, description: "The simulator's UDID once created."},
+        runtime: %Schema{type: :string, nullable: true},
+        state: %Schema{type: :string, description: "`creating` or `ready`; an open string."},
+        last_active_at: timestamp(),
+        inserted_at: timestamp()
+      })
+
   def inputs(action) do
     base = %{account_handle: %Schema{type: :string, minLength: 1}}
+    base = if action in @device_actions, do: Map.put(base, :session, session_input()), else: base
     %{object(nil, Map.merge(base, fields(action))) | required: required(action)}
   end
+
+  defp session_input,
+    do: %Schema{
+      type: :string,
+      pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$",
+      description:
+        "Keeps this agent session's devices apart from other sessions on the same Mac: with it, the device tools see and drive only the devices `create_sandbox_device` made for this session; without it, the Mac's own devices. Any stable name for the session, such as the agent's thread ID. It separates sessions of one account, not accounts."
+    }
 
   defp fields(:list) do
     %{
@@ -298,6 +369,35 @@ defmodule Tuist.Sandboxes.Schemas do
         lifetime()
         | description:
             "The new lifetime, in seconds from now, at most #{div(Sandbox.max_lifetime_seconds(), 3600)} hours. Omitted, the sandbox's current lifetime starts again."
+      }
+    }
+  end
+
+  defp fields(:simulators), do: %{}
+
+  defp fields(:create_simulator) do
+    %{device: device_input("The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.")}
+  end
+
+  defp fields(:delete_simulator), do: %{simulator_id: uuid()}
+
+  defp fields(:create_device) do
+    %{
+      sandbox_id: uuid(),
+      device:
+        device_input(
+          "The kind of device, by its device type's name, such as `iPhone 18 Pro`, as `list_sandbox_devices` names the Mac's devices."
+        )
+    }
+  end
+
+  defp fields(:delete_device) do
+    %{
+      sandbox_id: uuid(),
+      device: %Schema{
+        type: :string,
+        pattern: "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+        description: "The ID of a device `create_sandbox_device` made."
       }
     }
   end
@@ -335,6 +435,49 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
+  defp fields(:device_input) do
+    point = fn description -> %Schema{type: :number, minimum: 0, description: description} end
+
+    %{
+      sandbox_id: uuid(),
+      device: device_input("A booted device, by name or ID. Defaults to the booted one."),
+      input: %Schema{
+        type: :string,
+        enum: ["tap", "swipe", "type", "key", "button"],
+        description:
+          "`tap` (`x` and `y`, or an element's `id` or `label`), `swipe` (from `x`, `y` to `end_x`, `end_y`), `type` (`text`), `key` (`key`) or `button` (`button`)."
+      },
+      x: point.("Points from the left, as the accessibility tree's frames give them; not screenshot pixels."),
+      y: point.("Points from the top."),
+      end_x: point.("Where a swipe ends, in points from the left."),
+      end_y: point.("Where a swipe ends, in points from the top."),
+      id: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 200,
+        description: "Tap the element with this accessibility identifier."
+      },
+      label: %Schema{
+        type: :string,
+        minLength: 1,
+        maxLength: 200,
+        description: "Tap the element with this accessibility label."
+      },
+      text: %Schema{type: :string, minLength: 1, maxLength: 2000, description: "Text to type into the focused field."},
+      key: %Schema{
+        type: :integer,
+        minimum: 0,
+        maximum: 255,
+        description: "A HID usage code, such as 40 for Return or 42 for Backspace."
+      },
+      button: %Schema{type: :string, enum: ["home", "lock", "side-button", "siri", "apple-pay"]}
+    }
+  end
+
+  defp fields(:device_ui) do
+    %{sandbox_id: uuid(), device: device_input("A booted device, by name or ID. Defaults to the booted one.")}
+  end
+
   defp fields(:screenshot) do
     %{
       sandbox_id: uuid(),
@@ -347,16 +490,16 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
-  defp fields(:list_snapshot_builds) do
+  defp fields(:list_prebuilds) do
     %{
       page: %Schema{type: :integer, minimum: 1, maximum: 100_000},
       page_size: %Schema{type: :integer, minimum: 1, maximum: 100}
     }
   end
 
-  defp fields(:show_snapshot_build), do: %{build_id: %Schema{type: :string, format: "uuid"}}
+  defp fields(:show_prebuild), do: %{prebuild_id: %Schema{type: :string, format: "uuid"}}
 
-  defp fields(:create_snapshot_build) do
+  defp fields(:create_prebuild) do
     %{
       repository: repository_input(),
       platform: %Schema{
@@ -377,11 +520,18 @@ defmodule Tuist.Sandboxes.Schemas do
     %{sandbox_id: uuid()}
   end
 
-  defp required(action) when action in [:list, :analytics, :create, :list_snapshot_builds], do: [:account_handle]
-  defp required(:show_snapshot_build), do: [:account_handle, :build_id]
-  defp required(:create_snapshot_build), do: [:account_handle, :repository]
-  defp required(:boot_device), do: [:account_handle, :sandbox_id, :device]
+  defp required(action) when action in [:list, :analytics, :create, :list_prebuilds, :simulators], do: [:account_handle]
+
+  defp required(:create_simulator), do: [:account_handle, :device]
+  defp required(:delete_simulator), do: [:account_handle, :simulator_id]
+  defp required(:show_prebuild), do: [:account_handle, :prebuild_id]
+  defp required(:create_prebuild), do: [:account_handle, :repository]
+
+  defp required(action) when action in [:create_device, :boot_device, :delete_device],
+    do: [:account_handle, :sandbox_id, :device]
+
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
+  defp required(:device_input), do: [:account_handle, :sandbox_id, :input]
   defp required(_action), do: [:account_handle, :sandbox_id]
 
   def parameters(action) do
@@ -390,7 +540,7 @@ defmodule Tuist.Sandboxes.Schemas do
     schema.properties
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
-      location = if key in [:account_handle, :sandbox_id, :build_id], do: :path, else: :query
+      location = if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id], do: :path, else: :query
       {key, [in: location, type: type, required: key in schema.required]}
     end)
   end

@@ -255,6 +255,13 @@ jobs:
           rm -rf "$plain" && mkdir -p "$plain"
           cp -a _build/test/lib/tuist "$plain/"
           echo "dir=$plain" >> "$GITHUB_OUTPUT"
+      # Selection falls back to every test on a dirty checkout, and the setup
+      # can rewrite lockfiles without changing the code (mise drops lock
+      # metadata a newer mise recorded, deps.get can rewrite mix.lock), as in
+      # the test shards below.
+      - name: Ignore lockfile changes for coverage
+        if: steps.plain.outputs.dir != ''
+        run: git update-index --assume-unchanged ../mise.lock mix.lock
       # Pushes and pull requests plan only the tests coverage-based selection
       # picks (`selective_testing` in mix.exs); the nightly run plans every test
       # and gives them their checkpoint. A small selection gets fewer shards:

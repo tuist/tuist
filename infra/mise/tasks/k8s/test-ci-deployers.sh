@@ -1,0 +1,290 @@
+#!/usr/bin/env bash
+#MISE description="Check the GitHub Actions deployer RBAC and admission policies against a disposable API server"
+
+# Starts a throwaway etcd and kube-apiserver (envtest binaries from
+# $KUBEBUILDER_ASSETS), applies infra/k8s/mgmt/ci-deployers*.yaml with a
+# fixture that reproduces the live hazards (k8s-monitoring's alloy-operator
+# ServiceAccount with cluster-wide `*` on Secrets and RBAC, and a chart role
+# aggregating `pods/ephemeralcontainers` into `edit`), then acts as each
+# deployer. Each deployer is an x509 client certificate whose organizations are
+# exactly the groups the GitHub OIDC mapping gives that workflow, so RBAC and
+# the admission policies see the same userInfo they see in production.
+# Never point this at a real cluster: it uses no kubeconfig but its own.
+#
+#   KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)" \
+#     infra/mise/tasks/k8s/test-ci-deployers.sh
+
+set -euo pipefail
+
+: "${KUBEBUILDER_ASSETS:?set KUBEBUILDER_ASSETS to envtest binaries (setup-envtest use 1.36.0 -p path)}"
+ROOT="$(git rev-parse --show-toplevel)"
+work="$(mktemp -d)"
+pids=()
+cleanup() { for p in "${pids[@]}"; do kill -9 "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; rm -rf "$work"; }
+trap cleanup EXIT
+
+port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+etcd_port="$(port)"; peer_port="$(port)"; api_port="$(port)"
+
+cd "$work"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=test-ca -keyout ca.key -out ca.crt 2>/dev/null
+openssl genrsa -out sa.key 2048 2>/dev/null
+openssl rsa -in sa.key -pubout -out sa.pub 2>/dev/null
+# client <name> <CN> [O...]: a client certificate for one identity.
+client() {
+  local name="$1" cn="$2" subj; shift 2
+  subj="/CN=$cn"; for o in "$@"; do subj="$subj/O=$o"; done
+  openssl req -newkey rsa:2048 -nodes -subj "$subj" -keyout "$name.key" -out "$name.csr" 2>/dev/null
+  openssl x509 -req -in "$name.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 1 -out "$name.crt" 2>/dev/null
+}
+client admin admin system:masters
+
+"$KUBEBUILDER_ASSETS/etcd" --data-dir etcd --listen-client-urls "http://127.0.0.1:$etcd_port" \
+  --advertise-client-urls "http://127.0.0.1:$etcd_port" --listen-peer-urls "http://127.0.0.1:$peer_port" \
+  --initial-advertise-peer-urls "http://127.0.0.1:$peer_port" --initial-cluster "default=http://127.0.0.1:$peer_port" \
+  >etcd.log 2>&1 &
+pids+=($!)
+"$KUBEBUILDER_ASSETS/kube-apiserver" --etcd-servers "http://127.0.0.1:$etcd_port" \
+  --bind-address 127.0.0.1 --secure-port "$api_port" --cert-dir serving \
+  --client-ca-file ca.crt --authorization-mode RBAC \
+  --service-account-issuer https://kubernetes.default.svc --service-account-key-file sa.pub \
+  --service-account-signing-key-file sa.key --service-cluster-ip-range 10.0.0.0/24 \
+  --disable-admission-plugins ServiceAccount >apiserver.log 2>&1 &
+pids+=($!)
+
+kc() { # kc <identity> kubectl-args...
+  local who="$1"; shift
+  "$KUBEBUILDER_ASSETS/kubectl" --server "https://127.0.0.1:$api_port" --insecure-skip-tls-verify \
+    --client-certificate "$work/$who.crt" --client-key "$work/$who.key" "$@"
+}
+for _ in $(seq 120); do kc admin get --raw /readyz >/dev/null 2>&1 && break; sleep 0.5; done
+kc admin get --raw /readyz >/dev/null || { tail -20 apiserver.log; exit 1; }
+
+failures=0
+check() { # check <description> <expected> <actual>
+  if [[ "$2" == "$3" ]]; then echo "ok   $1"; else
+    echo "FAIL $1: expected $2, got $3"; failures=$((failures + 1))
+    [[ -s "$work/out" ]] && sed 's/^/     /' "$work/out" | tail -3
+  fi
+  : >"$work/out"
+}
+can() { local who="$1"; shift; kc "$who" auth can-i "$@" 2>/dev/null; } # can <identity> auth-can-i-args...
+# admits <identity> <manifest-file>: does the API server accept it (dry run)?
+admits() { if kc "$1" create --dry-run=server -f "$2" >"$work/out" 2>&1; then echo yes; else echo no; fi; }
+
+# --- Fixture: the cluster the manifests land on --------------------------------
+for ns in onepassword platform tuist-sandboxes kube-sensitive; do kc admin create namespace "$ns" >/dev/null; done
+# Schemaless stand-ins for the CRDs the checks name. Without one, `auth can-i`
+# answers "no" for an unknown type, so a deny check would pass vacuously.
+crd() { # crd <plural> <group> <Kind>
+  printf 'apiVersion: apiextensions.k8s.io/v1\nkind: CustomResourceDefinition\nmetadata: {name: %s.%s}\nspec:\n  group: %s\n  scope: Namespaced\n  names: {kind: %s, plural: %s}\n  versions: [{name: v1, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]\n---\n' \
+    "$1" "$2" "$2" "$3" "$1"
+}
+{
+  crd externalsecrets external-secrets.io ExternalSecret
+  crd secretstores external-secrets.io SecretStore
+  crd pushsecrets external-secrets.io PushSecret
+  crd certificates cert-manager.io Certificate
+  crd clusters postgresql.cnpg.io Cluster
+  crd objectstores barmancloud.cnpg.io ObjectStore
+  crd ciliumnetworkpolicies cilium.io CiliumNetworkPolicy
+} | kc admin apply -f - >/dev/null
+for _ in $(seq 60); do kc admin get secretstores.external-secrets.io -A >/dev/null 2>&1 && kc admin get ciliumnetworkpolicies.cilium.io -A >/dev/null 2>&1 && break; sleep 0.5; done
+kc admin apply -f - >/dev/null <<'EOF'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: test-edit-live-debug
+  labels: {rbac.authorization.k8s.io/aggregate-to-edit: "true"}
+rules:
+  - {apiGroups: [""], resources: ["pods/ephemeralcontainers"], verbs: ["get", "update", "patch"]}
+EOF
+sed 's/__NAMESPACE__/tuist-staging/g' "$ROOT/infra/k8s/mgmt/ci-deployers.yaml" | kc admin apply -f - >/dev/null
+kc admin apply -f "$ROOT/infra/k8s/mgmt/ci-deployers-staging.yaml" >/dev/null
+kc admin apply -f "$ROOT/infra/k8s/mgmt/ci-deployers-production.yaml" >/dev/null
+kc admin apply -f - >/dev/null <<'EOF'
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: k8s-monitoring-alloy-operator, namespace: observability}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: test-alloy-operator}
+rules:
+  - {apiGroups: [""], resources: ["secrets", "serviceaccounts"], verbs: ["*"]}
+  - {apiGroups: ["rbac.authorization.k8s.io"], resources: ["clusterroles", "clusterrolebindings"], verbs: ["*"]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: test-alloy-operator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: test-alloy-operator}
+subjects: [{kind: ServiceAccount, name: k8s-monitoring-alloy-operator, namespace: observability}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: pulse-0, namespace: observability}
+spec: {containers: [{name: pulse, image: pulse}]}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: tuist-macos-sandboxd, namespace: tuist-sandboxes}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: tuist-tuist-macos-sandbox-reader, namespace: tuist-sandboxes}
+rules: [{apiGroups: [""], resources: ["configmaps"], verbs: ["get"]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: tuist-tuist-macos-sandbox-reader, namespace: tuist-sandboxes}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: tuist-tuist-macos-sandbox-reader}
+subjects: [{kind: ServiceAccount, name: tuist-macos-sandboxd, namespace: tuist-sandboxes}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: tuist-macos-sandboxd-runners, namespace: tuist-sandboxes}
+spec:
+  selector: {matchLabels: {app: sandboxd}}
+  template:
+    metadata: {labels: {app: sandboxd}}
+    spec: {serviceAccountName: tuist-macos-sandboxd, containers: [{name: sandboxd, image: sandboxd}]}
+EOF
+
+# The identities GitHub OIDC gives each workflow (clusterclass-tuist.yaml).
+ci_identity() { client "$1" "github-actions:server-k8s-staging:$1.yml" github-actions "github-actions:workflow:$1.yml"; }
+declare -A scoped=(
+  [pulse-deployment]=observability [pulse-metric-split]=observability [slack-deployment]=slack
+  [noora-storybook-deployment]=noora [typesense-deployment]=typesense [mdm-deployment]=mdm
+  [tuist-ops-deployment]=tuist-ops [luft-server-deployment]=luft)
+for wf in "${!scoped[@]}" staging-sandbox-ownership server-deployment; do ci_identity "$wf"; done
+
+# --- Bound roles are explicit ------------------------------------------------------
+# This API server runs no aggregation controller, so an aggregated role would
+# look empty here while granting `admin` on a real cluster. Fail on the shape.
+kc admin get clusterroles,roles,clusterrolebindings,rolebindings -A -o json >"$work/rbac.json"
+check "roles bound to GitHub Actions groups: none aggregates, none is a built-in other than cluster-admin" "" "$(jq -r '
+  (.items | map(select(.kind == "ClusterRole" or .kind == "Role")
+    | {key: (.kind + "/" + (.metadata.namespace // "") + "/" + .metadata.name), value: (.aggregationRule != null)})
+    | from_entries) as $aggregated
+  | .items[] | select(.kind == "ClusterRoleBinding" or .kind == "RoleBinding")
+  | select(any(.subjects[]?; .kind == "Group" and (.name | startswith("github-actions:"))))
+  | (if .roleRef.kind == "ClusterRole" then "ClusterRole//" else "Role/" + .metadata.namespace + "/" end + .roleRef.name) as $role
+  | select((.roleRef.kind == "ClusterRole" and (.roleRef.name | IN("admin", "edit", "view")))
+      or $aggregated[$role] == true or (.roleRef.name == "cluster-admin" and .metadata.name != "tuist-ci-cluster-admin"))
+  | .metadata.name + " -> " + $role' "$work/rbac.json")"
+
+# --- No deployer below cluster-admin can take on another identity -----------------
+for wf in "${!scoped[@]}" staging-sandbox-ownership; do
+  ns="${scoped[$wf]:-tuist-sandboxes}"
+  check "$wf: impersonate ServiceAccounts in $ns" no "$(can "$wf" impersonate serviceaccounts -n "$ns")"
+  check "$wf: mint ServiceAccount tokens in $ns" no "$(can "$wf" create serviceaccounts --subresource=token -n "$ns")"
+  check "$wf: add ephemeral containers in $ns" no "$(can "$wf" patch pods --subresource=ephemeralcontainers -n "$ns")"
+  check "$wf: create SecretStores in $ns" no "$(can "$wf" create secretstores.external-secrets.io -n "$ns")"
+  check "$wf: create PushSecrets in $ns" no "$(can "$wf" create pushsecrets.external-secrets.io -n "$ns")"
+  check "$wf: write RoleBindings in $ns" no "$(can "$wf" create rolebindings.rbac.authorization.k8s.io -n "$ns")"
+  check "$wf: write ClusterRoleBindings" no "$(can "$wf" create clusterrolebindings.rbac.authorization.k8s.io)"
+  check "$wf: read Secrets outside its namespace" no "$(can "$wf" get secrets -n kube-sensitive)"
+done
+
+# The proven escalation: impersonate the operator and bind cluster-admin.
+if kc pulse-deployment --as system:serviceaccount:observability:k8s-monitoring-alloy-operator \
+    create clusterrolebinding escalate --clusterrole cluster-admin --user attacker --dry-run=server >/dev/null 2>&1; then
+  check "pulse-deployment: bind cluster-admin as alloy-operator" denied admitted
+else
+  check "pulse-deployment: bind cluster-admin as alloy-operator" denied denied
+fi
+if kc pulse-deployment -n observability patch pod pulse-0 --subresource ephemeralcontainers --type merge \
+    -p '{"spec":{"ephemeralContainers":[{"name":"x","image":"busybox","securityContext":{"privileged":true}}]}}' \
+    --dry-run=server >/dev/null 2>&1; then
+  check "pulse-deployment: privileged ephemeral container in pulse-0" denied admitted
+else
+  check "pulse-deployment: privileged ephemeral container in pulse-0" denied denied
+fi
+
+# --- The deployers can still deploy their charts ------------------------------------
+for wf in "${!scoped[@]}"; do
+  ns="${scoped[$wf]}"
+  for r in deployments.apps statefulsets.apps cronjobs.batch jobs.batch secrets configmaps services \
+      serviceaccounts persistentvolumeclaims ingresses.networking.k8s.io networkpolicies.networking.k8s.io \
+      poddisruptionbudgets.policy externalsecrets.external-secrets.io certificates.cert-manager.io \
+      clusters.postgresql.cnpg.io objectstores.barmancloud.cnpg.io ciliumnetworkpolicies.cilium.io; do
+    check "$wf: create $r in $ns" yes "$(can "$wf" create "$r" -n "$ns")"
+  done
+  check "$wf: read pod logs in $ns" yes "$(can "$wf" get pods --subresource=log -n "$ns")"
+done
+check "server-deployment: cluster-admin" yes "$(can server-deployment '*' '*')"
+
+# --- Secrets: readable only where the namespace holds nothing else -------------------
+# observability also holds k8s-monitoring's Secrets (its Helm release state);
+# Pulse keeps its own release state in ConfigMaps and may only create Secrets.
+for wf in "${!scoped[@]}"; do
+  ns="${scoped[$wf]}"
+  if [[ "$ns" == observability ]]; then want=no; else want=yes; fi
+  for verb in get list watch; do
+    check "$wf: $verb Secrets in $ns" "$want" "$(can "$wf" "$verb" secrets -n "$ns")"
+  done
+done
+check "tuist-ci-namespace-secrets is never bound in observability" "" "$(jq -r '.items[]
+  | select(.kind == "RoleBinding" and .metadata.namespace == "observability" and .roleRef.name == "tuist-ci-namespace-secrets")
+  | .metadata.name' "$work/rbac.json")"
+pod() { # pod <file> <name> <pod-spec-json>
+  printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"%s","namespace":"observability"},"spec":%s}' "$2" "$3" >"$work/$1"
+}
+c='"containers":[{"name":"c","image":"busybox"'
+pod own.json pulse-probe "{$c}],\"volumes\":[{\"name\":\"a\",\"secret\":{\"secretName\":\"pulse-auth\"}}]}"
+pod helm-volume.json pulse-probe "{$c}],\"volumes\":[{\"name\":\"a\",\"secret\":{\"secretName\":\"sh.helm.release.v1.k8s-monitoring.v1\"}}]}"
+pod projected.json pulse-probe "{$c}],\"volumes\":[{\"name\":\"a\",\"projected\":{\"sources\":[{\"secret\":{\"name\":\"alloy-credentials\"}}]}}]}"
+pod env.json pulse-probe "{$c,\"env\":[{\"name\":\"X\",\"valueFrom\":{\"secretKeyRef\":{\"name\":\"alloy-credentials\",\"key\":\"k\"}}}]}]}"
+pod envfrom.json pulse-probe "{$c,\"envFrom\":[{\"secretRef\":{\"name\":\"alloy-credentials\"}}]}]}"
+check "pulse-deployment: pod reading its own Secret" yes "$(admits pulse-deployment "$work/own.json")"
+check "pulse-deployment: pod mounting k8s-monitoring's Helm Secret" no "$(admits pulse-deployment "$work/helm-volume.json")"
+check "pulse-deployment: pod projecting another Secret" no "$(admits pulse-deployment "$work/projected.json")"
+check "pulse-metric-split: pod with another Secret in env" no "$(admits pulse-metric-split "$work/env.json")"
+check "pulse-metric-split: pod with another Secret in envFrom" no "$(admits pulse-metric-split "$work/envfrom.json")"
+
+# --- ExternalSecrets name only the namespace's own 1Password items --------------------
+es() { # es <file> <namespace> <name> <spec-json>
+  printf '{"apiVersion":"external-secrets.io/v1","kind":"ExternalSecret","metadata":{"name":"%s","namespace":"%s"},"spec":%s}' \
+    "$3" "$2" "$4" >"$work/$1"
+}
+store='"secretStoreRef":{"kind":"ClusterSecretStore","name":"onepassword"}'
+es own.json slack slack-runtime "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"SLACK_INVITATION_APP/admin-password\"}}],\"dataFrom\":[{\"extract\":{\"key\":\"SLACK_INVITATION_APP\"}}]}"
+es kubeconfig.json slack slack-runtime "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
+es other-app.json slack slack-runtime "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"MDM\"}}]}"
+es find.json slack slack-runtime "{$store,\"dataFrom\":[{\"find\":{\"name\":{\"regexp\":\".*\"}}}]}"
+es generator.json slack slack-runtime "{$store,\"dataFrom\":[{\"extract\":{\"key\":\"SLACK_INVITATION_APP\"},\"sourceRef\":{\"generatorRef\":{\"apiVersion\":\"generators.external-secrets.io/v1alpha1\",\"kind\":\"Webhook\",\"name\":\"x\"}}}]}"
+es prefix.json slack slack-runtime "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"SLACK_INVITATION_APP_X/password\"}}]}"
+es pulse-own.json observability pulse-credentials "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"PULSE_TOKEN/password\"}}]}"
+es pulse-vault.json observability pulse-credentials "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
+es noora.json noora noora "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"SLACK_INVITATION_APP/x\"}}]}"
+es server.json tuist-staging server "{$store,\"data\":[{\"secretKey\":\"a\",\"remoteRef\":{\"key\":\"kubeconfig: tuist-staging\"}}]}"
+check "slack-deployment: ExternalSecret of its own item" yes "$(admits slack-deployment "$work/own.json")"
+check "slack-deployment: ExternalSecret of the admin kubeconfig" no "$(admits slack-deployment "$work/kubeconfig.json")"
+check "slack-deployment: ExternalSecret extracting another app's item" no "$(admits slack-deployment "$work/other-app.json")"
+check "slack-deployment: ExternalSecret with find" no "$(admits slack-deployment "$work/find.json")"
+check "slack-deployment: ExternalSecret with a generator" no "$(admits slack-deployment "$work/generator.json")"
+check "slack-deployment: ExternalSecret of an item sharing its prefix" no "$(admits slack-deployment "$work/prefix.json")"
+check "pulse-deployment: ExternalSecret of its own item" yes "$(admits pulse-deployment "$work/pulse-own.json")"
+check "pulse-deployment: ExternalSecret of the admin kubeconfig" no "$(admits pulse-deployment "$work/pulse-vault.json")"
+check "noora-storybook-deployment: any ExternalSecret" no "$(admits noora-storybook-deployment "$work/noora.json")"
+check "server-deployment: ExternalSecret is not limited" yes "$(admits server-deployment "$work/server.json")"
+
+# --- The sandbox ownership repair stays metadata-only -----------------------------------
+patch_admitted() { # patch_admitted <kind/name> <json-patch>
+  if kc staging-sandbox-ownership -n tuist-sandboxes patch "$1" --type json -p "$2" --dry-run=server >"$work/out" 2>&1; then echo yes; else echo no; fi
+}
+label='[{"op":"add","path":"/metadata/labels","value":{"app.kubernetes.io/managed-by":"Helm"}}]'
+check "sandbox ownership: label the DaemonSet" yes "$(patch_admitted daemonset/tuist-macos-sandboxd-runners "$label")"
+check "sandbox ownership: label the ServiceAccount" yes "$(patch_admitted serviceaccount/tuist-macos-sandboxd "$label")"
+check "sandbox ownership: label the Role" yes "$(patch_admitted role/tuist-tuist-macos-sandbox-reader "$label")"
+check "sandbox ownership: label the RoleBinding" yes "$(patch_admitted rolebinding/tuist-tuist-macos-sandbox-reader "$label")"
+check "sandbox ownership: change the DaemonSet image" no "$(patch_admitted daemonset/tuist-macos-sandboxd-runners \
+  '[{"op":"replace","path":"/spec/template/spec/containers/0/image","value":"evil"}]')"
+check "sandbox ownership: widen the Role" no "$(patch_admitted role/tuist-tuist-macos-sandbox-reader \
+  '[{"op":"replace","path":"/rules/0/resources","value":["secrets"]}]')"
+check "sandbox ownership: add a RoleBinding subject" no "$(patch_admitted rolebinding/tuist-tuist-macos-sandbox-reader \
+  '[{"op":"add","path":"/subjects/-","value":{"kind":"User","name":"attacker","apiGroup":"rbac.authorization.k8s.io"}}]')"
+check "sandbox ownership: create a pod" no "$(can staging-sandbox-ownership create pods -n tuist-sandboxes)"
+
+if (( failures > 0 )); then echo "FAIL: $failures check(s)"; exit 1; fi
+echo "PASS: CI deployers stay within their scope"

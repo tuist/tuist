@@ -427,40 +427,6 @@ defmodule TuistWeb.API.CacheControllerTest do
              ]
     end
 
-    test "warns earlier CLIs that the legacy cache nodes they are handed shut down", %{conn: conn} do
-      # Given
-      stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
-      stub(Tuist.Environment, :cache_endpoints, fn -> ["https://default.tuist.dev"] end)
-      user = AccountsFixtures.user_fixture()
-      account = Accounts.get_account_from_user(user)
-      KuraFixtures.active_server_fixture(account, url: "https://kura-cache.example.com")
-
-      request = fn feature_flags ->
-        conn
-        |> Authentication.put_current_user(user)
-        |> Headers.put_cli_version("4.208.0")
-        |> Headers.put_client_feature_flags(feature_flags)
-        |> get(~p"/api/cache/endpoints?account_handle=#{account.name}")
-      end
-
-      warnings = fn conn ->
-        case get_resp_header(conn, "x-tuist-warnings") do
-          [header] -> header |> Base.decode64!() |> JSON.decode!()
-          [] -> []
-        end
-      end
-
-      # When
-      legacy = request.([])
-      kura = request.(["kura"])
-
-      # Then
-      assert json_response(legacy, :ok)["endpoints"] == ["https://default.tuist.dev"]
-      assert Enum.any?(warnings.(legacy), &(&1 =~ "legacy cache servers that shut down on January 15, 2027"))
-      assert json_response(kura, :ok)["endpoints"] == ["https://kura-cache.example.com"]
-      refute Enum.any?(warnings.(kura), &(&1 =~ "legacy cache servers"))
-    end
-
     test "hands earlier clients the stable Kura hostname for accounts moved off the legacy cache nodes", %{conn: conn} do
       # Given
       stub(Tuist.Environment, :tuist_hosted?, fn -> true end)
@@ -490,7 +456,6 @@ defmodule TuistWeb.API.CacheControllerTest do
       # Then
       stable = "https://#{String.downcase(moved.name)}.cache.tuist.dev"
       assert json_response(legacy, :ok) == %{"endpoints" => [stable], "provisioning" => false}
-      assert get_resp_header(legacy, "x-tuist-warnings") == []
       assert json_response(kura_flag, :ok)["endpoints"] == [stable]
       assert json_response(current, :ok)["endpoints"] == ["https://kura-cache.example.com"]
       assert json_response(unflagged, :ok)["endpoints"] == ["https://default.tuist.dev"]
@@ -771,6 +736,44 @@ defmodule TuistWeb.API.CacheControllerTest do
       assert claims["cache_origin"] == "SG"
       assert claims["cache_grants"]["project"]["read"] == [handle]
       assert claims["cache_grants"]["project"]["write"] == [handle]
+    end
+
+    test "a non-refreshable account token's cache token never outlives it" do
+      # Given
+      user = AccountsFixtures.user_fixture(preload: [:account])
+      organization = AccountsFixtures.organization_fixture(creator: user, preload: [:account])
+      account = organization.account
+      ci = %{"type" => "account", "scopes" => ["ci"], "all_projects" => true}
+
+      mint = fn resource, claims, ttl_seconds ->
+        {:ok, credential, _claims} = Tuist.Guardian.encode_and_sign(resource, claims, ttl: {ttl_seconds, :second})
+
+        build_conn()
+        |> put_req_header("authorization", "Bearer " <> credential)
+        |> post(~p"/api/cache/token")
+        |> json_response(200)
+      end
+
+      # When: an exchanged token with five minutes left, such as a repository
+      # Mac's boot credential.
+      %{"token" => token, "expires_in" => expires_in} = mint.(account, ci, 300)
+
+      # Then
+      assert expires_in in 299..300
+      {:ok, claims} = Tuist.CacheGuardian.decode_and_verify(token)
+      assert (claims["exp"] - System.system_time(:second)) in 298..300
+      assert claims["cache_grants"]["account"]["write"] == [account.name]
+
+      # Near its end it still lasts past the 60 seconds before expiry at which
+      # clients exchange again, so it is never stale on arrival.
+      assert %{"expires_in" => 120} = mint.(account, ci, 30)
+
+      # One that outlives the cache token's lifetime gets all of it.
+      assert %{"expires_in" => 1800} = mint.(account, ci, 3600)
+
+      # A user's session refreshes every few minutes and keeps the full lifetime.
+      assert %{"expires_in" => 1800} = mint.(user, %{}, 300)
+      assert %{"expires_in" => 1800} = mint.(account, Map.put(ci, "user_id", user.id), 300)
     end
 
     test "narrows the grants to the full handle it is given", %{conn: conn} do

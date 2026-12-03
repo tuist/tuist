@@ -31,12 +31,24 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   before its disks are saved.
 
   A Mac created for a repository (`Sandbox.repository`) starts the command
-  that signs its compilation cache proxy in (`Devices.boot_in_background/1`)
-  as `:repository_mac`, with the same CI preset as its snapshot's build. Its
-  creator's cache access does not bound it: the `create_sandbox` MCP tool's
-  callers (OAuth clients and Claude Code sessions) hold only the `mcp`
-  preset, and the proxy needs the account's cache for every session's first
-  build. Only the server starts commands as it.
+  that signs its compilation cache proxy in (`Devices.boot_in_background/2`)
+  as `{:repository_mac, created_by}`. Whoever may create a sandbox can also
+  run commands in it and read that credential, so through the API it gets
+  what its creator's own command would: the CI preset only when they may
+  write the account's cache, and only on their projects. Otherwise an
+  account token limited to sandboxes could take the whole account's cache,
+  previews and reports. A Mac the `create_sandbox` MCP tool creates for a
+  user (`{:mcp_user, subject}`, an `mcp` credential they granted or claimed,
+  which holds no cache access itself) gets the CI preset its snapshot was
+  built with, so every session's first build reaches the cache. Each
+  issuance is logged with the creator, the only record of whose access the
+  Mac's proxy holds. Only the server starts commands as it.
+
+  Every command in a plain sandbox shares one guest user and home, so the
+  sandbox's `guest_grant` (`creator_grant/2`) caps every command's
+  credential, and only callers covering it reach inside (`guest_access?/2`):
+  otherwise a token limited to sandboxes would read the session another
+  member's command stored, or plant code their next command runs.
   """
 
   import Ecto.Query
@@ -55,6 +67,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   @prefix "tuist-sandbox-"
   @salt "sandbox command identity"
   @read_scopes ["account:cache:read", "project:cache:read"]
+  @no_grant %{"scopes" => []}
   # Commands run for at most six hours; the token's own expiry is the command's deadline.
   @max_age_seconds 7 * 3600
 
@@ -68,7 +81,12 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
       env = Sandboxes.tuist_env(account, sandbox)
 
-      case grant(subject, account) do
+      # A snapshot builder serves no members, so nothing caps its grant.
+      guest = if Sandboxes.member_sandbox?(sandbox), do: guest_grant(sandbox, subject)
+      grant = subject |> grant(account) |> within(guest)
+      log_repository_mac_grant(subject, sandbox, grant)
+
+      case grant do
         nil -> env
         grant -> Map.put(env, "TUIST_OIDC_TOKEN", sign(command, grant))
       end
@@ -77,13 +95,138 @@ defmodule Tuist.Sandboxes.CommandCredentials do
     end
   end
 
+  @doc """
+  The grant a member sandbox's guest may ever hold, which `Query.run(:create)`
+  stores as `guest_grant` when `created_by` creates it: what its creator's own
+  command would get (`{:repository_mac, created_by}` for a repository's Mac).
+  Commands share one guest user, a home directory and `bash -l`, so a
+  credential one caller's command stores, or code one caller plants, reaches
+  every later caller. Every command's credential is therefore capped at it,
+  and only callers whose own access covers it reach inside (`guest_access?/3`).
+  """
+  def creator_grant(created_by, %Account{} = account),
+    do: Map.put_new(grant(created_by, account) || @no_grant, "all_projects", false)
+
+  @doc """
+  Whether `subject` may run code in, or read or hand files to, the guest of
+  member sandbox `sandbox`: account administrators always, as for
+  integration sandboxes; anyone else only when their own cache access covers
+  the sandbox's `guest_grant`, so they can take nothing from it they don't
+  hold. `subject` is `{:mcp_user, subject}` for a user acting through MCP,
+  whose Macs boot with the snapshot's CI grant.
+  A sandbox created before the grant was stored takes the first caller's.
+  """
+  def guest_access?(subject, %Sandbox{} = sandbox) do
+    %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
+
+    Authorization.authorize(:account_update, plain(subject), account) == :ok or
+      covers?(caller_grant(subject, account), guest_grant(sandbox, subject))
+  end
+
+  defp plain({:mcp_user, subject}), do: subject
+  defp plain(subject), do: subject
+
+  defp caller_grant({:mcp_user, _subject} = subject, account), do: creator_grant({:repository_mac, subject}, account)
+  defp caller_grant(subject, account), do: creator_grant(subject, account)
+
+  # Set once, atomically: the first caller of a sandbox created before
+  # `guest_grant` existed fixes it.
+  defp guest_grant(%Sandbox{guest_grant: %{} = grant}, _subject), do: grant
+
+  defp guest_grant(%Sandbox{} = sandbox, subject) do
+    %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
+    first = caller_grant(guest_subject(subject), account)
+
+    Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id and is_nil(s.guest_grant)), set: [guest_grant: first])
+    Repo.one!(from(s in Sandbox, where: s.id == ^sandbox.id, select: s.guest_grant)) || first
+  end
+
+  defp guest_subject({:repository_mac, created_by}), do: created_by
+  defp guest_subject(subject), do: subject
+
+  # Whether a holder of `held` can do everything `wanted` allows. A write
+  # scope also allows its read.
+  defp covers?(held, wanted) do
+    held_scopes = scopes(held)
+
+    Enum.all?(scopes(wanted), &(&1 in held_scopes)) and
+      (scopes(wanted) == [] or projects_cover?(held, wanted))
+  end
+
+  defp projects_cover?(%{"all_projects" => true}, _wanted), do: true
+  defp projects_cover?(_held, %{"all_projects" => true}), do: false
+
+  defp projects_cover?(held, wanted),
+    do: Enum.all?(Map.get(wanted, "project_ids", []), &(&1 in Map.get(held, "project_ids", [])))
+
+  defp scopes(grant) do
+    expanded = grant |> Map.get("scopes", []) |> AccountToken.expand_scopes()
+
+    Enum.uniq(
+      expanded ++
+        for(scope <- expanded, String.ends_with?(scope, ":write"), do: String.replace_suffix(scope, ":write", ":read"))
+    )
+  end
+
+  # A command's grant, capped at its sandbox's guest grant.
+  defp within(nil, _guest), do: nil
+  defp within(grant, nil), do: grant
+
+  defp within(grant, guest) do
+    cond do
+      covers?(guest, grant) ->
+        grant
+
+      covers?(grant, guest) ->
+        if scopes(guest) == [], do: nil, else: Map.take(guest, ["all_projects", "project_ids", "scopes"])
+
+      true ->
+        shared_grant(grant, guest)
+    end
+  end
+
+  defp shared_grant(grant, guest) do
+    guest_scopes = scopes(guest)
+    shared = grant |> Map.get("scopes") |> AccountToken.expand_scopes() |> Enum.filter(&(&1 in guest_scopes))
+
+    if shared == [], do: nil, else: Map.put(shared_projects(grant, guest), "scopes", shared)
+  end
+
+  defp shared_projects(%{"all_projects" => true}, %{"all_projects" => true}), do: %{"all_projects" => true}
+  defp shared_projects(%{"all_projects" => true}, guest), do: %{"project_ids" => Map.get(guest, "project_ids", [])}
+  defp shared_projects(grant, %{"all_projects" => true}), do: %{"project_ids" => Map.get(grant, "project_ids", [])}
+
+  defp shared_projects(grant, guest),
+    do: %{"project_ids" => Enum.filter(grant["project_ids"] || [], &(&1 in (guest["project_ids"] || [])))}
+
   defp credentialed?(:snapshot_build, sandbox), do: snapshot_builder?(sandbox)
 
-  defp credentialed?(:repository_mac, %Sandbox{platform: :darwin, repository: repository} = sandbox),
+  defp credentialed?({:repository_mac, _created_by}, %Sandbox{platform: :darwin, repository: repository} = sandbox),
     do: is_binary(repository) and Sandboxes.member_sandbox?(sandbox)
 
-  defp credentialed?(:repository_mac, _sandbox), do: false
+  defp credentialed?({:repository_mac, _created_by}, _sandbox), do: false
   defp credentialed?(_subject, sandbox), do: Sandboxes.member_sandbox?(sandbox)
+
+  defp log_repository_mac_grant({:repository_mac, created_by}, sandbox, grant) do
+    issued =
+      case grant do
+        nil -> "no cache credential"
+        %{"scopes" => scopes} = grant -> "cache credential #{Enum.join(scopes, ",")} on #{grant_projects(grant)}"
+      end
+
+    {via, subject} =
+      case created_by do
+        {:mcp_user, subject} -> {" through MCP", subject}
+        subject -> {"", subject}
+      end
+
+    Sandboxes.log_guest_action(sandbox, "repository Mac boot #{issued} for its creator#{via}", subject)
+  end
+
+  defp log_repository_mac_grant(_subject, _sandbox, _grant), do: :ok
+
+  defp grant_projects(%{"all_projects" => true}), do: "all projects"
+  defp grant_projects(%{"project_ids" => project_ids}), do: "projects #{Enum.join(project_ids, ",")}"
 
   # A builder has its build's id (`DiskSnapshots.start_build/3`).
   defp snapshot_builder?(%Sandbox{id: id, agent_environment_id: agent_environment_id}),
@@ -95,8 +238,10 @@ defmodule Tuist.Sandboxes.CommandCredentials do
           )
         )
 
-  defp grant(builder, _account) when builder in [:snapshot_build, :repository_mac],
-    do: %{"all_projects" => true, "scopes" => [AccountToken.ci_scope()]}
+  defp grant(:snapshot_build, _account), do: %{"all_projects" => true, "scopes" => [AccountToken.ci_scope()]}
+
+  defp grant({:repository_mac, {:mcp_user, _subject}}, account), do: grant(:snapshot_build, account)
+  defp grant({:repository_mac, created_by}, account), do: grant(created_by, account)
 
   defp grant(subject, %Account{} = account) do
     cond do

@@ -154,10 +154,17 @@ log "Step 2/13: install Cilium (CNI must be first)"
 helm repo add cilium https://helm.cilium.io >/dev/null 2>&1 || true
 helm repo update cilium >/dev/null
 
+# cilium-values-<env>.yaml layers env-only values, the same way
+# .github/workflows/cilium-apply.yml does for existing clusters.
+CILIUM_ENV_VALUES=()
+if [ -f "$BOOTSTRAP_DIR/cilium-values-${ENV}.yaml" ]; then
+  CILIUM_ENV_VALUES=(-f "$BOOTSTRAP_DIR/cilium-values-${ENV}.yaml")
+fi
 KUBECONFIG="$WL_KUBECONFIG" helm upgrade --install cilium cilium/cilium \
   --version 1.18.7 \
   --namespace kube-system \
   -f "$BOOTSTRAP_DIR/cilium-values.yaml" \
+  ${CILIUM_ENV_VALUES[@]+"${CILIUM_ENV_VALUES[@]}"} \
   --set "k8sServiceHost=${API_HOST}" \
   --set "k8sServicePort=${API_PORT}"
 # Don't --wait here: hubble-relay (a Deployment) can't schedule

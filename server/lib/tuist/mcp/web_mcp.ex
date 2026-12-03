@@ -231,8 +231,9 @@ defmodule Tuist.MCP.WebMCP do
       Tools.ListSandboxes,
       Tools.GetSandbox,
       Tools.GetSandboxAnalytics,
-      Tools.ListRepositorySnapshotBuilds,
-      Tools.GetRepositorySnapshotBuild
+      Tools.ListSimulators,
+      Tools.ListPrebuilds,
+      Tools.GetPrebuild
     ]
 
   defp page_tools("account-tokens", _build_system), do: [Tools.ListAccountTokens, Tools.GetAccountToken]

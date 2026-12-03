@@ -3,8 +3,10 @@ package sandbox
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -779,6 +781,16 @@ func TestUnsyncedPauseArchivesOnlyWithItsMemory(t *testing.T) {
 }
 
 func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
+	testArchiveWithLazyDisks(t, nil)
+}
+
+// A sealed archive restores the same ways, holds none of the guest's bytes
+// in the clear, and opens only with its own key and ID.
+func TestSealedArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
+	testArchiveWithLazyDisks(t, &protocol.ArchiveSeal{Key: bytes.Repeat([]byte{7}, 32), ID: "2/9f1c"})
+}
+
+func testArchiveWithLazyDisks(t *testing.T, seal *protocol.ArchiveSeal) {
 	if !fakevm.UserfaultfdSupported() {
 		t.Skip("this kernel has no unprivileged userfaultfd")
 	}
@@ -806,6 +818,14 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Incompressible, so an unsealed object holds it as written.
+	marker := make([]byte, 4096)
+	if _, err := rand.Read(marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.WriteAt(marker, 8<<20); err != nil {
+		t.Fatal(err)
+	}
 	workspace.Close()
 	if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "src", SyncDisks: true}); err != nil {
 		t.Fatal(err)
@@ -814,13 +834,21 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 	wantRootfs, _ := os.ReadFile(filepath.Join(root, "rootfs.ext4"))
 
 	archiveArgs := archiveArgs(server, "src")
-	archiveArgs.Memory, archiveArgs.LazyDisks = true, true
+	archiveArgs.Memory, archiveArgs.LazyDisks, archiveArgs.Seal = true, true, seal
 	res, err := h.m.Archive(ctx, archiveArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !res.LazyDisks || res.TailOffset <= 0 {
 		t.Fatalf("archive result %+v does not describe lazy disks", res)
+	}
+	if res.Sealed != (seal != nil) {
+		t.Fatalf("archive result says sealed %v for seal %v", res.Sealed, seal != nil)
+	}
+	// What the guest wrote is in an unsealed object and nowhere in a
+	// sealed one.
+	if found := bytes.Contains(store.object(), marker[:256]); found != (seal == nil) {
+		t.Fatalf("the workspace's bytes in the object: %v, sealed: %v", found, seal != nil)
 	}
 	// The disk stream holds the kernel, the VM state and the indexes, not
 	// the disks.
@@ -830,7 +858,23 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 	if err := h.m.Delete(ctx, "src"); err != nil {
 		t.Fatal(err)
 	}
-	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256, LazyDisks: true}
+	source := &protocol.ArchiveSource{URL: server.URL + "/archive", Bytes: res.Bytes, SHA256: res.SHA256, TailOffset: res.TailOffset, TailSHA256: res.TailSHA256, LazyDisks: true, Seal: seal}
+	if seal != nil {
+		otherKey := *seal
+		otherKey.Key = bytes.Repeat([]byte{8}, 32)
+		otherID := *seal
+		otherID.ID = "3/9f1c"
+		for name, wrong := range map[string]*protocol.ArchiveSeal{"no seal": nil, "another key": &otherKey, "another ID": &otherID} {
+			bad := *source
+			bad.Seal = wrong
+			restore := args
+			restore.SandboxID, restore.FromArchive = "wrong", &bad
+			_, err := node("zen5").m.Create(ctx, restore)
+			if !errors.Is(err, archive.ErrInvalid) {
+				t.Fatalf("a sealed archive restored with %s: %v, want archive.ErrInvalid", name, err)
+			}
+		}
+	}
 
 	// "stuck" is a guest that never answers once its memory loaded: its
 	// synced disks cold boot instead.
@@ -883,6 +927,9 @@ func TestArchiveWithLazyDisksRestoresTheirDisks(t *testing.T) {
 		}
 	}
 
+	if seal != nil {
+		return
+	}
 	// A daemon that does not know the archive has lazy disks finds no disks
 	// in its stream and refuses it.
 	old := node("zen5")
@@ -1089,5 +1136,90 @@ func TestToolsDriveTravelsWithTheSandbox(t *testing.T) {
 		if call.Path == "/drives/tools" {
 			t.Error("a sandbox without the drive must not attach one")
 		}
+	}
+}
+
+// newc writes an uncompressed newc cpio archive of regular files, the format
+// of the template's initramfs.
+func newc(files ...[2]string) []byte {
+	var b strings.Builder
+	pad := func(n int) { b.WriteString("\x00\x00\x00"[:(4-n%4)%4]) }
+	for i, f := range append(files, [2]string{"TRAILER!!!", ""}) {
+		h := fmt.Sprintf("070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
+			i+1, 0o100644, 0, 0, 1, 0, len(f[1]), 0, 0, 0, 0, len(f[0])+1, 0)
+		b.WriteString(h + f[0] + "\x00")
+		pad(len(h) + len(f[0]) + 1)
+		b.WriteString(f[1])
+		pad(len(f[1]))
+	}
+	return []byte(b.String())
+}
+
+// With TOOLS_PMEM the tools drive is a read-only virtio-pmem device instead of
+// a block drive, in the template build and in cold boots, but only for an
+// initramfs whose sbx-boot looks for one: an older one would boot without
+// its binaries. The marker counts only as a file name, not inside a file.
+func TestToolsDriveAsPmem(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name   string
+		initrd []byte
+		pmem   bool
+	}{
+		{"marked", newc([2]string{"init", "sbx-boot"}, [2]string{template.PmemMarker, ""}), true},
+		{"older", newc([2]string{"init", "sbx-boot " + template.PmemMarker + "\x00"}), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.m.builder.ToolsDrive = true
+			h.m.builder.ToolsPmem = true
+			if err := os.WriteFile(filepath.Join(h.tmplDir, template.InitrdFile), c.initrd, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(h.tmplDir, template.ToolsFile), []byte("guest binaries"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			checkBoot := func(inst *fakevm.Instance, what string) {
+				t.Helper()
+				var pmem, drive bool
+				for _, call := range inst.Calls() {
+					switch {
+					case call.Method == http.MethodPut && call.Path == "/pmem/tools":
+						pmem = true
+						if call.Body["read_only"] != true || call.Body["path_on_host"] == nil || call.Body["root_device"] == true {
+							t.Errorf("%s: pmem %v", what, call.Body)
+						}
+					case call.Method == http.MethodPut && call.Path == "/drives/tools":
+						drive = true
+					}
+				}
+				if pmem != c.pmem || drive == c.pmem {
+					t.Errorf("%s: pmem %v, block drive %v", what, pmem, drive)
+				}
+			}
+			h.create(t, "source", 1)
+			checkBoot(h.launcher.Instances()[0], "template build")
+			meta, err := os.ReadFile(filepath.Join(h.tmplDir, "shapes", "2x4096", template.MetadataFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var shape template.Metadata
+			if err := json.Unmarshal(meta, &shape); err != nil || shape.ToolsPmem != c.pmem || !shape.ToolsDrive {
+				t.Errorf("shape metadata %s", meta)
+			}
+			if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromDiskSnapshot: "snap1"}); err != nil {
+				t.Fatal(err)
+			}
+			checkBoot(h.launcher.Last(), "clone's cold boot")
+		})
 	}
 }

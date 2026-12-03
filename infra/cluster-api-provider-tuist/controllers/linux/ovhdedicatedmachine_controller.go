@@ -124,6 +124,11 @@ type OVHDedicatedMachineReconciler struct {
 	// certificates the hidden tuist-diag user accepts (host_ssh.go). Empty
 	// removes that login from hosts that have it.
 	HostSSHCAPublicKey string
+
+	// KataExtraEnableAnnotations is the manager's
+	// --kata-extra-enable-annotations (KataExtraEnableAnnotations on
+	// linuxCloudInitOptions).
+	KataExtraEnableAnnotations []string
 	// HostSSHRunScript is the test seam for the host SSH repair.
 	HostSSHRunScript func(context.Context, *infrav1.OVHDedicatedMachine, string) error
 }
@@ -458,6 +463,8 @@ func (r *OVHDedicatedMachineReconciler) hostOptions(machine *infrav1.OVHDedicate
 		KataBlockRootfs: machine.Spec.KataBlockRootfs,
 		BootstrapUser:   ovhBootstrapUser,
 		InstanceType:    ovhInstanceType,
+
+		KataExtraEnableAnnotations: r.KataExtraEnableAnnotations,
 	}
 }
 

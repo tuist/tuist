@@ -115,6 +115,9 @@ spec:
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
     {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}
     {{- if hasKey $autoscaling "holdRecentPeak" }}
@@ -354,17 +357,49 @@ and pull it before the deploy that moves the pool. A pool whose Xcode pins an
 {{- fail (printf "rackFleet.runners.guestShapes.%s is smaller than the pool's %d milli / %d MB; a guest must be at least the shape it serves" $defaultShapeKey (int $podCPU) (int $podMem)) }}
 {{- end }}
 {{- end }}
+{{- /*
+A line with a candidate image (`tuist.macosRunnerCandidateImage`) renders a
+second pool on the default shape beside its own, `…-<line>-candidate`, which
+only accounts on the `runner_image_candidate_rollout` flag dispatch to
+(`Tuist.Runners.Dispatch`). It keeps the line's labels, so while the release's
+announcement names its image for the line, tart-kubelet ranks it in the line's
+golden budget slot, kept beside the image the line's own pool still runs. It
+adds `tuist.dev/runner-image-candidate`,
+which the staging gate skips, and not `tuist.dev/macos-sandbox-template`, since
+sandboxes never boot it. It keeps at most one warm runner, the line's
+own floor capped at one, and learns none: a learned floor kept 8 to 12 idle
+runners on a bundle only one account used.
+*/}}
+{{- $variants := list (dict "name" $poolName "image" $poolImage "dispatchLabel" (printf "shape-macos-%s%s" $sitePart $xcodeTag) "candidate" false) }}
+{{- if $site }}
+{{- with include "tuist.macosRunnerCandidateImage" (dict "root" $ "xcodeVersion" $xcodeVersion) }}
+{{- $candidatePoolName := printf "%s-candidate" $poolName }}
+{{- $managedCandidatePoolName := printf "tuist-tuist-runner-pool-macos-%s%s-candidate" $sitePart $xcodeTag }}
+{{- if gt (len $managedCandidatePoolName) 63 }}
+{{- fail (printf "macOS pool %s is %d characters, over the 63 a label value takes; shorten its Xcode or bundle key" $managedCandidatePoolName (len $managedCandidatePoolName)) }}
+{{- end }}
+{{- $variants = append $variants (dict "name" $candidatePoolName "image" . "dispatchLabel" (printf "shape-macos-%s%s-candidate" $sitePart $xcodeTag) "candidate" true) }}
+{{- end }}
+{{- end }}
+{{- range $variant := $variants }}
+{{- $candidateFloor := 0 }}
+{{- if and $variant.candidate (dig "enabled" false (default dict $autoscaling)) }}
+{{- $candidateFloor = min 1 (dig "minWarmPoolFloor" 1 $autoscaling) }}
+{{- end }}
 ---
 apiVersion: tuist.dev/v1alpha1
 kind: RunnerPool
 metadata:
-  name: {{ $poolName | quote }}
+  name: {{ $variant.name | quote }}
   namespace: {{ $namespace | quote }}
   labels:
     {{- $labels | nindent 4 }}
     app.kubernetes.io/component: runners-controller
-    tuist.dev/runner-pool: {{ $poolName | quote }}
+    tuist.dev/runner-pool: {{ $variant.name | quote }}
     tuist.dev/managed-by: helm
+    {{- if $variant.candidate }}
+    tuist.dev/runner-image-candidate: "true"
+    {{- end }}
     {{- if $bundle }}
     tuist.dev/xcode-bundle: {{ $xcodeVersion | quote }}
     {{- if gt $pullGiB 0 }}
@@ -386,7 +421,7 @@ metadata:
     {{- if $xcode.default }}
     tuist.dev/xcode-default: "true"
     {{- end }}
-    {{- if has $xcodeVersion $sandboxXcodeVersions }}
+    {{- if and (has $xcodeVersion $sandboxXcodeVersions) (not $variant.candidate) }}
     tuist.dev/macos-sandbox-template: "true"
     {{- end }}
     {{- with $site }}
@@ -394,11 +429,11 @@ metadata:
     {{- end }}
 spec:
   labels: []
-  replicas: {{ $replicas }}
-  image: {{ $poolImage | quote }}
+  replicas: {{ ternary $candidateFloor $replicas $variant.candidate }}
+  image: {{ $variant.image | quote }}
   os: darwin
   fleetSelector: {{ $placement.fleet | quote }}
-  dispatchLabel: {{ printf "shape-macos-%s%s" $sitePart $xcodeTag | quote }}
+  dispatchLabel: {{ $variant.dispatchLabel | quote }}
   runnerLabels:
     {{- range $runnerLabels }}
     - {{ . | quote }}
@@ -412,9 +447,16 @@ spec:
   {{- if $autoscaling }}
   autoscaling:
     enabled: {{ dig "enabled" false $autoscaling }}
-    minWarmPoolFloor: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
+    minWarmPoolFloor: {{ ternary $candidateFloor (dig "minWarmPoolFloor" 1 $autoscaling) $variant.candidate }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
+    {{- if not $variant.candidate }}
     maxLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
+    {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
+    {{- if not $variant.candidate }}
+    minLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
     {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}
@@ -423,6 +465,7 @@ spec:
   rollout:
     maxConcurrentPercent: {{ dig "maxConcurrentPercent" 5 . }}
   {{- end }}
+{{- end }}
 {{- /*
 Non-default shapes on this same Xcode. They share the Xcode's image,
 runner labels and idle timeout, which are properties of the image rather
@@ -528,6 +571,9 @@ spec:
     {{- with dig "maxLearnedWarmPoolFloor" 0 $shapeAutoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
     {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $shapeAutoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $shapeAutoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $shapeAutoscaling }}
   {{- end }}
@@ -573,6 +619,17 @@ must leave headroom past that base or the host OOM killer stops the whole VM.
 {{- $kataExclusiveClasses := dict }}
 {{- range $pool := $pools }}
 {{- $name := required "runnersFleetLinux.pools[].name required" $pool.name }}
+{{- /* A pool with `externalImage: true` runs an image Tuist did not build and
+gets the runner agent from runnersFleetLinux.agentImage. Without that or the
+sidecar image, which keeps the dispatch token out of the job's image, it is
+not rendered. */}}
+{{- $agentImage := "" }}
+{{- if $pool.externalImage }}
+{{- $agentImage = and $.Values.runnersController.sidecarImage $.Values.runnersFleetLinux.agentImage | default "" }}
+{{- if not $agentImage }}
+{{- continue }}
+{{- end }}
+{{- end }}
 {{- $image := required (printf "runnersFleetLinux.pools[%s].runnerImage (or runnersFleetLinux.shapeRunnerImage) required" $name) ($pool.runnerImage | default $.Values.runnersFleetLinux.shapeRunnerImage) }}
 {{- $dispatchLabel := required (printf "runnersFleetLinux.pools[%s].dispatchLabel required" $name) $pool.dispatchLabel }}
 {{- $replicas := $pool.replicas | default 0 }}
@@ -588,8 +645,16 @@ must leave headroom past that base or the host OOM killer stops the whole VM.
 {{- $image = (get ($.Values.runnersFleetLinux.imageHolds | default dict) $poolName) | default $image }}
 {{- $podRuntimeClass := $runtimeClass }}
 {{- $runtimeClassRevision := $kataRuntimeClassRevision }}
+{{- /* `kataPodFixedMemory` replaces kataContainers.podFixed.memory for a pool whose `kataAnnotations.default_memory` shrinks Kata's 2 GiB guest base, and only then. */}}
+{{- $poolPodFixedMemory := $pool.kataPodFixedMemory | default "" }}
+{{- if and $poolPodFixedMemory (not (dig "kataAnnotations" "default_memory" "" $pool)) }}
+{{- fail (printf "runnersFleetLinux.pools[%s].kataPodFixedMemory needs kataAnnotations.default_memory: a smaller podFixed only fits a smaller guest base" $name) }}
+{{- end }}
+{{- if and $poolPodFixedMemory (not (and $exclusive (eq $runtimeClass "kata-qemu"))) }}
+{{- fail (printf "runnersFleetLinux.pools[%s].kataPodFixedMemory needs exclusiveCPUs and runtimeClass kata-qemu" $name) }}
+{{- end }}
 {{- if and $exclusive (eq $runtimeClass "kata-qemu") }}
-{{- $sized := include "tuist.kataExclusiveRuntimeClass" (dict "root" $ "podMemMiB" $podMem) | fromJson }}
+{{- $sized := include "tuist.kataExclusiveRuntimeClass" (dict "root" $ "podMemMiB" $podMem "baseMemory" $poolPodFixedMemory) | fromJson }}
 {{- $podRuntimeClass = $sized.name }}
 {{- $_ := set $kataExclusiveClasses $sized.name $sized }}
 {{- $runtimeClassRevision = printf "v1|runtimeClass=%s|cpu=%v|memory=%vMi" $sized.name $sized.cpu $sized.memoryMiB | sha256sum }}
@@ -601,8 +666,16 @@ metadata:
   name: {{ $poolName | quote }}
   namespace: {{ $namespace | quote }}
   {{- if eq $runtimeClass "kata-qemu" }}
+  {{- /* `kataAnnotations` sets Kata hypervisor options on this pool's Pods; the provider's `kataExtraEnableAnnotations` must allow each key. Part of the revision, so a change rolls idle Pods. */}}
+  {{- $kataAnnotations := $pool.kataAnnotations | default dict }}
+  {{- if $kataAnnotations }}
+  {{- $runtimeClassRevision = printf "%s|kata=%s" $runtimeClassRevision (toJson $kataAnnotations) | sha256sum }}
+  {{- end }}
   annotations:
     tuist.dev/runtime-class-revision: {{ ternary (printf "%s|nested-kvm=v2" $runtimeClassRevision | sha256sum) $runtimeClassRevision $nested | quote }}
+    {{- range $key, $value := $kataAnnotations }}
+    io.katacontainers.config.hypervisor.{{ $key }}: {{ $value | toString | quote }}
+    {{- end }}
   {{- end }}
   labels:
     {{- $labels | nindent 4 }}
@@ -622,6 +695,9 @@ spec:
   replicas: {{ $replicas }}
   image: {{ $image | quote }}
   os: linux
+  {{- with $agentImage }}
+  agentImage: {{ . | quote }}
+  {{- end }}
   fleetSelector: {{ $hostFleetName | quote }}
   dispatchLabel: {{ $dispatchLabel | quote }}
   runnerLabels:
@@ -676,6 +752,9 @@ spec:
     minWarmPoolFloor: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
     {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}
@@ -794,6 +873,9 @@ spec:
   replicas: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
   image: {{ (get ($.Values.runnersFleetLinux.imageHolds | default dict) $poolName) | default $os.image | quote }}
   os: linux
+  {{- with $os.agentImage }}
+  agentImage: {{ . | quote }}
+  {{- end }}
   fleetSelector: {{ $hostFleetName | quote }}
   dispatchLabel: {{ $dispatchLabel | quote }}
   runnerLabels:
@@ -844,6 +926,9 @@ spec:
     minWarmPoolFloor: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
     {{- end }}
     {{- if dig "protectFloorFromSandboxes" false $autoscaling }}
     protectFloorFromSandboxes: true

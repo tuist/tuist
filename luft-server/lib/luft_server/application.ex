@@ -11,11 +11,14 @@ defmodule LuftServer.Application do
       migrate()
     end
 
+    LuftServer.JobFailures.attach()
+
     children =
       [
         LuftServer.Repo,
         {DNSCluster, query: Application.get_env(:luft_server, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: LuftServer.PubSub},
+        LuftServer.Tuist.ScopeCache,
         LuftServer.Lounges.Presence,
         LuftServer.Threads.Clients,
         {Oban, Application.fetch_env!(:luft_server, Oban)},
@@ -47,7 +50,7 @@ defmodule LuftServer.Application do
   defp behavior_runtime do
     case BehaviorJavaScript.child_spec() do
       nil -> []
-      runtime -> [runtime]
+      runtime -> [BehaviorJavaScript.Cache, runtime]
     end
   end
 

@@ -10,7 +10,7 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   ```
 
   Both are paths of executables in the repository, relative to its root.
-  `prebuild` prepares the repository's ready Mac: the snapshot builds of
+  `prebuild` prepares the repository's ready Mac: the prebuilds (snapshot builds) of
   `Tuist.Sandboxes.ClaudeCodeSnapshots` clone the default branch to
   `$HOME/work/<name>`, run it there with `TUIST_SANDBOX_SNAPSHOT=1` and save
   the disks, so the Macs created for the repository through the sandbox API
@@ -19,6 +19,12 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   place. A Mac that finds no snapshot runs it itself
   (`Tuist.Sandboxes.RepositoryBoot`). `boot` runs on each Mac, as the
   person using it, before its first command after every cold boot.
+
+  The file holds the scripts only. How often the snapshot is rebuilt on its
+  own is an account decision, since every build is billed as macOS sandbox
+  minutes: a project connected to the repository sets it in its settings
+  (`rebuild_interval_hours/2`), off unless set, so a committed `prebuild`
+  opts into its first build and nothing recurring.
 
   The server reads the file through the account's GitHub installation and
   keeps what `prebuild` names as an agent environment of kind
@@ -34,6 +40,7 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   alias Tuist.GitHub.App
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.KeyValueStore
+  alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
@@ -103,13 +110,23 @@ defmodule Tuist.Sandboxes.RepositorySetups do
   end
 
   defp read_config(account_id, repository) do
+    case read_file(account_id, repository, @config_path, "HEAD") do
+      {:ok, content} when is_binary(content) -> parse(content)
+      {:ok, nil} -> {:ok, nil}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  # `path` at `reference` of the repository: `{:ok, content}`, `{:ok, nil}`
+  # when it is missing or a directory, or `{:error, :unavailable}`.
+  defp read_file(account_id, repository, path, reference) do
     with {:ok, installation} <- VCS.get_github_app_installation_for_account(account_id),
          {:ok, %{token: token}} <- App.get_installation_token(installation) do
       case GitHubClient.get_repository_content(%{repository_full_handle: repository, token: token},
-             path: @config_path,
-             reference: "HEAD"
+             path: path,
+             reference: reference
            ) do
-        {:ok, %{content: content}} when is_binary(content) -> parse(content)
+        {:ok, %{content: content}} when is_binary(content) -> {:ok, content}
         {:ok, _directory} -> {:ok, nil}
         {:error, :not_found} -> {:ok, nil}
         {:error, _reason} -> {:error, :unavailable}
@@ -117,6 +134,48 @@ defmodule Tuist.Sandboxes.RepositorySetups do
     else
       _ -> {:error, :unavailable}
     end
+  end
+
+  @doc """
+  Whether the `prebuild` script at `path` differs between `commit_sha` (what
+  a snapshot was built from) and the default branch's head. The snapshot's
+  key hashes the path, not the script, so an edited script needs this to be
+  rebuilt. Only the named file is compared, not what it calls. Unreadable
+  GitHub answers false.
+  """
+  def prebuild_changed?(%Account{id: account_id}, repository, path, commit_sha)
+      when is_binary(path) and is_binary(commit_sha) do
+    with {:ok, built} <- read_file(account_id, repository, path, commit_sha),
+         {:ok, head} <- read_file(account_id, repository, path, "HEAD") do
+      built != head
+    else
+      _ -> false
+    end
+  end
+
+  def prebuild_changed?(_account, _repository, _path, _commit_sha), do: false
+
+  @doc """
+  How often, in hours, the account's projects connected to `repository` ask
+  for its snapshot to be rebuilt on its own: the shortest schedule any of
+  them sets, or nil when none does.
+  """
+  def rebuild_interval_hours(%Account{id: account_id}, repository) when is_binary(repository) do
+    account_id |> connected_projects(repository) |> shortest_interval()
+  end
+
+  defp connected_projects(account_id, repository) do
+    repository
+    |> Projects.projects_by_vcs_repository_full_handle(client_url: "https://github.com")
+    |> Enum.filter(&(&1.account_id == account_id))
+    |> Enum.sort_by(& &1.name)
+  end
+
+  defp shortest_interval(projects) do
+    projects
+    |> Enum.map(& &1.sandbox_prebuild_interval_hours)
+    |> Enum.reject(&is_nil/1)
+    |> Enum.min(fn -> nil end)
   end
 
   @doc false

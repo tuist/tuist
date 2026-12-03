@@ -1562,6 +1562,28 @@ defmodule Tuist.GitHistory do
     missing -- FileChanges.current_among(repository_id, missing)
   end
 
+  @doc """
+  Those of `shas` whose files a client uploaded as a diff
+  (`record_upload/4`) that can't be read yet: the write from it is queued
+  (another write held the repository's lock, a replica was behind), so
+  `missing_listings/2` leaves them out, but no read of their files finds
+  them until the job writes them.
+  """
+  def pending_files(_repository_id, []), do: []
+
+  def pending_files(repository_id, shas) do
+    staged =
+      Repo.all(
+        from(l in CommitListing,
+          where: l.repository_id == ^repository_id and l.sha in ^shas and l.staged and not is_nil(l.base_sha),
+          where: l.inserted_at >= ^listing_cutoff(),
+          select: l.sha
+        )
+      )
+
+    staged -- FileChanges.current_among(repository_id, staged)
+  end
+
   defp stored_listing do
     now = DateTime.utc_now()
     truncated_cutoff = DateTime.add(now, -(Environment.coverage_retention_days().files - 1), :day)
@@ -1592,7 +1614,7 @@ defmodule Tuist.GitHistory do
       Repo.all(
         from(l in CommitListing,
           where: l.repository_id == ^repository_id and l.sha in ^shas and l.staged and l.inserted_at >= ^cutoff,
-          where: not l.truncated,
+          where: not l.truncated and is_nil(l.base_sha),
           select: l.sha
         )
       )
@@ -1653,6 +1675,9 @@ defmodule Tuist.GitHistory do
                 files_count: fragment("EXCLUDED.files_count"),
                 truncated: fragment("EXCLUDED.truncated"),
                 staged: true,
+                base_sha: nil,
+                diff_count: nil,
+                diff_staged_at: nil,
                 inserted_at: fragment("EXCLUDED.inserted_at")
               ]
             ]
@@ -1664,6 +1689,107 @@ defmodule Tuist.GitHistory do
     end
 
     :ok
+  end
+
+  @doc """
+  Stores a commit's files as a client uploaded them
+  (`Tuist.GitHistory.Upload`) and writes its file changes: the whole tree
+  (`base_sha` nil, `entries` maps with `path`, `git_blob_id` and `mode`), or
+  the change from `base_sha`, a commit whose file changes are current
+  (`Tuist.GitHistory.FileChanges.bases/4`; `entries` with `status` too).
+  `entries` is read once, in bounded parts. Returns `:written` once the
+  commit's files can be read; `:queued` when the write could not finish now
+  (another write of the repository, a replica still catching up, a commit
+  no ref owns yet), which a job finishes; or `:rejected` when the diff no
+  longer applies to the base's files (its file changes expired, or it adds
+  a path the base has), and the client uploads the tree instead.
+
+  A commit whose files are already known (`missing_listings/2` leaves it
+  out) is left as it is: `:written`, or, when an earlier diff's write is
+  still queued (`pending_files/2`), that write is tried again.
+  """
+  def record_upload(repository_id, sha, entries, base_sha \\ nil)
+
+  def record_upload(repository_id, sha, entries, nil) do
+    if missing_listings(repository_id, [sha]) == [] do
+      known(repository_id, sha)
+    else
+      now = NaiveDateTime.utc_now()
+
+      count =
+        entries
+        |> Stream.map(&Map.merge(&1, %{repository_id: repository_id, sha: sha, inserted_at: now}))
+        |> Stream.chunk_every(@insert_chunk_size)
+        |> Enum.reduce(0, fn rows, count ->
+          IngestRepo.insert_all(CommitFile, rows, settings: [insert_quorum: "auto", insert_quorum_timeout: 10_000])
+          count + length(rows)
+        end)
+
+      record_listing(repository_id, sha, [], files_count: count)
+      write_uploaded(repository_id, sha)
+    end
+  end
+
+  def record_upload(repository_id, sha, entries, base_sha) do
+    if missing_listings(repository_id, [sha]) == [] do
+      known(repository_id, sha)
+    else
+      staging = FileChanges.stage_diff(repository_id, sha, base_sha, entries)
+
+      Repo.insert_all(
+        CommitListing,
+        [
+          %{
+            repository_id: repository_id,
+            sha: sha,
+            files_count: 0,
+            truncated: false,
+            base_sha: base_sha,
+            diff_count: staging.count,
+            diff_staged_at: DateTime.from_naive!(staging.staged_at, "Etc/UTC"),
+            inserted_at: DateTime.truncate(DateTime.utc_now(), :second)
+          }
+        ],
+        on_conflict:
+          from(l in CommitListing,
+            where: ^dynamic(not (^stored_listing())),
+            update: [
+              set: [
+                files_count: 0,
+                truncated: false,
+                staged: true,
+                base_sha: fragment("EXCLUDED.base_sha"),
+                diff_count: fragment("EXCLUDED.diff_count"),
+                diff_staged_at: fragment("EXCLUDED.diff_staged_at"),
+                inserted_at: fragment("EXCLUDED.inserted_at")
+              ]
+            ]
+          ),
+        conflict_target: [:repository_id, :sha]
+      )
+
+      write_uploaded(repository_id, sha)
+    end
+  end
+
+  defp known(repository_id, sha) do
+    if pending_files(repository_id, [sha]) == [], do: :written, else: write_uploaded(repository_id, sha)
+  end
+
+  # The request writes the commit's files itself, so a selection right after
+  # finds them; whatever it couldn't finish goes to the job.
+  defp write_uploaded(repository_id, sha) do
+    case FileChanges.write(repository_id, sha) do
+      result when result in [:written, :current] ->
+        :written
+
+      :rejected ->
+        :rejected
+
+      _other ->
+        FileChanges.enqueue(repository_id, sha)
+        :queued
+    end
   end
 
   defp listing_size(repository_id, sha) do

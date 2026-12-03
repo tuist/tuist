@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func capacityFixture() (*KubeCapacity, *corev1.Node, *Record) {
@@ -106,6 +109,59 @@ func TestReserveRefusesWhenCINeverGivesUpTheSlot(t *testing.T) {
 		t.Fatal("refused only at the caller's deadline")
 	}
 }
+
+// A request to the API server that hangs must not hold the create until
+// the command's deadline, which the server shares (2026-12-02: ber1 b11's
+// Node Get ran 2m0.01s and the server recorded "node did not answer in
+// time"). One cut short is retried within CIWait; one that never answers
+// refuses, which the server answers by trying the next host.
+func TestReserveDoesNotWaitOnAHungAPIRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		hangs   func(get int) bool
+		hangFor time.Duration
+		want    error
+	}{
+		{"hung once, then answering", func(get int) bool { return get == 2 }, 300 * time.Millisecond, nil},
+		{"never answering", func(int) bool { return true }, time.Hour, ErrCapacity},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k, _, r := capacityFixture()
+			k.CIWait = 2 * time.Second
+			k.APITimeout = 100 * time.Millisecond
+			stuck := make(chan struct{})
+			defer close(stuck)
+			gets := 0
+			var mu sync.Mutex
+			k.Kube.(*fake.Clientset).PrependReactor("get", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+				mu.Lock()
+				gets++
+				hang := tc.hangs(gets)
+				mu.Unlock()
+				if hang {
+					// The fake client serializes requests, so a hung one
+					// that never ends would also hang the retries.
+					select {
+					case <-stuck:
+					case <-time.After(tc.hangFor):
+					}
+				}
+				return false, nil, nil
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			start := time.Now()
+			err := k.Reserve(ctx, r)
+			if tc.want == nil && err != nil || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("want %v, got %v", tc.want, err)
+			}
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Fatalf("waited %s on a hung request", elapsed)
+			}
+		})
+	}
+}
+
 func TestRecoveryRecreatesChargeWhileAdmissionRevoked(t *testing.T) {
 	k, n, r := capacityFixture()
 	ctx := context.Background()

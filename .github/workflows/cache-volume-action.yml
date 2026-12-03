@@ -97,6 +97,8 @@ jobs:
     if: github.event_name != 'pull_request' && github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 15
     permissions:
       contents: write
@@ -122,7 +124,7 @@ jobs:
         if: steps.check.outputs.cache-volume-should-release == 'true'
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           repositories: cache-volume,cache-volume-buildkite-plugin,cache-volume-gitlab
           permission-contents: write
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

@@ -1,6 +1,7 @@
 package bootstrap
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,22 +21,41 @@ const (
 { printf 'sudo'; for arg in "$@"; do printf '\037%s' "$arg"; done; printf '\n'; } >>"$STUB_LOG"
 r="$STUB_ROOT"
 case "$1" in
-  tee) mkdir -p "$r$(dirname "$2")"; cat >"$r$2" ;;
-  rm) shift; [ "$1" = -f ] && shift; for f in "$@"; do rm -f "$r$f"; done ;;
-  mkdir) mkdir -p "$r$3" ;;
-  mv) mv -f "$r$3" "$r$4" ;;
+  tee)
+    # Like a rack host, where /private/var/at refuses a root shell.
+    case "$3" in /usr/lib/cron/*) [ -n "$STUB_CRON_EPERM" ] && { echo "tee: $3: Operation not permitted" >&2; exit 1; } ;; esac
+    if [ "$2" = -a ]; then mkdir -p "$r$(dirname "$3")"; cat >>"$r$3"; else mkdir -p "$r$(dirname "$2")"; cat >"$r$2"; fi ;;
+  rm) shift; case "$1" in -f|-rf) shift ;; esac; for f in "$@"; do rm -rf "$r$f"; done ;;
+  mkdir) shift; [ "$1" = -p ] && shift; for d in "$@"; do mkdir -p "$r$d"; done ;;
+  mv) [ -z "$STUB_MV_FAIL" ] && mv -f "$r$3" "$r$4" ;;
+  cmp) cmp -s "$3" "$r$4" ;;
   visudo) [ -z "$STUB_VISUDO_FAIL" ] ;;
+  /sbin/pfctl)
+    case "$*" in
+      *"-s info"*) echo "Status: Enabled" ;;
+      *-sr*) [ -f "$r/etc/pf.anchors/tuist.diag" ] && sed -n 's/^block return out quick proto { tcp, udp } user \([0-9]*\)$/block return out quick proto tcp all user = \1/p' "$r/etc/pf.anchors/tuist.diag" ;;
+    esac
+    ;;
   /usr/sbin/sshd)
     case "$2" in
       -t) [ -z "$STUB_SSHD_T_FAIL" ] ;;
       -T)
         echo "port 22"
+        # Like sshd: the drop-in's Match block applies to tuist-diag only.
+        case "$4" in user=tuist-diag,*) all=1 ;; *) all= ;; esac
         if [ -z "$STUB_NO_INCLUDE" ] && [ -f "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf" ]; then
-          awk '!/^#/ { print tolower($1), $2 }' "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf"
+          if [ -n "$STUB_SSHD_T_STDERR" ]; then
+            # Like the Scaleway Macs: the dump on stderr, in sshd_config's case.
+            awk -v all="$all" '/^Match/ { inmatch = ($2 != "all"); next } !/^#/ && (all || !inmatch) { print $1, $2 }' "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf" >&2
+          else
+            awk -v all="$all" '/^Match/ { inmatch = ($2 != "all"); next } !/^#/ && (all || !inmatch) { print tolower($1), $2 }' "$r/etc/ssh/sshd_config.d/010-tuist-host-ssh.conf"
+          fi
         fi
         ;;
     esac
     ;;
+  /usr/local/libexec/tuist-diag-guard)
+    [ -z "$STUB_GUARD_ERR" ] || { echo "$STUB_GUARD_ERR" >&2; exit 1; } ;;
 esac
 `
 	hostSSHStubDscl = `#!/bin/sh
@@ -127,8 +147,8 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 					t.Errorf("drop-in lacks %q:\n%s", want, dropIn)
 				}
 			}
-			if strings.Contains(dropIn, "Match") {
-				t.Errorf("drop-in must not open a Match block, which would swallow the stock config after it:\n%s", dropIn)
+			if !strings.HasSuffix(dropIn, "\nMatch all\n") {
+				t.Errorf("drop-in must close its Match block, or it would take the stock config after it:\n%s", dropIn)
 			}
 			if principals, _ := run.file(t, "/etc/ssh/tuist-principals/tuist-diag"); principals != "diag@tuist-tuist-rack-fleet-ber1-runner-b03\n" {
 				t.Errorf("principals = %q", principals)
@@ -158,6 +178,30 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 				if slices.Contains(call, "admin") && slices.Contains(call, "-a") {
 					t.Errorf("made tuist-diag an admin: %q", call)
 				}
+				if slices.Contains(call, "chown") && strings.HasPrefix(call[len(call)-2], "tuist-diag") {
+					t.Errorf("gave tuist-diag a file: %q", call)
+				}
+			}
+
+			// Nothing a session leaves behind is trusted or run later: the
+			// home is root's, cron and at refuse the user, and the guard
+			// blocks its egress and outlives no session.
+			if !run.ran("sudo", "chown", "root:wheel", hostSSHHome) || !run.ran("sudo", "chmod", "0755", hostSSHHome) {
+				t.Error("the home is not root's")
+			}
+			for _, deny := range []string{"/usr/lib/cron/cron.deny", "/usr/lib/cron/at.deny"} {
+				if got, _ := run.file(t, deny); !slices.Contains(strings.Split(got, "\n"), "tuist-diag") {
+					t.Errorf("%s = %q", deny, got)
+				}
+			}
+			if rules, _ := run.file(t, hostSSHPFRules); !strings.Contains(rules, "block return out quick proto { tcp, udp } user 480\n") {
+				t.Errorf("pf rules = %q", rules)
+			}
+			if plist, _ := run.file(t, "/Library/LaunchDaemons/"+hostSSHGuardLabel+".plist"); !strings.Contains(plist, "<string>"+hostSSHGuard+"</string>") || !strings.Contains(plist, "<key>StartInterval</key>") {
+				t.Errorf("guard plist = %q", plist)
+			}
+			if sudoers, _ := run.file(t, hostSSHSudoers); !strings.Contains(sudoers, "log_allowed") || !strings.Contains(sudoers, "logfile="+hostSSHAuthLog) {
+				t.Errorf("sudo does not log tuist-diag's commands:\n%s", sudoers)
 			}
 		})
 	}
@@ -165,6 +209,32 @@ func TestHostSSH_InstallsCertificateOnlyLoginForTheHostsPrincipal(t *testing.T) 
 
 // Every allowed command is a full path, and each that has write
 // subcommands is pinned to exact arguments. Nothing reads file contents.
+// Quirks of real fleet hosts that certificate login must install through.
+func TestHostSSH_InstallsThroughHostQuirks(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  string
+	}{
+		// The rack hosts refuse writes to /private/var/at from a root shell
+		// over SSH.
+		{name: "protected cron and at deny files", env: "STUB_CRON_EPERM=1"},
+		// The Scaleway Macs print sshd -T's dump on stderr, in sshd_config's case.
+		{name: "sshd -T on stderr", env: "STUB_SSHD_T_STDERR=1"},
+	} {
+		for _, shell := range loginShells(t) {
+			t.Run(tc.name+"/"+shell, func(t *testing.T) {
+				run := runHostSSHScript(t, shell, renderHostSSHScript(hostSSHConfig()), t.TempDir(), tc.env)
+				if run.err != nil {
+					t.Fatalf("%v\n%s", run.err, run.out)
+				}
+				if _, ok := run.file(t, hostSSHDropIn); !ok {
+					t.Errorf("no drop-in:\n%s", run.out)
+				}
+			})
+		}
+	}
+}
+
 func TestHostSSH_SudoAllowlistIsReadOnlyInspection(t *testing.T) {
 	run := runHostSSHScript(t, "/bin/sh", renderHostSSHScript(hostSSHConfig()), t.TempDir())
 	if run.err != nil {
@@ -213,6 +283,8 @@ func TestHostSSH_FailsClosed(t *testing.T) {
 		{name: "sshd -t rejects the config", env: []string{"STUB_SSHD_T_FAIL=1"}},
 		{name: "sshd_config.d is not included", env: []string{"STUB_NO_INCLUDE=1"}},
 		{name: "visudo rejects the allowlist", env: []string{"STUB_VISUDO_FAIL=1"}},
+		{name: "a step fails on its own", env: []string{"STUB_MV_FAIL=1"}},
+		{name: "the guard fails", env: []string{"STUB_GUARD_ERR=pfctl: DIOCADDRULE: Invalid argument"}},
 		{name: "the UID belongs to another account", env: []string{"STUB_EXTRA_UID=_other 480"}},
 		{name: "the user is an admin", env: []string{"STUB_DIAG_EXISTS=1", "STUB_ADMIN=1"}},
 		{name: "no NodeName", cfg: func(c *Config) { c.NodeName = "" }},
@@ -234,6 +306,12 @@ func TestHostSSH_FailsClosed(t *testing.T) {
 				run := runHostSSHScript(t, shell, renderHostSSHScript(cfg), root, tc.env...)
 				if run.err == nil || !strings.Contains(run.out, "certificate login is off") {
 					t.Fatalf("err = %v, want a deliberate failure:\n%s", run.err, run.out)
+				}
+				// The guard's own error reaches the operator's log.
+				for _, e := range tc.env {
+					if msg, ok := strings.CutPrefix(e, "STUB_GUARD_ERR="); ok && !strings.Contains(run.out, msg) {
+						t.Errorf("output lacks the guard's error %q:\n%s", msg, run.out)
+					}
 				}
 				for _, f := range []string{hostSSHDropIn, hostSSHCAFile, "/etc/ssh/tuist-principals/tuist-diag"} {
 					if _, ok := run.file(t, f); ok {
@@ -284,5 +362,109 @@ func TestHostSSH_CAKeyIsFleetConfig(t *testing.T) {
 	b := Config{HostSSHCAPublicKey: testHostSSHCA}.WithPerHost(PerHost{NodeName: "b", SSHUser: "admin"})
 	if HostConfigHash(a) != HostConfigHash(b) || HostConfigHash(a) != withCA {
 		t.Fatal("per-host values changed the fleet hash")
+	}
+}
+
+// tuist-diag gets the certificate and a shell, nothing it could plant or
+// tunnel through, and the admin's config does not change. Runs this
+// machine's sshd against the drop-in in front of a stock-like config.
+func TestHostSSH_DropInGivesTuistDiagTheCertificateOnly(t *testing.T) {
+	sshd, err := exec.LookPath("/usr/sbin/sshd")
+	if err != nil {
+		t.Skip("no sshd on this machine")
+	}
+	dir := t.TempDir()
+	if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(dir, "host")).CombinedOutput(); err != nil {
+		t.Skipf("ssh-keygen: %v %s", err, out)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "drop-in.conf"), []byte(hostSSHDropInConfig()), 0o644)
+	config := "HostKey " + dir + "/host\nInclude " + dir + "/drop-in.conf\nAuthorizedKeysFile .ssh/authorized_keys\nX11Forwarding yes\n"
+	_ = os.WriteFile(filepath.Join(dir, "sshd_config"), []byte(config), 0o644)
+	effective := func(user string) map[string]string {
+		out, err := exec.Command(sshd, "-T", "-f", filepath.Join(dir, "sshd_config"), "-C", "user="+user+",host=h,addr=100.64.0.1").CombinedOutput()
+		if err != nil {
+			t.Fatalf("sshd -T: %v\n%s", err, out)
+		}
+		m := map[string]string{}
+		for line := range strings.SplitSeq(string(out), "\n") {
+			k, v, _ := strings.Cut(line, " ")
+			m[k] = v
+		}
+		return m
+	}
+	diag := effective(hostSSHUser)
+	for k, want := range map[string]string{
+		"trustedusercakeys": hostSSHCAFile, "authorizedkeysfile": "none", "disableforwarding": "yes",
+		"permittunnel": "no", "permituserrc": "no", "passwordauthentication": "no",
+	} {
+		if diag[k] != want {
+			t.Errorf("tuist-diag: %s = %q, want %q", k, diag[k], want)
+		}
+	}
+	admin := effective("m1")
+	for k, want := range map[string]string{"authorizedkeysfile": ".ssh/authorized_keys", "disableforwarding": "no", "x11forwarding": "yes"} {
+		if admin[k] != want {
+			t.Errorf("m1: %s = %q, want %q", k, admin[k], want)
+		}
+	}
+}
+
+// The guard kills everything of tuist-diag's, launchd domain first, once
+// it has no SSH session or has run past the longest certificate, and only
+// then. ps reports elapsed time as [[dd-]hh:]mm:ss.
+func TestHostSSH_Guard(t *testing.T) {
+	// ps -A -o pid=,ppid=,uid=,etime=,ucomm= rows (ucomm is the kernel's
+	// name for the executable, which a retitle does not change). 100 is root's
+	// sshd-session for a connection, 101 the tuist-diag one it runs the
+	// session in.
+	for _, tc := range []struct {
+		name     string
+		ps       string
+		wantKill bool
+	}{
+		{name: "a session in its first hour", wantKill: false, ps: "    1     0     0 2-00:00:00 launchd\n  100     1     0    59:59 sshd-session\n  101   100   480    59:59 sshd-session\n  102   101   480    00:12 -zsh\n"},
+		{name: "a session at the longest certificate", wantKill: false, ps: "100 1 0 01:01:00 sshd-session\n101 100 480 01:01:00 sshd-session\n"},
+		{name: "a session past the longest certificate", wantKill: true, ps: "100 1 0 01:01:01 sshd-session\n101 100 480 00:40 sshd-session\n"},
+		{name: "a session days old", wantKill: true, ps: "100 1 0 1-00:00:05 sshd\n101 100 480 00:05 sshd\n"},
+		{name: "an sshd session", wantKill: false, ps: "100 1 0 00:30 sshd\n101 100 480 00:30 sshd\n"},
+		{name: "processes left after the session", wantKill: true, ps: "1 0 0 2-00:00:00 launchd\n102 1 480 00:40 sleep\n"},
+		{name: "a process titled sshd, kept young", wantKill: true, ps: "1 0 0 2-00:00:00 launchd\n300 1 480 00:05 sshd\n301 300 480 00:05 sleep\n"},
+		{name: "an sshd tuist-diag started itself", wantKill: true, ps: "1 0 0 2-00:00:00 launchd\n300 1 480 00:09 sshd\n301 300 480 00:09 sshd\n"},
+		{name: "a root parent that is not sshd", wantKill: true, ps: "400 1 0 00:09 cron\n401 400 480 00:09 sh\n"},
+		{name: "another user's session", wantKill: true, ps: "100 1 0 00:30 sshd-session\n101 100 501 00:30 sshd-session\n102 1 480 00:30 sleep\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			log := filepath.Join(dir, "calls")
+			for name, body := range map[string]string{
+				"launchctl": "", "rm": "", "find": "", "pkill": "",
+				"pfctl": `case "$*" in *"-s info"*) echo "Status: Enabled" ;; esac`,
+				"ps":    `printf "$STUB_PS"`,
+			} {
+				stub := "#!/bin/sh\necho \"$(basename \"$0\") $*\" >>\"$STUB_LOG\"\n" + body + "\n"
+				_ = os.WriteFile(filepath.Join(dir, name), []byte(stub), 0o755)
+			}
+			// The guard calls pfctl by its full path.
+			guard := strings.ReplaceAll(hostSSHGuardBody, "/sbin/pfctl", "pfctl")
+			guard = fmt.Sprintf("DIAG_USER=%s\nDIAG_UID=%d\nPF_ANCHOR=%s\nPF_RULES=%s\nMAX_SESSION_SECONDS=%d\n",
+				hostSSHUser, hostSSHUID, hostSSHPFAnchor, hostSSHPFRules, hostSSHMaxSessionSeconds) + guard
+			cmd := exec.Command("/bin/sh", "-c", guard)
+			cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "STUB_LOG="+log, "STUB_PS="+tc.ps)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("guard: %v\n%s", err, out)
+			}
+			calls, _ := os.ReadFile(log)
+			if !strings.Contains(string(calls), "pfctl -q -a "+hostSSHPFAnchor+" -f "+hostSSHPFRules+"\n") {
+				t.Errorf("did not reload the pf rule:\n%s", calls)
+			}
+			bootout := strings.Index(string(calls), "launchctl bootout user/480\n")
+			kill := strings.Index(string(calls), "pkill -KILL -U 480\n")
+			if killed := kill >= 0; killed != tc.wantKill {
+				t.Errorf("killed = %v, want %v:\n%s", killed, tc.wantKill, calls)
+			}
+			if tc.wantKill && (bootout < 0 || bootout > kill) {
+				t.Errorf("did not boot out the launchd domain before killing:\n%s", calls)
+			}
+		})
 	}
 }

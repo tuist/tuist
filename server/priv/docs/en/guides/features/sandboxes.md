@@ -2,7 +2,7 @@
 {
   "title": "Sandboxes",
   "titleTemplate": ":title · Features · Guides · Tuist",
-  "description": "Tuist Sandboxes are persistent Linux and macOS virtual machines for coding agents such as Amp and Claude. Each agent session gets its own machine, which pauses when the agent is idle and resumes with its files intact."
+  "description": "Invite-only Linux and macOS virtual machines for coding agents. Tuist Sandboxes pause when idle and resume with their files, build products and tools intact."
 }
 ---
 # Sandboxes {#sandboxes}
@@ -123,7 +123,7 @@ A Mac created for a repository can boot ready to build: the default branch clone
 
    Both paths are relative to the repository root and must be executable. Either can be left out.
 
-**`prebuild`** prepares the snapshot. Tuist runs it on an idle builder Mac in the clone of the default branch, with `TUIST_SANDBOX_SNAPSHOT=1` set, signed in to your account's <.localized_link href="/guides/features/cache">cache</.localized_link>, for at most an hour, then saves the Mac's disks. Install tools and dependencies, generate the project and build it here:
+**`prebuild`** prepares the Macs. Tuist runs it on an idle builder Mac in the clone of the default branch, with `TUIST_SANDBOX_SNAPSHOT=1` set, signed in to your account's <.localized_link href="/guides/features/cache">cache</.localized_link>, for at most an hour, then saves the Mac's disks. Install tools and dependencies, generate the project and build it here:
 
 ```bash
 #!/usr/bin/env bash
@@ -135,28 +135,56 @@ xcodebuild build -workspace App.xcworkspace -scheme App \
   -destination "platform=iOS Simulator,name=iPhone 18 Pro"
 ```
 
-Build for the image's newest Pro iPhone (iPhone 18 Pro on Xcode 27.2): each prepared Mac starts booting it as soon as it runs. Don't put secrets in the snapshot: it holds what the script leaves on disk.
+Build for the image's newest Pro iPhone (iPhone 18 Pro on Xcode 27.2): each prepared Mac starts booting it as soon as it runs. Don't put secrets in the prebuild: it holds what the script leaves on disk.
 
 **`boot`** runs on every Mac created for the repository, from the clone, as the person or agent using the Mac, before its first command, and again only after a cold boot (a paused Mac keeps its memory). Start services and sign in to things that need the user's own credentials here. It runs for at most two minutes, and its output appears before the first command's.
 
-The first Mac created for a repository, or for an Xcode without a snapshot yet, boots bare: it clones the default branch and runs `prebuild` itself while a builder Mac prepares the snapshot for the Macs after it. Its commands, including `tuist sandbox sync`, wait for that and show the script's output.
+The snapshot `prebuild` leaves behind is the repository's **prebuild**. The first Mac created for a repository, or for an Xcode without a prebuild yet, boots bare: it clones the default branch and runs `prebuild` itself while a builder Mac runs the prebuild for the Macs after it. Its commands, including `tuist sandbox sync`, wait for that and show the script's output.
 
-The first `tuist sandbox sync` to a prepared Mac sends only the files that differ from the snapshot's commit, so Xcode rebuilds only what they change. While Macs keep being created for the repository, Tuist rebuilds the snapshot when the default branch moves, at most every half hour, and when it is older than six hours. A changed `prebuild` path or Xcode image builds it again; to rebuild after changing the script's contents, start a build explicitly. **Sandboxes → Snapshot builds** lists each repository's prebuild and the commit of its snapshot.
+The first `tuist sandbox sync` to a prepared Mac sends only the files that differ from the prebuild's commit, so Xcode rebuilds only what they change. Tuist runs a prebuild on its own when one is missing (a new `prebuild` path, a new Xcode or a new image) and, while Macs are being created for the repository, when a commit to the default branch changes the `prebuild` script. It doesn't run one because the default branch moved: <.localized_link href="/guides/features/sandboxes#prebuilds-from-ci">run prebuilds from CI</.localized_link> or <.localized_link href="/guides/features/sandboxes#prebuild-schedule">set a schedule</.localized_link> to keep the Macs close to the default branch. **Sandboxes → Prebuilds** lists each repository's prebuild script, the commit of its latest prebuild, and every prebuild with its output, duration and how long Macs took to be ready.
 
-### Rebuild a snapshot {#ready-macs-rebuild}
+Each prebuild runs on a builder Mac, typically for 5 to 10 minutes, and is billed as ordinary macOS sandbox minutes, like a Mac created for the repository.
 
-To refresh a snapshot on your own schedule, such as from a nightly CI job, start a build explicitly. Members of the account and account tokens with the `account:sandboxes:write` scope can:
+### Run prebuilds from CI {#prebuilds-from-ci}
+
+Run a prebuild from your CI when it suits you: after merges to the default branch, nightly, or after changing the prebuild script. With `--wait`, the job prints the prebuild script's output and fails when the prebuild fails, so a broken script shows up as a failed CI job. For example, on GitHub Actions, with an account token that has the `account:sandboxes:write` scope:
+
+```yaml
+name: Sandbox prebuild
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 3 * * *"
+jobs:
+  prebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: jdx/mise-action@v2
+        with:
+          mise_toml: |
+            [tools]
+            tuist = "latest"
+      - run: tuist sandbox prebuilds create ${{ github.repository }} --account my-account --xcode 27.2 --wait
+        env:
+          TUIST_TOKEN: ${{ secrets.TUIST_TOKEN }}
+```
+
+`tuist sandbox prebuilds` and `tuist sandbox create --repository` need Tuist 4.220 or later. Members of the account and account tokens with the `account:sandboxes:write` scope can start a prebuild anywhere:
 
 | Where | How |
 | --- | --- |
-| API | `POST /api/accounts/<account>/sandboxes/snapshot-builds` with `{"repository": "owner/name", "platform": "darwin"}`, and optionally `"xcode_version"` |
-| CLI | `tuist sandbox snapshot-builds create owner/name` (`--platform linux`, `--xcode 27.2`) |
-| MCP | `create_repository_snapshot_build` |
-| Dashboard | **Rebuild** on a repository or a build in **Sandboxes → Snapshot builds** |
+| CLI | `tuist sandbox prebuilds create owner/name` (`--xcode 27.2`, `--wait`) |
+| API | `POST /api/accounts/<account>/sandboxes/prebuilds` with `{"repository": "owner/name", "platform": "darwin"}`, and optionally `"xcode_version"` |
+| MCP | `create_prebuild` |
 
-An explicit build runs even when the snapshot is new or a build failed in the last hour. It answers `409` with the code `snapshot_build_in_progress` while a build of the same snapshot runs. Follow builds, with the script's output, under **Sandboxes → Snapshot builds**, `tuist sandbox snapshot-builds list` and `show <id>`, or `GET /api/accounts/<account>/sandboxes/snapshot-builds/<id>`.
+An explicit prebuild runs even when the latest one is new or one failed in the last hour. It answers `409` with the code `prebuild_in_progress` while a prebuild for the same script and image runs. Follow prebuilds, with the script's output, under **Sandboxes → Prebuilds**, `tuist sandbox prebuilds list` and `show <id>`, or `GET /api/accounts/<account>/sandboxes/prebuilds/<id>`.
 
-A repository's `[sandbox.macos]` setup replaces a Claude Code environment's <.localized_link href="/guides/features/sandboxes/claude#remote-mac-snapshots">macOS setup script</.localized_link> for that repository. Builds use ordinary macOS sandbox minutes.
+### Prebuild on a schedule {#prebuild-schedule}
+
+To let Tuist keep the prebuild fresh instead, open the settings of a project connected to the repository and pick a **Sandbox prebuilds** schedule: every 6 hours, daily or weekly. While Macs are being created for the repository, Tuist then runs a new prebuild once the latest one is that old and the default branch has moved since. The schedule is off by default, because every prebuild is billed; when several of the account's projects are connected to the repository, the most frequent schedule applies. **Sandboxes → Prebuilds** shows each repository's schedule and links to the project that sets it.
+
+A repository's `[sandbox.macos]` setup replaces a Claude Code environment's <.localized_link href="/guides/features/sandboxes/claude#remote-mac-snapshots">macOS setup script</.localized_link> for that repository. Prebuilds use ordinary macOS sandbox minutes.
 
 ## Linux and macOS {#platforms}
 
@@ -232,6 +260,19 @@ You pay for sandboxes while they run. Paused and archived sandboxes are free, an
 Sandboxes share your account's free monthly <.localized_link href="/guides/features/runners">runner</.localized_link> minutes, 100 macOS minutes and 2,500 Linux minutes, with runners. A Mac minute spends one free macOS minute. Linux usage spends the free Linux minutes by its value, at $0.0024 a minute. Sandbox usage appears on your invoice as runner compute, and the Usage page in your account shows it month by month. An account on the free plan can't create sandboxes once the free minutes are spent, until the next month; sandboxes already running keep running.
 
 Each account can create up to 10 sandboxes a minute. [Reach out](mailto:contact@tuist.dev) when you need higher limits.
+
+## Measure setup time and total cost {#measure-value}
+
+Start with one repository and its normal build or test command. Compare the same commit, toolchain, machine shape and command before and after one change, such as enabling a compatible shared cache or preparing a [ready Mac](#ready-macs). Record these cases separately:
+
+- **New sandbox without a repository snapshot:** request-to-first-successful-build time, including capacity waits, boot, checkout, setup and compilation.
+- **New Mac with a matching repository snapshot:** the same end-to-end time, plus the snapshot commit and preparation cost. A missing snapshot takes the first-use path instead.
+- **Resumed session:** resume-to-successful-build time with retained files and build products. This is not a cold-start result.
+- **Source change in an existing session:** sync and build time after a representative edit, with observed cache hits, misses and transfers where available.
+
+Repeat each case and report the sample count, median and slowest observed time, including failures and capacity refusals in the record. Keep the snapshot state and cache state explicit: retained build products, restored snapshot outputs and remote-cache downloads are different forms of reuse. A fast repeat build does not establish fast first use.
+
+Compare total charges for the same workload, including running sandbox usage, snapshot builds, cache traffic and any remaining CI charges. Use the [billing terms](#pricing) and your account's Usage page; Linux CPU guarantees are also billing floors. Paused sandboxes do not incur running compute charges, but this alone does not establish a lower total bill. Keep build-system-specific prerequisites from the <.localized_link href="/guides/features/cache">cache guide</.localized_link>; a Linux or macOS VM does not imply feature parity across toolchains.
 
 ## Security {#security}
 

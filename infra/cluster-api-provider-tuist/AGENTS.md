@@ -412,12 +412,15 @@ carve-outs, and nothing else: not the host's listeners on any of its addresses
   link-local, multicast). The PN carve-out covers 443 as well as the
   NodePorts: the fr-par runner cache is a private gateway whose HTTPS
   hostname resolves to a PN address.
-- The cluster's node ports (8472/udp Cilium VXLAN, 4240/tcp cilium-health,
-  10250/tcp kubelet) are dropped to every destination, public ones included.
+- The cluster's node ports (8472/udp Cilium VXLAN, 51871/udp Cilium
+  WireGuard, 4240/tcp cilium-health, 10250/tcp kubelet) are dropped to every
+  destination, public ones included.
   A rack guest leaves through the rack's public address, which is also the
   storage node's cluster InternalIP, so every Cilium node takes its packets
   for that node's (`remote-node`). Cilium trusts the identity in a VXLAN
-  header from a node address.
+  header from a node address. A guest sending from 51871 to a node's 51871
+  would take the edge's masquerade mapping for that pair, and the node's
+  WireGuard replies to the storage node would reach the guest.
 - The host's own connections to a guest (the metrics forwarder, VNC relays)
   get state from an outbound pass, or the guest's reply would hit the drop.
 - IPv6 is keyed on the vmnet bridges (`bridge100`-`bridge103`; `bridge0` is
@@ -1703,7 +1706,11 @@ presents. The Tailscale API does not say which key a device joined with, so
 the hand-out record is what tells the two apart. A host a stick installed
 after its seed was handed out is still held to the install's key and fails its
 converge with a host key mismatch; deleting `host-fingerprint` from its
-`rack-linux-<host UUID>-<device ID>-bootstrap` Secret pins it on first use.
+`rack-linux-<host UUID>-<device ID>-bootstrap` Secret pins it on first use. Rack dials ask for the host's ed25519 key first (`dialRackSSH`), the only
+key an install gives a host: openssh-server's package scripts later add ECDSA
+and RSA keys, which Go's client otherwise prefers, and the host would answer
+with a key nobody pinned. A host pinned to another key type, or with no ed25519
+key, is dialed again with the default algorithms; the pin must match either way.
 The boot MAC is `spec.bootMAC`, or the management port the
 machine announced (its `RackLinuxCandidate`, below), in `status.bootMAC`; a
 host with neither is `Registering` until its stick announces it. The host takes
@@ -1986,8 +1993,11 @@ minutes, without an error), the operator leaves the node to it; a new
 configuration it has not applied three minutes after publishing, or no live
 agent, is applied over SSH, and without an agent every hour too. The two
 never overlap on a host (`flock` on `/run/tuist-rack-node.lock`). A control
-plane on a minor other than the operator's `KubernetesMinor` holds converges
-(`ConvergeHeld`) until the operator renders for it. Before any converge over
+plane on a minor other than the operator's `KubernetesMinor` never upgrades a
+running kubelet: one already on the control plane's minor follows it, one on
+the operator's minor keeps its own version and still converges everything
+else, and only one on a third minor holds (`ConvergeHeld`) until the operator
+renders for it. Before any converge over
 SSH it refuses while `kube-system/cilium` would schedule onto a node carrying
 `cilium.io/no-schedule=true`.
 
@@ -2141,7 +2151,7 @@ configuration carrying the dummy (`clusterAddressApplied`: the agent's, or the
 SSH converge's, applied hash equals the published one). Cilium binds its health
 responder to the node IP once at start and never retries, so a Cilium that
 starts before the address exists answers no node probe until it restarts. Every edge of the host's site renders
-`tuist_cluster_forwards`: DNAT of 8472/udp, 4240/tcp and 10250/tcp on each
+`tuist_cluster_forwards`: DNAT of 8472/udp, 51871/udp (Cilium's WireGuard), 4240/tcp and 10250/tcp on each
 cluster-network host's public address to its address, from the set `nodes`.
 `RackNodeConfig.clusterNodeSets` asks the node agent to keep that set equal to
 the Cilium nodes' IPv4 InternalIPs and ExternalIPs (`racknode.ClusterNodeAddresses`): a Hetzner Cloud node, the control plane included, has only an ExternalIP. The
@@ -2822,6 +2832,18 @@ describes the whole flow.
   behind its sudoers regular expression, and ctr is pinned to its listings.
   `TestHostSSHSudoAllowlist` checks this; never add a cleanup command or a
   content reader without the reviewers who own the host's data.
+- Nothing of tuist-diag's outlives the grant: its home is root's and
+  recreated empty on every run, the drop-in's `Match User tuist-diag` block
+  turns off `authorized_keys` and forwarding (and ends with `Match all`; the
+  install fails if `sshd -T` for another user changes), cron and at deny it,
+  and the `tuist-diag-guard` timer reloads the nftables rule that rejects its
+  sockets' packets and kills its processes unless one of them has a root
+  `sshd` parent younger than `hostSSHMaxSessionSeconds` (tuist-diag can fake
+  a title or stay young, not a root parent). Any failing step, `nft`
+  missing included, removes certificate login and exits
+  `hostSSHRejectedStatus`, so the Node is marked failed and not retried
+  until the script changes; clear `tuist.dev/host-ssh-failed` to retry one.
+  `TestHostSSHDropInConfig` and `TestHostSSHGuard` check both halves.
 
 ## sshd stays reachable on Linux hosts
 

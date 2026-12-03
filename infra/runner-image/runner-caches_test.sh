@@ -177,6 +177,33 @@ test_activation_requests_the_size() {
   "$ROOT/tuist-runner-cache" -h 2>&1 | grep -q -- '--size' || fail 'usage does not offer the size'
 }
 
+test_a_key_gives_the_cache_its_own_volume() {
+  setup
+  stage_runner_caches >/dev/null
+  activate xcode --key rider --size 50gb >/dev/null 2>&1 || fail 'keyed activation failed'
+  activate xcode --key rider >/dev/null 2>"$work/err" || fail 'repeated activation failed'
+  ! grep -q 'already on volume' "$work/err" || fail 'the same key warned'
+  activate xcode --key driver >/dev/null 2>"$work/err" || fail 'a second key failed the job'
+  grep -q 'already on volume tuist-xcode-rider' "$work/err" || fail 'a second key did not warn'
+  activate module --size 40gb --key driver >/dev/null 2>&1 || fail 'keyed module activation failed'
+  eq "--key tuist-xcode-rider --path $MANAGED_XCODE_CACHE --size 50gb"$'\n'"--key tuist-module-driver --path $MANAGED_MODULE_CACHE --size 40gb" "$(cat "$work/attached")"
+  "$ROOT/tuist-runner-cache" -h 2>&1 | grep -q -- '--key' || fail 'usage does not offer the key'
+}
+
+test_invalid_keys_attach_nothing() {
+  setup
+  stage_runner_caches >/dev/null
+  for key in -rider 'ri der' ri/der "$(printf 'a%.0s' $(seq 65))"; do
+    status=0
+    activate xcode --key "$key" >/dev/null 2>"$work/err" || status=$?
+    eq 2 "$status"
+  done
+  status=0
+  activate xcode --key >/dev/null 2>&1 || status=$?
+  eq 2 "$status"
+  [ ! -e "$work/attached" ] || fail 'an invalid key attached a volume'
+}
+
 test_invalid_sizes_attach_nothing() {
   setup
   stage_runner_caches >/dev/null

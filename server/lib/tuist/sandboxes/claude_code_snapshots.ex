@@ -152,6 +152,34 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   git rev-parse HEAD > "$state/commit"
   """
 
+  # macOS mounts Apple's Metal toolchain at a path that changes on every boot
+  # (`.../cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-<version>.<random>`),
+  # and Xcode puts it in the commands of every target, so the first build after
+  # a boot relinked macros and recompiled every module that uses them: 491
+  # compiles of the Tuist app on each Mac booted from its snapshot (measured,
+  # 2026-12). Xcode registers the first toolchain with an identifier it finds
+  # and searches `~/Library/Developer/Toolchains` before the mount, so a link
+  # there, refreshed once per boot before anything builds, gives every boot the
+  # same commands. Xcode then warns that the mount's copy is already registered.
+  @link_metal_toolchain """
+  __tuist_link_metal_toolchain() {
+    local link="$HOME/Library/Developer/Toolchains/Metal.xctoolchain" marker="$HOME/.tuist-sandbox/metal-toolchain-boot" booted mount
+    [ ! -d "$link" ] || return 0
+    booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
+    [ "$(cat "$marker" 2> /dev/null)" != "$booted" ] || return 0
+    mount=$(xcodebuild -showComponent metalToolchain -json 2> /dev/null | plutil -extract toolchainSearchPath raw -o - - 2> /dev/null) || mount=
+    if [ -n "$mount" ] && [ -d "$mount/Metal.xctoolchain" ]; then
+      mkdir -p "${link%/*}" && ln -sfn "$mount/Metal.xctoolchain" "$link" || true
+    fi
+    mkdir -p "${marker%/*}" && printf '%s' "$booted" > "$marker" || true
+  }
+  __tuist_link_metal_toolchain
+  unset -f __tuist_link_metal_toolchain
+  """
+
+  @doc false
+  def link_metal_toolchain_script, do: @link_metal_toolchain
+
   # A Mac build ends by recording the clone as `tuist sandbox sync` would
   # (`SandboxSync` in the CLI): the manifest of the commit's files, named by
   # its Git hash, and their paths, under the clone's resolved path. The
@@ -182,7 +210,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   # devices and services the disks recorded left its runtimes unavailable
   # (measured, 2026-11). The image's own devices stay, shut down: a Mac
   # restored with them kept its runtimes and devices, and the session's
-  # Mac pre-boots one (`Devices.boot_in_background/1`; measured, 2026-11).
+  # Mac pre-boots one (`Devices.boot_in_background/2`; measured, 2026-11).
   # The script runs without the clone's
   # `GIT_TERMINAL_PROMPT`, which a session's commands lack: Tuist keys its
   # package-manifest cache on the environment, and the variable left the
@@ -207,6 +235,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
                            unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
                            export TUIST_GENERATE_CACHE_PROFILE=none
                            cd "$path"
+                           #{@link_metal_toolchain}
                            devices() { xcrun simctl list devices 2>/dev/null | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sort -u || true; }
                            image_devices=$(devices)
                            /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -c "$1" setup' sh "$script"
@@ -370,7 +399,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   @doc """
   Starts building the macOS snapshot of a `mac_source/3` that had none, or
   whose snapshot is older than six hours, unless a build of it runs or
-  recently failed. Always `:ok`.
+  recently failed. A repository's committed setup is rebuilt for age only
+  on the schedule its projects set (`RepositorySetups.rebuild_interval_hours/2`),
+  never by default: builds are billed. Always `:ok`.
 
   A snapshot fixes which targets `tuist generate` took from the binary cache
   when it was built. The cache fills in after a push and moves with the
@@ -380,8 +411,10 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   a few hours after its snapshot (measured, 2026-11). The Macs keep booting
   from the old snapshot until the new one is saved and replaces it.
   """
-  def request_mac_build(%{snapshot: snapshot, agent_environment: %AgentEnvironment{}} = source) do
-    if is_nil(snapshot) or stale?(snapshot), do: start_mac_build(source)
+  def request_mac_build(%{snapshot: snapshot, agent_environment: %AgentEnvironment{} = environment} = source) do
+    if is_nil(snapshot) or older_than?(snapshot, max_age_seconds(environment, source.repository)),
+      do: start_mac_build(source)
+
     :ok
   end
 
@@ -405,6 +438,11 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   were created for its repository on its template in the last day, and is
   rebuilt at most every half hour. The Macs keep booting from it until the
   new one is saved.
+
+  A repository's committed setup is not rebuilt for every move: only once
+  its snapshot is as old as its projects' schedule asks
+  (`RepositorySetups.rebuild_interval_hours/2`, off by default), or when
+  the `prebuild` script itself changed since the snapshot's commit.
   """
   def refresh_mac_snapshots do
     now = DateTime.utc_now()
@@ -423,7 +461,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     |> Enum.each(fn {{account_id, repository}, snapshots} ->
       case default_branch_head(account_id, repository) do
         {:ok, head} ->
-          for %DiskSnapshot{commit_sha: commit} = snapshot <- snapshots, commit != head do
+          for %DiskSnapshot{commit_sha: commit} = snapshot <- snapshots,
+              commit != head,
+              refresh?(snapshot) do
             _ =
               start_mac_build(%{
                 agent_environment: snapshot.agent_environment,
@@ -440,6 +480,28 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
 
     :ok
   end
+
+  # A Linux environment's snapshot follows its default branch. A committed
+  # setup's follows its projects' schedule, and an edit of its prebuild.
+  defp refresh?(%DiskSnapshot{agent_environment: %AgentEnvironment{kind: :repository_setup} = setup} = snapshot) do
+    case Repo.get(Account, snapshot.account_id) do
+      nil ->
+        false
+
+      account ->
+        interval = RepositorySetups.rebuild_interval_hours(account, snapshot.repository)
+
+        (is_integer(interval) and older_than?(snapshot, interval * 3600)) or
+          RepositorySetups.prebuild_changed?(
+            account,
+            snapshot.repository,
+            RepositorySetups.prebuild_path(setup),
+            snapshot.commit_sha
+          )
+    end
+  end
+
+  defp refresh?(_snapshot), do: true
 
   # Built with the environment's current macOS setup script; an older one is
   # rebuilt by the next Mac that asks for the repository.
@@ -478,12 +540,31 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     end
   end
 
-  defp stale?(%DiskSnapshot{inserted_at: inserted_at}),
-    do: DateTime.diff(DateTime.utc_now(), inserted_at) > @mac_snapshot_max_age_seconds
+  # A Linux environment's Mac snapshots age out after six hours; a committed
+  # setup's on its projects' schedule, if any.
+  defp max_age_seconds(%AgentEnvironment{kind: :repository_setup} = setup, repository) do
+    account =
+      case setup.account do
+        %Account{} = account -> account
+        _not_loaded -> Repo.get!(Account, setup.account_id)
+      end
+
+    case RepositorySetups.rebuild_interval_hours(account, repository) do
+      nil -> nil
+      hours -> hours * 3600
+    end
+  end
+
+  defp max_age_seconds(_environment, _repository), do: @mac_snapshot_max_age_seconds
+
+  defp older_than?(_snapshot, nil), do: false
+
+  defp older_than?(%DiskSnapshot{inserted_at: inserted_at}, seconds),
+    do: DateTime.diff(DateTime.utc_now(), inserted_at) > seconds
 
   @doc """
   Starts a build of `repository`'s snapshot on `platform` now, as
-  `POST .../sandboxes/snapshot-builds` asks, whatever the age of its
+  `POST .../sandboxes/prebuilds` asks, whatever the age of its
   snapshot: on `:darwin` with what prepares the account's Macs for it
   (`mac_source/3`, for `xcode_version`'s template), on `:linux` with the
   setup script of the account's oldest enabled Linux Claude Code environment
@@ -493,9 +574,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   when nothing prepares the repository's sandboxes on that platform (or it
   is not connected to one of the account's projects), or a validation error.
   """
-  def start_snapshot_build(account, repository, platform, xcode_version \\ nil)
+  def start_prebuild(account, repository, platform, xcode_version \\ nil)
 
-  def start_snapshot_build(%Account{} = account, repository, :darwin, xcode_version) do
+  def start_prebuild(%Account{} = account, repository, :darwin, xcode_version) do
     with :ok <- Xcode.served(xcode_version),
          {:ok, %{agent_environment: %AgentEnvironment{}} = source} <-
            mac_source(account, repository, %{platform: :darwin, xcode_version: xcode_version}) do
@@ -513,7 +594,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     end
   end
 
-  def start_snapshot_build(%Account{} = account, repository, :linux, _xcode_version) do
+  def start_prebuild(%Account{} = account, repository, :linux, _xcode_version) do
     with true <- is_binary(repository) and Regex.match?(@repository, repository),
          repository when is_binary(repository) <- connected_repository(account, repository),
          %AgentEnvironment{setup_script: script} = environment <- linux_environment(account) do
@@ -526,7 +607,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
     end
   end
 
-  def start_snapshot_build(_account, _repository, _platform, _xcode_version), do: {:error, :invalid_parameters}
+  def start_prebuild(_account, _repository, _platform, _xcode_version), do: {:error, :invalid_parameters}
 
   defp linux_environment(%Account{id: account_id}) do
     Repo.one(

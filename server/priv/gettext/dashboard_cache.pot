@@ -16,20 +16,20 @@ msgstr ""
 msgid "%{duplicates_count} duplicates"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:760
+#: lib/tuist_web/live/module_cache_live.html.heex:750
 #: lib/tuist_web/live/xcode_cache_live.html.heex:889
 #, elixir-autogen, elixir-format
 msgid "%{duration}s"
 msgstr ""
 
-#: lib/tuist_web/live/cache_runs_live.html.heex:74
-#: lib/tuist_web/live/module_cache_live.html.heex:157
-#: lib/tuist_web/live/module_cache_live.html.heex:174
-#: lib/tuist_web/live/module_cache_live.html.heex:181
-#: lib/tuist_web/live/module_cache_live.html.heex:188
-#: lib/tuist_web/live/module_cache_live.html.heex:195
-#: lib/tuist_web/live/module_cache_live.html.heex:669
-#: lib/tuist_web/live/module_cache_live.html.heex:743
+#: lib/tuist_web/live/cache_runs_live.html.heex:68
+#: lib/tuist_web/live/module_cache_live.html.heex:147
+#: lib/tuist_web/live/module_cache_live.html.heex:164
+#: lib/tuist_web/live/module_cache_live.html.heex:171
+#: lib/tuist_web/live/module_cache_live.html.heex:178
+#: lib/tuist_web/live/module_cache_live.html.heex:185
+#: lib/tuist_web/live/module_cache_live.html.heex:659
+#: lib/tuist_web/live/module_cache_live.html.heex:733
 #: lib/tuist_web/live/xcode_cache_live.html.heex:128
 #: lib/tuist_web/live/xcode_cache_live.html.heex:145
 #: lib/tuist_web/live/xcode_cache_live.html.heex:152
@@ -41,7 +41,7 @@ msgstr ""
 msgid "%{hit_rate}%"
 msgstr ""
 
-#: lib/tuist_web/live/cache_runs_live.html.heex:107
+#: lib/tuist_web/live/cache_runs_live.html.heex:101
 #, elixir-autogen, elixir-format
 msgid "%{run_duration}s"
 msgstr ""
@@ -56,7 +56,7 @@ msgstr ""
 msgid "%{space_usage} %"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:170
+#: lib/tuist_web/live/bundles_live.html.heex:160
 #, elixir-autogen, elixir-format
 msgid "0 MB"
 msgstr ""
@@ -66,27 +66,27 @@ msgstr ""
 msgid "< 0.1 %"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:124
-#: lib/tuist_web/live/module_cache_module_live.html.heex:102
-#: lib/tuist_web/live/modules_live.html.heex:82
+#: lib/tuist_web/live/module_cache_live.html.heex:114
+#: lib/tuist_web/live/module_cache_module_live.html.heex:100
+#: lib/tuist_web/live/modules_live.html.heex:80
 #: lib/tuist_web/live/xcode_cache_live.html.heex:94
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr ""
 
 #: lib/tuist_web/live/bundles_live.ex:436
-#: lib/tuist_web/live/bundles_live.html.heex:40
-#: lib/tuist_web/live/bundles_live.html.heex:55
-#: lib/tuist_web/live/bundles_live.html.heex:69
+#: lib/tuist_web/live/bundles_live.html.heex:38
+#: lib/tuist_web/live/bundles_live.html.heex:51
+#: lib/tuist_web/live/bundles_live.html.heex:63
 #: lib/tuist_web/live/module_cache_live.ex:425
 #: lib/tuist_web/live/module_cache_live.ex:428
 #: lib/tuist_web/live/module_cache_live.html.heex:10
-#: lib/tuist_web/live/module_cache_live.html.heex:40
+#: lib/tuist_web/live/module_cache_live.html.heex:34
 #: lib/tuist_web/live/module_cache_module_live.ex:320
 #: lib/tuist_web/live/module_cache_module_live.ex:328
 #: lib/tuist_web/live/module_cache_module_live.ex:364
 #: lib/tuist_web/live/module_cache_module_live.html.heex:41
-#: lib/tuist_web/live/module_cache_module_live.html.heex:445
+#: lib/tuist_web/live/module_cache_module_live.html.heex:443
 #: lib/tuist_web/live/modules_live.ex:337
 #: lib/tuist_web/live/modules_live.html.heex:11
 #, elixir-autogen, elixir-format
@@ -107,7 +107,7 @@ msgid "App:"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.ex:1046
-#: lib/tuist_web/live/bundle_live.html.heex:572
+#: lib/tuist_web/live/bundle_live.html.heex:568
 #, elixir-autogen, elixir-format
 msgid "Asset"
 msgstr ""
@@ -117,7 +117,7 @@ msgstr ""
 msgid "Assets"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:448
+#: lib/tuist_web/live/module_cache_live.html.heex:438
 #: lib/tuist_web/live/toolchain_cache_live.ex:230
 #: lib/tuist_web/live/xcode_cache_live.html.heex:585
 #, elixir-autogen, elixir-format
@@ -130,7 +130,7 @@ msgstr ""
 msgid "Avg. cache hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:134
+#: lib/tuist_web/live/module_cache_live.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "Avg. hit rate"
 msgstr ""
@@ -141,24 +141,24 @@ msgid "Binaries"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.ex:1044
-#: lib/tuist_web/live/bundle_live.html.heex:570
+#: lib/tuist_web/live/bundle_live.html.heex:566
 #, elixir-autogen, elixir-format
 msgid "Binary"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:82
 #: lib/tuist_web/live/bundles_live.ex:959
-#: lib/tuist_web/live/bundles_live.html.heex:362
+#: lib/tuist_web/live/bundles_live.html.heex:346
 #: lib/tuist_web/live/cache_runs_live.ex:65
-#: lib/tuist_web/live/cache_runs_live.html.heex:93
-#: lib/tuist_web/live/module_cache_module_live.html.heex:553
+#: lib/tuist_web/live/cache_runs_live.html.heex:87
+#: lib/tuist_web/live/module_cache_module_live.html.heex:545
 #, elixir-autogen, elixir-format
 msgid "Branch"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:43
-#: lib/tuist_web/live/module_cache_live.html.heex:36
-#: lib/tuist_web/live/module_cache_module_live.html.heex:441
+#: lib/tuist_web/live/bundles_live.html.heex:41
+#: lib/tuist_web/live/module_cache_live.html.heex:30
+#: lib/tuist_web/live/module_cache_module_live.html.heex:439
 #, elixir-autogen, elixir-format
 msgid "Branch:"
 msgstr ""
@@ -173,7 +173,7 @@ msgstr ""
 msgid "Bundle ID"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:124
+#: lib/tuist_web/live/bundles_live.html.heex:114
 #, elixir-autogen, elixir-format
 msgid "Bundle Size"
 msgstr ""
@@ -190,14 +190,14 @@ msgstr ""
 
 #: lib/tuist_web/live/bundles_live.ex:35
 #: lib/tuist_web/live/bundles_live.ex:41
-#: lib/tuist_web/live/bundles_live.html.heex:295
+#: lib/tuist_web/live/bundles_live.html.heex:285
 #, elixir-autogen, elixir-format
 msgid "Bundles"
 msgstr ""
 
 #: lib/tuist_web/live/module_cache_live.ex:430
 #: lib/tuist_web/live/module_cache_live.ex:431
-#: lib/tuist_web/live/module_cache_live.html.heex:26
+#: lib/tuist_web/live/module_cache_live.html.heex:22
 #: lib/tuist_web/live/module_cache_module_live.ex:363
 #: lib/tuist_web/live/module_cache_module_live.html.heex:43
 #: lib/tuist_web/live/modules_live.ex:336
@@ -223,10 +223,10 @@ msgstr ""
 
 #: lib/tuist_web/components/module_invalidations_table.ex:41
 #: lib/tuist_web/live/module_cache_live.ex:398
-#: lib/tuist_web/live/module_cache_live.html.heex:138
-#: lib/tuist_web/live/module_cache_live.html.heex:667
-#: lib/tuist_web/live/module_cache_module_live.html.heex:123
-#: lib/tuist_web/live/module_cache_module_live.html.heex:288
+#: lib/tuist_web/live/module_cache_live.html.heex:128
+#: lib/tuist_web/live/module_cache_live.html.heex:657
+#: lib/tuist_web/live/module_cache_module_live.html.heex:121
+#: lib/tuist_web/live/module_cache_module_live.html.heex:286
 #: lib/tuist_web/live/modules_live.ex:331
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:230
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:259
@@ -237,7 +237,7 @@ msgstr ""
 msgid "Cache hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:150
+#: lib/tuist_web/live/module_cache_live.html.heex:140
 #, elixir-autogen, elixir-format
 msgid "Cache hit rate represents the percentage of cacheable targets that were resolved from cache (local or remote) rather than being rebuilt."
 msgstr ""
@@ -252,7 +252,7 @@ msgstr ""
 msgid "Cache hits"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:227
+#: lib/tuist_web/live/module_cache_live.html.heex:217
 #, elixir-autogen, elixir-format
 msgid "Cache hits represents the total count of targets that were resolved from cache (local or remote) during the given period."
 msgstr ""
@@ -262,7 +262,7 @@ msgstr ""
 msgid "Cache misses"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:247
+#: lib/tuist_web/live/module_cache_live.html.heex:237
 #, elixir-autogen, elixir-format
 msgid "Cache misses represents the total count of cacheable targets that had to be rebuilt because they were not found in cache during the given period."
 msgstr ""
@@ -275,23 +275,23 @@ msgid "Cache uploads"
 msgstr ""
 
 #: lib/tuist_web/live/cache_runs_live.ex:44
-#: lib/tuist_web/live/cache_runs_live.html.heex:64
-#: lib/tuist_web/live/module_cache_live.html.heex:738
+#: lib/tuist_web/live/cache_runs_live.html.heex:58
+#: lib/tuist_web/live/module_cache_live.html.heex:728
 #, elixir-autogen, elixir-format
 msgid "Command"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:161
-#: lib/tuist_web/live/bundles_live.html.heex:392
-#: lib/tuist_web/live/module_cache_module_live.html.heex:561
+#: lib/tuist_web/live/bundles_live.html.heex:376
+#: lib/tuist_web/live/module_cache_module_live.html.heex:553
 #, elixir-autogen, elixir-format
 msgid "Commit SHA"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:88
-#: lib/tuist_web/live/bundles_live.html.heex:307
-#: lib/tuist_web/live/bundles_live.html.heex:314
-#: lib/tuist_web/live/bundles_live.html.heex:403
+#: lib/tuist_web/live/bundles_live.html.heex:297
+#: lib/tuist_web/live/bundles_live.html.heex:304
+#: lib/tuist_web/live/bundles_live.html.heex:387
 #, elixir-autogen, elixir-format
 msgid "Created at"
 msgstr ""
@@ -303,28 +303,28 @@ msgstr ""
 
 #: lib/tuist_web/live/bundle_live.ex:1049
 #: lib/tuist_web/live/bundle_live.html.heex:203
-#: lib/tuist_web/live/bundle_live.html.heex:575
+#: lib/tuist_web/live/bundle_live.html.heex:571
 #, elixir-autogen, elixir-format
 msgid "Directory"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:259
+#: lib/tuist_web/live/bundles_live.html.heex:249
 #, elixir-autogen, elixir-format
 msgid "Donwload size"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:106
 #: lib/tuist_web/live/bundle_live.html.heex:109
-#: lib/tuist_web/live/bundles_live.html.heex:380
+#: lib/tuist_web/live/bundles_live.html.heex:364
 #, elixir-autogen, elixir-format
 msgid "Download size"
 msgstr ""
 
 #: lib/tuist_web/live/bundles_live.ex:985
-#: lib/tuist_web/live/bundles_live.html.heex:160
-#: lib/tuist_web/live/bundles_live.html.heex:204
-#: lib/tuist_web/live/bundles_live.html.heex:306
-#: lib/tuist_web/live/bundles_live.html.heex:330
+#: lib/tuist_web/live/bundles_live.html.heex:150
+#: lib/tuist_web/live/bundles_live.html.heex:194
+#: lib/tuist_web/live/bundles_live.html.heex:296
+#: lib/tuist_web/live/bundles_live.html.heex:316
 #, elixir-autogen, elixir-format
 msgid "Download size (MB)"
 msgstr ""
@@ -335,9 +335,9 @@ msgid "Duplicates"
 msgstr ""
 
 #: lib/tuist_web/live/cache_runs_live.html.heex:9
-#: lib/tuist_web/live/cache_runs_live.html.heex:26
-#: lib/tuist_web/live/cache_runs_live.html.heex:101
-#: lib/tuist_web/live/module_cache_live.html.heex:757
+#: lib/tuist_web/live/cache_runs_live.html.heex:24
+#: lib/tuist_web/live/cache_runs_live.html.heex:95
+#: lib/tuist_web/live/module_cache_live.html.heex:747
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:296
 #: lib/tuist_web/live/xcode_cache_live.html.heex:886
 #, elixir-autogen, elixir-format
@@ -357,7 +357,7 @@ msgid "Explore bundle analysis"
 msgstr ""
 
 #: lib/tuist_web/live/cache_runs_live.ex:57
-#: lib/tuist_web/live/cache_runs_live.html.heex:90
+#: lib/tuist_web/live/cache_runs_live.html.heex:84
 #: lib/tuist_web/live/xcode_cache_live.ex:441
 #, elixir-autogen, elixir-format
 msgid "Failed"
@@ -365,7 +365,7 @@ msgstr ""
 
 #: lib/tuist_web/live/bundle_live.ex:1048
 #: lib/tuist_web/live/bundle_live.html.heex:227
-#: lib/tuist_web/live/bundle_live.html.heex:574
+#: lib/tuist_web/live/bundle_live.html.heex:570
 #, elixir-autogen, elixir-format
 msgid "File"
 msgstr ""
@@ -376,15 +376,15 @@ msgstr ""
 msgid "File Breakdown"
 msgstr ""
 
-#: lib/tuist_web/live/bundle_live.html.heex:544
-#: lib/tuist_web/live/bundles_live.html.heex:339
-#: lib/tuist_web/live/cache_runs_live.html.heex:43
+#: lib/tuist_web/live/bundle_live.html.heex:540
+#: lib/tuist_web/live/bundles_live.html.heex:323
+#: lib/tuist_web/live/cache_runs_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "Filter"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.ex:1047
-#: lib/tuist_web/live/bundle_live.html.heex:573
+#: lib/tuist_web/live/bundle_live.html.heex:569
 #, elixir-autogen, elixir-format
 msgid "Font"
 msgstr ""
@@ -394,7 +394,7 @@ msgstr ""
 msgid "Fonts"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:741
+#: lib/tuist_web/live/module_cache_live.html.heex:731
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:290
 #: lib/tuist_web/live/xcode_cache_live.html.heex:870
 #, elixir-autogen, elixir-format
@@ -404,16 +404,16 @@ msgstr ""
 #: lib/tuist_web/live/cache_runs_live.ex:73
 #: lib/tuist_web/live/cache_runs_live.html.heex:10
 #: lib/tuist_web/live/cache_runs_live.html.heex:18
-#: lib/tuist_web/live/cache_runs_live.html.heex:69
+#: lib/tuist_web/live/cache_runs_live.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "Hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:224
-#: lib/tuist_web/live/module_cache_module_live.html.heex:110
-#: lib/tuist_web/live/module_cache_module_live.html.heex:242
-#: lib/tuist_web/live/modules_live.html.heex:113
-#: lib/tuist_web/live/modules_live.html.heex:250
+#: lib/tuist_web/live/module_cache_live.html.heex:214
+#: lib/tuist_web/live/module_cache_module_live.html.heex:108
+#: lib/tuist_web/live/module_cache_module_live.html.heex:240
+#: lib/tuist_web/live/modules_live.html.heex:111
+#: lib/tuist_web/live/modules_live.html.heex:248
 #, elixir-autogen, elixir-format
 msgid "Hits"
 msgstr ""
@@ -428,17 +428,17 @@ msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:133
 #: lib/tuist_web/live/bundle_live.html.heex:136
-#: lib/tuist_web/live/bundles_live.html.heex:258
-#: lib/tuist_web/live/bundles_live.html.heex:370
+#: lib/tuist_web/live/bundles_live.html.heex:248
+#: lib/tuist_web/live/bundles_live.html.heex:354
 #, elixir-autogen, elixir-format
 msgid "Install size"
 msgstr ""
 
 #: lib/tuist_web/live/bundles_live.ex:977
-#: lib/tuist_web/live/bundles_live.html.heex:132
-#: lib/tuist_web/live/bundles_live.html.heex:205
-#: lib/tuist_web/live/bundles_live.html.heex:305
-#: lib/tuist_web/live/bundles_live.html.heex:322
+#: lib/tuist_web/live/bundles_live.html.heex:122
+#: lib/tuist_web/live/bundles_live.html.heex:195
+#: lib/tuist_web/live/bundles_live.html.heex:295
+#: lib/tuist_web/live/bundles_live.html.heex:310
 #, elixir-autogen, elixir-format
 msgid "Install size (MB)"
 msgstr ""
@@ -450,10 +450,10 @@ msgstr ""
 
 #: lib/tuist_web/live/module_cache_live.ex:429
 #: lib/tuist_web/live/module_cache_live.ex:432
-#: lib/tuist_web/live/module_cache_live.html.heex:18
+#: lib/tuist_web/live/module_cache_live.html.heex:16
 #: lib/tuist_web/live/module_cache_module_live.ex:362
 #: lib/tuist_web/live/module_cache_module_live.html.heex:42
-#: lib/tuist_web/live/module_cache_module_live.html.heex:524
+#: lib/tuist_web/live/module_cache_module_live.html.heex:516
 #: lib/tuist_web/live/modules_live.ex:335
 #: lib/tuist_web/live/modules_live.html.heex:12
 #: lib/tuist_web/live/xcode_cache_live.ex:435
@@ -462,7 +462,7 @@ msgid "Local"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.ex:1045
-#: lib/tuist_web/live/bundle_live.html.heex:571
+#: lib/tuist_web/live/bundle_live.html.heex:567
 #, elixir-autogen, elixir-format
 msgid "Localization"
 msgstr ""
@@ -473,7 +473,7 @@ msgid "Localizations"
 msgstr ""
 
 #: lib/tuist_web/components/module_invalidations_table.ex:33
-#: lib/tuist_web/live/module_cache_live.html.heex:244
+#: lib/tuist_web/live/module_cache_live.html.heex:234
 #: lib/tuist_web/live/module_cache_module_live.ex:340
 #: lib/tuist_web/live/modules_live.ex:221
 #: lib/tuist_web/live/modules_live.ex:333
@@ -482,7 +482,7 @@ msgid "Misses"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:186
-#: lib/tuist_web/live/bundle_live.html.heex:628
+#: lib/tuist_web/live/bundle_live.html.heex:624
 #, elixir-autogen, elixir-format
 msgid "Module Breakdown"
 msgstr ""
@@ -496,24 +496,24 @@ msgid "Module Cache"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:61
-#: lib/tuist_web/live/bundle_live.html.heex:650
-#: lib/tuist_web/live/bundle_live.html.heex:657
-#: lib/tuist_web/live/bundle_live.html.heex:676
+#: lib/tuist_web/live/bundle_live.html.heex:646
+#: lib/tuist_web/live/bundle_live.html.heex:653
+#: lib/tuist_web/live/bundle_live.html.heex:668
 #: lib/tuist_web/live/bundles_live.ex:951
-#: lib/tuist_web/live/bundles_live.html.heex:359
+#: lib/tuist_web/live/bundles_live.html.heex:343
 #, elixir-autogen, elixir-format
 msgid "Name"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:274
+#: lib/tuist_web/live/bundles_live.html.heex:264
 #, elixir-autogen, elixir-format
 msgid "No bundles yet"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:420
-#: lib/tuist_web/live/cache_runs_live.html.heex:135
-#: lib/tuist_web/live/module_cache_live.html.heex:517
-#: lib/tuist_web/live/module_cache_live.html.heex:778
+#: lib/tuist_web/live/bundles_live.html.heex:404
+#: lib/tuist_web/live/cache_runs_live.html.heex:129
+#: lib/tuist_web/live/module_cache_live.html.heex:507
+#: lib/tuist_web/live/module_cache_live.html.heex:768
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:311
 #: lib/tuist_web/live/xcode_cache_live.html.heex:753
 #: lib/tuist_web/live/xcode_cache_live.html.heex:907
@@ -521,7 +521,7 @@ msgstr ""
 msgid "No data yet"
 msgstr ""
 
-#: lib/tuist_web/live/bundle_live.html.heex:609
+#: lib/tuist_web/live/bundle_live.html.heex:605
 #, elixir-autogen, elixir-format
 msgid "No files found"
 msgstr ""
@@ -531,19 +531,19 @@ msgstr ""
 msgid "No insights yet"
 msgstr ""
 
-#: lib/tuist_web/live/bundle_live.html.heex:702
+#: lib/tuist_web/live/bundle_live.html.heex:694
 #, elixir-autogen, elixir-format
 msgid "No modules found"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:127
-#: lib/tuist_web/live/bundles_live.html.heex:389
+#: lib/tuist_web/live/bundles_live.html.heex:373
 #, elixir-autogen, elixir-format
 msgid "Not available"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.ex:1050
-#: lib/tuist_web/live/bundle_live.html.heex:576
+#: lib/tuist_web/live/bundle_live.html.heex:572
 #, elixir-autogen, elixir-format
 msgid "Other"
 msgstr ""
@@ -554,7 +554,7 @@ msgid "Overview"
 msgstr ""
 
 #: lib/tuist_web/live/cache_runs_live.ex:56
-#: lib/tuist_web/live/cache_runs_live.html.heex:88
+#: lib/tuist_web/live/cache_runs_live.html.heex:82
 #: lib/tuist_web/live/xcode_cache_live.ex:440
 #, elixir-autogen, elixir-format
 msgid "Passed"
@@ -562,14 +562,14 @@ msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:520
 #: lib/tuist_web/live/bundle_live.html.heex:527
-#: lib/tuist_web/live/bundle_live.html.heex:555
+#: lib/tuist_web/live/bundle_live.html.heex:551
 #, elixir-autogen, elixir-format
 msgid "Path"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:78
 #: lib/tuist_web/live/bundles_live.ex:1010
-#: lib/tuist_web/live/bundles_live.html.heex:395
+#: lib/tuist_web/live/bundles_live.html.heex:379
 #, elixir-autogen, elixir-format
 msgid "Platform"
 msgstr ""
@@ -580,10 +580,10 @@ msgid "Potential savings"
 msgstr ""
 
 #: lib/tuist_web/live/cache_runs_live.html.heex:11
-#: lib/tuist_web/live/cache_runs_live.html.heex:34
-#: lib/tuist_web/live/cache_runs_live.html.heex:117
-#: lib/tuist_web/live/module_cache_live.html.heex:770
-#: lib/tuist_web/live/module_cache_module_live.html.heex:566
+#: lib/tuist_web/live/cache_runs_live.html.heex:30
+#: lib/tuist_web/live/cache_runs_live.html.heex:111
+#: lib/tuist_web/live/module_cache_live.html.heex:760
+#: lib/tuist_web/live/module_cache_module_live.html.heex:558
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:302
 #: lib/tuist_web/live/xcode_cache_live.html.heex:899
 #, elixir-autogen, elixir-format
@@ -591,8 +591,8 @@ msgid "Ran at"
 msgstr ""
 
 #: lib/tuist_web/live/cache_runs_live.ex:100
-#: lib/tuist_web/live/cache_runs_live.html.heex:96
-#: lib/tuist_web/live/module_cache_live.html.heex:751
+#: lib/tuist_web/live/cache_runs_live.html.heex:90
+#: lib/tuist_web/live/module_cache_live.html.heex:741
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:293
 #: lib/tuist_web/live/xcode_cache_live.html.heex:880
 #, elixir-autogen, elixir-format
@@ -605,7 +605,7 @@ msgstr ""
 msgid "Recent Builds"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:650
+#: lib/tuist_web/live/module_cache_live.html.heex:640
 #, elixir-autogen, elixir-format
 msgid "Recent Runs"
 msgstr ""
@@ -630,7 +630,7 @@ msgstr ""
 msgid "Run the following command to analyze a bundle."
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:510
+#: lib/tuist_web/live/module_cache_module_live.html.heex:502
 #: lib/tuist_web/live/xcode_cache_live.ex:428
 #: lib/tuist_web/live/xcode_cache_live.html.heex:496
 #: lib/tuist_web/live/xcode_cache_live.html.heex:865
@@ -639,32 +639,32 @@ msgid "Scheme"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:509
-#: lib/tuist_web/live/bundle_live.html.heex:639
+#: lib/tuist_web/live/bundle_live.html.heex:635
 #, elixir-autogen, elixir-format
 msgid "Search..."
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:519
-#: lib/tuist_web/live/bundle_live.html.heex:535
-#: lib/tuist_web/live/bundle_live.html.heex:594
-#: lib/tuist_web/live/bundle_live.html.heex:649
-#: lib/tuist_web/live/bundle_live.html.heex:665
-#: lib/tuist_web/live/bundle_live.html.heex:687
+#: lib/tuist_web/live/bundle_live.html.heex:533
+#: lib/tuist_web/live/bundle_live.html.heex:590
+#: lib/tuist_web/live/bundle_live.html.heex:645
+#: lib/tuist_web/live/bundle_live.html.heex:659
+#: lib/tuist_web/live/bundle_live.html.heex:679
 #, elixir-autogen, elixir-format
 msgid "Size"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.html.heex:523
-#: lib/tuist_web/live/bundle_live.html.heex:653
-#: lib/tuist_web/live/bundles_live.html.heex:310
+#: lib/tuist_web/live/bundle_live.html.heex:649
+#: lib/tuist_web/live/bundles_live.html.heex:300
 #: lib/tuist_web/live/cache_runs_live.html.heex:14
-#: lib/tuist_web/live/modules_live.html.heex:358
+#: lib/tuist_web/live/modules_live.html.heex:356
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
 msgstr ""
 
-#: lib/tuist_web/live/bundle_live.html.heex:603
-#: lib/tuist_web/live/bundle_live.html.heex:696
+#: lib/tuist_web/live/bundle_live.html.heex:599
+#: lib/tuist_web/live/bundle_live.html.heex:688
 #, elixir-autogen, elixir-format
 msgid "Space usage"
 msgstr ""
@@ -675,32 +675,32 @@ msgstr ""
 msgid "Status"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:162
+#: lib/tuist_web/live/bundles_live.html.heex:152
 #, elixir-autogen, elixir-format
 msgid "The bundle download size. This is the compressed app size that the user ends up downloading from the App Store."
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:134
+#: lib/tuist_web/live/bundles_live.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "The bundle install size. This is the uncompressed app size and represents how much space the app takes on the device."
 msgstr ""
 
-#: lib/tuist_web/live/bundle_live.html.heex:610
-#: lib/tuist_web/live/bundle_live.html.heex:703
+#: lib/tuist_web/live/bundle_live.html.heex:606
+#: lib/tuist_web/live/bundle_live.html.heex:695
 #, elixir-autogen, elixir-format
 msgid "Try changing your search term"
 msgstr ""
 
 #: lib/tuist_web/live/bundle_live.ex:1040
 #: lib/tuist_web/live/bundle_live.html.heex:53
-#: lib/tuist_web/live/bundle_live.html.heex:566
+#: lib/tuist_web/live/bundle_live.html.heex:562
 #: lib/tuist_web/live/bundles_live.ex:967
-#: lib/tuist_web/live/bundles_live.html.heex:365
+#: lib/tuist_web/live/bundles_live.html.heex:349
 #, elixir-autogen, elixir-format
 msgid "Type"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:65
+#: lib/tuist_web/live/bundles_live.html.heex:59
 #, elixir-autogen, elixir-format
 msgid "Type:"
 msgstr ""
@@ -750,7 +750,7 @@ msgstr ""
 msgid "compared to last bundle"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:487
+#: lib/tuist_web/live/module_cache_live.html.heex:477
 #: lib/tuist_web/live/xcode_cache_live.html.heex:624
 #, elixir-autogen, elixir-format
 msgid "p50"
@@ -762,12 +762,12 @@ msgstr ""
 msgid "p50 cache hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:137
+#: lib/tuist_web/live/module_cache_live.html.heex:127
 #, elixir-autogen, elixir-format
 msgid "p50 hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:474
+#: lib/tuist_web/live/module_cache_live.html.heex:464
 #: lib/tuist_web/live/xcode_cache_live.html.heex:611
 #, elixir-autogen, elixir-format
 msgid "p90"
@@ -779,12 +779,12 @@ msgstr ""
 msgid "p90 cache hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:136
+#: lib/tuist_web/live/module_cache_live.html.heex:126
 #, elixir-autogen, elixir-format
 msgid "p90 hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:461
+#: lib/tuist_web/live/module_cache_live.html.heex:451
 #: lib/tuist_web/live/xcode_cache_live.html.heex:598
 #, elixir-autogen, elixir-format
 msgid "p99"
@@ -796,7 +796,7 @@ msgstr ""
 msgid "p99 cache hit rate"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:135
+#: lib/tuist_web/live/module_cache_live.html.heex:125
 #, elixir-autogen, elixir-format
 msgid "p99 hit rate"
 msgstr ""
@@ -824,54 +824,54 @@ msgstr ""
 msgid "since last year"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:113
-#: lib/tuist_web/live/module_cache_live.html.heex:91
-#: lib/tuist_web/live/module_cache_module_live.html.heex:87
-#: lib/tuist_web/live/modules_live.html.heex:57
+#: lib/tuist_web/live/bundles_live.html.heex:103
+#: lib/tuist_web/live/module_cache_live.html.heex:81
+#: lib/tuist_web/live/module_cache_module_live.html.heex:85
+#: lib/tuist_web/live/modules_live.html.heex:55
 #: lib/tuist_web/live/xcode_cache_live.html.heex:72
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:104
-#: lib/tuist_web/live/module_cache_live.html.heex:82
-#: lib/tuist_web/live/module_cache_module_live.html.heex:78
-#: lib/tuist_web/live/modules_live.html.heex:48
+#: lib/tuist_web/live/bundles_live.html.heex:94
+#: lib/tuist_web/live/module_cache_live.html.heex:72
+#: lib/tuist_web/live/module_cache_module_live.html.heex:76
+#: lib/tuist_web/live/modules_live.html.heex:46
 #: lib/tuist_web/live/xcode_cache_live.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:101
-#: lib/tuist_web/live/module_cache_live.html.heex:79
-#: lib/tuist_web/live/module_cache_module_live.html.heex:75
-#: lib/tuist_web/live/modules_live.html.heex:45
+#: lib/tuist_web/live/bundles_live.html.heex:91
+#: lib/tuist_web/live/module_cache_live.html.heex:69
+#: lib/tuist_web/live/module_cache_module_live.html.heex:73
+#: lib/tuist_web/live/modules_live.html.heex:43
 #: lib/tuist_web/live/xcode_cache_live.html.heex:60
 #, elixir-autogen, elixir-format
 msgid "Last 12 months"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:64
-#: lib/tuist_web/live/module_cache_module_live.html.heex:60
-#: lib/tuist_web/live/modules_live.html.heex:30
+#: lib/tuist_web/live/module_cache_live.html.heex:54
+#: lib/tuist_web/live/module_cache_module_live.html.heex:58
+#: lib/tuist_web/live/modules_live.html.heex:28
 #: lib/tuist_web/live/xcode_cache_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:96
-#: lib/tuist_web/live/module_cache_live.html.heex:74
-#: lib/tuist_web/live/module_cache_module_live.html.heex:70
-#: lib/tuist_web/live/modules_live.html.heex:40
+#: lib/tuist_web/live/bundles_live.html.heex:86
+#: lib/tuist_web/live/module_cache_live.html.heex:64
+#: lib/tuist_web/live/module_cache_module_live.html.heex:68
+#: lib/tuist_web/live/modules_live.html.heex:38
 #: lib/tuist_web/live/xcode_cache_live.html.heex:55
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr ""
 
-#: lib/tuist_web/live/bundles_live.html.heex:91
-#: lib/tuist_web/live/module_cache_live.html.heex:69
-#: lib/tuist_web/live/module_cache_module_live.html.heex:65
-#: lib/tuist_web/live/modules_live.html.heex:35
+#: lib/tuist_web/live/bundles_live.html.heex:81
+#: lib/tuist_web/live/module_cache_live.html.heex:59
+#: lib/tuist_web/live/module_cache_module_live.html.heex:63
+#: lib/tuist_web/live/modules_live.html.heex:33
 #: lib/tuist_web/live/xcode_cache_live.html.heex:50
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
@@ -954,7 +954,7 @@ msgstr ""
 msgid "Environment"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:504
+#: lib/tuist_web/live/module_cache_live.html.heex:494
 #: lib/tuist_web/live/toolchain_cache_live.html.heex:194
 #, elixir-autogen, elixir-format
 msgid "The 10,000 entry limit has been reached, data is only included up to %{date}. Try filtering to narrow down the dataset."
@@ -1054,32 +1054,32 @@ msgstr ""
 msgid "Write latency"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:133
+#: lib/tuist_web/live/module_cache_module_live.html.heex:131
 #, elixir-autogen, elixir-format
 msgid "%{rate}%"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:594
+#: lib/tuist_web/live/module_cache_live.html.heex:584
 #, elixir-autogen, elixir-format
 msgid "%{share}%"
 msgstr ""
 
 #: lib/tuist_web/live/module_cache_module_live.ex:324
 #: lib/tuist_web/live/module_cache_module_live.ex:348
-#: lib/tuist_web/live/module_cache_module_live.html.heex:174
-#: lib/tuist_web/live/module_cache_module_live.html.heex:381
-#: lib/tuist_web/live/modules_live.html.heex:140
-#: lib/tuist_web/live/modules_live.html.heex:298
+#: lib/tuist_web/live/module_cache_module_live.html.heex:172
+#: lib/tuist_web/live/module_cache_module_live.html.heex:379
+#: lib/tuist_web/live/modules_live.html.heex:138
+#: lib/tuist_web/live/modules_live.html.heex:296
 #, elixir-autogen, elixir-format
 msgid "Changed"
 msgstr ""
 
 #: lib/tuist_web/live/module_cache_module_live.ex:326
 #: lib/tuist_web/live/module_cache_module_live.ex:350
-#: lib/tuist_web/live/module_cache_module_live.html.heex:176
-#: lib/tuist_web/live/module_cache_module_live.html.heex:397
-#: lib/tuist_web/live/modules_live.html.heex:142
-#: lib/tuist_web/live/modules_live.html.heex:314
+#: lib/tuist_web/live/module_cache_module_live.html.heex:174
+#: lib/tuist_web/live/module_cache_module_live.html.heex:395
+#: lib/tuist_web/live/modules_live.html.heex:140
+#: lib/tuist_web/live/modules_live.html.heex:312
 #, elixir-autogen, elixir-format
 msgid "Cold"
 msgstr ""
@@ -1091,14 +1091,14 @@ msgid "Cold misses"
 msgstr ""
 
 #: lib/tuist_web/components/module_invalidations_table.ex:49
-#: lib/tuist_web/live/module_cache_module_live.html.heex:142
-#: lib/tuist_web/live/module_cache_module_live.html.heex:336
+#: lib/tuist_web/live/module_cache_module_live.html.heex:140
+#: lib/tuist_web/live/module_cache_module_live.html.heex:334
 #: lib/tuist_web/live/modules_live.ex:332
 #, elixir-autogen, elixir-format
 msgid "Dependents"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:145
+#: lib/tuist_web/live/module_cache_module_live.html.heex:143
 #, elixir-autogen, elixir-format
 msgid "How many modules this one invalidates downstream when it changes."
 msgstr ""
@@ -1108,45 +1108,45 @@ msgstr ""
 msgid "Module"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:537
+#: lib/tuist_web/live/module_cache_live.html.heex:527
 #: lib/tuist_web/live/module_cache_module_live.html.heex:3
 #: lib/tuist_web/live/modules_live.ex:28
 #: lib/tuist_web/live/modules_live.ex:31
-#: lib/tuist_web/live/modules_live.html.heex:90
-#: lib/tuist_web/live/modules_live.html.heex:206
-#: lib/tuist_web/live/modules_live.html.heex:337
+#: lib/tuist_web/live/modules_live.html.heex:88
+#: lib/tuist_web/live/modules_live.html.heex:204
+#: lib/tuist_web/live/modules_live.html.heex:335
 #, elixir-autogen, elixir-format
 msgid "Modules"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:602
-#: lib/tuist_web/live/module_cache_live.html.heex:615
+#: lib/tuist_web/live/module_cache_live.html.heex:592
+#: lib/tuist_web/live/module_cache_live.html.heex:605
 #, elixir-autogen, elixir-format
 msgid "Most dependents"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:573
+#: lib/tuist_web/live/module_cache_live.html.heex:563
 #, elixir-autogen, elixir-format
 msgid "Most missed"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:192
+#: lib/tuist_web/live/module_cache_module_live.html.heex:190
 #, elixir-autogen, elixir-format
 msgid "N/A"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:618
+#: lib/tuist_web/live/module_cache_live.html.heex:608
 #, elixir-autogen, elixir-format
 msgid "Needs CLI graph edges"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:640
-#: lib/tuist_web/live/modules_live.html.heex:384
+#: lib/tuist_web/live/module_cache_live.html.heex:630
+#: lib/tuist_web/live/modules_live.html.heex:380
 #, elixir-autogen, elixir-format
 msgid "No cache misses yet"
 msgstr ""
 
-#: lib/tuist_web/live/modules_live.html.heex:420
+#: lib/tuist_web/live/modules_live.html.heex:416
 #, elixir-autogen, elixir-format
 msgid "No modules match your search"
 msgstr ""
@@ -1156,32 +1156,32 @@ msgstr ""
 msgid "Product: %{product}"
 msgstr ""
 
-#: lib/tuist_web/live/modules_live.html.heex:349
+#: lib/tuist_web/live/modules_live.html.heex:347
 #, elixir-autogen, elixir-format
 msgid "Search modules"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:588
+#: lib/tuist_web/live/module_cache_live.html.heex:578
 #, elixir-autogen, elixir-format
 msgid "Share of invalidations caused only by an upstream dependency changing rather than the module's own code (upstream ÷ changed + upstream). This is the fraction better module boundaries can remove."
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:126
+#: lib/tuist_web/live/module_cache_module_live.html.heex:124
 #, elixir-autogen, elixir-format
 msgid "Share of this module's builds that were served from cache instead of rebuilt."
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:576
+#: lib/tuist_web/live/module_cache_live.html.heex:566
 #, elixir-autogen, elixir-format
 msgid "The module that was a cache miss most often during the period. Reducing how often it rebuilds has the largest direct payoff."
 msgstr ""
 
 #: lib/tuist_web/live/module_cache_module_live.ex:325
 #: lib/tuist_web/live/module_cache_module_live.ex:349
-#: lib/tuist_web/live/module_cache_module_live.html.heex:175
-#: lib/tuist_web/live/module_cache_module_live.html.heex:389
-#: lib/tuist_web/live/modules_live.html.heex:141
-#: lib/tuist_web/live/modules_live.html.heex:306
+#: lib/tuist_web/live/module_cache_module_live.html.heex:173
+#: lib/tuist_web/live/module_cache_module_live.html.heex:387
+#: lib/tuist_web/live/modules_live.html.heex:139
+#: lib/tuist_web/live/modules_live.html.heex:304
 #, elixir-autogen, elixir-format
 msgid "Upstream"
 msgstr ""
@@ -1192,28 +1192,28 @@ msgstr ""
 msgid "Upstream misses"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:585
+#: lib/tuist_web/live/module_cache_live.html.heex:575
 #, elixir-autogen, elixir-format
 msgid "Upstream share"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:548
+#: lib/tuist_web/live/module_cache_live.html.heex:538
 #, elixir-autogen, elixir-format
 msgid "View all modules"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_live.html.heex:605
+#: lib/tuist_web/live/module_cache_live.html.heex:595
 #, elixir-autogen, elixir-format
 msgid "The module that invalidates the most other modules when it changes. It is the highest-impact target for better boundaries."
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:420
+#: lib/tuist_web/live/module_cache_module_live.html.heex:418
 #, elixir-autogen, elixir-format
 msgid "Builds"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:512
-#: lib/tuist_web/live/module_cache_module_live.html.heex:557
+#: lib/tuist_web/live/module_cache_module_live.html.heex:504
+#: lib/tuist_web/live/module_cache_module_live.html.heex:549
 #, elixir-autogen, elixir-format
 msgid "None"
 msgstr ""
@@ -1224,48 +1224,48 @@ msgstr ""
 msgid "Cached"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:492
+#: lib/tuist_web/live/module_cache_module_live.html.heex:484
 #, elixir-autogen, elixir-format
 msgid "No builds match these filters"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:432
+#: lib/tuist_web/live/module_cache_module_live.html.heex:430
 #, elixir-autogen, elixir-format
 msgid "Search commit sha"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:515
+#: lib/tuist_web/live/module_cache_module_live.html.heex:507
 #, elixir-autogen, elixir-format
 msgid "Hit"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:530
+#: lib/tuist_web/live/module_cache_module_live.html.heex:522
 #, elixir-autogen, elixir-format
 msgid "Missed"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:518
+#: lib/tuist_web/live/module_cache_module_live.html.heex:510
 #, elixir-autogen, elixir-format
 msgid "Remote"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:535
+#: lib/tuist_web/live/module_cache_module_live.html.heex:527
 #, elixir-autogen, elixir-format
 msgid "Reason"
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:466
+#: lib/tuist_web/live/module_cache_module_live.html.heex:460
 #, elixir-autogen, elixir-format
 msgid "Reason:"
 msgstr ""
 
-#: lib/tuist_web/live/modules_live.html.heex:93
+#: lib/tuist_web/live/modules_live.html.heex:91
 #, elixir-autogen, elixir-format
 msgid "Modules in the project, from the latest commit on its default branch."
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:173
-#: lib/tuist_web/live/modules_live.html.heex:139
+#: lib/tuist_web/live/module_cache_module_live.html.heex:171
+#: lib/tuist_web/live/modules_live.html.heex:137
 #, elixir-autogen, elixir-format
 msgid "All"
 msgstr ""
@@ -1276,12 +1276,12 @@ msgstr ""
 msgid "Changed misses"
 msgstr ""
 
-#: lib/tuist_web/live/modules_live.html.heex:116
+#: lib/tuist_web/live/modules_live.html.heex:114
 #, elixir-autogen, elixir-format
 msgid "Module builds served from cache instead of being rebuilt."
 msgstr ""
 
-#: lib/tuist_web/live/module_cache_module_live.html.heex:113
+#: lib/tuist_web/live/module_cache_module_live.html.heex:111
 #, elixir-autogen, elixir-format
 msgid "Builds where this module was served from the cache."
 msgstr ""
@@ -1323,10 +1323,10 @@ msgstr ""
 
 #: lib/tuist_web/live/module_cache_module_live.ex:327
 #: lib/tuist_web/live/module_cache_module_live.ex:351
-#: lib/tuist_web/live/module_cache_module_live.html.heex:177
-#: lib/tuist_web/live/module_cache_module_live.html.heex:405
-#: lib/tuist_web/live/modules_live.html.heex:143
-#: lib/tuist_web/live/modules_live.html.heex:322
+#: lib/tuist_web/live/module_cache_module_live.html.heex:175
+#: lib/tuist_web/live/module_cache_module_live.html.heex:403
+#: lib/tuist_web/live/modules_live.html.heex:141
+#: lib/tuist_web/live/modules_live.html.heex:320
 #, elixir-autogen, elixir-format
 msgid "Evicted"
 msgstr ""
@@ -1337,7 +1337,7 @@ msgstr ""
 msgid "Evicted misses"
 msgstr ""
 
-#: lib/tuist_web/live/modules_live.html.heex:100
+#: lib/tuist_web/live/modules_live.html.heex:98
 #, elixir-autogen, elixir-format
 msgid "Unavailable"
 msgstr ""

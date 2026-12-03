@@ -21,7 +21,10 @@ defmodule Tuist.Repo.Migrations.AddSandboxesRunningSince do
     end
   end
 
+  # `statement_timestamp()`, not `now()`: `now()` is the enclosing
+  # transaction's start, which a test's sandbox transaction opens before the
+  # test reads the clock.
   def backfill_statement do
-    "UPDATE sandboxes SET running_since = date_trunc('second', now() AT TIME ZONE 'UTC') WHERE state = 'running' AND running_since IS NULL"
+    "UPDATE sandboxes SET running_since = date_trunc('second', statement_timestamp() AT TIME ZONE 'UTC') WHERE state = 'running' AND running_since IS NULL"
   end
 end

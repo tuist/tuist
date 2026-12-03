@@ -287,6 +287,18 @@ defmodule TuistWeb.API.NetworkTrustedReportsTest do
            |> json_response(413)
   end
 
+  test "a self-hosted limit multiplier scales the item and structure limits", %{conn: conn, user: user} do
+    project = project(user, :xcode)
+    test_cases = %{test_modules: [%{test_cases: List.duplicate(%{repetitions: []}, 60_000)}]}
+    assert conn |> publish(project, "/tests", test_cases) |> json_response(413)
+
+    stub(Tuist.Environment, :network_trusted_insights_limit_multiplier, fn -> 2 end)
+
+    refute conn |> publish(project, "/builds", %{files: List.duplicate(%{}, 20_001)}) |> Map.get(:status) == 413
+    refute conn |> publish(project, "/tests", test_cases) |> Map.get(:status) == 413
+    assert conn |> publish(project, "/builds", %{files: List.duplicate(%{}, 40_001)}) |> json_response(413)
+  end
+
   test "unknown nested keys, artifacts, and selective-execution claims are rejected without creating atoms", %{
     conn: conn,
     user: user

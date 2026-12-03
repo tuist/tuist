@@ -60,6 +60,8 @@ jobs:
       - run: mix deps.get
       - run: mix format --check-formatted
       - run: mix compile --warnings-as-errors
+      # Domain modules must not compile against the web layer or each other in a loop.
+      - run: mix xref graph --format cycles --label compile-connected --fail-above 0
       - run: mix credo
 
   test:

@@ -364,6 +364,16 @@ spec:
 # so CNI Pods hit the in-cluster Service URL, while macOS uses the
 # public path (vmnet bypasses CNI). Scoped to the server's Pod
 # label so it doesn't widen access to ClickHouse / Postgres / Kura.
+#
+# Scoped to the server's HTTP port too, the only one the
+# `/api/internal/runners/*` endpoints are served on. The server Pod
+# also listens for metrics (9091), Once events gRPC (4001), EPMD
+# (4369) and Erlang distribution (9100), none of which a runner
+# needs, and the `runner` container's workflow code shares this
+# network namespace. The same code can still send HTTP to the
+# server directly, so the server must not believe its forwarding
+# headers: `server.trustedProxies` names the ingress Pods instead of
+# trusting every private peer.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -385,6 +395,9 @@ spec:
           podSelector:
             matchLabels:
               app.kubernetes.io/component: server
+      ports:
+        - protocol: TCP
+          port: {{ .Values.server.service.targetPort | default 8080 }}
 {{- if .Values.registryCache.enabled }}
 ---
 # Cache-egress policy: lets a runner Pod reach the in-cluster Docker

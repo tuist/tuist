@@ -10,6 +10,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -64,6 +65,7 @@ func main() {
 		providerID           string
 		nodeIP               string
 		nodeIPSource         string
+		sandboxPortRelayPort int
 		scrapeAllowedCIDRs   cidrList
 		nodeLabelsRaw        string
 		hostCPU              int
@@ -139,6 +141,8 @@ func main() {
 			"A pinned port is a per-host resource while a relay is per-Pod, so a host that runs more than one guest "+
 			"needs one port per guest or the second guest's relay fails to bind. Every port in the range must be "+
 			"declared on whatever fronts the host. Ignored when --vnc-relay-port is 0.")
+	flag.IntVar(&sandboxPortRelayPort, "sandbox-port-relay-port", envIntOr("TART_KUBELET_SANDBOX_PORT_RELAY_PORT", 0),
+		"Port on --node-ip where the server dials with a port ticket to forward a connection to a macOS sandbox's guest loopback port, advertised under --vnc-relay-host when set. 0 disables sandbox port forwarding.")
 	flag.IntVar(&minGoldensKept, "min-goldens-kept", envIntOr("TART_KUBELET_MIN_GOLDENS_KEPT", 0),
 		"Floor on how many golden base VMs the disk-pressure reclaim may leave on the host. 0 uses the built-in "+
 			"default of 1. A host that runs guests from more than one pool wants at least one golden per pool, "+
@@ -422,6 +426,12 @@ func main() {
 		ciStore = filepath.Join(home, ".tart")
 	}
 	sandboxService := &macosandbox.Service{Kube: typedClient, Node: nodeName, Root: filepath.Join(tartClient.UserDataDir, ".macos-sandboxes"), CIStore: ciStore}
+	if sandboxPortRelayPort > 0 && nodeIP != "" {
+		port := strconv.Itoa(sandboxPortRelayPort)
+		sandboxService.PortRelayAddr = net.JoinHostPort(nodeIP, port)
+		// The server reaches the host the way it reaches the VNC relay.
+		sandboxService.PortRelayAdvertised = net.JoinHostPort(cmp.Or(vncRelayHost, nodeIP), port)
+	}
 	tartClient.LaunchGuard = sandboxService.LaunchGuard
 	if err := mgr.Add(sandboxService); err != nil {
 		setupLog.Error(err, "add macOS sandbox service")

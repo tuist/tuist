@@ -15,6 +15,15 @@ externalSecret:
 chatgptClient:
   enabled: true
 
+# Needs the LUFT_SERVER item's credential_encryption_keys field: a missing
+# field fails the ExternalSecret. Every stored credential was re-encrypted
+# under it on 2026-12-03, so SECRET_KEY_BASE no longer decrypts any. Data is
+# still read under SECRET_KEY_BASE until reencrypt_stored/0 moves it too.
+credentialEncryption:
+  enabled: true
+  legacyFallback: false
+  dataLegacyFallback: true
+
 ingress:
   enabled: true
   className: nginx

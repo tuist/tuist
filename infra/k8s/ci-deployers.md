@@ -11,7 +11,7 @@ cluster-admin.
 | --- | --- |
 | Each deploy job read `kubeconfig: tuist-<env>`, an x509 cluster-admin certificate that cannot be revoked without rotating the cluster CA, from the `tuist-k8s-<env>` vault. | Deploy jobs present the job's GitHub OIDC token (valid for minutes). The admin kubeconfig moves to `tuist-k8s-<env>-admin`, which only people read. |
 | The same 1Password service account backed the in-cluster `onepassword` ClusterSecretStore and CI. | The ESO token stays in the cluster and in the `eso-token-<env>` GitHub environment, used only by `eso-token-refresh.yml`. `server-k8s-<env>` holds no 1Password token. |
-| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`) that leaves out every namespace a namespace-scoped CI deployer writes to. Those namespaces read their own vault through a namespaced `SecretStore` (`mgmt/app-secret-stores*.yaml`). |
+| The ClusterSecretStore served every namespace. | It serves an explicit namespace list (`mgmt/bootstrap/onepassword-secretstore.yaml`, `mgmt/external-secrets.yaml`). Until commit 4 that list still includes the namespaces the scoped deployers write to (`observability`, `slack`, `typesense`, `mdm`, `tuist-ops`, `luft`), so the `tuist-ci-externalsecret-items` admission policy holds each of those deployers to the 1Password items its own chart names. Commit 4 moves those namespaces to their own vaults through a namespaced `SecretStore` (`mgmt/app-secret-stores*.yaml`) and drops them from the list. |
 | `github-actions-deployer` ServiceAccounts with long-lived token Secrets, bound to cluster-admin (workload clusters and Atlas). | No ServiceAccount. RBAC binds each workflow file; only workflows that own cluster-scoped objects keep cluster-admin. |
 | `ATLAS_OP_SERVICE_ACCOUNT_TOKEN`, Atlas's ESO service account, was a repository secret for the inbox worker deploy. | The inbox worker reads one item from its own `atlas-inbox-worker` vault with its own service account, held by the `production` environment. |
 
@@ -44,7 +44,10 @@ cluster-admin.
    cluster (server, tuist-ops, Luft, Slack, Typesense, Noora and Omada).
 3. The identity is user `github-actions:<environment>:<workflow file>` in
    groups `github-actions` and `github-actions:workflow:<workflow file>`, with
-   the run ID and commit in the user's extra fields (visible in audit logs).
+   the run ID, commit, actor, triggering event, ref and calling workflow in
+   the user's extra fields. They reach a log only where the API server audit
+   log (`apiServerAuditLog`) is on, which logs every `github-actions` request;
+   it is off on every cluster until someone sets it.
    The file is the one whose job runs, so a reusable workflow such as
    `server-deployment.yml` is bound once, whichever workflow calls it.
 4. RBAC in `mgmt/ci-deployers.yaml` (every workload cluster),
@@ -60,11 +63,11 @@ in-cluster workloads are unaffected.
 | Workflow | Access | Why |
 | --- | --- | --- |
 | `server-deployment.yml`, `cilium-apply.yml`, `csi-deployment.yml`, `hccm-deployment.yml`, `capi-in-cluster-upgrade.yml`, `pomerium-deployment.yml`, `omada-deployment.yml`, `rack-switch-fleet.yml`, `remote-execution-deployment.yml`, `openobserve-instance-deployment.yml`, `cnpg-restore-drill.yml`, `atlas-release.yml` | cluster-admin | They install CRDs, ClusterRoles, webhooks, kube-system add-ons or StorageClasses. Creating ClusterRoles needs `escalate`/`bind` or the permissions themselves, which amounts to cluster-admin. |
-| `slack-deployment.yml`, `noora-storybook-deployment.yml`, `typesense-deployment.yml`, `mdm-deployment.yml`, `tuist-ops-deployment.yml`, `luft-server-deployment.yml` | `admin` plus ESO, cert-manager and CNPG resources in their own namespace, which enforces Pod Security `baseline` and reads only its own vault | Their charts render only namespaced objects. |
-| `pulse-deployment.yml`, `pulse-metric-split.yml` | the same in `observability` (plus `CiliumNetworkPolicy`), held by two admission policies to objects named `pulse*`, the `default` ServiceAccount and no host access; `pulse-deployment.yml` also reads nodes, pods and StorageClasses, and on staging only reads server Deployments and pods and may `pods/exec` | Capacity check and preflight; `inspect_readers` runs one RPC in a staging server pod. `observability` also runs k8s-monitoring, whose operator is cluster-wide, so `admin` alone there would be cluster-admin. |
+| `slack-deployment.yml`, `noora-storybook-deployment.yml`, `typesense-deployment.yml`, `mdm-deployment.yml`, `tuist-ops-deployment.yml`, `luft-server-deployment.yml` | `tuist-ci-namespace-deployer` plus `tuist-ci-namespace-secrets` in their own namespace, which enforces Pod Security `baseline` and holds only that app's Secrets: workloads, Services, Secrets (Helm's release state), ExternalSecrets naming only that app's 1Password items, cert-manager and CNPG resources | Their charts render only namespaced objects. The role is explicit rather than `admin`, which can impersonate ServiceAccounts, mint their tokens and (through pomerium's `tuist-edit-live-debug`) add ephemeral containers; it also writes no RBAC, SecretStores or PushSecrets. |
+| `pulse-deployment.yml`, `pulse-metric-split.yml` | the same in `observability` (plus `CiliumNetworkPolicy`), held by two admission policies to objects named `pulse*`, the `default` ServiceAccount, no host access and pods that read only `pulse*` Secrets. They may create Secrets but not read them, because `observability` also holds k8s-monitoring's: Helm keeps the `pulse` and `pulse-grafana-staging` history in ConfigMaps (`HELM_DRIVER=configmap`, moved once by `.github/scripts/helm-storage-to-configmap.sh` in the deploy, which must run before the narrowed role is applied); `pulse-deployment.yml` also reads nodes, pods and StorageClasses, and on staging only reads server Deployments and pods and may `pods/exec` | Capacity check and preflight; `inspect_readers` runs one RPC in a staging server pod. `observability` also runs k8s-monitoring, whose alloy-operator ServiceAccount holds `*` on Secrets and RBAC cluster-wide. With `admin` there, impersonating it was cluster-admin, and admission policies never see an impersonated request; `observability` cannot enforce Pod Security because its collectors need the host. |
 | `runner-image-release.yml` | read RunnerPools and nodes; write one ConfigMap | Announce images. |
 | `linux-runner-image-release.yml` | read RunnerPools and nodes; list DaemonSets; manage DaemonSets and read pods in `tuist-linux-image-staging` (Pod Security `restricted`, no Secrets) | Stage images with pre-pull DaemonSets. |
-| `staging-sandbox-ownership.yml` | `admin` in `tuist-sandboxes` | Metadata-only repair. |
+| `staging-sandbox-ownership.yml` | get and patch the sandboxd ServiceAccount, reader Role and RoleBinding and the two sandboxd DaemonSets in `tuist-sandboxes`; an admission policy allows only label and annotation changes | Metadata-only repair. `tuist-sandboxes` runs privileged DaemonSets and cannot enforce Pod Security, so `admin` there was node root. |
 | `eso-token-refresh.yml` | patch `onepassword/onepassword-sa-token`, delete pods in `platform`, force-sync ExternalSecrets | It cannot read Secrets or change a pod template, so it cannot run code as ESO. |
 
 The cluster-admin set is still most deploys by count. Narrowing
@@ -98,14 +101,51 @@ What this change does not remove, so nobody relies on it doing so:
   `server-deployment.yml` (cluster-admin) for staging with their own chart,
   so they get staging cluster-admin, including staging's ESO token. Setting
   `githubActionsOIDCRequireMain` on staging would not change that: a main
-  run that deploys a branch commit still runs that commit's chart. The
-  control is the `server-k8s-staging` environment's reviewers; staging's
-  vault must hold nothing that reaches canary or production.
+  run that deploys a branch commit still runs that commit's chart. Until
+  commit 3 lands, the same holds for the `OP_SERVICE_ACCOUNT_TOKEN` the
+  `server-k8s-staging` environment gives every job that names it. So
+  "who can push" must equal "who may administer staging". Two controls
+  can enforce that:
+  - **Push access limited to staff** (the control since 2026-12-02): only
+    the team's own accounts hold write, maintain or admin, and outside
+    collaborators hold triage at most, so `server-k8s-staging` has no
+    reviewers. Check it after adding anyone, and before giving anyone
+    outside the team write (it must print only staff):
+    `gh api --paginate 'repos/tuist/tuist/collaborators?affiliation=all' --jq '.[] | select(.permissions.push) | .login'`.
+    GitHub Apps installed with `actions: write` or `workflows: write` can
+    dispatch too, and `server-k8s-canary` has no reviewers, so such an app
+    also reaches canary. On 2026-12-03 those apps were cursor, claude,
+    amp-for-github, renovate, slack, tuist-automation, tuist-engops and
+    tuist-staging, all trusted with every environment; avrea-organizations
+    and glossia were uninstalled, and tuist-dev lost its actions,
+    administration and organization self-hosted runner write. An app that
+    can register org runners can serve a job's `runs-on` label and take
+    its OIDC token, so treat that permission like `actions: write`.
+    Review the installations at the same time
+    (`gh api --paginate orgs/tuist/installations`, which needs an org
+    admin).
+  - **Required reviewers on `server-k8s-staging`**, the fallback whenever
+    someone outside the team needs write. They were the stopgap for a few
+    hours on 2026-12-02, while 30 outside collaborators held write, until
+    those were moved to triage and the rule was deleted. GitHub asks for an
+    approval per job that enters the environment, so each server deploy
+    took two clicks: one for the chart jobs and one for the deploy job.
+
+  Staging's vault must hold nothing that reaches canary or production.
+  The same push access also reaches every repository secret, and pushing
+  to main starts a production deploy (`server-production-deployment.yml`).
+  The `main` ruleset requires no pull request (it blocks deletion and
+  force-push), so unless classic branch protection does, limiting push
+  access is what protects canary and production too.
 - **GitHub environment rules.** The API server checks the environment name,
   not its protection rules. Required reviewers and branch policies on
   `server-k8s-*`, `eso-token-*` and `production` are what stop a job before
   it gets a token; verify them after any change (`gh api
-  repos/tuist/tuist/environments/<name>`).
+  repos/tuist/tuist/environments/<name>`). On 2026-12-02 (before the
+  staging reviewers above) `server-k8s-staging`,
+  `server-k8s-canary` and `production` had no rules, `server-k8s-production`
+  had a protected-branches policy but no reviewers, and no `eso-token-*`
+  environment existed.
 - **`id-token: write` is job-wide.** Every step of a deploy job, including
   third-party actions, can mint a token for any audience. Keep deploy jobs
   to pinned actions.
@@ -188,7 +228,10 @@ Commit 1 changes `bootstrap-workload.sh`, `prepare-fleet-host.sh`,
    render unchanged until commit 2. Watch it with
    `kubectl --context tuist-k8s-staging get kcp -A -w` on the mgmt cluster,
    or the Cluster's `ControlPlaneReady` condition.
-2. On each env, with the admin kubeconfig (break-glass, from your own
+2. Check the manifests against a disposable API server first (no cluster
+   credential; `.github/workflows/mgmt-cluster-tests.yml` runs it too):
+   `KUBEBUILDER_ASSETS="$(setup-envtest use 1.36.0 -p path)" infra/mise/tasks/k8s/test-ci-deployers.sh`.
+   Then on each env, with the admin kubeconfig (break-glass, from your own
    1Password session). RBAC naming groups no token carries yet is inert, so
    canary, production and Atlas can be applied now. First check that no
    running pod in the six app namespaces breaks Pod Security `baseline`

@@ -260,10 +260,7 @@ defmodule LuftServer.Sessions do
   defp decrypt(_value), do: :error
 
   defp key do
-    secret_key_base =
-      Application.fetch_env!(:luft_server, LuftServerWeb.Endpoint)[:secret_key_base]
-
-    KeyGenerator.generate(secret_key_base, "luft session tokens",
+    KeyGenerator.generate(LuftServer.Secrets.key_base(), "luft session tokens",
       length: 32,
       cache: Plug.Crypto.Keys
     )

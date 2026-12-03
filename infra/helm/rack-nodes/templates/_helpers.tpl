@@ -82,6 +82,14 @@ deploy, which resolves it) an Xcode without an override is skipped.
 {{- $tags = append $tags (dict "tag" $tag "pattern" $pattern "releases" true) -}}
 {{- end -}}
 {{- end -}}
+{{- /* Each profile's base, under the `base-<profile>` tag the runner image workflows keep it at in the same repository (.github/scripts/ghcr-mount-base.sh). zot reuses only the blobs the repository it syncs into holds, so with the base here the first runner image on a new base fetches its overlay instead of the whole base: 98 minutes for bundle-26 in release 0.80.0, 3 for 0.81.0. Appended last: the prewarm asks for each tag in turn, and a base's fetch is the long one. */ -}}
+{{- range $xcode := (.Values.rackFleet.imageCache.prewarm | default list) -}}
+{{- $xcode = $xcode | toString -}}
+{{- if not (dig $xcode "imageTag" "" $overrides) -}}
+{{- $base := printf "base-%s" ($xcode | replace "." "-") -}}
+{{- $tags = append $tags (dict "tag" $base "pattern" (printf "^%s$" (regexQuoteMeta $base)) "releases" false) -}}
+{{- end -}}
+{{- end -}}
 {{- $tags | uniq | toJson -}}
 {{- end -}}
 

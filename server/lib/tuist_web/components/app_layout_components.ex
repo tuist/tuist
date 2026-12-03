@@ -561,7 +561,7 @@ defmodule TuistWeb.AppLayoutComponents do
                 cond do
                   item.id == "sidebar-sandboxes" and child.path == item.path <> "/instances" ->
                     String.starts_with?(@current_path, item.path <> "/") and
-                      not String.starts_with?(@current_path, item.path <> "/snapshot-builds")
+                      not String.starts_with?(@current_path, item.path <> "/prebuilds")
 
                   item.id == "sidebar-pulse" ->
                     @current_path == child.path or

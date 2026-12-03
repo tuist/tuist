@@ -70,6 +70,9 @@ spec:
                 image:
                   type: string
                   description: OCI ref of the runner Tart image, digest-pinned.
+                agentImage:
+                  type: string
+                  description: Linux only, requires sidecarImage. OCI ref of the image that carries Tuist's runner agent under /opt/tuist-agent; an init container copies it into the runner Pod so `image` can be one Tuist did not build.
                 fleetSelector:
                   type: string
                   description: Value of `tuist.dev/fleet=<name>` Pods in this pool pin to via nodeSelector.
@@ -254,6 +257,17 @@ spec:
                         idle above the pool's load while the pool has had a
                         job in the last day. 0 turns the learned floor off,
                         leaving only minWarmPoolFloor.
+                    minLearnedWarmPoolFloor:
+                      type: integer
+                      default: 0
+                      minimum: 0
+                      description: |
+                        Raises the learned floor to at least this many while
+                        the pool is in use (work now or a job in the last
+                        hour), still capped by maxLearnedWarmPoolFloor. For a
+                        pool where one account's fan-outs are larger than the
+                        pool's 90th percentile burst. 0 keeps the learned
+                        value.
                     protectFloorFromSandboxes:
                       type: boolean
                       default: false
@@ -262,8 +276,11 @@ spec:
                         runners from being reclaimed by sandbox carve-outs:
                         they are not reported as reclaimable and never
                         retired for a carve-out's growth, so a runner that
-                        fills a host keeps it whole. Warm runners above the
-                        floor stay reclaimable.
+                        fills a host keeps it whole. Each floor seat no idle
+                        runner holds yet marks a host for the server to place
+                        new sandbox work on last (annotation
+                        tuist.dev/sandbox-avoid-for) until a runner seats.
+                        Warm runners above the floor stay reclaimable.
                     maxReplicas:
                       type: integer
                       default: 0

@@ -221,15 +221,13 @@ defmodule TuistWeb.BazelInvocationsLive do
           label={@analytics_environment_label}
           secondary_text={dgettext("dashboard_projects", "Environment:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={{value, label} <- environment_options()}
             value={value}
             label={label}
             patch={"?#{Query.put(@uri.query, "analytics-environment", value)}"}
-            data-selected={@analytics_environment == value}
-          >
-            <:right_icon :if={@analytics_environment == value}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@analytics_environment == value}
+          />
         </.dropdown>
         <.build_status_dropdown
           id="bazel-builds-status-dropdown"
@@ -422,14 +420,12 @@ defmodule TuistWeb.BazelInvocationsLive do
             label={dgettext("dashboard_projects", "Bazel version")}
             secondary_text={dgettext("dashboard_builds", "Type:")}
           >
-            <.dropdown_item
+            <.menu_item
               value="bazel-version"
               label={dgettext("dashboard_projects", "Bazel version")}
               patch={"?#{@uri.query}"}
-              data-selected
-            >
-              <:right_icon><.check /></:right_icon>
-            </.dropdown_item>
+              selected
+            />
           </.dropdown>
         </:actions>
         <.card_section
@@ -514,31 +510,25 @@ defmodule TuistWeb.BazelInvocationsLive do
               }
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :if={@bazel_resource_kind == :builds}
                 value="failure-category"
                 label={dgettext("dashboard_builds", "Failure category")}
                 patch={column_patch_sort(assigns, "failure-category")}
-                data-selected={@invocations_sort_by == "failure-category"}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@invocations_sort_by == "failure-category"}
+              />
+              <.menu_item
                 value="duration"
                 label={dgettext("dashboard_builds", "Duration")}
                 patch={column_patch_sort(assigns, "duration")}
-                data-selected={@invocations_sort_by == "duration"}
-              >
-                <:right_icon :if={@invocations_sort_by == "duration"}><.check /></:right_icon>
-              </.dropdown_item>
-              <.dropdown_item
+                selected={@invocations_sort_by == "duration"}
+              />
+              <.menu_item
                 value="ran-at"
                 label={dgettext("dashboard_builds", "Ran at")}
                 patch={column_patch_sort(assigns, "ran-at")}
-                data-selected={@invocations_sort_by == "ran-at"}
-              >
-                <:right_icon :if={@invocations_sort_by == "ran-at"}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@invocations_sort_by == "ran-at"}
+              />
             </.dropdown>
             <.filter_dropdown
               id="bazel-invocations-filter-dropdown"

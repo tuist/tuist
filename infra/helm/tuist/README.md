@@ -1,6 +1,6 @@
 # Tuist Helm Chart
 
-This chart deploys the Tuist server, cache service, processor, and optional server-owned public web workloads, with support for either embedded or external infrastructure dependencies.
+This chart deploys the Tuist server, processor, and optional server-owned public web workloads, with support for either embedded or external infrastructure dependencies.
 
 Noora Storybook ships from the standalone `infra/helm/noora-storybook/` chart so it can keep an independent deployment workflow.
 
@@ -48,7 +48,7 @@ Each dependency defaults to `embedded` (deployed within the chart). To use an ex
 
 Embedded object storage uses the [Cool Labs community build of MinIO](https://github.com/coollabsio/minio), pinned to a release and multi-architecture digest. The upstream `quay.io/minio/minio` and `quay.io/minio/mc` images no longer allow anonymous pulls. Both the server and bucket initialization Job use the same image, which includes the `mc` client and shell. Override `objectStorage.embedded.image` and `objectStorage.embedded.mcImage` to use your own builds; keep the server's MinIO entrypoint and the initializer's `/bin/sh`, `mc`, and `sleep` available. This restores image availability; the community build does not provide an ongoing upstream security-support commitment. Managed environments use external object storage and do not run these images.
 
-The Tuist server can use Azure Blob Storage for server-owned artifacts by setting `server.storage.provider: azure_blob` and filling `server.azureBlob.*`. The top-level `objectStorage` dependency remains S3-compatible because optional workloads such as the cache service and registry mirror still use S3-compatible APIs. For Azure-only deployments with those workloads disabled, set `objectStorage.mode: external` and leave the external object-storage endpoint and credentials empty to avoid deploying the embedded MinIO StatefulSet.
+The Tuist server can use Azure Blob Storage for server-owned artifacts by setting `server.storage.provider: azure_blob` and filling `server.azureBlob.*`. The top-level `objectStorage` dependency remains S3-compatible because optional workloads such as the registry mirror still use S3-compatible APIs. For Azure-only deployments with those workloads disabled, set `objectStorage.mode: external` and leave the external object-storage endpoint and credentials empty to avoid deploying the embedded MinIO StatefulSet.
 
 External PostgreSQL with an existing Secret:
 
@@ -93,7 +93,7 @@ Managed environments enable `kuraController.analytics.enabled`. The chart
 syncs Kura's webhook signing key into `kura-shared-secrets` as
 `KURA_ANALYTICS_SIGNING_KEY`: the first entry of the `keys` field of the
 `kuraController.analytics.signingKeyItem` 1Password item, which the server
-accepts alongside the Kamal cache's `CACHE_API_KEY` (as
+accepts alongside the shared `CACHE_API_KEY` (as
 `TUIST_KURA_ANALYTICS_SIGNING_KEYS`), or `CACHE_API_KEY/password` itself
 while that value is unset. It is synced alongside
 `KURA_ANALYTICS_SERVER_URL` pointing to the server's internal Service in
@@ -213,17 +213,16 @@ global:
 Use per-workload service accounts when you need Kubernetes RBAC or cloud workload identity for a specific Tuist component.
 
 ```yaml
-cache:
+server:
   serviceAccount:
     create: true
     annotations:
-      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/tuist-cache
+      eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/tuist-server
 ```
 
 The chart keeps service accounts scoped to the application workloads that need them:
 
 - `server.serviceAccount` applies to the Tuist server deployment and migration job.
-- `cache.serviceAccount` applies to the cache deployment.
 
 Embedded PostgreSQL, ClickHouse, and MinIO continue to use the namespace default service account unless you customize them separately.
 
@@ -231,10 +230,6 @@ Embedded PostgreSQL, ClickHouse, and MinIO continue to use the namespace default
 
 Some cluster-specific fixes are intentionally opt-in:
 
-- `cache.podSecurityContext` is empty by default. Set `fsGroup` only if your storage class needs it.
-- `cache.nginx.clientMaxBodySize` defaults to `10m`, matching the cache application's module part size limit. Raise it only when the application limit is raised too.
-- `cache.nginx.resources` is separate from `cache.resources` because the nginx sidecar is a distinct container. Set it explicitly in clusters with strict default LimitRanger policies.
-- `cache.nginx.proxyConnectTimeout`, `cache.nginx.proxyReadTimeout`, and `cache.nginx.proxySendTimeout` default to `60s`. Increase them for slower links or larger uploads.
 - `clickhouse.embedded.service.nativePort` defaults to ClickHouse's standard `9000` service port and can be overridden for mesh or port-allocation conflicts.
 - `clickhouse.embedded.systemLogs.ttlDays` applies a TTL to embedded ClickHouse `system.*` log tables such as `text_log`, `query_log`, `trace_log`, `metric_log`, and `part_log`. It is empty by default, leaving ClickHouse's unbounded retention untouched. Adopt it together with `supersededTables: delete`, in one `helm upgrade` — see below.
 - `clickhouse.embedded.systemLogs.supersededTables` decides what happens to the `<name>_N` tables ClickHouse leaves behind when it supersedes a system log table, which it does on a retention change and on any ClickHouse upgrade that changes a system log schema. Defaults to `ignore`; `delete` drops them after each `helm upgrade`. There is no option to copy the rows back into the live table, because a ClickHouse upgrade changes the schema. A generation keeps whatever retention the live table had when it was superseded, so the ones a later window change produces expire on their own, while the ones from the first adoption — or from a ClickHouse upgrade on an install that never set a TTL — keep their rows indefinitely. ClickHouse never drops the tables themselves, so they accumulate either way.
@@ -266,21 +261,6 @@ clickhouse:
 Embedded compatibility override example:
 
 ```yaml
-cache:
-  nginx:
-    clientMaxBodySize: 10m
-    proxyReadTimeout: 300s
-    proxySendTimeout: 300s
-    resources:
-      requests:
-        cpu: 100m
-        memory: 128Mi
-      limits:
-        cpu: 1
-        memory: 512Mi
-  podSecurityContext:
-    fsGroup: 990
-
 clickhouse:
   embedded:
     service:

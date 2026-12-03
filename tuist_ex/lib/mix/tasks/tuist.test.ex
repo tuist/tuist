@@ -430,15 +430,20 @@ defmodule Mix.Tasks.Tuist.Test do
   defp select_tests(options) do
     if is_nil(options[:shard_index]) and selects?(options) and filter_installed?() do
       network_publishing? = network_publishing?(options)
-      history = collect_history(options, network_publishing?)
-      upload_history(history, &GitHistory.publish/2, network_publishing?)
+
+      history =
+        options |> collect_history(network_publishing?) |> sync_history(network_publishing?)
+
       index = TestSelection.index(TestSelection.test_files())
+
+      decide_options =
+        options
+        |> Keyword.take([:url, :project, :scheme])
+        |> Keyword.put(:files_stored, history && Map.get(history, :files_stored))
 
       outcome =
         case Isolated.run(
-               fn ->
-                 TestSelection.decide(index, Keyword.take(options, [:url, :project, :scheme]))
-               end,
+               fn -> TestSelection.decide(index, decide_options) end,
                600_000
              ) do
           {:error, reason} -> {:failed, reason}
@@ -446,11 +451,17 @@ defmodule Mix.Tasks.Tuist.Test do
         end
 
       TestSelection.report(outcome)
-      options |> Keyword.put(:history, history) |> apply_selection(outcome)
+      options |> Keyword.put(:history, files_stored(history, outcome)) |> apply_selection(outcome)
     else
       options
     end
   end
+
+  # Selection already stored the commit's files: the report skips them.
+  defp files_stored(%{} = history, {_outcome, %{files_stored: sha}}),
+    do: Map.put(history, :files_stored, sha)
+
+  defp files_stored(history, _outcome), do: history
 
   @doc false
   def selects?(options, config \\ Mix.Project.config()) do
@@ -744,7 +755,7 @@ defmodule Mix.Tasks.Tuist.Test do
   # which commits the default branch reached; the commit's listing once the
   # runs exist.
   defp submit_runs(deferred, options, history, network_publishing?) do
-    upload_history(history, &GitHistory.publish/2, network_publishing?)
+    history = sync_history(history, network_publishing?)
 
     for {payload, opts, _unrecoverable?} <- deferred do
       payload
@@ -756,6 +767,30 @@ defmodule Mix.Tasks.Tuist.Test do
 
     upload_history(history, &GitHistory.upload_listing/2, network_publishing?)
     :ok
+  end
+
+  # The commits, branch heads and, with coverage, the commit's files, in as
+  # few requests as the server takes (`GitHistory.sync/2`). The history
+  # remembers whose files the server has, so neither selection nor the
+  # report asks about them again. A sync that went through is not repeated
+  # before the report: selection's already sent the same commits and heads.
+  defp sync_history(nil, _network_publishing?), do: nil
+  defp sync_history(history, true), do: history
+  defp sync_history(%{synced: true} = history, false), do: history
+
+  defp sync_history(history, false) do
+    analytics_options = Application.get_env(:tuist_ex, :analytics_options, [])
+
+    case Isolated.run(fn -> GitHistory.sync(history, analytics_options) end, 300_000) do
+      {problems, stored} when is_list(problems) ->
+        Enum.each(problems, &Report.debug("tuist analytics: " <> &1))
+        history = if stored, do: Map.put(history, :files_stored, stored), else: history
+        if problems == [], do: Map.put(history, :synced, true), else: history
+
+      {:error, reason} ->
+        Report.debug("tuist analytics: the Git history upload failed: #{inspect(reason)}")
+        history
+    end
   end
 
   defp upload_history(nil, _upload, _network_publishing?), do: :ok

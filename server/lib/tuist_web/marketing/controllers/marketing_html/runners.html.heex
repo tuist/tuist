@@ -26,7 +26,7 @@ dithered dividers. --%>
       <p data-part="subtitle">
         {dgettext(
           "marketing",
-          "Managed runners with a build cache on the same network. Change one line in your pipeline; there is no fleet to maintain."
+          "Move one CI job to managed macOS or Linux machines without replacing your CI provider. A shared build cache is on the same network; there is no fleet to maintain."
         )}
       </p>
       <.runners_migration providers={~w(github gitlab buildkite bitrise)} />
@@ -36,13 +36,11 @@ dithered dividers. --%>
           label={dgettext("marketing", "Get started")}
         />
         <.button
-          href={
-            TuistWeb.Marketing.MarketingHTML.localized_href(
-              "https://tuist.dev/en/docs/guides/features/runners"
-            )
-          }
+          href="https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+          target="_blank"
+          rel="noopener noreferrer"
           variant="secondary"
-          label={dgettext("marketing", "Read docs")}
+          label={dgettext("marketing", "Talk to us")}
         />
       </nav>
     </header>

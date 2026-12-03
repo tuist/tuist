@@ -41,15 +41,13 @@ defmodule TuistWeb.Coverage.Components do
             data-part="search-input"
           />
         </:search>
-        <.dropdown_item
+        <.menu_item
           :for={branch <- @branches}
           value={branch}
           label={branch}
           patch={"?#{@uri.query |> Query.put("branch", branch) |> Query.drop("after") |> Query.drop("before")}"}
-          data-selected={@branch == branch}
-        >
-          <:right_icon :if={@branch == branch}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@branch == branch}
+        />
       </.dropdown>
       <.coverage_period_picker
         id="coverage-date-range-picker"

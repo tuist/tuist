@@ -28,7 +28,7 @@ struct SandboxID: ParsableArguments {
     }
 }
 
-/// The github.com repository (`owner/name`) a repository setup or snapshot build is for.
+/// The github.com repository (`owner/name`) a repository setup or prebuild is for.
 struct SandboxRepository: ParsableArguments {
     @Argument(help: "The github.com repository, as owner/name, connected to one of the account's projects.")
     var repository: String

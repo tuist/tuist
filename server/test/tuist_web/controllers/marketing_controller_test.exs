@@ -170,6 +170,19 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       assert length(Regex.scan(~r|<h1[\s>]|, html)) == 1
     end
 
+    test "preserves signup and contact actions in the homepage hero", %{conn: conn} do
+      document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
+      actions = Floki.find(document, ~s([data-part="actions"][aria-labelledby="hero-title"]))
+
+      assert Floki.attribute(actions, "a", "href") == [
+               "/users/register",
+               "https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+             ]
+
+      assert actions |> Floki.find("a") |> Enum.map(&(&1 |> Floki.text() |> String.trim())) ==
+               ["Get started", "Talk to us"]
+    end
+
     test "links the get started CTA to the docs", %{conn: conn} do
       html = conn |> get("/") |> html_response(200)
       document = Floki.parse_document!(html)
@@ -676,6 +689,19 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       html = html_response(conn, 200)
       assert html =~ "marketing-compute"
+
+      actions =
+        html
+        |> Floki.parse_document!()
+        |> Floki.find("#marketing-compute > header nav[data-part=actions] a")
+
+      assert Enum.map(actions, &Floki.text/1) == ["Get started", "Talk to us"]
+
+      assert Floki.attribute(actions, "href") == [
+               "/users/register",
+               "https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+             ]
+
       # The hero's CI switch and the migration diffs it toggles between.
       assert html =~ ~s(data-part="ci-switch")
       diff = html |> Floki.parse_document!() |> Floki.find("[data-part=diff]") |> Floki.text()

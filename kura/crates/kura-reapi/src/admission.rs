@@ -479,37 +479,13 @@ impl HttpBody for GrpcWriteAdmissionBody {
     }
 }
 
-pub(super) async fn reject_overloaded_grpc_writes(
-    axum::extract::State(state): axum::extract::State<SharedState>,
-    request: axum::extract::Request,
-    next: axum::middleware::Next,
-) -> axum::response::Response {
-    if !is_reapi_write_path(request.uri().path()) {
-        return next.run(request).await;
-    }
-    if state.memory.pressure() == MemoryPressure::Critical {
-        state
-            .metrics
-            .record_memory_action("grpc_write_rejected_critical");
-        return grpc_status_response(write_admission_rejected(
-            "server is shedding writes due to memory pressure; retry the write",
-        ));
-    }
-    next.run(request).await
-}
-
-pub(super) fn is_reapi_write_path(path: &str) -> bool {
-    matches!(
-        path,
-        BYTESTREAM_WRITE_PATH
-            | ACTION_CACHE_UPDATE_PATH
-            | CAS_BATCH_UPDATE_PATH
-            | CAS_SPLICE_BLOB_PATH
-            | BUILD_EVENT_STREAM_PATH
-    )
-}
-
-pub(super) async fn admit_grpc_write_decode(
+/// Admits the decode of a mutating REAPI request, then refuses it while the
+/// node is shedding writes under critical memory pressure.
+///
+/// Both checks share one middleware because every REAPI request, reads
+/// included, passes through each layer on this router, and a layer costs a
+/// boxed future and a clone of the routed service per request.
+pub(super) async fn admit_grpc_write(
     axum::extract::State(state): axum::extract::State<SharedState>,
     mut request: axum::extract::Request,
     next: axum::middleware::Next,
@@ -530,6 +506,14 @@ pub(super) async fn admit_grpc_write_decode(
             ));
         }
     };
+    if state.memory.pressure() == MemoryPressure::Critical {
+        state
+            .metrics
+            .record_memory_action("grpc_write_rejected_critical");
+        return grpc_status_response(write_admission_rejected(
+            "server is shedding writes due to memory pressure; retry the write",
+        ));
+    }
     request.extensions_mut().insert(admission.clone());
     let body = std::mem::take(request.body_mut());
     *request.body_mut() =

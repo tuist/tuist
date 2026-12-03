@@ -28,7 +28,7 @@ defmodule TuistWeb.Marketing.MarketingHTML do
         hint_text:
           dgettext(
             "marketing",
-            "Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
+            "Egress is measured as the bytes we send over the network, so compressed downloads count at their compressed size. Every cache shares one allowance each billing period, and traffic from Tuist Runners counts at half."
           ),
         values: [
           "100 GB",

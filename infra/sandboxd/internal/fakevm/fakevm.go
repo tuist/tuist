@@ -597,7 +597,7 @@ func (a *Agent) handle(conn net.Conn) {
 	}
 	switch req["op"] {
 	case "ping":
-		write(map[string]any{"type": "pong", "uptime_s": time.Since(a.started).Seconds(), "agent_version": "fake"})
+		write(map[string]any{"type": "pong", "uptime_s": time.Since(a.started).Seconds(), "agent_version": "fake", "protocol_version": 1})
 	case "configure":
 		if a.ConfigureError != "" {
 			write(map[string]any{"type": "error", "message": a.ConfigureError})

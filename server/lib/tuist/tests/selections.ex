@@ -7,9 +7,9 @@ defmodule Tuist.Tests.Selections do
   the outcome (`selected`, or `fallback` when it continued as default
   selective testing), the trace of the rules that decided it and the
   counts. What it decided for each test in the requested modules is stored
-  as its decision (`Tuist.TestImpactAnalysis.Decision`): bitmaps of the
-  selected and skipped tests, each with its reason and the changed file
-  that matched, numbered as its baseline's checkpoint numbers its tests. A
+  as its decision (`Tuist.TestImpactAnalysis.Decision`): the selected
+  tests, each with its reason and the changed file that matched; the
+  baseline runs' other tests in the requested modules are the skipped ones. A
   fallback that found its baseline decides no test: its tests, like those
   of the modules hashing skipped, are the baseline run's. The test runs an
   invocation reported point to its impact run (`test_impact_run_id`).
@@ -20,13 +20,10 @@ defmodule Tuist.Tests.Selections do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
-  alias Tuist.Repo
   alias Tuist.Shards.ShardPlan
   alias Tuist.Shards.ShardPlanModule
   alias Tuist.Shards.ShardPlanTestSuite
   alias Tuist.TestImpactAnalysis.Run
-  alias Tuist.TestImpactAnalysis.Snapshot
-  alias Tuist.TestImpactAnalysis.Snapshots
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.TestImpactAnalysis.TrackedFiles
   alias Tuist.Tests.CoverageRun
@@ -453,13 +450,16 @@ defmodule Tuist.Tests.Selections do
 
   defp selected_tests_count(_run, counts, path, _match), do: Map.get(counts, path, 0)
 
-  # Read off the decision's bitmaps, keyed by the path that selected them.
+  # Read off the decision's selected tests, keyed by the path that selected them.
   defp selected_counts_by_path(%Run{} = run) do
-    from(d in decision_rows(run),
-      where: d.snapshot_id in subquery(decision_snapshot_query(run)),
-      where: fragment("? = 'selected'", d.decision) and d.matched_path != "",
-      group_by: d.matched_path,
-      select: {d.matched_path, fragment("sum(bitmapCardinality(?))", d.tests)}
+    if complete_decision?(run), do: selected_path_counts(run), else: %{}
+  end
+
+  defp selected_path_counts(run) do
+    from(s in selected_rows(run),
+      where: s.matched_path != "" and s.reason != "unaffected",
+      group_by: s.matched_path,
+      select: {s.matched_path, count()}
     )
     |> ClickHouseRepo.all()
     |> Map.new(fn {path, count} -> {path, to_integer(count)} end)
@@ -526,97 +526,62 @@ defmodule Tuist.Tests.Selections do
     end
   end
 
-  # The rows of the run's stored decision (`Tuist.TestImpactAnalysis.Decision`).
-  defp decision_rows(%Run{id: id, project_id: project_id}) do
-    from(d in "test_impact_run_decisions",
+  # The tests the run's stored decision selected (`Tuist.TestImpactAnalysis.Decision`).
+  defp selected_rows(%Run{id: id, project_id: project_id}) do
+    from(s in "test_impact_run_selected",
       hints: ["FINAL"],
-      where: d.project_id == ^project_id and d.test_impact_run_id == type(^id, Ecto.UUID)
+      where: s.project_id == ^project_id and s.test_impact_run_id == type(^id, Ecto.UUID)
     )
   end
 
-  # The snapshot whose numbering the run's decision uses (its primary
-  # checkpoint), only when the decision is complete: one whose storing
-  # failed midway holds fewer tests than it decided, and reads as none.
-  defp decision_snapshot_query(run) do
-    from(d in decision_rows(run),
-      having: count() > 0 and fragment("sum(bitmapCardinality(?)) = any(?)", d.tests, d.decided),
-      select: type(fragment("any(?)", d.snapshot_id), Ecto.UUID)
-    )
+  # Whether the run's stored decision is complete: one whose storing failed
+  # midway holds fewer tests than it selected, and reads as none.
+  defp complete_decision?(%Run{} = run) do
+    count =
+      from(s in selected_rows(run), where: s.reason != "unaffected", select: count())
+      |> ClickHouseRepo.one()
+      |> to_integer()
+
+    count == run.selected_count
   end
 
-  # The tests of the run's decision, one row each: its bitmaps expanded into
-  # the primary checkpoint's numbers, mapped back to their test cases
-  # through that snapshot's tests, named from `test_cases` (read by the
-  # requested modules, its sort key's prefix; a test without a row there is
-  # left out) and timed by the baseline. Only a run with a baseline has one.
-  defp decided_tests_query(%Run{project_id: project_id} = run) do
-    snapshot_id = decision_snapshot_query(run)
-
-    expanded =
-      from(d in decision_rows(run),
-        where: d.snapshot_id in subquery(snapshot_id),
-        select: %{
-          snapshot_id: d.snapshot_id,
-          test_idx: fragment("arrayJoin(bitmapToArray(?))", d.tests),
-          decision: fragment("toString(?)", d.decision),
-          reason: fragment("toString(?)", d.reason),
-          # A skipped test's path only marks a module that gained a file
-          # (`Tuist.TestImpactAnalysis.Decision.decide/4`); nothing matched it.
-          matched_path: fragment("if(? = 'skipped', '', ?)", d.decision, d.matched_path)
-        }
+  # The tests of the run's decision, one row each: the baseline runs' tests
+  # in the requested modules, selected when the decision stored them and
+  # skipped as `unaffected` otherwise, timed by the baseline. Only a run
+  # with a baseline and a complete decision has them.
+  defp decided_tests_query(%Run{} = run) do
+    selected =
+      from(s in selected_rows(run),
+        select: %{test_case_id: s.test_case_id, reason: s.reason, matched_path: s.matched_path}
       )
 
-    tests =
-      from(s in "test_impact_snapshot_tests",
-        hints: ["FINAL"],
-        where: s.project_id == ^project_id and s.snapshot_id in subquery(snapshot_id),
-        select: %{
-          snapshot_id: s.snapshot_id,
-          test_idx: s.test_idx,
-          test_case_id: s.test_case_id,
-          module_name: s.module_name,
-          suite_name: s.suite_name
-        }
-      )
+    complete = complete_decision?(run)
 
-    names =
-      from(c in "test_cases",
-        where: c.project_id == ^project_id and c.module_name in ^run.requested_modules,
-        distinct: true,
-        select: %{id: c.id, name: c.name}
-      )
-
-    query =
-      from(e in subquery(expanded),
-        join: t in subquery(tests),
-        on: t.snapshot_id == e.snapshot_id and t.test_idx == e.test_idx,
-        join: c in subquery(names),
-        on: c.id == t.test_case_id
-      )
-
-    from([e, t, c] in query,
-      left_join: b in subquery(baseline_tests_query(run)),
-      on: b.test_case_id == t.test_case_id,
+    from(b in decided_baseline_query(run),
+      left_join: s in subquery(selected),
+      on: s.test_case_id == b.test_case_id,
+      where: fragment("?", ^complete),
       select: %{
-        test_case_id: type(t.test_case_id, Ecto.UUID),
-        module_name: t.module_name,
-        suite_name: t.suite_name,
-        name: c.name,
-        decision: e.decision,
-        reason: e.reason,
-        matched_path: e.matched_path,
-        duration: fragment("ifNull(?, 0)", b.duration)
+        test_case_id: b.test_case_id,
+        module_name: b.module_name,
+        suite_name: b.suite_name,
+        name: b.name,
+        decision: fragment("if(? IN ('', 'unaffected'), 'skipped', 'selected')", s.reason),
+        reason: fragment("if(? = '', 'unaffected', ?)", s.reason, s.reason),
+        # A skipped test's path only marks a module that gained a file
+        # (`Tuist.TestImpactAnalysis.Decision.decide/4`); nothing matched it.
+        matched_path: fragment("if(? IN ('', 'unaffected'), '', ?)", s.reason, s.matched_path),
+        duration: b.duration
       }
     )
   end
 
   # The baseline run's tests in `modules` (by default the requested ones),
   # with their average duration there.
-  defp baseline_tests_query(%Run{project_id: project_id} = run, modules \\ nil) do
+  defp baseline_tests_query(%Run{project_id: project_id} = run, modules \\ nil, run_ids \\ nil) do
     query =
       from(c in TestCaseRun,
         where: c.project_id == ^project_id and not is_nil(c.test_case_id),
-        where: c.test_run_id in subquery(baseline_test_runs(run)),
         group_by: fragment("assumeNotNull(?)", c.test_case_id),
         select: %{
           # Typed so derived rows carry the UUID string, whichever branch of a
@@ -629,8 +594,20 @@ defmodule Tuist.Tests.Selections do
         }
       )
 
-    where(query, [c], c.module_name in ^(modules || run.requested_modules))
+    query = where(query, [c], c.module_name in ^(modules || run.requested_modules))
+
+    if run_ids,
+      do: where(query, [c], c.test_run_id in ^run_ids),
+      else: where(query, [c], c.test_run_id in subquery(baseline_test_runs(run)))
   end
+
+  # The tests the decision read: those of its baseline runs
+  # (`baseline_run_ids`), or, for a run that recorded none, the baseline's.
+  defp decided_baseline_query(%Run{baseline_run_ids: [_ | _] = run_ids} = run) do
+    from(c in subquery(baseline_tests_query(run, nil, run_ids)))
+  end
+
+  defp decided_baseline_query(run), do: from(c in subquery(baseline_tests_query(run)))
 
   defp baseline_test_runs(%Run{project_id: project_id, baseline_sha: baseline_sha, build_context: context}) do
     query =
@@ -669,7 +646,7 @@ defmodule Tuist.Tests.Selections do
   defp coverage_skipped_duration(run) do
     cond do
       fallback?(run) -> 0
-      ClickHouseRepo.one(decision_snapshot_query(run)) -> sum_duration(decided_query(run, ["skipped"], []))
+      complete_decision?(run) -> sum_duration(decided_query(run, ["skipped"], []))
       true -> sum_duration(unexecuted_baseline_tests_query(run))
     end
   end
@@ -748,16 +725,16 @@ defmodule Tuist.Tests.Selections do
   # No rows, in the branches' shape, read from nothing but the decision's
   # key, so a run without a baseline needs none.
   defp empty_query(run) do
-    from(d in decision_rows(run),
+    from(s in selected_rows(run),
       where: false,
       select: %{
-        test_case_id: type(d.test_impact_run_id, Ecto.UUID),
-        module_name: d.matched_path,
-        suite_name: d.matched_path,
-        name: d.matched_path,
-        decision: fragment("toString(?)", d.decision),
-        reason: fragment("toString(?)", d.reason),
-        matched_path: d.matched_path,
+        test_case_id: type(s.test_case_id, Ecto.UUID),
+        module_name: s.matched_path,
+        suite_name: s.matched_path,
+        name: s.matched_path,
+        decision: s.reason,
+        reason: s.reason,
+        matched_path: s.matched_path,
         duration: fragment("toInt64(0)")
       }
     )
@@ -971,29 +948,38 @@ defmodule Tuist.Tests.Selections do
 
   @doc """
   The repository files a test depends on at its impact run's baseline, in
-  path order: what it or its suite's setup executed there, as the test map the run was decided from records it
-  (`Tuist.TestImpactAnalysis.Snapshots.test_files/3`). That's the primary
-  checkpoint of the run's decision or, for a run without one, the snapshot
-  at the baseline commit for the run's scheme and platform.
+  path order: what it, its suite's setup and its suite's test files
+  executed, as the file set of the version its baseline runs confirmed
+  (`Tuist.TestImpactAnalysis.TestEvidence`), or of its newest version when
+  they confirmed none.
   """
   def baseline_covered_paths(%Run{baseline_sha: baseline_sha} = run, %{test_case_id: test_case_id})
       when baseline_sha not in [nil, ""] do
-    with %{checkpoint: %Snapshot{}} = layers <- baseline_snapshot(run),
-         files when is_list(files) <- Snapshots.test_files(run.project_id, layers, test_case_id) do
-      Enum.map(files, & &1.path)
-    else
+    """
+    SELECT paths FROM test_evidence_filesets FINAL
+    WHERE project_id = {project_id:Int64} AND fileset_id = (
+      SELECT fileset_id FROM (
+        SELECT fileset_id, 1 AS rank, recorded_at AS at FROM test_evidence_confirmations FINAL
+        WHERE project_id = {project_id:Int64} AND test_case_id = {test_case_id:UUID}
+          AND test_run_id IN {run_ids:Array(UUID)}
+        UNION ALL
+        SELECT fileset_id, 2 AS rank, created_at AS at FROM test_evidence_versions FINAL
+        WHERE project_id = {project_id:Int64} AND test_case_id = {test_case_id:UUID}
+      )
+      ORDER BY rank, at DESC
+      LIMIT 1
+    )
+    LIMIT 1
+    """
+    |> ClickHouseRepo.query!(%{project_id: run.project_id, test_case_id: test_case_id, run_ids: run.baseline_run_ids})
+    |> Map.fetch!(:rows)
+    |> case do
+      [[paths]] -> Enum.sort(paths)
       _ -> []
     end
   end
 
   def baseline_covered_paths(_run, _test), do: []
-
-  defp baseline_snapshot(%Run{} = run) do
-    case ClickHouseRepo.one(decision_snapshot_query(run)) do
-      nil -> Snapshots.at(run.project_id, run.baseline_sha, Map.get(run.build_context || %{}, "scheme"), run.platform)
-      snapshot_id -> %{checkpoint: Repo.get(Snapshot, snapshot_id), overlay: nil}
-    end
-  end
 
   @doc "Whether any test run of the commit reported coverage."
   def coverage?(_project_id, sha) when sha in [nil, ""], do: false

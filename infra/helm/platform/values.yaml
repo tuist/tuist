@@ -540,6 +540,21 @@ clusterPortsHostPolicy:
     - port: 9100
       protocol: TCP
 
+# Host policy that lets only the orb SSH tunnel (Pomerium) and the CAPI
+# provider reach OVH Linux nodes' sshd from a pod. Needs Cilium with the host
+# firewall enabled. See templates/host-ssh-host-policy.yaml.
+hostSSHHostPolicy:
+  enabled: false
+  nodeSelector:
+    node.cluster.x-k8s.io/instance-type: ovh
+  # The kube-impersonator runs in the Pomerium pod.
+  tunnelNamespace: pomerium
+  # The tuist chart's capi-scaleway-applesilicon Deployment, which also
+  # reconciles OVH hosts over SSH. Its namespace is the tuist release's.
+  provider:
+    namespace: tuist
+    component: capi-scaleway-applesilicon
+
 external-dns:
   enabled: true
   provider: cloudflare

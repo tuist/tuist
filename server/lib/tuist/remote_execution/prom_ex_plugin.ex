@@ -42,6 +42,15 @@ defmodule Tuist.RemoteExecution.PromExPlugin do
           reporter_options: [buckets: @duration_buckets],
           description: "VM reservation, creation and preparation, by outcome."
         ),
+        distribution([:tuist, :remote_execution, :prepare_step, :duration, :milliseconds],
+          event_name: [:tuist, :remote_execution, :prepare_step],
+          measurement: :duration,
+          unit: {:native, :millisecond},
+          tags: [:step, :outcome],
+          reporter_options: [buckets: @duration_buckets],
+          description:
+            "Steps of a VM's preparation: the account lock, the reserve around it, placement (node lock and carve-out growth included), the node's create and the CAS preconnect."
+        ),
         counter([:tuist, :remote_execution, :task_sizing, :total],
           event_name: [:tuist, :remote_execution, :task_sizing],
           tags: [:reason],

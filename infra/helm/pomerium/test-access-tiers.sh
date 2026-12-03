@@ -140,5 +140,52 @@ for env in staging canary production; do
     echo "FAIL: $env access-tier permissions changed" >&2
     exit 1
   }
+
+  # The write-tier fence (templates/write-tier-boundary-policy.yaml) must fail
+  # closed, match this env's write group, cover the escalations (pod specs and
+  # templates, CONNECT into pods and kubelets) and bind with the actions the
+  # env's overlay asks for. Its CEL behaviour was validated against a real
+  # apiserver. An env that has not adopted it yet renders without it; the
+  # default (Deny) render is checked too, so promoting an env needs no new test.
+  for variant in "$env" "$env-default"; do
+    if [[ $variant == *-default ]]; then
+      helm template pomerium-kube "$chart" --namespace pomerium -f "$chart/values-$env.yaml" \
+        --set kubeImpersonator.image.tag=ci --set writeTierBoundary.enabled=true \
+        --set 'writeTierBoundary.validationActions={Deny}' \
+        | yq -o json -I0 'select(.kind != null)' | jq -s . > "$work/$variant.json"
+      actions='["Deny"]'
+    elif [[ $(yq '.writeTierBoundary.enabled' "$chart/values-$env.yaml") == false ]]; then
+      jq -e 'all(.[]; .kind | startswith("ValidatingAdmissionPolicy") | not)' "$work/$env.json" >/dev/null || {
+        echo "FAIL: $env renders the write-tier fence while its overlay disables it" >&2
+        exit 1
+      }
+      continue
+    else
+      actions=$(yq -o json -I0 '.writeTierBoundary.validationActions // ["Deny"]' "$chart/values-$env.yaml")
+    fi
+  jq -e --arg env "$env" --argjson actions "$actions" '
+    def policy($name):
+      [.[] | select(.kind == "ValidatingAdmissionPolicy" and .metadata.name == $name)]
+      | if length == 1 then .[0] else error("missing/duplicate policy: " + $name) end;
+    def bound($name):
+      [.[] | select(.kind == "ValidatingAdmissionPolicyBinding" and .spec.policyName == $name)]
+      | length == 1 and .[0].spec.validationActions == $actions;
+    def resources: [.spec.matchConstraints.resourceRules[] | .operations[] as $op | .resources[] | $op + " " + .];
+    def fences($name; $needed):
+      policy($name) as $p |
+      ($p.spec.failurePolicy == "Fail") and
+      ($p.spec.matchConditions == [{name: "write-tier",
+        expression: ("request.userInfo.groups.exists(g, g == '\''tuist-" + $env + "-write'\'')")}]) and
+      (($needed - ($p | resources)) == []);
+    fences("tuist-write-tier-pod-specs"; ["CREATE pods", "UPDATE pods/ephemeralcontainers",
+      "UPDATE deployments", "UPDATE daemonsets", "CREATE jobs", "CREATE cronjobs"]) and
+    fences("tuist-write-tier-connect"; ["CONNECT pods/exec", "CONNECT pods/attach",
+      "CONNECT pods/portforward", "CONNECT nodes/proxy"]) and
+    bound("tuist-write-tier-pod-specs") and bound("tuist-write-tier-connect")
+  ' "$work/$variant.json" >/dev/null || {
+    echo "FAIL: $variant write-tier admission fence changed" >&2
+    exit 1
+  }
+  done
   echo "PASS: $env access tiers are isolated; chart lint/render passed"
 done

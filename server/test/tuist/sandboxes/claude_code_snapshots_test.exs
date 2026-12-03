@@ -8,6 +8,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
   import TuistTestSupport.Fixtures.SandboxesFixtures
 
   alias Tuist.GitHub
+  alias Tuist.Projects
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
@@ -402,20 +403,20 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
              Repo.get!(RepositorySnapshotBuild, build.id)
 
     # An explicit build of the same snapshot conflicts while one runs...
-    assert {:error, :snapshot_build_in_progress} =
-             Query.run(:create_snapshot_build, account, %{"repository" => "acme/app", "platform" => "darwin"})
+    assert {:error, :prebuild_in_progress} =
+             Query.run(:create_prebuild, account, %{"repository" => "acme/app", "platform" => "darwin"})
 
     # ...and starts again at once after a failure, which otherwise holds the key for an hour.
     :ok = DiskSnapshots.fail_build(build, "exit 1")
 
     assert {:ok, %{state: "building", repository: "acme/app", platform: "darwin"} = retried} =
-             Query.run(:create_snapshot_build, account, %{"repository" => "acme/app"})
+             Query.run(:create_prebuild, account, %{"repository" => "acme/app"})
 
     refute retried.id == build.id
     refute Map.has_key?(retried, :stdout)
 
     assert {:error, :no_repository_setup} =
-             Query.run(:create_snapshot_build, account, %{"repository" => "acme/other", "platform" => "darwin"})
+             Query.run(:create_prebuild, account, %{"repository" => "acme/other", "platform" => "darwin"})
   end
 
   test "a repository whose tuist.toml drops its prebuild loses its setup and snapshots", %{account: account} do
@@ -472,7 +473,12 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     stub_node(test_pid)
 
     assert {:ok, %{id: id}} =
-             Query.run(:create, account, %{"platform" => "darwin", "repository" => "acme/app"})
+             Query.run(
+               :create,
+               account,
+               %{"platform" => "darwin", "repository" => "acme/app"},
+               {:mcp_user, user_fixture()}
+             )
 
     setup_command = Repo.get!(SandboxCommand, id)
     assert setup_command.command =~ "'https://github.com/acme/app' '1' 'bin/prebuild' 'bin/boot'"
@@ -486,7 +492,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     # The clone's token reaches only the setup command, which waits for nothing.
     assert setup_env["GIT_CONFIG_VALUE_0"] =~ "AUTHORIZATION: basic"
     # MCP callers hold no cache access, so the prebuild signs in with the Mac's own CI grant.
-    assert is_binary(setup_env["TUIST_OIDC_TOKEN"])
+    assert {:ok, %{sandbox_command: %{"grant" => %{"all_projects" => true, "scopes" => ["ci"]}}}} =
+             CommandCredentials.claims(setup_env["TUIST_OIDC_TOKEN"])
+
     assert setup_env["TUIST_GENERATE_CACHE_PROFILE"] == "none"
     refute setup_env["TUIST_COMMAND"] =~ "__tuist_sandbox_setup"
 
@@ -853,5 +861,101 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     stub(GitHub.Client, :get_branch, fn _installation, "acme/app", "main" -> {:ok, %{"commit" => %{"sha" => "c2"}}} end)
     assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
     assert building.() == 1
+  end
+
+  # GitHub's files for `repository`, by `{path, reference}`.
+  defp stub_repository_files(repository, files) do
+    stub(GitHub.Client, :get_repository_content, fn
+      %{repository_full_handle: ^repository, token: "ghs_read"}, opts ->
+        case Map.fetch(files, {opts[:path], opts[:reference]}) do
+          {:ok, content} -> {:ok, %{path: opts[:path], content: content}}
+          :error -> {:error, :not_found}
+        end
+
+      _other, _opts ->
+        {:error, :not_found}
+    end)
+  end
+
+  defp ready_committed_snapshot(account, age_hours) do
+    {:ok, source} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+    :ok = ClaudeCodeSnapshots.request_mac_build(source)
+
+    from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin)
+    |> Repo.one!()
+    |> Ecto.Changeset.change(
+      state: :ready,
+      node_name: "node-a",
+      template_tag: "sha-new",
+      commit_sha: "c1",
+      inserted_at: DateTime.add(DateTime.utc_now(:second), -age_hours, :hour)
+    )
+    |> Repo.update!()
+
+    sandbox_fixture(account: account, platform: :darwin, template: "macos", repository: "acme/app")
+    stub(GitHub.Client, :get_branch, fn _installation, "acme/app", "main" -> {:ok, %{"commit" => %{"sha" => "c2"}}} end)
+  end
+
+  defp darwin_builds do
+    Repo.aggregate(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin), :count)
+  end
+
+  test "a committed setup is not rebuilt for age or pushes unless a project schedules it", %{account: account} do
+    project = project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    toml = ~s([sandbox.macos]\nprebuild = "bin/prebuild"\n)
+    stub_repository_files("acme/app", %{{"tuist.toml", "HEAD"} => toml})
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    # Seven hours old, in use and behind the default branch: a Linux
+    # environment's snapshot would be rebuilt by both paths.
+    ready_committed_snapshot(account, 7)
+    {:ok, source} = ClaudeCodeSnapshots.mac_source(account, "acme/app", %{platform: "darwin"})
+    assert :ok = ClaudeCodeSnapshots.request_mac_build(source)
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert darwin_builds() == 0
+
+    # A weekly schedule is not due yet.
+    {:ok, project} = Projects.update_project(project, %{sandbox_prebuild_interval_hours: 168})
+    assert :ok = ClaudeCodeSnapshots.request_mac_build(source)
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert darwin_builds() == 0
+
+    # Every six hours is.
+    {:ok, _project} = Projects.update_project(project, %{sandbox_prebuild_interval_hours: 6})
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert darwin_builds() == 1
+  end
+
+  test "a committed setup is rebuilt when its prebuild script changes, without a schedule", %{account: account} do
+    project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
+    toml = ~s([sandbox.macos]\nprebuild = "bin/prebuild"\n)
+
+    stub(Nodes, :connected_nodes, fn ->
+      [%{name: "node-a", disk: %{}, templates: [%{name: "macos", ready: true, tag: "sha-new", rootfs_bytes: 1}]}]
+    end)
+
+    stub_repository_files("acme/app", %{
+      {"tuist.toml", "HEAD"} => toml,
+      {"bin/prebuild", "c1"} => "tuist generate\n",
+      {"bin/prebuild", "HEAD"} => "tuist generate\n"
+    })
+
+    ready_committed_snapshot(account, 1)
+
+    # The branch moved, the script did not.
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert darwin_builds() == 0
+
+    stub_repository_files("acme/app", %{
+      {"tuist.toml", "HEAD"} => toml,
+      {"bin/prebuild", "c1"} => "tuist generate\n",
+      {"bin/prebuild", "HEAD"} => "tuist generate\nxcodebuild build\n"
+    })
+
+    assert :ok = ClaudeCodeSnapshots.refresh_mac_snapshots()
+    assert darwin_builds() == 1
   end
 end

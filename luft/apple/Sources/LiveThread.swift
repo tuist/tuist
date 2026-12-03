@@ -15,10 +15,11 @@ extension AppClient {
     /// one it stored, to read the thread from the store again.
     func live(
         _ id: String,
+        profileID: String? = nil,
         changed: (@MainActor () async -> Void)? = nil,
         refresh: @escaping @MainActor () async -> Void
     ) async {
-        #if targetEnvironment(simulator)
+        #if os(macOS) || targetEnvironment(simulator)
             if SettingsNavigationPreview.requested {
                 await refresh()
                 return
@@ -27,7 +28,7 @@ extension AppClient {
         let socket = UUID().uuidString
         while !Task.isCancelled {
             do {
-                try await liveOnce(id, socket: socket, changed: changed, refresh: refresh)
+                try await liveOnce(id, socket: socket, profileID: profileID, changed: changed, refresh: refresh)
             } catch {
                 // Offline, refused, silent or closed: connect again after the
                 // core's delay. The conversation still polls meanwhile.
@@ -39,6 +40,7 @@ extension AppClient {
     private func liveOnce(
         _ id: String,
         socket: String,
+        profileID: String?,
         changed: (@MainActor () async -> Void)?,
         refresh: @escaping @MainActor () async -> Void
     ) async throws {
@@ -46,7 +48,7 @@ extension AppClient {
         // whether connecting, joining or a live socket failed.
         let wait = try await call("live_wait", ["socket": socket])
         try await Task.sleep(for: .milliseconds(wait["delay_ms"] as? Int ?? 0))
-        let plan = try await call("live_connect", ["id": id, "socket": socket])
+        let plan = try await call("live_connect", ["id": id, "socket": socket], profileID: profileID)
         guard let url = URL(string: plan["url"] as? String ?? ""),
               let protocols = plan["protocols"] as? [String],
               let join = plan["join"] as? String
@@ -94,7 +96,7 @@ extension AppClient {
             try await task.send(.string(join))
             while true {
                 guard case let .string(text) = try await task.receive() else { continue }
-                let frame = try await call("live_receive", ["id": id, "socket": socket, "message": text])
+                let frame = try await call("live_receive", ["id": id, "socket": socket, "message": text], profileID: profileID)
                 // Applied before answering, so the agent hears it took effect.
                 if let theme = frame["theme"] as? [String: Any] { Themes.shared.apply(custom: theme) }
                 for reply in frame["replies"] as? [String] ?? [] {

@@ -1074,7 +1074,7 @@ defmodule TuistWeb.Router do
             :show_delivery_attempt
       end
 
-      # The literal analytics, agent-environments and agent-sessions routes
+      # The literal analytics, simulators, agent-environments and agent-sessions routes
       # must precede `/:sandbox_id`.
       scope "/sandboxes" do
         post "/amp-orbs/:orb_id", SandboxesController, :dispatch_amp_orb
@@ -1088,14 +1088,19 @@ defmodule TuistWeb.Router do
         post "/agent-sessions/:agent_session_id/messages", AgentSessionsController, :create_message
         get "/agent-sessions/:agent_session_id/events", AgentSessionsController, :index_events
         post "/agent-sessions/:agent_session_id/archive", AgentSessionsController, :archive
-        get "/snapshot-builds", SandboxesController, :list_snapshot_builds
-        post "/snapshot-builds", SandboxesController, :create_snapshot_build
-        get "/snapshot-builds/:build_id", SandboxesController, :show_snapshot_build
+        get "/prebuilds", SandboxesController, :list_prebuilds
+        post "/prebuilds", SandboxesController, :create_prebuild
+        get "/prebuilds/:prebuild_id", SandboxesController, :show_prebuild
         get "/analytics", SandboxesController, :analytics
+        get "/simulators", SandboxesController, :index_simulators
+        post "/simulators", SandboxesController, :create_simulator
+        delete "/simulators/:simulator_id", SandboxesController, :delete_simulator
         get "/", SandboxesController, :index
         post "/", SandboxesController, :create
         get "/:sandbox_id", SandboxesController, :show
         post "/:sandbox_id/exec", SandboxesController, :exec
+        get "/:sandbox_id/ports/:port/connect", SandboxesController, :connect_port
+        get "/:sandbox_id/ports/:port/listen", SandboxesController, :listen_port
         post "/:sandbox_id/commands", SandboxesController, :start_command
         get "/:sandbox_id/commands", SandboxesController, :index_commands
         get "/:sandbox_id/commands/:command_id", SandboxesController, :show_command
@@ -1115,6 +1120,8 @@ defmodule TuistWeb.Router do
 
     post "/runners/interactive/shell", RunnerInteractiveShellSessionController, :create
     get "/runners/interactive/shell/connect", RunnerInteractiveShellController, :connect
+    post "/runners/interactive/vnc", RunnerInteractiveVNCSessionController, :create
+    get "/runners/interactive/vnc/connect", RunnerInteractiveVNCController, :connect
     post "/runs/:run_id/start", AnalyticsController, :multipart_start
 
     post "/runs/:run_id/generate-url",
@@ -1235,6 +1242,10 @@ defmodule TuistWeb.Router do
             post "/commits", GitHistoryController, :upload_commits
             post "/listings/missing", GitHistoryController, :missing_listings
             post "/listings", GitHistoryController, :upload_listing
+            post "/files/missing", GitHistoryController, :missing_files
+            post "/files", GitHistoryController, :upload_files
+            post "/missing", GitHistoryController, :missing
+            post "/", GitHistoryController, :upload
           end
 
           scope "/shards" do
@@ -1511,6 +1522,7 @@ defmodule TuistWeb.Router do
     post "/runners/cache-volumes/docker", RunnerCacheVolumesController, :docker
     post "/runners/cache-volumes/docker-seen", RunnerCacheVolumesController, :docker_seen
     post "/runners/cache-volumes/execution", RunnerCacheVolumesController, :execution
+    post "/runners/cache-volumes/grant", RunnerCacheVolumesController, :grant
     post "/runners/cache-volumes/report", RunnerCacheVolumesController, :report
     post "/runners/cache-volumes/image", RunnerCacheVolumesController, :image
     get "/runners/cache-volumes/masters", RunnerCacheVolumesController, :masters
@@ -1604,6 +1616,7 @@ defmodule TuistWeb.Router do
     get "/kura/mesh/peers", KuraMeshController, :peers
     post "/kura/mesh/registrations", KuraMeshController, :register
     post "/kura/volume-keys", KuraVolumeKeysController, :create
+    post "/sandboxes/node-key", SandboxNodeKeysController, :create
   end
 
   scope "/oauth2", TuistWeb.Oauth do
@@ -2054,8 +2067,8 @@ defmodule TuistWeb.Router do
       live "/runners/volumes/:id", RunnerVolumesLive
       live "/sandboxes", SandboxesLive
       live "/sandboxes/instances", SandboxInstancesLive
-      live "/sandboxes/snapshot-builds", RepositorySnapshotBuildsLive
-      live "/sandboxes/snapshot-builds/:build_id", RepositorySnapshotBuildsLive
+      live "/sandboxes/prebuilds", PrebuildsLive
+      live "/sandboxes/prebuilds/:prebuild_id", PrebuildsLive
       live "/sandboxes/:sandbox_id", SandboxLive
       live "/members", MembersLive
       live "/webhooks", WebhooksLive

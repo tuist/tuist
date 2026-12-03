@@ -78,6 +78,58 @@ defmodule Atlas.TuistAcquisition do
   def metrics, do: @metrics
 
   @doc """
+  Account owners for paid acquisition, across all signup dates. Attribution is
+  selected before narrowing a report, so changing its dates cannot reassign an
+  account to another administrator. Membership timing gates attribution at payment.
+  """
+  def paid_candidates do
+    sql = """
+    WITH owners AS (
+      SELECT a.id AS account_id, a.name AS account, a.customer_id, a.user_id,
+             a.created_at AS eligible_at
+      FROM accounts a WHERE a.user_id IS NOT NULL
+      UNION ALL
+      SELECT a.id, a.name, a.customer_id, ur.user_id, ur.created_at
+      FROM accounts a
+      JOIN roles r ON r.resource_id = a.organization_id AND r.resource_type = 'Organization' AND r.name = 'admin'
+      JOIN users_roles ur ON ur.role_id = r.id
+    ), candidates AS (
+      SELECT o.*, u.created_at AS signed_up_at,
+             COALESCE(sa.source, '') AS source, COALESCE(sa.medium, '') AS medium,
+             COALESCE(sa.campaign, '') AS campaign, COALESCE(sa.content, '') AS content,
+             EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.account_id = o.account_id AND sub.plan = 1) AS has_enterprise,
+             (SELECT string_agg(sub.status, ', ' ORDER BY sub.id) FROM subscriptions sub
+              WHERE sub.account_id = o.account_id) AS subscription_status
+      FROM owners o JOIN users u ON u.id = o.user_id
+      LEFT JOIN signup_attributions sa ON sa.user_id = u.id
+      WHERE #{@independent_user}
+        AND EXISTS (SELECT 1 FROM owners other JOIN signup_attributions attr ON attr.user_id = other.user_id
+                    WHERE other.account_id = o.account_id
+                       OR (o.customer_id IS NOT NULL AND other.customer_id = o.customer_id))
+    )
+    SELECT COALESCE(json_agg(row_to_json(candidates)), '[]') AS candidates FROM candidates
+    """
+
+    case TuistServer.query(sql, limit: 1) do
+      {:ok, %{"truncated" => true}} -> {:error, :incomplete_candidates}
+      {:ok, %{"rows" => [%{"candidates" => candidates}]}} -> decode_candidates(candidates)
+      {:error, reason} -> {:error, reason}
+      _ -> {:error, :unexpected_response}
+    end
+  end
+
+  defp decode_candidates(list) when is_list(list), do: {:ok, list}
+
+  defp decode_candidates(binary) when is_binary(binary) do
+    case JSON.decode(binary) do
+      {:ok, list} when is_list(list) -> {:ok, list}
+      _ -> {:error, :incomplete_candidates}
+    end
+  end
+
+  defp decode_candidates(_), do: {:error, :incomplete_candidates}
+
+  @doc """
   Measures the funnel for the inclusive `{start_date, end_date}` window,
   optionally narrowed to one `:source` and one `:campaign` (`utm_campaign`).
   `:site` picks whose landings count: `"tuist.dev"` (the default) or

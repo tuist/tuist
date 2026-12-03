@@ -10,7 +10,9 @@
 //! JWT is close to expiry (see `refresh_if_expiring`), so a long-lived proxy
 //! re-auths about once per token lifetime rather than on a fixed cadence.
 //! Failed fetches share a per-provider retry delay, starting at 30 seconds and
-//! doubling to five minutes; successful fetches reset it.
+//! doubling to five minutes; successful fetches reset it. An expired JWT is
+//! never served: a request holding one retries every few seconds instead, so a
+//! new login is picked up without waiting out that delay.
 
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -30,10 +32,15 @@ pub struct TokenProvider {
 
 const INITIAL_RETRY_DELAY: Duration = Duration::from_secs(30);
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(300);
+// How often a request holding an expired token may retry the exchange. Every
+// request with that token is refused anyway, and a new login (the next CI job)
+// must take effect within seconds rather than after the idle backoff.
+const EXPIRED_RETRY_DELAY: Duration = Duration::from_secs(5);
 
 struct RefreshState {
     retry_at: Option<Instant>,
     retry_delay: Duration,
+    attempted_at: Option<Instant>,
     executable: Option<String>,
 }
 
@@ -42,6 +49,7 @@ impl Default for RefreshState {
         Self {
             retry_at: None,
             retry_delay: INITIAL_RETRY_DELAY,
+            attempted_at: None,
             executable: None,
         }
     }
@@ -167,15 +175,15 @@ impl TokenProvider {
     /// cold callers coalesce onto a single `tuist` invocation.
     fn current(&self) -> Option<String> {
         if let Some(cached) = self.cached.lock().unwrap().as_ref() {
-            if cached.value.is_some()
-                || cached
-                    .expiry
-                    .is_some_and(|expiry| SystemTime::now() < expiry)
+            // Opaque tokens have no expiry; a JWT is served only until its `exp`.
+            if cached
+                .expiry
+                .map_or(cached.value.is_some(), |expiry| SystemTime::now() < expiry)
             {
                 return cached.value.clone();
             }
         }
-        self.refresh(Some(Duration::ZERO));
+        self.refresh(Some(Duration::ZERO), true);
         match self.cached.lock().unwrap().as_ref() {
             Some(cached) => cached.value.clone(),
             // A failed CLI lookup must send an invalid credential rather than
@@ -198,10 +206,10 @@ impl TokenProvider {
     /// the window. Tokens with no parseable expiry (opaque project tokens) are
     /// never refreshed here: there is nothing to renew.
     pub fn refresh_if_expiring(&self, lead: Duration) {
-        self.refresh(Some(lead));
+        self.refresh(Some(lead), false);
     }
 
-    fn refresh(&self, lead: Option<Duration>) {
+    fn refresh(&self, lead: Option<Duration>, on_demand: bool) {
         let Some(fetch) = self.fetch.as_ref() else {
             return;
         };
@@ -214,21 +222,32 @@ impl TokenProvider {
         }
         // Recheck after waiting: another caller may have fetched a token or
         // recorded a failure while this one waited for the refresh lock.
-        let should_refresh = match self.cached.lock().unwrap().as_ref() {
-            None => true,
-            Some(cached) => lead.zip(cached.expiry).is_some_and(|(lead, expiry)| {
-                expiry
-                    .checked_sub(lead)
-                    .is_none_or(|deadline| SystemTime::now() >= deadline)
-            }),
+        let (should_refresh, expired) = match self.cached.lock().unwrap().as_ref() {
+            None => (true, false),
+            Some(cached) => (
+                lead.zip(cached.expiry).is_some_and(|(lead, expiry)| {
+                    expiry
+                        .checked_sub(lead)
+                        .is_none_or(|deadline| SystemTime::now() >= deadline)
+                }),
+                cached.value.is_some()
+                    && cached
+                        .expiry
+                        .is_some_and(|expiry| SystemTime::now() >= expiry),
+            ),
         };
-        if !should_refresh
-            || state
-                .retry_at
-                .is_some_and(|deadline| Instant::now() < deadline)
-        {
+        // A request holding an expired token retries on a short interval, so a
+        // new login is picked up without waiting out the idle backoff; the
+        // maintenance loop keeps the backoff.
+        let retry_at = if on_demand && expired {
+            state.attempted_at.map(|at| at + EXPIRED_RETRY_DELAY)
+        } else {
+            state.retry_at
+        };
+        if !should_refresh || retry_at.is_some_and(|deadline| Instant::now() < deadline) {
             return;
         }
+        state.attempted_at = Some(Instant::now());
         if let Some(token) = run_token_command(fetch, &executable) {
             *self.cached.lock().unwrap() = Some(token);
             *state = RefreshState::default();
@@ -792,6 +811,53 @@ printf 'CLI log\n{"token":"%s","url":"https://acme.cache.tuist.dev"}\n' "$4"
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn an_expired_token_is_replaced_by_a_new_login_despite_the_idle_backoff() {
+        let cli = FakeCli::new();
+        let fail = "#!/bin/sh\nprintf 'call\\n' >> \"$(dirname \"$0\")/calls\"\nexit 1\n";
+        std::fs::write(cli.0.join("tuist"), fail).unwrap();
+        let provider = cli.provider().for_instance("acme/one");
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let expired = make_jwt(&format!("{{\"exp\":{}}}", now - 3600));
+        *provider.cached.lock().unwrap() = Some(CachedToken::new(expired.clone()));
+        // An idle machine whose login expired: maintenance keeps failing and
+        // has backed off to the maximum.
+        provider.refresh_if_expiring(Duration::from_secs(25));
+        {
+            let mut state = provider.refreshing.lock().unwrap();
+            state.retry_at = Some(Instant::now() + MAX_RETRY_DELAY);
+            state.retry_delay = MAX_RETRY_DELAY;
+        }
+        // A build's burst of requests before the next login sends no more than
+        // one exchange, and maintenance stays backed off.
+        for _ in 0..20 {
+            provider.current();
+            provider.refresh_if_expiring(Duration::from_secs(25));
+        }
+        let calls = || {
+            std::fs::read_to_string(cli.0.join("calls"))
+                .unwrap()
+                .lines()
+                .count()
+        };
+        assert_eq!(calls(), 1);
+
+        // The next job logs in. Its first request must not carry the dead token.
+        let fresh = make_jwt(&format!("{{\"exp\":{}}}", now + 3600));
+        std::fs::write(
+            cli.0.join("tuist"),
+            format!("#!/bin/sh\nprintf '{{\"token\":\"{fresh}\",\"url\":\"https://acme.cache.tuist.dev\"}}\\n'\n"),
+        )
+        .unwrap();
+        provider.refreshing.lock().unwrap().attempted_at =
+            Some(Instant::now() - EXPIRED_RETRY_DELAY);
+        assert_eq!(provider.current(), Some(fresh));
+        assert!(provider.refreshing.lock().unwrap().retry_at.is_none());
     }
 
     fn make_jwt(payload_json: &str) -> String {

@@ -1,10 +1,36 @@
 package dev.tuist.gradle
 
+import com.google.gson.Gson
+import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URI
+import java.util.zip.Deflater
+import java.util.zip.DeflaterOutputStream
 
 class TokenExpiredException : Exception("Tuist auth token expired; retrying with a refreshed token")
 class ReportAuthenticationRequiredException : Exception("The Tuist server requires authentication for this report; check the self-hosted publishing policy.")
+
+/**
+ * Sends [body] as a report's JSON. A credential-free report goes as raw DEFLATE
+ * (`Content-Encoding: deflate`): every server that accepts credential-free reports inflates it
+ * (servers did from 1.336.0, before credential-free publishing existed), and repetitive report JSON
+ * shrinks about tenfold, which keeps large reports within the server's read timeout over slow
+ * networks. Authenticated reports stay uncompressed for servers older than that.
+ */
+internal fun HttpURLConnection.writeReport(body: Any, config: CacheConfiguration) {
+    setRequestProperty("Content-Type", "application/json")
+    if (config.token.isNotEmpty()) {
+        OutputStreamWriter(outputStream, Charsets.UTF_8).use { Gson().toJson(body, it) }
+        return
+    }
+    setRequestProperty("Content-Encoding", "deflate")
+    val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+    try {
+        OutputStreamWriter(DeflaterOutputStream(outputStream, deflater, 64 * 1024), Charsets.UTF_8).use { Gson().toJson(body, it) }
+    } finally {
+        deflater.end()
+    }
+}
 
 /**
  * High-level HTTP wrapper used by the cache and insights code paths: it owns

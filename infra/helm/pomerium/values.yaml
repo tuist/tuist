@@ -191,3 +191,60 @@ podAnnotations: {}
 #   IDP_CLIENT_ID       Google OAuth client id
 #   IDP_CLIENT_SECRET   Google OAuth client secret
 secretName: pomerium-tuist
+
+# Admission fence for the write tier (templates/write-tier-boundary-policy.yaml).
+# `tuist-write` deliberately withholds Secrets and ServiceAccount identity, but
+# pod create, exec and workload edits hand both back: a Pod naming a privileged
+# ServiceAccount, an exec into a privileged pod, or a hostPath/hostPID pod on a
+# node reaches every token there. This keeps the tier's incident actions (exec,
+# debug containers, rollout restart/undo, scale, deleting pods) in the
+# namespaces that run our applications, and refuses the escalations. Patterns
+# are RE2, anchored as whole names. Revisit the lists when a chart adds a
+# namespace, a privileged DaemonSet or a ServiceAccount with cluster-wide or
+# RBAC permissions: a privileged pod whose name is not in protectedPods can
+# still be exec'd into.
+writeTierBoundary:
+  enabled: true
+  # Deny, or [Warn, Audit] to observe before enforcing.
+  validationActions: [Deny]
+  # Where the tier may create pods, exec, attach, port-forward and change pod
+  # templates. Everything else (kube-system, platform, observability, capi-*,
+  # tailscale-operator, pomerium, tuist-ops, kura-volumes, local-path-storage,
+  # omada, onepassword, cilium-secrets, and any namespace added later) keeps
+  # only deletes and template-preserving updates such as rollout restart.
+  workloadNamespaces:
+    - default
+    - "tuist(-staging|-canary)?"
+    - "kura(-spec[0-9]+)?"
+    - tuist-runners
+    - tuist-sandboxes
+    - tuist-amp-orbs
+    - luft
+    - mdm
+    - noora
+    - slack
+    - typesense
+    - "(struo|symptoms|condukt|rustfs)-[a-z0-9-]+"
+  # ServiceAccounts in those namespaces that hold more than the tier: node
+  # identities, cluster-wide RBAC writes, or pod creation the policy cannot see.
+  # A pod or template the tier writes may not run as one.
+  protectedServiceAccounts:
+    - "tart-kubelet-.*"
+    - "tuist-tuist-capi-.*"
+    - tuist-tuist-runners-controller
+    - ".*-kura-controller"
+  # Pods in those namespaces the tier may not exec, attach or port-forward
+  # into (matched on the pod name): privileged or host-namespace DaemonSets
+  # (a shell there is root on the node), CI runner VMs, and the pods of the
+  # protected ServiceAccounts above.
+  protectedPods:
+    - "tuist-tuist-egress-tree-agent-.*"
+    - "tuist-tuist-rack-linux-(node-agent|boot)-.*"
+    - "tuist-tuist-runner-cache-volumes-.*"
+    - "tuist-tuist-runner-pool-.*"
+    - "tuist-tuist-kvm-(device|nri)-plugin-.*"
+    - "tuist-tuist-sandboxd-.*"
+    - "remote-execution-workers-.*"
+    - "tuist-tuist-capi-.*"
+    - "tuist-tuist-runners-controller-.*"
+    - ".*-kura-controller-.*"

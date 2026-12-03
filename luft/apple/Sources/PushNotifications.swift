@@ -140,11 +140,13 @@ final class PushNotifications: NSObject, UNUserNotificationCenterDelegate {
     /// example offline, it would keep notifying this device, so the device token
     /// is invalidated too, as the Tuist app does, and stays so until the next
     /// launch or until the person turns notifications on again.
-    func signOut() async {
+    func signOut(profileID: String? = nil) async {
         guard let client else { return }
-        await ThreadLiveActivity.shared.signOut()
+        if profileID == nil || profileID == client.view.active?.id {
+            await ThreadLiveActivity.shared.signOut()
+        }
         do {
-            let data = try await client.call("sign_out")
+            let data = try await client.call("sign_out", profileID: profileID)
             if data["push_unregister_failed"] as? Bool == true {
                 #if os(iOS)
                     UIApplication.shared.unregisterForRemoteNotifications()

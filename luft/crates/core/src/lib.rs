@@ -13,6 +13,7 @@ pub mod navigation;
 mod palette;
 mod presence;
 pub mod prompts;
+mod request;
 pub mod store;
 pub mod sync;
 pub mod theme;
@@ -24,7 +25,8 @@ pub use client::{Host, MobileClient, ReleaseReviews};
 pub use live::{AI_SUBSCRIPTIONS, INBOX, Live};
 pub use lounges::{Lounges, organizations};
 pub use presence::{Presence, Socket};
-pub use threads::{THREADS_UNAVAILABLE, Threads, Transport};
+pub use request::Transport;
+pub use threads::{THREADS_UNAVAILABLE, Threads};
 
 /// Stable destinations shared by the native frontends and GPUI navigation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

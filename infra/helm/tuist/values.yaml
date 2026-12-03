@@ -285,7 +285,7 @@ kuraController:
     # 1Password item whose `keys` field holds Kura's own webhook signing keys,
     # comma-separated. Kura signs with the first; the server accepts all of
     # them alongside CACHE_API_KEY. Empty keeps Kura on CACHE_API_KEY/password,
-    # the key the Kamal cache also holds. Start the item as
+    # the key the legacy cache service also holds. Start the item as
     # `<current CACHE_API_KEY>,<new>` so Kura's key does not change on the
     # first deploy. Rotate by appending a key and deploying the server, moving
     # it first (Kura rolls on the change), then dropping the old one once
@@ -1092,6 +1092,11 @@ server:
     endpoint: ""
     serviceVersion: "2020-12-06"
   cacheEndpointUrl: ""
+  # Object-storage buckets the server reads and writes cache artifacts in:
+  # module cache (`bucket`) and Xcode compilation cache (`xcodeCacheBucket`).
+  cacheS3:
+    bucket: tuist-cache
+    xcodeCacheBucket: tuist-xcode-cache
   # Kura endpoint URLs advertised by this server when clients request the
   # Kura cache technology. Self-hosted installs can point this at Kura
   # instances running in the same cluster or network.
@@ -1111,6 +1116,12 @@ server:
   #   ip: "1.2.3.4"
   #   vendor: ovh
   #   pool: kura-eu-west
+  # The proxies whose forwarding headers (X-Forwarded-For, CF-Connecting-IP,
+  # X-Tuist-Edge-Address) the server believes: addresses, CIDRs or DNS names,
+  # resolved every few seconds (TUIST_TRUSTED_PROXIES). Empty trusts every
+  # private peer, which is unsafe when untrusted Pods can reach the server
+  # directly, as runner Pods can.
+  trustedProxies: []
   # Erlang distribution / libcluster configuration. Emits a headless Service
   # and wires TUIST_CLUSTER_DNS_SERVICE + TUIST_CLUSTER_APP_NAME into the pod.
   cluster:
@@ -1183,6 +1194,23 @@ server:
     # Private Pod and Service ranges excluded from the public HTTP/S egress
     # rule. Environment overlays should set their cluster's actual ranges.
     clusterCIDRs: []
+    # false limits the policy to egress, leaving the server's ingress open.
+    ingressEnabled: true
+    # Ports of the public egress rule; empty allows every port (customer
+    # webhooks and OIDC issuers may use HTTPS on non-443 ports).
+    publicEgressPorts: [80, 443]
+    # Cilium only. A NetworkPolicy ipBlock cannot match cluster node IPs,
+    # so this renders a CiliumNetworkPolicy for the node-hosted
+    # destinations: the Kubernetes API (pod watches, TokenReview, pod
+    # patches) and `nodePorts` on any node, such as hostNetwork ingress
+    # serving Kura's public hostnames.
+    cilium:
+      enabled: false
+      kubeAPIServerPort: 6443
+      nodePorts: []
+    # Extra NetworkPolicyEgressRule entries for in-cluster dependencies
+    # (databases, observability, relays) that differ per environment.
+    extraEgress: []
   ingress:
     enabled: false
     className: ""
@@ -2350,7 +2378,7 @@ rackLinuxFleet:
   #     address: 10.10.0.11      # its address on the machines segment
   #     publicAddress: 149.6.170.31   # the site's WAN address: the host joins the
   #                              # cluster's Cilium network, and the edges forward
-  #                              # its cluster ports there (8472/udp, 4240/tcp,
+  #                              # its cluster ports there (8472/udp, 51871/udp, 4240/tcp,
   #                              # 10250/tcp) from the cluster's nodes only. One
   #                              # host per address; needs `address`, not an edge.
   #     reinstallGeneration: 1   # raise it to reinstall the host
@@ -2531,6 +2559,10 @@ macosFleet:
   # (it waits out the box's exclusive-CPU runners, whose cores a kubelet
   # restart leaks) and the devmapper rootfs conversion share these slots.
   linuxRolloutMaxDraining: 1
+  # Extra Kata hypervisor annotations runner Pods may set (such as
+  # default_memory), added to the nested-virtualization drop-in on every Kata
+  # host. Empty: Pods may set only the kernel and its parameters.
+  kataExtraEnableAnnotations: []
 
   # tart-kubelet — kubelet-shaped agent the CAPI provider installs on
   # each Mac mini. Each Mac mini joins the cluster as a real Node and
@@ -2775,6 +2807,13 @@ macosFleet:
     # operator's credential mints. Required when enabled; per-env
     # overlays set it.
     proxyTags: ""
+  # macOS sandbox port forwarding (`tuist sandbox port-forward`): each
+  # host's tart-kubelet takes ticketed connections on the egress
+  # Service's `sandbox-ports` port (infra/tart-kubelet/macos-sandboxes.md).
+  # Needs tailscaleEgress. Turning it on changes every host's config
+  # hash, so the operator re-pushes host config across the fleet: turn
+  # it on one environment at a time.
+  sandboxPortRelay: false
   # Runner-cache carve-out in the Mac minis' VM egress firewall
   # (infra/macos-host-bootstrap installVMEgressFirewall). By default
   # Tart VMs are blocked from all RFC1918 destinations; these knobs
@@ -3041,6 +3080,36 @@ sandboxes:
   # headroom free for the next pause. 0 disables the budget and leaves only
   # that free-space floor.
   diskGiB: 200
+  # Encrypts the node's /data/sandboxes at rest (guest disks, memory images,
+  # command output): a LUKS2 volume in a sparse /data/sandboxes.img (discards return freed blocks),
+  # opened by the daemon Pod's first init container with a per-node key the
+  # server releases (POST /_internal/sandboxes/node-key, Tuist.Sandboxes.NodeKeys)
+  # and never written to the node. Off by default. Turning it on needs every
+  # node drained first (an existing plaintext /data/sandboxes is refused) and
+  # the server's Kura root and transport keys. See
+  # infra/sandboxd/scripts/provision-sandbox-filesystem.sh.
+  encryptedData:
+    enabled: false
+    # Node label that opts a node in: only nodes labeled <nodeLabel>=true
+    # create the volume. Empty means every node. A node without it keeps a
+    # plaintext /data/sandboxes unless it already has an encrypted volume,
+    # which it always reopens. Lets a fleet move one drained node at a time
+    # without changing the Pod template.
+    nodeLabel: ""
+    # Image tag for the data-key init container; defaults to sandboxd's.
+    image:
+      tag: ""
+    # Size of the volume, fixed when it is created. Keep it above diskGiB.
+    sizeGB: 0
+    # Base64 X25519 key that authenticates the server's responses. Defaults
+    # to kuraVolumesCSI.keyServicePublicKey: both sides use the same
+    # transport keys.
+    keyServicePublicKey: ""
+    # Port of the API server's endpoints (the `kubernetes` Service's
+    # targets), which the init container reaches for its TokenRequest.
+    # Guest traffic to it is dropped on every address, as is guest traffic
+    # to the Service itself; guests could not reach it before either.
+    kubeAPIServerPort: 6443
   # With Linux cache volumes on, the daemon keeps a prepared workspace image
   # per repository from the first seed of its checkout master on the node,
   # and a fresh sandbox's first worker starts from a reflink of it instead of
@@ -3067,12 +3136,24 @@ sandboxes:
   # templates' shape snapshots; existing sandboxes keep how they were created.
   # See infra/sandboxd/AGENTS.md, TOOLS_DRIVE.
   toolsDrive: false
+  # Experimental, with toolsDrive: attach the tools drive as a read-only
+  # virtio-pmem device the guest mounts with DAX, so guests share the host's
+  # pages of it and memory snapshots leave it out. Only templates whose
+  # initramfs takes it. See infra/sandboxd/AGENTS.md, TOOLS_PMEM.
+  toolsPmem: false
   # Experimental: pauses write a Diff snapshot of the pages a guest changed
   # since its restore, merged into a reflink of its last memory image, so a
   # pause costs what the guest touched rather than its whole memory. Takes
   # effect for VMs restored after it is on. See infra/sandboxd/AGENTS.md,
   # DIFF_SNAPSHOTS.
   diffSnapshots: false
+  # Experimental: resumes on the node serve a paused sandbox's memory from its
+  # memory file through userfaultfd, filled eagerly, instead of mapping the
+  # file, so balloon and free page reporting discards no longer add mappings
+  # to Firecracker (the `discard_range: mmap failed` crashes). Template
+  # creates keep mapping the template memfile. Takes effect at each VM's next
+  # resume. See infra/sandboxd/AGENTS.md, UFFD_RESUMES.
+  uffdResumes: false
   # Size of the root filesystem every sandbox gets, which holds home (mise
   # toolchains, caches, Amp Desktop's Chrome) beside the separate workspace.
   # The template's init container grows the image to it, sparse, when it
@@ -3090,6 +3171,12 @@ sandboxes:
   # The next spawn restores it on any node and cold boots it. 0 keeps paused
   # Orbs on their nodes. See infra/amp-orbs/README.md.
   archiveAfterHours: 0
+  # While the archive tier is on, minutes a paused Linux Amp Orb waits before
+  # its node uploads its archive in the background and keeps its jail as a
+  # cache: a resume there stays fast, and disk pressure, a CI reclaim or a
+  # placement drops the jail in seconds instead of uploading it then. A
+  # resume makes the archive stale, so the next pause uploads again. 0 off.
+  archiveCacheAfterMinutes: 0
   # While the archive tier is on, each minute archive the oldest idle Orb
   # on each node above this percentage of its reserved disk budget (including
   # node copies of disk snapshots), even if paused less than archiveAfterHours.
@@ -3346,6 +3433,17 @@ runnersFleet:
   # turns on. `server-deployment.yml` resolves the ones the release
   # published. An Xcode with no entry runs its standalone image everywhere.
   runnerImageStackedDigests: {}
+  # Candidate digests, keyed like the two maps above (an Xcode or a bundle
+  # name): a line with an entry renders a second rack pool,
+  # `…-<line>-candidate`, on that image, and only accounts on the
+  # `runner_image_candidate_rollout` flag dispatch to it while every other
+  # account stays on the line's own pool. Set the stacked map's entry for a
+  # line whose rack pool runs its stacked image, the other otherwise
+  # (`tuist.macosRunnerCandidateImage`). Promoting the candidate is moving the
+  # line's digest to it and dropping the entry; rolling back is dropping the
+  # entry, or the account's flag.
+  runnerImageCandidateDigests: {}
+  runnerImageCandidateStackedDigests: {}
   # The simulators each profile's image ships pre-booted, keyed like
   # `profiles.json` (`bundle-27`, `bundle-27-macos-27`), each a list of
   # `{runtime, name}` (`iOS 27.2`, `iPhone 18 Pro`). `server-deployment.yml`
@@ -3565,6 +3663,15 @@ runnersFleetLinux:
     #   # Optional. Whole cores for each Pod; needs an even pod.cpuMilli.
     #   # Defaults to `runnersFleetLinux.exclusiveCPUs.defaultEnabled`.
     #   exclusiveCPUs: false
+    #   # Optional, kata-qemu only. Kata hypervisor options for the pool's
+    #   # Pods, keyed without the `io.katacontainers.config.hypervisor.`
+    #   # prefix. Kata ignores a key `macosFleet.kataExtraEnableAnnotations` omits.
+    #   kataAnnotations:
+    #     default_memory: "512"
+    #   # Optional, exclusive kata-qemu pools with kataAnnotations.default_memory
+    #   # only. Replaces kataContainers.podFixed.memory for this pool's
+    #   # kata-qemu-<size>-f<MiB> RuntimeClass, sized to the smaller guest base.
+    #   kataPodFixedMemory: "1536Mi"
     #   provisioning:
     #     maxConcurrentPerNode: 6
     #     startTimeoutSeconds: 300
@@ -3605,6 +3712,12 @@ runnersFleetLinux:
   # Deployment-resolved digest per non-default OS tag, e.g.
   # `ubuntu-22-04: ghcr.io/tuist/tuist-linux-runner@sha256:...`.
   osRunnerImages: {}
+  # Deploy-resolved from the linux-runner-image release's `<version>-agent`
+  # tag: Tuist's runner agent, which an init container copies into the Pods
+  # of an `osVersions` entry with `externalImage: true`, whose image Tuist
+  # did not build. Needs runnersController.sidecarImage. Empty leaves those
+  # entries out.
+  agentImage: ""
   shapeRuntimeClass: "kata-qemu"
   shapeAutoscaling:
     enabled: true
@@ -3849,116 +3962,6 @@ runnersController:
       cpu: 500m
       memory: 256Mi
   nodeSelector: {}
-# The standalone cache service is deprecated for new deployments. Hosted
-# Tuist has moved cache serving into Kura (see kuraController / kuraRuntime)
-# and disables this workload (`cache.enabled: false` in
-# values-managed-common.yaml). It is kept for existing self-hosted installs
-# that still rely on it; new deployments should skip it and plan on Kura.
-cache:
-  enabled: true
-  replicaCount: 1
-  serviceAccount:
-    # Workload identity / Kubernetes API identity for cache pods.
-    # Set annotations (for example, eks.amazonaws.com/role-arn) for IRSA on external S3.
-    create: false
-    name: ""
-    annotations: {}
-  podSecurityContext: {}
-  # ghcr.io/tuist/cache is published as a single-arch linux/amd64 image (see
-  # .github/workflows/cache-release.yml — the build does not pass `platforms`
-  # to buildx). arm64 is not planned: the service is on the deprecation path
-  # in favor of Kura, and every managed environment runs on Hetzner amd64
-  # nodes (cx/cpx/ccx) so arm64 has never been on the roadmap for this
-  # image. The chart currently has no cache-specific scheduling fields;
-  # constrain the pod through `global.nodeSelector` / `global.tolerations`
-  # (applied to every workload in the release), or through cluster-level
-  # scheduling (a runtimeClass, admission policy, or dedicated node pool)
-  # rather than expecting a multi-arch tag.
-  image:
-    repository: ghcr.io/tuist/cache
-    tag: "0.29.0"
-    pullPolicy: IfNotPresent
-  nginx:
-    enabled: true
-    # Keep this aligned with the cache application's module part size limit.
-    clientMaxBodySize: "10m"
-    # Explicit upstream timeouts for upload/download paths. Defaults mirror
-    # NGINX defaults; override in values-managed-<env>.yaml for slower links
-    # or larger payloads.
-    proxyConnectTimeout: "60s"
-    proxyReadTimeout: "60s"
-    proxySendTimeout: "60s"
-    # Sidecar resources are separate from cache.resources because NGINX is a
-    # distinct container in the same pod.
-    resources: {}
-    image:
-      repository: nginx
-      tag: "1.29-alpine"
-      pullPolicy: IfNotPresent
-  service:
-    type: ClusterIP
-    port: 80
-    targetPort: 80
-  resources: {}
-  extraEnv: []
-  publicHost: cache.local
-  serverUrl: ""
-  apiKey: ""
-  secretKeyBase: ""
-  guardianSecretKey: ""
-  # Name of an existing Kubernetes Secret backing the cache's three inline
-  # secrets (Tuist API key, Phoenix SECRET_KEY_BASE, Guardian SECRET_KEY).
-  # Use this when those values live in a Secret populated out-of-band
-  # (Vault, sealed-secrets, an ExternalSecret targeting a store other than
-  # 1Password, etc.) and you do not want the chart to render them into its
-  # own app-secrets Secret. Mutually exclusive with `cache.apiKey`,
-  # `cache.secretKeyBase`, and `cache.guardianSecretKey`. All three keys
-  # must be present in the referenced Secret; override `existingSecretKeys`
-  # if their names differ.
-  existingSecret: ""
-  existingSecretKeys:
-    apiKey: cache-api-key
-    secretKeyBase: cache-secret-key-base
-    guardianSecretKey: cache-guardian-secret-key
-  # Unused by the pinned cache image (0.29.x). The cache app writes its state
-  # to a SQLite database on the pod's own /data volume; there is no external
-  # Postgres to point at. Leave empty — the value is ignored and the
-  # historical embedded-Postgres composition has been removed so the chart no
-  # longer emits a DATABASE_URL that Exqlite would try to open as a file path
-  # ("Exqlite.Error: database_open_failed"). The cache service itself is
-  # deprecated for hosted use in favor of Kura (see kuraController).
-  databaseUrl: ""
-  embedded:
-    # Deprecated: the cache image no longer uses Postgres, so this field has
-    # no effect. Retained to preserve the values-file schema across upgrades.
-    database: tuist_cache
-  storage:
-    pvc:
-      create: true
-      storageClassName: ""
-      accessModes:
-        - ReadWriteOnce
-      size: 50Gi
-  data:
-    pvc:
-      create: true
-      storageClassName: ""
-      accessModes:
-        - ReadWriteOnce
-      size: 20Gi
-  socket:
-    pvc:
-      create: false
-      storageClassName: ""
-      accessModes:
-        - ReadWriteOnce
-      size: 1Gi
-  s3:
-    region: auto
-    bucket: tuist-cache
-    xcodeCacheBucket: tuist-xcode-cache
-    registryBucket: tuist-registry
-
 # Docker Hub pull-through cache for the Linux runner fleet. Disabled by
 # default; flip `enabled: true` per environment (staging first) once it's
 # validated. Pointing the runner dind sidecars at this mirror is a
@@ -4091,9 +4094,18 @@ postgresql:
     enabled: false
     # Image tag tracks the CNPG operator's compatibility table. Bump
     # together with the operator chart version installed on the platform.
+    #
+    # 16.16 fixes the 2026-11-12 CVE batch, including CVE-2026-6460 and the
+    # other CVSS 8.8 low-privilege RCE issues. CNPG stopped publishing the
+    # bare `X.Y` operand tags (no `16.16` exists), so this moves to the
+    # maintained `-standard-bookworm` flavor; that also changes the base
+    # from bullseye (glibc 2.31) to bookworm (glibc 2.36). The cluster is
+    # initdb'd with the C collation (localeCollate/localeCType = C), so the
+    # glibc change does not reorder the default-collation indexes and needs
+    # no collation REINDEX.
     image:
       repository: ghcr.io/cloudnative-pg/postgresql
-      tag: "16.6"
+      tag: "16.16-standard-bookworm"
     # Number of cluster members. The primary plus (instances - 1)
     # replicas. We run sync replication (1 sync + N-2 async); see the
     # `synchronous` block in templates/postgresql-cnpg.yaml.

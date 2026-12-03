@@ -514,16 +514,6 @@ Call with the component's `s3` values:
 {{- end -}}
 
 {{/*
-Cache app's DATABASE_URL. The pinned cache image (0.29.x) uses SQLite on the
-pod's /data volume and does not consume DATABASE_URL, so the helper returns
-empty and the deployment omits the env var. Kept as a helper (rather than
-deleting it inline) so a future cache image that reintroduces an external
-database only needs to change one composition site.
-*/}}
-{{- define "tuist.cacheDatabaseUrl" -}}
-{{- end -}}
-
-{{/*
 CNPG generates `<cluster-name>-app` for the owner / migration role from
 `bootstrap.initdb.owner`. Managed runtime roles use the password Secret
 names declared in `managed.roles[].passwordSecret.name`.
@@ -912,41 +902,6 @@ License env vars. Resolves to one mutually exclusive source:
       key: server-license-certificate-base64
       {{- end }}
 {{- end }}
-{{- end -}}
-
-{{/*
-Cache application secret source. Resolves to either the chart-managed
-app-secrets Secret (default) or a caller-managed Secret named by
-cache.existingSecret, in which case every cache.apiKey / secretKeyBase /
-guardianSecretKey inline value must be empty. Fields (env var → key) come
-from cache.existingSecretKeys when set, else the app-secrets defaults.
-*/}}
-{{- define "tuist.cacheSecretName" -}}
-{{- $existingSecret := .Values.cache.existingSecret | default "" -}}
-{{- if ne $existingSecret "" -}}
-{{- if or (ne (.Values.cache.apiKey | default "") "") (ne (.Values.cache.secretKeyBase | default "") "") (ne (.Values.cache.guardianSecretKey | default "") "") -}}
-{{- fail "cache.existingSecret is mutually exclusive with cache.{apiKey,secretKeyBase,guardianSecretKey}; clear the inline values or unset cache.existingSecret." -}}
-{{- end -}}
-{{- $existingSecret -}}
-{{- else -}}
-{{- include "tuist.componentName" (dict "root" . "component" "app-secrets") -}}
-{{- end -}}
-{{- end -}}
-
-{{- define "tuist.cacheSecretKey" -}}
-{{- $field := .field -}}
-{{- $default := .default -}}
-{{- $existingSecret := .root.Values.cache.existingSecret | default "" -}}
-{{- if ne $existingSecret "" -}}
-{{- $keys := .root.Values.cache.existingSecretKeys | default dict -}}
-{{- $override := get $keys $field | default "" -}}
-{{- if eq $override "" -}}
-{{- fail (printf "cache.existingSecretKeys.%s is required when cache.existingSecret is set" $field) -}}
-{{- end -}}
-{{- $override -}}
-{{- else -}}
-{{- $default -}}
-{{- end -}}
 {{- end -}}
 
 {{- define "tuist.serverHeadlessServiceName" -}}
@@ -1747,6 +1702,42 @@ case the pool runs `tuist.macosRunnerImage`.
 {{- end -}}
 
 {{/*
+The candidate image of a catalog line (an Xcode or an Xcode bundle) on the
+rack, or empty when the line has none: `<runnerImageRepository>@<digest>` with
+the digest `runnersFleet.runnerImageCandidateStackedDigests` names for it when
+its rack pool runs its stacked image, else the one
+`runnersFleet.runnerImageCandidateDigests` names. A line with a candidate
+renders a second rack pool on that image, `…-<line>-candidate`
+(`templates/runner-pool.yaml`), and only accounts on the
+`runner_image_candidate_rollout` flag dispatch to it, so a release reaches them
+before it moves the line's own pool. The candidate takes the variant its line
+runs, so it shares the line's base and slot in tart-kubelet's golden budget.
+*/}}
+{{- define "tuist.macosRunnerCandidateImage" -}}
+{{- $root := .root -}}
+{{- $line := .xcodeVersion | toString -}}
+{{- $fleet := $root.Values.runnersFleet -}}
+{{- $key := "runnerImageCandidateDigests" -}}
+{{- if and (dig "stackedImages" false ($root.Values.rackFleet.runners | default dict)) (include "tuist.macosRunnerStackedImage" (dict "root" $root "xcodeVersion" $line)) -}}
+{{- $key = "runnerImageCandidateStackedDigests" -}}
+{{- end -}}
+{{- $other := ternary "runnerImageCandidateDigests" "runnerImageCandidateStackedDigests" (eq $key "runnerImageCandidateStackedDigests") -}}
+{{- $digest := get (get $fleet $key | default dict) $line | default "" | toString -}}
+{{- if and (not $digest) (get (get $fleet $other | default dict) $line) -}}
+  {{- fail (printf "runnersFleet.%s names a candidate for %s, whose rack pool runs the other variant; set runnersFleet.%s[%s]" $other $line $key $line) -}}
+{{- end -}}
+{{- if $digest -}}
+  {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $digest) -}}
+    {{- fail (printf "runnersFleet.%s[%s] is %q, not a sha256:<64 hex> manifest digest" $key $line $digest) -}}
+  {{- end -}}
+  {{- if dig $line "imageTag" "" ($fleet.xcodeOverrides | default dict) -}}
+    {{- fail (printf "runnersFleet.%s[%s]: %s pins an imageTag and follows no release, so it takes no candidate" $key $line $line) -}}
+  {{- end -}}
+  {{- printf "%s@%s" $fleet.runnerImageRepository $digest -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 The rack's macOS catalog pools, as a list of `{name, site, fleet}` in JSON:
 with `rackFleet.runners` enabled, every `runnersFleet.xcodeVersions` entry on
 the catalog's default shape, plus each non-default shape `rackFleet.runners.shapes`
@@ -1769,10 +1760,12 @@ guest's kernel memory and virtiofsd's page cache grow with the budget, so
 podFixed is `kataContainers.podFixed.memory` (in Mi or Gi) plus
 `kataContainers.exclusivePodFixedMemoryPercent` of the budget, rounded up to
 256 MiB, and its podFixed CPU `kataContainers.exclusivePodFixedCPU` (default
-`podFixed.cpu`). JSON `{name, memoryMiB, cpu}`. Called with `dict "root" $ "podMemMiB" <budget>`.
+`podFixed.cpu`). JSON `{name, memoryMiB, cpu}`. Called with `dict "root" $ "podMemMiB" <budget>`,
+plus `"baseMemory"` (in Mi or Gi) to replace `kataContainers.podFixed.memory` for a pool whose
+guest base is smaller; that class is named `kata-qemu-<size>-f<podFixed MiB>`.
 */}}
 {{- define "tuist.kataExclusiveRuntimeClass" -}}
-{{- $base := toString .root.Values.kataContainers.podFixed.memory -}}
+{{- $base := toString (.baseMemory | default .root.Values.kataContainers.podFixed.memory) -}}
 {{- $baseMiB := 0 -}}
 {{- if hasSuffix "Gi" $base -}}
 {{- $baseMiB = mul (trimSuffix "Gi" $base | int) 1024 -}}
@@ -1782,6 +1775,9 @@ podFixed is `kataContainers.podFixed.memory` (in Mi or Gi) plus
 {{- $podMemMiB := int .podMemMiB -}}
 {{- $extraMiB := mul (div (add (div (mul $podMemMiB (int (.root.Values.kataContainers.exclusivePodFixedMemoryPercent | default 0))) 100) 255) 256) 256 -}}
 {{- $name := ternary (printf "kata-qemu-%dg" (div $podMemMiB 1024)) (printf "kata-qemu-%dmi" $podMemMiB) (eq (mod $podMemMiB 1024) 0) -}}
+{{- if .baseMemory -}}
+{{- $name = printf "%s-f%d" $name (add $baseMiB $extraMiB) -}}
+{{- end -}}
 {{- $cpu := .root.Values.kataContainers.exclusivePodFixedCPU | default .root.Values.kataContainers.podFixed.cpu -}}
 {{- dict "name" $name "memoryMiB" (add $baseMiB $extraMiB) "cpu" $cpu | toJson -}}
 {{- end -}}
@@ -1795,7 +1791,11 @@ Linux pool had before profiles could pick an OS. Every other entry runs its
 own image, `runnerImage` on the entry or the deploy-resolved
 `runnersFleetLinux.osRunnerImages.<tag>` (`ubuntu-22-04`), and is left out
 when neither is set: no pools render for it and the server does not offer
-it, so a profile can never pick an OS without a pool behind it.
+it, so a profile can never pick an OS without a pool behind it. An entry with
+`externalImage: true` runs an image Tuist did not build, so its pools get the
+runner agent from `runnersFleetLinux.agentImage`; it is left out the same way
+while that or `runnersController.sidecarImage` is unset, since the agent's
+Pods keep the dispatch token in the sidecars.
 */}}
 {{- define "tuist.runnersLinuxOSVersions" -}}
 {{- $values := .Values.runnersFleetLinux -}}
@@ -1816,8 +1816,18 @@ it, so a profile can never pick an OS without a pool behind it.
 {{- else -}}
 {{- $image = .runnerImage | default (get ($values.osRunnerImages | default dict) $tag) | default "" -}}
 {{- end -}}
+{{- $agentImage := "" -}}
+{{- if dig "externalImage" false . -}}
+{{- if $isDefault -}}
+{{- fail "runnersFleetLinux.osVersions: the default entry cannot set externalImage" -}}
+{{- end -}}
+{{- $agentImage = and $.Values.runnersController.sidecarImage $values.agentImage | default "" -}}
+{{- if not $agentImage -}}
+{{- $image = "" -}}
+{{- end -}}
+{{- end -}}
 {{- if or $isDefault $image -}}
-{{- $result = append $result (dict "osVersion" $osVersion "tag" $tag "default" $isDefault "image" $image "autoscaling" (.autoscaling | default dict)) -}}
+{{- $result = append $result (dict "osVersion" $osVersion "tag" $tag "default" $isDefault "image" $image "agentImage" $agentImage "autoscaling" (.autoscaling | default dict)) -}}
 {{- end -}}
 {{- end -}}
 {{- if and $values.shapes (ne $defaults 1) -}}
@@ -1958,6 +1968,9 @@ their own images and pools for everyone else.
 {{- range $key := $poolKeys -}}
 {{- $xcodeTag := include "tuist.macosPoolTag" $key -}}
 {{- $pools = append $pools (dict "name" (printf "%s-%s-%s" $prefix $site $xcodeTag) "site" $site "fleet" $fleet) -}}
+{{- if include "tuist.macosRunnerCandidateImage" (dict "root" $ "xcodeVersion" $key) -}}
+{{- $pools = append $pools (dict "name" (printf "%s-%s-%s-candidate" $prefix $site $xcodeTag) "site" $site "fleet" $fleet) -}}
+{{- end -}}
 {{- range $shape := ($.Values.runnersFleet.shapes | default list) -}}
 {{- if not $shape.default -}}
 {{- $shapeKey := printf "%dvcpu-%dgb" (int $shape.vcpus) (int $shape.memoryGb) -}}

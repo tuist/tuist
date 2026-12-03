@@ -136,6 +136,7 @@ defmodule Noora.Filter do
   import Noora.Button
   import Noora.Dropdown
   import Noora.Icon
+  import Noora.Menu, only: [menu_item: 1]
   import Noora.TextInput
 
   alias Phoenix.LiveView.JS
@@ -384,7 +385,7 @@ defmodule Noora.Filter do
       ~H"""
       <.dropdown id={@id} label={@label} on_select={@on_select} {@rest}>
         <:icon><.filter /></:icon>
-        <.dropdown_item
+        <.menu_item
           :for={filter <- @filtered_filters}
           value={filter.id}
           label={filter.display_name}
@@ -428,12 +429,14 @@ defmodule Noora.Filter do
           </div>
         </div>
         <div data-part="positioner">
-          <div class="noora-dropdown-content" data-part="content">
-            <.dropdown_item
-              :for={operator <- operators(@filter)}
-              value={operator}
-              label={operator_text(operator)}
-            />
+          <div class="noora-dropdown-content noora-menu-panel" data-part="content">
+            <div data-part="items">
+              <.menu_item
+                :for={operator <- operators(@filter)}
+                value={operator}
+                label={operator_text(operator)}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -466,7 +469,7 @@ defmodule Noora.Filter do
           </div>
         </div>
         <div data-part="positioner">
-          <div class="noora-dropdown-content" data-part="content">
+          <div class="noora-dropdown-content noora-menu-panel" data-part="content">
             <div :if={@filter.searchable} data-part="search">
               <input
                 type="text"
@@ -475,7 +478,7 @@ defmodule Noora.Filter do
               />
             </div>
             <div data-part="items">
-              <.dropdown_item
+              <.menu_item
                 :for={option <- @filter.options}
                 value={option}
                 label={Map.get(@filter.options_display_names, option, to_string(option))}

@@ -21,6 +21,7 @@ defmodule TuistEx.Analytics.TestSelection do
   # with a warning, as a run the server didn't let select does without one.
 
   alias TuistEx.Analytics.Env
+  alias TuistEx.Analytics.GitHistory
   alias TuistEx.Analytics.HTTP
   alias TuistEx.Analytics.Isolated
   alias TuistEx.Analytics.Report
@@ -41,9 +42,11 @@ defmodule TuistEx.Analytics.TestSelection do
   @doc """
   Decides which tests of the project run. `index` is `index/1`'s. Returns
   `{:selected, %{run_id, counts, skipped_tests}}`, `{:fallback, %{run_id,
-  reason, matched_path}}`, `:not_enabled`, or `{:failed, reason}`. Options:
+  reason, matched_path}}` (each with `files_stored`, the checked-out commit,
+  when the server stored its files first), `:not_enabled`, or `{:failed, reason}`. Options:
   `:url`, `:project`, `:scheme`, `:request` (stands in for
-  `HTTP.project_request/4`), `:environment`, `:dir` (the project's
+  `HTTP.project_request/4`), `:files_stored` (the commit whose files the
+  Git history upload stored), `:environment`, `:dir` (the project's
   directory, in the checkout) and `:config` (the project's).
   """
   def decide(index, options) do
@@ -71,14 +74,119 @@ defmodule TuistEx.Analytics.TestSelection do
   defp or_failed(:error, reason), do: {:failed, reason}
   defp or_failed(ok, _reason), do: ok
 
+  # A server that stores the checkout's files (they're uploaded first, once
+  # per commit, as a diff from a commit it knows) resolves the baseline and
+  # diffs it itself: one request, and no diff from the client but a dirty
+  # checkout's own changes. Otherwise, against an older server or when the
+  # files couldn't be stored yet, the client asks for the baseline and sends
+  # its diff, as before.
   defp do_decide(index, root, checkout, options) do
     environment = options[:environment]
     limits = limits(environment)
-    refs = deepening_refs(environment)
     context = context(options)
 
+    case upload_checkout(root, checkout, limits, options) do
+      :stored ->
+        index
+        |> server_resolved(root, checkout, context, limits, options)
+        |> files_stored(checkout.sha)
+
+      :legacy ->
+        client_diffed(index, root, checkout, context, limits, options)
+    end
+  end
+
+  # The run's report then knows the server has the commit's files and
+  # doesn't ask again.
+  defp files_stored({outcome, %{} = details}, sha) when outcome in [:selected, :fallback],
+    do: {outcome, Map.put(details, :files_stored, sha)}
+
+  defp files_stored(outcome, _sha), do: outcome
+
+  defp upload_checkout(root, checkout, limits, options) do
+    # The Git history upload before selection may have stored them already.
+    if is_binary(options[:files_stored]) and options[:files_stored] == checkout.sha,
+      do: :stored,
+      else: upload_unstored(root, checkout, limits, options)
+  end
+
+  defp upload_unstored(root, checkout, limits, options) do
+    environment = options[:environment]
+
+    remote =
+      environment.("GIT_REMOTE_URL") || environment.("BUILDKITE_REPO") ||
+        case Git.capture(root, ["config", "--get", "remote.origin.url"]) do
+          {:ok, url} -> String.trim(url)
+          :error -> nil
+        end
+
+    access = if Env.ci?(environment), do: limits.remote_access, else: :none
+
+    with url when url not in [nil, ""] <- Env.without_credentials(remote),
+         status when status in [:known, :written] <-
+           GitHistory.upload_files(
+             root,
+             checkout.sha,
+             url,
+             Keyword.take(options, [:url, :project]),
+             parent_shas: checkout.parent_shas,
+             limits: %{limits | remote_access: access},
+             request: Keyword.get(options, :request, &HTTP.project_request/4)
+           ) do
+      :stored
+    else
+      _ -> :legacy
+    end
+  end
+
+  defp server_resolved(index, root, checkout, context, limits, options) do
+    # A dirty checkout falls back on the server; only its own changes, which
+    # the run keeps, are sent.
+    dirty =
+      if Git.dirty?(root) do
+        case Git.changed_files(root, "HEAD", [], limits) do
+          {:ok, %{files: files}} ->
+            for file <- files,
+                file.dirty,
+                do: %{path: file.path, status: file.status, blob: file.blob, dirty: true}
+
+          _ ->
+            []
+        end
+      end
+
+    index
+    |> run_body(root, checkout, context, options)
+    |> Map.merge(%{resolve_baseline: true, dirty: not is_nil(dirty), changed_files: dirty})
+    |> Map.reject(fn {_key, value} -> value in [nil, []] end)
+    |> create_run(options)
+    |> case do
+      # The server couldn't diff the stored files (the baseline's aren't
+      # stored, say): the diff from the baseline it resolved, as an older
+      # server would get it.
+      {:diff_required, baseline} ->
+        client_diffed(
+          index,
+          root,
+          checkout,
+          context,
+          limits,
+          options,
+          {:baseline, baseline, false}
+        )
+
+      outcome ->
+        outcome
+    end
+  end
+
+  # `known` is a baseline the server already resolved, which spares asking.
+  defp client_diffed(index, root, checkout, context, limits, options, known \\ nil) do
+    environment = options[:environment]
+    refs = deepening_refs(environment)
+
     {baseline, ancestors, refs} =
-      case resolve_baseline(checkout, [], context, options) do
+      case known || resolve_baseline(checkout, [], context, options) do
         {:unavailable, "history_unknown"} ->
           Git.deepen_once(root, refs, limits)
           ancestors = Git.ancestor_shas(root, @ancestor_limit)
@@ -112,27 +220,29 @@ defmodule TuistEx.Analytics.TestSelection do
         {:failed, reason}
 
       basis ->
-        body =
-          %{
-            build_system: "mix",
-            head_sha: Env.git_commit_sha(environment) || checkout.sha,
-            parent_shas: checkout.parent_shas,
-            ancestor_shas: ancestors,
-            modules: index |> modules() |> Enum.map(&%{name: &1, skipped: false}),
-            git_branch: Env.git_branch(environment),
-            tracked_files: tracked_files(root, options[:config], options[:dir]),
-            mix: context
-          }
-          |> then(fn body ->
-            if body.head_sha == checkout.sha,
-              do: body,
-              else: Map.put(body, :commit_sha, checkout.sha)
-          end)
-          |> Map.merge(basis_fields(basis))
-          |> Map.reject(fn {_key, value} -> value in [nil, []] end)
-
-        create_run(body, options)
+        index
+        |> run_body(root, checkout, context, options)
+        |> Map.put(:ancestor_shas, ancestors)
+        |> Map.merge(basis_fields(basis))
+        |> Map.reject(fn {_key, value} -> value in [nil, []] end)
+        |> create_run(options)
     end
+  end
+
+  defp run_body(index, root, checkout, context, options) do
+    environment = options[:environment]
+
+    body = %{
+      build_system: "mix",
+      head_sha: Env.git_commit_sha(environment) || checkout.sha,
+      parent_shas: checkout.parent_shas,
+      modules: index |> modules() |> Enum.map(&%{name: &1, skipped: false}),
+      git_branch: Env.git_branch(environment),
+      tracked_files: tracked_files(root, options[:config], options[:dir]),
+      mix: context
+    }
+
+    if body.head_sha == checkout.sha, do: body, else: Map.put(body, :commit_sha, checkout.sha)
   end
 
   defp context(options) do
@@ -245,9 +355,21 @@ defmodule TuistEx.Analytics.TestSelection do
              )
          }}
 
+      {:error, {:http, 409, %{"reason" => "diff_required", "baseline_sha" => baseline}}}
+      when is_binary(baseline) ->
+        {:diff_required, baseline}
+
       # An outcome this client doesn't know runs everything, as a fallback.
+      # The tracked files the checkout changed, which the server doesn't
+      # echo back, are kept so a `dirty_checkout` names what made it dirty.
       {:ok, %{"id" => id} = run} when is_binary(id) ->
-        {:fallback, %{run_id: id, reason: run["reason"], matched_path: run["matched_path"]}}
+        {:fallback,
+         %{
+           run_id: id,
+           reason: run["reason"],
+           matched_path: run["matched_path"],
+           dirty_paths: for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path)
+         }}
 
       {:ok, other} ->
         {:failed, {:unexpected_response, other}}
@@ -436,10 +558,12 @@ defmodule TuistEx.Analytics.TestSelection do
             )
         )
 
-      {:fallback, %{reason: reason, matched_path: path}} ->
+      {:fallback, %{reason: reason} = fallback} ->
+        detail = fallback[:matched_path] || dirty_detail(fallback[:dirty_paths] || [])
+
         shell.info(
           "Tuist: coverage-based test selection not applied: #{reason || "unknown"}" <>
-            if(path, do: " (#{path})", else: "") <> ", so every test runs."
+            if(detail, do: " (#{detail})", else: "") <> ", so every test runs."
         )
 
       :not_enabled ->
@@ -457,5 +581,12 @@ defmodule TuistEx.Analytics.TestSelection do
     end
 
     :ok
+  end
+
+  defp dirty_detail([]), do: nil
+
+  defp dirty_detail(paths) do
+    {shown, rest} = paths |> Enum.sort() |> Enum.split(5)
+    Enum.join(shown, ", ") <> if(rest == [], do: "", else: " and #{length(rest)} more")
   end
 end

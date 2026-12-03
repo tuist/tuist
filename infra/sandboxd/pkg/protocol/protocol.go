@@ -44,6 +44,20 @@ const (
 	// runs; a pause or OpReleaseResidency with the same work ID ends it.
 	OpHoldResidency    = "hold_residency"
 	OpReleaseResidency = "release_residency"
+	// OpOpenPort admits one connection to a guest loopback port: the node
+	// accepts it on its port relay listener from a caller that presents the
+	// ticket whose SHA-256 the command carries. The answer is an
+	// OpenPortResult.
+	OpOpenPort = "open_port"
+	// OpOpenReversePort admits a reverse forward on a guest loopback port
+	// (`tuist sandbox port-forward -R`), the same way: without a
+	// ConnectionID the ticket opens the listener, whose relay connection then
+	// carries newline-delimited JSON ({"type":"listening"}, then
+	// {"type":"connection","id":…} per connection a guest process made);
+	// with one it carries that connection's bytes. The answer is an
+	// OpenPortResult. A separate op, so a host that predates reverse
+	// forwards refuses it instead of treating it as a forward.
+	OpOpenReversePort = "open_reverse_port"
 )
 
 const (
@@ -131,6 +145,11 @@ type TemplateInfo struct {
 	// template gets a clone of: the most a sandbox's rootfs can ever take on
 	// the node, which the server reserves against the disk budget.
 	RootfsBytes int64 `json:"rootfs_bytes"`
+	// RootfsSource names what the rootfs is built from apart from the tools
+	// drive's binaries, reported only by a daemon whose guests boot through
+	// the drive. A create from a disk snapshot with the same source boots
+	// this tag's kernel, initramfs and tools drive (CreateArgs.RootfsSource).
+	RootfsSource string `json:"rootfs_source,omitempty"`
 	// Warm lists the shapes (`<vcpus>x<memory_mb>`) of booted macOS VMs a
 	// create of this template claims instead of cold-booting, one per VM.
 	Warm []string `json:"warm,omitempty"`
@@ -225,6 +244,9 @@ type Hello struct {
 	// LazyDisks: the daemon restores archives written with lazy disks
 	// (ArchiveArgs.LazyDisks), serving their disks by range.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// SealedArchives: the daemon seals archives when their command carries
+	// an ArchiveSeal, and opens sealed ones (ArchiveSource.Seal).
+	SealedArchives bool `json:"sealed_archives,omitempty"`
 	// CPUGuarantees: each VM runs in its own cgroup whose CPU weight is
 	// its CreateArgs.CPUGuaranteeMilli, so a sandbox keeps its guaranteed
 	// share against the node's other sandboxes, not only against other Pods.
@@ -342,6 +364,13 @@ type CreateArgs struct {
 	// FromArchive downloads the sandbox's archived disks and kernel from
 	// object storage instead. The sandbox cold boots on them.
 	FromArchive *ArchiveSource `json:"from_archive,omitempty"`
+	// RootfsSource is the source the server recorded for the disk snapshot
+	// a cold boot (FromDiskSnapshot, or an archive without memory) starts
+	// from. When the node's current template of that name reports the same
+	// TemplateInfo.RootfsSource, the sandbox boots that template's kernel,
+	// initramfs and tools drive and takes its tag, instead of the ones the
+	// snapshot was saved with.
+	RootfsSource string `json:"rootfs_source,omitempty"`
 	// CacheImage names an ext4 image in the daemon's cache image directory.
 	// A private writable clone of it is attached as the guest's third drive
 	// (/dev/vdc) and discarded with the sandbox; disk snapshots and archives
@@ -409,6 +438,22 @@ type ArchiveArgs struct {
 	// the guest touches them. Only daemons whose hello sets LazyDisks can
 	// restore such an archive; the answer's LazyDisks says it was written so.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// Seal asks for the archive to be sealed (archive.Seal). Only daemons
+	// whose hello sets SealedArchives do; the answer's Sealed says it was.
+	Seal *ArchiveSeal `json:"seal,omitempty"`
+	// Background paces the upload (the daemon's BACKGROUND_ARCHIVE_MIB_PER_SECOND):
+	// the server uploads a paused sandbox early and keeps its jail as a
+	// cache, so nobody waits for it, while warm restores and forced archives
+	// share the node's bandwidth to the store.
+	Background bool `json:"background,omitempty"`
+}
+
+// ArchiveSeal is the key the server derived for one archive from its
+// account's tenant key, and the archive's ID, which the sealed bytes are
+// bound to and which outlives the object's key.
+type ArchiveSeal struct {
+	Key []byte `json:"key"`
+	ID  string `json:"id"`
 }
 
 // ArchiveDisksArgs asks for a disk snapshot's kernel and disks to be
@@ -418,6 +463,8 @@ type ArchiveDisksArgs struct {
 	SnapshotID string   `json:"snapshot_id"`
 	PartSize   int64    `json:"part_size"`
 	PartURLs   []string `json:"part_urls"`
+	// Seal is ArchiveArgs.Seal.
+	Seal *ArchiveSeal `json:"seal,omitempty"`
 }
 
 // CopyDisksArgs asks for a disk snapshot to be filled from its archive. The
@@ -448,6 +495,8 @@ type ArchiveSource struct {
 	// LazyDisks: the disk stream holds the disks' chunk indexes, not the
 	// disks, which are read from the object by range.
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// Seal opens an archive written sealed (ArchiveResult.Sealed).
+	Seal *ArchiveSeal `json:"seal,omitempty"`
 }
 
 type ExecArgs struct {
@@ -550,6 +599,43 @@ type CreateResult struct {
 	CacheGeneration int64 `json:"cache_generation,omitempty"`
 }
 
+// OpenPortArgs admits one connection to Port on the sandbox's guest loopback.
+// TicketSHA256 is the hex SHA-256 of the ticket the caller sends as its
+// preface; the node keeps only the hash and honours it once, before
+// ExpiresAtMs (Unix milliseconds).
+//
+// Session "new" makes the connection resumable: the answer names its
+// session, and the relay connection carries framed records instead of raw
+// bytes (tart-kubelet's sessions.go). A session ID resumes that session on a
+// new relay connection, whichever op opened it.
+type OpenPortArgs struct {
+	SandboxID    string `json:"sandbox_id"`
+	Port         int    `json:"port"`
+	TicketSHA256 string `json:"ticket_sha256"`
+	ExpiresAtMs  int64  `json:"expires_at_ms"`
+	Session      string `json:"session,omitempty"`
+}
+
+// OpenReversePortArgs admits a reverse forward's listener on Port, or with
+// ConnectionID one connection that listener announced.
+type OpenReversePortArgs struct {
+	SandboxID    string `json:"sandbox_id"`
+	Port         int    `json:"port"`
+	TicketSHA256 string `json:"ticket_sha256"`
+	ExpiresAtMs  int64  `json:"expires_at_ms"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	Session      string `json:"session,omitempty"`
+}
+
+// OpenPortResult is where the caller dials to present the ticket. Session
+// is set when the connection is resumable; a host that predates sessions
+// leaves it out and carries raw bytes.
+type OpenPortResult struct {
+	RelayHost string `json:"relay_host"`
+	RelayPort int    `json:"relay_port"`
+	Session   string `json:"session,omitempty"`
+}
+
 type ResumeResult struct {
 	RestoreMs int64 `json:"restore_ms"`
 }
@@ -600,6 +686,8 @@ type ArchiveResult struct {
 	MemoryBytes int64  `json:"memory_bytes,omitempty"`
 	// LazyDisks: the disks were chunked (ArchiveArgs.LazyDisks).
 	LazyDisks bool `json:"lazy_disks,omitempty"`
+	// Sealed: the archive was sealed with ArchiveArgs.Seal.
+	Sealed bool `json:"sealed,omitempty"`
 }
 
 type ExecResult struct {

@@ -4,6 +4,7 @@ Headless Phoenix server at `https://luft.work`, reporting to `tuist/luft-server`
 
 ## Boundaries and security
 
+- Membership and permissions come from `LuftServer.Tuist.Scope.load/3`, which reuses Tuist's answer per sign-in and account for at most 30 seconds on each node. Do not lengthen that bound, key the cache by person, or cache a refusal; a periodic authority check on a long-lived process passes `fresh: true`.
 - Never trust anything about a person that did not come from a verified ID token or the Tuist API. `LuftServer.Tuist.OIDC` checks signature (RS256, provider JWKS), `iss`, `aud`, `exp` and `nonce`; keep every check.
 - Tuist's access and refresh tokens stay server-side, encrypted in `sessions`. Boruta manages native grants bound to those session UUIDs, with Luft JWT serialization for the native account claims. Use upstream Ecto adapters with PostgreSQL-authoritative reads; retain the session lock and transaction around exchanges and refresh replay recovery in `NativeAuth`. Browsers retain opaque `HttpOnly` cookies. Never return or log Tuist tokens.
 - Refresh rotates Tuist's refresh token, so it runs under a row lock (`Sessions.access_token/1`); do not add a second refresh path.
@@ -12,8 +13,11 @@ Headless Phoenix server at `https://luft.work`, reporting to `tuist/luft-server`
 - Preserve the browser cookie flow without assuming a frontend. Keep the session cookie as RFC 10017 6.1.3.2 asks (`LuftServerWeb.Auth`), cookie-authenticated writes requiring this origin's `Origin` (`Plugs.RequireSameOriginWrites`), and `return_to` restricted to local paths.
 - Bind local runner credential hashes to the exact Luft session. Conversation WebSockets terminate here; never relay them to Tuist. Rewrite Tuist preview/media links to Luft, leaving object-storage URLs unchanged.
 - Accounts and organizations belong to Tuist. Do not copy them into this database; read and write them through `LuftServer.Tuist.API`. Tuist grants this server only the scopes it requests (`LuftServer.Tuist.OIDC`'s `@scope`), so a new Tuist capability needs a scope added to `Tuist.OAuth.Clients.luft_server_scopes/0` on the Tuist server first, then requested here; existing sessions get it at their next sign-in.
-- Horizontal scaling: every replica must be interchangeable. Sessions live in PostgreSQL; the provider metadata/JWKS cache in `persistent_term` is disposable.
+- Horizontal scaling: every replica must be interchangeable. Sessions live in PostgreSQL; the provider metadata/JWKS cache in `persistent_term`, the scope cache (`Tuist.ScopeCache`) and the compiled-behavior cache (`BehaviorJavaScript.Cache`) are disposable.
+- Lounges and DMs are kinds in one conversation log (`LuftServer.Conversations`: `conversations`, `conversation_members`, `conversation_events`). Add a kind of conversation or event there, not as new tables, and put the owning `account_id` on every new tenant table.
+- `lib/luft_server/` never references `LuftServerWeb`. Read the base secret through `LuftServer.Secrets.key_base/0`, not the endpoint's configuration; CI fails on a compile-connected dependency cycle.
+- Replicas migrate at boot while the previous release still serves, so every migration must work with the release before it: add before you use, stop using before you drop, and build indexes on tables that grow with usage (`thread_messages`, `conversation_events`, `agent_objects`) with `concurrently: true` in their own migration.
 
 ## Validation
 
-Run from this directory with PostgreSQL running: `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix credo`, `mix test`. Tests stub the Tuist server with `LuftServer.FakeTuist` (`Req.Test`); never let them reach the network. Deployment is `../infra/helm/luft-server/` through `.github/workflows/luft-server-deployment.yml`.
+Run from this directory with PostgreSQL running: `mix format --check-formatted`, `mix compile --warnings-as-errors`, `mix xref graph --format cycles --label compile-connected --fail-above 0`, `mix credo`, `mix test`. `mise.toml` sets the `CONDUKT_*_DISABLE` variables the compile needs; outside mise, export both as `1`. Tests stub the Tuist server with `LuftServer.FakeTuist` (`Req.Test`); never let them reach the network. Deployment is `../infra/helm/luft-server/` through `.github/workflows/luft-server-deployment.yml`.

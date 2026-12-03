@@ -1296,7 +1296,7 @@ defmodule AtlasWeb.AccountLive do
           >
             <:icon><.dots_vertical /></:icon>
 
-            <.dropdown_item
+            <.menu_item
               id="mark-not-account-button"
               value="mark_not_account"
               label={gettext("Not an account")}
@@ -1307,9 +1307,9 @@ defmodule AtlasWeb.AccountLive do
                 )
               }
             >
-              <:left_icon><.circle_x /></:left_icon>
-            </.dropdown_item>
-            <.dropdown_item
+              <:icon><.circle_x /></:icon>
+            </.menu_item>
+            <.menu_item
               id="delete-account-button"
               value="delete_account"
               label={gettext("Delete")}
@@ -1320,8 +1320,8 @@ defmodule AtlasWeb.AccountLive do
                 )
               }
             >
-              <:left_icon><.trash /></:left_icon>
-            </.dropdown_item>
+              <:icon><.trash /></:icon>
+            </.menu_item>
           </.dropdown>
         </div>
       </div>
@@ -1566,11 +1566,11 @@ defmodule AtlasWeb.AccountLive do
                                   data-part="search-input"
                                 />
                               </:search>
-                              <.dropdown_item
+                              <.menu_item
                                 value={slack_channel_none_option_value()}
                                 label={gettext("None")}
                               />
-                              <.dropdown_item
+                              <.menu_item
                                 :for={option <- @slack_channel_options}
                                 value={slack_channel_option_value(option)}
                                 label={slack_channel_option_label(option)}
@@ -2781,24 +2781,24 @@ defmodule AtlasWeb.AccountLive do
                     <.dropdown id={"term-actions-#{term.id}"} icon_only size="medium">
                       <:icon><.dots_vertical /></:icon>
 
-                      <.dropdown_item
+                      <.menu_item
                         id={"edit-term-button-#{term.id}"}
                         value="edit"
                         label={gettext("Edit")}
                         on_click="open_edit_term_modal"
                         phx-value-id={term.id}
                       >
-                        <:left_icon><.pencil /></:left_icon>
-                      </.dropdown_item>
-                      <.dropdown_item
+                        <:icon><.pencil /></:icon>
+                      </.menu_item>
+                      <.menu_item
                         id={"renew-term-button-#{term.id}"}
                         value="renew"
                         label={gettext("Renew")}
                         on_click="renew_term"
                         phx-value-id={term.id}
                       >
-                        <:left_icon><.reload /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.reload /></:icon>
+                      </.menu_item>
                     </.dropdown>
                   </div>
                 </:button>
@@ -2988,15 +2988,15 @@ defmodule AtlasWeb.AccountLive do
                       phx-click="claim_nudge"
                       phx-value-id={nudge.id}
                     >
-                      <.dropdown_item
+                      <.menu_item
                         id={"dismiss-nudge-#{nudge.id}"}
                         value="dismiss"
                         label={gettext("Dismiss")}
                         on_click="open_dismiss_nudge_modal"
                         phx-value-id={nudge.id}
                       >
-                        <:left_icon><.circle_x /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.circle_x /></:icon>
+                      </.menu_item>
                     </.button_dropdown>
                   </:button>
                 </.button_cell>
@@ -3010,24 +3010,24 @@ defmodule AtlasWeb.AccountLive do
                       phx-click="send_nudge"
                       phx-value-id={nudge.id}
                     >
-                      <.dropdown_item
+                      <.menu_item
                         id={"release-nudge-#{nudge.id}"}
                         value="release"
                         label={gettext("Release")}
                         on_click="release_nudge"
                         phx-value-id={nudge.id}
                       >
-                        <:left_icon><.reload /></:left_icon>
-                      </.dropdown_item>
-                      <.dropdown_item
+                        <:icon><.reload /></:icon>
+                      </.menu_item>
+                      <.menu_item
                         id={"dismiss-claimed-nudge-#{nudge.id}"}
                         value="dismiss"
                         label={gettext("Dismiss")}
                         on_click="open_dismiss_nudge_modal"
                         phx-value-id={nudge.id}
                       >
-                        <:left_icon><.circle_x /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.circle_x /></:icon>
+                      </.menu_item>
                     </.button_dropdown>
                   </:button>
                 </.button_cell>
@@ -3041,15 +3041,15 @@ defmodule AtlasWeb.AccountLive do
                       phx-click="retry_nudge"
                       phx-value-id={nudge.id}
                     >
-                      <.dropdown_item
+                      <.menu_item
                         id={"dismiss-sent-nudge-#{nudge.id}"}
                         value="dismiss"
                         label={gettext("Dismiss")}
                         on_click="open_dismiss_nudge_modal"
                         phx-value-id={nudge.id}
                       >
-                        <:left_icon><.circle_x /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.circle_x /></:icon>
+                      </.menu_item>
                     </.button_dropdown>
                   </:button>
                 </.button_cell>

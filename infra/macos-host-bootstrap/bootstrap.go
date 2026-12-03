@@ -366,6 +366,12 @@ type Config struct {
 	// the host (the per-Mac Tailscale egress Service).
 	VNCRelayPortCount int
 
+	// SandboxPortRelayPort is where tart-kubelet listens for macOS sandbox
+	// port forwards (`--sandbox-port-relay-port`), advertised under
+	// VNCRelayHost like the VNC relay. 0 renders no flag, which leaves
+	// forwarding off and the host's config hash unchanged.
+	SandboxPortRelayPort int
+
 	// NodeLabels is the set of labels tart-kubelet stamps on the
 	// Node it registers. The bootstrap layer is generic — fleet
 	// membership is just one entry the caller adds (typically
@@ -1184,6 +1190,9 @@ func renderLaunchdPlist(cfg Config) string {
 		if cfg.VNCRelayPortCount > 1 {
 			vncRelayPortArg += fmt.Sprintf("\n    <string>--vnc-relay-port-count=%d</string>", cfg.VNCRelayPortCount)
 		}
+	}
+	if cfg.SandboxPortRelayPort > 0 {
+		vncRelayPortArg += fmt.Sprintf("\n    <string>--sandbox-port-relay-port=%d</string>", cfg.SandboxPortRelayPort)
 	}
 	// Same rule, and the threshold is 1 rather than 0 because that is
 	// tart-kubelet's own default: a single-guest host resolves this to
@@ -2035,7 +2044,7 @@ const vmPrivateDestinations = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64
 // pass first. Every host address (static `self`, re-expanded by the re-arm) is
 // dropped next, ahead of the carve-outs, because a carve-out range can hold
 // one of them (the host's PN address is in the PN CIDR). The cluster's node
-// ports (Cilium VXLAN, cilium-health, kubelet) are dropped to every
+// ports (Cilium VXLAN and WireGuard, cilium-health, kubelet) are dropped to every
 // destination: a rack guest leaves through the address the storage node uses
 // as its cluster InternalIP, so Cilium would take it for that node. Then the
 // carve-outs, the `tuist.runners` ones turned inbound, and a drop for
@@ -2070,7 +2079,7 @@ pass out quick from <vm_sources> to <vm_sources> flags any keep state
 pass in quick proto udp from <vm_sources> to <vm_sources> port { 53, 67 } keep state
 pass in quick proto tcp from <vm_sources> to <vm_sources> port 53 keep state
 %[3]sblock drop in quick from <vm_sources> to self
-block drop in quick proto udp from <vm_sources> to any port 8472
+block drop in quick proto udp from <vm_sources> to any port { 8472, 51871 }
 block drop in quick proto tcp from <vm_sources> to any port { 4240, 10250 }
 %[2]s
 block drop in quick from <vm_sources> to <vm_private_dst>
@@ -3282,7 +3291,8 @@ sudo rm -rf /var/lib/tuist-log-shipper
 // and node name are substituted here, so this script is config-shaped and
 // folds into the hash.
 //
-// Only /var/log/tart-kubelet.log is tailed. The other host logs (tailscaled,
+// /var/log/tart-kubelet.log is tailed, and with host SSH configured the
+// sshd and sudo lines in hostSSHAuthLog. The other host logs (tailscaled,
 // node_exporter, the shipper's own) are either already observable by other
 // means or are diagnostics for the transport itself — shipping the shipper's
 // push failures through the shipper would turn one outage into a loop.
@@ -3291,6 +3301,11 @@ func renderLogShipperInstallScript(cfg Config) string {
 		"/usr/local/bin/tuist-log-shipper",
 		"--url=" + cfg.LogShipURL,
 		"--file=" + tartKubeletLogJob + "=" + tartKubeletLogPath,
+	}
+	if hostSSHCAKey(cfg) != "" {
+		// Who logged in with which certificate, and what they ran with
+		// sudo (installHostSSH streams both into the file).
+		args = append(args, "--file="+hostSSHAuthLogJob+"="+hostSSHAuthLog)
 	}
 	if cfg.NodeName != "" {
 		// Explicit rather than relying on the agent's os.Hostname() default,

@@ -60,6 +60,10 @@ type executionWorker struct {
 	// reserved marks a worker on a host reserved for a runner, which
 	// holds no warm slots.
 	reserved bool
+	// avoided marks a worker on a host kept whole for a protected warm
+	// floor (sandboxAvoidForAnnotation): it keeps its chart floor, and the
+	// rest of the pool's floor goes there only once other workers are full.
+	avoided bool
 }
 
 func (r *AutoscalerReconciler) executionSlotBytes() int64 {
@@ -87,16 +91,22 @@ func (r *AutoscalerReconciler) executionWorkers(ctx context.Context, pool *tuist
 		return nil, fmt.Errorf("list fleet nodes: %w", err)
 	}
 	included := map[string]bool{}
+	avoided := map[string]bool{}
 	for i := range nodes.Items {
 		if nodeFilterReason(&nodes.Items[i]) == "" {
 			included[nodes.Items[i].Name] = isReserved(&nodes.Items[i])
+			avoided[nodes.Items[i].Name] = nodes.Items[i].Annotations[sandboxAvoidForAnnotation] != ""
 		}
 	}
 	daemons, err := r.sandboxDaemons(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return executionWorkersOf(daemons, included, r.executionSlotBytes()), nil
+	workers := executionWorkersOf(daemons, included, r.executionSlotBytes())
+	for i := range workers {
+		workers[i].avoided = avoided[workers[i].daemon.node]
+	}
+	return workers, nil
 }
 
 // executionWorkersOf takes the fleet's included nodes, each mapped to
@@ -151,7 +161,8 @@ func executionDemand(workers []executionWorker, floor int32, slot int64) (scalin
 // workers: each keeps its chart floor, then the rest fills them up to their
 // ceilings one at a time, the workers holding the most first, so the floor
 // lands where a build's VMs already are and leaves the other hosts' CPU to
-// runners. A worker on a reserved host gets nothing, not even its chart
+// runners, and a host kept whole for a protected floor only after the
+// others are full. A worker on a reserved host gets nothing, not even its chart
 // floor, so its CPU request can shrink for the runner. Only the floor is
 // placed, never the load above it, so a carve-out grown for a build still
 // shrinks back once its VMs are gone.
@@ -165,14 +176,17 @@ func executionWarmSlots(workers []executionWorker, warm int32) map[string]int32 
 		out[w.daemon.grantNode()] = w.floorSlots
 		warm -= w.floorSlots
 	}
-	for _, w := range workers {
-		if warm <= 0 {
-			break
-		}
-		if name := w.daemon.grantNode(); !w.reserved && out[name] < w.ceilSlots {
-			add := min(warm, w.ceilSlots-out[name])
-			out[name] += add
-			warm -= add
+	// Hosts kept whole for a protected floor fill last.
+	for _, avoided := range []bool{false, true} {
+		for _, w := range workers {
+			if warm <= 0 {
+				break
+			}
+			if name := w.daemon.grantNode(); w.avoided == avoided && !w.reserved && out[name] < w.ceilSlots {
+				add := min(warm, w.ceilSlots-out[name])
+				out[name] += add
+				warm -= add
+			}
 		}
 	}
 	return out

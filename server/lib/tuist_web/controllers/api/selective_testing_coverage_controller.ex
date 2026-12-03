@@ -210,6 +210,11 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
              type: :string,
              description: "The baseline the baseline request returned. When absent, `fallback_reason` says why."
            },
+           resolve_baseline: %Schema{
+             type: :boolean,
+             description:
+               "Without `baseline_sha`: the server resolves the baseline itself, as the baseline request does, and takes the diff from both commits' files it stores (uploaded with `uploadCommitFiles`), so the client needs neither the baseline request nor `changed_files`, except a dirty checkout's uncommitted changes. When either commit's files aren't stored, nothing is recorded and the response is 409 `diff_required` with the `baseline_sha` the client then sends with its own diff."
+           },
            fallback_reason: %Schema{
              type: :string,
              description:
@@ -296,6 +301,18 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
        }},
     responses: %{
       ok: {"The impact run", "application/json", Run},
+      conflict:
+        {"With `resolve_baseline`, the server can't diff the stored files: send the diff from `baseline_sha`",
+         "application/json",
+         %Schema{
+           title: "TestImpactDiffRequired",
+           type: :object,
+           properties: %{
+             reason: %Schema{type: :string, description: "`diff_required`."},
+             baseline_sha: %Schema{type: :string, description: "The baseline to diff the checkout against."}
+           },
+           required: [:reason, :baseline_sha]
+         }},
       unauthorized: {"You need to be authenticated", "application/json", Error},
       forbidden: {"The authenticated subject is not authorized to perform this action", "application/json", Error},
       too_many_requests: Responses.authorization_throttled(),
@@ -306,8 +323,13 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
 
   def create_run(%{assigns: %{selected_project: selected_project}} = conn, _params) do
     if FeatureFlags.test_impact_analysis_enabled?(selected_project.account, selected_project) do
-      {:ok, %{run: run, skipped_tests: skipped_tests}} = Runs.create(selected_project, conn.body_params)
-      json(conn, run_response(run, skipped_tests))
+      case Runs.create(selected_project, conn.body_params) do
+        {:ok, %{run: run, skipped_tests: skipped_tests}} ->
+          json(conn, run_response(run, skipped_tests))
+
+        {:diff_required, baseline_sha} ->
+          conn |> put_status(:conflict) |> json(%{reason: "diff_required", baseline_sha: baseline_sha})
+      end
     else
       conn
       |> put_status(:not_found)

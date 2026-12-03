@@ -113,6 +113,7 @@ func main() {
 		runnerCacheVolumeGiB         int
 		customCacheURL               string
 		blockCacheVolumes            bool
+		sandboxPortRelay             bool
 		customCacheNamespace         string
 		customCacheSA                string
 		tartKubeletMaxUpdateAttempts int
@@ -139,6 +140,7 @@ func main() {
 		linuxNodeCertificates        bool
 		ovhPoolPrepInterval          time.Duration
 		linuxRolloutMaxDraining      int
+		kataExtraEnableAnnotations   string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -308,6 +310,8 @@ func main() {
 			"that keeps cache volumes from ever starving the VM image path. 0 (default) leaves the feature "+
 			"off. Flows from the chart's macosFleet.runnerCacheVolume.gib.")
 	flag.StringVar(&customCacheURL, "custom-cache-url", "", "Opt-in server URL for macOS custom cache volumes")
+	flag.BoolVar(&sandboxPortRelay, "sandbox-port-relay", false, "Turn on macOS sandbox port forwarding: tart-kubelet listens on the egress Service's sandbox-ports port. "+
+		"Needs the Tailscale egress. Changes every host's config hash, so the fleet's hosts get the new config one by one. Flows from the chart's macosFleet.sandboxPortRelay.")
 	flag.BoolVar(&blockCacheVolumes, "block-cache-volumes", false, "Serve macOS custom cache volumes as USB disks Tart hot-plugs (needs a Tart built from infra/tart-build)")
 	flag.StringVar(&customCacheNamespace, "custom-cache-namespace", "tuist-runners", "Custom cache agent namespace")
 	flag.StringVar(&customCacheSA, "custom-cache-service-account", "tuist-runner-cache-volumes", "Custom cache agent service account")
@@ -554,6 +558,10 @@ func main() {
 		"How many Kata runner boxes the in-place host rollouts (a kubelet config re-push, "+
 			"the devmapper rootfs conversion) may cordon and drain at once, across the cluster.")
 
+	flag.StringVar(&kataExtraEnableAnnotations, "kata-extra-enable-annotations", "",
+		"Comma-separated Kata hypervisor annotations (such as default_memory) Kata "+
+			"runner Pods may set, added to the nested-virtualization drop-in's list. Empty by default.")
+
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
 	flag.Parse()
@@ -647,9 +655,13 @@ func main() {
 	// left empty so the hash is identical across the fleet and drift is a
 	// config change, not a host identity. The reconciler stamps it on
 	// each Machine and re-pushes the host config when it moves.
-	vncRelayPort := 0
+	vncRelayPort, sandboxPortRelayPort := 0, 0
 	if egressProxyGroup != "" && egressNamespace != "" {
 		vncRelayPort = macos.DashboardVNCRelayPort
+		// The server reaches the relay only through the egress Service.
+		if sandboxPortRelay {
+			sandboxPortRelayPort = macos.SandboxPortRelayPort
+		}
 	}
 	// One fleet config, used for both things that must agree: the hash the
 	// reconciler stamps on a Machine, and the config it pushes to the host.
@@ -693,6 +705,7 @@ func main() {
 		CustomCacheServiceAccount: customCacheSA,
 		BlockCacheVolumes:         blockCacheVolumes,
 		VNCRelayPort:              vncRelayPort,
+		SandboxPortRelayPort:      sandboxPortRelayPort,
 	}
 	if err := bootstrap.ValidateHostSSHCAPublicKey(hostSSHCAPublicKey); err != nil {
 		// Not fatal: the hosts get no certificate login, which is the safe side.
@@ -1124,6 +1137,7 @@ func main() {
 			// Shared by the kubelet config re-push and the devmapper
 			// conversion (rolloutSlotsTaken).
 			KataBlockRootfsMaxConverting: linuxRolloutMaxDraining,
+			KataExtraEnableAnnotations:   parseCommaList(kataExtraEnableAnnotations),
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup OVHDedicatedMachineReconciler")
 			os.Exit(1)

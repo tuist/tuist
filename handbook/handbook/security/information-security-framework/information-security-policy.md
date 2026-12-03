@@ -65,24 +65,23 @@ Users shall not leave confidential materials unsecured on their desk or workspac
 
 ## Remote working and access policy
 
-Remote working refers to any situation where organizational personnel operate from locations outside the office. This includes teleworking, telecommuting, flexible workplace, virtual work environments, and remote maintenance. Laptops and other computer resources that are used to access the Tuist GmbH network must conform to the security requirements outlined in Tuist GmbH's Information Security Policies and adhere to the following standards:
+Tuist is a remote company without an office, so everyone works remotely. Laptops and other computer resources that are used to access the Tuist GmbH network must conform to the security requirements outlined in Tuist GmbH's Information Security Policies and adhere to the following standards:
 
 - Company rules shall be followed while working remote including clear desk protocols, printing, disposal of assets, and information security event reporting to prevent mishandling or accidental exposure of sensitive information.
 - Mandate the use of VPN when transmitting confidential information over public Wi-Fi to prevent potential eavesdropping or man-in-the-middle attacks.
 - For system administrator, it is advised to set up a work specific network with strong WPA3 encryption or at least WPA2 with Robust password, together with, if supported, setting up a dedicated VLAN. Additionally, WPS (Wi-Fi Protected Setup) and UPnP (Universal Plug and Play) should be disabled if not specifically required.
-- To ensure mobile devices do not connect a compromised device to the company network, Antivirus policies require the use and enforcement of client-side antivirus software
-- Antivirus software must be configured to detect and prevent or quarantine malicious software, perform periodic system scans, and have automatic updates enabled
+- Keep the operating system's built-in malware protection (XProtect on macOS) enabled, with automatic security updates on. Tuist does not run mobile device management on laptops, so each person is responsible for this
 - When working from a home network, ensure that the default wifi settings are changed, such as name, password and admin access
 - Users must not connect to any outside network without a secure, up-to-date software firewall configured on the mobile computer
-- Users are prohibited from changing or disabling any organizational security controls such as personal firewalls, antivirus software on systems used to access Tuist GmbH resources
-- Use of remote access software and/or services (e.g., VPN client) is allowable as long as it is provided by the company and configured for multifactor authentication (MFA)
+- Users are prohibited from changing or disabling security controls such as the firewall or malware protection on systems used to access Tuist GmbH resources
+- Internal services are reached over Tailscale, signed in with Google Workspace SSO and multi-factor authentication (MFA)
 - Unauthorized remote access technologies may not be used or installed on any Tuist GmbH system
 - Users shall use a VPN when transmitting confidential information on public Wi-Fi
 - If you access from a public computer (e.g., from a business center, hotel, etc.), log out of the session and don't save anything. Don't check “remember me”, collect all printed materials and do not download files to a non-Tuist GmbH controlled system.
 
 ## Acceptable Use Policy
 
-Tuist GmbH proprietary and customer information stored on electronic and computing devices, whether owned or leased by Tuist GmbH, the employee, or a third party, remains the sole property of Tuist GmbH for the purposes of this policy. Employees and contractors must ensure through legal or technical means that proprietary information is protected in accordance with the Data Management Policy. The use of [NextCloud](https://storage.tuist.io) for business file storage is required for users of laptops or company-issued devices. Storing important documents on the file share serves as the "backup" for your laptop.
+Tuist GmbH proprietary and customer information stored on electronic and computing devices, whether owned or leased by Tuist GmbH, the employee, or a third party, remains the sole property of Tuist GmbH for the purposes of this policy. Employees and contractors must ensure through legal or technical means that proprietary information is protected in accordance with the Data Management Policy. Company documents are kept in Atlas and code in GitHub, not only on a laptop; Tuist does not back up laptops.
 
 Employees and contractors must use Tuist GmbH systems only for authorized purposes. You may access, use, or share Tuist GmbH proprietary information only to the extent it is authorized and necessary to fulfill your assigned job duties. Proprietary information must be protected according to the Data Management Policy, and employees are prohibited from sharing this information without proper authorization, both during and after employment.
 

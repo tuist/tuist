@@ -1123,9 +1123,9 @@ components:
           x-struct:
           x-validate:
       required:
-        - page_size
-        - page
         - end_at
+        - page
+        - page_size
         - total_count
         - total_pages
         - has_next_page
@@ -1512,35 +1512,6 @@ components:
           x-struct:
           x-validate:
       title: CacheActionItemUploadParams
-      type: object
-      x-struct:
-      x-validate:
-    CreateRepositorySnapshotBuild:
-      additionalProperties: false
-      properties:
-        platform:
-          description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
-          enum:
-            - darwin
-            - linux
-          type: string
-          x-struct:
-          x-validate:
-        repository:
-          description: The github.com repository (`owner/name`), connected to one of the account's projects.
-          pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
-          type: string
-          x-struct:
-          x-validate:
-        xcode_version:
-          description: '`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.'
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-      required:
-        - repository
-      title: CreateRepositorySnapshotBuild
       type: object
       x-struct:
       x-validate:
@@ -3457,6 +3428,143 @@ components:
         - snapshot
         - inserted_at
       title: AutomationAlertRevision
+      type: object
+      x-struct:
+      x-validate:
+    PrebuildDetails:
+      additionalProperties: false
+      properties:
+        account_id:
+          type: integer
+          x-struct:
+          x-validate:
+        agent_environment_id:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        environment_name:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        error_message:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        finished_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        inserted_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        logs_available:
+          type: boolean
+          x-struct:
+          x-validate:
+        logs_complete:
+          type: boolean
+          x-struct:
+          x-validate:
+        logs_truncated:
+          type: boolean
+          x-struct:
+          x-validate:
+        platform:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        repository:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        setup_sha256:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        snapshot_id:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        started_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        state:
+          description: building, ready, failed or cancelled
+          type: string
+          x-struct:
+          x-validate:
+        stderr:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        stdout:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        template:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        template_tag:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        updated_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        vcpus:
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - account_id
+        - agent_environment_id
+        - environment_name
+        - error_message
+        - finished_at
+        - id
+        - inserted_at
+        - logs_available
+        - logs_complete
+        - logs_truncated
+        - platform
+        - repository
+        - setup_sha256
+        - snapshot_id
+        - started_at
+        - state
+        - stderr
+        - stdout
+        - template
+        - template_tag
+        - updated_at
+        - vcpus
+      title: PrebuildDetails
       type: object
       x-struct:
       x-validate:
@@ -7159,8 +7267,8 @@ components:
         - id
         - unit
         - value
-        - points
         - previous_value
+        - points
       title: PulseWidget
       type: object
       x-struct:
@@ -7477,9 +7585,9 @@ components:
               x-struct:
               x-validate:
           required:
-            - page_size
-            - page
             - end_at
+            - page
+            - page_size
             - total_count
             - total_pages
             - has_next_page
@@ -8136,8 +8244,8 @@ components:
               - memory_gb
               - invocation_id
               - action_digest
-              - status_code
               - mnemonic
+              - status_code
               - execution_path
               - cached_result
               - queued_at
@@ -10536,8 +10644,8 @@ components:
         - memory_gb
         - invocation_id
         - action_digest
-        - status_code
         - mnemonic
+        - status_code
         - execution_path
         - cached_result
         - queued_at
@@ -10546,6 +10654,35 @@ components:
         - execution_ms
         - output_upload_ms
       title: BazelRemoteAction
+      type: object
+      x-struct:
+      x-validate:
+    CreatePrebuild:
+      additionalProperties: false
+      properties:
+        platform:
+          description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
+          enum:
+            - darwin
+            - linux
+          type: string
+          x-struct:
+          x-validate:
+        repository:
+          description: The github.com repository (`owner/name`), connected to one of the account's projects.
+          pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+          type: string
+          x-struct:
+          x-validate:
+        xcode_version:
+          description: '`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.'
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+      required:
+        - repository
+      title: CreatePrebuild
       type: object
       x-struct:
       x-validate:
@@ -13491,143 +13628,6 @@ components:
       type: object
       x-struct: Elixir.TuistWeb.API.Schemas.ArtifactUploadId
       x-validate:
-    RepositorySnapshotBuildDetails:
-      additionalProperties: false
-      properties:
-        account_id:
-          type: integer
-          x-struct:
-          x-validate:
-        agent_environment_id:
-          nullable: true
-          type: integer
-          x-struct:
-          x-validate:
-        environment_name:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        error_message:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        finished_at:
-          format: date-time
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        id:
-          format: uuid
-          type: string
-          x-struct:
-          x-validate:
-        inserted_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-        logs_available:
-          type: boolean
-          x-struct:
-          x-validate:
-        logs_complete:
-          type: boolean
-          x-struct:
-          x-validate:
-        logs_truncated:
-          type: boolean
-          x-struct:
-          x-validate:
-        platform:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        repository:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        setup_sha256:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        snapshot_id:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        started_at:
-          format: date-time
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        state:
-          description: building, ready, failed or cancelled
-          type: string
-          x-struct:
-          x-validate:
-        stderr:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        stdout:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        template:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        template_tag:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        updated_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-        vcpus:
-          type: integer
-          x-struct:
-          x-validate:
-      required:
-        - account_id
-        - agent_environment_id
-        - environment_name
-        - error_message
-        - finished_at
-        - id
-        - inserted_at
-        - logs_available
-        - logs_complete
-        - logs_truncated
-        - platform
-        - repository
-        - setup_sha256
-        - snapshot_id
-        - started_at
-        - state
-        - stderr
-        - stdout
-        - template
-        - template_tag
-        - updated_at
-        - vcpus
-      title: RepositorySnapshotBuildDetails
-      type: object
-      x-struct:
-      x-validate:
     CrashReportParams:
       description: Parameters to upload a single crash report.
       properties:
@@ -14256,183 +14256,6 @@ components:
         - build_system
         - commit_sha
       title: ResolveTestImpactBaselineParams
-      type: object
-      x-struct:
-      x-validate:
-    RepositorySnapshotBuilds:
-      additionalProperties: false
-      properties:
-        builds:
-          items:
-            additionalProperties: false
-            properties:
-              account_id:
-                type: integer
-                x-struct:
-                x-validate:
-              agent_environment_id:
-                nullable: true
-                type: integer
-                x-struct:
-                x-validate:
-              environment_name:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              error_message:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              finished_at:
-                format: date-time
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              id:
-                format: uuid
-                type: string
-                x-struct:
-                x-validate:
-              inserted_at:
-                format: date-time
-                type: string
-                x-struct:
-                x-validate:
-              logs_available:
-                type: boolean
-                x-struct:
-                x-validate:
-              logs_complete:
-                type: boolean
-                x-struct:
-                x-validate:
-              logs_truncated:
-                type: boolean
-                x-struct:
-                x-validate:
-              platform:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              repository:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              setup_sha256:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              snapshot_id:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              started_at:
-                format: date-time
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              state:
-                description: building, ready, failed or cancelled
-                type: string
-                x-struct:
-                x-validate:
-              template:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              template_tag:
-                nullable: true
-                type: string
-                x-struct:
-                x-validate:
-              updated_at:
-                format: date-time
-                type: string
-                x-struct:
-                x-validate:
-              vcpus:
-                type: integer
-                x-struct:
-                x-validate:
-            required:
-              - account_id
-              - agent_environment_id
-              - environment_name
-              - error_message
-              - finished_at
-              - id
-              - inserted_at
-              - logs_available
-              - logs_complete
-              - logs_truncated
-              - platform
-              - repository
-              - setup_sha256
-              - snapshot_id
-              - started_at
-              - state
-              - template
-              - template_tag
-              - updated_at
-              - vcpus
-            title: RepositorySnapshotBuild
-            type: object
-            x-struct:
-            x-validate:
-          type: array
-          x-struct:
-          x-validate:
-        pagination_metadata:
-          additionalProperties: false
-          properties:
-            current_page:
-              type: integer
-              x-struct:
-              x-validate:
-            has_next_page:
-              type: boolean
-              x-struct:
-              x-validate:
-            has_previous_page:
-              type: boolean
-              x-struct:
-              x-validate:
-            page_size:
-              type: integer
-              x-struct:
-              x-validate:
-            total_count:
-              type: integer
-              x-struct:
-              x-validate:
-            total_pages:
-              type: integer
-              x-struct:
-              x-validate:
-          required:
-            - current_page
-            - has_next_page
-            - has_previous_page
-            - page_size
-            - total_count
-            - total_pages
-          title: SandboxPagination
-          type: object
-          x-struct:
-          x-validate:
-      required:
-        - builds
-        - pagination_metadata
-      title: RepositorySnapshotBuilds
       type: object
       x-struct:
       x-validate:
@@ -15107,9 +14930,9 @@ components:
               x-struct:
               x-validate:
           required:
-            - page_size
-            - page
             - end_at
+            - page
+            - page_size
             - total_count
             - total_pages
             - has_next_page
@@ -17314,8 +17137,8 @@ components:
               - id
               - unit
               - value
-              - points
               - previous_value
+              - points
             title: PulseWidget
             type: object
             x-struct:
@@ -17671,6 +17494,131 @@ components:
         - p90_ms
         - p99_ms
       title: SandboxAnalyticsTimeToStartPoint
+      type: object
+      x-struct:
+      x-validate:
+    Prebuild:
+      additionalProperties: false
+      properties:
+        account_id:
+          type: integer
+          x-struct:
+          x-validate:
+        agent_environment_id:
+          nullable: true
+          type: integer
+          x-struct:
+          x-validate:
+        environment_name:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        error_message:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        finished_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        id:
+          format: uuid
+          type: string
+          x-struct:
+          x-validate:
+        inserted_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        logs_available:
+          type: boolean
+          x-struct:
+          x-validate:
+        logs_complete:
+          type: boolean
+          x-struct:
+          x-validate:
+        logs_truncated:
+          type: boolean
+          x-struct:
+          x-validate:
+        platform:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        repository:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        setup_sha256:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        snapshot_id:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        started_at:
+          format: date-time
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        state:
+          description: building, ready, failed or cancelled
+          type: string
+          x-struct:
+          x-validate:
+        template:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        template_tag:
+          nullable: true
+          type: string
+          x-struct:
+          x-validate:
+        updated_at:
+          format: date-time
+          type: string
+          x-struct:
+          x-validate:
+        vcpus:
+          type: integer
+          x-struct:
+          x-validate:
+      required:
+        - account_id
+        - agent_environment_id
+        - environment_name
+        - error_message
+        - finished_at
+        - id
+        - inserted_at
+        - logs_available
+        - logs_complete
+        - logs_truncated
+        - platform
+        - repository
+        - setup_sha256
+        - snapshot_id
+        - started_at
+        - state
+        - template
+        - template_tag
+        - updated_at
+        - vcpus
+      title: Prebuild
       type: object
       x-struct:
       x-validate:
@@ -18765,45 +18713,45 @@ components:
           x-struct:
           x-validate:
       required:
-        - timestamps
-        - errors
-        - working_directory
         - output_count
-        - status_code
-        - configuration_id
-        - stdout_size_bytes
-        - sandbox_id
-        - mnemonic
-        - tool_version
-        - cached_result
-        - stderr_truncated
-        - duration_ms
-        - environment
-        - queued_at
-        - execution_path
         - stderr_size_bytes
-        - status_message
-        - stderr
-        - worker
-        - target
+        - action_digest
+        - errors
+        - configuration_id
+        - output_upload_ms
+        - stderr_truncated
+        - sandbox_id
         - tool_name
+        - stdout_truncated
+        - status_message
+        - timestamps
+        - cached_result
+        - execution_path
+        - execution_ms
+        - environment
+        - platform
+        - queued_at
+        - output_paths
+        - stderr
+        - queue_ms
+        - exit_code
+        - stdout_size_bytes
+        - target
+        - stdout
+        - input_fetch_ms
+        - mnemonic
+        - duration_ms
+        - working_directory
+        - id
+        - arguments_truncated
+        - arguments
+        - status_code
+        - tool_version
         - memory_gb
         - timeout_ms
-        - queue_ms
-        - stdout
-        - stdout_truncated
-        - action_digest
-        - id
-        - execution_ms
-        - output_upload_ms
-        - arguments_truncated
-        - platform
-        - output_paths
-        - arguments
+        - worker
         - invocation_id
         - do_not_cache
-        - exit_code
-        - input_fetch_ms
       title: BazelRemoteActionDetail
       type: object
       x-struct:
@@ -22162,131 +22110,6 @@ components:
       type: string
       x-struct:
       x-validate:
-    RepositorySnapshotBuild:
-      additionalProperties: false
-      properties:
-        account_id:
-          type: integer
-          x-struct:
-          x-validate:
-        agent_environment_id:
-          nullable: true
-          type: integer
-          x-struct:
-          x-validate:
-        environment_name:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        error_message:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        finished_at:
-          format: date-time
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        id:
-          format: uuid
-          type: string
-          x-struct:
-          x-validate:
-        inserted_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-        logs_available:
-          type: boolean
-          x-struct:
-          x-validate:
-        logs_complete:
-          type: boolean
-          x-struct:
-          x-validate:
-        logs_truncated:
-          type: boolean
-          x-struct:
-          x-validate:
-        platform:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        repository:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        setup_sha256:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        snapshot_id:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        started_at:
-          format: date-time
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        state:
-          description: building, ready, failed or cancelled
-          type: string
-          x-struct:
-          x-validate:
-        template:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        template_tag:
-          nullable: true
-          type: string
-          x-struct:
-          x-validate:
-        updated_at:
-          format: date-time
-          type: string
-          x-struct:
-          x-validate:
-        vcpus:
-          type: integer
-          x-struct:
-          x-validate:
-      required:
-        - account_id
-        - agent_environment_id
-        - environment_name
-        - error_message
-        - finished_at
-        - id
-        - inserted_at
-        - logs_available
-        - logs_complete
-        - logs_truncated
-        - platform
-        - repository
-        - setup_sha256
-        - snapshot_id
-        - started_at
-        - state
-        - template
-        - template_tag
-        - updated_at
-        - vcpus
-      title: RepositorySnapshotBuild
-      type: object
-      x-struct:
-      x-validate:
     SandboxResourceLimits:
       additionalProperties: false
       properties:
@@ -22716,6 +22539,183 @@ components:
       minimum: 1
       title: BuildFilesIndexPage
       type: integer
+      x-struct:
+      x-validate:
+    Prebuilds:
+      additionalProperties: false
+      properties:
+        pagination_metadata:
+          additionalProperties: false
+          properties:
+            current_page:
+              type: integer
+              x-struct:
+              x-validate:
+            has_next_page:
+              type: boolean
+              x-struct:
+              x-validate:
+            has_previous_page:
+              type: boolean
+              x-struct:
+              x-validate:
+            page_size:
+              type: integer
+              x-struct:
+              x-validate:
+            total_count:
+              type: integer
+              x-struct:
+              x-validate:
+            total_pages:
+              type: integer
+              x-struct:
+              x-validate:
+          required:
+            - current_page
+            - has_next_page
+            - has_previous_page
+            - page_size
+            - total_count
+            - total_pages
+          title: SandboxPagination
+          type: object
+          x-struct:
+          x-validate:
+        prebuilds:
+          items:
+            additionalProperties: false
+            properties:
+              account_id:
+                type: integer
+                x-struct:
+                x-validate:
+              agent_environment_id:
+                nullable: true
+                type: integer
+                x-struct:
+                x-validate:
+              environment_name:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              error_message:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              finished_at:
+                format: date-time
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              id:
+                format: uuid
+                type: string
+                x-struct:
+                x-validate:
+              inserted_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              logs_available:
+                type: boolean
+                x-struct:
+                x-validate:
+              logs_complete:
+                type: boolean
+                x-struct:
+                x-validate:
+              logs_truncated:
+                type: boolean
+                x-struct:
+                x-validate:
+              platform:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              repository:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              setup_sha256:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              snapshot_id:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              started_at:
+                format: date-time
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              state:
+                description: building, ready, failed or cancelled
+                type: string
+                x-struct:
+                x-validate:
+              template:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              template_tag:
+                nullable: true
+                type: string
+                x-struct:
+                x-validate:
+              updated_at:
+                format: date-time
+                type: string
+                x-struct:
+                x-validate:
+              vcpus:
+                type: integer
+                x-struct:
+                x-validate:
+            required:
+              - account_id
+              - agent_environment_id
+              - environment_name
+              - error_message
+              - finished_at
+              - id
+              - inserted_at
+              - logs_available
+              - logs_complete
+              - logs_truncated
+              - platform
+              - repository
+              - setup_sha256
+              - snapshot_id
+              - started_at
+              - state
+              - template
+              - template_tag
+              - updated_at
+              - vcpus
+            title: Prebuild
+            type: object
+            x-struct:
+            x-validate:
+          type: array
+          x-struct:
+          x-validate:
+      required:
+        - pagination_metadata
+        - prebuilds
+      title: Prebuilds
+      type: object
       x-struct:
       x-validate:
     RunnerCatalog:
@@ -25660,6 +25660,216 @@ paths:
       summary: Get cache endpoints.
       tags:
         - Cache
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/connect:
+    get:
+      callbacks: {}
+      description: Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.
+      operationId: connectSandboxPort
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The guest port.
+          in: path
+          name: port
+          required: true
+          schema:
+            maximum: 65535
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+        - description: 'A connection a reverse forward announced (`GET .../ports/:port/listen`): carries that connection a guest process made instead of dialing the port. Each is claimed once.'
+          in: query
+          name: connection
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '101':
+          description: The WebSocket carrying the connection
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox forwards no ports (`ports_unsupported`)
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Forward a TCP connection to a port in a sandbox.
+      tags:
+        - Sandboxes
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen:
+    get:
+      callbacks: {}
+      description: "A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{\"type\":\"listening\"}` once, then `{\"type\":\"connection\",\"id\":…}` for each connection a process in the sandbox makes, or `{\"type\":\"error\",\"error\":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`."
+      operationId: listenSandboxPort
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The guest port to listen on.
+          in: path
+          name: port
+          required: true
+          schema:
+            maximum: 65535
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '101':
+          description: The WebSocket carrying the reverse forward's announcements
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox forwards no ports (`ports_unsupported`)
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Forward connections from a port in a sandbox back to the caller.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/runners/jobs/{workflow_job_id}:
     get:
       callbacks: {}
@@ -31799,6 +32009,483 @@ paths:
       summary: Create a new bundle with artifacts
       tags:
         - Bundles
+  /api/accounts/{account_handle}/sandboxes/prebuilds:
+    get:
+      callbacks: {}
+      operationId: listPrebuilds
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page
+          required: false
+          schema:
+            maximum: 100000
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+        - description: ''
+          in: query
+          name: page_size
+          required: false
+          schema:
+            maximum: 100
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  pagination_metadata:
+                    additionalProperties: false
+                    properties:
+                      current_page:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      has_next_page:
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      has_previous_page:
+                        type: boolean
+                        x-struct:
+                        x-validate:
+                      page_size:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      total_count:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                      total_pages:
+                        type: integer
+                        x-struct:
+                        x-validate:
+                    required:
+                      - current_page
+                      - has_next_page
+                      - has_previous_page
+                      - page_size
+                      - total_count
+                      - total_pages
+                    title: SandboxPagination
+                    type: object
+                    x-struct:
+                    x-validate:
+                  prebuilds:
+                    items:
+                      additionalProperties: false
+                      properties:
+                        account_id:
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        agent_environment_id:
+                          nullable: true
+                          type: integer
+                          x-struct:
+                          x-validate:
+                        environment_name:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        error_message:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        finished_at:
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        id:
+                          format: uuid
+                          type: string
+                          x-struct:
+                          x-validate:
+                        inserted_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        logs_available:
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        logs_complete:
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        logs_truncated:
+                          type: boolean
+                          x-struct:
+                          x-validate:
+                        platform:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        repository:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        setup_sha256:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        snapshot_id:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        started_at:
+                          format: date-time
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        state:
+                          description: building, ready, failed or cancelled
+                          type: string
+                          x-struct:
+                          x-validate:
+                        template:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        template_tag:
+                          nullable: true
+                          type: string
+                          x-struct:
+                          x-validate:
+                        updated_at:
+                          format: date-time
+                          type: string
+                          x-struct:
+                          x-validate:
+                        vcpus:
+                          type: integer
+                          x-struct:
+                          x-validate:
+                      required:
+                        - account_id
+                        - agent_environment_id
+                        - environment_name
+                        - error_message
+                        - finished_at
+                        - id
+                        - inserted_at
+                        - logs_available
+                        - logs_complete
+                        - logs_truncated
+                        - platform
+                        - repository
+                        - setup_sha256
+                        - snapshot_id
+                        - started_at
+                        - state
+                        - template
+                        - template_tag
+                        - updated_at
+                        - vcpus
+                      title: Prebuild
+                      type: object
+                      x-struct:
+                      x-validate:
+                    type: array
+                    x-struct:
+                    x-validate:
+                required:
+                  - pagination_metadata
+                  - prebuilds
+                title: Prebuilds
+                type: object
+                x-struct:
+                x-validate:
+          description: Prebuilds
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid pagination
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: List the account's prebuilds (30-day history). Requires account administration.
+      tags:
+        - Sandboxes
+    post:
+      callbacks: {}
+      description: "Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one."
+      operationId: createPrebuild
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              additionalProperties: false
+              properties:
+                platform:
+                  description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
+                  enum:
+                    - darwin
+                    - linux
+                  type: string
+                  x-struct:
+                  x-validate:
+                repository:
+                  description: The github.com repository (`owner/name`), connected to one of the account's projects.
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
+                  type: string
+                  x-struct:
+                  x-validate:
+                xcode_version:
+                  description: '`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.'
+                  nullable: true
+                  type: string
+                  x-struct:
+                  x-validate:
+              required:
+                - repository
+              title: CreatePrebuild
+              type: object
+              x-struct:
+              x-validate:
+        description: Prebuild params
+        required: false
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  account_id:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  agent_environment_id:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  environment_name:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  error_message:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  finished_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  inserted_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  logs_available:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  logs_complete:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  logs_truncated:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  platform:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  repository:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  setup_sha256:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  snapshot_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  started_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: building, ready, failed or cancelled
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template_tag:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  vcpus:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - account_id
+                  - agent_environment_id
+                  - environment_name
+                  - error_message
+                  - finished_at
+                  - id
+                  - inserted_at
+                  - logs_available
+                  - logs_complete
+                  - logs_truncated
+                  - platform
+                  - repository
+                  - setup_sha256
+                  - snapshot_id
+                  - started_at
+                  - state
+                  - template
+                  - template_tag
+                  - updated_at
+                  - vcpus
+                title: Prebuild
+                type: object
+                x-struct:
+                x-validate:
+          description: Prebuild
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Invalid params
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: A prebuild of the same snapshot is running
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Nothing prepares the repository's sandboxes
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Start a repository's prebuild now.
+      tags:
+        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/builds/upload/start:
     post:
       callbacks: {}
@@ -32025,6 +32712,207 @@ paths:
       summary: Creates an invitation
       tags:
         - Invitations
+  /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}:
+    get:
+      callbacks: {}
+      operationId: getPrebuild
+      parameters:
+        - description: ''
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            minLength: 1
+            type: string
+            x-struct:
+            x-validate:
+        - description: ''
+          in: path
+          name: prebuild_id
+          required: true
+          schema:
+            format: uuid
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                additionalProperties: false
+                properties:
+                  account_id:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  agent_environment_id:
+                    nullable: true
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  environment_name:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  error_message:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  finished_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  id:
+                    format: uuid
+                    type: string
+                    x-struct:
+                    x-validate:
+                  inserted_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  logs_available:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  logs_complete:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  logs_truncated:
+                    type: boolean
+                    x-struct:
+                    x-validate:
+                  platform:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  repository:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  setup_sha256:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  snapshot_id:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  started_at:
+                    format: date-time
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: building, ready, failed or cancelled
+                    type: string
+                    x-struct:
+                    x-validate:
+                  stderr:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  stdout:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  template_tag:
+                    nullable: true
+                    type: string
+                    x-struct:
+                    x-validate:
+                  updated_at:
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  vcpus:
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - account_id
+                  - agent_environment_id
+                  - environment_name
+                  - error_message
+                  - finished_at
+                  - id
+                  - inserted_at
+                  - logs_available
+                  - logs_complete
+                  - logs_truncated
+                  - platform
+                  - repository
+                  - setup_sha256
+                  - snapshot_id
+                  - started_at
+                  - state
+                  - stderr
+                  - stdout
+                  - template
+                  - template_tag
+                  - updated_at
+                  - vcpus
+                title: PrebuildDetails
+                type: object
+                x-struct:
+                x-validate:
+          description: Prebuild
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Prebuild not found
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+      summary: Get a prebuild and its retained script output. Requires account administration.
+      tags:
+        - Sandboxes
   /api/accounts/{account_handle}/pulse/{signal}/analytics:
     get:
       callbacks: {}
@@ -32130,8 +33018,8 @@ paths:
                         - id
                         - unit
                         - value
-                        - points
                         - previous_value
+                        - points
                       title: PulseWidget
                       type: object
                       x-struct:
@@ -40871,9 +41759,9 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page_size
-                      - page
                       - end_at
+                      - page
+                      - page_size
                       - total_count
                       - total_pages
                       - has_next_page
@@ -43245,45 +44133,45 @@ paths:
                     x-struct:
                     x-validate:
                 required:
-                  - timestamps
-                  - errors
-                  - working_directory
                   - output_count
-                  - status_code
-                  - configuration_id
-                  - stdout_size_bytes
-                  - sandbox_id
-                  - mnemonic
-                  - tool_version
-                  - cached_result
-                  - stderr_truncated
-                  - duration_ms
-                  - environment
-                  - queued_at
-                  - execution_path
                   - stderr_size_bytes
-                  - status_message
-                  - stderr
-                  - worker
-                  - target
+                  - action_digest
+                  - errors
+                  - configuration_id
+                  - output_upload_ms
+                  - stderr_truncated
+                  - sandbox_id
                   - tool_name
+                  - stdout_truncated
+                  - status_message
+                  - timestamps
+                  - cached_result
+                  - execution_path
+                  - execution_ms
+                  - environment
+                  - platform
+                  - queued_at
+                  - output_paths
+                  - stderr
+                  - queue_ms
+                  - exit_code
+                  - stdout_size_bytes
+                  - target
+                  - stdout
+                  - input_fetch_ms
+                  - mnemonic
+                  - duration_ms
+                  - working_directory
+                  - id
+                  - arguments_truncated
+                  - arguments
+                  - status_code
+                  - tool_version
                   - memory_gb
                   - timeout_ms
-                  - queue_ms
-                  - stdout
-                  - stdout_truncated
-                  - action_digest
-                  - id
-                  - execution_ms
-                  - output_upload_ms
-                  - arguments_truncated
-                  - platform
-                  - output_paths
-                  - arguments
+                  - worker
                   - invocation_id
                   - do_not_cache
-                  - exit_code
-                  - input_fetch_ms
                 title: BazelRemoteActionDetail
                 type: object
                 x-struct:
@@ -45062,8 +45950,8 @@ paths:
                         - memory_gb
                         - invocation_id
                         - action_digest
-                        - status_code
                         - mnemonic
+                        - status_code
                         - execution_path
                         - cached_result
                         - queued_at
@@ -47822,483 +48710,6 @@ paths:
       summary: List the project's remote actions running and queued right now.
       tags:
         - Remote execution
-  /api/accounts/{account_handle}/sandboxes/snapshot-builds:
-    get:
-      callbacks: {}
-      operationId: listRepositorySnapshotBuilds
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            minLength: 1
-            type: string
-            x-struct:
-            x-validate:
-        - description: ''
-          in: query
-          name: page
-          required: false
-          schema:
-            maximum: 100000
-            minimum: 1
-            type: integer
-            x-struct:
-            x-validate:
-        - description: ''
-          in: query
-          name: page_size
-          required: false
-          schema:
-            maximum: 100
-            minimum: 1
-            type: integer
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  builds:
-                    items:
-                      additionalProperties: false
-                      properties:
-                        account_id:
-                          type: integer
-                          x-struct:
-                          x-validate:
-                        agent_environment_id:
-                          nullable: true
-                          type: integer
-                          x-struct:
-                          x-validate:
-                        environment_name:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        error_message:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        finished_at:
-                          format: date-time
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        id:
-                          format: uuid
-                          type: string
-                          x-struct:
-                          x-validate:
-                        inserted_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                        logs_available:
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        logs_complete:
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        logs_truncated:
-                          type: boolean
-                          x-struct:
-                          x-validate:
-                        platform:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        repository:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        setup_sha256:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        snapshot_id:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        started_at:
-                          format: date-time
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        state:
-                          description: building, ready, failed or cancelled
-                          type: string
-                          x-struct:
-                          x-validate:
-                        template:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        template_tag:
-                          nullable: true
-                          type: string
-                          x-struct:
-                          x-validate:
-                        updated_at:
-                          format: date-time
-                          type: string
-                          x-struct:
-                          x-validate:
-                        vcpus:
-                          type: integer
-                          x-struct:
-                          x-validate:
-                      required:
-                        - account_id
-                        - agent_environment_id
-                        - environment_name
-                        - error_message
-                        - finished_at
-                        - id
-                        - inserted_at
-                        - logs_available
-                        - logs_complete
-                        - logs_truncated
-                        - platform
-                        - repository
-                        - setup_sha256
-                        - snapshot_id
-                        - started_at
-                        - state
-                        - template
-                        - template_tag
-                        - updated_at
-                        - vcpus
-                      title: RepositorySnapshotBuild
-                      type: object
-                      x-struct:
-                      x-validate:
-                    type: array
-                    x-struct:
-                    x-validate:
-                  pagination_metadata:
-                    additionalProperties: false
-                    properties:
-                      current_page:
-                        type: integer
-                        x-struct:
-                        x-validate:
-                      has_next_page:
-                        type: boolean
-                        x-struct:
-                        x-validate:
-                      has_previous_page:
-                        type: boolean
-                        x-struct:
-                        x-validate:
-                      page_size:
-                        type: integer
-                        x-struct:
-                        x-validate:
-                      total_count:
-                        type: integer
-                        x-struct:
-                        x-validate:
-                      total_pages:
-                        type: integer
-                        x-struct:
-                        x-validate:
-                    required:
-                      - current_page
-                      - has_next_page
-                      - has_previous_page
-                      - page_size
-                      - total_count
-                      - total_pages
-                    title: SandboxPagination
-                    type: object
-                    x-struct:
-                    x-validate:
-                required:
-                  - builds
-                  - pagination_metadata
-                title: RepositorySnapshotBuilds
-                type: object
-                x-struct:
-                x-validate:
-          description: Builds
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid pagination
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: List repository snapshot setup builds (30-day history). Requires account administration.
-      tags:
-        - Sandboxes
-    post:
-      callbacks: {}
-      description: "Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one."
-      operationId: createRepositorySnapshotBuild
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            type: string
-            x-struct:
-            x-validate:
-      requestBody:
-        content:
-          application/json:
-            schema:
-              additionalProperties: false
-              properties:
-                platform:
-                  description: "`darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment."
-                  enum:
-                    - darwin
-                    - linux
-                  type: string
-                  x-struct:
-                  x-validate:
-                repository:
-                  description: The github.com repository (`owner/name`), connected to one of the account's projects.
-                  pattern: ^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$
-                  type: string
-                  x-struct:
-                  x-validate:
-                xcode_version:
-                  description: '`darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.'
-                  nullable: true
-                  type: string
-                  x-struct:
-                  x-validate:
-              required:
-                - repository
-              title: CreateRepositorySnapshotBuild
-              type: object
-              x-struct:
-              x-validate:
-        description: Build params
-        required: false
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  account_id:
-                    type: integer
-                    x-struct:
-                    x-validate:
-                  agent_environment_id:
-                    nullable: true
-                    type: integer
-                    x-struct:
-                    x-validate:
-                  environment_name:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  error_message:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  finished_at:
-                    format: date-time
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  id:
-                    format: uuid
-                    type: string
-                    x-struct:
-                    x-validate:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  logs_available:
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                  logs_complete:
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                  logs_truncated:
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                  platform:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  repository:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  setup_sha256:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  snapshot_id:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  started_at:
-                    format: date-time
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: building, ready, failed or cancelled
-                    type: string
-                    x-struct:
-                    x-validate:
-                  template:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  template_tag:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  vcpus:
-                    type: integer
-                    x-struct:
-                    x-validate:
-                required:
-                  - account_id
-                  - agent_environment_id
-                  - environment_name
-                  - error_message
-                  - finished_at
-                  - id
-                  - inserted_at
-                  - logs_available
-                  - logs_complete
-                  - logs_truncated
-                  - platform
-                  - repository
-                  - setup_sha256
-                  - snapshot_id
-                  - started_at
-                  - state
-                  - template
-                  - template_tag
-                  - updated_at
-                  - vcpus
-                title: RepositorySnapshotBuild
-                type: object
-                x-struct:
-                x-validate:
-          description: Build
-        '400':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Invalid params
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '409':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: A build of the same snapshot is running
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Nothing prepares the repository's sandboxes
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Build a repository's snapshot now.
-      tags:
-        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/builds/metrics/duration:
     get:
       callbacks: {}
@@ -50907,9 +51318,9 @@ paths:
                         x-struct:
                         x-validate:
                     required:
-                      - page_size
-                      - page
                       - end_at
+                      - page
+                      - page_size
                       - total_count
                       - total_pages
                       - has_next_page
@@ -58250,207 +58661,6 @@ paths:
       summary: List a project's notification alert rules.
       tags:
         - Project Notification Alerts
-  /api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}:
-    get:
-      callbacks: {}
-      operationId: getRepositorySnapshotBuild
-      parameters:
-        - description: ''
-          in: path
-          name: account_handle
-          required: true
-          schema:
-            minLength: 1
-            type: string
-            x-struct:
-            x-validate:
-        - description: ''
-          in: path
-          name: build_id
-          required: true
-          schema:
-            format: uuid
-            type: string
-            x-struct:
-            x-validate:
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                additionalProperties: false
-                properties:
-                  account_id:
-                    type: integer
-                    x-struct:
-                    x-validate:
-                  agent_environment_id:
-                    nullable: true
-                    type: integer
-                    x-struct:
-                    x-validate:
-                  environment_name:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  error_message:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  finished_at:
-                    format: date-time
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  id:
-                    format: uuid
-                    type: string
-                    x-struct:
-                    x-validate:
-                  inserted_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  logs_available:
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                  logs_complete:
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                  logs_truncated:
-                    type: boolean
-                    x-struct:
-                    x-validate:
-                  platform:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  repository:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  setup_sha256:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  snapshot_id:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  started_at:
-                    format: date-time
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  state:
-                    description: building, ready, failed or cancelled
-                    type: string
-                    x-struct:
-                    x-validate:
-                  stderr:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  stdout:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  template:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  template_tag:
-                    nullable: true
-                    type: string
-                    x-struct:
-                    x-validate:
-                  updated_at:
-                    format: date-time
-                    type: string
-                    x-struct:
-                    x-validate:
-                  vcpus:
-                    type: integer
-                    x-struct:
-                    x-validate:
-                required:
-                  - account_id
-                  - agent_environment_id
-                  - environment_name
-                  - error_message
-                  - finished_at
-                  - id
-                  - inserted_at
-                  - logs_available
-                  - logs_complete
-                  - logs_truncated
-                  - platform
-                  - repository
-                  - setup_sha256
-                  - snapshot_id
-                  - started_at
-                  - state
-                  - stderr
-                  - stdout
-                  - template
-                  - template_tag
-                  - updated_at
-                  - vcpus
-                title: RepositorySnapshotBuildDetails
-                type: object
-                x-struct:
-                x-validate:
-          description: Build
-        '403':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Forbidden
-        '404':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: Build not found
-        '429':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/SandboxError'
-          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-          headers:
-            retry-after:
-              description: Whole seconds to wait before retrying.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-            x-tuist-throttle-reason:
-              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-              schema:
-                type: string
-                x-struct:
-                x-validate:
-              style: simple
-      summary: Get a repository snapshot build and retained setup output. Requires account administration.
-      tags:
-        - Sandboxes
   /api/projects/{account_handle}/{project_handle}/cargo/builds/{build_id}:
     get:
       callbacks: {}
@@ -63716,6 +63926,102 @@ paths:
       summary: It completes a multi-part upload
       tags:
         - Analytics
+  /api/runners/interactive/vnc:
+    post:
+      callbacks: {}
+      description: Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+      operationId: createRunnerVNCSession
+      parameters:
+        - description: A dashboard job URL, GitHub Actions job URL, or workflow job ID.
+          in: query
+          name: job_ref
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  expires_at:
+                    description: When the session expires.
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  session_id:
+                    description: The runner VNC session ID.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: The current runner VNC session state.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  websocket_protocol:
+                    description: The session token to connect with.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  websocket_url:
+                    description: The WebSocket URL to connect to.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  workflow_job_id:
+                    description: The GitHub Actions workflow job ID.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - session_id
+                  - workflow_job_id
+                  - state
+                  - expires_at
+                  - websocket_url
+                  - websocket_protocol
+                title: RunnerVNCSession
+                type: object
+                x-struct:
+                x-validate:
+          description: Runner VNC session
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The job reference is missing
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is not authenticated
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The authenticated subject is not authorized
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The runner job was not found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: VNC access is unavailable for the runner job
+      summary: Create a runner VNC session.
+      tags:
+        - Runners
   /api/runners/interactive/shell:
     post:
       callbacks: {}

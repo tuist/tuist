@@ -891,7 +891,7 @@ func TestShutdownStopsWorkersAndPausesEverything(t *testing.T) {
 	h := newHarness(t)
 	h.create(t, "idle", 0)
 	h.create(t, "busy", 0)
-	if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: "busy"}); err != nil {
+	if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-1"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -911,6 +911,11 @@ func TestShutdownStopsWorkersAndPausesEverything(t *testing.T) {
 	if busy.State != protocol.StatePaused || busy.WorkerRunning {
 		t.Fatalf("busy sandbox should have its worker stopped and be paused: %+v", busy)
 	}
+	// The worker_exited event has no connection left to go out on; the
+	// next daemon's hello carries the finished work instead.
+	if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, "busy")); meta.Info(false).FinishedWorkID != "work-1" {
+		t.Fatalf("the stopped worker's work must be recorded: %+v", meta)
+	}
 }
 
 // Step 2b: an in-place upgrade of the daemon leaves its VMs running, and
@@ -922,7 +927,7 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 	h.create(t, "idle", 0)
 	h.create(t, "busy", 0)
 	h.create(t, "restored", 0)
-	if _, err := h.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy"}); err != nil {
+	if _, err := h.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-1"}); err != nil {
 		t.Fatal(err)
 	}
 	// A warm restore's memory is served by this process until it is all on
@@ -971,6 +976,18 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 		if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, id)); meta.Handover != nil {
 			t.Fatalf("%s still records a handover: %+v", id, meta)
 		}
+	}
+	// The stopped worker's worker_exited event was lost with the old
+	// connection, so the next daemon reports its work as finished until
+	// another worker starts.
+	if busy, _ := next.m.Status(ctx, "busy"); busy.FinishedWorkID != "work-1" || busy.WorkerRunning {
+		t.Fatalf("busy after the handover must report work-1 finished: %+v", busy)
+	}
+	if _, err := next.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if busy, _ := next.m.Status(ctx, "busy"); busy.FinishedWorkID != "" {
+		t.Fatalf("a started worker must clear the finished work: %+v", busy)
 	}
 	res, err := next.m.Exec(ctx, protocol.ExecArgs{SandboxID: "idle", Cmd: []string{"echo", "hi"}}, nil)
 	if err != nil || res.ExitCode != 0 {
@@ -1768,7 +1785,7 @@ func TestBurstingGuestIsHeldToItsMemoryRequest(t *testing.T) {
 	meta, _ = LoadMetadata(vm.RootDir(h.jailBase, testID))
 	mib := func(n int64) *int64 { n <<= 20; return &n }
 	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3072, ActualMiB: 2500, AvailableMemory: mib(0)})
-	h.m.holdBalloon(ctx, inst.API(), meta)
+	h.m.holdBalloon(ctx, inst.API(), meta, -1)
 	if got := balloonTargets(inst); len(got) != 1 {
 		t.Fatalf("re-inflated into memory the guest uses: %v", got)
 	}
@@ -1804,13 +1821,13 @@ func TestBurstingGuestIsHeldToItsMemoryRequest(t *testing.T) {
 		t.Fatalf("deflated a guest with room: %v", got)
 	}
 	// Once 1500 MiB is available again it inflates by that, less a margin.
-	h.m.holdBalloon(ctx, inst.API(), meta)
+	h.m.holdBalloon(ctx, inst.API(), meta, -1)
 	if got := balloonTargets(inst); len(got) != 4 || got[3] != 1000+1500-balloonMarginMiB {
 		t.Fatalf("balloon targets after the burst ended %v", got)
 	}
 	// And to the whole target when the guest has room for it.
 	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 1476, ActualMiB: 1476, AvailableMemory: mib(3000)})
-	h.m.holdBalloon(ctx, inst.API(), meta)
+	h.m.holdBalloon(ctx, inst.API(), meta, -1)
 	if got := balloonTargets(inst); len(got) != 5 || got[4] != 3072 {
 		t.Fatalf("balloon targets with room %v", got)
 	}
@@ -1921,4 +1938,250 @@ func TestResumeSucceedsOnAGuestWhoseRootFilesystemIsFull(t *testing.T) {
 	if meta, _ := LoadMetadata(root); meta.ColdBoot || meta.State != protocol.StateRunning {
 		t.Fatalf("after the cold boot: %+v", meta)
 	}
+}
+
+func lastSnapshotType(inst *fakevm.Instance) any {
+	var got any
+	for _, c := range inst.Calls() {
+		if c.Method == http.MethodPut && c.Path == "/snapshot/create" {
+			got = c.Body["snapshot_type"]
+		}
+	}
+	return got
+}
+
+// A snapshot Firecracker was asked for cleared KVM's dirty log even when
+// sandboxd never installs it, so the VM's next pause must be Full: a Diff
+// merged onto the old base would miss what the guest wrote before the
+// failed one. The flag is cleared on disk too, for the next daemon.
+func TestDiffSnapshotsAfterAFailedSnapshotTakeAFullOne(t *testing.T) {
+	h := newHarness(t)
+	h.m.cfg.DiffSnapshots = true
+	ctx := context.Background()
+	h.create(t, testID, 1)
+	inst := h.launcher.Last()
+	inst.FailSnapshotCreate = true
+	if _, err := h.m.Pause(ctx, testID); err == nil {
+		t.Fatal("expected snapshot failure")
+	}
+	if got := lastSnapshotType(inst); got != "Diff" {
+		t.Fatalf("the failed snapshot was %v, want Diff (a tracked VM)", got)
+	}
+	if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, testID)); meta.MemoryTracked {
+		t.Fatal("a VM whose snapshot was not installed is still tracked on disk")
+	}
+	inst.FailSnapshotCreate = false
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if got := lastSnapshotType(inst); got != "Full" {
+		t.Fatalf("pause after a failed snapshot took %v, want Full", got)
+	}
+	// The restore from that full image is tracked again.
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	next := h.launcher.Last()
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastSnapshotType(next); got != "Diff" {
+		t.Fatalf("pause after a full restore took %v, want Diff", got)
+	}
+}
+
+// A daemon cannot know whether the one before it asked for a snapshot of a
+// VM it hands over, so the adopted VM's first pause is Full.
+func TestDiffSnapshotsAfterAnAdoptTakeAFullOne(t *testing.T) {
+	h := newHarness(t)
+	h.m.cfg.DiffSnapshots = true
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	h.create(t, testID, 1)
+	inst := h.launcher.Last()
+	if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, testID)); !meta.MemoryTracked {
+		t.Fatal("a VM created from the template should be tracked")
+	}
+	h.m.Handover(ctx)
+	next := h.restart(t)
+	next.m.cfg.DiffSnapshots = true
+	next.net.Existing = []string{"sbx-" + testID}
+	if err := next.m.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if inst.Attaches.Load() != 1 {
+		t.Fatalf("attached %d times", inst.Attaches.Load())
+	}
+	if _, err := next.m.Pause(ctx, testID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if got := lastSnapshotType(inst); got != "Full" {
+		t.Fatalf("an adopted VM's first pause took %v, want Full", got)
+	}
+}
+
+// Each re-inflation of a restored VM's balloon costs Firecracker VMAs it
+// never gets back, so a process re-inflates at most reinflateBudgetMiB
+// after its first inflation; a resume starts a fresh process and budget.
+// An adopted VM's history is unknown, so it is not re-inflated at all.
+func TestBalloonReinflationIsBoundedPerProcess(t *testing.T) {
+	h := newHarness(t)
+	h.m.builder.Balloon = true
+	ctx := context.Background()
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 8192, MemoryRequestMB: 1024}); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := h.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst := h.launcher.Last()
+	mib := func(n int64) *int64 { n <<= 20; return &n }
+	// After bursts, the guest frees memory again and again.
+	burst := func() {
+		inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 7168, ActualMiB: 4000, AvailableMemory: mib(6000)})
+	}
+	burst()
+	h.m.holdRunning(ctx, sb)
+	if got := balloonTargets(inst); len(got) != 2 || got[1] != 4000+reinflateBudgetMiB {
+		t.Fatalf("first re-inflation %v, want one bounded by the budget", got)
+	}
+	burst()
+	h.m.holdRunning(ctx, sb)
+	if got := balloonTargets(inst); len(got) != 2 {
+		t.Fatalf("re-inflated past the process's budget: %v", got)
+	}
+	// A sandbox being paused is left alone even with budget.
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	inst = h.launcher.Last()
+	sb.mu.Lock()
+	sb.pausing = true
+	sb.mu.Unlock()
+	burst()
+	h.m.holdRunning(ctx, sb)
+	if got := balloonTargets(inst); len(got) != 1 {
+		t.Fatalf("re-inflated a sandbox being paused: %v", got)
+	}
+	sb.mu.Lock()
+	sb.pausing = false
+	sb.mu.Unlock()
+	// The resumed process has a fresh budget.
+	h.m.holdRunning(ctx, sb)
+	if got := balloonTargets(inst); len(got) != 2 || got[1] != 4000+reinflateBudgetMiB {
+		t.Fatalf("re-inflation after a resume %v", got)
+	}
+	// An adopted process is not re-inflated.
+	h.m.Handover(ctx)
+	next := h.restart(t)
+	next.m.builder.Balloon = true
+	next.net.Existing = []string{"sbx-" + testID}
+	if err := next.m.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	adopted, err := next.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	burst()
+	before := len(balloonTargets(inst))
+	next.m.holdRunning(ctx, adopted)
+	if got := balloonTargets(inst); len(got) != before {
+		t.Fatalf("re-inflated an adopted process: %v", got)
+	}
+}
+
+// With UffdResumes, a resume serves the guest's memory from its jail's
+// memory file through userfaultfd: the guest gets exactly that image as
+// anonymous memory, the file stays the base of a Diff, and with no file
+// mapping for discards to split, the balloon re-inflates without the
+// per-process budget. Template creates still map the template memfile.
+func TestUffdResumesServeTheJailsMemoryImage(t *testing.T) {
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	h := newHarness(t)
+	h.m.builder.Balloon = true
+	h.m.cfg.UffdResumes = true
+	h.launcher.SizedMemory = true
+	ctx := context.Background()
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096, MemoryRequestMB: 512}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadBackend(h.launcher.Last()); got != "File" {
+		t.Fatalf("a template create loaded %v memory, want File", got)
+	}
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	h.m.cfg.DiffSnapshots = true
+	// What the guest had in memory, which the resume must hand back.
+	memPath := filepath.Join(vm.RootDir(h.jailBase, testID), "mem")
+	mem, err := os.OpenFile(memPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks := map[int64][]byte{}
+	for _, at := range []int64{5 << 20, 33<<20 + 123, 4096<<20 - 8192} {
+		marks[at] = bytes.Repeat([]byte(fmt.Sprintf("page@%d ", at)), 300)
+		if _, err := mem.WriteAt(marks[at], at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.Close()
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	inst := h.launcher.Last()
+	var tracked any
+	for _, c := range inst.Calls() {
+		if c.Path == "/snapshot/load" {
+			tracked = c.Body["track_dirty_pages"]
+		}
+	}
+	if got := loadBackend(inst); got != "Uffd" || tracked != true {
+		t.Fatalf("resumed with %v memory and track_dirty_pages %v, want Uffd and true", got, tracked)
+	}
+	// Loaded, the memory is released and no longer blocks a handover.
+	deadline := time.Now().Add(10 * time.Second)
+	for _, served := h.m.HandoverBlocked(); served != 0; _, served = h.m.HandoverBlocked() {
+		if time.Now().After(deadline) {
+			t.Fatal("the resumed guest's memory was never released")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for at, want := range marks {
+		if got := inst.Memory()[at : at+int64(len(want))]; !bytes.Equal(got, want) {
+			t.Fatalf("the guest's memory at %d differs from its image", at)
+		}
+	}
+	// The image it was served from is the base its next pause merges a
+	// Diff onto.
+	saved, err := LoadMetadata(vm.RootDir(h.jailBase, testID))
+	if err != nil || !saved.MemoryAnonymous || !saved.MemoryTracked {
+		t.Fatalf("memory_anonymous %v and memory_tracked %v recorded (%v), want both", saved.MemoryAnonymous, saved.MemoryTracked, err)
+	}
+	sb, err := h.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mib := func(n int64) *int64 { n <<= 20; return &n }
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3584, ActualMiB: 100, AvailableMemory: mib(3300)})
+	h.m.holdRunning(ctx, sb)
+	if got := balloonTargets(inst); len(got) == 0 || got[len(got)-1] != 100+3300-balloonMarginMiB {
+		t.Fatalf("re-inflation %v of anonymous memory, want one not bounded by the budget", got)
+	}
+}
+
+func loadBackend(inst *fakevm.Instance) any {
+	for _, c := range inst.Calls() {
+		if c.Path == "/snapshot/load" {
+			return c.Body["mem_backend"].(map[string]any)["backend_type"]
+		}
+	}
+	return nil
 }

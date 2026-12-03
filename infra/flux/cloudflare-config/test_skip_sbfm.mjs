@@ -194,6 +194,40 @@ test('marketing rule permits only reads on dashboard host', () => {
   assert.equal(exempt(marketingRule, '/pricing', 'GET', 'search.tuist.dev'), false);
 });
 
+test('marketing HTML trailing slashes are exempt and counted without opening other paths', () => {
+  const localized = ['/blog/', '/blog/2024/02/07/unveiling-tuist-4-and-tuist-cloud/',
+    '/cache/', '/runners/', '/pricing/', '/changelog/release/', '/customers/example/', '/newsletter/issues/12/'];
+  const paths = [...localized, '/compare/', '/build-systems/', '/case-studies/example/'];
+  for (const locale of locales.filter((value) => value !== 'en')) {
+    paths.push(`/${locale}/`, ...localized.map((path) => `/${locale}${path}`));
+  }
+  const protectedPaths = ['/tuist/tuist/', '/tuist/tuist/builds/', '/blog/acme/', '/Blog/',
+    '/blog/2024/02/07/example/builds/', '/blog/2024/02/07/example%2Fbuilds/',
+    '/blog//', '/cache//', '/customers/example/builds/', '/newsletter/verify/',
+    '/newsletter/issues/builds/', '/es/Customers/example/', '/xx/blog/',
+    '/users/register/', '/auth/callback/', '/globe/', '/sitemaps/projects/1.xml/',
+    '/blog/bazel/timeline.json/', '/blog/rss.xml/', '/rss.xml/',
+    '/changelog/rss.xml/', '/changelog/atom.xml/',
+    '/blog/2024/02/07/example/iframe.html/', '/es/blog/2024/02/07/example/iframe.html/'];
+  checkPaths(paths, (p, m) => exempt(marketingRule, p, m), true, methods);
+  checkPaths(paths, either, false, writes);
+  checkPaths(protectedPaths, either, false, methods);
+  for (const [index, file] of ['public-pages-rate-limit.yaml', 'verified-crawlers-rate-limit.yaml'].entries()) {
+    const counter = expression(file, 'countingExpression');
+    for (const path of paths) for (const method of methods) {
+      const request = { [field]: path, 'http.request.method': method, 'http.host': 'tuist.dev',
+        'cf.client.bot': index === 1 };
+      assert.equal(evaluate(counter, request), true, `${file}: ${method} ${path}`);
+      assert.equal(evaluate(counter, { ...request, 'cf.client.bot': index !== 1 }), false);
+      assert.equal(exempt(marketingRule, path, method, 'search.tuist.dev'), false);
+    }
+    for (const path of protectedPaths) {
+      assert.equal(evaluate(counter, { [field]: path, 'http.request.method': 'GET',
+        'http.host': 'tuist.dev', 'cf.client.bot': index === 1 }), false, `${file}: ${path}`);
+    }
+  }
+});
+
 test('Bazel timeline JSON is an exact public read route with crawler-class counters', () => {
   const path = '/blog/bazel/timeline.json';
   const excluded = [`${path}/`, `${path}/builds`, `${path}.bak`,
@@ -343,6 +377,8 @@ test('sandbox command endpoints alone skip the managed WAF', () => {
     '/trademe/sandboxes/x/exec', '/api/auth/oidc/token', '/mcp', '/webhooks/github']) {
     assert.equal(sandboxExempt(path), false, path);
   }
+  // The request behind Ray ID a6399f1adb3b80f2.
+  assert.equal(sandboxExempt('/api/accounts/trade-me/sandboxes/b73de404-0ddd-4a44-b29f-7f72cb74815c/commands'), true);
   const content = readFileSync(new URL('skip-managed-waf-sandbox-commands.yaml', import.meta.url), 'utf8');
   assert.match(content, /phases:\n\s+- http_request_firewall_managed\n(?!\s+- )/);
   assert.ok(Buffer.byteLength(sandboxRule) <= 4096);

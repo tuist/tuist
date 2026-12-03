@@ -34,7 +34,7 @@ These resources are reconciled by Flux through the Cloudflare operator. Editing 
 ## Sandbox command bodies
 
 - `skip-managed-waf-sandbox-commands.yaml` skips only `http_request_firewall_managed`, and only for authenticated POSTs to a sandbox's `exec`, `commands` and `commands/:id/stdin`. Those bodies carry arbitrary shell, which the managed command-injection signatures block (`curl` plus URLs answered 403). Keep custom rules, rate limits and SBFM in force there, and never widen the path to `/api/*`.
-- It was created in `read_only`; activate it in a separate approved change once the operator reports only the expected create.
+- Security Events confirmed the block came from managed rule "Command Injection - Common Attack Commands" (`64fa151963064ea09fc8a7df851d2f71`). Look up a Ray ID through Atlas's `cloudflare` upstream (see `infra/AGENTS.md`).
 
 ## Validation
 

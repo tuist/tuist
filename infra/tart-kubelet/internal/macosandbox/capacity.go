@@ -40,6 +40,8 @@ type KubeCapacity struct {
 	// CIWait bounds how long Reserve waits for CI to give up a slot the
 	// grant offered (ciWait when zero).
 	CIWait time.Duration
+	// APITimeout bounds each API request Reserve makes (apiTimeout when zero).
+	APITimeout time.Duration
 }
 
 // ciWait is how long a reservation waits for CI to retire the idle runner
@@ -92,11 +94,13 @@ func (k *KubeCapacity) Allow(ctx context.Context, r *Record) error {
 	return nil
 }
 func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
-	if err := k.Allow(ctx, r); err != nil {
-		return err
+	if err := k.call(ctx, func(ctx context.Context) error { return k.Allow(ctx, r) }); err != nil {
+		return refuseOnTimeout(err)
 	}
-	if err := k.Hold(ctx, r); err != nil {
-		return err
+	// A Hold cut short may have created the reservation; the caller releases
+	// it on a refusal.
+	if err := k.call(ctx, func(ctx context.Context) error { return k.Hold(ctx, r) }); err != nil {
+		return refuseOnTimeout(err)
 	}
 	wait := k.CIWait
 	if wait == 0 {
@@ -104,12 +108,12 @@ func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
 	}
 	deadline := time.Now().Add(wait)
 	for {
-		if err := k.Fits(ctx); err == nil {
+		if err := k.call(ctx, k.Fits); err == nil {
 			return nil
-		} else if !errors.Is(err, ErrCapacity) {
+		} else if !errors.Is(err, ErrCapacity) && !errors.Is(err, errAPITimeout) {
 			return err
 		}
-		if err := k.Allow(ctx, r); err != nil {
+		if err := k.call(ctx, func(ctx context.Context) error { return k.Allow(ctx, r) }); err != nil && !errors.Is(err, errAPITimeout) {
 			return err
 		}
 		if !time.Now().Before(deadline) {
@@ -122,6 +126,57 @@ func (k *KubeCapacity) Reserve(ctx context.Context, r *Record) error {
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
+}
+
+// apiTimeout bounds each API request a reservation makes. ciWait is only
+// checked between requests, which ran on the command's 2-minute context, so
+// one request that hung (a dead connection to the API server) outlasted the
+// server's own 2 minutes: on 2026-12-02 ber1 b11's Node Get ran the whole
+// 2m0.01s ("node did not answer in time"), with the gate held and 17
+// delete_disks queued behind it. A request cut short is retried inside
+// ciWait (the lease path redials a dead connection), and refuses the create
+// once that runs out, which the server answers by trying the next host.
+const apiTimeout = 10 * time.Second
+
+// releaseTimeout bounds Release, a few requests, for the same reason.
+const releaseTimeout = 20 * time.Second
+
+var errAPITimeout = errors.New("macOS sandbox API request timed out")
+
+// call runs f with its own deadline and stops waiting for it at that
+// deadline even if f does not honor its context.
+func (k *KubeCapacity) call(ctx context.Context, f func(context.Context) error) error {
+	timeout := k.APITimeout
+	if timeout == 0 {
+		timeout = apiTimeout
+	}
+	return bounded(ctx, timeout, f)
+}
+
+func bounded(ctx context.Context, timeout time.Duration, f func(context.Context) error) error {
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f(callCtx) }()
+	select {
+	case err := <-done:
+		if err != nil && ctx.Err() == nil && callCtx.Err() != nil {
+			return fmt.Errorf("%w: %v", errAPITimeout, err)
+		}
+		return err
+	case <-callCtx.Done():
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errAPITimeout
+	}
+}
+
+func refuseOnTimeout(err error) error {
+	if errors.Is(err, errAPITimeout) {
+		return ErrCapacity
+	}
+	return err
 }
 
 // reservationName names a sandbox's reservation on node. Two Macs can hold
@@ -249,6 +304,10 @@ func (k *KubeCapacity) Transfer(ctx context.Context, r *Record, namespace, name 
 	return err
 }
 func (k *KubeCapacity) Release(ctx context.Context, r *Record) error {
+	return bounded(ctx, releaseTimeout, func(ctx context.Context) error { return k.releaseAll(ctx, r) })
+}
+
+func (k *KubeCapacity) releaseAll(ctx context.Context, r *Record) error {
 	for _, name := range []string{reservationName(r.SandboxID, k.Node), legacyReservationName(r.SandboxID)} {
 		if err := k.release(ctx, r, name); err != nil {
 			return err

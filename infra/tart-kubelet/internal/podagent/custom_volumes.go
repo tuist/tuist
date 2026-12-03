@@ -42,10 +42,13 @@ type CustomVolumes struct {
 	Running                                    func(context.Context, string) (bool, error)
 	// MaxVolumeBytes is the largest volume this host accepts; zero is
 	// cachevolumes.DefaultMaxVolumeBytes.
-	MaxVolumeBytes   int64
-	shareMu          sync.Mutex
-	reservations     map[string]cachevolumes.Slot
-	prefetch         atomic.Pointer[customPrefetcher]
+	MaxVolumeBytes int64
+	shareMu        sync.Mutex
+	reservations   map[string]cachevolumes.Slot
+	prefetch       atomic.Pointer[customPrefetcher]
+	// listed holds the scopes of the server's latest listing for this host; nil
+	// until the first one.
+	listed           atomic.Pointer[map[string]bool]
 	tokenMu          sync.Mutex
 	tokenValue       string
 	tokenUntil       time.Time
@@ -182,6 +185,7 @@ func (c *CustomVolumes) run(ctx context.Context) error {
 		FreeBytesContext: c.freeBytesContext,
 		Reclaim:          c.reclaim,
 		Displace:         c.displaceSpare,
+		Unlisted:         c.unlisted,
 		Log:              customCacheLog(),
 	}, Reserve: c.reserve, Create: createCustomImage, Verify: verifyCustomImage, Detach: detachCustomInspection, Grow: growCustomImage}
 	if c.Disks != nil {
@@ -191,6 +195,7 @@ func (c *CustomVolumes) run(ctx context.Context) error {
 		backend.Seed = c.Checkouts.Seed
 		c.Checkouts.Room = c.reserveCheckout
 		c.Checkouts.Spare = c.spareCheckout
+		c.Checkouts.Unlisted = c.unlisted
 		// Checkout restores yield to jobs as master prefetch does: throttled disk
 		// I/O, and the server's HEADs wait while a runner here runs a job.
 		c.Checkouts.Throttle = withThrottledIO

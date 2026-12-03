@@ -69,10 +69,6 @@
   }
 }
 
-.tuist-widget .noora-dropdown-item:not([data-selected]) svg {
-  visibility: hidden;
-}
-
-.tuist-widget .noora-dropdown-item[data-selected] {
+.tuist-widget .noora-menu-item[data-selected] {
   background: var(--noora-surface-background-secondary);
 }

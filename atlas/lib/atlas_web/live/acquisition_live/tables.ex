@@ -66,13 +66,13 @@ defmodule AtlasWeb.AcquisitionLive.Tables do
   end
 
   @doc """
-  Page `number` of `rows`, #{@page_size} to a page, as `%{rows, number,
+  Page `number` of `rows`, #{@page_size} to a page by default, as `%{rows, number,
   total_pages}`. A number past the last page shows the last page.
   """
-  def paginate(rows, number) do
-    total_pages = max(div(length(rows) + @page_size - 1, @page_size), 1)
+  def paginate(rows, number, page_size \\ @page_size) do
+    total_pages = max(div(length(rows) + page_size - 1, page_size), 1)
     number = min(number, total_pages)
-    %{rows: Enum.slice(rows, (number - 1) * @page_size, @page_size), number: number, total_pages: total_pages}
+    %{rows: Enum.slice(rows, (number - 1) * page_size, page_size), number: number, total_pages: total_pages}
   end
 
   @doc "The query parameters that sort `state`'s table by `field`, flipping the order when it already does."
@@ -120,15 +120,13 @@ defmodule AtlasWeb.AcquisitionLive.Tables do
         label={Map.new(@state.sort_options)[@state.sort_by]}
         secondary_text={gettext("Sort by:")}
       >
-        <.dropdown_item
+        <.menu_item
           :for={{field, label} <- @state.sort_options}
           value={field}
           label={label}
           patch={@path.(sort_params(@state, field))}
-          data-selected={@state.sort_by == field}
-        >
-          <:right_icon :if={@state.sort_by == field}><.check /></:right_icon>
-        </.dropdown_item>
+          selected={@state.sort_by == field}
+        />
       </.dropdown>
       <.filter_dropdown
         id={"acquisition-#{@state.table}-filter-dropdown"}

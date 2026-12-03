@@ -29,19 +29,41 @@ defmodule Tuist.Sandboxes.Devices do
   @not_booted 4
   @device_not_found 5
   @app_not_found 6
+  @input_unavailable 7
+  @element_not_found 8
+  @not_created 9
+  @buttons ~w(home lock side-button siri apple-pay)
   @max_side 1600
   @boot_wait_seconds 40
+  @create_wait_seconds 60
 
+  # With `TUIST_SESSION`, `sim` works in that session's own CoreSimulator
+  # device set, so agent sessions sharing a Mac neither list nor drive each
+  # other's devices: a convenience between sessions of one account, not a
+  # security boundary. A macOS user per session would separate more, but its
+  # simulators boot in about 30 seconds every time instead of 4, as if never
+  # booted (measured on a staging Mac, 2026-12-03), because that user has no
+  # login session. `$HOME/.tuist/created-devices` lists the devices
+  # `create_device` cloned into the default set, which it never clones from and
+  # which are the only ones there `delete_device` removes.
   @prelude """
   set -u
   [ "$(uname)" = Darwin ] || exit #{@unsupported}
+  set_dir=""
+  if [ -n "${TUIST_SESSION:-}" ]; then
+    case "$TUIST_SESSION" in .* | *[!A-Za-z0-9._-]*) exit 1 ;; esac
+    set_dir="$HOME/.tuist/simulator-sessions/$TUIST_SESSION"
+    mkdir -p "$set_dir" || exit 1
+  fi
+  sim() { if [ -n "$set_dir" ]; then xcrun simctl --set "$set_dir" "$@"; else xcrun simctl "$@"; fi; }
+  created="$HOME/.tuist/created-devices"
   """
 
   # simctl waits a long time for the screen of a device that is not booted
   # before it fails, so the capture checks first. A device matches by its
   # whole name or UDID: `iPhone 1` must not match `iPhone 17`.
   @require_booted """
-  booted="$(xcrun simctl list devices booted | grep '(Booted)')"
+  booted="$(sim list devices booted | grep '(Booted)')"
   if [ "$TUIST_DEVICE" = booted ]; then [ -n "$booted" ] || exit #{@not_booted}
   else printf '%s\\n' "$booted" | grep -qF -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" || exit #{@not_booted}; fi
   """
@@ -53,26 +75,86 @@ defmodule Tuist.Sandboxes.Devices do
                        if [ "$TUIST_TARGET" = screen ]; then
                          screencapture -x -t png "$png" >&2 || exit 1
                        else
-                       #{@require_booted}  xcrun simctl io "$TUIST_DEVICE" screenshot --type=png "$png" >&2 || exit 1
+                       #{@require_booted}  sim io "$TUIST_DEVICE" screenshot --type=png "$png" >&2 || exit 1
                        fi
                        sips -Z #{@max_side} -s format jpeg -s formatOptions 80 "$png" --out "$jpg" >&2 || exit 1
                        sips -g pixelWidth -g pixelHeight "$jpg" | awk '/pixelWidth/ {w=$2} /pixelHeight/ {h=$2} END {print w, h}'
                        base64 < "$jpg"
                        """
 
-  @list_script @prelude <> "xcrun simctl list devices available -j\n"
+  @list_script @prelude <> "sim list devices available -j\n"
 
+  # The Simulator app shows only the default set, so a session's device boots
+  # without a window.
   @boot_script @prelude <>
                  """
-                 xcrun simctl list devices available | grep -qF -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" || exit #{@device_not_found}
-                 out="$(xcrun simctl boot "$TUIST_DEVICE" 2>&1)" || case "$out" in *"current state: Booted"*) ;; *) echo "$out" >&2; exit 1 ;; esac
-                 open -a "$(xcode-select -p)/Applications/Simulator.app" >/dev/null 2>&1 || true
+                 sim list devices available | grep -qF -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" || exit #{@device_not_found}
+                 out="$(sim boot "$TUIST_DEVICE" 2>&1)" || case "$out" in *"current state: Booted"*) ;; *) echo "$out" >&2; exit 1 ;; esac
+                 [ -n "$set_dir" ] || open -a "$(xcode-select -p)/Applications/Simulator.app" >/dev/null 2>&1 || true
                  for _ in $(seq #{@boot_wait_seconds}); do
-                   xcrun simctl list devices | grep -F -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" | grep -q '(Booted)' && break
+                   sim list devices | grep -F -e "    $TUIST_DEVICE (" -e "($TUIST_DEVICE)" | grep -q '(Booted)' && break
                    sleep 1
                  done
-                 xcrun simctl list devices available -j
+                 sim list devices available -j
                  """
+
+  # A clone of a device the image booted once (warm-simulators.sh in
+  # infra/macos-xcode-image) boots in about 4 seconds, a new device in about
+  # 30 (measured, 2026-12-01 and 2026-12-03), so `create_device` clones a
+  # shut-down device of that type from the default set: a warm one (its data
+  # is about 2 GB, a never-booted one's about 18 MB) before a cold one, then
+  # the newest runtime. Devices it made are never sources, so one session's
+  # data never reaches another. Without a source it creates the device. A
+  # second device of a name is named `<name> #2`, so matching by whole name
+  # still finds one. Prints the new UDID, then the set's devices.
+  # `src`: the shut-down device named `$TUIST_DEVICE` in the default set to
+  # clone, warm first, then newest runtime, never one `create_device` made.
+  @pick_source """
+  mkdir -p "$HOME/.tuist" && touch "$created" || exit 1
+  devices="$HOME/Library/Developer/CoreSimulator/Devices"
+  src="$(xcrun simctl list devices available -j | /opt/homebrew/bin/jq -r --arg n "$TUIST_DEVICE" \\
+    '.devices | to_entries[] | .key as $rt | .value[] | select(.name == $n and .state == "Shutdown") | "\\($rt | split(".") | last) \\(.udid)"' |
+    while read -r runtime udid; do
+      grep -qx "$udid" "$created" && continue
+      kb="$(du -sk "$devices/$udid/data" 2>/dev/null | cut -f1)"
+      if [ "${kb:-0}" -gt 512000 ]; then warm=1; else warm=0; fi
+      echo "$warm $runtime $udid"
+    done | sort -k1,1nr -k2,2Vr | head -1 | cut -d' ' -f3)"
+  """
+
+  @create_script @prelude <>
+                   @pick_source <>
+                   """
+                   count="$(sim list devices | grep -cF -e "    $TUIST_DEVICE (" -e "    $TUIST_DEVICE #")"
+                   name="$TUIST_DEVICE"; [ "$count" -eq 0 ] || name="$TUIST_DEVICE #$((count + 1))"
+                   if [ -n "$src" ]; then
+                     udid="$(xcrun simctl clone "$src" "$name" ${set_dir:+"$set_dir"})" || exit 1
+                   else
+                     err="$(mktemp /tmp/tuist-create.XXXXXX)"; trap 'rm -f "$err"' EXIT
+                     udid="$(sim create "$name" "$TUIST_DEVICE" 2>"$err")" || {
+                       grep -q "Invalid device type" "$err" && exit #{@device_not_found}
+                       cat "$err" >&2; exit 1; }
+                   fi
+                   [ -n "$set_dir" ] || echo "$udid" >> "$created"
+                   sim boot "$udid" >&2 || exit 1
+                   sim bootstatus "$udid" -b >/dev/null 2>&1 &
+                   waiter=$!
+                   for _ in $(seq #{@create_wait_seconds}); do kill -0 "$waiter" 2>/dev/null || break; sleep 1; done
+                   kill "$waiter" 2>/dev/null
+                   printf '%s\\n' "$udid"
+                   sim list devices available -j
+                   """
+
+  # Only a device `create_device` made: any in a session's set, and those
+  # `$created` lists in the default set, so the image's warm devices stay.
+  @delete_script @prelude <>
+                   """
+                   sim list devices | grep -qF "($TUIST_DEVICE)" || exit #{@device_not_found}
+                   [ -n "$set_dir" ] || grep -qx "$TUIST_DEVICE" "$created" 2>/dev/null || exit #{@not_created}
+                   sim shutdown "$TUIST_DEVICE" >/dev/null 2>&1
+                   sim delete "$TUIST_DEVICE" >&2 || exit 1
+                   if [ -z "$set_dir" ]; then grep -vx "$TUIST_DEVICE" "$created" > "$created.tmp"; mv "$created.tmp" "$created"; fi
+                   """
 
   @launch_script @prelude <>
                    @require_booted <>
@@ -80,15 +162,69 @@ defmodule Tuist.Sandboxes.Devices do
                    app="${TUIST_APP_ID:-}"
                    if [ -n "${TUIST_APP_PATH:-}" ]; then
                      [ -d "$TUIST_APP_PATH" ] || exit #{@app_not_found}
-                     xcrun simctl install "$TUIST_DEVICE" "$TUIST_APP_PATH" >&2 || exit 1
+                     sim install "$TUIST_DEVICE" "$TUIST_APP_PATH" >&2 || exit 1
                      [ -n "$app" ] || app="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$TUIST_APP_PATH/Info.plist")" || exit 1
                    fi
-                   xcrun simctl get_app_container "$TUIST_DEVICE" "$app" >/dev/null 2>&1 || exit #{@app_not_found}
-                   xcrun simctl launch --terminate-running-process "$TUIST_DEVICE" "$app" >&2 || exit 1
+                   sim get_app_container "$TUIST_DEVICE" "$app" >/dev/null 2>&1 || exit #{@app_not_found}
+                   sim launch --terminate-running-process "$TUIST_DEVICE" "$app" >&2 || exit 1
                    printf '%s' "$app"
                    """
 
-  @open_url_script @prelude <> @require_booted <> ~s(xcrun simctl openurl "$TUIST_DEVICE" "$TUIST_URL" >&2 || exit 1\n)
+  @open_url_script @prelude <> @require_booted <> ~s(sim openurl "$TUIST_DEVICE" "$TUIST_URL" >&2 || exit 1\n)
+
+  # AXe (installed by infra/runner-image) needs a UDID for every command, so
+  # the device, `booted` or a booted device's whole name or UDID, resolves to
+  # one first. Images built before it answer `input_unavailable`, and so does
+  # a session's device where AXe predates `--device-set` (AXe 2.2.0 sees only
+  # the default set; `AXE_DEVICE_SET_PATH` points later releases at the session's).
+  @resolve_udid """
+  axe=/opt/axe/axe
+  [ -x "$axe" ] || exit #{@input_unavailable}
+  if [ -n "$set_dir" ]; then
+    "$axe" describe-ui --help 2>&1 | grep -q -- --device-set || exit #{@input_unavailable}
+    export AXE_DEVICE_SET_PATH="$set_dir"
+  fi
+  udid="$(sim list devices booted | sed -nE 's/^ +(.*) \\(([0-9A-F-]{36})\\) \\(Booted\\).*/\\1|\\2/p' | while IFS='|' read -r name id; do
+    if [ "$TUIST_DEVICE" = booted ] || [ "$TUIST_DEVICE" = "$name" ] || [ "$TUIST_DEVICE" = "$id" ]; then echo "$id"; break; fi
+  done)"
+  [ -n "$udid" ] || exit #{@not_booted}
+  """
+
+  # One input per call. Text goes through stdin, never the command line; a
+  # tap by label or ID waits up to 5 seconds for the element to appear.
+  @input_script @prelude <>
+                  @resolve_udid <>
+                  """
+                  run() { out="$("$axe" --output json "$@" --udid "$udid" 2>&1)" && return 0
+                    case "$out" in *'"elementNotFound"'*) exit #{@element_not_found} ;; esac
+                    printf '%s\\n' "$out" >&2; exit 1; }
+                  case "$TUIST_INPUT" in
+                    tap)
+                      if [ -n "${TUIST_ID:-}" ]; then run tap --id "$TUIST_ID" --wait-timeout 5
+                      elif [ -n "${TUIST_LABEL:-}" ]; then run tap --label "$TUIST_LABEL" --wait-timeout 5
+                      else run tap -x "$TUIST_X" -y "$TUIST_Y"; fi ;;
+                    swipe) run swipe --start-x "$TUIST_X" --start-y "$TUIST_Y" --end-x "$TUIST_END_X" --end-y "$TUIST_END_Y" ;;
+                    type)
+                      out="$(printf '%s' "$TUIST_TEXT" | "$axe" --output json type --stdin --udid "$udid" 2>&1)" || { printf '%s\\n' "$out" >&2; exit 1; } ;;
+                    key) run key "$TUIST_KEY" ;;
+                    button) run button "$TUIST_BUTTON" ;;
+                    *) exit 1 ;;
+                  esac
+                  printf '%s' "$udid"
+                  """
+
+  # Reading the tree fails for a moment while an app launches or a screen
+  # changes ("No translation object returned"), as it did twice on a busy
+  # production Mac on 2026-12-02, so the read gets three tries a second apart.
+  @describe_ui_script @prelude <>
+                        @resolve_udid <>
+                        """
+                        for attempt in 1 2 3; do
+                          tree="$("$axe" describe-ui --minimal-keys --udid "$udid")" && { printf '%s\\n%s' "$udid" "$tree"; exit 0; }
+                          sleep 1
+                        done
+                        exit 1
+                        """
 
   # The compilation cache proxy's launch agent ran at login, before the Mac
   # had a Tuist session (its snapshot's build removes the one it stored), and
@@ -98,9 +234,8 @@ defmodule Tuist.Sandboxes.Devices do
   # the proxy, measured 2026-12-01). This command's identity signs the CLI in
   # (`tuist auth token` stores the session, as any token lookup does) and the
   # agent starts on it. A running proxy is left alone. The identity is the
-  # Mac's own, not its creator's: MCP and Claude Code session credentials hold
-  # only the `mcp` preset, which grants no account cache access, so a
-  # creator's identity left the proxy stopped on every session's Mac.
+  # Mac's creator's, so it never exceeds their cache access; without any, the
+  # command gets no credential and the proxy stays stopped.
   @start_cache_proxy_script """
   target="$HOME/.local/state/tuist/cas-launch-target.json"
   if [ -n "${TUIST_OIDC_TOKEN:-}" ] && [ -f "$target" ]; then
@@ -111,17 +246,36 @@ defmodule Tuist.Sandboxes.Devices do
   fi
   """
 
-  # The image's newest Pro iPhone (iPhone 18 Pro on Xcode 27.2), else its
-  # first iPhone.
+  # A clone, under the same name, of the image's newest Pro iPhone (iPhone 18
+  # Pro on Xcode 27.2), else of its first iPhone, picked as `create_device`
+  # picks (a warm one first), so the warm original stays shut down for
+  # `create_device` to clone. It must come after `@pick_source` is defined.
+  # It boots without PosterBoard, which renders the wallpaper posters on
+  # every boot and kept the device busy for the session's first test:
+  # TuistNavigation's first run 30 s after the boot took 11–26 s with it
+  # (median 13.9 s, 8 runs) and 4–10 s without (median 5.9 s, 6 runs; Xcode
+  # 27.2, measured 2026-12-03). Launching an app after the boot to warm the
+  # device up made that run slower, 14–26 s. The home screen and apps still
+  # render. PosterBoard runs in the device's `user/foreground` domain, which
+  # `simctl boot --disabledJob` does not reach, so the script writes the
+  # override `launchctl disable` would: the device's `disabled.plist`, which
+  # CoreSimulator keeps on the host and the device's launchd reads at boot.
+  # It stays for the device's later boots.
   @background_boot_script @prelude <>
                             @start_cache_proxy_script <>
                             """
                             available="$(xcrun simctl list devices available)"
-                            device="$(printf '%s\\n' "$available" | sed -nE 's/^ +iPhone ([0-9]+) Pro \\(([0-9A-F-]{36})\\).*/\\1 \\2/p' | sort -rn | head -1 | cut -d' ' -f2)"
-                            [ -n "$device" ] || device="$(printf '%s\\n' "$available" | sed -nE 's/^ +iPhone.* \\(([0-9A-F-]{36})\\).*/\\1/p' | head -1)"
-                            [ -n "$device" ] || exit #{@device_not_found}
-                            xcrun simctl boot "$device" || exit 1
-                            xcrun simctl bootstatus "$device" -b >/dev/null
+                            TUIST_DEVICE="$(printf '%s\\n' "$available" | sed -nE 's/^ +(iPhone ([0-9]+) Pro) \\([0-9A-F-]{36}\\).*/\\2|\\1/p' | sort -t'|' -k1,1rn | head -1 | cut -d'|' -f2)"
+                            [ -n "$TUIST_DEVICE" ] || TUIST_DEVICE="$(printf '%s\\n' "$available" | sed -nE 's/^ +(iPhone[^(]*[^ (]) \\([0-9A-F-]{36}\\).*/\\1/p' | head -1)"
+                            [ -n "$TUIST_DEVICE" ] || exit #{@device_not_found}
+                            #{@pick_source}
+                            [ -n "$src" ] || exit #{@device_not_found}
+                            clone="$(xcrun simctl clone "$src" "$TUIST_DEVICE")" || exit 1
+                            echo "$clone" >> "$created"
+                            overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$clone"
+                            mkdir -p "$overrides" && /usr/libexec/PlistBuddy -c 'Delete :com.apple.PosterBoard' -c 'Add :com.apple.PosterBoard bool true' "$overrides/disabled.plist" >/dev/null 2>&1
+                            xcrun simctl boot "$clone" || exit 1
+                            xcrun simctl bootstatus "$clone" -b >/dev/null
                             """
 
   @doc false
@@ -131,9 +285,42 @@ defmodule Tuist.Sandboxes.Devices do
   The available devices, each with its `id` (a simulator's UDID), `name`,
   `platform` (such as `ios`), `runtime` (such as `iOS 27.2`) and `state`
   (`Booted`, `Shutdown`, `Booting`).
+
+  Every device function takes an optional `session`: with it, it works on
+  that agent session's own devices, the ones `create/3` made for it in
+  the session's device set; without it, on the Mac's.
   """
-  def list(%Sandbox{} = sandbox) do
-    with {:ok, stdout} <- run(sandbox, @list_script, %{}), do: devices(stdout)
+  def list(%Sandbox{} = sandbox, session \\ nil) do
+    with {:ok, stdout} <- run(sandbox, @list_script, with_session(%{}, session)), do: devices(stdout)
+  end
+
+  @doc """
+  Creates a device of the type named `device` (such as `iPhone 18 Pro`) and
+  boots it, waiting up to #{@create_wait_seconds} seconds: a clone of one the
+  image warmed boots in about 4 seconds, a new one in about 30. Returns the
+  device, whose `state` is still `Booting` when it took longer.
+  """
+  def create(%Sandbox{} = sandbox, device, session \\ nil) do
+    env = with_session(%{"TUIST_DEVICE" => device}, session)
+
+    with {:ok, stdout} <- run(sandbox, @create_script, env, @create_wait_seconds + 30, device),
+         [udid, json] <- String.split(stdout, "\n", parts: 2),
+         {:ok, devices} <- devices(json),
+         %{} = found <- Enum.find(devices, &(&1.id == udid)) do
+      {:ok, found}
+    else
+      {:error, _reason} = error -> error
+      _ -> {:error, {:simulator_failed, "The sandbox did not report the device it created."}}
+    end
+  end
+
+  @doc """
+  Deletes the device with ID `device`, which must be one `create/3` made, so
+  the image's own devices stay.
+  """
+  def delete(%Sandbox{} = sandbox, device, session \\ nil) do
+    with {:ok, _} <- run(sandbox, @delete_script, with_session(%{"TUIST_DEVICE" => device}, session), 60, device),
+         do: {:ok, %{id: device, deleted: true}}
   end
 
   @doc """
@@ -142,10 +329,15 @@ defmodule Tuist.Sandboxes.Devices do
   Booting a booted one succeeds. Returns the device, whose `state` is still
   `Booting` when it took longer.
   """
-  def boot(%Sandbox{} = sandbox, device) do
-    with {:ok, stdout} <- run(sandbox, @boot_script, %{"TUIST_DEVICE" => device}, @boot_wait_seconds + 15, device),
+  def boot(%Sandbox{} = sandbox, device, session \\ nil) do
+    env = with_session(%{"TUIST_DEVICE" => device}, session)
+
+    with {:ok, stdout} <- run(sandbox, @boot_script, env, @boot_wait_seconds + 15, device),
          {:ok, devices} <- devices(stdout) do
-      case Enum.find(devices, &(&1.id == device)) || Enum.find(devices, &(&1.name == device)) do
+      # A clone can share its name with the device it was cloned from.
+      by_name = Enum.filter(devices, &(&1.name == device))
+
+      case Enum.find(devices, &(&1.id == device)) || Enum.find(by_name, &(&1.state == "Booted")) || List.first(by_name) do
         nil -> {:error, {:device_not_found, device}}
         found -> {:ok, found}
       end
@@ -160,16 +352,17 @@ defmodule Tuist.Sandboxes.Devices do
   about a minute after (measured on Xcode 27.2, 2026-11).
 
   Before that it starts the compilation cache proxy, signed in with the CI
-  grant the Mac's snapshot was built with (`:repository_mac`, see
+  grant the Mac's snapshot was built with, bounded by the cache access of
+  `created_by`, who created the Mac (`{:repository_mac, created_by}`, see
   `Tuist.Sandboxes.CommandCredentials`).
   """
-  def boot_in_background(%Sandbox{platform: :darwin} = sandbox) do
+  def boot_in_background(%Sandbox{platform: :darwin} = sandbox, created_by) do
     # It boots the simulator while the repository's setup runs.
     Commands.start(sandbox, %{
       command: "/bin/bash",
       args: ["-c", @background_boot_script],
       timeout_ms: to_timeout(minute: 5),
-      started_by: :repository_mac,
+      started_by: {:repository_mac, created_by},
       await_setup: false
     })
   end
@@ -180,20 +373,124 @@ defmodule Tuist.Sandboxes.Devices do
   when given. A running copy is restarted. Returns the app ID it launched.
   """
   def launch(%Sandbox{} = sandbox, opts) do
-    env = %{
-      "TUIST_DEVICE" => opts[:device] || "booted",
-      "TUIST_APP_ID" => opts[:app_id] || "",
-      "TUIST_APP_PATH" => opts[:app_path] || ""
-    }
+    env =
+      with_session(
+        %{
+          "TUIST_DEVICE" => opts[:device] || "booted",
+          "TUIST_APP_ID" => opts[:app_id] || "",
+          "TUIST_APP_PATH" => opts[:app_path] || ""
+        },
+        opts[:session]
+      )
 
     with {:ok, app_id} <- run(sandbox, @launch_script, env, 120, opts[:device]),
          do: {:ok, %{app_id: app_id, device: env["TUIST_DEVICE"]}}
   end
 
   @doc "Opens `url` (a web page or the app's deep link) on `device` (default: the booted one)."
-  def open_url(%Sandbox{} = sandbox, url, device \\ nil) do
-    env = %{"TUIST_DEVICE" => device || "booted", "TUIST_URL" => url}
+  def open_url(%Sandbox{} = sandbox, url, device \\ nil, session \\ nil) do
+    env = with_session(%{"TUIST_DEVICE" => device || "booted", "TUIST_URL" => url}, session)
     with {:ok, _} <- run(sandbox, @open_url_script, env, 60, device), do: {:ok, %{url: url, device: env["TUIST_DEVICE"]}}
+  end
+
+  @doc false
+  def input_script, do: @input_script
+
+  @doc """
+  Sends one input to `device` (default: the booted one) with AXe: `tap` at
+  `x`/`y` points, or on the element with accessibility `id` or `label`;
+  `swipe` from `x`/`y` to `end_x`/`end_y`; `type` of `text`; `key` (a HID
+  usage code, such as 40 for Return); or `button` (`home`, `lock`,
+  `side-button`, `siri`, `apple-pay`). Coordinates are points, the units the
+  accessibility tree's frames use, not screenshot pixels. Returns the input
+  and the device's UDID.
+  """
+  def input(%Sandbox{} = sandbox, params) do
+    with {:ok, env} <- input_env(params),
+         {:ok, udid} <- run(sandbox, @input_script, env, 60, params["device"]) do
+      {:ok, %{input: params["input"], device: udid}}
+    end
+  end
+
+  @doc """
+  The accessibility tree of `device` (default: the booted one): each element's
+  label, identifier, value, frame (in points), role and type, with its
+  children. Returns the device's UDID and the root `elements`.
+  """
+  def describe_ui(%Sandbox{} = sandbox, device \\ nil, session \\ nil) do
+    env = with_session(%{"TUIST_DEVICE" => device || "booted"}, session)
+
+    with {:ok, stdout} <- run(sandbox, @describe_ui_script, env, 60, device),
+         [udid, json] <- String.split(stdout, "\n", parts: 2),
+         {:ok, elements} <- decode_elements(json) do
+      {:ok, %{device: udid, elements: elements}}
+    else
+      {:error, _reason} = error -> error
+      _ -> {:error, {:simulator_failed, "The sandbox sent no accessibility tree."}}
+    end
+  end
+
+  defp decode_elements(json) do
+    case JSON.decode(json) do
+      {:ok, elements} when is_list(elements) -> {:ok, elements}
+      {:ok, %{} = element} -> {:ok, [element]}
+      _ -> :error
+    end
+  end
+
+  defp input_env(params) do
+    base =
+      with_session(%{"TUIST_DEVICE" => params["device"] || "booted", "TUIST_INPUT" => params["input"]}, params["session"])
+
+    case input_env(params["input"], params) do
+      {:ok, env} -> {:ok, Map.merge(base, env)}
+      {:error, message} -> {:error, {:invalid_input, message}}
+    end
+  end
+
+  defp input_env("tap", params) do
+    cond do
+      present?(params["id"]) -> {:ok, %{"TUIST_ID" => params["id"]}}
+      present?(params["label"]) -> {:ok, %{"TUIST_LABEL" => params["label"]}}
+      points?(params, ["x", "y"]) -> {:ok, points(params, x: "x", y: "y")}
+      true -> {:error, "A tap needs `x` and `y`, an `id` or a `label`."}
+    end
+  end
+
+  defp input_env("swipe", params) do
+    if points?(params, ["x", "y", "end_x", "end_y"]),
+      do: {:ok, points(params, x: "x", y: "y", end_x: "end_x", end_y: "end_y")},
+      else: {:error, "A swipe needs `x`, `y`, `end_x` and `end_y`."}
+  end
+
+  defp input_env("type", params) do
+    if present?(params["text"]), do: {:ok, %{"TUIST_TEXT" => params["text"]}}, else: {:error, "Typing needs `text`."}
+  end
+
+  defp input_env("key", %{"key" => key}) when is_integer(key) and key in 0..255,
+    do: {:ok, %{"TUIST_KEY" => Integer.to_string(key)}}
+
+  defp input_env("key", _params),
+    do: {:error, "A key needs `key`, a HID usage code from 0 to 255, such as 40 for Return."}
+
+  defp input_env("button", params) do
+    if params["button"] in @buttons,
+      do: {:ok, %{"TUIST_BUTTON" => params["button"]}},
+      else: {:error, "A button needs `button`: one of #{Enum.join(@buttons, ", ")}."}
+  end
+
+  defp input_env(_input, _params), do: {:error, "`input` is one of tap, swipe, type, key or button."}
+
+  defp present?(value), do: is_binary(value) and value != ""
+  defp points?(params, keys), do: Enum.all?(keys, &(is_number(params[&1]) and params[&1] >= 0))
+
+  # AXe takes points as decimals; integers and floats both print as plain numbers.
+  defp points(params, keys) do
+    Map.new(keys, fn {name, key} ->
+      value = params[key]
+      text = if is_float(value), do: :erlang.float_to_binary(value, [:compact, decimals: 2]), else: to_string(value)
+      {"TUIST_" <> String.upcase(Atom.to_string(name)), text}
+    end)
   end
 
   @doc """
@@ -204,7 +501,7 @@ defmodule Tuist.Sandboxes.Devices do
   def screenshot(%Sandbox{} = sandbox, opts \\ []) do
     target = Keyword.get(opts, :target, :device)
     device = opts[:device]
-    env = %{"TUIST_TARGET" => Atom.to_string(target), "TUIST_DEVICE" => device || "booted"}
+    env = with_session(%{"TUIST_TARGET" => Atom.to_string(target), "TUIST_DEVICE" => device || "booted"}, opts[:session])
 
     with {:ok, stdout} <- run(sandbox, @screenshot_script, env, 60, device),
          [size, data] <- String.split(stdout, "\n", parts: 2),
@@ -220,6 +517,9 @@ defmodule Tuist.Sandboxes.Devices do
     end
   end
 
+  defp with_session(env, nil), do: env
+  defp with_session(env, session), do: Map.put(env, "TUIST_SESSION", session)
+
   # Linux sandboxes answer before exec, which would resume a paused one only to fail.
   defp run(sandbox, script, env, timeout_seconds \\ 60, device \\ nil)
   defp run(%Sandbox{platform: :linux}, _script, _env, _timeout_seconds, _device), do: {:error, :devices_unsupported}
@@ -227,14 +527,19 @@ defmodule Tuist.Sandboxes.Devices do
   defp run(sandbox, script, env, timeout_seconds, device) do
     case Sandboxes.exec(sandbox, ["/bin/bash", "-c", script], env: env, timeout_ms: timeout_seconds * 1000) do
       {:ok, %{exit_code: 0, stdout: stdout}} -> {:ok, stdout}
-      {:ok, %{exit_code: @unsupported}} -> {:error, :devices_unsupported}
-      {:ok, %{exit_code: @not_booted}} -> {:error, {:device_not_booted, device}}
-      {:ok, %{exit_code: @device_not_found}} -> {:error, {:device_not_found, device}}
-      {:ok, %{exit_code: @app_not_found}} -> {:error, :app_not_found}
-      {:ok, %{stderr: stderr}} -> {:error, {:simulator_failed, stderr}}
+      {:ok, %{exit_code: exit_code, stderr: stderr}} -> {:error, exit_error(exit_code, device, stderr)}
       {:error, reason} -> {:error, reason}
     end
   end
+
+  defp exit_error(@unsupported, _device, _stderr), do: :devices_unsupported
+  defp exit_error(@not_booted, device, _stderr), do: {:device_not_booted, device}
+  defp exit_error(@device_not_found, device, _stderr), do: {:device_not_found, device}
+  defp exit_error(@app_not_found, _device, _stderr), do: :app_not_found
+  defp exit_error(@input_unavailable, _device, _stderr), do: :input_unavailable
+  defp exit_error(@element_not_found, _device, _stderr), do: :element_not_found
+  defp exit_error(@not_created, device, _stderr), do: {:device_not_deletable, device}
+  defp exit_error(_exit_code, _device, stderr), do: {:simulator_failed, stderr}
 
   defp devices(stdout) do
     case JSON.decode(stdout) do

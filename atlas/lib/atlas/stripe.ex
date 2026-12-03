@@ -28,7 +28,10 @@ defmodule Atlas.Stripe do
       :dashboard_url,
       :customer_id,
       :customer_name,
-      :customer_email
+      :customer_email,
+      :amount_paid,
+      :paid_at,
+      :paid_out_of_band
     ]
   end
 
@@ -511,6 +514,7 @@ defmodule Atlas.Stripe do
 
         params =
           [limit: limit]
+          |> maybe_put_param(:customer, Keyword.get(opts, :customer))
           |> maybe_put_param(:status, Keyword.get(opts, :status))
           |> maybe_put_param(:starting_after, after_cursor)
           |> maybe_put_param(:ending_before, before_cursor)
@@ -520,8 +524,12 @@ defmodule Atlas.Stripe do
           |> Req.merge(params: params)
 
         case request_fun(opts).(request) do
-          {:ok, %Req.Response{status: 200, body: %{"data" => data} = body}} ->
-            {:ok, %{invoices: Enum.map(data, &decode_invoice/1), has_more: body["has_more"] == true}}
+          {:ok, %Req.Response{status: 200, body: %{"data" => data, "has_more" => has_more}}}
+          when is_list(data) and is_boolean(has_more) ->
+            {:ok, %{invoices: Enum.map(data, &decode_invoice/1), has_more: has_more}}
+
+          {:ok, %Req.Response{status: 200}} ->
+            {:error, :incomplete_invoice_page}
 
           {:ok, %Req.Response{status: status_code, body: body}} ->
             Logger.warning("Stripe list_invoices_page failed: status=#{status_code} body=#{inspect(body)}")
@@ -552,7 +560,10 @@ defmodule Atlas.Stripe do
       dashboard_url: invoice_dashboard_url(invoice["id"], invoice["livemode"]),
       customer_id: invoice["customer"],
       customer_name: presence(invoice["customer_name"]),
-      customer_email: presence(invoice["customer_email"])
+      customer_email: presence(invoice["customer_email"]),
+      amount_paid: invoice["amount_paid"],
+      paid_at: get_in(invoice, ["status_transitions", "paid_at"]),
+      paid_out_of_band: invoice["paid_out_of_band"]
     }
   end
 

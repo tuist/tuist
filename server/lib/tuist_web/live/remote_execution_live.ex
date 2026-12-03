@@ -205,15 +205,13 @@ defmodule TuistWeb.RemoteExecutionLive do
           label={environment_label(@environment)}
           secondary_text={dgettext("dashboard_projects", "Environment:")}
         >
-          <.dropdown_item
+          <.menu_item
             :for={{value, label} <- environment_options()}
             value={value}
             label={label}
             patch={"?#{Query.drop(Query.put(@uri.query, "analytics-environment", value), "page")}"}
-            data-selected={@environment == value}
-          >
-            <:right_icon :if={@environment == value}><.check /></:right_icon>
-          </.dropdown_item>
+            selected={@environment == value}
+          />
         </.dropdown>
         <.date_picker
           id="remote-execution-period"
@@ -443,15 +441,13 @@ defmodule TuistWeb.RemoteExecutionLive do
               label={sort_label(@sort_by)}
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={column <- @sort_fields}
                 value={column}
                 label={sort_label(column)}
                 patch={sort_path(assigns, column)}
-                data-selected={@sort_by == column}
-              >
-                <:right_icon :if={@sort_by == column}><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@sort_by == column}
+              />
             </.dropdown>
             <.filter_dropdown
               id="remote-execution-filter-dropdown"

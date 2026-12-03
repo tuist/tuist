@@ -56,6 +56,7 @@ defmodule Tuist.GitHistory.FileChanges do
   alias Tuist.Environment
   alias Tuist.GitHistory
   alias Tuist.GitHistory.Commit
+  alias Tuist.GitHistory.CommitDiff
   alias Tuist.GitHistory.CommitFile
   alias Tuist.GitHistory.CommitListing
   alias Tuist.GitHistory.FileChange
@@ -178,8 +179,10 @@ defmodule Tuist.GitHistory.FileChanges do
   against `base_sha`, whose file changes are current: the base's files with
   `diff` applied (maps with `path`, `status` and `blob`, empty or nil for a
   deleted path). The diff carries no mode, so a path keeps the base's and an
-  added one is a regular file. Its listing row is stored with the rows and
-  their marker, in the same transaction, without staged files
+  added one is a regular file. The diff is staged in `git_commit_diffs`
+  first (`stage_diff/4`) and written from there, as an uploaded one is, so
+  its size bounds no query parameter. Its listing row is stored with the
+  rows and their marker, in the same transaction, without staged files
   (`staged: false`): the commit is no longer missing a listing
   (`Tuist.GitHistory.missing_listings/2`) while its file changes are current.
 
@@ -187,33 +190,63 @@ defmodule Tuist.GitHistory.FileChanges do
   the commit has a listing row; `:no_base` when the base's file changes are
   not current; `:mismatch` when the diff does not apply to the base's files
   (it adds a path the base has, or changes or deletes one it lacks, as a
-  submodule's); `:too_many_files` past `file_limit`; `:pending` while the
-  commit has no place (it is not in the graph yet, or its first parents
-  reach no commit a ref owns); or `:busy` when another write holds the
-  repository's ref lock, which this one does not wait for.
+  submodule's); `:too_many_files` past `file_limit`; `:unavailable` when the
+  staged diff has not all reached the replica the write reads; `:pending`
+  while the commit has no place (it is not in the graph yet, or its first
+  parents reach no commit a ref owns); or `:busy` when another write holds
+  the repository's ref lock, which this one does not wait for.
   """
   def write_from_diff(repository_id, sha, base_sha, diff, file_limit) do
-    GitHistory.with_refs_lock(
-      repository_id,
-      fn ->
-        with :ok <- unlisted(repository_id, sha),
-             {:ok, base} <- written_base(repository_id, base_sha),
-             {:ok, entries, files_count} <- applied(repository_id, base, diff),
-             :ok <- if(files_count <= file_limit, do: :ok, else: :too_many_files),
-             {:ok, listing} <- insert_listing(repository_id, sha, files_count),
-             %{} = commit <- placed_commit(repository_id, sha) do
-          vacate(listing, commit.place)
-          expires_at = expires_at(repository_id, commit.place)
-          above = above(repository_id, commit.place, sha)
-          rows = insert_changes(listing, commit, expires_at, above, diffed_files(base, commit, entries))
-          mark(listing, commit.place, expires_at, count(listing, commit.place, above, rows))
-          :written
-        else
-          reason -> Repo.rollback(reason)
-        end
-      end,
-      wait: false
-    )
+    with :ok <- unlisted(repository_id, sha),
+         {:ok, entries} <- entries(diff) do
+      staging = stage_diff(repository_id, sha, base_sha, entries)
+
+      GitHistory.with_refs_lock(
+        repository_id,
+        fn -> write_staging(repository_id, sha, base_sha, staging, file_limit) end,
+        wait: false
+      )
+    end
+  end
+
+  defp write_staging(repository_id, sha, base_sha, staging, file_limit) do
+    with :ok <- unlisted(repository_id, sha),
+         {:ok, base} <- written_base(repository_id, base_sha),
+         {:ok, files_count} <- applied(repository_id, sha, staging, base),
+         :ok <- if(files_count <= file_limit, do: :ok, else: :too_many_files),
+         {:ok, listing} <- insert_listing(repository_id, sha, files_count),
+         %{} = commit <- placed_commit(repository_id, sha),
+         :written <- write_diff(listing, commit, staging, base) do
+      :written
+    else
+      reason -> Repo.rollback(reason)
+    end
+  end
+
+  # Batched inserts, each acknowledged by a majority of replicas, so the
+  # write that reads them back (with sequential consistency) sees them all.
+  @stage_chunk 5_000
+  @staged_quorum [insert_quorum: "auto", insert_quorum_timeout: 10_000]
+
+  @doc """
+  Stages a commit's diff against `base_sha` in `git_commit_diffs`: `entries`
+  (any enumerable, read once) are maps with `path`, `status` (`A`, `M` or
+  `D`), `git_blob_id` (empty for a deleted path) and `mode` (0 when unknown,
+  which keeps the base's). Returns the staging, `%{base_sha, count,
+  staged_at}`: its rows share `staged_at`, which tells them from those of an
+  earlier attempt for the same commit and base.
+  """
+  def stage_diff(repository_id, sha, base_sha, entries) do
+    now = NaiveDateTime.utc_now()
+
+    entries
+    |> Stream.map(&Map.merge(&1, %{repository_id: repository_id, sha: sha, base_sha: base_sha, inserted_at: now}))
+    |> Stream.chunk_every(@stage_chunk)
+    |> Enum.reduce(0, fn rows, count ->
+      IngestRepo.insert_all(CommitDiff, rows, settings: @staged_quorum)
+      count + length(rows)
+    end)
+    |> then(&%{base_sha: base_sha, count: &1, staged_at: now})
   end
 
   defp unlisted(repository_id, sha) do
@@ -234,42 +267,59 @@ defmodule Tuist.GitHistory.FileChanges do
     if base, do: {:ok, base}, else: :no_base
   end
 
-  # The diff's paths as the commit has them, `{path, blob, mode}` with an
-  # empty blob for a path it deleted, and how many files the commit has.
-  defp applied(repository_id, base, diff) do
-    chain = GitHistory.chain(base.place, :at)
-
-    at_base =
-      diff
-      |> Enum.map(& &1.path)
-      |> bound()
-      |> Enum.flat_map(fn paths ->
-        ClickHouseRepo.query!(state_sql(chain, "path IN {paths:Array(String)}"), %{
-          repository_id: repository_id,
-          paths: paths
-        }).rows
+  # A selection diff's entries as staged rows: an added or changed path has
+  # a blob and a deleted one none, each path once.
+  defp entries(diff) do
+    entries =
+      Enum.map(diff, fn %{path: path, status: status} = file ->
+        status = if status in ["A", "D"], do: status, else: "M"
+        %{path: path, status: status, git_blob_id: Map.get(file, :blob) || "", mode: 0}
       end)
-      |> Map.new(fn [path, _blob, mode] -> {path, mode} end)
 
-    entries = Enum.map(diff, &entry(&1, Map.get(at_base, &1.path)))
+    valid? = Enum.all?(entries, &(&1.status == "D" == (&1.git_blob_id == "")))
 
-    if :mismatch in entries or length(Enum.uniq_by(diff, & &1.path)) != length(diff) do
-      :mismatch
-    else
-      added = Enum.count(diff, &(&1.status == "A"))
-      deleted = Enum.count(diff, &(&1.status == "D"))
-      {:ok, entries, base.files_count + added - deleted}
-    end
+    if valid? and length(Enum.uniq_by(entries, & &1.path)) == length(entries), do: {:ok, entries}, else: :mismatch
   end
 
-  # A diff entry as the commit has it, given the base's mode for its path
-  # (nil when the base lacks it).
-  defp entry(%{path: path, status: status} = file, mode) do
-    case {status, mode, Map.get(file, :blob) || ""} do
-      {"A", nil, blob} when blob != "" -> {path, blob, @regular_file}
-      {"D", mode, ""} when is_integer(mode) -> {path, "", mode}
-      {status, mode, blob} when status not in ["A", "D"] and is_integer(mode) and blob != "" -> {path, blob, mode}
-      _ -> :mismatch
+  @staged_where """
+  repository_id = {repository_id:Int64} AND sha = {sha:String} AND base_sha = {base_sha:String} \
+  AND inserted_at = {staged_at:DateTime64(6)}\
+  """
+
+  # Each staged path once, its newest row.
+  defp staged_sql do
+    """
+    SELECT path, argMax(status, inserted_at) AS status, argMax(git_blob_id, inserted_at) AS git_blob_id,
+      argMax(mode, inserted_at) AS mode
+    FROM git_commit_diffs
+    WHERE #{@staged_where}
+    GROUP BY path
+    """
+  end
+
+  # How many files the commit has once the staged diff is applied to the
+  # base's, read on a replica that holds every staged row (`:unavailable`
+  # otherwise, as for a listing). `:mismatch` when the diff does not apply:
+  # it adds a path the base has, or changes or deletes one it lacks.
+  defp applied(repository_id, sha, staging, base) do
+    at_base =
+      state_sql(GitHistory.chain(base.place, :at), "path IN (SELECT path FROM git_commit_diffs WHERE #{@staged_where})")
+
+    %{rows: [[entries, mismatched, added, deleted]]} =
+      ClickHouseRepo.query!(
+        """
+        SELECT count(), countIf((d.status = 'A') = (b.path != '')), countIf(d.status = 'A'), countIf(d.status = 'D')
+        FROM (#{staged_sql()}) AS d
+        LEFT JOIN (#{at_base}) AS b ON b.path = d.path
+        """,
+        Map.merge(staging_params(staging), %{repository_id: repository_id, sha: sha}),
+        settings: [select_sequential_consistency: 1] ++ @one_snapshot
+      )
+
+    cond do
+      entries != staging.count -> :unavailable
+      mismatched > 0 -> :mismatch
+      true -> {:ok, base.files_count + added - deleted}
     end
   end
 
@@ -295,71 +345,78 @@ defmodule Tuist.GitHistory.FileChanges do
     commit(repository_id, sha) || (GitHistory.detach(repository_id, sha) && commit(repository_id, sha)) || :pending
   end
 
-  # The commit's files read from the base's state with the diff's entries in
-  # place of their paths. Only the diff's paths and those with a row on the
-  # base's chain and not on the one below the commit, or the other way
-  # round, can differ from what is below the commit: when the base is the
-  # nearest written commit below, those are the diff's alone.
-  defp diffed_files(base, commit, entries) do
-    chunks = entries |> bound(&elem(&1, 0)) |> Enum.with_index()
+  # Writes a commit's file changes at its place from a staged diff against a
+  # written base. Nothing written counts only when a replica that holds the
+  # whole diff says the commit changed nothing.
+  defp write_diff(listing, commit, staging, base) do
+    files = diffed_files(staging, base, commit)
+    vacate(listing, commit.place)
+    expires_at = expires_at(listing.repository_id, commit.place)
+    above = above(listing.repository_id, commit.place, listing.sha)
+    rows = insert_changes(listing, commit, expires_at, above, files)
 
-    params =
-      Enum.reduce(chunks, %{}, fn {chunk, index}, params ->
-        Map.merge(params, %{
-          "paths_#{index}" => Enum.map(chunk, &elem(&1, 0)),
-          "blobs_#{index}" => Enum.map(chunk, &elem(&1, 1)),
-          "modes_#{index}" => Enum.map(chunk, &elem(&1, 2))
-        })
-      end)
+    if rows > 0 or unchanged?(listing, commit, files) do
+      mark(listing, commit.place, expires_at, count(listing, commit.place, above, rows))
+      :written
+    else
+      :unavailable
+    end
+  end
 
+  # The commit's files read from the base's state with the staged diff's
+  # paths in place. Only the diff's paths and those with a row on the base's
+  # chain and not on the one below the commit, or the other way round, can
+  # differ from what is below the commit: when the base is the nearest
+  # written commit below, those are the diff's alone.
+  defp diffed_files(staging, base, commit) do
     base_chain = GitHistory.chain(base.place, :at)
-    diffed = "(SELECT arrayJoin(#{array_sql(chunks, "paths", "String")}))"
+    diffed = "(SELECT path FROM git_commit_diffs WHERE #{@staged_where})"
 
-    paths =
+    staged = """
+    SELECT d.path AS path, d.git_blob_id AS git_blob_id,
+      if(d.mode != 0, d.mode, if(b.mode != 0, b.mode, #{@regular_file})) AS mode
+    FROM (#{staged_sql()}) AS d
+    LEFT JOIN (#{state_sql(base_chain, "path IN #{diffed}")}) AS b ON b.path = d.path
+    WHERE d.git_blob_id != ''
+    """
+
+    # With nothing between the base and the commit, the diff's paths are
+    # the only ones to read, and none of the base's others.
+    {paths, listed} =
       case between(base_chain, GitHistory.chain(commit.place, :below)) do
         [] ->
-          "path IN #{diffed}"
+          {"path IN #{diffed}", staged}
 
         ranges ->
-          positions =
-            Enum.map_join(ranges, " OR ", fn %{ref_id: ref_id, lo: lo, hi: hi} ->
-              "(ref_id = #{ref_id} AND position > #{lo} AND position <= #{hi})"
-            end)
-
-          """
+          paths = """
           (path IN #{diffed} OR path IN (
             SELECT path FROM git_file_changes FINAL
-            WHERE repository_id = {repository_id:Int64} AND expires_at > now() AND (#{positions})
+            WHERE repository_id = {repository_id:Int64} AND expires_at > now() AND (#{ranges_sql(ranges)})
           ))
           """
+
+          {paths,
+           """
+           SELECT path, git_blob_id, mode FROM (#{state_sql(base_chain, paths)}) WHERE path NOT IN #{diffed}
+           UNION ALL
+           #{staged}
+           """}
       end
 
     %{
-      listed: """
-      SELECT path, git_blob_id, mode, 1 AS listed
-      FROM (
-        SELECT path, git_blob_id, mode FROM (#{state_sql(base_chain, paths)}) WHERE path NOT IN #{diffed}
-        UNION ALL
-        SELECT e.1 AS path, e.2 AS git_blob_id, e.3 AS mode
-        FROM (
-          SELECT arrayJoin(arrayZip(
-            #{array_sql(chunks, "paths", "String")}, #{array_sql(chunks, "blobs", "String")},
-            #{array_sql(chunks, "modes", "UInt32")}
-          )) AS e
-        )
-        WHERE e.2 != ''
-      )
-      """,
+      listed: "SELECT path, git_blob_id, mode, 1 AS listed FROM (#{listed})",
       paths: paths,
-      complete: "1",
-      params: params
+      complete: "(SELECT uniqExact(path) FROM git_commit_diffs WHERE #{@staged_where}) = {diff_count:UInt64}",
+      params: staging_params(staging)
     }
   end
 
-  # One array bound as a parameter per chunk, which ClickHouse caps at 128 KiB.
-  defp array_sql(chunks, name, type) do
-    parameters = Enum.map(chunks, fn {_chunk, index} -> ", {#{name}_#{index}:Array(#{type})}" end)
-    "arrayConcat(CAST([], 'Array(#{type})')#{parameters})"
+  defp staging_params(staging), do: %{base_sha: staging.base_sha, diff_count: staging.count, staged_at: staging.staged_at}
+
+  defp ranges_sql(ranges) do
+    Enum.map_join(ranges, " OR ", fn %{ref_id: ref_id, lo: lo, hi: hi} ->
+      "(ref_id = #{ref_id} AND position > #{lo} AND position <= #{hi})"
+    end)
   end
 
   # A commit no ref owns gets a ref of its own to be written on, while there
@@ -393,7 +450,7 @@ defmodule Tuist.GitHistory.FileChanges do
         :pending
 
       staged?(listing) ->
-        write_listing(listing, commit, written)
+        write_staged(listing, commit, written)
 
       written ->
         move(listing, commit, written)
@@ -402,6 +459,11 @@ defmodule Tuist.GitHistory.FileChanges do
         :skipped
     end
   end
+
+  defp write_staged(%CommitListing{base_sha: base_sha, diff_staged_at: %DateTime{}} = listing, commit, written)
+       when is_binary(base_sha), do: write_staged_diff(listing, commit, written)
+
+  defp write_staged(listing, commit, written), do: write_listing(listing, commit, written)
 
   defp written(%CommitListing{changes_ref_id: ref_id, changes_position: position, changes_expires_at: expires_at})
        when is_integer(ref_id) and is_integer(position) do
@@ -421,9 +483,10 @@ defmodule Tuist.GitHistory.FileChanges do
       vacate(listing, commit.place)
       expires_at = expires_at(listing.repository_id, commit.place)
       above = above(listing.repository_id, commit.place, listing.sha)
-      rows = insert_changes(listing, commit, expires_at, above, staged_files(listing))
+      files = staged_files(listing)
+      rows = insert_changes(listing, commit, expires_at, above, files)
 
-      if rows > 0 or unchanged?(listing, commit) do
+      if rows > 0 or unchanged?(listing, commit, files) do
         mark(listing, commit.place, expires_at, count(listing, commit.place, above, rows))
         :written
       else
@@ -625,10 +688,8 @@ defmodule Tuist.GitHistory.FileChanges do
   end
 
   # Nothing written is a commit that changed nothing only when a replica
-  # that has the whole listing says so.
-  defp unchanged?(listing, commit) do
-    files = staged_files(listing)
-
+  # that has all of its files says so.
+  defp unchanged?(listing, commit, files) do
     %{rows: [[unchanged]]} =
       ClickHouseRepo.query!(
         "SELECT countIf(#{@changed}) = 0 AND #{files.complete} #{compared_sql(commit, files)}",
@@ -637,6 +698,49 @@ defmodule Tuist.GitHistory.FileChanges do
       )
 
     unchanged == 1
+  end
+
+  # A commit uploaded as a diff from a written base: the base's files with
+  # the diff applied. A diff that no longer applies (the base's file changes
+  # expired, or it adds a path the base has) is unstaged, so the commit
+  # counts as missing again and its next upload replaces it.
+  defp write_staged_diff(listing, commit, written) do
+    staging = %{
+      base_sha: listing.base_sha,
+      count: listing.diff_count,
+      staged_at: DateTime.to_naive(listing.diff_staged_at)
+    }
+
+    with {:ok, base} <- written_base(listing.repository_id, listing.base_sha),
+         {:ok, files_count} <- applied(listing.repository_id, listing.sha, staging, base) do
+      if written, do: retire(listing, written)
+
+      Repo.update_all(
+        from(l in CommitListing, where: l.repository_id == ^listing.repository_id and l.sha == ^listing.sha),
+        set: [files_count: files_count]
+      )
+
+      case write_diff(%{listing | files_count: files_count}, commit, staging, base) do
+        :written ->
+          :written
+
+        :unavailable ->
+          # The rows the marker names were retired above.
+          if written, do: mark(listing, nil, nil, nil)
+          :unavailable
+      end
+    else
+      :unavailable ->
+        :unavailable
+
+      _no_longer_applies ->
+        Repo.update_all(
+          from(l in CommitListing, where: l.repository_id == ^listing.repository_id and l.sha == ^listing.sha),
+          set: [staged: false]
+        )
+
+        if written, do: move(listing, commit, written), else: :rejected
+    end
   end
 
   # The commit's files (`l`) beside the ones below it (`s`), over the paths
@@ -970,6 +1074,53 @@ defmodule Tuist.GitHistory.FileChanges do
     Repo.one(from([l, c] in placed(repository_id), where: l.sha == ^sha, select: {c.ref_id, c.position}))
   end
 
+  @doc """
+  The commits a client can upload `sha`'s files as a diff from: up to
+  `limit` whose file changes are current, nearest first. Its ancestors come
+  first, by distance, then commits that share a parent with it: a pull
+  request's merge checkout is a new commit on every push and every move of
+  the base branch, and the previous one shares its base-branch tip or its
+  head, so its diff from there is the push, not the whole pull request.
+  A commit the graph doesn't know yet is placed by `parent_shas`.
+
+  Options: `:limit` (8) and `:history`, the commits the client's own history
+  lists, nearest first, which come last: a client that sends its commits
+  with the files in one request (`TuistWeb.API.GitHistoryController`'s
+  combined endpoints) has a head whose parents the graph may not have yet.
+  """
+  def bases(repository_id, sha, parent_shas \\ [], opts \\ []) do
+    limit = Keyword.get(opts, :limit, 8)
+    history = Keyword.get(opts, :history, [])
+    parents = Enum.uniq(GitHistory.parents(repository_id, sha) ++ parent_shas)
+    starts = if GitHistory.known?(repository_id, sha), do: [sha], else: parents
+
+    ancestors =
+      starts
+      |> Enum.flat_map(&GitHistory.ancestors(repository_id, &1, max_depth: 256))
+      |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+      |> Enum.map(fn {ancestor, depths} -> {Enum.min(depths), ancestor} end)
+      |> Enum.sort()
+      |> Enum.map(&elem(&1, 1))
+      |> List.delete(sha)
+
+    siblings =
+      if parents == [] do
+        []
+      else
+        Repo.all(
+          from(p in Tuist.GitHistory.CommitParent,
+            where: p.repository_id == ^repository_id and p.parent_sha in ^parents and p.child_sha != ^sha,
+            distinct: true,
+            select: p.child_sha
+          )
+        )
+      end
+
+    candidates = Enum.uniq(ancestors ++ siblings ++ List.delete(history, sha))
+    current = MapSet.new(current_among(repository_id, candidates))
+    candidates |> Enum.filter(&MapSet.member?(current, &1)) |> Enum.take(limit)
+  end
+
   @doc "Those of `shas` whose files can be read from their file changes (`current/2`)."
   def current_among(_repository_id, []), do: []
 
@@ -1007,26 +1158,27 @@ defmodule Tuist.GitHistory.FileChanges do
   @doc "The blob of each of `paths` at `place`, by path; a path the commit lacks is absent."
   def blobs(repository_id, place, paths), do: blobs_along(repository_id, GitHistory.chain(place, :at), paths)
 
-  # Past one request's worth of bound paths, the whole state read once is
-  # cheaper than a lookup per chunk.
+  # One query whatever the number of paths: they go in the request's body,
+  # an array parameter per chunk, rather than one query per chunk or a read
+  # of the whole state.
   defp blobs_along(repository_id, chain, paths) do
-    query = state_query(repository_id, chain)
+    {condition, params} = narrowed_sql(paths: paths)
 
-    if length(paths) > @bound_paths do
-      query |> ClickHouseRepo.all() |> Map.new(&{&1.path, &1.git_blob_id}) |> Map.take(paths)
-    else
-      [paths: paths]
-      |> narrowed()
-      |> Enum.flat_map(&ClickHouseRepo.all(&1.(query)))
-      |> Map.new(&{&1.path, &1.git_blob_id})
-    end
+    repository_id
+    |> state_rows(chain, condition, params)
+    |> Map.new(fn [path, blob, _mode] -> {path, blob} end)
+  end
+
+  defp state_rows(repository_id, chain, condition, params) do
+    ClickHouseRepo.query!(state_sql(chain, condition), Map.put(params, :repository_id, repository_id)).rows
   end
 
   @doc """
   The files that differ between the commits at two places, by path, as
   `%{path:, from:, to:}` with the blob at each, nil where the commit lacks
   the path, narrowed as `files/3` is. Only the paths with a row on one
-  commit's chain and not the other's are compared.
+  commit's chain and not the other's are compared, in one query: each
+  chain's newest row for those paths, side by side.
   """
   def changed(repository_id, from_place, to_place, opts \\ []) do
     from_chain = GitHistory.chain(from_place, :at)
@@ -1037,21 +1189,60 @@ defmodule Tuist.GitHistory.FileChanges do
         []
 
       ranges ->
-        query =
-          from(c in FileChange,
-            hints: ["FINAL"],
-            where: c.repository_id == ^repository_id and c.expires_at > fragment("now()"),
-            where: ^rows_within(ranges),
-            distinct: true,
-            select: %{path: c.path}
-          )
+        {condition, params} = narrowed_sql(opts)
 
-        paths = opts |> narrowed() |> Enum.flat_map(&ClickHouseRepo.all(&1.(query))) |> Enum.map(& &1.path) |> Enum.uniq()
-        from = blobs_along(repository_id, from_chain, paths)
-        to = blobs_along(repository_id, to_chain, paths)
+        paths = """
+        path IN (
+          SELECT DISTINCT path FROM git_file_changes FINAL
+          WHERE repository_id = {repository_id:Int64} AND expires_at > now() AND (#{ranges_sql(ranges)}) AND #{condition}
+        )
+        """
 
-        for path <- Enum.sort(paths), from[path] != to[path], do: %{path: path, from: from[path], to: to[path]}
+        Enum.map(
+          ClickHouseRepo.query!(
+            """
+            SELECT path, f.git_blob_id, t.git_blob_id
+            FROM (#{state_sql(from_chain, paths)}) AS f
+            FULL OUTER JOIN (#{state_sql(to_chain, paths)}) AS t USING (path)
+            WHERE f.git_blob_id != t.git_blob_id
+            ORDER BY path
+            """,
+            Map.put(params, :repository_id, repository_id)
+          ).rows,
+          fn [path, from, to] -> %{path: path, from: blob(from), to: blob(to)} end
+        )
     end
+  end
+
+  defp blob(""), do: nil
+  defp blob(blob), do: blob
+
+  # `narrowed/1` as a condition on `path` for raw SQL, with its parameters:
+  # a pattern, or the paths or directories as one array parameter per chunk
+  # of `bound/1`, which every request carries in its body.
+  defp narrowed_sql(opts) do
+    case Enum.find(opts, fn {key, _value} -> key in [:match, :directories, :paths] end) do
+      {:match, pattern} when is_binary(pattern) ->
+        {"match(path, {pattern:String})", %{pattern: pattern}}
+
+      {:directories, directories} ->
+        {set, params} = array_set(directories, "directories")
+        {"if(position(path, '/') > 0, replaceRegexpOne(path, '/[^/]*$', ''), '.') IN #{set}", params}
+
+      {:paths, paths} ->
+        {set, params} = array_set(paths, "paths")
+        {"path IN #{set}", params}
+
+      _ ->
+        {"1", %{}}
+    end
+  end
+
+  defp array_set(values, name) do
+    chunks = values |> bound() |> Enum.with_index()
+    params = Map.new(chunks, fn {chunk, index} -> {"#{name}_#{index}", chunk} end)
+    arrays = Enum.map(chunks, fn {_chunk, index} -> ", {#{name}_#{index}:Array(String)}" end)
+    {"(SELECT arrayJoin(arrayConcat(CAST([], 'Array(String)')#{arrays})))", params}
   end
 
   # The positions on one chain and not the other, per ref.

@@ -232,6 +232,18 @@ defmodule Tuist.FeatureFlags do
     for {name, true} <- [{"luft", luft_enabled?(user)}], do: name
   end
 
+  @doc """
+  Default-off opt-in to sealing the account's sandbox archives on their node
+  with a key derived from its tenant key (`Tuist.Sandboxes.Archives`).
+  """
+  def sandbox_sealed_archives_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :sandbox_sealed_archives,
+      account,
+      flag_enabled?(:sandbox_sealed_archives, account, flags)
+    )
+  end
+
   @doc "Default-off opt-in to automatic sandbox concurrency growth (`Tuist.Sandboxes.ConcurrencySizing`)."
   def sandbox_concurrency_growth_enabled?(account, flags \\ nil) do
     Observability.feature_flag_evaluated(
@@ -305,6 +317,19 @@ defmodule Tuist.FeatureFlags do
       :runner_xcode_bundle_rollout,
       account,
       flag_enabled?(:runner_xcode_bundle_rollout, account, flags)
+    )
+  end
+
+  @doc """
+  Whether the account's macOS profiles run on the candidate rack pool of their
+  line (`<pool>-candidate`) while a runner image release rolls out on it,
+  instead of the line's own pool. Lines without a candidate are unaffected.
+  """
+  def runner_image_candidate_rollout_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_image_candidate_rollout,
+      account,
+      flag_enabled?(:runner_image_candidate_rollout, account, flags)
     )
   end
 
@@ -446,6 +471,24 @@ defmodule Tuist.FeatureFlags do
       :kura_rollout_orchestration,
       nil,
       not flag_enabled?(:kura_rollout_orchestration_kill_switch, nil, flags)
+    )
+  end
+
+  @doc """
+  Whether the server dials a Mac's VNC and sandbox port relays only at the
+  address it derives (`Tuist.Environment.macos_relay_host/1`, the fixed relay
+  ports) rather than the address the host reports. On by default; the flag is
+  a kill switch, not an opt-in: enabling `macos_relay_derived_address_kill_switch`
+  (via /ops/flags, no deploy) goes back to dialing what the host reports,
+  which lets a compromised host point the server at anything its pod
+  reaches, so use it only to restore relays the derivation broke. Both modes
+  log a host whose report differs from the derived address.
+  """
+  def macos_relay_derived_address_enabled?(flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :macos_relay_derived_address,
+      nil,
+      not flag_enabled?(:macos_relay_derived_address_kill_switch, nil, flags)
     )
   end
 

@@ -74,6 +74,7 @@ case "$("$plist" -c 'Print :Entitlements:aps-environment' "$tmp/profile.plist" 2
 esac
 # Keep preview versions increasing without putting delivery metadata in cached outputs.
 "$plist" -c "Set :CFBundleVersion $(date +%s)" "$app/Info.plist"
+"$plist" -c 'Add :LuftPreviewUpdatesEnabled bool true' "$app/Info.plist"
 prepare_live_activity_distribution "$app" "$tmp/activity.mobileprovision" "$tmp/activity-entitlements.plist"
 sign_live_activity_distribution "$app" "$identity" "$keychain" "$tmp/entitlements.plist" "$tmp/activity-entitlements.plist"
 

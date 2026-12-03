@@ -14,16 +14,18 @@ these schemas persist volume identities and per-job uses.
 - `prefetch_heads/4` lists, for a macOS host of a class or a Linux host of a
   fleet (Linux job shapes share its nodes), first up to 32
   `prewarm` HEADs (volumes at least two workflow runs used in the last seven
-  days and unused for four hours) and then up to 8 `recent` HEADs (used in the
+  days and unused for four hours) and then up to 64 `recent` HEADs (used in the
   last day). Each list takes the accounts in turn, most recently active first,
   and each account's volumes most recently used first. An idle volume's HEAD
   cannot change before its next job, so one download per host covers the whole
   idle period, including a weekend. Two runs leave out keys one run made for
-  itself (every `e2e-reuse-*` key). Hosts download only into free space. Each
+  itself (every `e2e-reuse-*` key). Hosts download into free space, making room
+  only from lineages their listing leaves out, which they also evict first. Each
   host gets only the repositories `VolumePlacement` places on it: every volume of
   an account's repository goes to the same hosts, half again as many as the
   repository's jobs ran on at once over the week (rounded up) and at least two,
-  since holders also run other repositories' jobs, picked by rendezvous
+  since holders also run other repositories' jobs; an account with no job on the
+  fleet for four days gets only the two, so its copies elsewhere give way. Picked by rendezvous
   hashing weighted by advertised cache capacity, and the caps apply per host.
   Dispatch then leaves a young job to an idle holder (`VolumeAffinities`). A
   schedule learned per
@@ -45,7 +47,10 @@ these schemas persist volume identities and per-job uses.
 - `recent_job_volumes/3` predicts a queued job's custom volumes for dispatch
   affinity and for the macOS Pod placement preferences in the scaling signals:
   the volumes jobs of the same repository, workflow name and job name attached
-  since a cutoff, each with the cache disk room a host reserves for it (what it
+  since a cutoff, and `[]` for a job of the repository that completed in that
+  time without attaching any; dispatch predicts a job with neither (a new or
+  renamed workflow or job) to attach every volume of the repository. Each
+  volume comes with the cache disk room a host reserves for it (what it
   is expected to write, as runner-cache's `Identity.ExpectedBytes` computes it
   from the capacity and the saved head's size, or the checkout growth
   reservation; keep the two in step). It starts from the account's
@@ -138,7 +143,8 @@ these schemas persist volume identities and per-job uses.
 - Allocation picks each use's capacity (`runner_cache_volume_uses.volume_bytes`).
   The host sends `requested_volume_bytes` (whole GB, 1 to 100; anything else is no
   request) and `max_volume_bytes` (absent: 32 GB). Each key has a default capacity
-  (`default_volume_bytes/1`): 30 GB for `tuist-xcode`, 20 GB for every other key.
+  (`default_volume_bytes/1`): 30 GB for `tuist-xcode` and keyed
+  `tuist-xcode-<key>` Xcode caches, 20 GB for every other key.
   With a saved head the capacity is the larger of the lineage capacity (the head
   use's `volume_bytes`, else the key default) and the request; without one it is
   the request or the key default. A capacity above the host maximum rolls back and

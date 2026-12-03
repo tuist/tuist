@@ -50,6 +50,8 @@ jobs:
   publish:
     name: Publish Pulse ${{ inputs.version }}
     runs-on: tuist-linux-large
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 240
     permissions:
       contents: write
@@ -212,7 +214,7 @@ jobs:
       - id: release-token
         uses: ./.github-app-token/.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           permission-contents: write
           permission-workflows: write
       - name: Create GitHub release

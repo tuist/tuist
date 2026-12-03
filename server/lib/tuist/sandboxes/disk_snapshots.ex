@@ -125,40 +125,62 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
       when is_binary(repository) and is_binary(setup_sha256) do
     template = Keyword.get(opts, :template, agent_environment.template)
     workspace_gb = Keyword.get(opts, :workspace_gb, agent_environment.workspace_gb)
+    current = current_templates(template)
+    tags = for info <- current, do: info.tag
+    sources = for %{rootfs_source: source} <- current, is_binary(source), uniq: true, do: source
 
-    case current_template_tags(template) do
-      [] ->
-        nil
-
-      tags ->
-        Repo.one(
-          from(s in DiskSnapshot,
-            where: s.agent_environment_id == ^agent_environment.id and s.repository == ^repository,
-            where: s.setup_sha256 == ^setup_sha256 and s.state == :ready,
-            where: s.template == ^template and s.template_tag in ^tags,
-            where: s.workspace_gb == ^workspace_gb,
-            order_by: [desc: s.inserted_at],
-            limit: 1
-          )
+    if current == [] do
+      nil
+    else
+      Repo.one(
+        from(s in DiskSnapshot,
+          where: s.agent_environment_id == ^agent_environment.id and s.repository == ^repository,
+          where: s.setup_sha256 == ^setup_sha256 and s.state == :ready,
+          where: s.template == ^template and (s.template_tag in ^tags or s.rootfs_source in ^sources),
+          where: s.workspace_gb == ^workspace_gb,
+          order_by: [desc: s.inserted_at],
+          limit: 1
         )
+      )
     end
   end
 
-  # The tag a node gives a new sandbox of `template`: its configured default
-  # tag for its default template, else the only one it has ready
-  # (sandboxd's `resolveTemplate`).
-  defp current_template_tags(template) do
+  # The template a node gives a new sandbox of `template`: its configured
+  # default tag for its default template, else the only one it has ready
+  # (sandboxd's `resolveTemplate`), with the rootfs source the node reports
+  # for it. A node only reports a source when its guests boot through the
+  # tools drive, which is what lets a snapshot of an older tag of the same
+  # source boot the current guest binaries (`CreateArgs.RootfsSource`).
+  defp current_templates(template) do
     Nodes.connected_nodes()
     |> Enum.flat_map(fn node ->
       configured = Map.get(node, :default_template_tag)
 
+      ready =
+        for %{name: ^template, ready: true, tag: tag} = info <- Map.get(node, :templates, []), is_binary(tag), do: info
+
       if Map.get(node, :default_template) == template and is_binary(configured) do
-        [configured]
+        [Enum.find(ready, %{tag: configured}, &(&1.tag == configured))]
       else
-        for %{name: ^template, ready: true, tag: tag} <- Map.get(node, :templates, []), is_binary(tag), do: tag
+        ready
       end
     end)
+    |> Enum.map(&%{tag: &1.tag, rootfs_source: Map.get(&1, :rootfs_source)})
     |> Enum.uniq()
+  end
+
+  @doc """
+  The rootfs source the node `node_name` reports for `template` at `tag`, or
+  nil.
+  """
+  def rootfs_source(node_name, template, tag) do
+    with %{} = node <- Enum.find(Nodes.connected_nodes(), &(&1.name == node_name)),
+         %{rootfs_source: source} when is_binary(source) <-
+           Enum.find(Map.get(node, :templates, []), &(Map.get(&1, :name) == template and Map.get(&1, :tag) == tag)) do
+      source
+    else
+      _ -> nil
+    end
   end
 
   @doc """
@@ -273,6 +295,7 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
       node_name: node_name,
       template: sandbox.template,
       template_tag: sandbox.template_tag,
+      rootfs_source: rootfs_source(node_name, sandbox.template, sandbox.template_tag),
       workspace_gb: sandbox.workspace_gb,
       platform: sandbox.platform,
       last_used_at: now()

@@ -126,7 +126,13 @@ workflow code runs in the guest. Never expose host credentials or masters.
   comes from ConfigMaps labelled
   `tuist.dev/upcoming-runner-images=true`, keyed `<xcode>.<variant>`, which
   the `announce` job of `runner-image-release.yml` writes into canary and
-  production as the release publishes each image. A deploy holds each pool
+  production as the release publishes each image
+  (`.github/scripts/runner-image-announce.sh`). A key the release has not
+  resolved yet keeps its current image: the GC (`expectedSet`) treats a
+  staged golden no announcement names as superseded and deletes it. Staging
+  pulls run in the background with a 3-hour deadline instead of the hour a
+  Pod's pull gets, and hold the host's single pull slot while they run. A
+  deploy holds each pool
   on its current image until every Ready, schedulable Node holding the
   current image's golden label also
   holds the new one (`.github/scripts/runner-image-staging-gate.sh`, run by
@@ -278,7 +284,10 @@ workflow code runs in the guest. Never expose host credentials or masters.
   creation. Count remaining growth for running VMs and recover it from journals.
   Master prefetch runs one download at a time from a bounded, deduplicated queue:
   masters a job asked for but did not get within its 25 seconds first, then the
-  custom HEADs the server places on this host (free space only, no eviction),
+  custom HEADs the server places on this host (free space, plus the room of idle
+  masters of lineages that listing leaves out: `ListMasters` records it and
+  `Unlisted` reports it to both custom and checkout pressure eviction, which take
+  those first),
   in the server's order: `prewarm` (idle volumes several workflow runs used this week)
   before `recent`. `tuist_runner_cache_volume_prefetched_bytes_total{reason}` adds
   the saved head's used bytes for each installed master (`job`, `refresh` for a

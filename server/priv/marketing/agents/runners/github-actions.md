@@ -20,6 +20,8 @@ Connect your GitHub organization to Tuist, then point `runs-on` at a Tuist [prof
 
 No runner agent to install. Accounts start with `tuist-macos` and `tuist-linux` profiles; see the [GitHub Actions guide](/en/docs-markdown/guides/features/runners/ci-providers/github-actions) for the full setup.
 
+The example uses an Xcode workflow, but runners do not require Xcode or Tuist-generated projects. Keep your existing Gradle, Bazel, Cargo/Rust or Mix/Elixir build commands and choose a compatible Linux or macOS profile. Install the toolchain and dependencies your workflow needs; changing `runs-on` does not configure them or enable remote caching automatically. The [build-system guides](/marketing-markdown/build-systems) describe the separate cache, build-reporting and test integrations.
+
 ## How it differs from GitHub-hosted runners
 
 - **A build cache shared beyond CI.** Runners share the [Tuist cache](/marketing-markdown/cache) with developer machines and coding agents.
@@ -28,7 +30,7 @@ No runner agent to install. Accounts start with `tuist-macos` and `tuist-linux` 
 
 ## macOS runner rates compared
 
-Rates checked on **2026-11-26** from GitHub's [runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing) and [larger runner](https://docs.github.com/en/actions/reference/runners/larger-runners) references and Tuist's [pricing page](/pricing). The pricing page has the current Tuist rates.
+Rates checked on **2026-12-03** from GitHub's [runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing) and [larger runner](https://docs.github.com/en/actions/reference/runners/larger-runners) references and Tuist's [pricing page](/pricing). The pricing page has the current Tuist rates.
 
 | Runner | CPU and memory | Per minute |
 | --- | --- | --- |
@@ -42,7 +44,7 @@ A per-minute rate is only part of the bill. A job that reuses cached outputs run
 
 ## Sources and review
 
-Sources checked on **2026-11-26**. Written by Tuist from its own documentation and the provider's public documentation; not an independent benchmark. Primary sources: [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners), [larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners), [Actions runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing), [dependency caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), and the Tuist [GitHub Actions setup guide](/en/docs-markdown/guides/features/runners/ci-providers/github-actions).
+Sources checked on **2026-12-03**. Written by Tuist from its own documentation and the provider's public documentation; not an independent benchmark. Primary sources: [GitHub-hosted runners](https://docs.github.com/en/actions/concepts/runners/github-hosted-runners), [larger runners](https://docs.github.com/en/actions/reference/runners/larger-runners), [Actions runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing), [dependency caching](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching), and the Tuist [GitHub Actions setup guide](/en/docs-markdown/guides/features/runners/ci-providers/github-actions).
 
 ## Further reading
 
@@ -64,6 +66,10 @@ The `tuist-` prefix plus a profile name, such as `tuist-macos`, `tuist-linux`, o
 ### Can we keep some jobs on GitHub-hosted runners?
 
 Yes. Each job chooses its runner through `runs-on`, so you can move one job at a time.
+
+### How should we evaluate a move?
+
+Run the same commit and commands on the existing runner and a compatible Tuist profile. Record queue time, setup, build and test duration, failures and retries, and the total charges for all jobs. Include cache warming, transfers, Tuist usage and remaining GitHub costs under your actual allowances; the rate table alone does not establish a saving. See the [CI cost guide](/marketing-markdown/solutions/ci-costs) for the full measurement method.
 
 ### Do Linux runners support Android emulators?
 

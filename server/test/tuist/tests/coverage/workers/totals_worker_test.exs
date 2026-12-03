@@ -78,6 +78,37 @@ defmodule Tuist.Tests.Coverage.Workers.TotalsWorkerTest do
     assert [%{report_shards: [1], report_inserted_at: [^other_shard_at]}] = totals(run.test_run_id)
   end
 
+  test "snoozes when the replicas don't confirm the totals' quorum in time, then publishes", %{project: project} do
+    {key, run} = run_row(project)
+    Inserts.record("coverage_files", key, project.id, ~N[2026-11-24 10:00:00.000001])
+    TotalsWorker.publish(run, 0, NaiveDateTime.utc_now(), 0)
+    [job] = all_enqueued(worker: TotalsWorker)
+
+    Evidence.record(%{id: run.test_run_id, project_id: project.id, git_commit_sha: "c1"}, %{
+      paths: ["Sources/A.swift"],
+      scopes: [%{kind: "test", module: "App", suite: "", name: "testA()", files: [0]}]
+    })
+
+    # The replica that took the row keeps it; the others didn't confirm it.
+    Mimic.stub(IngestRepo, :insert_all, &Mimic.call_original(IngestRepo, :insert_all, [&1, &2, &3]))
+
+    Mimic.expect(IngestRepo, :insert_all, fn CoverageRun, rows, opts ->
+      Mimic.call_original(IngestRepo, :insert_all, [CoverageRun, rows, opts])
+
+      raise Ch.Error,
+        code: 319,
+        message: "Unknown quorum status. Reason: Timeout while waiting for quorum. (UNKNOWN_STATUS_OF_INSERT)"
+    end)
+
+    assert perform_job(TotalsWorker, job.args) == {:snooze, 5}
+    refute Repo.one(from(i in Insert, where: i.key == ^key, select: i.synced_at))
+    refute_enqueued(worker: CommitWorker, args: %{project_id: project.id, git_commit_sha: "c1"})
+
+    assert perform_job(TotalsWorker, job.args) == :ok
+    assert Repo.one(from(i in Insert, where: i.key == ^key, select: i.synced_at))
+    assert_enqueued(worker: CommitWorker, args: %{project_id: project.id, git_commit_sha: "c1"})
+  end
+
   test "publishes nothing for a report a newer report of the same shard replaced", %{project: project} do
     {key, run} = run_row(project)
     reported_at = NaiveDateTime.utc_now()

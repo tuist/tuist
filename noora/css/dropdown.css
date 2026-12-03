@@ -3,29 +3,14 @@
    each selector's own specificity, so dropdowns style exactly as before. */
 .noora-dropdown,
 .noora-menu[data-trigger="dropdown"] {
-  --noora-dropdown-default-background: light-dark(
-    var(--noora-neutral-light-50),
-    var(--noora-neutral-dark-1100)
-  );
-  --noora-dropdown-disabled-background: light-dark(
-    var(--noora-neutral-light-100),
-    var(--noora-neutral-dark-1000)
-  );
-  --noora-dropdown-disabled-label: light-dark(
-    var(--noora-neutral-light-600),
-    var(--noora-neutral-dark-600)
-  );
-  --noora-dropdown-disabled-secondary-text: light-dark(
-    var(--noora-neutral-light-500),
-    var(--noora-neutral-dark-500)
-  );
-
   display: flex;
   position: relative;
   flex-direction: column;
   gap: var(--noora-spacing-3);
 
-  & [data-part="trigger"] {
+  /* The icon-only dropdown's trigger is a Noora secondary Button and keeps
+     the button's own styles; `:where` leaves the specificity unchanged. */
+  & [data-part="trigger"]:not(:where(.noora-button)) {
     display: flex;
     align-items: center;
     gap: var(--noora-spacing-4);
@@ -34,10 +19,31 @@
     box-shadow: var(--noora-button-border-secondary);
     border: 0;
     border-radius: var(--noora-radius-3);
+    /* The secondary Button's backgrounds: its resting one at rest and while
+       open, its hover one under the pointer, and its disabled one. */
     background: var(--noora-button-background-secondary);
     padding: var(--noora-spacing-3) var(--noora-spacing-4);
     color: var(--noora-surface-label-primary);
     font: var(--noora-font-body-medium);
+
+    /* The hover background fades in over the resting one, under the label
+       and icons, as on Button: a gradient can't animate into another, a
+       layer's opacity can. It starts 1px down so the top highlight, an inset
+       shadow painted under it, stays visible. */
+    position: relative;
+    isolation: isolate;
+
+    &::before {
+      position: absolute;
+      inset: 1px 0 0;
+      z-index: -1;
+      opacity: 0;
+      transition: opacity 150ms var(--noora-ease-hover);
+      pointer-events: none;
+      border-radius: inherit;
+      background: var(--noora-button-background-secondary-hover);
+      content: "";
+    }
 
     &[data-icon-only] {
       box-sizing: content-box;
@@ -61,6 +67,7 @@
     & [data-part="label-wrapper"] {
       display: flex;
       flex-grow: 1;
+      align-items: center;
       gap: var(--noora-spacing-3);
     }
 
@@ -78,34 +85,42 @@
       box-shadow: var(--noora-button-border-disabled);
 
       & [data-part="icon"] {
-        color: var(--noora-dropdown-disabled-secondary-text);
+        color: var(--noora-surface-label-disabled);
       }
 
       & [data-part="label"] {
-        color: var(--noora-dropdown-disabled-label);
+        color: var(--noora-surface-label-disabled);
       }
 
       & [data-part="secondary-text"] {
-        color: var(--noora-dropdown-disabled-secondary-text);
+        color: var(--noora-surface-label-disabled);
       }
 
       & [data-part="indicator"] {
-        color: var(--noora-dropdown-disabled-label);
+        color: var(--noora-surface-label-disabled);
       }
     }
 
-    &:hover {
-      background: var(--noora-button-background-secondary-hover);
+    &:not(:disabled):hover {
       box-shadow: var(--noora-button-border-secondary);
+
+      &::before {
+        opacity: 1;
+      }
     }
 
-    &:focus-visible {
-      background: var(--noora-button-background-secondary-hover);
+    &[data-state="open"]:not(:disabled)::before {
+      opacity: 0;
+    }
+
+    /* No ring when the trigger was focused after a click (see
+       Dropdown.js). */
+    &:focus-visible:not([data-pointer-focus]) {
       box-shadow: var(--noora-button-border-focus);
     }
   }
 
-  &[data-size="medium"] [data-part="trigger"] {
+  &[data-size="medium"] [data-part="trigger"]:not(:where(.noora-button)) {
     font: var(--noora-font-body-small);
     border-radius: var(--noora-radius-2);
     gap: var(--noora-spacing-3);
@@ -158,9 +173,42 @@
     }
   }
 
-  html[data-theme="dark"] & [data-part="trigger"]:hover {
+  /* The dark hover border outranks the rules above, so it leaves a keyboard
+     focus ring, and a disabled trigger's border, in place. */
+  html[data-theme="dark"]
+    &
+    [data-part="trigger"]:not(:where(.noora-button)):not(:disabled):hover:not(
+      :focus-visible:not([data-pointer-focus])
+    ) {
     box-shadow: var(--noora-button-border-secondary-hover);
   }
+}
+
+/* The dropdown's trigger, which Select shares; Menu keeps the rules above.
+   Its icon and chevron are 16px at both sizes. The shared rules take the
+   specificity of `.noora-menu[data-trigger]`, so these name the trigger to
+   win after them. */
+.noora-dropdown [data-part="trigger"] {
+  & [data-part="label-wrapper"] > [data-part="icon"] {
+    width: var(--noora-icon-size-medium);
+    height: var(--noora-icon-size-medium);
+  }
+
+  & [data-part="indicator"] {
+    color: var(--noora-surface-label-tertiary);
+
+    & > div {
+      width: var(--noora-icon-size-medium);
+      height: var(--noora-icon-size-medium);
+    }
+  }
+}
+
+/* The icon-only trigger, a Noora Button, leaves its focus ring off after a
+   click too (see Dropdown.js). */
+.noora-dropdown
+  > .noora-button[data-part="trigger"][data-pointer-focus]:focus-visible {
+  box-shadow: var(--noora-button-border-secondary);
 }
 
 .noora-inline-dropdown {
@@ -175,8 +223,25 @@
     box-shadow: var(--noora-border-small-default);
     border: 0;
     border-radius: var(--noora-radius-2);
-    background: transparent;
+    /* As Dropdown's trigger: primary at rest and while open, secondary
+       under the pointer, tertiary when disabled (after the sizes). */
+    background: var(--noora-surface-background-primary);
     padding: var(--noora-spacing-1) var(--noora-spacing-2);
+    transition: background 150ms var(--noora-ease-hover);
+
+    &:hover {
+      background: var(--noora-surface-background-secondary);
+    }
+
+    &[data-state="open"] {
+      background: var(--noora-surface-background-primary);
+    }
+
+    /* No ring when the trigger was focused after a click (see
+       Dropdown.js). */
+    &:focus-visible:not([data-pointer-focus]) {
+      box-shadow: var(--noora-button-border-focus);
+    }
 
     & > [data-part="label"] {
       color: var(--noora-surface-label-secondary);
@@ -194,9 +259,10 @@
       }
     }
 
+    /* The chevron sits a step behind the label and icon, as on Dropdown. */
     & [data-part="indicator"] {
       display: inline-flex;
-      color: var(--noora-surface-label-secondary);
+      color: var(--noora-surface-label-tertiary);
 
       & > div {
         display: inline-flex;
@@ -226,7 +292,6 @@
       gap: var(--noora-spacing-3);
       box-shadow: var(--noora-button-border-secondary);
       border-radius: var(--noora-radius-3);
-      background: var(--noora-button-background-secondary);
       padding: var(--noora-spacing-3);
 
       & > [data-part="label"] {
@@ -247,96 +312,102 @@
       }
 
       &:hover {
-        background: var(--noora-button-background-secondary-hover);
         box-shadow: var(--noora-button-border-secondary);
       }
 
-      &:focus-visible {
-        background: var(--noora-button-background-secondary-hover);
+      &:focus-visible:not([data-pointer-focus]) {
         box-shadow: var(--noora-button-border-focus);
       }
     }
 
-    html[data-theme="dark"] & > [data-part="trigger"]:hover {
+    html[data-theme="dark"]
+      &
+      > [data-part="trigger"]:hover:not(
+        :focus-visible:not([data-pointer-focus])
+      ) {
       box-shadow: var(--noora-button-border-secondary-hover);
     }
   }
+
+  /* After the sizes, so a disabled trigger keeps these colors at either
+     size and under the pointer. */
+  &[data-size] > [data-part="trigger"]:disabled {
+    cursor: not-allowed;
+    background: var(--noora-surface-background-tertiary);
+
+    & > [data-part="label"],
+    & > [data-part="icon"],
+    & [data-part="indicator"] {
+      color: var(--noora-surface-label-disabled);
+    }
+  }
+
+  html[data-theme="dark"]
+    &[data-size="large"]
+    > [data-part="trigger"]:disabled:hover {
+    box-shadow: var(--noora-button-border-secondary);
+  }
+}
+
+/* Every dropdown's list is Noora.Menu's panel (menu.css) with Menu's items.
+   It keeps this class so pages that style `.noora-dropdown-content` still
+   reach it, and takes the search parts below. */
+/* Select's list, like a native select's, is as wide as its trigger. */
+.noora-dropdown:not(.noora-menu)
+  > [data-part="positioner"]
+  > .noora-dropdown-content {
+  width: 100%;
+  max-width: none;
 }
 
 .noora-dropdown-content {
-  /* Default state is hidden to prevent layout shifts */
-  display: none;
-  flex-direction: column;
-  justify-content: center;
-  align-items: flex-start;
-  align-self: stretch;
-  z-index: var(--noora-z-index-10);
+  /* Zag copies this layer to the positioner, so the open list paints over
+     later controls in Select and Filter too, which menu.css doesn't reach. */
+  z-index: var(--noora-z-index-12);
+  /* The list takes focus when it opens; the highlighted item shows where
+     the keyboard is, so the list itself draws no ring. */
   outline: none;
-  box-shadow: var(--noora-border-medium);
-  border-radius: var(--noora-radius-4);
-  background: var(--noora-surface-background-primary);
-  width: 100%;
-  overflow-y: auto;
-  scrollbar-color: light-dark(
-      var(--noora-neutral-light-600),
-      var(--noora-neutral-dark-600)
-    )
-    transparent;
-  scrollbar-width: thin;
 
-  &[data-state="open"] {
-    display: block;
-  }
-
+  /* The search is a Text input like the date picker's typed-range field,
+     at 12px. Its border sits 4px inside the panel on the top and sides,
+     like the items' highlight, with the 6px corners that keep it concentric
+     with the panel's 10px ones, and 4px above the items. The border is a
+     1px shadow outside the box, so the box is inset 1px more and rounds 1px
+     less. */
   & [data-part="search"] {
     position: relative;
     z-index: var(--noora-z-index-1);
-    padding: var(--noora-spacing-2) var(--noora-spacing-2) 0;
+    padding: 1px calc(var(--noora-spacing-2) + 1px)
+      calc(var(--noora-spacing-2) + 1px);
 
     & [data-part="search-input"] {
-      width: 100%;
       box-sizing: border-box;
+      outline: none;
+      box-shadow: var(--noora-border-small-default);
       border: 0;
-      border-bottom: 1px solid
-        light-dark(
-          var(--noora-neutral-light-300),
-          var(--noora-neutral-dark-900)
-        );
-      border-radius: 0;
-      background: transparent;
-      padding: var(--noora-spacing-2) var(--noora-spacing-2)
-        var(--noora-spacing-3);
+      border-radius: calc(var(--noora-radius-3) - 1px);
+      background: var(--noora-surface-background-primary);
+      padding: var(--noora-spacing-3) var(--noora-spacing-4);
+      width: 100%;
       color: var(--noora-surface-label-primary);
       font: var(--noora-font-body-small);
-      outline: none;
 
       &::placeholder {
-        color: var(--noora-surface-label-secondary);
+        color: var(--noora-surface-label-tertiary);
+      }
+
+      &:focus {
+        box-shadow: var(--noora-border-small-focus);
       }
     }
   }
 
-  & [data-part="items"] {
-    align-self: stretch;
-    padding: var(--noora-spacing-2);
-    max-height: 15rem;
-    overflow-y: auto;
-    /* An item scrolled to keeps the list's own padding from its edge. */
-    scroll-padding-block: var(--noora-spacing-2);
-    scrollbar-color: light-dark(
-        var(--noora-neutral-light-600),
-        var(--noora-neutral-dark-600)
-      )
-      transparent;
-    scrollbar-width: thin;
-
-    & [data-part="search-empty"] {
-      display: block;
-      padding: var(--noora-spacing-3) var(--noora-spacing-4);
-      color: var(--noora-surface-label-secondary);
-      font: var(--noora-font-body-small);
-      text-align: center;
-    }
+  & [data-part="items"] [data-part="search-empty"] {
+    display: block;
+    padding: var(--noora-spacing-3) var(--noora-spacing-4);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-body-small);
+    text-align: center;
   }
 }
 
@@ -350,80 +421,5 @@
   & svg {
     width: var(--noora-icon-size-medium);
     height: var(--noora-icon-size-medium);
-  }
-}
-
-.noora-dropdown-item {
-  --noora-dropdown-hover-background: light-dark(
-    var(--noora-neutral-light-200),
-    var(--noora-neutral-dark-1000)
-  );
-  display: flex;
-  box-sizing: border-box;
-  align-items: center;
-  align-self: stretch;
-  cursor: pointer;
-  appearance: none;
-  border: 0;
-  border-radius: var(--noora-radius-3);
-  background: transparent;
-  width: 100%;
-  color: var(--noora-surface-label-primary);
-  font: var(--noora-font-body-medium);
-  text-align: start;
-  text-decoration: none;
-
-  & [data-part="content"] {
-    display: flex;
-    flex-grow: 1;
-    align-items: center;
-    gap: var(--noora-spacing-4);
-  }
-
-  & [data-part="body"] {
-    flex-grow: 1;
-  }
-
-  & [data-part="secondary-text"],
-  & [data-part="description"] {
-    color: var(--noora-surface-label-secondary);
-    font: var(--noora-font-body-small);
-  }
-
-  & [data-part="left-icon"],
-  & [data-part="right-icon"] {
-    display: inline-flex;
-    width: var(--noora-icon-size-large);
-    height: var(--noora-icon-size-large);
-
-    & svg {
-      width: 100%;
-      height: 100%;
-    }
-  }
-
-  & [data-part="checkbox"] {
-    display: inline-flex;
-    flex-shrink: 0;
-  }
-
-  &:hover {
-    background: var(--noora-dropdown-hover-background);
-  }
-
-  &[data-size="small"] {
-    gap: var(--noora-spacing-4);
-    padding: var(--noora-spacing-3) var(--noora-spacing-4);
-  }
-
-  &[data-size="large"] {
-    gap: var(--noora-spacing-5);
-    padding: var(--noora-spacing-4);
-
-    & [data-part="left-icon"] {
-      box-shadow: var(--noora-border-small-default);
-      border-radius: var(--noora-radius-4);
-      padding: 10px;
-    }
   }
 }

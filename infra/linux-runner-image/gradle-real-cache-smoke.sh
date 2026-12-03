@@ -19,7 +19,7 @@ export SMOKE_NONCE
 printf 'project = "%s"\n' "${SMOKE_PROJECT:?}" > tuist.toml
 cat >> build.gradle.kts <<'GRADLE'
 
-tasks.matching { it.name == "compileKotlin" || it.name == "compileTestKotlin" }.configureEach {
+tasks.matching { it.name.startsWith("compile") }.configureEach {
     inputs.property("regionalSmokeNonce", providers.environmentVariable("SMOKE_NONCE"))
 }
 GRADLE

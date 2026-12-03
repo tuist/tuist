@@ -129,6 +129,13 @@ stage_cache_grant() {
   fi
 }
 
+# The runner container's job-started hook (run-job.sh) asks the host for the
+# cache-signing grant of the job GitHub actually runs on it, which need not be
+# the one claimed here, so dispatch stages none for a GitHub job. Running the
+# runner in place (no JIT_OUTPUT_PATH) has no such hook.
+dispatch_body='{}'
+[ -n "${JIT_OUTPUT_PATH}" ] && dispatch_body='{"execution_grant":true}'
+
 while true; do
   attempt=$((attempt + 1))
   # `-f` intentionally omitted so 4xx/5xx land in $http instead of
@@ -139,7 +146,7 @@ while true; do
     --request POST \
     --header "Authorization: Bearer ${SA_TOKEN}" \
     --header "Content-Type: application/json" \
-    --data '{}' \
+    --data "${dispatch_body}" \
     "${TUIST_RUNNER_DISPATCH_URL}" 2>/dev/null) || http="000"
 
   case "${http}" in

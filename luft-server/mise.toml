@@ -1,3 +1,10 @@
 [tools]
 elixir = "1.20.5"
 erlang = "29.1.3"
+
+# Threads use remote sandboxes and runners, not Condukt's optional local NIF
+# backends, whose precompiled downloads otherwise fail the compile. CI and the
+# Dockerfile set the same values.
+[env]
+CONDUKT_MICROSANDBOX_DISABLE = "1"
+CONDUKT_BASHKIT_DISABLE = "1"

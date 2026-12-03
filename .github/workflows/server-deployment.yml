@@ -91,6 +91,9 @@ on:
       macos_runner_image_tag:
         description: Pre-built macOS 26.5 runner image tag to pin (e.g. `macos-26-5-9d343ebe`); wins over the resolved `runner-image@*` semver for that pool
         required: false
+      macos_runner_image_version:
+        description: macOS runner image release to pin every catalog pool to (e.g. `0.79.0`, a `runner-image@*` tag); wins over the newest one the commit contains. Use to ship a deploy while hosts cannot stage the newest release.
+        required: false
       capi_image_tag:
         description: Pre-built CAPI provider image tag to pin (e.g. `05057033`); wins over the resolved `capi-scaleway@*` semver. Use when a chart change adds operator flags before the provider image is released.
         required: false
@@ -394,7 +397,12 @@ jobs:
           ref: ${{ env.DEPLOY_SHA }}
           submodules: false
       - id: tag
-        run: echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "image_tag=sha-${DEPLOY_SHA:0:12}" >> "$GITHUB_OUTPUT"
+          # The ISO week: the first build each week reruns the runtime apt
+          # layer's `apt-get upgrade`, so Debian security fixes reach
+          # production within a week while that week's deploys share the layer.
+          echo "apt_cache_bust=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
       - id: buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
@@ -471,6 +479,7 @@ jobs:
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
+            APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
             MIX_ENV=prod
       - name: Wait before retrying build and push server image
         if: steps.build-push.outcome == 'failure'
@@ -493,6 +502,7 @@ jobs:
           build-args: |
             TUIST_HOSTED=1
             TUIST_VERSION=${{ steps.tag.outputs.image_tag }}
+            APT_CACHE_BUST=${{ steps.tag.outputs.apt_cache_bust }}
             MIX_ENV=prod
       - name: Export production project builds
         id: project-export
@@ -1069,6 +1079,7 @@ jobs:
       KURA_CONTROLLER_IMAGE_TAG_INPUT: ${{ inputs.kura_controller_image_tag }}
       LINUX_RUNNER_IMAGE_TAG_INPUT: ${{ inputs.linux_runner_image_tag }}
       MACOS_RUNNER_IMAGE_TAG_INPUT: ${{ inputs.macos_runner_image_tag }}
+      MACOS_RUNNER_IMAGE_VERSION_INPUT: ${{ inputs.macos_runner_image_version }}
       CAPI_IMAGE_TAG_INPUT: ${{ inputs.capi_image_tag }}
       RUNNERS_CONTROLLER_IMAGE_TAG_INPUT: ${{ inputs.runners_controller_image_tag }}
       EGRESS_TREE_AGENT_IMAGE_TAG_INPUT: ${{ inputs.egress_tree_agent_image_tag }}
@@ -1153,6 +1164,17 @@ jobs:
           }
 
           runner_image_semver="$(resolve 'runner-image@')"
+          # A pinned release keeps the pools on images their hosts hold when
+          # they cannot stage the newest one; the staging gate then finds
+          # nothing to move.
+          if [ -n "${MACOS_RUNNER_IMAGE_VERSION_INPUT:-}" ]; then
+            if ! git rev-parse -q --verify "refs/tags/runner-image@${MACOS_RUNNER_IMAGE_VERSION_INPUT}" >/dev/null; then
+              echo "::error::runner-image@${MACOS_RUNNER_IMAGE_VERSION_INPUT} is not a tag."
+              exit 1
+            fi
+            echo "Pinning macOS runner images to runner-image@${MACOS_RUNNER_IMAGE_VERSION_INPUT} instead of ${runner_image_semver:-none}."
+            runner_image_semver="$MACOS_RUNNER_IMAGE_VERSION_INPUT"
+          fi
 
           {
             echo "XCRESULT_PROCESSOR_TAG=$(resolve 'xcresult-processor-image@' 'tuist/tuist-xcresult-processor')"
@@ -1246,6 +1268,20 @@ jobs:
           API="$(kubectl config view --minify --raw -o jsonpath='{.clusters[0].cluster.server}')"
           echo "Reaching apiserver at $API"
           kubectl --request-timeout=10s get --raw /version >/dev/null
+      - name: Check the server's trusted proxies resolve
+        # The server believes forwarding headers only from the ingress Pods
+        # that `server.trustedProxies` names through a platform-chart Service.
+        # Without that Service it trusts no proxy and every client shares one
+        # rate-limit budget, so refuse the deploy instead. Restoring an older
+        # platform revision (`staging_platform_revision`) can remove it.
+        # Rolling back to a commit from before this check skips it: that
+        # commit's server trusts any private peer and names no proxies.
+        run: |
+          preflight=.github/scripts/trusted-proxies-preflight.sh
+          [ -x "$preflight" ] || exit 0
+          "$preflight" \
+            "$HELM_CHART_PATH/values-managed-common.yaml" \
+            "$HELM_CHART_PATH/values-managed-${{ inputs.environment }}.yaml"
       - name: Hold runner pools on images their hosts have not staged
         # A runner image release announces its images and the macOS hosts
         # pull them in the background (infra/tart-kubelet/AGENTS.md). Until
@@ -1257,7 +1293,13 @@ jobs:
         # predating the gate has none.
         # Canary qualifies the release, as for Linux: it waits for staging,
         # never accepts the announcement's age, and fails closed, so runners
-        # acceptance runs on the images production will move to.
+        # acceptance runs on the images production will move to. It waits
+        # until 90 minutes after each image's announcement, not 30 minutes
+        # from its own start: on 2026-12-03 a rack host needed over an hour
+        # to pull runner-image 0.80.0's rebuilt bundles, and four cascade
+        # runs failed here meanwhile. A line a newer release announced
+        # another image for keeps its image (the gate holds it), and the
+        # deploy that carries the newer release qualifies that one.
         id: macos-images
         if: env.RUNNER_IMAGE_DIGESTS != ''
         env:
@@ -1266,27 +1308,61 @@ jobs:
           set -euo pipefail
           gate=.github/scripts/runner-image-staging-gate.sh
           stacked="${RUNNER_IMAGE_STACKED_DIGESTS:-"{}"}"
-          echo "macos_runner_images=$(jq -cn --argjson a "$RUNNER_IMAGE_DIGESTS" --argjson b "$stacked" \
-            '[$a, $b | .[] | "ghcr.io/tuist/tuist-runner@" + .] | unique')" >> "$GITHUB_OUTPUT"
+          # The images runners acceptance accepts: on canary, the ones the
+          # gate let it move to, elsewhere the release's.
+          images() {
+            echo "macos_runner_images=$(jq -cn --argjson a "$1" --argjson b "$2" \
+              '[$a, $b | .[] | "ghcr.io/tuist/tuist-runner@" + .] | unique')" >> "$GITHUB_OUTPUT"
+          }
+          if [ "$TARGET_ENVIRONMENT" != canary ] || [ ! -x "$gate" ]; then
+            images "$RUNNER_IMAGE_DIGESTS" "$stacked"
+          fi
           [ -x "$gate" ] || exit 0
           if [ "$TARGET_ENVIRONMENT" = canary ]; then
-            want="$(jq -cn --argjson digests "$RUNNER_IMAGE_DIGESTS" --argjson stacked "$stacked" '{digests: $digests, stacked: $stacked}')"
-            deadline=$((SECONDS + 1800))
-            until gated="$(RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS=31536000 "$gate" "$RUNNER_IMAGE_DIGESTS" "$stacked")" && [ "$gated" = "$want" ]; do
-              if [ "$SECONDS" -ge "$deadline" ]; then
-                echo "::error::Canary's macOS hosts have not staged the release's runner images within 30 minutes; refusing to qualify old images."
+            # A gate that cannot read the cluster gets 30 minutes.
+            give_up=$((SECONDS + 1800))
+            while :; do
+              if gated="$(RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS=31536000 "$gate" "$RUNNER_IMAGE_DIGESTS" "$stacked")"; then
+                [ "$(jq '.staging | length' <<< "$gated")" -eq 0 ] && break
+                give_up=$((SECONDS + $(jq '[.staging[]] | max' <<< "$gated") + 5400 - $(date -u +%s)))
+              fi
+              if [ "$SECONDS" -ge "$give_up" ]; then
+                echo "::error::Canary's macOS hosts have not staged the release's runner images within 90 minutes of their announcement; refusing to qualify old images."
                 exit 1
               fi
               sleep 30
             done
-            exit 0
-          fi
-          if ! gated="$("$gate" "$RUNNER_IMAGE_DIGESTS" "$stacked")"; then
+            images "$(jq -c .digests <<< "$gated")" "$(jq -c .stacked <<< "$gated")"
+          elif ! gated="$("$gate" "$RUNNER_IMAGE_DIGESTS" "$stacked")"; then
             echo "::warning::Could not check which runner images the hosts have staged; moving the pools to the release's images."
             exit 0
           fi
           echo "RUNNER_IMAGE_DIGESTS=$(jq -c .digests <<< "$gated")" >> "$GITHUB_ENV"
           echo "RUNNER_IMAGE_STACKED_DIGESTS=$(jq -c .stacked <<< "$gated")" >> "$GITHUB_ENV"
+      - name: Roll staged runner images out to flagged accounts first
+        # Production only: staging and canary move at once, and canary's
+        # runners acceptance qualifies the release. A line the deploy would
+        # move keeps its pools on the image they run, and the staged release
+        # image becomes the line's candidate pool, which only accounts on
+        # `runner_image_candidate_rollout` dispatch to. A deploy two hours
+        # later promotes it (.github/scripts/runner-image-candidates.sh). A
+        # script that cannot read or write the cluster moves the pools as
+        # before, and a checkout predating it has none.
+        if: env.RUNNER_IMAGE_DIGESTS != '' && inputs.environment == 'production' && inputs.macos_runner_image_tag == ''
+        run: |
+          set -euo pipefail
+          script=.github/scripts/runner-image-candidates.sh
+          [ -x "$script" ] || exit 0
+          if ! out="$("$script" "$RUNNER_IMAGE_DIGESTS" "${RUNNER_IMAGE_STACKED_DIGESTS:-"{}"}")"; then
+            echo "::warning::Could not read or record runner image candidates; moving the pools to the release's images for every account."
+            exit 0
+          fi
+          {
+            echo "RUNNER_IMAGE_DIGESTS=$(jq -c .digests <<< "$out")"
+            echo "RUNNER_IMAGE_STACKED_DIGESTS=$(jq -c .stacked <<< "$out")"
+            echo "RUNNER_IMAGE_CANDIDATE_DIGESTS=$(jq -c .candidates <<< "$out")"
+            echo "RUNNER_IMAGE_CANDIDATE_STACKED_DIGESTS=$(jq -c .candidates_stacked <<< "$out")"
+          } >> "$GITHUB_ENV"
       - name: Render the server image pre-pull
         # The migration Job and every server Pod the rollout replaces one at a
         # time otherwise start by pulling the new image on their node (22-40s
@@ -1656,6 +1732,16 @@ jobs:
               echo "Pinning runnersFleet.runnerImageStackedDigests.$xcode=$digest"
             done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$RUNNER_IMAGE_STACKED_DIGESTS")
           fi
+          for map in CANDIDATE CANDIDATE_STACKED; do
+            var="RUNNER_IMAGE_${map}_DIGESTS"
+            [ -n "${!var:-}" ] || continue
+            key="runnerImageCandidateDigests"
+            [ "$map" = CANDIDATE ] || key="runnerImageCandidateStackedDigests"
+            while IFS=$'\t' read -r line digest; do
+              image_sets+=(--set-string "runnersFleet.${key}.${line//./\\.}=$digest")
+              echo "Pinning runnersFleet.${key}.$line=$digest"
+            done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "${!var}")
+          done
           if [ -n "${RUNNER_IMAGE_PREBOOTED_SIMULATORS:-}" ] && [ "$RUNNER_IMAGE_PREBOOTED_SIMULATORS" != '{}' ]; then
             image_sets+=(--set-json "runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS")
             echo "Setting runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS"
@@ -1706,6 +1792,12 @@ jobs:
                 "ghcr.io/tuist/tuist-linux-runner@${sidecar_digest}"
             else
               echo "::warning::No ${linux_runner_image_version}-sidecar Linux runner image; runner sidecars run each pool's image this deploy."
+            fi
+            # The runner agent for pools whose job image Tuist did not
+            # build. Without it those pools are not rendered.
+            if agent_digest="$(.github/scripts/ghcr-manifest-digest.sh tuist/tuist-linux-runner "${linux_runner_image_version}-agent" 2>/dev/null)"; then
+              add_set "runnersFleetLinux.agentImage" \
+                "ghcr.io/tuist/tuist-linux-runner@${agent_digest}"
             fi
           fi
 

@@ -102,6 +102,18 @@ config :tuist,
        System.get_env("TUIST_NETWORK_TRUSTED_INSIGHTS_ACCESS", System.get_env("TUIST_NETWORK_TRUSTED_REPORT_PUBLISHING")) ==
          "true"
 
+for {variable, key} <- [
+      {"TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES", :network_trusted_insights_max_body_bytes},
+      {"TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER", :network_trusted_insights_limit_multiplier}
+    ],
+    value = System.get_env(variable),
+    value not in [nil, ""] do
+  case Integer.parse(value) do
+    {integer, ""} when integer > 0 -> config :tuist, key, integer
+    _ -> raise "#{variable} must be a positive integer, got: #{inspect(value)}"
+  end
+end
+
 config :tuist, :runner_linux_cache_volumes, System.get_env("TUIST_RUNNER_LINUX_CACHE_VOLUMES") == "true"
 config :tuist, :runner_macos_cache_volumes, System.get_env("TUIST_RUNNER_MACOS_CACHE_VOLUMES") == "true"
 

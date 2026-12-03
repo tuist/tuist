@@ -7,6 +7,7 @@ defmodule LuftServer.Threads.MCPTest do
 
   alias Ecto.Adapters.SQL.Sandbox
   alias LuftServer.Agents.Lease
+  alias LuftServer.MCPServers
   alias LuftServer.MCPServers.Server
   alias LuftServer.Repo
   alias LuftServer.Sessions
@@ -97,12 +98,15 @@ defmodule LuftServer.Threads.MCPTest do
   end
 
   test "public servers discover and call tools without an Authorization header", ctx do
-    Repo.insert!(%Server{
-      owner: "user:12",
-      name: "Public",
-      url: "https://public.example/mcp",
-      auth_method: "none"
-    })
+    server =
+      Repo.insert!(%Server{
+        owner: "user:12",
+        name: "Public",
+        url: "https://public.example/mcp",
+        auth_method: "none"
+      })
+
+    :ok = MCPServers.share("12", "user:12", server.id, ctx.thread.id)
 
     test = self()
 
@@ -150,6 +154,41 @@ defmodule LuftServer.Threads.MCPTest do
                    mcp_server_host: c.mcp_server_host
                  }
              )
+  end
+
+  test "in a thread with participants, the author's own server waits until they share it",
+       ctx do
+    mine = unshared_mcp_server("user:12", "Mine", "https://mine.example/mcp")
+    unshared_mcp_server("account:21", "Team", "https://team.example/mcp")
+    # Shared by its owner, who isn't the one whose message runs.
+    owners = unshared_mcp_server("user:11", "Owner's", "https://owner.example/mcp")
+    :ok = MCPServers.share("11", "user:11", owners.id, ctx.thread.id)
+    test = self()
+
+    mcp(fn conn, _method, _params ->
+      send(test, {:host, conn.host})
+      nil
+    end)
+
+    offered = fn ->
+      assert {:ok, _tools, []} = MCP.discover(ctx.thread, ctx.message, ctx.run)
+      hosts = collect_hosts([])
+      hosts |> Enum.uniq() |> Enum.sort()
+    end
+
+    assert offered.() == ["team.example"]
+
+    :ok = MCPServers.share("12", "user:12", mine.id, ctx.thread.id)
+    assert offered.() == ["mine.example", "team.example"]
+
+    :ok = MCPServers.unshare("12", "user:12", mine.id, ctx.thread.id)
+    assert offered.() == ["team.example"]
+
+    # In a thread only its author takes part in, their own servers are offered
+    # without sharing, as before.
+    Repo.delete_all(Participant)
+    Repo.update_all(Thread, set: [owner_id: 12, owner_session_id: ctx.author.id])
+    assert offered.() == ["mine.example", "team.example"]
   end
 
   test "only the author's own servers and the thread account's are offered", ctx do
@@ -374,9 +413,21 @@ defmodule LuftServer.Threads.MCPTest do
     assert [%{status: "completed"}] = Repo.all(ToolCall)
   end
 
+  # The setup's thread has a participant, so a person's own server reaches
+  # its runs only once shared with it; this shares it, as its owner would.
   defp mcp_server(owner, name \\ "Profile", url \\ "https://mcp.example/mcp") do
-    Repo.insert!(%Server{owner: owner, name: name, url: url, access_token: "mcp-token"})
+    server = unshared_mcp_server(owner, name, url)
+
+    with "user:" <> sub <- owner,
+         [thread_id] <- Repo.all(from t in Thread, select: t.id) do
+      :ok = MCPServers.share(sub, owner, server.id, thread_id)
+    end
+
+    server
   end
+
+  defp unshared_mcp_server(owner, name, url),
+    do: Repo.insert!(%Server{owner: owner, name: name, url: url, access_token: "mcp-token"})
 
   # A Streamable HTTP MCP server listing `tools`. `handler` answers any
   # method it returns a result or a conn for; nil falls back to the defaults.
@@ -441,6 +492,14 @@ defmodule LuftServer.Threads.MCPTest do
       })
 
     session
+  end
+
+  defp collect_hosts(hosts) do
+    receive do
+      {:host, host} -> collect_hosts([host | hosts])
+    after
+      0 -> hosts
+    end
   end
 
   defp metadata(builtin \\ true),

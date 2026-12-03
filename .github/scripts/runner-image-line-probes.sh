@@ -20,9 +20,11 @@ deadline=$(($(date +%s) + ${PROBE_MINUTES:-50} * 60))
 gh workflow run runner-image-line-probes.yml --repo "${GITHUB_REPOSITORY}" --ref "${REF:-main}" \
   -f environment="${ENVIRONMENT}" -f lines="$(jq -c . <<< "${LINES}")" -f correlation_id="${correlation}"
 
+# Not filtered by event: GitHub's event-filtered run list can lag new runs by
+# minutes, longer than this wait. The correlation id alone is unique.
 run_id=""
 for _ in $(seq 1 36); do
-  run_id="$(gh_retry gh run list --repo "${GITHUB_REPOSITORY}" --workflow runner-image-line-probes.yml --event workflow_dispatch \
+  run_id="$(gh_retry gh run list --repo "${GITHUB_REPOSITORY}" --workflow runner-image-line-probes.yml \
     --limit 30 --json databaseId,displayTitle \
     --jq "[.[] | select(.displayTitle | contains(\"${correlation}\"))][0].databaseId // empty")"
   [ -n "${run_id}" ] && break

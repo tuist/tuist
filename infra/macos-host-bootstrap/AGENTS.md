@@ -73,8 +73,22 @@ removes all but the account.
   decided them. The step is best-effort: both paths log the error (`host ssh
   not installed` in the operator's log) and carry on, because diagnostic
   access must never fail a bootstrap or a tart-kubelet roll. A failed host
-  retries on the next HostConfigHash change. Never add a `Match` block to the
-  drop-in.
+  retries on the next HostConfigHash change. The drop-in's one `Match` block
+  is tuist-diag's (no `authorized_keys`, no forwarding) and ends with `Match
+  all`; the install fails if the admin's `sshd -T` changes, so the stock
+  config after the `Include` keeps applying to everyone else.
+- Nothing of tuist-diag's outlives the grant: its home is root's and
+  recreated empty, cron and at deny it where `/private/var/at` lets a root
+  SSH shell write (the rack hosts refuse it, and the install carries on), and
+  `dev.tuist.diag-guard` reloads the
+  `com.apple/tuist.diag` pf anchor (`block ... user 480`) and boots out its
+  launchd domain and kills its processes unless one of them has a root
+  `sshd-session` parent younger than `hostSSHMaxSessionSeconds`. pf's `user`
+  matches TCP and UDP only, so ICMP is not blocked. Any failing step removes
+  certificate login (an EXIT trap) and leaves the rest of the roll alone. `dev.tuist.host-auth-log` streams sshd's
+  own unified log lines to `/var/log/tuist-host-auth.log`, where tuist-diag's
+  sudo also logs (the stock sudoers sets `!log_allowed`), and the log shipper
+  sends it.
 - Sudo entries are full paths. Only commands that can neither run another
   command nor write (du, ls, lsof) take arbitrary arguments; tmutil, diskutil
   and tart are pinned to exact arguments. Never add a content reader (`cat`,

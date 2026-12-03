@@ -133,7 +133,7 @@
                       data-part="search-input"
                     />
                   </:search>
-                  <.dropdown_item
+                  <.menu_item
                     value="all-bundles"
                     label={dgettext("dashboard_projects", "All bundles")}
                     phx-click={
@@ -142,7 +142,7 @@
                       )
                     }
                   />
-                  <.dropdown_item
+                  <.menu_item
                     :for={tag <- @report_bundle_tags}
                     value={"tag:#{tag}"}
                     label={tag}
@@ -266,28 +266,20 @@
                     end
                   }
                 >
-                  <.dropdown_item
+                  <.menu_item
                     value="never"
                     label={dgettext("dashboard_projects", "Never")}
                     phx-click="update_schedule_form_frequency"
                     phx-value-frequency="never"
-                    data-selected={@schedule_form_frequency == :never}
-                  >
-                    <:right_icon :if={@schedule_form_frequency == :never}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
-                  <.dropdown_item
+                    selected={@schedule_form_frequency == :never}
+                  />
+                  <.menu_item
                     value="daily"
                     label={dgettext("dashboard_projects", "Daily")}
                     phx-click="update_schedule_form_frequency"
                     phx-value-frequency="daily"
-                    data-selected={@schedule_form_frequency != :never}
-                  >
-                    <:right_icon :if={@schedule_form_frequency != :never}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
+                    selected={@schedule_form_frequency != :never}
+                  />
                 </.dropdown>
               </div>
               <div data-part="schedule-row">
@@ -299,7 +291,7 @@
                   label={format_selected_days(@schedule_form_days)}
                   close_on_select={false}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={day <- 1..7}
                     value={Integer.to_string(day)}
                     label={Timex.day_name(day)}
@@ -317,18 +309,14 @@
                   id="schedule-time-dropdown"
                   label={format_hour(@schedule_form_hour)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={hour <- 0..23}
                     value={Integer.to_string(hour)}
                     label={format_hour(hour)}
                     phx-click="update_schedule_form_hour"
                     phx-value-hour={hour}
-                    data-selected={@schedule_form_hour == hour}
-                  >
-                    <:right_icon :if={@schedule_form_hour == hour}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
+                    selected={@schedule_form_hour == hour}
+                  />
                 </.dropdown>
               </div>
             </div>
@@ -427,7 +415,7 @@
                   id="create-alert-category-dropdown"
                   label={category_label(@create_alert_form_category)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={
                       category <- [
                         :build_run_duration,
@@ -440,12 +428,8 @@
                     label={category_label(category)}
                     phx-click="update_create_alert_form_category"
                     phx-value-category={category}
-                    data-selected={@create_alert_form_category == category}
-                  >
-                    <:right_icon :if={@create_alert_form_category == category}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
+                    selected={@create_alert_form_category == category}
+                  />
                 </.dropdown>
               </div>
               <div :if={@create_alert_form_category != :bundle_size} data-part="schedule-row">
@@ -456,18 +440,14 @@
                   id="create-alert-metric-dropdown"
                   label={metric_label(@create_alert_form_metric)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={metric <- [:p50, :p90, :p99, :average]}
                     value={Atom.to_string(metric)}
                     label={metric_label(metric)}
                     phx-click="update_create_alert_form_metric"
                     phx-value-metric={metric}
-                    data-selected={@create_alert_form_metric == metric}
-                  >
-                    <:right_icon :if={@create_alert_form_metric == metric}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
+                    selected={@create_alert_form_metric == metric}
+                  />
                 </.dropdown>
               </div>
               <div :if={@create_alert_form_category == :bundle_size} data-part="schedule-row">
@@ -478,18 +458,14 @@
                   id="create-alert-bundle-size-metric-dropdown"
                   label={bundle_size_metric_label(@create_alert_form_metric)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={metric <- [:install_size, :download_size]}
                     value={Atom.to_string(metric)}
                     label={bundle_size_metric_label(metric)}
                     phx-click="update_create_alert_form_metric"
                     phx-value-metric={metric}
-                    data-selected={@create_alert_form_metric == metric}
-                  >
-                    <:right_icon :if={@create_alert_form_metric == metric}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
+                    selected={@create_alert_form_metric == metric}
+                  />
                 </.dropdown>
               </div>
               <div
@@ -578,18 +554,14 @@
                   id="create-alert-environment-dropdown"
                   label={environment_label(@create_alert_form_environment)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={env <- ["any", "ci", "local"]}
                     value={env}
                     label={environment_label(env)}
                     phx-click="update_create_alert_form_environment"
                     phx-value-environment={env}
-                    data-selected={@create_alert_form_environment == env}
-                  >
-                    <:right_icon :if={@create_alert_form_environment == env}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
+                    selected={@create_alert_form_environment == env}
+                  />
                 </.dropdown>
               </div>
               <div data-part="schedule-row">
@@ -737,7 +709,7 @@
                         id={"edit-alert-category-dropdown-#{rule.id}"}
                         label={category_label(form[:category] || rule.category)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={
                             category <- [
                               :build_run_duration,
@@ -751,12 +723,8 @@
                           phx-click="update_edit_alert_form_category"
                           phx-value-id={rule.id}
                           phx-value-category={category}
-                          data-selected={(form[:category] || rule.category) == category}
-                        >
-                          <:right_icon :if={(form[:category] || rule.category) == category}>
-                            <.icon name="check" />
-                          </:right_icon>
-                        </.dropdown_item>
+                          selected={(form[:category] || rule.category) == category}
+                        />
                       </.dropdown>
                     </div>
                     <div
@@ -770,19 +738,15 @@
                         id={"edit-alert-metric-dropdown-#{rule.id}"}
                         label={metric_label(form[:metric] || rule.metric)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={metric <- [:p50, :p90, :p99, :average]}
                           value={Atom.to_string(metric)}
                           label={metric_label(metric)}
                           phx-click="update_edit_alert_form_metric"
                           phx-value-id={rule.id}
                           phx-value-metric={metric}
-                          data-selected={(form[:metric] || rule.metric) == metric}
-                        >
-                          <:right_icon :if={(form[:metric] || rule.metric) == metric}>
-                            <.icon name="check" />
-                          </:right_icon>
-                        </.dropdown_item>
+                          selected={(form[:metric] || rule.metric) == metric}
+                        />
                       </.dropdown>
                     </div>
                     <div
@@ -796,19 +760,15 @@
                         id={"edit-alert-bundle-size-metric-dropdown-#{rule.id}"}
                         label={bundle_size_metric_label(form[:metric] || rule.metric)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={metric <- [:install_size, :download_size]}
                           value={Atom.to_string(metric)}
                           label={bundle_size_metric_label(metric)}
                           phx-click="update_edit_alert_form_metric"
                           phx-value-id={rule.id}
                           phx-value-metric={metric}
-                          data-selected={(form[:metric] || rule.metric) == metric}
-                        >
-                          <:right_icon :if={(form[:metric] || rule.metric) == metric}>
-                            <.icon name="check" />
-                          </:right_icon>
-                        </.dropdown_item>
+                          selected={(form[:metric] || rule.metric) == metric}
+                        />
                       </.dropdown>
                     </div>
                     <div
@@ -914,19 +874,15 @@
                         id={"edit-alert-environment-dropdown-#{rule.id}"}
                         label={environment_label(edit_environment)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={env <- ["any", "ci", "local"]}
                           value={env}
                           label={environment_label(env)}
                           phx-click="update_edit_alert_form_environment"
                           phx-value-id={rule.id}
                           phx-value-environment={env}
-                          data-selected={edit_environment == env}
-                        >
-                          <:right_icon :if={edit_environment == env}>
-                            <.icon name="check" />
-                          </:right_icon>
-                        </.dropdown_item>
+                          selected={edit_environment == env}
+                        />
                       </.dropdown>
                     </div>
                     <div data-part="schedule-row">

@@ -31,8 +31,9 @@ defmodule Tuist.Tests.Coverage.Evidence do
   never reach a total. Like the run's coverage, a report replaces the shard's
   earlier one: readers use each shard's latest.
 
-  The rows are only what a commit's fold builds its test maps from
-  (`Tuist.TestImpactAnalysis.Snapshots`), seconds after the run reports, so
+  The rows are only what a commit's fold records its content-addressed
+  evidence from (`Tuist.TestImpactAnalysis.TestEvidence`), seconds after the
+  run reports, so
   they expire `retention_days/0` after they were inserted, long before the
   run's own rows.
   """
@@ -125,7 +126,16 @@ defmodule Tuist.Tests.Coverage.Evidence do
           chunk |> Enum.map(fn row -> Enum.map(fields, &Map.get(row, &1)) end) |> Ch.RowBinary._encode_rows(types)
         end)
 
-      IngestRepo.with_retry(fn -> IngestRepo.query!(sql, Stream.concat([header], body), insert_opts) end)
+      # The rows are expanded and encoded while the request streams, so a large
+      # report (hundreds of thousands of rows) holds the connection far past the
+      # pool's 15 s default; past it the pool drops the connection mid-body.
+      IngestRepo.with_retry(fn ->
+        IngestRepo.query!(
+          sql,
+          Stream.concat([header], body),
+          Keyword.put(insert_opts, :timeout, Coverage.insert_timeout())
+        )
+      end)
 
       # The run's coverage totals wait for these rows (`Workers.TotalsWorker`).
       if :counters.get(encoded, 1) > 0,

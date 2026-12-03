@@ -143,16 +143,19 @@ defmodule TuistEx.Analytics.TestSelectionTest do
     end
   end
 
-  defp decide(context, request, environment \\ %{}) do
+  defp decide(context, request, environment \\ %{}, options \\ []) do
     head = context[:head] || git!(context.repo, ["rev-parse", "HEAD"])
     environment = Map.merge(%{"GIT_COMMIT" => head, "GIT_BRANCH" => "feature"}, environment)
 
-    TestSelection.decide(context.index,
-      request: request,
-      dir: context.app,
-      config: context.config,
-      scheme: "postgres",
-      environment: &Map.get(environment, &1)
+    TestSelection.decide(
+      context.index,
+      [
+        request: request,
+        dir: context.app,
+        config: context.config,
+        scheme: "postgres",
+        environment: &Map.get(environment, &1)
+      ] ++ options
     )
   end
 
@@ -165,6 +168,189 @@ defmodule TuistEx.Analytics.TestSelectionTest do
   end
 
   describe "decide/2" do
+    test "lets a server that stores the checkout's files resolve the baseline and diff it",
+         context do
+      write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 0\nend\n")
+      head = commit!(context.repo, "change")
+      test_pid = self()
+
+      request = fn :post, suffix, body, _options ->
+        send(test_pid, {:request, suffix, body})
+
+        case suffix do
+          "/tests/git-history/files/missing" ->
+            {:ok, %{"missing" => []}}
+
+          "/tests/selective-testing/coverage/runs" ->
+            {:ok, %{"id" => "run-1", "outcome" => "selected", "skipped_tests" => []}}
+        end
+      end
+
+      assert {:selected, %{run_id: "run-1", files_stored: ^head}} =
+               decide(Map.put(context, :head, head), request, %{
+                 "GIT_REMOTE_URL" => "https://github.com/tuist/shop"
+               })
+
+      assert [
+               {"missing",
+                %{
+                  shas: [^head],
+                  parent_shas: [_],
+                  repository_url: "https://github.com/tuist/shop"
+                }},
+               {"runs", run}
+             ] = requests()
+
+      assert run.resolve_baseline
+      refute Map.has_key?(run, :baseline_sha)
+      refute Map.has_key?(run, :changed_files)
+      refute run.dirty
+    end
+
+    test "doesn't ask about files the Git history upload already stored", context do
+      write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 2\nend\n")
+      head = commit!(context.repo, "change")
+      test_pid = self()
+
+      request = fn :post, suffix, body, _options ->
+        send(test_pid, {:request, suffix, body})
+        {:ok, %{"id" => "run-1", "outcome" => "selected", "skipped_tests" => []}}
+      end
+
+      assert {:selected, _} =
+               decide(
+                 Map.put(context, :head, head),
+                 request,
+                 %{"GIT_REMOTE_URL" => "https://github.com/tuist/shop"},
+                 files_stored: head
+               )
+
+      assert [{"runs", %{resolve_baseline: true}}] = requests()
+    end
+
+    test "sends its own diff from the baseline the server resolved when the server can't diff the stored files",
+         context do
+      write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 3\nend\n")
+      head = commit!(context.repo, "change")
+      test_pid = self()
+
+      request = fn :post, suffix, body, _options ->
+        send(test_pid, {:request, suffix, body})
+
+        case {suffix, body} do
+          {"/tests/git-history/files/missing", _} ->
+            {:ok, %{"missing" => []}}
+
+          {"/tests/selective-testing/coverage/runs", %{resolve_baseline: true}} ->
+            {:error,
+             {:http, 409, %{"reason" => "diff_required", "baseline_sha" => context.baseline}}}
+
+          {"/tests/selective-testing/coverage/runs", _} ->
+            {:ok, %{"id" => "run-1", "outcome" => "selected", "skipped_tests" => []}}
+        end
+      end
+
+      assert {:selected, %{run_id: "run-1"}} =
+               decide(Map.put(context, :head, head), request, %{
+                 "GIT_REMOTE_URL" => "https://github.com/tuist/shop"
+               })
+
+      assert [{"missing", _}, {"runs", %{resolve_baseline: true}}, {"runs", run}] = requests()
+      assert run.baseline_sha == context.baseline
+      assert [%{path: "app/lib/cart.ex"}] = run.changed_files
+      refute Map.has_key?(run, :resolve_baseline)
+    end
+
+    test "diffs itself while the server is still writing the checkout's files", context do
+      write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 4\nend\n")
+      head = commit!(context.repo, "change")
+      test_pid = self()
+
+      request = fn :post, suffix, body, _options ->
+        send(test_pid, {:request, suffix, body})
+
+        case suffix do
+          "/tests/git-history/files/missing" ->
+            {:ok, %{"missing" => [], "pending" => [head]}}
+
+          "/tests/selective-testing/coverage/baseline" ->
+            {:ok, %{"baseline_sha" => context.baseline}}
+
+          "/tests/selective-testing/coverage/runs" ->
+            {:ok, %{"id" => "run-1", "outcome" => "selected", "skipped_tests" => []}}
+        end
+      end
+
+      assert {:selected, details} =
+               decide(Map.put(context, :head, head), request, %{
+                 "GIT_REMOTE_URL" => "https://github.com/tuist/shop"
+               })
+
+      refute Map.has_key?(details, :files_stored)
+      assert [{"missing", _}, {"baseline", _}, {"runs", %{baseline_sha: _}}] = requests()
+    end
+
+    test "sends a dirty checkout's own changes to a server that resolves the baseline", context do
+      write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def wip, do: 0\nend\n")
+      test_pid = self()
+
+      request = fn :post, suffix, body, _options ->
+        send(test_pid, {:request, suffix, body})
+
+        case suffix do
+          "/tests/git-history/files/missing" ->
+            {:ok, %{"missing" => []}}
+
+          "/tests/selective-testing/coverage/runs" ->
+            {:ok, %{"id" => "run-1", "outcome" => "fallback", "reason" => "dirty_checkout"}}
+        end
+      end
+
+      assert {:fallback, %{reason: "dirty_checkout"}} =
+               fallback =
+               decide(context, request, %{"GIT_REMOTE_URL" => "https://github.com/tuist/shop"})
+
+      assert output(fallback) =~
+               "not applied: dirty_checkout (app/lib/cart.ex), so every test runs."
+
+      assert [
+               {"missing", _},
+               {"runs", %{dirty: true, resolve_baseline: true, changed_files: files}}
+             ] = requests()
+
+      assert [%{path: "app/lib/cart.ex", status: "M", dirty: true}] = files
+    end
+
+    test "asks for the baseline and sends its diff to a server that can't store the checkout's files",
+         context do
+      write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 1\nend\n")
+      head = commit!(context.repo, "change")
+      test_pid = self()
+
+      request = fn :post, suffix, body, _options ->
+        send(test_pid, {:request, suffix, body})
+
+        case suffix do
+          "/tests/git-history/files/missing" ->
+            {:error, {:http, 404, %{}}}
+
+          "/tests/selective-testing/coverage/baseline" ->
+            {:ok, %{"baseline_sha" => context.baseline, "diff_cached" => true}}
+
+          "/tests/selective-testing/coverage/runs" ->
+            {:ok, %{"id" => "run-1", "outcome" => "selected", "skipped_tests" => []}}
+        end
+      end
+
+      assert {:selected, _} =
+               decide(Map.put(context, :head, head), request, %{
+                 "GIT_REMOTE_URL" => "https://github.com/tuist/shop"
+               })
+
+      assert [{"missing", _}, {"baseline", _}, {"runs", %{baseline_sha: baseline}}] = requests()
+      assert baseline == context.baseline
+    end
+
     test "selects from a baseline, sending the diff with each file's modules", context do
       write!(context.app, "lib/cart.ex", "defmodule Cart do\n  def total, do: 0\nend\n")
       write!(context.app, "test/cart_test.exs", @cart <> "\n")

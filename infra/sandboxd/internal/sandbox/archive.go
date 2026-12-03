@@ -91,6 +91,38 @@ func linkKernel(src, dst string) error {
 	return nil
 }
 
+// adoptCurrentBoot replaces the kernel and boot files a cold boot found in
+// root, those of template tag `tag`, with the ones of the node's current
+// template of that name when the server says the disks were saved from a
+// rootfs of the same source (CreateArgs.RootfsSource) and the guest boots
+// through the tools drive. The sandbox then runs the current guest binaries
+// on its saved rootfs, and the returned tag is the one it boots.
+func (m *Manager) adoptCurrentBoot(root, name, tag, source string, log *slog.Logger) (string, error) {
+	if source == "" || !m.cfg.ToolsDrive {
+		return tag, nil
+	}
+	current, err := m.resolveTemplate(name, "")
+	if err != nil || current.Tag == tag || !current.HasTools() || current.RootfsSource() != source {
+		return tag, nil
+	}
+	links := map[string]string{
+		firecracker.KernelPath: current.Kernel(),
+		firecracker.InitrdPath: current.Initrd(),
+		firecracker.ToolsPath:  current.Tools(),
+	}
+	for name, src := range links {
+		dst := filepath.Join(root, name)
+		if err := os.Remove(dst); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return tag, err
+		}
+		if err := vm.HardLink(src, dst); err != nil {
+			return tag, err
+		}
+	}
+	log.Info("disk snapshot boots the current template's boot files", "saved_tag", tag, "tag", current.Tag, "rootfs_source", source)
+	return current.Tag, nil
+}
+
 func defaultHTTPClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
@@ -186,14 +218,18 @@ func (m *Manager) Archive(ctx context.Context, args protocol.ArchiveArgs) (res p
 		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat}
 		header.CachePlaceholder = vm.Exists(filepath.Join(sb.root, firecracker.CachePath))
 	}
-	res, err = m.upload(ctx, args.PartURLs, args.PartSize, header, sources, memory, start)
+	var pace int64
+	if args.Background {
+		pace = m.cfg.BackgroundArchiveBytesPerSecond
+	}
+	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, pace, start)
 	if err != nil {
 		if sb.resumesSince(resumes) {
 			return res, ErrArchiveInterrupted
 		}
 		return res, err
 	}
-	m.log.Info("sandbox archived", "sandbox", args.SandboxID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "tail_offset", res.TailOffset, "parts", len(res.Parts), "disks_synced", meta.DisksSynced, "duration", time.Since(start))
+	m.log.Info("sandbox archived", "sandbox", args.SandboxID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "tail_offset", res.TailOffset, "parts", len(res.Parts), "disks_synced", meta.DisksSynced, "background", args.Background, "duration", time.Since(start))
 	return res, nil
 }
 
@@ -218,10 +254,10 @@ func (m *Manager) ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksAr
 	}
 	defer closeSources()
 	// A save requires a synced pause, so the disks hold every write.
-	res, err = m.upload(ctx, args.PartURLs, args.PartSize, archive.Header{
+	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, archive.Header{
 		Template: snap.Template, Tag: snap.Tag, WorkspaceGB: snap.WorkspaceGB,
 		SourceSandbox: snap.SourceSandbox, CreatedAt: time.Now().UTC(), DisksSynced: true,
-	}, sources, nil, start)
+	}, sources, nil, 0, start)
 	if err != nil {
 		return res, err
 	}
@@ -283,18 +319,25 @@ func (a *archivedMemory) close() {
 // upload streams the archive through the presigned parts: the memory
 // image's chunks first when there is one, then the disk stream, which also
 // carries the VM state and the memory index and is hashed on its own so a
-// warm restore can read and check just this tail.
-func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64, header archive.Header, sources []archive.Source, memory *archivedMemory, start time.Time) (res protocol.ArchiveResult, err error) {
+// warm restore can read and check just this tail. With sealArgs, every
+// byte is sealed before it leaves the node (archive.Seal). A pace above
+// zero caps the bytes per second it sends (Uploader.Pace).
+func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64, sealArgs *protocol.ArchiveSeal, header archive.Header, sources []archive.Source, memory *archivedMemory, pace int64, start time.Time) (res protocol.ArchiveResult, err error) {
+	seal, err := archiveSeal(sealArgs)
+	if err != nil {
+		return res, err
+	}
 	uploader, err := archive.NewUploader(ctx, m.http, partURLs, partSize)
 	if err != nil {
 		return res, err
 	}
+	uploader.Pace(pace)
 	var tail io.Writer = uploader
 	tailHash := sha256.New()
 	var tailOffset, memoryBytes, diskBytes int64
 	if memory != nil {
 		var index archive.MemoryIndex
-		index, memoryBytes, err = archive.WriteMemory(uploader, 0, memory.mem)
+		index, memoryBytes, err = archive.WriteChunksSealed(uploader, 0, memory.mem, seal)
 		var indexFile *os.File
 		if err == nil {
 			indexFile, err = tempFileWith(index.Marshal())
@@ -307,7 +350,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 		sources = append(sources, archive.Source{Name: firecracker.SnapshotPath, File: memory.snapshot}, archive.Source{Name: archive.MemoryIndexName, File: indexFile})
 		if memory.lazyDisks {
 			var closeIndexes func()
-			sources, diskBytes, closeIndexes, err = writeLazyDisks(uploader, sources)
+			sources, diskBytes, closeIndexes, err = writeLazyDisks(uploader, sources, seal)
 			if err != nil {
 				uploader.Close()
 				return res, err
@@ -317,7 +360,15 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 		tailOffset = uploader.Bytes()
 		tail = io.MultiWriter(uploader, tailHash)
 	}
-	stored, err := archive.Write(tail, header, sources)
+	var stored int64
+	if seal != nil {
+		sealed := seal.Writer(tail)
+		if stored, err = archive.Write(sealed, header, sources); err == nil {
+			err = sealed.Close()
+		}
+	} else {
+		stored, err = archive.Write(tail, header, sources)
+	}
 	if closeErr := uploader.Close(); err == nil {
 		err = closeErr
 	}
@@ -330,7 +381,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 	}
 	res = protocol.ArchiveResult{
 		Parts: parts, Bytes: uploader.Bytes(), SHA256: uploader.SHA256(), StoredBytes: stored + memoryBytes + diskBytes,
-		DisksSynced: header.DisksSynced, DurationMs: time.Since(start).Milliseconds(),
+		DisksSynced: header.DisksSynced, DurationMs: time.Since(start).Milliseconds(), Sealed: seal != nil,
 	}
 	if memory != nil {
 		res.TailOffset, res.TailSHA256 = tailOffset, hex.EncodeToString(tailHash.Sum(nil))
@@ -342,7 +393,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 // writeLazyDisks writes the rootfs and the workspace among sources to the
 // object as chunks, and answers the sources with each of them replaced by
 // its chunk index, and how many bytes of the disks it stored.
-func writeLazyDisks(uploader *archive.Uploader, sources []archive.Source) ([]archive.Source, int64, func(), error) {
+func writeLazyDisks(uploader *archive.Uploader, sources []archive.Source, seal *archive.Seal) ([]archive.Source, int64, func(), error) {
 	var indexes []*os.File
 	closeIndexes := func() {
 		for _, f := range indexes {
@@ -356,7 +407,7 @@ func writeLazyDisks(uploader *archive.Uploader, sources []archive.Source) ([]arc
 			out = append(out, src)
 			continue
 		}
-		index, n, err := archive.WriteChunks(uploader, uploader.Bytes(), src.File)
+		index, n, err := archive.WriteChunksSealed(uploader, uploader.Bytes(), src.File, seal)
 		var indexFile *os.File
 		if err == nil {
 			indexFile, err = tempFileWith(index.Marshal())
@@ -370,6 +421,15 @@ func writeLazyDisks(uploader *archive.Uploader, sources []archive.Source) ([]arc
 		out = append(out, archive.Source{Name: archive.DiskIndexName(src.Name), File: indexFile})
 	}
 	return out, stored, closeIndexes, nil
+}
+
+// archiveSeal answers the archive.Seal of an archive command's or
+// source's seal, nil for an unsealed archive.
+func archiveSeal(s *protocol.ArchiveSeal) (*archive.Seal, error) {
+	if s == nil {
+		return nil, nil
+	}
+	return archive.NewSeal(s.Key, s.ID)
 }
 
 // tempFileWith is an unlinked file holding data, for archive.Write.
@@ -429,8 +489,16 @@ func (m *Manager) createFromArchive(ctx context.Context, sb *Sandbox, args proto
 			return res, err
 		}
 	}
+	// After the chown above: the adopted files are the template's own.
+	// A memory image needs the kernel it was saved with.
+	tag := header.Tag
+	if header.Memory == nil {
+		if tag, err = m.adoptCurrentBoot(sb.root, template, header.Tag, args.RootfsSource, log); err != nil {
+			return res, err
+		}
+	}
 	sb.mu.Lock()
-	sb.meta.Tag = header.Tag
+	sb.meta.Tag = tag
 	sb.mu.Unlock()
 	log = log.With("slot", slot, "from_archive", true)
 	// Create took a cache image only for an archive without memory, which
@@ -551,10 +619,17 @@ func (m *Manager) downloadArchive(ctx context.Context, src *protocol.ArchiveSour
 			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
+	seal, err := archiveSeal(src.Seal)
+	if err != nil {
+		return archive.Header{}, err
+	}
 	start := time.Now()
 	var header archive.Header
 	for attempt := 1; ; attempt++ {
 		err := archive.DownloadRange(ctx, m.http, src.URL, offset, size, sum, func(r io.Reader) error {
+			if seal != nil {
+				r = seal.Reader(r)
+			}
 			var extractErr error
 			header, extractErr = archive.ExtractOptional(r, dir, limits, bootFiles)
 			return extractErr
@@ -741,7 +816,11 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	if err != nil {
 		return protocol.CreateResult{}, err
 	}
-	memory, err := archive.NewRemoteMemory(m.http, src.URL, index)
+	seal, err := archiveSeal(src.Seal)
+	if err != nil {
+		return protocol.CreateResult{}, err
+	}
+	memory, err := archive.NewRemoteMemorySealed(m.http, src.URL, index, seal)
 	if err != nil {
 		return protocol.CreateResult{}, err
 	}
@@ -807,7 +886,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	sb.memoryPending = true
 	sb.memoryLoading = loading
 	sb.mu.Unlock()
-	inst, _, err := m.restoreWith(ctx, sb, log, memSocket, nil, false)
+	inst, _, err := m.restoreWith(ctx, sb, log, memSocket, false, nil, false)
 	sb.mu.Lock()
 	sb.memoryLoading = nil
 	sb.mu.Unlock()
@@ -829,7 +908,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 		case err := <-served:
 			stopServing()
 			if err != nil && !errors.Is(err, uffd.ErrProcessGone) {
-				m.memoryFailed(sb, inst, err)
+				m.memoryFailed(sb, inst, fmt.Errorf("restoring memory from the archive: %w", err))
 			}
 		}
 	}()
@@ -938,7 +1017,8 @@ func (b *baseSource) Close() error { return b.file.Close() }
 // memory is all in the jail's memory file. The VM was loaded with dirty-page
 // tracking, so every page the guest wrote since is in the Diff; pages the
 // restore installed match the file. A VM paused meanwhile keeps its Full
-// snapshot: its pause already replaced the file.
+// snapshot: its pause already replaced the file, or failed after clearing
+// the dirty log.
 func (m *Manager) trackFromBase(sb *Sandbox, base *baseSource) {
 	if base.failed.Load() {
 		m.log.Warn("writing the memory base for diff snapshots failed; the next pause takes a full one", "sandbox", sb.meta.ID)
@@ -946,7 +1026,10 @@ func (m *Manager) trackFromBase(sb *Sandbox, base *baseSource) {
 	}
 	sb.mu.Lock()
 	defer sb.mu.Unlock()
-	if sb.meta.State != protocol.StateRunning || sb.inst == nil {
+	// A snapshot asked for meanwhile, even one that failed, cleared the
+	// dirty log, so pages changed before it are in neither the base nor
+	// a later Diff.
+	if sb.meta.State != protocol.StateRunning || sb.inst == nil || sb.snapshotted == sb.inst {
 		return
 	}
 	sb.meta.MemoryTracked = true
@@ -974,7 +1057,7 @@ func (m *Manager) restorePartLoaded(sb *Sandbox, memory bool) {
 	}
 }
 
-// memoryFailed kills a VM whose memory can no longer be fetched: its vCPUs
+// memoryFailed kills a VM whose memory can no longer be served: its vCPUs
 // would wait on the missing pages forever.
 func (m *Manager) memoryFailed(sb *Sandbox, inst vm.Instance, err error) {
 	sb.mu.Lock()
@@ -987,5 +1070,5 @@ func (m *Manager) memoryFailed(sb *Sandbox, inst vm.Instance, err error) {
 	killCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = inst.Kill(killCtx)
-	m.markDied(sb, fmt.Sprintf("restoring memory from the archive: %v", err))
+	m.markDied(sb, err.Error())
 }

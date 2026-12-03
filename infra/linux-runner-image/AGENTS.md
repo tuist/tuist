@@ -10,6 +10,21 @@ it to what those containers execute, and keep `runner` the last stage so
 it stays the default target. Ubuntu's `awk` (mawk) is deliberate: the
 metrics sampler is written and tested for it.
 
+The `agent` target, released as `<version>-agent`, carries the runner
+agent (`tuist-*` binaries, `run-job.sh`, the Actions runner) under
+`/opt/tuist-agent` for pools whose job image Tuist did not build
+(RunnerPool `spec.agentImage`). `run-job.sh` and `tuist-cache-volume`
+read `TUIST_AGENT_ROOT` for its paths and fall back to this image's
+`/usr/local/bin` and `/home/runner` layout when it is unset. It covers
+GitHub, GitLab and API jobs; Buildkite and Bitrise still need this image.
+The job image must be glibc-based (not Alpine) and carry libssl3 for the
+runner's HTTPS (stock `ubuntu` has it, `debian:*-slim` does not). Without
+ICU, which stock Ubuntu and Debian lack, `run-job.sh` starts the runner
+with .NET invariant globalization, and an image that runs as root (most
+do) runs its jobs as root, as GitHub's container jobs do. An image without
+a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
+`SSL_CERT_FILE`.
+
 ## What's in the image
 
 - `/home/runner/actions-runner/` — GitHub Actions runner binary
@@ -33,6 +48,12 @@ metrics sampler is written and tested for it.
   job environment, not the runner process's inherited environment.
   Keep environment-file expansion at hook execution time, since
   GitHub creates that file after `run-job.sh` starts.
+  The hook asks the node's cache agent (`tuist-cache-volume --grant`) for
+  the cache-signing grant: GitHub may run any queued job its labels match on
+  the runner, not the one dispatch claimed, so only the server's executed
+  binding decides it (none for a fork). The poller sends `execution_grant`
+  so dispatch stages none; a staged grant is used only when the agent cannot
+  answer.
 - `/usr/local/bin/vitals.sh` — periodic resource-vitals emitter.
   `run-job.sh` backgrounds it just before exec'ing the runner (the
   dispatch-poll rollout-bridge path does too), so it samples for the

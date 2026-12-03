@@ -641,8 +641,9 @@ A host with `publicAddress` in `rackLinuxFleet.hosts` (`spec.clusterNetwork`)
 is an ordinary Cilium node. ber1-store-a is one, so the `ber1-runners` Kura
 region runs on the cluster network and replicates pod to pod with each
 account's other regions. Every Cilium node tunnels to every other at its
-InternalIP (VXLAN on 8472/udp), probes their health on 4240/tcp, and the API
-server reaches its kubelet on 10250/tcp. So:
+InternalIP (VXLAN on 8472/udp, and WireGuard on 51871/udp where the env's
+Cilium encrypts), probes their health on 4240/tcp, and the API server reaches
+its kubelet on 10250/tcp. So:
 
 - **Its InternalIP is the site's WAN address**, 149.6.170.31 at alder, which
   the operator publishes as the node's address. There is no kubelet proxy and no
@@ -650,7 +651,7 @@ server reaches its kubelet on 10250/tcp. So:
   so the kubelet takes it as `--node-ip` and Cilium can bind its health
   responder to it. An nft rule (`tuist_cluster_health`) hands health probes,
   which the edge delivers to the host's machines address, to it.
-- **The edges forward those three ports** on the WAN address to the host's
+- **The edges forward those four ports** on the WAN address to the host's
   machines address, from the cluster's Cilium nodes only. The forwards are the
   edge's `tuist_cluster_forwards` table, in its node configuration. The node
   agent on each edge keeps the table's `nodes` set equal to the Linux nodes'
@@ -806,6 +807,14 @@ takes the Kura region with it.
   Xcode outside `prewarm` is synced on demand by digest, which zot stores
   untagged, so retention frees it at the next garbage collection: list every
   Xcode the rack keeps warm in `prewarm`.
+- **Bases.** A sync reuses only blobs the repository it syncs into already
+  holds (zot's `StatBlob` on that repository, never another's, even with
+  dedupe on), so the first runner image on a new Layer 1 base was fetched
+  whole: 98 minutes for bundle-26's 135 new GB in release 0.80.0, against 3
+  for 0.81.0 on the same base. The runner image workflows keep each profile's
+  base in `tuist-runner` under `base-<profile>` (`ghcr-mount-base.sh`), and the
+  prewarm asks for those tags after the runner images', so the cache holds a
+  base before a runner image on it is pushed. Retention keeps those tags.
 - **Eviction.** A retention policy matches each `prewarm` Xcode's tags of
   every release by one pattern, keeps the one zot synced last (this
   release's, once the prewarm has it) and any pulled within

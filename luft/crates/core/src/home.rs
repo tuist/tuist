@@ -1,7 +1,7 @@
 //! Private attention snapshots are network-only, never written to the thread store.
 use crate::{
     Transport,
-    client::{Result, segment},
+    request::{Result, segment},
     threads::parse_time,
 };
 use serde_json::{Value, json};

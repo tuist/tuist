@@ -156,6 +156,8 @@ public enum EnvKey: String, CaseIterable {
 
     case runnerSSHJobRef = "TUIST_RUNNER_SSH_JOB_REF"
     case runnerSSHPath = "TUIST_RUNNER_SSH_PATH"
+    case runnerVNCJobRef = "TUIST_RUNNER_VNC_JOB_REF"
+    case runnerVNCPath = "TUIST_RUNNER_VNC_PATH"
 
     // SCAFFOLD
 

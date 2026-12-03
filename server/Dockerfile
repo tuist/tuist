@@ -256,9 +256,10 @@ RUN TUIST_REL_DIR=$(ls -d /app/_build/${MIX_ENV}/rel/tuist/lib/tuist-*) && \
 FROM ${RUNNER_IMAGE} AS runner-base
 
 # Builds that pass APT_CACHE_BUST rebuild the apt layer so `apt-get upgrade`
-# picks up the latest security patches. Deployed images don't pass it: their
-# apt layer is rebuilt when RUNNER_IMAGE changes, so consecutive deploys share
-# it and nodes pull it once.
+# picks up the latest security patches. Deployed images pass the ISO week, so
+# the layer is rebuilt once a week (and when RUNNER_IMAGE changes): that
+# week's deploys share it and nodes pull it once, while Debian security fixes
+# still reach production within a week.
 ARG APT_CACHE_BUST=0
 RUN : "APT_CACHE_BUST=${APT_CACHE_BUST}" \
   && apt-get update -y && \

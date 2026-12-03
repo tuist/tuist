@@ -10,6 +10,7 @@ spec:
   podSelector:
     matchLabels:
       {{- include "tuist.componentLabels" (dict "root" . "component" "server") | nindent 6 }}
+  {{- if .Values.server.networkPolicy.ingressEnabled }}
   policyTypes: [Ingress, Egress]
   ingress:
     {{- if .Values.server.cluster.enabled }}
@@ -92,6 +93,9 @@ spec:
         - protocol: TCP
           port: http
     {{- end }}
+  {{- else }}
+  policyTypes: [Egress]
+  {{- end }}
   egress:
     {{- if .Values.server.cluster.enabled }}
     - to:
@@ -129,9 +133,48 @@ spec:
             except:
               {{- toYaml . | nindent 14 }}
             {{- end }}
+      {{- with .Values.server.networkPolicy.publicEgressPorts }}
       ports:
+        {{- range . }}
         - protocol: TCP
-          port: 80
-        - protocol: TCP
-          port: 443
+          port: {{ . }}
+        {{- end }}
+      {{- end }}
+    {{- with .Values.server.networkPolicy.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- with .Values.server.networkPolicy.cilium }}
+{{- if .enabled }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" $ "component" "server") }}-nodes
+  labels:
+    {{- include "tuist.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "tuist.componentLabels" (dict "root" $ "component" "server") | nindent 6 }}
+  egress:
+    - toEntities:
+        - kube-apiserver
+      toPorts:
+        - ports:
+            - port: {{ .kubeAPIServerPort | quote }}
+              protocol: TCP
+    {{- with .nodePorts }}
+    - toEntities:
+        - host
+        - remote-node
+      toPorts:
+        - ports:
+            {{- range . }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

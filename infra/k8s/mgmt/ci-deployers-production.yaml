@@ -37,6 +37,18 @@ items:
       name: tuist-ci-namespace-deployer
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:slack-deployment.yml"}
+  # Helm's release state; the namespace holds only this app's Secrets.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tuist-ci-slack-deployment-secrets
+      namespace: slack
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: tuist-ci-namespace-secrets
+    subjects:
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:slack-deployment.yml"}
   - apiVersion: v1
     kind: Namespace
     metadata:
@@ -53,6 +65,18 @@ items:
       apiGroup: rbac.authorization.k8s.io
       kind: ClusterRole
       name: tuist-ci-namespace-deployer
+    subjects:
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:noora-storybook-deployment.yml"}
+  # Helm's release state; the namespace holds only this app's Secrets.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tuist-ci-noora-storybook-deployment-secrets
+      namespace: noora
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: tuist-ci-namespace-secrets
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:noora-storybook-deployment.yml"}
   - apiVersion: v1
@@ -73,6 +97,18 @@ items:
       name: tuist-ci-namespace-deployer
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:typesense-deployment.yml"}
+  # Helm's release state; the namespace holds only this app's Secrets.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tuist-ci-typesense-deployment-secrets
+      namespace: typesense
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: tuist-ci-namespace-secrets
+    subjects:
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:typesense-deployment.yml"}
   - apiVersion: v1
     kind: Namespace
     metadata:
@@ -89,6 +125,18 @@ items:
       apiGroup: rbac.authorization.k8s.io
       kind: ClusterRole
       name: tuist-ci-namespace-deployer
+    subjects:
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:mdm-deployment.yml"}
+  # Helm's release state; the namespace holds only this app's Secrets.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tuist-ci-mdm-deployment-secrets
+      namespace: mdm
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: tuist-ci-namespace-secrets
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:mdm-deployment.yml"}
   - apiVersion: v1
@@ -109,6 +157,18 @@ items:
       name: tuist-ci-namespace-deployer
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:tuist-ops-deployment.yml"}
+  # Helm's release state; the namespace holds only this app's Secrets.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tuist-ci-tuist-ops-deployment-secrets
+      namespace: tuist-ops
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: tuist-ci-namespace-secrets
+    subjects:
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:tuist-ops-deployment.yml"}
   - apiVersion: v1
     kind: Namespace
     metadata:
@@ -125,5 +185,17 @@ items:
       apiGroup: rbac.authorization.k8s.io
       kind: ClusterRole
       name: tuist-ci-namespace-deployer
+    subjects:
+      - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:luft-server-deployment.yml"}
+  # Helm's release state; the namespace holds only this app's Secrets.
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: tuist-ci-luft-server-deployment-secrets
+      namespace: luft
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: ClusterRole
+      name: tuist-ci-namespace-secrets
     subjects:
       - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:luft-server-deployment.yml"}

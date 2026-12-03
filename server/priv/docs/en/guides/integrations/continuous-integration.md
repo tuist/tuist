@@ -17,7 +17,7 @@ The following sections provide examples of how to do this on different CI platfo
 
 <a id="once"></a>
 
-Commit the provider and cache binding from <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>. Install Struo in the job using [Struo's installation instructions](https://struo.run/docs/guide/getting-started), then authenticate before running cacheable work.
+Commit the provider and cache binding from <.localized_link href="/guides/get-started/struo-project">Get started with Struo</.localized_link>. Install Struo in the job using [Struo's installation instructions](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-ci), then authenticate before running cacheable work.
 
 GitHub Actions, CircleCI, and Bitrise support Struo's headless OpenID Connect login. Connect the repository to your Tuist project as described in <.localized_link href="/guides/server/authentication#oidc-tokens">OIDC authentication</.localized_link>. On GitHub Actions, grant identity-token permission:
 

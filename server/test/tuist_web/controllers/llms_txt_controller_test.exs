@@ -31,6 +31,10 @@ defmodule TuistWeb.LlmsTxtControllerTest do
                "\n> Tuist is build infrastructure for engineering teams and coding agents."
 
       assert body =~ "capabilities and prerequisites that vary by feature"
+      assert body =~ "Cargo/Rust"
+      assert body =~ "native integrations for build and test productivity"
+      assert body =~ "Experimental Cargo compilation cache with same-machine reuse"
+      assert body =~ "Cross-machine reuse is not supported"
     end
 
     test "keeps the public definition aligned with the Markdown overview", %{conn: conn} do

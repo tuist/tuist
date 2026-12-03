@@ -143,6 +143,30 @@ func TestDesiredReplicas(t *testing.T) {
 			want:    1,
 		},
 		{
+			name:    "minLearnedWarmPoolFloor raises the learned burst while the pool is in use",
+			signals: Signals{Claimed: 1, Occupied: 1, P95ConcurrentLastHour: 2, LearnedWarmFloor: 4},
+			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 6, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26},
+			want:    7, // load 1 + spare max(4, 6)
+		},
+		{
+			name:    "minLearnedWarmPoolFloor stays under maxLearnedWarmPoolFloor",
+			signals: Signals{P95ConcurrentLastHour: 1, LearnedWarmFloor: 2},
+			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 3, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26},
+			want:    3,
+		},
+		{
+			name:    "a quiet pool keeps one runner despite minLearnedWarmPoolFloor",
+			signals: Signals{LearnedWarmFloor: 4},
+			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 6, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26},
+			want:    1,
+		},
+		{
+			name:    "minLearnedWarmPoolFloor keeps nothing when the server learned nothing",
+			signals: Signals{P95ConcurrentLastHour: 1},
+			knobs:   PolicyKnobs{MaxLearnedWarmPoolFloor: 6, MinLearnedWarmPoolFloor: 6, MaxReplicas: 26, IgnoreRecentPeak: true},
+			want:    0,
+		},
+		{
 			name:    "a zero cap turns the learned floor off",
 			signals: Signals{LearnedWarmFloor: 4},
 			knobs:   PolicyKnobs{MinWarmPoolFloor: 1, MaxReplicas: 30},

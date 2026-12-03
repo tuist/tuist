@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tuist_oauth::endpoint;
 use url::Url;
 
-use crate::client::Result;
+use crate::request::Result;
 
 const JOIN_REF: &str = "1";
 const HEARTBEAT_REF: &str = "heartbeat";

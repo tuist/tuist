@@ -633,6 +633,20 @@ defmodule Tuist.Kura.ClaimSizingTest do
       end
     end
 
+    test "an account's own ceiling replaces its plan's, in both directions" do
+      rollups = severe_churn(14, @today)
+
+      assert {:grow, "512Gi", _evidence} =
+               evaluate(context(plan: :enterprise, current_claim_size: "256Gi", ceiling: "512Gi", rollups: rollups))
+
+      assert {:clamped, _wanted, _evidence} =
+               evaluate(context(plan: :enterprise, current_claim_size: "512Gi", ceiling: "512Gi", rollups: rollups))
+
+      # Below the plan's ceiling it holds the account under it, too.
+      assert {:clamped, _wanted, _evidence} =
+               evaluate(context(plan: :enterprise, current_claim_size: "128Gi", ceiling: "128Gi", rollups: rollups))
+    end
+
     test "a ring that fits at the ceiling is not reported clamped" do
       context = context(plan: :pro, current_claim_size: "256Gi", rollups: fitting_days(30, @today))
 

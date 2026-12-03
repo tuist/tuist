@@ -6,6 +6,7 @@ defmodule TuistWeb.API.SandboxesController do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Anthropic.Federation
+  alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Schemas, as: SandboxSchemas
@@ -32,6 +33,8 @@ defmodule TuistWeb.API.SandboxesController do
     :create,
     :show,
     :exec,
+    :connect_port,
+    :listen_port,
     :start_command,
     :index_commands,
     :show_command,
@@ -44,12 +47,17 @@ defmodule TuistWeb.API.SandboxesController do
     :extend,
     :delete,
     :archive,
-    :create_snapshot_build
+    :create_prebuild,
+    :index_simulators,
+    :create_simulator,
+    :delete_simulator
   ]
 
   # The actions that run code in the guest, read what ran there or hand it files.
   @guest_actions [
     :exec,
+    :connect_port,
+    :listen_port,
     :start_command,
     :index_commands,
     :show_command,
@@ -497,56 +505,56 @@ defmodule TuistWeb.API.SandboxesController do
     end
   end
 
-  operation(:list_snapshot_builds,
-    summary: "List repository snapshot setup builds (30-day history). Requires account administration.",
-    operation_id: "listRepositorySnapshotBuilds",
-    parameters: SandboxSchemas.parameters(:list_snapshot_builds),
+  operation(:list_prebuilds,
+    summary: "List the account's prebuilds (30-day history). Requires account administration.",
+    operation_id: "listPrebuilds",
+    parameters: SandboxSchemas.parameters(:list_prebuilds),
     responses:
       Map.merge(@error_responses, %{
-        ok: {"Builds", "application/json", SandboxSchemas.response(:list_snapshot_builds)},
+        ok: {"Prebuilds", "application/json", SandboxSchemas.response(:list_prebuilds)},
         bad_request: {"Invalid pagination", "application/json", Error}
       })
   )
 
-  def list_snapshot_builds(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:list_snapshot_builds, account, string_keys(params)))
+  def list_prebuilds(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:list_prebuilds, account, string_keys(params)))
 
-  operation(:show_snapshot_build,
-    summary: "Get a repository snapshot build and retained setup output. Requires account administration.",
-    operation_id: "getRepositorySnapshotBuild",
-    parameters: SandboxSchemas.parameters(:show_snapshot_build),
+  operation(:show_prebuild,
+    summary: "Get a prebuild and its retained script output. Requires account administration.",
+    operation_id: "getPrebuild",
+    parameters: SandboxSchemas.parameters(:show_prebuild),
     responses:
       Map.merge(@error_responses, %{
-        ok: {"Build", "application/json", SandboxSchemas.response(:show_snapshot_build)},
-        not_found: {"Build not found", "application/json", Error}
+        ok: {"Prebuild", "application/json", SandboxSchemas.response(:show_prebuild)},
+        not_found: {"Prebuild not found", "application/json", Error}
       })
   )
 
-  def show_snapshot_build(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:show_snapshot_build, account, string_keys(params)))
+  def show_prebuild(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:show_prebuild, account, string_keys(params)))
 
-  operation(:create_snapshot_build,
-    summary: "Build a repository's snapshot now.",
+  operation(:create_prebuild,
+    summary: "Start a repository's prebuild now.",
     description:
-      "Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.",
-    operation_id: "createRepositorySnapshotBuild",
+      "Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.",
+    operation_id: "createPrebuild",
     parameters: [account_handle: [in: :path, type: :string, required: true]],
     request_body:
-      {"Build params", "application/json",
-       %{SandboxSchemas.inputs(:create_snapshot_build) | title: "CreateRepositorySnapshotBuild"}
+      {"Prebuild params", "application/json",
+       %{SandboxSchemas.inputs(:create_prebuild) | title: "CreatePrebuild"}
        |> Map.update!(:properties, &Map.delete(&1, :account_handle))
        |> Map.update!(:required, &List.delete(&1, :account_handle))},
     responses:
       Map.merge(@error_responses, %{
-        created: {"Build", "application/json", SandboxSchemas.response(:create_snapshot_build)},
+        created: {"Prebuild", "application/json", SandboxSchemas.response(:create_prebuild)},
         bad_request: {"Invalid params", "application/json", Error},
-        conflict: {"A build of the same snapshot is running", "application/json", Error},
+        conflict: {"A prebuild of the same snapshot is running", "application/json", Error},
         unprocessable_entity: {"Nothing prepares the repository's sandboxes", "application/json", Error}
       })
   )
 
-  def create_snapshot_build(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
-    case Query.run(:create_snapshot_build, account, string_keys(body)) do
+  def create_prebuild(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
+    case Query.run(:create_prebuild, account, string_keys(body)) do
       {:ok, build} -> conn |> put_status(:created) |> json(build)
       error -> respond(conn, error)
     end
@@ -602,9 +610,64 @@ defmodule TuistWeb.API.SandboxesController do
   )
 
   def create(%{assigns: %{selected_account: account}, body_params: body_params} = conn, _params) do
-    case Query.run(:create, account, string_keys(body_params)) do
+    case Query.run(:create, account, string_keys(body_params), TuistWeb.Authentication.authenticated_subject(conn)) do
       {:ok, sandbox} -> conn |> put_status(:created) |> json(sandbox)
       {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  operation(:index_simulators,
+    summary: "List the account's cloud simulators.",
+    operation_id: "listSimulators",
+    parameters: @account_parameters,
+    responses: Map.put(@error_responses, :ok, {"Simulators", "application/json", SandboxSchemas.response(:simulators)})
+  )
+
+  def index_simulators(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:simulators, account, string_keys(params)))
+
+  operation(:create_simulator,
+    summary: "Create a cloud simulator.",
+    description:
+      "Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.",
+    operation_id: "createSimulator",
+    parameters: @account_parameters,
+    request_body:
+      {"Simulator params", "application/json",
+       %{SandboxSchemas.inputs(:create_simulator) | title: "CreateSimulator"}
+       |> Map.update!(:properties, &Map.delete(&1, :account_handle))
+       |> Map.update!(:required, &List.delete(&1, :account_handle))},
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        created: {"Simulator", "application/json", SandboxSchemas.response(:create_simulator)},
+        bad_request: {"Invalid params", "application/json", Error}
+      })
+  )
+
+  def create_simulator(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
+    case Query.run(:create_simulator, account, string_keys(body)) do
+      {:ok, simulator} -> conn |> put_status(:created) |> json(simulator)
+      error -> respond(conn, error)
+    end
+  end
+
+  operation(:delete_simulator,
+    summary: "Delete a cloud simulator.",
+    operation_id: "deleteSimulator",
+    parameters: SandboxSchemas.parameters(:delete_simulator),
+    responses:
+      Map.merge(@error_responses, %{
+        no_content: "The simulator was deleted",
+        not_found: {"The simulator was not found", "application/json", Error}
+      })
+  )
+
+  def delete_simulator(%{assigns: %{selected_account: account}} = conn, params) do
+    case Query.run(:delete_simulator, account, string_keys(params)) do
+      {:ok, _deleted} -> send_resp(conn, :no_content, "")
+      error -> respond(conn, error)
     end
   end
 
@@ -664,6 +727,126 @@ defmodule TuistWeb.API.SandboxesController do
       case Sandboxes.exec(sandbox, ["/bin/bash", "-lc", body_params.command], opts) do
         {:ok, result} -> json(conn, Map.take(result, [:exit_code, :stdout, :stderr]))
         {:error, reason} -> sandbox_error(conn, reason)
+      end
+    end)
+  end
+
+  operation(:connect_port,
+    summary: "Forward a TCP connection to a port in a sandbox.",
+    description:
+      "Upgrades to a WebSocket whose binary frames carry one TCP connection to the port on the sandbox's own loopback (`127.0.0.1` or `::1`), resuming the sandbox first; for example a dev server or serve-sim. Text frames are ignored. While the connection is open the sandbox is not paused for idleness, for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`. Close code 1000 means the guest closed the port or nothing listens on it.",
+    operation_id: "connectSandboxPort",
+    parameters:
+      @sandbox_parameters ++
+        [
+          port: [
+            in: :path,
+            type: %Schema{type: :integer, minimum: 1, maximum: 65_535},
+            required: true,
+            description: "The guest port."
+          ],
+          connection: [
+            in: :query,
+            type: :string,
+            required: false,
+            description:
+              "A connection a reverse forward announced (`GET .../ports/:port/listen`): carries that connection a guest process made instead of dialing the port. Each is claimed once."
+          ],
+          session: [
+            in: :query,
+            type: :string,
+            required: false,
+            description:
+              ~s|`new` makes the connection resumable: when the host supports it, the 101 response's `x-tuist-port-session` header names the session, and binary frames carry the host's session records instead of raw bytes. Passing that session ID instead carries the same connection on a new WebSocket for about a minute after the previous one dropped, such as during a server deploy.|
+          ]
+        ],
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        switching_protocols: "The WebSocket carrying the connection",
+        bad_request: {"The sandbox forwards no ports (`ports_unsupported`)", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error}
+      })
+  )
+
+  def connect_port(
+        %{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, port: port}} = conn,
+        _params
+      ) do
+    connection = conn.query_params["connection"]
+    opts = if session = conn.query_params["session"], do: [session: session], else: []
+
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      opened =
+        if connection && Keyword.get(opts, :session) in [nil, "new"],
+          do: Sandboxes.open_reverse_port(sandbox, port, connection, opts),
+          else: Sandboxes.open_port(sandbox, port, opts)
+
+      case opened do
+        {:ok, relay} ->
+          if is_nil(connection),
+            do: log_guest_command(conn, sandbox, "port #{port} forward through #{relay.relay_host}:#{relay.relay_port}")
+
+          conn
+          |> put_port_session(relay)
+          |> WebSockAdapter.upgrade(TuistWeb.SandboxPortWebSock, %{sandbox: sandbox, port: port, relay: relay},
+            timeout: to_timeout(minute: 65)
+          )
+          |> halt()
+
+        {:error, reason} ->
+          sandbox_error(conn, reason)
+      end
+    end)
+  end
+
+  # The 101 names a resumable connection's session: clients learn it before
+  # any frame, so a forward that waits for its client to speak still knows.
+  defp put_port_session(conn, %{session: session}) when is_binary(session),
+    do: put_resp_header(conn, "x-tuist-port-session", session)
+
+  defp put_port_session(conn, _relay), do: conn
+
+  operation(:listen_port,
+    summary: "Forward connections from a port in a sandbox back to the caller.",
+    description:
+      ~s|A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.|,
+    operation_id: "listenSandboxPort",
+    parameters:
+      @sandbox_parameters ++
+        [
+          port: [
+            in: :path,
+            type: %Schema{type: :integer, minimum: 1, maximum: 65_535},
+            required: true,
+            description: "The guest port to listen on."
+          ]
+        ],
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        switching_protocols: "The WebSocket carrying the reverse forward's announcements",
+        bad_request: {"The sandbox forwards no ports (`ports_unsupported`)", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error}
+      })
+  )
+
+  def listen_port(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, port: port}} = conn, _params) do
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      case Sandboxes.open_reverse_port(sandbox, port) do
+        {:ok, relay} ->
+          log_guest_command(conn, sandbox, "port #{port} reverse forward through #{relay.relay_host}:#{relay.relay_port}")
+
+          conn
+          |> WebSockAdapter.upgrade(TuistWeb.SandboxPortWebSock, %{sandbox: sandbox, port: port, relay: relay},
+            timeout: to_timeout(minute: 65)
+          )
+          |> halt()
+
+        {:error, reason} ->
+          sandbox_error(conn, reason)
       end
     end)
   end
@@ -1169,6 +1352,11 @@ defmodule TuistWeb.API.SandboxesController do
     )
   end
 
+  # A member sandbox's commands share one guest user and home, so a session
+  # one caller's command stored, or code one planted, reaches the next: only
+  # callers whose cache access covers what its guest may hold reach inside
+  # (`CommandCredentials.guest_access?/2`).
+  #
   # A sandbox that serves an agent environment, an Amp Orb, a provider
   # environment or remote execution runs someone's session: its guest holds
   # their checkout and the integration's credentials, such as a Claude Code
@@ -1179,12 +1367,22 @@ defmodule TuistWeb.API.SandboxesController do
   defp require_guest_access(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _opts) do
     subject = TuistWeb.Authentication.authenticated_subject(conn)
 
-    with {:ok, sandbox} <- Sandboxes.get_sandbox(account, sandbox_id),
-         false <- Sandboxes.member_sandbox?(sandbox),
-         false <- Tuist.Authorization.authorize(:account_update, subject, account) == :ok do
-      conn |> sandbox_error(:integration_sandbox) |> halt()
-    else
-      _ -> conn
+    case Sandboxes.get_sandbox(account, sandbox_id) do
+      {:ok, sandbox} ->
+        cond do
+          not Sandboxes.member_sandbox?(sandbox) and
+              Tuist.Authorization.authorize(:account_update, subject, account) != :ok ->
+            conn |> sandbox_error(:integration_sandbox) |> halt()
+
+          Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->
+            conn |> sandbox_error(:guest_grant_exceeded) |> halt()
+
+          true ->
+            conn
+        end
+
+      _ ->
+        conn
     end
   end
 

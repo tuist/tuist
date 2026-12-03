@@ -47,6 +47,9 @@ type OutputFunc func(stream string, data []byte)
 type Pong struct {
 	UptimeS      float64
 	AgentVersion string
+	// ProtocolVersion is the agent's protocol_version, 0 for agents that
+	// predate it (sbx-agent's protocol.ProtocolVersion).
+	ProtocolVersion int
 }
 
 type ConfigureRequest struct {
@@ -84,14 +87,15 @@ type request struct {
 }
 
 type response struct {
-	ID           string  `json:"id"`
-	Type         string  `json:"type"`
-	UptimeS      float64 `json:"uptime_s"`
-	AgentVersion string  `json:"agent_version"`
-	ExecID       string  `json:"exec_id"`
-	DataB64      string  `json:"data_b64"`
-	Code         int     `json:"code"`
-	Message      string  `json:"message"`
+	ID              string  `json:"id"`
+	Type            string  `json:"type"`
+	UptimeS         float64 `json:"uptime_s"`
+	AgentVersion    string  `json:"agent_version"`
+	ProtocolVersion int     `json:"protocol_version"`
+	ExecID          string  `json:"exec_id"`
+	DataB64         string  `json:"data_b64"`
+	Code            int     `json:"code"`
+	Message         string  `json:"message"`
 }
 
 // AgentError is an error frame from the guest.
@@ -319,7 +323,7 @@ func (c *Client) Ping(ctx context.Context) (Pong, error) {
 	if resp.Type != "pong" {
 		return Pong{}, fmt.Errorf("agent ping: unexpected reply type %q", resp.Type)
 	}
-	return Pong{UptimeS: resp.UptimeS, AgentVersion: resp.AgentVersion}, nil
+	return Pong{UptimeS: resp.UptimeS, AgentVersion: resp.AgentVersion, ProtocolVersion: resp.ProtocolVersion}, nil
 }
 
 // WaitReady pings until the agent answers or the timeout passes.

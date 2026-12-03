@@ -659,6 +659,21 @@ defmodule Tuist.SandboxesTest do
       assert {:error, "netns busy"} = Sandboxes.delete(sandbox)
       assert %Sandbox{state: :error, error_message: "netns busy"} = Repo.reload!(sandbox)
     end
+
+    test "keeps an errored row errored when its delete fails with the same error" do
+      sandbox =
+        sandbox_fixture(
+          platform: :darwin,
+          state: :error,
+          node_name: "node-a",
+          error_message: "node disconnected during the operation"
+        )
+
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, :node_disconnected} end)
+
+      assert {:error, :node_disconnected} = Sandboxes.delete(sandbox)
+      assert %Sandbox{state: :error} = Repo.reload!(sandbox)
+    end
   end
 
   describe "exec/3" do
@@ -785,6 +800,24 @@ defmodule Tuist.SandboxesTest do
 
       assert %Sandbox{residency_work_id: nil, residency_epoch: 3} = Repo.reload!(sandbox)
       assert [%{args: %{"residency_epoch" => 3}}] = all_enqueued(worker: PauseSandboxWorker)
+    end
+
+    test "a report's finished work ends that residency when its worker_exited was lost, not a newer one" do
+      sandbox =
+        sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "work_2", residency_epoch: 1)
+
+      # A daemon handover stopped the worker after its server connection
+      # closed, so only the next daemon's reports say the work finished.
+      report = fn work_id ->
+        %{"sandboxes" => [%{"id" => sandbox.id, "state" => "running", "finished_work_id" => work_id}]}
+      end
+
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report.("work_1"))
+      assert %Sandbox{residency_work_id: "work_2", residency_epoch: 1} = Repo.reload!(sandbox)
+
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report.("work_2"))
+      assert %Sandbox{residency_work_id: nil, residency_epoch: 2} = Repo.reload!(sandbox)
+      assert [%{args: %{"residency_epoch" => 2}}] = all_enqueued(worker: PauseSandboxWorker)
     end
 
     test "worker_exited for an unknown sandbox is ignored" do
@@ -1148,6 +1181,45 @@ defmodule Tuist.SandboxesTest do
 
       assert %Sandbox{state: :creating, node_name: nil} = Repo.reload!(untouched)
       assert %Sandbox{state: :running, error_message: nil} = Repo.reload!(just_created)
+    end
+
+    test "deletes a host's copy of a failed macOS create the server released" do
+      released =
+        [
+          platform: :darwin,
+          state: :error,
+          node_name: nil,
+          error_message: "no node has memory or disk left for the sandbox"
+        ]
+        |> sandbox_fixture()
+        |> backdate(3600)
+
+      # Still being placed: a report may list it before the row settles.
+      fresh = sandbox_fixture(platform: :darwin, state: :error, node_name: nil)
+      released_id = released.id
+      test_pid = self()
+
+      expect(Nodes, :call, fn "mac-a", "delete", %{sandbox_id: ^released_id}, _opts ->
+        send(test_pid, :deleted)
+        {:ok, %{}}
+      end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("mac-a", %{
+                 "platform" => "darwin",
+                 "sandboxes" => [
+                   %{
+                     "id" => released.id,
+                     "state" => "error",
+                     "error" => "sandbox VM is missing; cold-boot fallback refused"
+                   },
+                   %{"id" => fresh.id, "state" => "error"}
+                 ]
+               })
+
+      assert_receive :deleted
+      assert %Sandbox{state: :error, node_name: nil} = Repo.reload!(released)
+      assert %Sandbox{state: :error, node_name: nil} = Repo.reload!(fresh)
     end
 
     test "leaves a sandbox being deleted alone" do

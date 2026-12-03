@@ -283,15 +283,13 @@
               label={sort_label(@compilation_sort)}
               secondary_text={dgettext("dashboard_builds", "Sort by:")}
             >
-              <.dropdown_item
+              <.menu_item
                 :for={value <- ["start", "duration", "name"]}
                 value={value}
                 label={sort_label(value)}
                 patch={"?#{@uri.query |> Query.put("compilations-sort-by", value) |> Query.put("compilations-page", "1")}"}
-                data-selected={@compilation_sort == value}
-              >
-                <:right_icon><.check /></:right_icon>
-              </.dropdown_item>
+                selected={@compilation_sort == value}
+              />
             </.dropdown>
           </div>
           <.table id="cargo-compilations" rows={page.rows}>

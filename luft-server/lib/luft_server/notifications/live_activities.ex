@@ -102,7 +102,7 @@ defmodule LuftServer.Notifications.LiveActivities do
   # Phase => {label, SF Symbol, tint}. Tints name the widget's fixed palette.
   @phases %{
     "waiting" => {"Waiting", "clock", "gray"},
-    "thinking" => {"Thinking", "sparkles", "gray"},
+    "thinking" => {"Thinking", "ellipsis", "gray"},
     "exploring" => {"Exploring", "magnifyingglass", "blue"},
     "editing" => {"Editing", "pencil", "purple"},
     "running" => {"Running commands", "terminal", "orange"},
@@ -683,8 +683,12 @@ defmodule LuftServer.Notifications.LiveActivities do
       if top do
         {label, symbol, tint} = Map.fetch!(@phases, top.phase)
 
+        finished = length(rows)
+
         headline =
-          if count == 0, do: "All threads finished", else: "#{count} #{noun(count)} working"
+          if count == 0,
+            do: "#{finished} #{noun(finished)} finished",
+            else: "#{count} #{noun(count)} working"
 
         %{"headline" => headline, "phase" => label, "symbol" => symbol, "tint" => tint}
       else
@@ -810,7 +814,8 @@ defmodule LuftServer.Notifications.LiveActivities do
 
     progress =
       cond do
-        phase in @finished -> %{"kind" => "steps", "done" => steps}
+        phase in @finished and steps > 0 -> %{"kind" => "steps", "done" => steps}
+        phase in @finished -> nil
         build_total(row.build) > 0 -> build_fraction(row)
         true -> %{"kind" => "timer", "started_at" => row.started_at}
       end
@@ -846,7 +851,7 @@ defmodule LuftServer.Notifications.LiveActivities do
       |> String.slice(0, @max_title_length)
       |> String.trim()
 
-    if title == "", do: "Your thread", else: title
+    if title == "", do: "Untitled thread", else: title
   end
 
   # A build's progress stays a `timer`, which widgets that predate `total`

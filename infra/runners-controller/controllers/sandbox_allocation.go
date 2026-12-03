@@ -62,6 +62,8 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 	}
 	// A failed taint write must not hold up the grants, which expire.
 	taintErr := r.markSandboxGrowthNodes(ctx, nodes.Items, daemons, r.now())
+	avoided := sandboxFloorHosts(nodes.Items, pods.Items, daemons, fleetPools(fleet))
+	taintErr = errors.Join(taintErr, r.markSandboxFloorHosts(ctx, nodes.Items, avoided))
 	for i := range nodes.Items {
 		node := &nodes.Items[i]
 		for _, daemon := range daemons {
@@ -69,6 +71,7 @@ func (r *AutoscalerReconciler) publishSandboxAllocations(ctx context.Context, po
 				continue
 			}
 			allocation := planSandboxAllocation(node, daemon, pods.Items, fleet)
+			allocation.Avoid = !allocation.Reclaim && avoided[node.Name] != ""
 			allocation.ObservedAt = observed
 			allocation.SiblingMemoryBytes = siblingMemory(daemon, daemons)
 			if err := r.SignalsClient.PublishSandboxAllocation(ctx, allocation); err != nil {
@@ -96,7 +99,8 @@ func (r *AutoscalerReconciler) reportsSandboxAllocations(pool *tuistv1.RunnerPoo
 }
 
 func planSandboxAllocation(node *corev1.Node, daemon sandboxDaemon, pods []corev1.Pod, fleet *fleetAllocation) scaling.SandboxAllocation {
-	allocation := scaling.SandboxAllocation{Node: daemon.grantNode(), Pod: daemon.name, Reclaim: fleet == nil || isReserved(node) || node.Spec.Unschedulable || hasDiskGuardTaint(node) || daemon.terminating}
+	guarded := hasDiskGuardTaint(node)
+	allocation := scaling.SandboxAllocation{Node: daemon.grantNode(), Pod: daemon.name, DiskGuard: guarded, Reclaim: fleet == nil || isReserved(node) || node.Spec.Unschedulable || guarded || daemon.terminating}
 	ready := false
 	for _, condition := range node.Status.Conditions {
 		if condition.Type == corev1.NodeReady && condition.Status == corev1.ConditionTrue {

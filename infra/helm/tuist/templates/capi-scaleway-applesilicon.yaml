@@ -749,6 +749,13 @@ spec:
             {{- if .Values.rackFleet.borrow.enabled }}
             - --rack-lease-fleet-name={{ include "tuist.rackFleetName" . }}
             - --rack-lease-hosts={{ join "," .Values.rackFleet.borrow.hosts }}
+            {{- /* A borrow-only env pushes the VM egress firewall to its lent
+            hosts too, so it passes the gateways their VMs may reach. */}}
+            {{- if not .Values.rackFleet.enabled }}
+            {{- with .Values.rackFleet.vmCacheGatewayCIDRs }}
+            - --rackhost-vm-cache-gateway-cidrs={{ join "," . }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- with .Values.macosFleet.apiServerURL }}
             - --api-server-url={{ . }}
@@ -904,6 +911,9 @@ spec:
             - --tailscale-egress-namespace={{ .Values.macosFleet.tailscaleEgress.namespace }}
             - --tailscale-egress-magicdns-suffix={{ required "macosFleet.tailscaleEgress.magicDNSSuffix is required when tailscaleEgress.enabled" .Values.macosFleet.tailscaleEgress.magicDNSSuffix }}
             - --tailscale-egress-proxy-tags={{ required "macosFleet.tailscaleEgress.proxyTags is required when tailscaleEgress.enabled" .Values.macosFleet.tailscaleEgress.proxyTags }}
+            {{- if .Values.macosFleet.sandboxPortRelay }}
+            - --sandbox-port-relay
+            {{- end }}
             {{- end }}
             {{- if .Values.macosFleet.adoptPoolPrefix }}
             # Orphan-reclaim sweep + delete-path pool-prefix fallback.
@@ -922,6 +932,9 @@ spec:
             - --linux-node-certificates
             {{- end }}
             - --linux-rollout-max-draining={{ .Values.macosFleet.linuxRolloutMaxDraining | default 1 }}
+            {{- with .Values.macosFleet.kataExtraEnableAnnotations }}
+            - --kata-extra-enable-annotations={{ join "," . }}
+            {{- end }}
             {{- if .Values.macosFleet.nodeIdentitySweep.revoke }}
             # Revoke node identities whose machine, lease and Node are gone
             # (controllers/shared/node_identity_gc.go); report-only without.

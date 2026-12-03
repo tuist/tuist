@@ -4,9 +4,9 @@ defmodule LuftServer.RunnerCredentials do
   import Ecto.Query
 
   alias LuftServer.Repo
+  alias LuftServer.Secrets
   alias LuftServer.Sessions
   alias LuftServer.Threads.Runner
-  alias LuftServerWeb.Endpoint
 
   @salt "luft runner v1"
   @local_salt "luft local runner v1"
@@ -25,18 +25,22 @@ defmodule LuftServer.RunnerCredentials do
   @doc "Issues a local machine secret; only its hash may be persisted."
   def issue(session) do
     "luft_runner_local_" <>
-      Phoenix.Token.encrypt(Endpoint, @local_salt, {session.id, :crypto.strong_rand_bytes(32)})
+      Phoenix.Token.encrypt(
+        Secrets.key_base(),
+        @local_salt,
+        {session.id, :crypto.strong_rand_bytes(32)}
+      )
   end
 
   def wrap(token, session) do
-    "luft_runner_" <> Phoenix.Token.encrypt(Endpoint, @salt, {session.id, token})
+    "luft_runner_" <> Phoenix.Token.encrypt(Secrets.key_base(), @salt, {session.id, token})
   end
 
   # Preserve the existing Authenticate contract: for local runners its
   # :runner_token assign is the local credential, never an upstream token.
   def resolve("luft_runner_local_" <> encrypted = token) do
     with {:ok, {id, _secret}} <-
-           Phoenix.Token.decrypt(Endpoint, @local_salt, encrypted, max_age: 2_592_000),
+           Phoenix.Token.decrypt(Secrets.key_base(), @local_salt, encrypted, max_age: 2_592_000),
          %{} = session <- Sessions.get_by_id(id),
          true <-
            Repo.exists?(
@@ -57,7 +61,7 @@ defmodule LuftServer.RunnerCredentials do
 
   def resolve("luft_runner_" <> encrypted) do
     with {:ok, {id, token}} <-
-           Phoenix.Token.decrypt(Endpoint, @salt, encrypted, max_age: 2_592_000),
+           Phoenix.Token.decrypt(Secrets.key_base(), @salt, encrypted, max_age: 2_592_000),
          %{} = session <- Sessions.get_by_id(id) do
       {:ok, session, token}
     else

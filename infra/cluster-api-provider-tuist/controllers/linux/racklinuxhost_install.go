@@ -614,7 +614,7 @@ func withRackHostSSH(ctx context.Context, c client.Client, creds *credentials.Ma
 		return err
 	}
 	defer persistPin()
-	sshClient, closeSSH, err := dialSSH(ctx, firstNonEmpty(host.Spec.SSHUser, "tuist"), egress.dialTarget(host), key, timeout, hk)
+	sshClient, closeSSH, err := dialRackSSH(ctx, firstNonEmpty(host.Spec.SSHUser, "tuist"), egress.dialTarget(host), key, timeout, hk)
 	if err != nil {
 		return err
 	}

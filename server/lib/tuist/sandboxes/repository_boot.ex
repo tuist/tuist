@@ -3,10 +3,11 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   What a Mac created for a repository with a committed sandbox setup
   (`Tuist.Sandboxes.RepositorySetups`) runs before its commands.
 
-  At create, `start/3` starts the Mac's setup command with the sandbox's own
-  ID, signed in to the account's cache with the CI grant its snapshot's
-  build has (`:repository_mac`, see `Tuist.Sandboxes.CommandCredentials`):
-  the `create_sandbox` MCP tool's callers hold no cache access. It writes the repository's `boot` to
+  At create, `start/4` starts the Mac's setup command with the sandbox's own
+  ID, signed in to the account's cache for the Mac's creator
+  (`{:repository_mac, created_by}`, see `Tuist.Sandboxes.CommandCredentials`,
+  which gives a Mac the `create_sandbox` MCP tool creates for a user the CI
+  grant its snapshot's build has). It writes the repository's `boot` to
   `$HOME/.tuist-sandbox/boot`. A Mac that booted without the repository's
   snapshot also clones the default branch to `$HOME/work/<name>`, where the
   snapshot would have it, with a token minted for that repository's
@@ -45,13 +46,21 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   mkdir -p "$dir"
   if [ -n "$boot" ]; then
     printf 'cd %q || exit 1\\nexec ./%s\\n' "$path" "$boot" > "$dir/boot.tmp"
+    printf '%s' "$path" > "$dir/checkout"
     mv "$dir/boot.tmp" "$dir/boot"
   fi
   [ "$clone" = 1 ] || exit 0
   if [ ! -e "$path" ]; then
     mkdir -p "$(dirname "$path")"
-    rm -rf "$path.sbx-clone"
-    git clone --quiet "$url" "$path.sbx-clone"
+    # GitHub resets the odd clone mid-transfer (curl 56 on production,
+    # 2026-12-02), and the Mac then has no checkout at all.
+    for attempt in 1 2 3; do
+      rm -rf "$path.sbx-clone"
+      git clone --quiet "$url" "$path.sbx-clone" && break
+      [ "$attempt" -lt 3 ] || exit 1
+      echo "Cloning failed; retrying in $((attempt * 5)) s." >&2
+      sleep $((attempt * 5))
+    done
     mv "$path.sbx-clone" "$path"
   fi
   unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
@@ -62,10 +71,16 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   """
 
   @doc """
-  The shell code a command on `sandbox` runs before its own: waits for the
-  Mac's setup command, then runs `boot` once per guest boot.
+  The shell code a command on `sandbox` runs before its own: links the Metal
+  toolchain where Xcode finds it at the same path on every boot
+  (`ClaudeCodeSnapshots.link_metal_toolchain_script/0`), waits for the Mac's
+  setup command, then runs `boot` once per guest boot.
   """
   def wait_script(%Sandbox{id: id}) do
+    ClaudeCodeSnapshots.link_metal_toolchain_script() <> wait_setup_script(id)
+  end
+
+  defp wait_setup_script(id) do
     """
     __tuist_sandbox_setup() {
       local d="$HOME/.cache/tuist/commands/#{id}" dir="$HOME/.tuist-sandbox" pid tail code booted holder i=0
@@ -81,6 +96,9 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
       code=$(cat "$d/exit_code" 2> /dev/null) || code=
       [ -z "$code" ] || [ "$code" = 0 ] || echo "This Mac's setup failed (exit $code); its output is in $d/stdout." >&2
       [ -f "$dir/boot" ] || return 0
+      # No checkout yet (a failed clone, before the client syncs one): try
+      # again on a later command rather than spend this boot's run.
+      [ -d "$(cat "$dir/checkout" 2> /dev/null)" ] || return 0
       booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
       [ "$(cat "$dir/booted" 2> /dev/null)" != "$booted" ] || return 0
       until mkdir "$dir/boot.lock" 2> /dev/null; do
@@ -112,19 +130,24 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   nothing to run: a Mac that booted from the snapshot, for a repository
   without `boot`.
   """
-  def start(account, %Sandbox{platform: :darwin} = sandbox, %{config: %{} = config, repository: repository} = source) do
+  def start(
+        account,
+        %Sandbox{platform: :darwin} = sandbox,
+        %{config: %{} = config, repository: repository} = source,
+        created_by
+      ) do
     clone? = is_nil(source.snapshot)
 
     if clone? or config.boot do
-      Commands.start(sandbox, setup_params(account, sandbox, repository, config, clone?))
+      Commands.start(sandbox, setup_params(account, sandbox, repository, config, clone?, created_by))
     else
       :ok
     end
   end
 
-  def start(_account, _sandbox, _source), do: :ok
+  def start(_account, _sandbox, _source, _created_by), do: :ok
 
-  defp setup_params(account, sandbox, repository, config, clone?) do
+  defp setup_params(account, sandbox, repository, config, clone?, created_by) do
     url = "https://github.com/" <> repository
     {git_env, _secret} = if clone?, do: Router.credentials(account, url, :account), else: {%{}, nil}
 
@@ -136,7 +159,7 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
       command: "/bin/bash",
       args: [
         "-c",
-        @setup_script <> record,
+        ClaudeCodeSnapshots.link_metal_toolchain_script() <> @setup_script <> record,
         "setup",
         Path.join(Sandboxes.workspace(sandbox), repository |> String.split("/") |> List.last()),
         url,
@@ -147,7 +170,7 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
       env: Map.put(git_env, "GIT_TERMINAL_PROMPT", "0"),
       cwd: "/",
       timeout_ms: @prebuild_timeout_ms,
-      started_by: :repository_mac
+      started_by: {:repository_mac, created_by}
     }
   end
 end

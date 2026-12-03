@@ -204,7 +204,7 @@ msgid "New password"
 msgstr ""
 
 #: lib/tuist_web/live/connect_live.ex:140
-#: lib/tuist_web/live/connect_live.ex:243
+#: lib/tuist_web/live/connect_live.ex:251
 #, elixir-autogen, elixir-format
 msgid "Next steps"
 msgstr ""
@@ -306,7 +306,7 @@ msgstr ""
 
 #: lib/tuist_web/live/connect_live.ex:149
 #: lib/tuist_web/live/connect_live.ex:190
-#: lib/tuist_web/live/connect_live.ex:252
+#: lib/tuist_web/live/connect_live.ex:260
 #, elixir-autogen, elixir-format
 msgid "Tuist documentation"
 msgstr ""
@@ -657,31 +657,19 @@ msgstr ""
 msgid "Add the Tuist package"
 msgstr ""
 
-#: lib/tuist_web/live/connect_live.ex:223
-#, elixir-autogen, elixir-format
-msgid "Add this to the project options in the same file."
-msgstr ""
-
 #: lib/tuist_web/live/connect_live.ex:182
-#: lib/tuist_web/live/connect_live.ex:230
 #, elixir-autogen, elixir-format
 msgid "Log in and run your tests"
 msgstr ""
 
 #: lib/tuist_web/live/connect_live.ex:172
-#: lib/tuist_web/live/connect_live.ex:221
 #, elixir-autogen, elixir-format
 msgid "Point it at this project"
 msgstr ""
 
-#: lib/tuist_web/live/connect_live.ex:245
+#: lib/tuist_web/live/connect_live.ex:253
 #, elixir-autogen, elixir-format
 msgid "Report your builds, catch flaky tests, and split your tests across machines."
-msgstr ""
-
-#: lib/tuist_web/live/connect_live.ex:232
-#, elixir-autogen, elixir-format
-msgid "The test run shows up in the dashboard when it finishes."
 msgstr ""
 
 #: lib/tuist_web/live/connect_live.ex:95
@@ -1432,4 +1420,24 @@ msgstr ""
 #: lib/tuist_web/authentication.ex:926
 #, elixir-autogen, elixir-format
 msgid "%{organization} requires two-factor authentication. Set up an authenticator app, or sign in again with a passkey, to continue."
+msgstr ""
+
+#: lib/tuist_web/live/connect_live.ex:239
+#, elixir-autogen, elixir-format
+msgid "Keep using your usual commands. Builds and test runs appear in the dashboard when they finish."
+msgstr ""
+
+#: lib/tuist_web/live/connect_live.ex:237
+#, elixir-autogen, elixir-format
+msgid "Log in, build, and test"
+msgstr ""
+
+#: lib/tuist_web/live/connect_live.ex:221
+#, elixir-autogen, elixir-format
+msgid "Set up this project"
+msgstr ""
+
+#: lib/tuist_web/live/connect_live.ex:223
+#, elixir-autogen, elixir-format
+msgid "Setup configures your project, enables dependency caching, and installs compile and test aliases. Commit the updated mix.exs for your team."
 msgstr ""

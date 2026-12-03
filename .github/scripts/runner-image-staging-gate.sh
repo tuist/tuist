@@ -30,6 +30,14 @@
 # announces it itself into the pool's namespace and holds the pool, so the
 # hosts stage it and a later deploy moves the pool within the hour.
 #
+# Except when a newer release announced another image for the line: a deploy
+# names its commit's release in RUNNER_IMAGE_SEMVER, and when the
+# announcement comes from a later release, the hosts are already staging that
+# one, so the gate holds the pool without announcing. On 2026-12-03 canary
+# deploys of commits from before runner-image 0.81.0 announced 0.80.0's
+# bundles again every minute while 0.81.0's release wrote its own, and the
+# rack host never finished pulling either.
+#
 # A fleet with a golden budget (`tuist.dev/runner-golden-budgets`,
 # infra/tart-kubelet/internal/podagent/budget.go) stages on each host only the
 # top `budget` image lines of its catalog pools, so a host whose budget leaves
@@ -44,8 +52,10 @@
 #   Both map an Xcode version to a manifest digest, as the deploy passes them
 #   to `runnersFleet.runnerImageDigests` and
 #   `runnersFleet.runnerImageStackedDigests`. Prints
-#   {"digests": {...}, "stacked": {...}} with each held Xcode set back to the
-#   digest its pools run now, and says on stderr what it held and why.
+#   {"digests": {...}, "stacked": {...}, "staging": {...}} with each held Xcode
+#   set back to the digest its pools run now; `staging` maps each
+#   `<xcode>.<variant>` held while its hosts stage it to the epoch its image
+#   was announced. Says on stderr what it held and why.
 #   Reads the cluster through kubectl's current context, and patches the
 #   announcement ConfigMap when it announces an image.
 set -euo pipefail
@@ -155,8 +165,11 @@ announce() {
       + [$existing * $patch])' <<< "$announcements")"
 }
 
+# A line's candidate pool (`tuist.dev/runner-image-candidate`) runs the image
+# the deploy names as its candidate, not the release's digest, so it neither
+# moves nor holds the line here.
 transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked" '
-  [.items[] | {
+  [.items[] | select(.metadata.labels["tuist.dev/runner-image-candidate"] != "true") | {
     namespace: .metadata.namespace,
     xcode: (.metadata.labels["tuist.dev/xcode-version"] // .metadata.labels["tuist.dev/xcode-bundle"]),
     variant: .metadata.labels["tuist.dev/runner-image-variant"],
@@ -184,6 +197,18 @@ while IFS=$'\t' read -r namespace xcode variant current next; do
           | try fromdateiso8601 catch 0)
       ] | @tsv
       end' <<< "$announcements")"
+  if [ "$announcement" = "none" ] && [ -n "${RUNNER_IMAGE_SEMVER:-}" ]; then
+    newer="$(jq -r --arg ns "$namespace" --arg key "$key" '
+      [.items[] | select(.metadata.namespace == $ns and (.data[$key] // "") != "")
+        | .metadata.annotations["tuist.dev/runner-image-release"] // ""] | first // ""' <<< "$announcements")"
+    if [ -n "$newer" ] && [ "$newer" != "$RUNNER_IMAGE_SEMVER" ] &&
+      [ "$(printf '%s\n%s\n' "$newer" "$RUNNER_IMAGE_SEMVER" | sort -V | tail -n1)" = "$newer" ]; then
+      echo "Xcode $xcode ($variant): release $newer announced another image after this deploy's $RUNNER_IMAGE_SEMVER; holding on $current." >&2
+      holds="$(jq -c --arg xcode "$xcode" --arg variant "$variant" --arg digest "${current##*@}" \
+        '. + [{xcode: $xcode, variant: $variant, digest: $digest}]' <<< "$holds")"
+      continue
+    fi
+  fi
   if [ "$announcement" = "none" ]; then
     echo "Xcode $xcode ($variant): no announcement names $next; announcing it." >&2
     announce "$namespace" "$key" "$next"
@@ -221,11 +246,12 @@ while IFS=$'\t' read -r namespace xcode variant current next; do
     echo "::warning::Xcode $xcode ($variant): $((serving - unstaged)) of $serving hosts serving it hold $next over ${timeout}s after its announcement; holding on $current. Check the rack's image cache." >&2
   fi
   echo "Xcode $xcode ($variant): holding on $current; still staging $next on: ${missing//,/ }" >&2
-  holds="$(jq -c --arg xcode "$xcode" --arg variant "$variant" --arg digest "${current##*@}" \
-    '. + [{xcode: $xcode, variant: $variant, digest: $digest}]' <<< "$holds")"
+  holds="$(jq -c --arg xcode "$xcode" --arg variant "$variant" --arg digest "${current##*@}" --argjson at "$announced_at" \
+    '. + [{xcode: $xcode, variant: $variant, digest: $digest, announced_at: $at}]' <<< "$holds")"
 done <<< "$transitions"
 
 jq -cn --argjson standalone "$digests" --argjson stacked "$stacked" --argjson holds "$holds" '
-  reduce $holds[] as $hold ({digests: $standalone, stacked: $stacked};
-    if $hold.variant == "stacked" then .stacked[$hold.xcode] = $hold.digest
-    else .digests[$hold.xcode] = $hold.digest end)'
+  reduce $holds[] as $hold ({digests: $standalone, stacked: $stacked, staging: {}};
+    (if $hold.variant == "stacked" then .stacked[$hold.xcode] = $hold.digest
+     else .digests[$hold.xcode] = $hold.digest end)
+    | if $hold.announced_at != null then .staging[$hold.xcode + "." + $hold.variant] = $hold.announced_at else . end)'

@@ -82,6 +82,26 @@ The **Concurrency** section of the Runners dashboard shows the peak admitted vCP
 
 If workflows continue to queue at the safety ceiling, [contact us](mailto:contact@tuist.dev) with your account handle, platform, and expected parallel workload so we can review the required capacity.
 
+## Interactive access {#interactive-access}
+
+While a job is claimed or running, you can open a shell on its runner or watch its screen, for example to inspect a failing build or a stuck simulator. Both need a role that can attach to runners; the **Viewer** role can't.
+
+| | Dashboard | CLI | Platforms |
+| --- | --- | --- | --- |
+| Shell | **Terminal** tab on the job page | `tuist runner ssh <job>` | macOS and Linux |
+| Screen | **VNC** tab on the job page | `tuist runner vnc <job>` | macOS |
+
+Both commands take a Tuist runner job URL, a GitHub Actions job URL, or a GitHub Actions workflow job ID:
+
+```bash
+tuist runner ssh https://github.com/my-org/my-app/actions/runs/29385019740/job/87256360989
+tuist runner vnc 87256360989
+```
+
+`tuist runner vnc` serves the job's screen on `127.0.0.1` through the Tuist server and keeps running until you stop it with Ctrl-C. It prints a one-time password for your VNC viewer and, on macOS, opens the screen in Screen Sharing. Use `--no-open` to connect with another viewer, such as TigerVNC or Remmina on Linux, and `--port` to choose the local port instead of a free one.
+
+Access ends when the job ends. To keep a machine around for debugging, add a step that waits, such as `sleep 1800`, after the step you want to inspect.
+
 ## Network access {#network-access}
 
 Jobs can open outbound connections to the public internet. Private address ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) are blocked, and runners accept no inbound connections.

@@ -115,6 +115,7 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       archive_memory: Keyword.get(opts, :archive_memory),
       archive_attempted_at: opts |> Keyword.get(:archive_attempted_at) |> truncate(),
       archived_at: opts |> Keyword.get(:archived_at) |> truncate(),
+      archive_cached_epoch: Keyword.get(opts, :archive_cached_epoch),
       lifetime_seconds: Keyword.get(opts, :lifetime_seconds),
       expires_at: opts |> Keyword.get(:expires_at) |> truncate(),
       inserted_at: opts |> Keyword.get(:inserted_at) |> truncate()
@@ -140,6 +141,7 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       node_name: Keyword.get(opts, :node_name, "node-a"),
       template: Keyword.get(opts, :template, "default"),
       template_tag: Keyword.get(opts, :template_tag, "sha-abc"),
+      rootfs_source: Keyword.get(opts, :rootfs_source),
       workspace_gb: Keyword.get(opts, :workspace_gb, 10),
       platform: Keyword.get(opts, :platform, :linux),
       disk_bytes: Keyword.get(opts, :disk_bytes),

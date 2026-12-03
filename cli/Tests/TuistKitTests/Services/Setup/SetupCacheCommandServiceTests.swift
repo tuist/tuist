@@ -780,7 +780,7 @@ struct SetupCacheCommandServiceTests {
                 programArguments: .any,
                 environmentVariables: .value([
                     "TUIST_CAS_LOG": environment.casLogPath().pathString,
-                    "TUIST_CAS_PREFETCH": "keys",
+                    "TUIST_CAS_PREFETCH": "full",
                 ])
             )
             .called(1)
@@ -842,7 +842,7 @@ struct SetupCacheCommandServiceTests {
                 programArguments: .any,
                 environmentVariables: .value([
                     "TUIST_CAS_LOG": "/tmp/explicit-cas.log",
-                    "TUIST_CAS_PREFETCH": "keys",
+                    "TUIST_CAS_PREFETCH": "full",
                 ])
             )
             .called(1)

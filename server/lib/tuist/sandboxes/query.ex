@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Analytics
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
+  alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
@@ -17,6 +18,8 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Schemas
+  alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Simulators
   alias Tuist.Sandboxes.Xcode
 
   require Logger
@@ -27,23 +30,23 @@ defmodule Tuist.Sandboxes.Query do
   @capacity_wait_ms 25_000
   @creates_per_minute 10
 
-  def run(:list_snapshot_builds, account, params) do
+  def run(:list_prebuilds, account, params) do
     with {:ok, page, size} <- pagination(params) do
       {builds, count} = RepositorySnapshotBuild.list(account, page, size)
-      {:ok, %{builds: builds, pagination_metadata: metadata(page, size, count)}}
+      {:ok, %{prebuilds: builds, pagination_metadata: metadata(page, size, count)}}
     end
   end
 
-  def run(:show_snapshot_build, account, params), do: RepositorySnapshotBuild.get(account, params["build_id"])
+  def run(:show_prebuild, account, params), do: RepositorySnapshotBuild.get(account, params["prebuild_id"])
 
   # An explicit build of a repository's snapshot, such as a CI job on a cron:
   # whatever the age of its snapshot, and after a failure.
-  def run(:create_snapshot_build, account, params) do
+  def run(:create_prebuild, account, params) do
     platform = snapshot_platform(params["platform"])
 
-    case ClaudeCodeSnapshots.start_snapshot_build(account, params["repository"], platform, snapshot_xcode(params)) do
+    case ClaudeCodeSnapshots.start_prebuild(account, params["repository"], platform, snapshot_xcode(params)) do
       {:ok, build} -> RepositorySnapshotBuild.get(account, build.id, logs: false)
-      {:error, :already_building} -> {:error, :snapshot_build_in_progress}
+      {:error, :already_building} -> {:error, :prebuild_in_progress}
       {:error, _reason} = error -> error
     end
   end
@@ -65,46 +68,6 @@ defmodule Tuist.Sandboxes.Query do
            |> Enum.map(&sandbox/1),
          pagination_metadata: metadata(page, size, count)
        }}
-    end
-  end
-
-  # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
-  # A macOS sandbox for a `repository` boots from its Claude Code macOS
-  # snapshot when one is ready, and has one built otherwise.
-  #
-  # When no host has room, the create waits for one inside the request
-  # (25 seconds, retrying placement every few seconds) before it
-  # answers `:no_capacity`, so an agent's create succeeds as soon as a CI job
-  # frees a Mac instead of after its next retry. The wait fits a Mac boot
-  # inside MCP clients' 60-second tool timeout. Creates are also limited per
-  # account (`@creates_per_minute`), so agents retrying in a loop are slowed
-  # down before they reach admission.
-  def run(:create, account, params) do
-    attrs = for {key, value} <- params, key in @create_fields, into: %{}, do: {String.to_existing_atom(key), value}
-    attrs = put_guarantee(attrs, params["guaranteed_vcpus"])
-    # Sandboxes created here are the caller's to end; a lifetime ends the
-    # ones they forget (`Sandboxes.expire_sandboxes/0`).
-    attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
-
-    with :ok <- limit_creates(account),
-         {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
-         # The source's template is the one its snapshot was saved on (a
-         # bundle's, for an Xcode a bundle holds), which a restore keeps.
-         attrs = if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template])), else: attrs),
-         {:ok, created} <-
-           Sandboxes.create_sandbox(account, attrs,
-             from_disk_snapshot: source && source.snapshot,
-             capacity_wait_ms: capacity_wait_ms()
-           ) do
-      ClaudeCodeSnapshots.request_mac_build(source)
-      held = kept(created)
-
-      if source do
-        start_repository_setup(account, held, source)
-        boot_device_in_background(held)
-      end
-
-      {:ok, sandbox(held)}
     end
   end
 
@@ -144,33 +107,71 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # Cloud simulators (`Simulators`): the caller gets a simulator, not a Mac,
+  # and drives it with the device tools by its `sandbox_id`, `session` and
+  # `device_id`.
+  def run(:simulators, account, _params), do: {:ok, %{simulators: account |> Simulators.list() |> Enum.map(&simulator/1)}}
+
+  def run(:create_simulator, account, params) do
+    with {:ok, created} <- Simulators.create(account, params["device"], capacity_wait_ms: capacity_wait_ms()),
+         do: {:ok, simulator(created)}
+  end
+
+  def run(:delete_simulator, account, params) do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]),
+         {:ok, _deleted} <- Simulators.delete(found),
+         do: {:ok, %{id: found.id, deleted: true}}
+  end
+
   # The device actions run fixed scripts in the sandbox (`Devices`); the
   # caller's values only reach them as environment variables.
   def run(:devices, account, params) do
     with {:ok, found} <- find(account, params),
-         {:ok, devices} <- Devices.list(found),
+         {:ok, devices} <- Devices.list(found, params["session"]),
          do: {:ok, %{devices: devices}}
   end
 
+  def run(:create_device, account, params) do
+    with {:ok, found} <- find(account, params), do: Devices.create(found, params["device"], params["session"])
+  end
+
+  def run(:delete_device, account, params) do
+    with {:ok, found} <- find(account, params), do: Devices.delete(found, params["device"], params["session"])
+  end
+
   def run(:boot_device, account, params) do
-    with {:ok, found} <- find(account, params), do: Devices.boot(found, params["device"])
+    with {:ok, found} <- find(account, params), do: Devices.boot(found, params["device"], params["session"])
   end
 
   def run(:launch_app, account, params) do
     with {:ok, found} <- find(account, params) do
-      Devices.launch(found, device: params["device"], app_id: params["app_id"], app_path: params["app_path"])
+      Devices.launch(found,
+        device: params["device"],
+        app_id: params["app_id"],
+        app_path: params["app_path"],
+        session: params["session"]
+      )
     end
   end
 
   def run(:open_url, account, params) do
-    with {:ok, found} <- find(account, params), do: Devices.open_url(found, params["url"], params["device"])
+    with {:ok, found} <- find(account, params),
+         do: Devices.open_url(found, params["url"], params["device"], params["session"])
+  end
+
+  def run(:device_input, account, params) do
+    with {:ok, found} <- find(account, params), do: Devices.input(found, params)
+  end
+
+  def run(:device_ui, account, params) do
+    with {:ok, found} <- find(account, params), do: Devices.describe_ui(found, params["device"], params["session"])
   end
 
   def run(:screenshot, account, params) do
     target = if params["target"] == "screen", do: :screen, else: :device
 
     with {:ok, found} <- find(account, params),
-         {:ok, shot} <- Devices.screenshot(found, target: target, device: params["device"]) do
+         {:ok, shot} <- Devices.screenshot(found, target: target, device: params["device"], session: params["session"]) do
       {:ok,
        Map.merge(shot, %{
          target: Atom.to_string(target),
@@ -226,6 +227,52 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # The changeset validates each platform's shapes; omitted fields take the platform's defaults.
+  # A macOS sandbox for a `repository` boots from its Claude Code macOS
+  # snapshot when one is ready, and has one built otherwise.
+  #
+  # When no host has room, the create waits for one inside the request
+  # (25 seconds, retrying placement every few seconds) before it
+  # answers `:no_capacity`, so an agent's create succeeds as soon as a CI job
+  # frees a Mac instead of after its next retry. The wait fits a Mac boot
+  # inside MCP clients' 60-second tool timeout. Creates are also limited per
+  # account (`@creates_per_minute`), so agents retrying in a loop are slowed
+  # down before they reach admission.
+  #
+  # `created_by` is whoever creates it (`Devices.boot_in_background/2`): a
+  # repository's Mac signs its compilation cache proxy in with no more cache
+  # access than they have.
+  def run(:create, account, params, created_by) do
+    attrs = for {key, value} <- params, key in @create_fields, into: %{}, do: {String.to_existing_atom(key), value}
+    attrs = put_guarantee(attrs, params["guaranteed_vcpus"])
+    # Sandboxes created here are the caller's to end; a lifetime ends the
+    # ones they forget (`Sandboxes.expire_sandboxes/0`).
+    attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
+    # The most any command in it may hold: whoever reaches inside must cover it.
+    attrs = Map.put(attrs, :guest_grant, CommandCredentials.creator_grant(boot_subject(params, created_by), account))
+
+    with :ok <- limit_creates(account),
+         {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
+         # The source's template is the one its snapshot was saved on (a
+         # bundle's, for an Xcode a bundle holds), which a restore keeps.
+         attrs = if(source, do: Map.merge(attrs, Map.take(source, [:repository, :template])), else: attrs),
+         {:ok, created} <-
+           Sandboxes.create_sandbox(account, attrs,
+             from_disk_snapshot: source && source.snapshot,
+             capacity_wait_ms: capacity_wait_ms()
+           ) do
+      ClaudeCodeSnapshots.request_mac_build(source)
+      held = kept(created)
+
+      if source do
+        start_repository_setup(account, held, source, created_by)
+        boot_device_in_background(held, created_by)
+      end
+
+      {:ok, sandbox(held)}
+    end
+  end
+
   # Every 503 comes after the server already waited for a node or for
   # capacity, so an immediate retry only repeats that wait. The hint is
   # longer than any CLI retry budget (`RetryMiddleware` waits at most 30
@@ -252,6 +299,7 @@ defmodule Tuist.Sandboxes.Query do
 
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
+  defp describe(:simulator_not_found), do: {:not_found, "not_found", "Simulator not found."}
 
   defp describe(:repository_not_connected),
     do:
@@ -263,15 +311,20 @@ defmodule Tuist.Sandboxes.Query do
       {:unprocessable_entity, "no_repository_setup",
        "Nothing prepares this repository's sandboxes on that platform: on macOS its tuist.toml at the root of the default branch names no [sandbox.macos] prebuild script (and no Claude Code environment has a macOS setup script), on Linux no Claude Code environment has a setup script, or it is not connected to one of the account's projects."}
 
-  defp describe(:snapshot_build_in_progress),
+  defp describe(:prebuild_in_progress),
     do:
-      {:conflict, "snapshot_build_in_progress",
-       "A build of this repository's snapshot is already running for that setup script and image. Follow it on the snapshot builds list."}
+      {:conflict, "prebuild_in_progress",
+       "A prebuild of this repository is already running for that script and image. Follow it on the prebuilds list."}
 
   defp describe({:unserved_xcode_version, version}),
     do:
       {:bad_request, "invalid_request",
        "Xcode #{version} is not served. Choose one of: #{Enum.join(Xcode.versions(), ", ")}."}
+
+  defp describe(:guest_grant_exceeded),
+    do:
+      {:forbidden, "forbidden",
+       "The sandbox was created with cache access this credential lacks, which its commands may hold. Only account administrators and callers with that access can run commands in it or reach its files."}
 
   defp describe(:integration_sandbox),
     do:
@@ -400,6 +453,18 @@ defmodule Tuist.Sandboxes.Query do
       {:bad_request, "devices_unsupported",
        "This sandbox runs no devices: today only macOS sandboxes run iOS simulators, and Android emulators are not supported yet. Create a macOS sandbox with `create_sandbox` and `platform: darwin`."}
 
+  defp describe(:ports_unsupported),
+    do:
+      {:bad_request, "ports_unsupported",
+       "This sandbox cannot forward ports: today only macOS sandboxes on hosts with port forwarding enabled do. Linux sandboxes are not supported yet."}
+
+  defp describe(:invalid_port), do: {:bad_request, "invalid_port", "The port must be between 1 and 65535."}
+
+  defp describe(:connection_gone),
+    do:
+      {:not_found, "connection_gone",
+       "The reverse forward's connection is gone: it was already claimed, or it waited too long and the sandbox dropped it."}
+
   defp describe({:device_not_booted, nil}),
     do:
       {:conflict, "device_not_booted",
@@ -415,10 +480,27 @@ defmodule Tuist.Sandboxes.Query do
       {:not_found, "device_not_found",
        "The sandbox has no available device named #{device}. Pass a name or ID that `list_sandbox_devices` returns."}
 
+  defp describe({:device_not_deletable, device}),
+    do:
+      {:conflict, "device_not_deletable",
+       "The device #{device} came with the sandbox's image, not from `create_sandbox_device`. Only devices `create_sandbox_device` made are deleted."}
+
   defp describe(:app_not_found),
     do:
       {:not_found, "app_not_found",
        "The app is not installed on the device, or `app_path` is not an .app in the sandbox. Build it there, for example with `tuist sandbox exec`, and pass the built .app's path as `app_path`."}
+
+  defp describe(:input_unavailable),
+    do:
+      {:conflict, "input_unavailable",
+       "This sandbox's image predates simulator input, or, with `session`, predates input on a session's devices. Create a new macOS sandbox, whose image includes it, or drive the Mac's own devices without `session`."}
+
+  defp describe(:element_not_found),
+    do:
+      {:not_found, "element_not_found",
+       "No element with that accessibility `id` or `label` appeared within 5 seconds. Read the screen with `get_sandbox_device_ui` and tap by an `id` or `label` it lists, or by `x` and `y`."}
+
+  defp describe({:invalid_input, message}), do: {:bad_request, "invalid_input", message}
 
   defp describe({:simulator_failed, output}) do
     output = output |> String.trim() |> String.slice(-4000, 4000)
@@ -435,7 +517,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported device_not_booted device_not_found app_not_found simulator_failed repository_not_connected no_repository_setup snapshot_build_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)
@@ -534,8 +616,15 @@ defmodule Tuist.Sandboxes.Query do
 
   defp snapshot_xcode(_params), do: nil
 
-  defp start_repository_setup(account, sandbox, source) do
-    case RepositoryBoot.start(account, sandbox, source) do
+  # A repository's Mac boots as `{:repository_mac, created_by}`, whose grant
+  # its guest then holds; any other sandbox holds what its creator's commands get.
+  defp boot_subject(%{"repository" => repository}, created_by) when is_binary(repository),
+    do: {:repository_mac, created_by}
+
+  defp boot_subject(_params, created_by), do: created_by
+
+  defp start_repository_setup(account, sandbox, source, created_by) do
+    case RepositoryBoot.start(account, sandbox, source, created_by) do
       {:error, reason} ->
         Logger.warning("sandboxes: repository setup not started", sandbox_id: sandbox.id, reason: inspect(reason))
 
@@ -546,9 +635,10 @@ defmodule Tuist.Sandboxes.Query do
 
   # A repository's Mac is a session's build machine, which tests on a
   # simulator next: it boots one while the session syncs and builds, after
-  # starting the compilation cache proxy. The create succeeds without it.
-  defp boot_device_in_background(sandbox) do
-    case Devices.boot_in_background(sandbox) do
+  # starting the compilation cache proxy as its creator. The create succeeds
+  # without it.
+  defp boot_device_in_background(sandbox, created_by) do
+    case Devices.boot_in_background(sandbox, created_by) do
       {:ok, _command} ->
         :ok
 
@@ -560,10 +650,19 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # A device action on a cloud simulator's `session` keeps the simulator.
   defp find(account, params) do
-    with {:ok, id} <- uuid(params["sandbox_id"]) do
-      Sandboxes.get_sandbox(account, id)
+    with {:ok, id} <- uuid(params["sandbox_id"]),
+         {:ok, found} <- Sandboxes.get_sandbox(account, id) do
+      Simulators.touch(found, params["session"])
+      {:ok, found}
     end
+  end
+
+  defp simulator(%Simulator{} = simulator) do
+    simulator
+    |> Map.take([:id, :sandbox_id, :device_type, :device_id, :runtime, :state, :last_active_at, :inserted_at])
+    |> Map.put(:session, simulator.id)
   end
 
   # An identifier that is not a UUID names no sandbox.

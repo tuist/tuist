@@ -23,6 +23,10 @@
 #             local object store), the way a node without the snapshot
 #             restores it.
 #
+# With TOOLS_PMEM=true the tools daemon attaches the drive as a read-only
+# virtio-pmem device, and every guest must find it as /dev/pmem*, with its
+# binaries bound from a DAX mount (dax=always), across the same restores.
+#
 # NOT COVERED: archives with memory (warm restores through uffd; the admin API
 # has no endpoint for them), a sandbox created before TOOLS_DRIVE was turned
 # on, the server, and S3 (the store is objstore.py).
@@ -39,6 +43,7 @@ template=${TEMPLATE:-default}
 template_image=${TEMPLATE_IMAGE:-sandbox-orbs-template:validation}
 daemon_image=${DAEMON_IMAGE:-sandbox-orbs-daemon:validation}
 rootfs_size=${ROOTFS_SIZE:-20G}
+tools_pmem=${TOOLS_PMEM:-false}
 case $template in
   default | ci) ;;
   *) echo "TEMPLATE must be default or ci, not $template" >&2; exit 1 ;;
@@ -86,7 +91,7 @@ sudo test -s "$tdir/tools.ext4"
 [[ $(sudo blkid -s LABEL -o value "$tdir/tools.ext4") == sbx-tools ]]
 
 echo '== the drive carries the guest binaries; delete them from the rootfs'
-binaries=(sbin/sbx-init usr/local/bin/sbx-agent usr/local/bin/sbx-worker usr/local/bin/sbx-executor usr/local/bin/sbx-template-prepare)
+binaries=(sbin/sbx-init usr/local/bin/sbx-agent usr/local/bin/sbx-worker usr/local/bin/sbx-executor usr/local/bin/sbx-template-prepare usr/local/bin/tuist)
 mkdir -p "$work/drive"
 for rel in "${binaries[@]}"; do
   out="$work/drive/$(basename "$rel")"
@@ -103,7 +108,7 @@ mkdir -p "$work/rootfs"
 sudo mount -o loop "$tdir/rootfs.ext4" "$work/rootfs"
 for rel in "${binaries[@]}"; do sudo rm -f "$work/rootfs/$rel"; done
 left=$(sudo find "$work/rootfs/sbin/" "$work/rootfs/usr/sbin/" "$work/rootfs/usr/local/bin/" -maxdepth 1 \
-  \( -name sbx-init -o -name sbx-agent -o -name sbx-worker -o -name sbx-executor -o -name sbx-template-prepare \))
+  \( -name sbx-init -o -name sbx-agent -o -name sbx-worker -o -name sbx-executor -o -name sbx-template-prepare -o -name tuist \))
 sudo umount "$work/rootfs"
 if [[ -n "$left" ]]; then echo "the rootfs still holds: $left"; exit 1; fi
 fsck=$(sudo e2fsck -fn "$tdir/rootfs.ext4" 2>&1) || { echo "$fsck"; exit 1; }
@@ -161,7 +166,7 @@ sudo mkdir -p "$work/data/tools/cache-images"
 sudo mkfs.ext4 -q -F -d "$work/volume" "$work/data/tools/cache-images/cache" 256M
 python3 -I "$repo/infra/sandboxd/validation/objstore.py" "$work/store" 9472 > "$evidence/store.log" 2>&1 &
 store_pid=$!
-start_daemon tools "$work/data/tools" -e TOOLS_DRIVE=true -e TEMPLATE_BOOT_TIMEOUT=300s \
+start_daemon tools "$work/data/tools" -e TOOLS_DRIVE=true -e TOOLS_PMEM="$tools_pmem" -e TEMPLATE_BOOT_TIMEOUT=300s \
   -e CACHE_IMAGE_DIR=/data/sandboxes/cache-images
 
 # guest ID SCRIPT: runs as root in the guest, prints stdout, fails on a
@@ -180,14 +185,18 @@ check() {
   guest "$id" "tools=\$(blkid -t LABEL=sbx-tools -o device)
 [[ -n \$tools && \$tools != *\$'\n'* ]] || { echo \"want one sbx-tools disk, got: \$tools\"; exit 1; }
 echo \"tools drive: \$tools\"
+if [[ $tools_pmem == true ]]; then
+  [[ \$tools == /dev/pmem* ]] || { echo \"want the tools drive on virtio-pmem, got \$tools\"; exit 1; }
+fi
 init=\$(readlink -f /sbin/sbx-init)
-bins=(\"\$init\" /usr/local/bin/sbx-agent /usr/local/bin/sbx-worker /usr/local/bin/sbx-executor /usr/local/bin/sbx-template-prepare)
+bins=(\"\$init\" /usr/local/bin/sbx-agent /usr/local/bin/sbx-worker /usr/local/bin/sbx-executor /usr/local/bin/sbx-template-prepare /usr/local/bin/tuist)
 for b in \"\${bins[@]}\"; do
   line=\$(findmnt -rn -o TARGET,SOURCE,OPTIONS --target \"\$b\")
   echo \"mount: \$line\"
   read -r target source options <<< \"\$line\"
   [[ \$target == \"\$b\" && \$source == \"\$tools\"* ]] || { echo \"\$b is not bound from \$tools\"; exit 1; }
   [[ ,\$options, == *,ro,* && ,\$options, == *,nosuid,* && ,\$options, == *,nodev,* ]] || { echo \"\$b is not ro,nosuid,nodev\"; exit 1; }
+  if [[ $tools_pmem == true && ,\$options, != *,dax=always,* ]]; then echo \"\$b is not bound from a DAX mount\"; exit 1; fi
   if cp /bin/true \"\$b\" 2>/dev/null; then echo \"\$b is writable\"; exit 1; fi
 done
 for b in \"\${bins[@]}\"; do echo \"sha256: \$(sha256sum \"\$b\" | cut -d' ' -f1)  \$(basename \"\$b\")\"; done
@@ -253,7 +262,8 @@ grep -q '"GET /archive HTTP' "$evidence/store.log"
 
 stop_daemon
 for id in cloned archived; do
-  grep -q 'sbx-boot: bound 5 guest binaries' "$evidence/sbx-boot-$id.log" \
+  grep -q "sbx-boot: bound ${#binaries[@]} guest binaries" "$evidence/sbx-boot-$id.log" \
     || { echo "$id's cold boot did not bind the drive's binaries"; exit 1; }
 done
+[[ $tools_pmem != true ]] || echo "PASS: the tools drive was a DAX-mounted virtio-pmem device in every guest."
 echo "PASS: template $template runs every guest binary from the read-only tools drive, with none left in its rootfs, from its shape snapshot, across a warm pause and resume, and cold booted from a disk snapshot (with a cache drive) and from its archive."

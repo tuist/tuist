@@ -8,6 +8,7 @@ defmodule Tuist.RemoteExecutionTest do
 
   alias Tuist.Cache
   alias Tuist.FeatureFlags
+  alias Tuist.Kubernetes.Client
   alias Tuist.Kura
   alias Tuist.RemoteExecution
   alias Tuist.RemoteExecution.Scheduler
@@ -112,6 +113,16 @@ defmodule Tuist.RemoteExecutionTest do
 
   defp vm_rows(project),
     do: Repo.all(from(s in Sandbox, where: s.account_id == ^project.account_id and s.purpose == :remote_execution))
+
+  defp release_held do
+    receive do
+      {:placing, held} ->
+        send(held, :release)
+        release_held()
+    after
+      500 -> :ok
+    end
+  end
 
   defp eventually(fun, attempts \\ 100) do
     cond do
@@ -320,6 +331,119 @@ defmodule Tuist.RemoteExecutionTest do
 
     assert waits["node_capacity"] >= 300
     assert Map.get(waits, "vm_preparing", 0) < 100
+  end
+
+  test "a burst prepares at most six VMs at a time and charges the rest to the limit", %{project: project} do
+    {:ok, _settings} = configure(project, max_concurrency: 12)
+    test = self()
+    # {placing now, most at once, holding}
+    {:ok, placing} = Agent.start_link(fn -> {0, 0, true} end)
+
+    # Placements hold until released, the way they queue on a node's lock.
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow ->
+      hold = Agent.get_and_update(placing, fn {now, most, hold} -> {hold, {now + 1, max(most, now + 1), hold}} end)
+
+      if hold do
+        send(test, {:placing, self()})
+        receive do: (:release -> :ok)
+      end
+
+      Agent.update(placing, fn {now, most, hold} -> {now - 1, most, hold} end)
+      {:ok, "reserved-linux"}
+    end)
+
+    stub_node()
+
+    ids =
+      for size <- 1..10 do
+        assert {:ok, %{done: false, id: id}} = submit(project, %{"size" => size}, wait: 50)
+        id
+      end
+
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) == 6 end)
+    Process.sleep(200)
+    assert {6, 6, true} = Agent.get(placing, & &1)
+
+    Agent.update(placing, fn {now, most, _hold} -> {now, most, false} end)
+
+    for _ <- 1..6 do
+      assert_receive {:placing, pid}
+      send(pid, :release)
+    end
+
+    waits =
+      for id <- ids do
+        assert {:ok, op} = RemoteExecution.await(project, id, "queued", wait: 5_000)
+
+        assert {:ok, %{done: true, queue_waits_ms: waits}} =
+                 if(op.done, do: {:ok, op}, else: RemoteExecution.await(project, id, "executing", wait: 5_000))
+
+        waits
+      end
+
+    assert elem(Agent.get(placing, & &1), 1) <= 6
+    assert Enum.any?(waits, &(Map.get(&1, "prepare_limit", 0) > 0))
+    refute Enum.any?(waits, &Map.has_key?(&1, "account_limit"))
+  end
+
+  test "after a placement finds no room, one placement is tried at a time until one succeeds", %{project: project} do
+    {:ok, _settings} = configure(project, max_concurrency: 12)
+    test = self()
+    # {placing now, most at once, mode}
+    {:ok, placing} = Agent.start_link(fn -> {0, 0, :full} end)
+
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow ->
+      mode = Agent.get_and_update(placing, fn {now, most, mode} -> {mode, {now + 1, max(most, now + 1), mode}} end)
+
+      result =
+        case mode do
+          :full ->
+            {:error, :no_capacity}
+
+          :hold ->
+            send(test, {:placing, self()})
+            receive do: (:release -> {:ok, "reserved-linux"})
+
+          :free ->
+            {:ok, "reserved-linux"}
+        end
+
+      Agent.update(placing, fn {now, most, mode} -> {now - 1, most, mode} end)
+      result
+    end)
+
+    stub_node()
+
+    ids =
+      for size <- 1..8 do
+        assert {:ok, %{done: false, id: id}} = submit(project, %{"size" => size}, wait: 50)
+        id
+      end
+
+    pid = Scheduler.whereis(project.account_id)
+    eventually(fn -> :sys.get_state(pid).short_of_room end)
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) == 0 end)
+
+    # Room frees somewhere: only one placement goes out.
+    Agent.update(placing, fn {now, _most, _mode} -> {now, now, :hold} end)
+    send(pid, {:remote_execution_room, "reserved-linux"})
+    assert_receive {:placing, probe}, 2_000
+    Process.sleep(200)
+    assert {1, 1, :hold} = Agent.get(placing, & &1)
+
+    # It found room, so the rest go out together.
+    send(probe, :release)
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) > 1 end)
+    Agent.update(placing, fn {now, most, _mode} -> {now, most, :free} end)
+
+    release_held()
+
+    for id <- ids do
+      assert {:ok, op} = RemoteExecution.await(project, id, "queued", wait: 5_000)
+
+      assert {:ok, %{done: true}} =
+               if(op.done, do: {:ok, op}, else: RemoteExecution.await(project, id, "executing", wait: 5_000))
+    end
   end
 
   test "a placement that waits for a carve-out to grow is charged to node capacity", %{project: project} do
@@ -638,12 +762,44 @@ defmodule Tuist.RemoteExecutionTest do
     |> Repo.update!()
 
     stub_node()
+    stub(Client, :get_node, fn "reserved-linux", _ -> {:ok, %{}} end)
     RemoteExecution.maintain()
 
     assert_received {:node, "delete", %{sandbox_id: id}}
     assert id == lapsed.id
     assert [%{id: live_id}] = vm_rows(project)
     assert live_id == live.id
+  end
+
+  test "reaping drops a lapsed row whose node left the cluster without asking any node", %{project: project} do
+    {:ok, settings} = configure(project, max_concurrency: 2)
+    {:ok, orphaned} = VMs.reserve(project.account_id, settings)
+    {:ok, cordoned} = VMs.reserve(project.account_id, settings)
+    past = DateTime.add(DateTime.utc_now(:second), -60)
+
+    for {row, node} <- [{orphaned, "gone-linux.remote-execution"}, {cordoned, "rebooting-linux.remote-execution"}] do
+      row |> Ecto.Changeset.change(node_name: node, execution_lease_expires_at: past) |> Repo.update!()
+    end
+
+    test = self()
+
+    stub(Nodes, :call, fn node, command, _args, _opts ->
+      send(test, {:node, node, command})
+      {:error, :not_connected}
+    end)
+
+    # Only a 404 for the Node itself means the host is gone.
+    stub(Client, :get_node, fn
+      "gone-linux", _ -> {:error, :not_found}
+      "rebooting-linux", _ -> {:ok, %{}}
+    end)
+
+    RemoteExecution.maintain()
+
+    refute_received {:node, "gone-linux.remote-execution", _}
+    assert_received {:node, "rebooting-linux.remote-execution", "delete"}
+    assert [%{id: kept}] = vm_rows(project)
+    assert kept == cordoned.id
   end
 
   test "renewal extends leases of existing rows only", %{project: project} do
@@ -692,6 +848,36 @@ defmodule Tuist.RemoteExecutionTest do
                       %{outcome: "ok"}}
 
       assert duration >= queue and queue >= 0
+    end
+
+    test "a row the scheduler does not hold is refused once, not on every deletion", %{project: project} do
+      {:ok, settings} = configure(project, max_concurrency: 2)
+      # A row whose lease lapsed and that the reaper has not deleted yet still
+      # holds half the account.
+      {:ok, lapsed} = VMs.reserve(project.account_id, settings)
+
+      lapsed
+      |> Ecto.Changeset.change(execution_lease_expires_at: DateTime.add(DateTime.utc_now(:second), -60))
+      |> Repo.update!()
+
+      stub_node()
+
+      for size <- 10..13, do: assert({:ok, %{done: true}} = submit(project, %{"size" => size}))
+      Process.sleep(200)
+
+      refusals =
+        fn ->
+          receive do
+            {:telemetry, [:tuist, :remote_execution, :prepare], _, %{outcome: "at_capacity"}} -> true
+          after
+            0 -> nil
+          end
+        end
+        |> Stream.repeatedly()
+        |> Enum.take_while(& &1)
+        |> length()
+
+      assert refusals <= 1
     end
 
     test "joining an in-flight action and a full queue are reported", %{project: project} do

@@ -289,9 +289,19 @@ func (r *AutoscalerReconciler) preemptForStarvedSiblings(
 	if err != nil {
 		return false, err
 	}
-	mine.preemptible = preferPodsOnNodes(mine.preemptible, warm)
 
-	chosen, starved := planPreemption(pool.Name, inputs)
+	var chosen []*corev1.Pod
+	var starved []string
+	wholeHost, err := r.wholeHostPreemption(ctx, pool, fleet, inputs, pods.Items, warm, now)
+	if err != nil {
+		return false, err
+	}
+	if wholeHost != nil {
+		chosen, starved = wholeHost.chosen, wholeHost.starved
+	} else {
+		mine.preemptible = preferPodsOnNodes(mine.preemptible, warm)
+		chosen, starved = planPreemption(pool.Name, inputs)
+	}
 	if len(chosen) == 0 {
 		return false, nil
 	}

@@ -16,6 +16,7 @@ defmodule Tuist.Runners.CacheVolumes do
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Repo
   alias Tuist.Runners
+  alias Tuist.Runners.CacheGrant
   alias Tuist.Runners.CacheVolumes.Identity
   alias Tuist.Runners.CacheVolumes.Measurement
   alias Tuist.Runners.CacheVolumes.SavedSize
@@ -25,6 +26,7 @@ defmodule Tuist.Runners.CacheVolumes do
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RunnerSession
+  alias Tuist.Runners.Sites
   alias Tuist.Runners.VolumeHeads
   alias Tuist.Runners.VolumePlacement
   alias Tuist.Runners.Workers.ExecutionLookupWorker
@@ -49,12 +51,17 @@ defmodule Tuist.Runners.CacheVolumes do
   @prewarm_idle_seconds 4 * 60 * 60
   @prewarm_limit 32
   @recent_use_seconds 24 * 60 * 60
+  # An account with no job on the fleet for this long keeps its repositories on
+  # VolumePlacement's minimum of Nodes, so the copies it left on the others give
+  # way to accounts that run. Longer than a weekend, so an account's Monday
+  # starts on as many holders as its Friday ended on.
+  @idle_account_seconds 4 * 24 * 60 * 60
   # A Node's recent list covers every repository placed on it, and one
   # repository's jobs can attach 14 volumes. With 8, the rack's 23 Nodes, each
   # holding 23 to 46 recent volumes, listed none of one account's on any of
   # its holders (2026-12-02). Hosts skip a HEAD whose lineage they hold and
-  # download only into free space, so a longer list costs one download per new
-  # lineage per Node.
+  # make room only from lineages left off their list, so a longer list costs one
+  # download per new lineage per Node.
   @recent_limit 64
   @checkout_limit 16
   @checkout_reserved_bytes 8_000_000_000
@@ -190,6 +197,28 @@ defmodule Tuist.Runners.CacheVolumes do
   end
 
   def allocate_checkout(_), do: {:error, :unavailable}
+
+  @doc """
+  The cache-signing grant (`Tuist.Runners.CacheGrant`) for the GitHub job a
+  Linux runner Pod actually executes. GitHub hands a JIT runner any queued job
+  its labels match, not the one dispatch claimed it for, so the grant follows
+  the session's executed binding: a job of the repository itself gets one, a
+  fork's pull request gets `{:error, :untrusted}`.
+  """
+  def cache_grant(%{"pod_name" => pod, "node_name" => node}) do
+    with {:ok, %WorkflowJob{provider: "github"} = job, :linux} <- executing_job(pod, node),
+         {:ok, %{same_repository: true}} <- Identity.resolve(job),
+         grant when is_binary(grant) <-
+           CacheGrant.mint(job.account_id, site: Sites.shard_storage_site(node), platform: :linux) do
+      {:ok, grant}
+    else
+      {:error, :pending} -> {:error, :pending}
+      {:ok, %{}} -> {:error, :untrusted}
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def cache_grant(_), do: {:error, :unavailable}
 
   @doc """
   Allocates, for one worker start of a sandbox session (a Claude Code session),
@@ -1064,7 +1093,10 @@ defmodule Tuist.Runners.CacheVolumes do
   # reasons. Only a known reason on a cold report is kept; anything else is
   # ignored rather than failing an otherwise valid report.
   @cold_reasons ~w(downloading not_on_host) ++
-                  Enum.map(~w(idle in_use speculative superseded expired no_metadata head_conflict), &("evicted_" <> &1))
+                  Enum.map(
+                    ~w(idle in_use speculative superseded unlisted expired no_metadata head_conflict),
+                    &("evicted_" <> &1)
+                  )
 
   defp cold_reason(%Usage{base_generation: base}, %{"warm" => false, "cold_reason" => reason})
        when is_integer(base) and base > 0 and reason in @cold_reasons, do: reason
@@ -1211,8 +1243,10 @@ defmodule Tuist.Runners.CacheVolumes do
   def storage_name(volume), do: volume.platform <> "-" <> scope(volume)
 
   @doc """
-  The capacity a volume under `key` starts at when no size is requested.
+  The capacity a volume under `key` starts at when no size is requested. A keyed
+  Xcode cache (`tuist-xcode-<key>`) starts where the shared one does.
   """
+  def default_volume_bytes("tuist-xcode-" <> _), do: @managed_volume_bytes["tuist-xcode"]
   def default_volume_bytes(key), do: Map.get(@managed_volume_bytes, key, @volume_bytes)
 
   @doc """
@@ -1247,11 +1281,29 @@ defmodule Tuist.Runners.CacheVolumes do
   The custom volumes that jobs of `repository` attached since `since`, keyed by
   the `{workflow_name, job_name}` of the job. A job attaches its volumes at
   runtime, so this history is how dispatch predicts the volumes a queued job
-  will attach. Each is `%{id, scope, reserved_bytes}`: the volume, its lineage
-  scope, and the cache disk room a host reserves when a job attaches it.
+  will attach. Each is `%{id, scope, generation, reserved_bytes}`: the volume,
+  its lineage scope, the generation of its saved HEAD (`nil` when it has none),
+  and the cache disk room a host reserves when a job attaches it. A job of the
+  repository that completed since `since` without attaching any is keyed to
+  `[]`, so dispatch can tell it from a job it has no history of.
   """
   def recent_job_volumes(account_id, repository, %DateTime{} = since)
       when is_integer(account_id) and is_binary(repository) do
+    from(j in WorkflowJob,
+      where:
+        j.account_id == ^account_id and j.repository == ^repository and j.status == "completed" and
+          j.enqueued_at >= ^since,
+      distinct: true,
+      select: {{j.workflow_name, j.job_name}, []}
+    )
+    |> Repo.all()
+    |> Map.new()
+    |> Map.merge(attached_job_volumes(account_id, repository, since))
+  end
+
+  def recent_job_volumes(_account_id, _repository, _since), do: %{}
+
+  defp attached_job_volumes(account_id, repository, since) do
     from(v in Volume,
       join: u in Usage,
       on: u.volume_id == v.id,
@@ -1263,22 +1315,23 @@ defmodule Tuist.Runners.CacheVolumes do
         v.account_id == ^account_id and v.repository == ^repository and is_nil(v.deleted_at) and
           u.inserted_at >= ^since,
       distinct: true,
-      select: {j.workflow_name, j.job_name, v, head.volume_bytes, head.size_bytes}
+      select: {j.workflow_name, j.job_name, v, head.volume_bytes, head.size_bytes, head.published_generation}
     )
     |> Repo.all()
     |> Enum.group_by(
-      fn {workflow_name, job_name, _volume, _head_volume_bytes, _head_size_bytes} -> {workflow_name, job_name} end,
-      fn {_workflow_name, _job_name, volume, head_volume_bytes, head_size_bytes} ->
+      fn {workflow_name, job_name, _volume, _head_volume_bytes, _head_size_bytes, _head_generation} ->
+        {workflow_name, job_name}
+      end,
+      fn {_workflow_name, _job_name, volume, head_volume_bytes, head_size_bytes, head_generation} ->
         %{
           id: volume.id,
           scope: scope(volume),
+          generation: head_generation,
           reserved_bytes: reserved_bytes(volume.key, next_volume_bytes(volume, head_volume_bytes), head_size_bytes)
         }
       end
     )
   end
-
-  def recent_job_volumes(_account_id, _repository, _since), do: %{}
 
   @doc """
   The nodes on which a sandbox used `repository`'s `platform` checkout volume
@@ -1378,7 +1431,8 @@ defmodule Tuist.Runners.CacheVolumes do
   the same Nodes, and the caps apply to that Node's lists. A repository is held
   by half again as many Nodes as its jobs ran on at once over the week
   (`VolumePlacement.replicas/2`), chosen by `weights` (Node name to weight,
-  equal when absent).
+  equal when absent). An account with no job on `node_names` for four days
+  keeps its repositories on the minimum of Nodes.
   """
   def prefetch_heads(platform, node_names, %DateTime{} = now, opts \\ []) when platform in ["macos", "linux"] do
     now = DateTime.truncate(now, :second)
@@ -1407,7 +1461,9 @@ defmodule Tuist.Runners.CacheVolumes do
       case Keyword.fetch(opts, :node) do
         {:ok, node} ->
           weights = Keyword.get_lazy(opts, :weights, fn -> Map.new(node_names, &{&1, 1}) end)
-          placed_on(candidates, node, weights, peak_concurrency(platform, node_names, since, now))
+          peaks = peak_concurrency(platform, node_names, since, now)
+          active = active_accounts(candidates, DateTime.add(now, -@idle_account_seconds, :second))
+          placed_on(candidates, node, weights, peaks, active)
 
         :error ->
           candidates
@@ -1426,12 +1482,20 @@ defmodule Tuist.Runners.CacheVolumes do
       )
   end
 
-  defp placed_on(candidates, node, weights, peaks) do
+  defp placed_on(candidates, node, weights, peaks, active) do
     Enum.filter(candidates, fn %{volume: volume} ->
       group = {volume.account_id, volume.repository}
-      count = VolumePlacement.replicas(Map.get(peaks, group, 0), map_size(weights))
+      peak = if MapSet.member?(active, volume.account_id), do: Map.get(peaks, group, 0), else: 0
+      count = VolumePlacement.replicas(peak, map_size(weights))
       node in VolumePlacement.holders(placement_key(group), weights, count)
     end)
+  end
+
+  defp active_accounts(candidates, active_since) do
+    for %{volume: volume, last_used_at: last_used_at} <- candidates,
+        DateTime.compare(last_used_at, active_since) != :lt,
+        into: MapSet.new(),
+        do: volume.account_id
   end
 
   @doc "The key `VolumePlacement` places an account's repository by."

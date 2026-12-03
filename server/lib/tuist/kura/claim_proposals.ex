@@ -141,7 +141,8 @@ defmodule Tuist.Kura.ClaimProposals do
       placer_claims: placer_claims,
       open_proposals: open_proposals,
       last_applied_proposals: last_applied_proposals,
-      region_claims: PlacerClaims.region_claims(account_ids)
+      region_claims: PlacerClaims.region_claims(account_ids),
+      ceilings: PlacerClaims.ceilings(account_ids)
     }
   end
 
@@ -164,6 +165,7 @@ defmodule Tuist.Kura.ClaimProposals do
       rollups: Map.get(inputs.rollups, account.id, []),
       last_resized_at: placer_claim && placer_claim.updated_at,
       capped_resize_from: capped_resize_from(Map.get(inputs.last_applied_proposals, account.id), policy),
+      ceiling: Map.get(inputs.ceilings, account.id),
       today: today
     }
 

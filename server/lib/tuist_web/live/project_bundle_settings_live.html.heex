@@ -145,18 +145,14 @@
                   id="create-threshold-metric-dropdown"
                   label={metric_label(@create_form_metric)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={metric <- [:install_size, :download_size]}
                     value={Atom.to_string(metric)}
                     label={metric_label(metric)}
                     phx-click="update_create_form_metric"
                     phx-value-metric={metric}
-                    data-selected={@create_form_metric == metric}
-                  >
-                    <:right_icon :if={@create_form_metric == metric}>
-                      <.icon name="check" />
-                    </:right_icon>
-                  </.dropdown_item>
+                    selected={@create_form_metric == metric}
+                  />
                 </.dropdown>
               </div>
               <div data-part="schedule-row">
@@ -167,7 +163,7 @@
                   id="create-threshold-unit-dropdown"
                   label={unit_label(@create_form_unit)}
                 >
-                  <.dropdown_item
+                  <.menu_item
                     :for={unit <- ["percentage", "megabytes"]}
                     value={unit}
                     label={unit_label(unit)}
@@ -354,19 +350,15 @@
                         id={"edit-threshold-metric-dropdown-#{threshold.id}"}
                         label={metric_label(form[:metric] || threshold.metric)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={metric <- [:install_size, :download_size]}
                           value={Atom.to_string(metric)}
                           label={metric_label(metric)}
                           phx-click="update_edit_form_metric"
                           phx-value-id={threshold.id}
                           phx-value-metric={metric}
-                          data-selected={(form[:metric] || threshold.metric) == metric}
-                        >
-                          <:right_icon :if={(form[:metric] || threshold.metric) == metric}>
-                            <.icon name="check" />
-                          </:right_icon>
-                        </.dropdown_item>
+                          selected={(form[:metric] || threshold.metric) == metric}
+                        />
                       </.dropdown>
                     </div>
                     <div data-part="schedule-row">
@@ -377,7 +369,7 @@
                         id={"edit-threshold-unit-dropdown-#{threshold.id}"}
                         label={unit_label(form[:unit] || threshold_unit(threshold))}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :for={unit <- ["percentage", "megabytes"]}
                           value={unit}
                           label={unit_label(unit)}

@@ -371,7 +371,7 @@ func TestRackLinuxMachineReportsAKubeadmJoinedHost(t *testing.T) {
 	}
 }
 
-func TestRackLinuxMachineHoldsWhenTheControlPlaneIsOnAnotherMinor(t *testing.T) {
+func TestRackLinuxMachineKeepsAKubeletOnTheOperatorsMinorWhenTheControlPlaneIsAhead(t *testing.T) {
 	node := &corev1.Node{
 		ObjectMeta: metav1.ObjectMeta{Name: "ber1-edge"},
 		Spec:       corev1.NodeSpec{ProviderID: "rack-linux://ber1/" + edgeUUID},
@@ -382,8 +382,30 @@ func TestRackLinuxMachineHoldsWhenTheControlPlaneIsOnAnotherMinor(t *testing.T) 
 
 	m := h.reconcile(t)
 
+	if len(h.applier.applies) != 1 {
+		t.Fatalf("applied %d times; a kubelet on the operator's minor must keep converging", len(h.applier.applies))
+	}
+	if k := h.applier.applies[0].req.Config.Kubelet; k.Channel != "v1.34" || k.Version != "1.34.6" {
+		t.Fatalf("kubelet %+v; it must stay at its own version, not move to the control plane's", k)
+	}
+	if c := conditions.Get(m, HostConvergedCondition); c != nil && c.Reason == "ConvergeHeld" {
+		t.Fatalf("condition %+v", c)
+	}
+}
+
+func TestRackLinuxMachineHoldsAKubeletOnAThirdMinor(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: "ber1-edge"},
+		Spec:       corev1.NodeSpec{ProviderID: "rack-linux://ber1/" + edgeUUID},
+		Status:     corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{KubeletVersion: "v1.35.2"}},
+	}
+	objs := append(rackClusterObjects(true), claimedEdgeHost("dev-1"), edgeMachine(), node)
+	h := newRackMachineHarness(t, "v1.36.6", objs...)
+
+	m := h.reconcile(t)
+
 	if len(h.applier.applies) != 0 {
-		t.Fatal("upgraded a running kubelet onto a minor the operator does not render for")
+		t.Fatal("converged a kubelet on a minor neither the operator nor the control plane runs")
 	}
 	if c := conditions.Get(m, HostConvergedCondition); c == nil || c.Reason != "ConvergeHeld" {
 		t.Fatalf("condition %+v", c)

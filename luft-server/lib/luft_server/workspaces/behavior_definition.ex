@@ -5,15 +5,33 @@ defmodule LuftServer.Workspaces.BehaviorDefinition do
 
   # Shared by agent discovery and tool parameters. Relational checks and UTF-8
   # byte budgets still belong to validate!/1, not to the model's JSON parser.
+  # ChatGPT refuses a whole request over one unsupported tool schema, so every
+  # subschema declares a type, enums hold scalars, and arrays declare items.
   def authoring_schema do
     text = %{"type" => "string", "minLength" => 1, "maxLength" => 100}
-    names = %{"type" => "array", "items" => text, "maxItems" => 20, "uniqueItems" => true}
+    names = %{"type" => "array", "items" => text, "maxItems" => 20}
+    one = fn type, value -> %{"type" => type, "enum" => [value]} end
 
     input_field = %{
       "type" => "object",
       "properties" => %{
-        "type" => %{"enum" => ["string", "integer", ["string", "null"]]},
-        "enum" => %{"type" => "array"},
+        "type" => %{
+          "anyOf" => [
+            %{"type" => "string", "enum" => ["string", "integer"]},
+            %{
+              "type" => "array",
+              "items" => %{"type" => "string", "enum" => ["string", "null"]},
+              "minItems" => 2,
+              "maxItems" => 2
+            }
+          ]
+        },
+        "enum" => %{
+          "type" => "array",
+          "items" => %{
+            "anyOf" => [%{"type" => "string"}, %{"type" => "integer"}, %{"type" => "null"}]
+          }
+        },
         "minimum" => %{"type" => "integer"},
         "maximum" => %{"type" => "integer"},
         "maxLength" => %{"type" => "integer", "minimum" => 0},
@@ -26,7 +44,7 @@ defmodule LuftServer.Workspaces.BehaviorDefinition do
     field = %{
       "type" => "object",
       "properties" => %{
-        "type" => %{"enum" => ~w(string enum reference)},
+        "type" => %{"type" => "string", "enum" => ~w(string enum reference)},
         "required" => %{"type" => "boolean"},
         "nullable" => %{"type" => "boolean"},
         "default" => %{"type" => ["string", "null"]},
@@ -57,20 +75,20 @@ defmodule LuftServer.Workspaces.BehaviorDefinition do
       "type" => "object",
       "properties" => %{
         "label" => text,
-        "operation" => %{"enum" => ~w(create close update delete)},
+        "operation" => %{"type" => "string", "enum" => ~w(create close update delete)},
         "resource" => text,
         "source" => Map.put(text, "maxLength", 32_768),
         "input" => %{
           "type" => "object",
           "properties" => %{
-            "type" => %{"const" => "object"},
+            "type" => one.("string", "object"),
             "properties" => %{
               "type" => "object",
               "additionalProperties" => input_field,
               "maxProperties" => 20
             },
             "required" => names,
-            "additionalProperties" => %{"const" => false}
+            "additionalProperties" => one.("boolean", false)
           },
           "required" => ~w(type properties required additionalProperties),
           "additionalProperties" => false
@@ -83,7 +101,7 @@ defmodule LuftServer.Workspaces.BehaviorDefinition do
     %{
       "type" => "object",
       "properties" => %{
-        "format" => %{"const" => 1},
+        "format" => one.("integer", 1),
         "title" => Map.put(text, "maxLength", 200),
         "resources" => %{
           "type" => "object",

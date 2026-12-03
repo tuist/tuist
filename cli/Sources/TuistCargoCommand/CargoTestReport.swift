@@ -211,13 +211,29 @@ struct CargoTestReport {
         var expected: Int?
         var tests: [Test] = []
         var total = 0
+        // Libtest runs that started inside the open section and have not printed their summary yet.
+        var nested = 0
         for line in lines {
             // Once a binary has listed all its tests, libtest prints only the captured output of its failures and its
             // summary. That output can hold a whole libtest run of its own, from a test that runs its binary again as a
             // child, so such lines are the output's until the summary that matches the binary's tests.
             let listed = expected.map { tests.count == $0 } ?? false
-            if listed, captures(runningPattern, line) != nil || captures(testPattern, line) != nil { continue }
-            if let values = captures(runningPattern, line) {
+            let running = captures(runningPattern, line)
+            if listed, running != nil || captures(testPattern, line) != nil { continue }
+            // A child whose output the test doesn't capture prints its run while the binary is still listing. Its
+            // test lines can be cut short (libtest flushes `test <name> ... ` only with the result), so the run ends
+            // at the next summary, and none of its lines count for the binary: when they were the binary's, its own
+            // summary doesn't match what remains and the report is dropped.
+            if expected != nil, nested > 0 || running != nil {
+                if running != nil {
+                    guard nested < 16 else { return nil }
+                    nested += 1
+                } else if captures(summaryPattern, line) != nil {
+                    nested -= 1
+                }
+                continue
+            }
+            if let values = running {
                 guard expected == nil, let count = Int(values[0]), count <= 100_000 else { return nil }
                 expected = count
                 tests = []

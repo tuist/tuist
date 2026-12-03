@@ -37,6 +37,8 @@ The `[sandbox.macos]` table prepares the <.localized_link href="/guides/features
 | `prebuild` | `String` | No | — | Executable, relative to the repository root, that a builder Mac runs in the default branch's clone before saving the snapshot the repository's Macs boot from. |
 | `boot` | `String` | No | — | Executable, relative to the repository root, that each of the repository's Macs runs as its user before its first command after a cold boot. |
 
+How often Tuist runs a new prebuild isn't set here: every prebuild is billed, so the account picks a <.localized_link href="/guides/features/sandboxes#prebuild-schedule">schedule in project settings</.localized_link>.
+
 ## Example {#example}
 
 ```toml

@@ -35,7 +35,11 @@ defmodule TuistWeb.ConnectLiveTest do
     assert html =~ "using Mix"
     assert html =~ "tuist_ex"
     assert html =~ "#{account.name}/#{project.name}"
+    assert html =~ "~&gt; 1.1"
+    assert html =~ "mix tuist.setup --project #{account.name}/#{project.name}"
     assert html =~ "mix tuist.login"
+    assert html =~ "mix compile"
+    assert html =~ "mix test"
     assert html =~ "https://tuist.dev/en/docs/guides/get-started/elixir-project"
     refute html =~ "Install Tuist CLI"
   end

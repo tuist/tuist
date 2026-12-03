@@ -48,7 +48,8 @@ defmodule LuftServerWeb.PresenceChannel do
 
   def handle_info(:recheck_authority, socket) do
     with {:ok, session} <- ConversationsSocket.authenticate(socket),
-         {:ok, scope} <- Scope.load(session, socket.assigns.handle),
+         # Ask Tuist itself: a cached answer here would double the revocation bound.
+         {:ok, scope} <- Scope.load(session, socket.assigns.handle, fresh: true),
          true <- scope.account_id == socket.assigns.scope.account_id,
          true <- scope.user_id == socket.assigns.scope.user_id do
       Process.send_after(self(), :recheck_authority, @recheck_ms)

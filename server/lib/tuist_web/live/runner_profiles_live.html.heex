@@ -78,15 +78,14 @@
                 id="runner-profile-platform-dropdown"
                 label={platform_label_for_value(@form_platform)}
               >
-                <.dropdown_item
+                <.menu_item
                   :for={platform <- platforms()}
                   value={platform.value}
                   label={platform.label}
                   on_click="select_platform"
                   phx-value-data={platform.value}
-                >
-                  <:right_icon :if={platform.value == @form_platform}><.check /></:right_icon>
-                </.dropdown_item>
+                  selected={platform.value == @form_platform}
+                />
               </.dropdown>
             </div>
 
@@ -104,32 +103,29 @@
                 id="runner-profile-os-dropdown"
                 label={os_version_label(@form_os_version)}
               >
-                <.dropdown_item
+                <.menu_item
                   :for={os <- @os_catalog}
                   value={os.os_version}
                   label={os.label}
                   on_click="select_os_version"
                   phx-value-data={os.os_version}
-                >
-                  <:right_icon :if={os.os_version == @form_os_version}><.check /></:right_icon>
-                </.dropdown_item>
+                  selected={os.os_version == @form_os_version}
+                />
               </.dropdown>
               <.dropdown
                 :if={@form_platform == "macos" and not Enum.empty?(@macos_os_catalog)}
                 id="runner-profile-os-dropdown"
                 label={macos_os_version_label(@form_os_version)}
               >
-                <.dropdown_item
+                <.menu_item
                   :for={os <- @macos_os_catalog}
                   value={os.os_version}
                   label={os.label}
                   description={os.version_label}
-                  size="large"
                   on_click="select_os_version"
                   phx-value-data={os.os_version}
-                >
-                  <:right_icon :if={os.os_version == @form_os_version}><.check /></:right_icon>
-                </.dropdown_item>
+                  selected={os.os_version == @form_os_version}
+                />
               </.dropdown>
             </div>
 
@@ -142,17 +138,14 @@
                 id="runner-profile-xcode-version-dropdown"
                 label={xcode_version_label_for_value(@form_xcode_version)}
               >
-                <.dropdown_item
+                <.menu_item
                   :for={xcode <- @form_xcode_catalog}
                   value={xcode.xcode_version}
                   label={xcode_version_label_for_value(xcode.xcode_version)}
                   on_click="select_xcode_version"
                   phx-value-data={xcode.xcode_version}
-                >
-                  <:right_icon :if={xcode.xcode_version == @form_xcode_version}>
-                    <.check />
-                  </:right_icon>
-                </.dropdown_item>
+                  selected={xcode.xcode_version == @form_xcode_version}
+                />
               </.dropdown>
 
               <span :if={Enum.empty?(@form_xcode_catalog)} data-part="empty-catalog">
@@ -175,19 +168,14 @@
                     else: dgettext("dashboard_runners", "Select resources")
                 }
               >
-                <.dropdown_item
+                <.menu_item
                   :for={shape <- shape_catalog}
                   value={shape_key(shape.vcpus, shape.memory_gb)}
                   label={shape_label(shape.vcpus, shape.memory_gb)}
                   on_click="select_shape"
                   phx-value-data={shape_key(shape.vcpus, shape.memory_gb)}
-                >
-                  <:right_icon :if={
-                    shape.vcpus == @form_vcpus and shape.memory_gb == @form_memory_gb
-                  }>
-                    <.check />
-                  </:right_icon>
-                </.dropdown_item>
+                  selected={shape.vcpus == @form_vcpus and shape.memory_gb == @form_memory_gb}
+                />
               </.dropdown>
 
               <span :if={Enum.empty?(shape_catalog)} data-part="empty-catalog">
@@ -407,27 +395,27 @@
             <.dropdown id={"runner-profile-actions-#{profile.id}"} icon_only>
               <:icon><.dots_vertical /></:icon>
 
-              <.dropdown_item
+              <.menu_item
                 label={dgettext("dashboard_runners", "Edit")}
                 value="edit"
                 on_click="open_edit_modal"
                 phx-value-id={profile.id}
               >
-                <:left_icon><.pencil /></:left_icon>
-              </.dropdown_item>
+                <:icon><.pencil /></:icon>
+              </.menu_item>
               <%!-- Protected (auto-bootstrapped) profiles aren't
                       deletable — every account always has its `linux`
                       default so the `<prefix>linux` label keeps
                       resolving. Shape stays editable. --%>
-              <.dropdown_item
+              <.menu_item
                 :if={not profile.protected}
                 label={dgettext("dashboard_runners", "Delete")}
                 value="delete"
                 on_click="request_delete_profile"
                 phx-value-id={profile.id}
               >
-                <:left_icon><.trash /></:left_icon>
-              </.dropdown_item>
+                <:icon><.trash /></:icon>
+              </.menu_item>
             </.dropdown>
           </div>
         </:button>

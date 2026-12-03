@@ -15,6 +15,7 @@ defmodule LuftServerWeb.MCPServersController do
 
   alias LuftServer.Config
   alias LuftServer.MCPServers
+  alias LuftServer.Threads
   alias LuftServer.Tuist.Scope
 
   plug LuftServerWeb.Plugs.RequireLuftAccess when action != :callback
@@ -70,6 +71,43 @@ defmodule LuftServerWeb.MCPServersController do
     end
   end
 
+  @doc """
+  The person's own servers, each with whether it is shared with the thread.
+  In a thread other people take part in, only shared ones are offered to
+  their runs (`LuftServer.Threads.MCP`).
+  """
+  def thread_index(conn, %{"thread_id" => thread_id} = params) do
+    with {:ok, owner} <- thread_owner(conn, params) do
+      shared = MCPServers.shared_with(owner, thread_id)
+
+      json(conn, %{
+        servers:
+          Enum.map(
+            MCPServers.list(owner),
+            &Map.put(summary(&1), :shared, MapSet.member?(shared, &1.id))
+          )
+      })
+    end
+  end
+
+  def share(conn, %{"id" => id, "thread_id" => thread_id} = params) do
+    with {:ok, owner} <- thread_owner(conn, params) do
+      case MCPServers.share(conn.assigns.session.user_sub, owner, id, thread_id) do
+        :ok -> send_resp(conn, 204, "")
+        {:error, reason} -> error(conn, reason)
+      end
+    end
+  end
+
+  def unshare(conn, %{"id" => id, "thread_id" => thread_id} = params) do
+    with {:ok, owner} <- thread_owner(conn, params) do
+      case MCPServers.unshare(conn.assigns.session.user_sub, owner, id, thread_id) do
+        :ok -> send_resp(conn, 204, "")
+        {:error, reason} -> error(conn, reason)
+      end
+    end
+  end
+
   @doc "Hands the authorization server's answer to the app, unchanged and unread."
   def callback(conn, _params) do
     conn
@@ -105,6 +143,27 @@ defmodule LuftServerWeb.MCPServersController do
 
   defp owner(conn, _params, _access),
     do: {:ok, MCPServers.owner(:user, conn.assigns.session.user_sub)}
+
+  # Only the person's own servers, and only in a thread they can read.
+  defp thread_owner(conn, %{"account_handle" => handle, "thread_id" => thread_id}) do
+    session = conn.assigns.session
+
+    case Scope.load(session, handle) do
+      {:ok, scope} ->
+        if Threads.readable?(scope, thread_id),
+          do: {:ok, MCPServers.owner(:user, session.user_sub)},
+          else: error(conn, :not_found)
+
+      {:error, :unauthorized} ->
+        error(conn, :unauthorized)
+
+      {:error, :not_found} ->
+        error(conn, :not_found)
+
+      {:error, _reason} ->
+        error(conn, :tuist_unavailable)
+    end
+  end
 
   defp summary(server) do
     %{

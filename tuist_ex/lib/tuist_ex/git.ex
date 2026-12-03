@@ -127,6 +127,73 @@ defmodule TuistEx.Git do
     end
   end
 
+  # How many of the bases the server offers are compared: each is one
+  # `git diff --name-only` over two trees.
+  @upload_bases 4
+
+  @doc """
+  What uploads `sha`'s files to the server (`GitHistory.upload_files/3`):
+  `{:ok, %{base: base, output: output}}` with Git's raw diff from the base
+  among `bases` (the server's, nearest first) that changes the fewest files,
+  or, when the checkout has none of them, `base` nil and the whole tree.
+  With `:history` remote access and no base in a shallow clone, the nearest
+  base is fetched first, its trees only, within the deepen budget: a diff
+  from it is a fraction of the tree. Only trees are read, never blobs.
+  """
+  def files_upload(dir, sha, bases, limits \\ @default_limits) do
+    limits = Map.merge(@default_limits, limits)
+
+    local =
+      case Enum.filter(bases, &commit?(dir, &1)) do
+        [] -> fetch_base(dir, bases, limits)
+        local -> local
+      end
+
+    sizes =
+      for base <- Enum.take(local, @upload_bases),
+          {:ok, names} <- [capture(dir, ["diff", "--name-only", "-z", "--no-renames", base, sha])],
+          do: {base, names |> :binary.matches(<<0>>) |> length()}
+
+    case Enum.min_by(sizes, &elem(&1, 1), fn -> nil end) do
+      {base, _size} ->
+        with {:ok, output} <-
+               capture(dir, ["diff", "--raw", "-z", "--no-renames", "--no-abbrev", base, sha]),
+             do: {:ok, %{base: base, output: output}}
+
+      nil ->
+        with {:ok, output} <- capture(dir, ["ls-tree", "-r", "-z", "--full-tree", sha]),
+             do: {:ok, %{base: nil, output: output}}
+    end
+    |> case do
+      :error -> {:error, :git_failed}
+      result -> result
+    end
+  end
+
+  defp fetch_base(_dir, [], _limits), do: []
+
+  defp fetch_base(dir, [base | _], %{remote_access: :history} = limits) do
+    deadline = System.monotonic_time(:millisecond) + limits.deepen_budget_seconds * 1_000
+
+    fetch = [
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      "--refmap=",
+      "--depth=1",
+      "--filter=blob:none",
+      "origin",
+      base
+    ]
+
+    if MapSet.size(shallow_boundary(dir)) > 0 and
+         match?({:succeeded, _}, run_until(dir, fetch, deadline)) and commit?(dir, base),
+       do: [base],
+       else: []
+  end
+
+  defp fetch_base(_dir, _bases, _limits), do: []
+
   @doc """
   The run's history: the object format, the merge base with `base_branch`,
   the base branch's commit, and the commits within the window reachable from

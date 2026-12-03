@@ -951,6 +951,54 @@ impl Host for Fake {
 }
 
 #[test]
+fn organization_prompt_settings_use_the_saved_accounts_authority_without_switching() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let one = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let two = login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let before = call(&mut c, &mut h, "snapshot", json!({}))["view"].clone();
+    let args = json!({
+        "profile_id":one, "account_handle":"team", "name":"ship", "title":"Ship",
+        "body":"Check Linux first", "if_generation":before["generation"]
+    });
+    for operation in ["prompts", "prompt", "save_prompt", "delete_prompt"] {
+        h.responses
+            .push_back((200, json!({"prompts":[], "can_edit":true})));
+        let result = call(&mut c, &mut h, operation, args.clone());
+        assert!(result.get("error").is_none(), "{result}");
+        let request = h
+            .actions
+            .iter()
+            .rev()
+            .find(|a| a["type"] == "http")
+            .unwrap();
+        assert!(
+            request["url"]
+                .as_str()
+                .unwrap()
+                .starts_with("https://one.test/api/accounts/team/prompts")
+        );
+        assert_eq!(
+            request["headers"]["Authorization"],
+            format!("Bearer {}", token(i64::MAX, 1))
+        );
+        assert_eq!(result["view"]["active_profile_id"], two);
+        assert_eq!(result["view"]["navigation"], before["navigation"]);
+        assert_eq!(result["view"]["generation"], before["generation"]);
+    }
+    let before_requests = h.actions.len();
+    assert!(
+        call(
+            &mut c,
+            &mut h,
+            "prompts",
+            json!({"profile_id":"missing", "account_handle":"team"})
+        )["error"]
+            .is_string()
+    );
+    assert_eq!(h.actions.len(), before_requests);
+}
+
+#[test]
 fn prompt_editors_cannot_use_a_new_profiles_authority_after_switching() {
     let (mut c, mut h) = (MobileClient::new(), Fake::default());
     login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
@@ -4488,6 +4536,135 @@ fn ai_subscriptions_connect_claude_and_sign_in_to_chatgpt() {
 }
 
 #[test]
+fn account_settings_use_the_selected_identity_without_switching_workspace() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let one = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let two = login(&mut c, &mut h, "https://one.test", 2, i64::MAX);
+    let before = call(&mut c, &mut h, "navigate", json!({"url":"/profile"}))["view"].clone();
+    let id = "0192f0a0-0000-7000-8000-000000000001";
+    for (operation, mut args, response) in [
+        (
+            "ai_subscriptions",
+            json!({}),
+            json!({"subscriptions":[{"provider":"chatgpt","connected":true}]}),
+        ),
+        (
+            "disconnect_ai_subscription",
+            json!({"provider":"chatgpt"}),
+            json!({"subscriptions":[]}),
+        ),
+        ("mcp_servers", json!({}), json!({"servers":[]})),
+        (
+            "add_mcp_server",
+            json!({"url":"https://tools.test/mcp"}),
+            json!({"server":{"id":id,"connected":false}}),
+        ),
+        (
+            "authorize_mcp_server",
+            json!({"id":id}),
+            json!({"url":"https://auth.example/authorize?state=s"}),
+        ),
+        (
+            "complete_mcp_server",
+            json!({"url":"luft://mcp-callback?state=s&code=c"}),
+            json!({"server":{"id":id,"connected":true}}),
+        ),
+        ("remove_mcp_server", json!({"id":id}), Value::Null),
+    ] {
+        args["profile_id"] = json!(one);
+        h.responses.push_back((200, response));
+        let result = call(&mut c, &mut h, operation, args);
+        assert!(result.get("error").is_none(), "{operation}: {result}");
+        assert_eq!(
+            h.actions.last().unwrap()["headers"]["Authorization"],
+            format!("Bearer {}", token(i64::MAX, 1))
+        );
+        for field in ["active_profile_id", "navigation", "generation"] {
+            assert_eq!(result["view"][field], before[field], "{operation}: {field}");
+        }
+    }
+    let live = call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"profile_id":one,"id":"ai_subscriptions","socket":"settings"}),
+    );
+    assert!(live.get("error").is_none(), "{live}");
+    assert!(
+        live["data"]["protocols"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(format!(
+                "base64url.bearer.phx.{}",
+                URL_SAFE_NO_PAD.encode(token(i64::MAX, 1))
+            )))
+    );
+    let count = h.actions.len();
+    for profile in [json!("missing"), Value::Null] {
+        assert!(
+            call(&mut c, &mut h, "mcp_servers", json!({"profile_id":profile}))["error"].is_string()
+        );
+    }
+    assert_eq!(h.actions.len(), count);
+    h.responses.push_back((200, json!({"subscriptions":[]})));
+    call(&mut c, &mut h, "ai_subscriptions", json!({}));
+    assert_eq!(
+        h.actions.last().unwrap()["headers"]["Authorization"],
+        format!("Bearer {}", token(i64::MAX, 2))
+    );
+    let signed_out = call(&mut c, &mut h, "sign_out", json!({"profile_id":one}));
+    assert_eq!(signed_out["view"]["active_profile_id"], two);
+    assert_eq!(signed_out["view"]["navigation"], before["navigation"]);
+    assert_eq!(signed_out["view"]["profiles"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn sign_out_removes_expired_accounts_and_is_idempotent() {
+    for explicit in [false, true] {
+        let (mut c, mut h) = (MobileClient::new(), Fake::default());
+        let one = login(&mut c, &mut h, "https://one.test", 1, 1);
+        h.responses.push_back((401, json!({})));
+        let rejected = call(&mut c, &mut h, "ai_subscriptions", json!({}));
+        assert_eq!(rejected["view"]["profiles"][0]["rejected"], true);
+        let args = if explicit {
+            json!({"profile_id":one})
+        } else {
+            json!({})
+        };
+        let removed = call(&mut c, &mut h, "sign_out", args);
+        assert!(removed.get("error").is_none(), "{removed}");
+        assert_eq!(removed["view"]["profiles"], json!([]));
+        let again = call(&mut c, &mut h, "sign_out", json!({}));
+        assert!(again.get("error").is_none(), "{again}");
+    }
+}
+
+#[test]
+fn deleting_an_inactive_account_preserves_the_active_workspace() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let one = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let two = login(&mut c, &mut h, "https://one.test", 2, i64::MAX);
+    let before = call(&mut c, &mut h, "navigate", json!({"url":"/profile"}))["view"].clone();
+    h.responses.push_back((204, Value::Null));
+    let removed = call(&mut c, &mut h, "delete_account", json!({"profile_id":one}));
+    assert!(removed.get("error").is_none(), "{removed}");
+    let request = h
+        .actions
+        .iter()
+        .rev()
+        .find(|a| a["type"] == "http")
+        .unwrap();
+    assert_eq!(request["url"], "https://one.test/api/accounts/ana");
+    assert_eq!(
+        request["headers"]["Authorization"],
+        format!("Bearer {}", token(i64::MAX, 1))
+    );
+    assert_eq!(removed["view"]["active_profile_id"], two);
+    assert_eq!(removed["view"]["navigation"], before["navigation"]);
+    assert_eq!(removed["view"]["profiles"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn mcp_servers_are_listed_changed_and_signed_in_to_per_list() {
     let (mut c, mut h) = (MobileClient::new(), Fake::default());
     login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
@@ -4811,4 +4988,60 @@ fn live_refreshes_reach_the_edge_while_refresh_tokens_stay_scrubbed() {
     assert!(profile.is_object(), "{out}");
     assert!(profile.get("refresh").is_none() && profile.get("access").is_none());
     assert!(!out.to_string().contains("refresh-1"));
+}
+
+#[test]
+fn failure_matches_a_new_clients_envelope() {
+    // Swift decodes `view` strictly before it reads `error`, so a field the
+    // constant lacks turns every bridge failure into a decoding error.
+    let failure: Value = serde_json::from_str(crate::bridge::FAILURE).unwrap();
+    let fresh: Value =
+        serde_json::from_str(&MobileClient::new().read_error("Native bridge failed")).unwrap();
+    assert_eq!(failure, fresh);
+}
+
+#[test]
+fn a_panicked_operation_does_not_disable_the_bridge() {
+    use std::sync::{Arc, Mutex};
+
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let id = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let client = Arc::new(Mutex::new(c));
+    let holder = client.clone();
+    let panicked = std::thread::spawn(move || {
+        let _guard = holder.lock().unwrap();
+        panic!("an operation panicked while holding the client");
+    })
+    .join();
+    assert!(panicked.is_err() && client.is_poisoned());
+
+    let request = json!({"operation":"snapshot","args":{}}).to_string();
+    let after: Value =
+        serde_json::from_str(&crate::bridge::dispatch(&client, &request, &mut h)).unwrap();
+
+    // The recovered client reads the vault from the host again.
+    assert!(after.get("error").is_none(), "{after}");
+    assert_eq!(after["view"]["active_profile_id"], id.as_str(), "{after}");
+    assert!(!client.is_poisoned());
+}
+
+#[test]
+fn a_socket_without_a_stored_thread_keeps_the_active_profiles_store() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let other = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let active = login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let cached = call(&mut c, &mut h, "cached_threads", json!({}));
+    assert!(cached.get("error").is_none(), "{cached}");
+    assert_eq!(c.store.as_ref().map(|(profile, _)| profile), Some(&active));
+
+    // Settings follows another profile's AI subscriptions while the active
+    // profile's inbox stays open.
+    let plan = call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"id":crate::live::AI_SUBSCRIPTIONS,"socket":"a","profile_id":other}),
+    );
+    assert!(plan.get("error").is_none(), "{plan}");
+    assert_eq!(c.store.as_ref().map(|(profile, _)| profile), Some(&active));
 }

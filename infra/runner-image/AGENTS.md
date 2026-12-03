@@ -286,9 +286,11 @@ added to catch that failed on `admin`'s unwritable cache instead.
   `MANAGED_XCODE_CACHE_LIMIT_BYTES`. Nothing reaches the runner's environment
   until a job asks: the `tuist/module-cache` and `tuist/xcode-cache` actions,
   Buildkite plugins and GitLab snippets (`ci/runner-caches/`) run
-  `/usr/local/bin/tuist-runner-cache activate <cache> [--size NGB]`, which
-  attaches the volume with `tuist-cache-volume`, passing the size, once per job
-  (`<cache>.attached`), prints the
+  `/usr/local/bin/tuist-runner-cache activate <cache> [--size NGB] [--key NAME]`,
+  which attaches the volume with `tuist-cache-volume`, passing the size, once per
+  job (`<cache>.attached` records the key; a later key only warns). `--key` turns
+  the staged key into `<key>-NAME` (`tuist-xcode-rider`) at the same path, so
+  the xcconfig, drain and prune are unchanged. The helper prints the
   environment for the integration to export, chains a workflow-set
   `XCODE_XCCONFIG_FILE` last (a relative one resolved against the step's
   working directory), and leaves `<cache>.used`. It exits 3 without exporting
@@ -743,8 +745,12 @@ but not boot it.
   hashes the whole base disk (about a minute for 140 GB) on every
   build.
 - **First push per base.** Tart checks the target repository for the
-  base's blobs and does not mount them from `macos-tahoe-xcode`, so
-  the first stacked push on a new Layer 1 uploads the base once.
+  base's blobs and uploads the ones it lacks, never mounting them from
+  `macos-tahoe-xcode`, so the first push on a new Layer 1 used to
+  upload the base once (65 minutes for a 103 GB bundle). The step
+  before the push (`.github/scripts/ghcr-mount-base.sh`) mounts them
+  from the base's repository instead, about two minutes for a whole
+  bundle base; if it fails, the push uploads them as before.
 - **Lineage.** Always stack on Layer 1, never on a previous runner
   image: every extra overlay is one more file to validate and open at
   boot, and DiskImageKit cannot merge layers.
@@ -756,7 +762,7 @@ Active profiles are the single source of truth in
 
 ```json
 // infra/runner-image/profiles.json
-["27.3-beta", "bundle-27", "bundle-27-macos-27", "bundle-26", "bundle-prerelease", ...]   // newest first
+["27.3-beta", "bundle-27", "bundle-27-macos-27", "bundle-26", "bundle-pre", ...]   // newest first
 ```
 
 Beta entries follow the `<major>.<minor>-beta` shape (matching the
@@ -795,11 +801,11 @@ routes only accounts on the server's `runner_xcode_bundle_rollout` flag, so
 its Xcodes keep their own profiles and pools until the flag is dropped.
 Every Tahoe Xcode is in a bundle: bundle-27 (27.0-27.2), bundle-26 (26.0.1,
 26.1.1, 26.3, 26.5, 26.6; five Xcodes on a 330 GB disk) and
-bundle-prerelease (betas and RCs of any major). While bundle-prerelease
+bundle-pre (betas and RCs of any major). While bundle-pre
 holds one Xcode, `base-xcode-versions.json` builds it on that Xcode's own
 base (`27.3-beta`, whose channel tag moves with each beta, so a new beta
 rebuilds it with no repo edit); a second pre-release makes it a chained
-bundle on `macos-tahoe-xcode:bundle-prerelease`. Other jobs on a bundle keep its
+bundle on `macos-tahoe-xcode:bundle-pre`. Other jobs on a bundle keep its
 default Xcode (the last one it added). The rack image cache's `prewarm`
 accepts bundle names (`bundle-27`) as well as catalog Xcodes. Release candidates use
 `rc` (`27.1 Release Candidate` → `27.1-rc`), which is also the

@@ -127,6 +127,9 @@ defmodule LuftServer.Threads.HostTest do
                JSV.build(tool["parameters"],
                  default_meta: "http://json-schema.org/draft-07/schema#"
                )
+
+      # ChatGPT refuses the whole request over one unsupported tool schema.
+      assert unportable_schemas(tool["parameters"]) == [], tool["name"]
     end
 
     for name <-
@@ -449,5 +452,24 @@ defmodule LuftServer.Threads.HostTest do
       Process.sleep(10)
       eventually(fun, tries - 1)
     end
+  end
+
+  # Subschemas the ChatGPT tool validator may refuse: no type, const, nested
+  # enum values or arrays without items. Walks schema positions only, so
+  # property names such as "type" are not mistaken for keywords.
+  defp unportable_schemas(%{} = schema) do
+    own =
+      if (is_nil(schema["type"]) and is_nil(schema["anyOf"])) or Map.has_key?(schema, "const") or
+           Enum.any?(schema["enum"] || [], &(is_map(&1) or is_list(&1))) or
+           (schema["type"] == "array" and not is_map(schema["items"])),
+         do: [schema],
+         else: []
+
+    nested =
+      Map.values(schema["properties"] || %{}) ++
+        (schema["anyOf"] || []) ++
+        Enum.filter([schema["items"], schema["additionalProperties"]], &is_map/1)
+
+    own ++ Enum.flat_map(nested, &unportable_schemas/1)
   end
 end

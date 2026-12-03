@@ -290,6 +290,23 @@ defmodule Tuist.Environment do
     not hosted and enabled == true
   end
 
+  @doc """
+  The largest body, compressed or inflated, a credential-free report may send
+  (`TUIST_NETWORK_TRUSTED_INSIGHTS_MAX_BODY_BYTES`). The endpoint's parser
+  limit still applies above it.
+  """
+  def network_trusted_insights_max_body_bytes do
+    Application.get_env(:tuist, :network_trusted_insights_max_body_bytes, 8_000_000)
+  end
+
+  @doc """
+  How many times the default item and structure limits a credential-free
+  report may reach (`TUIST_NETWORK_TRUSTED_INSIGHTS_LIMIT_MULTIPLIER`).
+  """
+  def network_trusted_insights_limit_multiplier do
+    Application.get_env(:tuist, :network_trusted_insights_limit_multiplier, 1)
+  end
+
   def network_trusted_cache_access_enabled?(
         hosted \\ tuist_hosted?(),
         enabled \\ Application.get_env(:tuist, :network_trusted_cache_access, false)
@@ -1747,7 +1764,7 @@ defmodule Tuist.Environment do
   end
 
   @doc """
-  The keys the cache webhooks accept a signature from: the Kamal cache's
+  The keys the cache webhooks accept a signature from: the legacy cache service's
   `cache_api_key/1`, then Kura's own keys from
   `TUIST_KURA_ANALYTICS_SIGNING_KEYS` (comma-separated, so a new one is
   accepted before Kura signs with it). Kura used to sign with the cache API key
@@ -1948,6 +1965,24 @@ defmodule Tuist.Environment do
     case get([:auth_rate_limit, :bucket_size], secrets) do
       bucket_size when is_binary(bucket_size) -> String.to_integer(bucket_size)
       _ -> if can?(), do: 100, else: 10
+    end
+  end
+
+  @doc """
+  The proxies allowed to report a client's address through forwarding headers
+  (`TUIST_TRUSTED_PROXIES`, comma-separated addresses, CIDRs and DNS names), or
+  `nil` to trust every private peer. See `TuistWeb.TrustedProxies`.
+  """
+  def trusted_proxies(secrets \\ secrets()) do
+    case get([:trusted_proxies], secrets) do
+      value when is_binary(value) ->
+        case split_endpoints(value) do
+          [] -> nil
+          entries -> entries
+        end
+
+      _ ->
+        nil
     end
   end
 
@@ -2570,6 +2605,20 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  Minutes a Linux Amp Orb stays paused before its archive is uploaded in the
+  background while its jail stays on its node as a cache
+  (`Tuist.Sandboxes.Archives`), or nil when unset or zero, which keeps every
+  paused Orb's jail owning its disk until it is archived. Requires the
+  archive tier (`sandbox_archive_after_hours/0`).
+  """
+  def sandbox_archive_cache_after_minutes do
+    case Integer.parse(System.get_env("TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES", "")) do
+      {minutes, ""} when minutes > 0 -> minutes
+      _ -> nil
+    end
+  end
+
+  @doc """
   Percentage of a node's reserved sandbox disk budget above which the
   archive sweep also archives recently paused Orbs. Defaults to 85; `0`
   disables pressure archiving. Requires the archive tier to be enabled.
@@ -2770,6 +2819,18 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  The TokenReview username of the Linux sandbox daemon's ServiceAccount, the
+  only identity `Tuist.Sandboxes.NodeKeys` releases node keys to. Unset
+  refuses every request.
+  """
+  def sandboxd_service_account_username do
+    case System.get_env("TUIST_SANDBOXD_SERVICE_ACCOUNT_USERNAME") do
+      username when is_binary(username) and username != "" -> username
+      _ -> nil
+    end
+  end
+
+  @doc """
   Username of the ServiceAccount the Kura volumes CSI node plugin presents to
   `POST /_internal/kura/volume-keys` (`TUIST_KURA_VOLUMES_CSI_NODE_USERNAME`).
   """
@@ -2826,6 +2887,25 @@ defmodule Tuist.Environment do
   (`Tuist.Sandboxes.Xcode.bundle_template/2`). Empty when unset or unparseable.
   """
   def macos_sandbox_bundles, do: macos_bundles_env("TUIST_MACOS_SANDBOX_BUNDLES")
+
+  @doc """
+  The in-cluster address of a Mac node's relays: its per-Mac Tailscale egress
+  Service, `<node>.<TUIST_MACOS_EGRESS_NAMESPACE>.svc.cluster.local`, which
+  the CAPI operator names after the machine, as it names the Node
+  (`egressServiceHost` in `infra/cluster-api-provider-tuist`). The server
+  derives it rather than dialing the address a host reports, which a
+  compromised host could point at anything the server pod reaches. `nil`
+  without a namespace or for a name that is not one DNS label.
+  """
+  def macos_relay_host(node_name) when is_binary(node_name) do
+    namespace = System.get_env("TUIST_MACOS_EGRESS_NAMESPACE", "")
+
+    if namespace != "" and node_name =~ ~r/\A[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\z/ do
+      "#{node_name}.#{namespace}.svc.cluster.local"
+    end
+  end
+
+  def macos_relay_host(_node_name), do: nil
 
   @doc """
   The simulators each macOS runner profile's image ships pre-booted, as

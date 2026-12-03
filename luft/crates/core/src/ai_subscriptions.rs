@@ -7,8 +7,7 @@ use serde_json::{Value, json};
 use tuist_oauth::endpoint;
 use url::Url;
 
-use crate::client::{Result, successful, text};
-use crate::threads::Transport;
+use crate::request::{Result, Transport, successful, text};
 
 pub(crate) const UNAVAILABLE: &str = "AI subscriptions are not available for this account.";
 pub(crate) const CLAUDE_TOKEN_REFUSED: &str =

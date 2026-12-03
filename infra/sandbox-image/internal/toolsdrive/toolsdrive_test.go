@@ -74,6 +74,18 @@ func TestFindSkipsOtherDisks(t *testing.T) {
 	if got, err := Find(sys, dev); err == nil {
 		t.Fatalf("Find without the drive = %q", got)
 	}
+	// Attached as virtio-pmem, the drive is a pmem device; another pmem
+	// device without the label is not it.
+	for name, label := range map[string]string{"pmem0": "other", "pmem1": Label} {
+		if err := os.Mkdir(filepath.Join(sys, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		disk(t, filepath.Join(dev, name), true, label)
+	}
+	got, err = Find(sys, dev)
+	if err != nil || got != filepath.Join(dev, "pmem1") || !IsPmem(got) {
+		t.Fatalf("Find with a pmem drive = %q, %v", got, err)
+	}
 }
 
 // TestInitrdLayout reads the archive back by the newc layout: 110-byte
@@ -119,6 +131,9 @@ func TestInitrdLayout(t *testing.T) {
 	}
 	if e := got["init"]; e.mode != 0o100755 || e.data != string(init) {
 		t.Errorf("init = %+v", e)
+	}
+	if e, ok := got[PmemMarker]; !ok || e.mode != 0o100644 || e.data != "" {
+		t.Errorf("%s = %+v, %v", PmemMarker, e, ok)
 	}
 	if e := got["dev/console"]; e.mode != 0o020600 || e.rmaj != 5 || e.rmin != 1 {
 		t.Errorf("dev/console = %+v", e)

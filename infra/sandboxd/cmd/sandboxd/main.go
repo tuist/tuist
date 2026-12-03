@@ -276,6 +276,12 @@ func main() {
 		}
 		netManager.DaemonOnlyEndpoints = endpoints
 	}
+	// The Kubernetes API is the daemon Pod's alone (the encrypted-data init
+	// container mints its token there). The kubelet names its Service in
+	// every container; guests reach nothing there legitimately.
+	if endpoint, ok := kubeAPIServiceEndpoint(); ok && !boolEnv(logger, "GUESTS_REACH_KUBE_API", false) {
+		netManager.DaemonOnlyEndpoints = append(netManager.DaemonOnlyEndpoints, endpoint)
+	}
 	switch backend := os.Getenv("NETWORK_BACKEND"); backend {
 	case "", "iproute2":
 	case "netlink":
@@ -311,8 +317,12 @@ func main() {
 	// drive. Changing it rebuilds those templates' shape snapshots; existing
 	// sandboxes keep how they were created.
 	toolsDrive := os.Getenv("TOOLS_DRIVE") == "true"
+	// Experimental too, with TOOLS_DRIVE: the drive is a read-only
+	// virtio-pmem device the guest mounts with DAX, for templates whose
+	// initramfs takes one. Changing it rebuilds those shape snapshots.
+	toolsPmem := toolsDrive && os.Getenv("TOOLS_PMEM") == "true"
 	store := &template.Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive); err != nil {
+	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive, toolsPmem); err != nil {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
@@ -379,6 +389,7 @@ func main() {
 		CacheDrive: cacheDriveInTemplate,
 		Balloon:    balloon,
 		ToolsDrive: toolsDrive,
+		ToolsPmem:  toolsPmem,
 		Observe: func(shape template.Shape, elapsed time.Duration, err error) {
 			if err == nil {
 				metrics.TemplateBuild.WithLabelValues(shape.String()).Observe(elapsed.Seconds())
@@ -429,13 +440,16 @@ func main() {
 	}
 	manager := sandbox.New(sandbox.Config{
 		JailBase: jailBase, FirecrackerBin: firecrackerBin, JailerBin: jailerBin, JailerEnabled: jailerEnabled,
-		UIDBase: uidBase, DNS: dns, DefaultTemplate: templateName, DefaultTemplateTag: defaultTemplate.Tag, BootTimeout: bootTimeout,
+		UIDBase: uidBase, DNS: dns, DefaultTemplate: templateName, DefaultTemplateTag: defaultTemplate.Tag, ToolsDrive: toolsDrive, BootTimeout: bootTimeout,
 		AllowedShapes: allowedShapes,
 		SnapshotDir:   snapshotDir, FirecrackerVersion: fcVersion, SnapshotCompat: snapshotCompat,
 		// Cache images must share the data filesystem so attaching one is a reflink.
 		CacheImageDir: os.Getenv("CACHE_IMAGE_DIR"), CacheImagesBytes: int64(cacheImagesGiB) << 30,
 		CacheImagesTTL: durationEnv(logger, "CACHE_IMAGES_TTL", 24*time.Hour),
 		DiffSnapshots:  os.Getenv("DIFF_SNAPSHOTS") == "true",
+		UffdResumes:    os.Getenv("UFFD_RESUMES") == "true",
+		// 17 GiB, a median Orb archive, in about three minutes.
+		BackgroundArchiveBytesPerSecond: int64(intEnv(logger, "BACKGROUND_ARCHIVE_MIB_PER_SECOND", 100)) << 20,
 	}, sandbox.Deps{
 		Store: store, Builder: builder, Launcher: launcher, Network: netManager, Slots: slots, Agent: agent,
 		Metrics: metrics, Events: events, Log: logger,
@@ -615,6 +629,7 @@ func main() {
 					DirectExecEndpoint:     directExecEndpoint,
 					SnapshotCompat:         snapshotCompat,
 					LazyDisks:              true,
+					SealedArchives:         true,
 					CPUGuarantees:          vmCgroups != nil,
 					CacheGrants:            cacheImages != nil,
 					CacheDriveInTemplate:   cacheDriveInTemplate,
@@ -778,6 +793,20 @@ func tcpPortsEnv(logger *slog.Logger, key string) []int {
 		ports = append(ports, port)
 	}
 	return ports
+}
+
+// kubeAPIServiceEndpoint is the kubernetes Service's address, which the
+// kubelet sets in every container as KUBERNETES_SERVICE_HOST and _PORT.
+func kubeAPIServiceEndpoint() (netip.AddrPort, bool) {
+	addr, err := netip.ParseAddr(os.Getenv("KUBERNETES_SERVICE_HOST"))
+	if err != nil || !addr.Is4() {
+		return netip.AddrPort{}, false
+	}
+	port, err := strconv.Atoi(os.Getenv("KUBERNETES_SERVICE_PORT"))
+	if err != nil || port < 1 || port > 65535 {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(addr, uint16(port)), true
 }
 
 // serviceEndpoints resolves a URL's host to its IPv4 addresses and port.

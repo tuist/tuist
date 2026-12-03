@@ -1,7 +1,10 @@
 defmodule LuftServer.Threads.MCP do
   @moduledoc """
   MCP tools for a run: the triggering author's own MCP servers and those of
-  the account the thread belongs to (`LuftServer.MCPServers`), called through
+  the account the thread belongs to (`LuftServer.MCPServers`). In a thread
+  other people take part in, the author's own servers are offered only once
+  they shared them with that thread, so another participant's prompt can't
+  draw on a private server its owner never brought in. Tools are called through
   `LuftServer.MCPServers.Transport`, which owns their credentials. Closures
   hold persisted identifiers, never access tokens, and every request rechecks
   the author's exact session, their membership of the thread's account, and
@@ -15,6 +18,8 @@ defmodule LuftServer.Threads.MCP do
   `request/6` also calls Tuist's own `/mcp` endpoint for `TuistTools`.
   """
 
+  import Ecto.Query
+
   alias LuftServer.Config
   alias LuftServer.MCPServers
   alias LuftServer.MCPServers.Transport
@@ -22,6 +27,7 @@ defmodule LuftServer.Threads.MCP do
   alias LuftServer.Sessions
   alias LuftServer.Threads
   alias LuftServer.Threads.Message
+  alias LuftServer.Threads.Participant
   alias LuftServer.Threads.Thread
   alias LuftServer.Threads.TuistTools
   alias LuftServer.Tuist.Scope
@@ -41,12 +47,16 @@ defmodule LuftServer.Threads.MCP do
   end
 
   defp servers(session, thread) do
-    for owner <- [
-          MCPServers.owner(:user, session.user_sub),
-          MCPServers.owner(:account, thread.account_id)
-        ],
+    personal = MCPServers.owner(:user, session.user_sub)
+    # Participants are always people other than the owner, so any row makes
+    # the thread shared, whichever of them triggered the run.
+    shared? = Repo.exists?(from p in Participant, where: p.thread_id == ^thread.id)
+    shared_with = if shared?, do: MCPServers.shared_with(personal, thread.id)
+
+    for owner <- [personal, MCPServers.owner(:account, thread.account_id)],
         server <- MCPServers.list(owner),
         server.connected,
+        owner != personal or is_nil(shared_with) or MapSet.member?(shared_with, server.id),
         do: Map.put(server, :owner, owner)
   end
 

@@ -153,12 +153,22 @@ func (s *vmSize) UnmarshalJSON(b []byte) error {
 // and runner Pods waited on pulls for up to 50 minutes. An hour finishes
 // such a pull down to about 140 Mbit/s and matches the prewarm and follow
 // bounds (podagent's defaultPrewarmTimeout).
+//
+// A background pull (InBackground) stages an image ahead of the Pods that
+// need it, at half Tart's network concurrency, so it is slower, and the
+// deploy's staging gate is what waits on it: it gets backgroundPullTimeout.
+// The host pulls one image at a time, so a Pod that needs another image it
+// lacks waits behind such a pull for as long as it runs.
+// On 2026-12-03 canary's only Mac pulled two stacked bundle images in 32 and
+// 39 minutes, and bundle-26's failed at the hour, so the gate held every
+// canary deploy.
 var (
-	pullTimeout   = time.Hour
-	cloneTimeout  = 5 * time.Minute
-	setTimeout    = 1 * time.Minute
-	deleteTimeout = 5 * time.Minute
-	queryTimeout  = 30 * time.Second
+	pullTimeout           = time.Hour
+	backgroundPullTimeout = 3 * time.Hour
+	cloneTimeout          = 5 * time.Minute
+	setTimeout            = 1 * time.Minute
+	deleteTimeout         = 5 * time.Minute
+	queryTimeout          = 30 * time.Second
 	// runWaitDelay bounds how long Wait blocks for the I/O pipes to
 	// close after the timeout context kills the process (see run).
 	runWaitDelay = 2 * time.Second
@@ -184,6 +194,9 @@ func (c *Client) PullFrom(ctx context.Context, image string, insecure bool) erro
 		}
 	}
 	timeout := c.PullTimeout
+	if timeout <= 0 && IsInBackground(ctx) {
+		timeout = backgroundPullTimeout
+	}
 	if timeout <= 0 {
 		timeout = pullTimeout
 	}

@@ -53,6 +53,9 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  cacheS3:
+    bucket: tuist-cas-canary
+    xcodeCacheBucket: tuist-xcode-cache-canary
   # The Symptoms evaluator (infra/helm/symptoms, release `symptoms` in
   # `symptoms-canary`) trusts this server's exact ServiceAccount principal.
   # Sync stays disabled until this environment enrolls a Pulse account.
@@ -391,15 +394,6 @@ clickhouse:
   # Exercise the shared application-user memory guard before production with a
   # smaller pre-production budget.
   maxMemoryUsageForUserBytes: "4294967296"
-
-cache:
-  extraEnv:
-    - name: XCODE_DATABASE_INTERACTIONS_ENABLED
-      value: "false"
-  s3:
-    bucket: tuist-cas-canary
-    xcodeCacheBucket: tuist-xcode-cache-canary
-    registryBucket: tuist-registry-canary
 
 # Docker Hub pull-through cache. Reuses the canary object-storage bucket
 # under a `docker-mirror` prefix. Runner `docker pull`s route through it
@@ -773,6 +767,9 @@ macosFleet:
   # Service (values.yaml).
   tailscaleEgress:
     proxyTags: tag:tuist-k8s-canary
+  # macOS sandbox port forwarding (values.yaml). Needs tcp:5910 in the
+  # tailnet ACL (infra/tailscale/acls.json, applied by hand).
+  sandboxPortRelay: true
   replicas: 1
   # The minis drop inbound :22 from everything except the tailnet, loopback
   # and this list, so internet SSH scan traffic can't exhaust launchd's ssh
@@ -968,6 +965,9 @@ sandboxes:
   # Short so canary exercises archive and restore through the in-rack store
   # within an hour of a pause.
   archiveAfterHours: 1
+  # Upload a paused Orb's archive after 15 idle minutes and keep its jail as
+  # a cache that disk pressure, CI or a placement drops instead of uploading.
+  archiveCacheAfterMinutes: 15
   networkPolicy:
     # Amp Orb archives go to the in-rack shard-storage release.
     archiveStoreEgress: true

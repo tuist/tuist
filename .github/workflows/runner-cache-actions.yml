@@ -90,6 +90,8 @@ jobs:
     if: github.event_name != 'pull_request' && github.repository == 'tuist/tuist' && github.ref == 'refs/heads/main'
     needs: test
     runs-on: ubuntu-latest
+    # Main-only environment: the only place the Tuist Automation App key exists.
+    environment: github-automation
     timeout-minutes: 20
     permissions:
       contents: write
@@ -121,7 +123,7 @@ jobs:
         if: steps.check.outputs.runner-caches-should-release == 'true'
         uses: ./.github/actions/github-app-token
         with:
-          op_service_account_token: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          private-key: ${{ secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY }}
           repositories: ${{ steps.distributions.outputs.repositories }}
           permission-contents: write
       - name: Check out distribution repositories

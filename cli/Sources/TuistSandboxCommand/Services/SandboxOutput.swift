@@ -59,7 +59,7 @@ enum SandboxOutput {
         ].joined(separator: "\n")
     }
 
-    static func buildRow(_ build: RepositorySnapshotBuildsPage.buildsPayloadPayload) -> [String] {
+    static func buildRow(_ build: PrebuildsPage.prebuildsPayloadPayload) -> [String] {
         [
             build.id, build.repository ?? "-", platform(build.platform), build.state.capitalized,
             build.started_at.map(Formatters.formatDate) ?? "-", build.finished_at.map(Formatters.formatDate) ?? "-",
@@ -67,9 +67,9 @@ enum SandboxOutput {
     }
 
     /// The build's details, then its setup script's output, which the server keeps up to its last MiB of each stream.
-    static func build(_ build: ServerRepositorySnapshotBuildDetails) -> String {
+    static func build(_ build: ServerPrebuildDetails) -> String {
         var lines = [
-            "Snapshot build".bold(),
+            "Prebuild".bold(),
             "ID: \(build.id)",
             "Repository: \(build.repository ?? "-")",
             "Platform: \(platform(build.platform))",

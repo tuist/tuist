@@ -41,7 +41,11 @@ FROM debian:bookworm-slim
 
 ARG TUIST_REVISION
 
+# `apt-get upgrade` installs the security fixes published since Docker last
+# rebuilt the base image. TUIST_REVISION above changes on every deploy, so this
+# layer is never served stale from the build cache.
 RUN apt-get update && \
+    apt-get upgrade -y && \
     apt-get install -y --no-install-recommends tini && \
     rm -rf /var/lib/apt/lists/* && \
     groupadd --gid 990 codebase && \

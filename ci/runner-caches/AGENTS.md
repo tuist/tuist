@@ -11,7 +11,8 @@ and `gitlab/`. The GitHub actions live in `../../.github/actions/<cache>/`.
   An optional size (`BUILDKITE_PLUGIN_<CACHE>_CACHE_SIZE` from the plugin's
   `size`, GitLab `TUIST_<CACHE>_CACHE_SIZE`) is passed as `--size` only when
   `tuist-runner-cache -h` lists `--size`; otherwise they warn and activate
-  without it.
+  without it. An optional key (`BUILDKITE_PLUGIN_<CACHE>_CACHE_KEY`, GitLab
+  `TUIST_<CACHE>_CACHE_KEY`) is passed as `--key` the same way.
 - Gradle entry points call `tuist-cache-volume` with key `tuist-gradle` for
   `$GRADLE_USER_HOME/{caches,wrapper}` and install the same cleanup init script
   as `.github/actions/gradle-cache/setup.sh`; the test compares them byte for byte.

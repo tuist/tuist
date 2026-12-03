@@ -62,17 +62,26 @@ func kataKVMKernelURL(asset string) string {
 
 // The base list is Kata 4.4's default enable_annotations; a drop-in array
 // replaces rather than extends it. `kernel` admits the per-Pod kernel path.
-const kataKVMDropInContent = `# Written by the Tuist CAPI provider. Lets a nested-virtualization runner Pod
+// extra appends the manager's --kata-extra-enable-annotations, set only where
+// an environment's values ask for it (staging, for Phase 0 density tests).
+func kataKVMDropInContent(extra []string) string {
+	names := append([]string{"enable_iommu", "kernel_params", "kernel_verity_params", "kernel"}, extra...)
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = fmt.Sprintf("%q", n)
+	}
+	return `# Written by the Tuist CAPI provider. Lets a nested-virtualization runner Pod
 # boot the KVM-enabled guest kernel through
 # io.katacontainers.config.hypervisor.kernel.
 [hypervisor.qemu]
-enable_annotations = ["enable_iommu", "kernel_params", "kernel_verity_params", "kernel"]
+enable_annotations = [` + strings.Join(quoted, ", ") + `]
 `
+}
 
 // kataKVMSetup installs the kernel and the drop-in. It is
 // idempotent and touches no running VM: Kata reads the configuration when it
 // creates a sandbox, and the kernel file is only ever read at VM boot.
-func kataKVMSetup(sudo string) string {
+func kataKVMSetup(sudo string, extraAnnotations []string) string {
 	name := kataKVMKernelName()
 	return fmt.Sprintf(`%[1]sbash -s <<'TUIST_KATA_KVM_ROOT'
 set -euo pipefail
@@ -91,7 +100,7 @@ install -d "$(dirname %[7]s)"
 cat > %[7]s <<'TUIST_KATA_KVM_DROPIN'
 %[8]sTUIST_KATA_KVM_DROPIN
 TUIST_KATA_KVM_ROOT
-`, sudo, kataKVMKernelDir, name, kataKVMKernelURL(name), kataKVMKernelURL(name+".sha256"), kataKVMKernelLink, kataKVMDropIn, kataKVMDropInContent)
+`, sudo, kataKVMKernelDir, name, kataKVMKernelURL(name), kataKVMKernelURL(name+".sha256"), kataKVMKernelLink, kataKVMDropIn, kataKVMDropInContent(extraAnnotations))
 }
 
 // renderKataKVMRepairScript installs, then proves, nested virtualization on
@@ -99,7 +108,7 @@ TUIST_KATA_KVM_ROOT
 // KVM refuses nesting; any other exit 0 is the proof the label stands on.
 func renderKataKVMRepairScript(opts linuxCloudInitOptions) string {
 	sudo, _ := escalation(opts.BootstrapUser)
-	return "#!/usr/bin/env bash\nset -euo pipefail\n" + kataKVMSetup(sudo) + fmt.Sprintf(`nested=$(cat /sys/module/kvm_amd/parameters/nested 2>/dev/null || cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || echo absent)
+	return "#!/usr/bin/env bash\nset -euo pipefail\n" + kataKVMSetup(sudo, opts.KataExtraEnableAnnotations) + fmt.Sprintf(`nested=$(cat /sys/module/kvm_amd/parameters/nested 2>/dev/null || cat /sys/module/kvm_intel/parameters/nested 2>/dev/null || echo absent)
 case "$nested" in
   1|Y) ;;
   *) echo "%[1]s (host KVM nested=$nested)"; exit 0 ;;
@@ -112,8 +121,9 @@ grep -q '"kernel"' %[3]s
 
 // Per boot: nesting is a module parameter the host can come back from a
 // reboot without.
-func kataKVMRevision(node *corev1.Node) string {
-	return fmt.Sprintf("%x:%s", sha256.Sum256([]byte(kataKVMSetup("")+kataKVMUnavailableMarker)), node.Status.NodeInfo.BootID)
+// The extra annotations are in it, so changing them re-runs the repair.
+func kataKVMRevision(node *corev1.Node, extraAnnotations []string) string {
+	return fmt.Sprintf("%x:%s", sha256.Sum256([]byte(kataKVMSetup("", extraAnnotations)+kataKVMUnavailableMarker)), node.Status.NodeInfo.BootID)
 }
 
 func setKataKVMNodeState(ctx context.Context, c client.Client, node *corev1.Node, revision string, available bool) error {
@@ -168,7 +178,7 @@ func reconcileLinuxKataKVM(
 		return false, nil
 	}
 
-	revision := kataKVMRevision(node)
+	revision := kataKVMRevision(node, opts.KataExtraEnableAnnotations)
 	switch node.Annotations[kataKVMAnnotation] {
 	case revision:
 		if node.Labels[kataKVMNodeLabel] == "true" {

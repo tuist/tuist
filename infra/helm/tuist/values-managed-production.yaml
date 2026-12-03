@@ -73,6 +73,9 @@ registry:
       sentryDsn: SENTRY_DSN_REGISTRY_ATLAS
 
 server:
+  cacheS3:
+    bucket: tuist-cas-production
+    xcodeCacheBucket: tuist-xcode-cache-production
   # The Symptoms evaluator (infra/helm/symptoms, release `symptoms` in
   # `symptoms-production`) trusts this server's exact ServiceAccount principal.
   symptoms:
@@ -408,10 +411,13 @@ server:
       value: >-
         {"keys":[{"use":"sig","kty":"RSA","kid":"RlVpaMmFrqqIHY46_HT42inm4mfvqBKfwLVJiPCcl7g","alg":"RS256","n":"urnlzTgGSYHPHyc-sjXI7lzdx3ChfMpqUMpwuj1vgBMywpvdjFEKZ-5xWBBfS_GIna4q--YBau4zo21xFw0Jd-Ye8l4daXozFTwB1oOv-xOoIL7YITR8dtXsXzqeGIKx1rt90jE2vgvYQDBnkIf9ohgDIApbLICYGSAko5MfdypYhiO52KOxum8nB5dwIaKhr2-DiLQtFQbl__c6Uk2dFpW0_5u4d-uO6yspp5iVo54sc7XIlFNxPBlx2uVQZe8tvTH9Ipc_sovDjMfoKH7g0fG14q6xQU5CkQD1pNS__6J3xFvFYQEp3wXu4i_Rin65EI9GvNKtbZkH-sQ5e8jzLw","e":"AQAB"}]}
 
+  # At 5 the HPA sat at its maximum while CPU ran at ~135% of target, and the
+  # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). md-0 in
+  # infra/k8s/clusters/workloads/production/cluster.yaml is sized for 7.
   autoscaling:
     enabled: true
     minReplicas: 2
-    maxReplicas: 5
+    maxReplicas: 7
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: 80
 
@@ -458,7 +464,10 @@ server:
   eventsGrpc:
     enabled: true
 
-  # Full prod resource envelope — sized against the ccx23 worker.
+  # Full prod resource envelope — sized against the ccx23 worker. Replicas
+  # use 1–1.3 cores, but 1500m left only one md-0 node with room for a
+  # rollout's new pod and production deploys stalled on "Insufficient cpu"
+  # (2026-12-03). Raise this only together with md-0 capacity.
   resources:
     requests:
       cpu: "1000m"
@@ -467,17 +476,20 @@ server:
       cpu: "3000m"
       memory: "4Gi"
 
-  # Pod anti-affinity so the two replicas never land on the same worker.
-  # With 2 × ccx23 workers this gives us a replica per node.
+  # Never run two replicas of the same revision on one worker: replicas
+  # sharing a node starved each other's CPU. matchLabelKeys scopes the rule
+  # to the pod's ReplicaSet, so a rollout's surge pod may still share a node
+  # with an old-revision pod instead of staying Pending. Keep the HPA
+  # maximum at or below the md-0 node count.
   affinity:
     podAntiAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          podAffinityTerm:
-            labelSelector:
-              matchLabels:
-                app.kubernetes.io/component: server
-            topologyKey: kubernetes.io/hostname
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: server
+          matchLabelKeys:
+            - pod-template-hash
+          topologyKey: kubernetes.io/hostname
 
   # Keep server pods on the dedicated-vCPU general pool. Without this the
   # scheduler could place a server replica on the cpx51 processor pool
@@ -858,15 +870,6 @@ objectStorage:
   external:
     buckets:
       default: tuist-prod-storage
-
-cache:
-  extraEnv:
-    - name: XCODE_DATABASE_INTERACTIONS_ENABLED
-      value: "false"
-  s3:
-    bucket: tuist-cas-production
-    xcodeCacheBucket: tuist-xcode-cache-production
-    registryBucket: tuist-registry
 
 # Docker Hub pull-through cache, stored in the RustFS store's docker-mirror
 # bucket in-cluster (infra/helm/shard-storage-rustfs, `dockerMirror`), whose
@@ -1605,7 +1608,7 @@ rackFleet:
       - "bundle-27"
       - "bundle-27-macos-27"
       - "bundle-26"
-      - "27.3-beta"
+      - "bundle-pre"
     resources:
       requests:
         cpu: 500m
@@ -1809,6 +1812,10 @@ rackFleet:
       power:
         pdu: larch-pdu-a
         outlet: "5"
+      # Lent to staging to find the ~1.3 Gbit/s ceiling between rack VMs and
+      # larch-store-a without customer jobs on the host. On larch-tor-a, the
+      # store's switch. Return it when that test is done.
+      lendTo: staging
     - name: larch-runner-b01
       site: larch
       serial: C6CVQ4FNJ3
@@ -1967,12 +1974,18 @@ rackFleet:
         # The pool's p90 queue time that day was 57 s. The spare holds only
         # while the pool is in use, and the allocator funds it after pools
         # with more cold jobs when the rack is full.
+        # The cap alone left it at 4: the pool learns the 90th percentile
+        # burst of all its accounts' jobs, and N26's fan-outs were 35 of its
+        # 308 jobs in the 14 days to 2026-12-03. Half of N26's jobs from
+        # 12-01 to 12-03 waited over 10 s (p90 158 s), so the floor is held
+        # at six while the pool is in use.
         shapes:
           16vcpu-48gb:
             autoscaling:
               enabled: true
               minWarmPoolFloor: 0
               maxLearnedWarmPoolFloor: 6
+              minLearnedWarmPoolFloor: 6
               maxReplicas: 26
       # The Golden Gate Xcode 27 bundle, every macOS 27 profile's pool. It
       # takes Tahoe bundle-27's settings, not a lower floor, so an account
@@ -2010,8 +2023,10 @@ rackFleet:
           maxLearnedWarmPoolFloor: 1
           maxReplicas: 26
     # A 16 vCPU guest takes the whole host, so it gets the disk the plan in
-    # `machine` above counts for the host's two 200 GB guests: 400 GB, about
-    # 300 GiB free to a job against 118 GiB. A module-cache warm of a
+    # `machine` above counts for the host's two 200 GB guests: 400 GB (372
+    # GiB). A job gets that less what the image uses, the same as on the
+    # image's own disk: bundle-27 used 104 GiB, so 268 GiB free against 119
+    # on its 240 GB disk (2026-12-03). A module-cache warm of a
     # customer's 230-module app after a build-for-testing in one job ran out of the
     # 200 GB disk on 2026-11-24. The image's own `disk_size_gb` stays 200
     # for every other shape. Needs a runner image whose dispatch-poll.sh
@@ -2233,6 +2248,9 @@ macosFleet:
   # Service (values.yaml).
   tailscaleEgress:
     proxyTags: tag:tuist-k8s-production
+  # macOS sandbox port forwarding (values.yaml). Needs tcp:5910 in the
+  # tailnet ACL (infra/tailscale/acls.json, applied by hand).
+  sandboxPortRelay: true
   replicas: 2
   # Revoke tart-kubelet identities whose machine, lease and Node are gone.
   nodeIdentitySweep:
@@ -2548,6 +2566,13 @@ sandboxes:
   # ceilings, not eight (evictions on 2026-11-30). The server also keeps that
   # 15% free at placement (Tuist.Sandboxes.Capacity).
   diskGiB: 240
+  # Only nodes labeled tuist.dev/sandbox-data-encryption=true create the
+  # LUKS volume; drain each one first (infra/sandboxd runbook). Sparse, so
+  # sizeGB caps it rather than reserving it.
+  encryptedData:
+    enabled: true
+    sizeGB: 320
+    nodeLabel: tuist.dev/sandbox-data-encryption
   checkoutWorkspacesGiB: 20
   # Session cache drives, granted only to accounts with the
   # `sandbox_runner_cache` flag. No template placeholder yet, so only
