@@ -432,7 +432,7 @@ func (r *RunnerPoolReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 		case isAlive(p):
 			alive++
 			staleImage := isStaleImage(p, pool)
-			staleRuntimeClassRevision := isStaleRuntimeClassRevision(p, pool) || isStaleCacheVolumes(p, pool) || isStaleExclusiveCPUs(p, pool)
+			staleRuntimeClassRevision := isStaleRuntimeClassRevision(p, pool) || isStaleCacheVolumes(p, pool) || isStaleExclusiveCPUs(p, pool) || isStaleAgentImage(p, pool)
 			switch {
 			case staleImage || staleRuntimeClassRevision:
 				staleAlive++
@@ -1198,7 +1198,7 @@ func runnerTerminationOutcome(t *corev1.ContainerStateTerminated) string {
 // replacement because its image or RuntimeClass revision no longer
 // matches the pool's current template.
 func isStaleRunner(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
-	return isStaleImage(pod, pool) || isStaleRuntimeClassRevision(pod, pool) || isStaleCacheVolumes(pod, pool) || isStaleExclusiveCPUs(pod, pool)
+	return isStaleImage(pod, pool) || isStaleRuntimeClassRevision(pod, pool) || isStaleCacheVolumes(pod, pool) || isStaleExclusiveCPUs(pod, pool) || isStaleAgentImage(pod, pool)
 }
 
 // isStaleExclusiveCPUs reports a Linux Pod built before its pool turned
@@ -1241,6 +1241,15 @@ func isStaleImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
 		return false
 	}
 	return pod.Spec.Containers[0].Image != pool.Spec.Image
+}
+
+// isStaleAgentImage reports a Linux Pod built with another agent bundle than
+// the pool's `agentImage`, including a pool that gained or dropped one.
+func isStaleAgentImage(pod *corev1.Pod, pool *tuistv1.RunnerPool) bool {
+	if pool.Spec.OS != "linux" {
+		return false
+	}
+	return pod.Annotations[podtemplate.AgentImageAnnotation] != pool.Spec.AgentImage
 }
 
 // isStaleRuntimeClassRevision compares the revision Helm stamped on

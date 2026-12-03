@@ -3673,6 +3673,12 @@ runnersFleetLinux:
   # Deployment-resolved digest per non-default OS tag, e.g.
   # `ubuntu-22-04: ghcr.io/tuist/tuist-linux-runner@sha256:...`.
   osRunnerImages: {}
+  # Deploy-resolved from the linux-runner-image release's `<version>-agent`
+  # tag: Tuist's runner agent, which an init container copies into the Pods
+  # of an `osVersions` entry with `externalImage: true`, whose image Tuist
+  # did not build. Needs runnersController.sidecarImage. Empty leaves those
+  # entries out.
+  agentImage: ""
   shapeRuntimeClass: "kata-qemu"
   shapeAutoscaling:
     enabled: true

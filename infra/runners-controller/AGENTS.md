@@ -1257,7 +1257,17 @@ token holders (`poller`, `metrics`, `shell`) run `--sidecar-image`
 target) rather than the pool's image, which a custom image may
 replace; unset falls back to the pool's image. `dind-externals`
 holds no token and stays on the pool's image, since it copies that
-image's own runner externals:
+image's own runner externals.
+
+A pool whose image Tuist did not build sets `spec.agentImage` (the
+linux-runner-image `agent` target; Helm sets it on `osVersions`
+entries with `externalImage: true`). Build then requires a sidecar
+image, an `agent` init container copies `/opt/tuist-agent` into the
+`tuist-agent` emptyDir, the runner runs Tuist's binaries from
+`/opt/tuist` (`TUIST_AGENT_ROOT`), and `dind-externals` copies the
+externals from the agent image instead. Only `runner` runs the job
+image. Changing `agentImage` replaces the pool's idle Pods
+(`isStaleAgentImage`):
 
 - **`poller` init container** — the only container that mounts the
   audience-scoped projected token (`tuist-runner-token`). Runs

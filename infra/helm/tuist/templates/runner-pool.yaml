@@ -851,6 +851,9 @@ spec:
   replicas: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
   image: {{ (get ($.Values.runnersFleetLinux.imageHolds | default dict) $poolName) | default $os.image | quote }}
   os: linux
+  {{- with $os.agentImage }}
+  agentImage: {{ . | quote }}
+  {{- end }}
   fleetSelector: {{ $hostFleetName | quote }}
   dispatchLabel: {{ $dispatchLabel | quote }}
   runnerLabels:

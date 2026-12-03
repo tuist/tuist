@@ -10,6 +10,14 @@ it to what those containers execute, and keep `runner` the last stage so
 it stays the default target. Ubuntu's `awk` (mawk) is deliberate: the
 metrics sampler is written and tested for it.
 
+The `agent` target, released as `<version>-agent`, carries the runner
+agent (`tuist-*` binaries, `run-job.sh`, the Actions runner) under
+`/opt/tuist-agent` for pools whose job image Tuist did not build
+(RunnerPool `spec.agentImage`). `run-job.sh` and `tuist-cache-volume`
+read `TUIST_AGENT_ROOT` for its paths and fall back to this image's
+`/usr/local/bin` and `/home/runner` layout when it is unset. It covers
+GitHub, GitLab and API jobs; Buildkite and Bitrise still need this image.
+
 ## What's in the image
 
 - `/home/runner/actions-runner/` — GitHub Actions runner binary

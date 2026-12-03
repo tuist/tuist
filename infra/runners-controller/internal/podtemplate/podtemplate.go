@@ -161,6 +161,13 @@ const (
 	// shared externals volume. Deliberately not externalsPath, which
 	// would shadow the source being copied.
 	externalsStagePath = "/mnt/dind-externals"
+	// agentRoot is where a pool with `agentImage` mounts Tuist's runner
+	// agent in the runner container (TUIST_AGENT_ROOT): bin, share, state
+	// and the actions runner, copied from agentImageRoot in the agent image.
+	// agentStagePath is where the copying init container mounts that volume.
+	agentRoot      = "/opt/tuist"
+	agentImageRoot = "/opt/tuist-agent"
+	agentStagePath = "/mnt/tuist-agent"
 	// externalsStagedMarker is written into the shared externals volume
 	// once the whole copy is in place. The poller waits for it before its
 	// first claim, so a job never starts against a partial copy.
@@ -207,6 +214,12 @@ const (
 // to build it rather than ship an unbounded privileged container.
 func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInternalURL, dindImage, sidecarImage, registryMirror, clusterDNSIP, clusterDomain, executionEndpoint string) (*corev1.Pod, error) {
 	cpu := resource.NewMilliQuantity(int64(pool.Spec.PodCPUMilli), resource.DecimalSI)
+	injectAgent := pool.Spec.AgentImage != ""
+	// A job image Tuist did not build must never run a container that holds
+	// the dispatch token, so the sidecars need their own image here.
+	if injectAgent && (pool.Spec.OS != "linux" || sidecarImage == "") {
+		return nil, fmt.Errorf("refusing to build runner Pod with agentImage: pool %q needs os linux and the controller's sidecar image", pool.Name)
+	}
 	if sidecarImage == "" {
 		sidecarImage = pool.Spec.Image
 	}
@@ -327,6 +340,15 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	automount := true
 	runnerEnv := dispatchEnv
 	var runnerCommand []string
+	// The runner's externals directory, and the image and path the dind
+	// sidecar's copy of it comes from: the job image's own runner, or the
+	// agent bundle when the job image is not Tuist's.
+	runnerExternals, externalsSourceImage, externalsSource := externalsPath, pool.Spec.Image, externalsPath
+	if injectAgent {
+		runnerExternals = agentRoot + "/actions-runner/externals"
+		externalsSourceImage = pool.Spec.AgentImage
+		externalsSource = agentImageRoot + "/actions-runner/externals"
+	}
 	var runnerMounts []corev1.VolumeMount
 	var volumes []corev1.Volume
 	var initContainers []corev1.Container
@@ -418,6 +440,29 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			{Name: "work", MountPath: workPath},
 			{Name: "shell-sock", MountPath: shellSocketMountPath},
 		}
+		if injectAgent {
+			// The job image is not Tuist's: copy the agent bundle into a volume
+			// and start the runner from it, leaving the image itself unchanged.
+			// The copy runs as root to write the root-owned emptyDir and hands
+			// the runner the directories it writes (its root and state).
+			runnerCommand = []string{
+				"sh",
+				"-c",
+				"TUIST_RUNNER_SHELL_PTY_SERVER=1 " + agentRoot + "/bin/runner-shell-agent & exec " + agentRoot + "/bin/run-job.sh",
+			}
+			runnerEnv = append(runnerEnv, corev1.EnvVar{Name: "TUIST_AGENT_ROOT", Value: agentRoot})
+			volumes = append(volumes, corev1.Volume{Name: "tuist-agent", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+			runnerMounts = append(runnerMounts, corev1.VolumeMount{Name: "tuist-agent", MountPath: agentRoot})
+			initContainers = append(initContainers, corev1.Container{
+				Name:    "agent",
+				Image:   pool.Spec.AgentImage,
+				Command: []string{"sh", "-c"},
+				Args: []string{"set -e; cp -a " + agentImageRoot + "/. " + agentStagePath + "/; " +
+					"chown -R 1000:1000 " + agentStagePath + "/actions-runner " + agentStagePath + "/state"},
+				VolumeMounts:    []corev1.VolumeMount{{Name: "tuist-agent", MountPath: agentStagePath}},
+				SecurityContext: &corev1.SecurityContext{RunAsUser: ptr(int64(0))},
+			})
+		}
 
 		// Linux pods get a dockerd sidecar (k8s 1.29+ native sidecar:
 		// initContainer with restartPolicy=Always). The runner stays
@@ -443,17 +488,17 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 				// The existing privileged sidecar brokers descriptor-based mounts inside
 				// this Kata guest; workflows retain their unprivileged container shape.
 				probeCommand = []string{"sh", "-c", "test -S " + workPath + "/.tuist-cache-mount.sock && docker info"}
-				start = "rm -f " + workPath + "/.tuist-cache-mount.sock && (" + externalsPath + "/tuist-cache-volume mount-server " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache &); " + start
+				start = "rm -f " + workPath + "/.tuist-cache-mount.sock && (" + runnerExternals + "/tuist-cache-volume mount-server " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache &); " + start
 				if pool.Spec.DockerCache {
 					// The supervisor owns dockerd and the mount socket, so the job-start
 					// hook can move dockerd onto the repository's Docker cache volume and
 					// the teardown can clean and unmount it. More concurrent layer
 					// downloads shorten the pulls of jobs that start without one.
-					start = "exec " + externalsPath + "/tuist-cache-volume dind " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache /mnt/dind-disk/disk.img -- " + dockerd + " --max-concurrent-downloads=8"
+					start = "exec " + runnerExternals + "/tuist-cache-volume dind " + workPath + "/.tuist-cache-mount.sock " + workPath + "/_tuist_cache /mnt/dind-disk/disk.img -- " + dockerd + " --max-concurrent-downloads=8"
 				}
 				// The externals sidecar stages this binary ahead of the rest of
 				// the copy, which still runs while dockerd starts.
-				start = "until [ -x " + externalsPath + "/tuist-cache-volume ]; do sleep 0.1; done && " + start
+				start = "until [ -x " + runnerExternals + "/tuist-cache-volume ]; do sleep 0.1; done && " + start
 			}
 			if pool.Spec.NestedVirtualization {
 				// CDI, or kvm-nri-plugin for exclusive-CPU pools, supplies /dev/kvm
@@ -521,17 +566,17 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 			// executes it; the rest follows, then the marker the
 			// poller waits for. A restart keeps a finished copy.
 			stage := "if [ ! -e " + externalsStagePath + "/" + externalsStagedMarker + " ]; then " +
-				"test -d " + externalsPath + "; " +
-				"if [ -e " + externalsPath + "/tuist-cache-volume ]; then " +
-				"cp -a " + externalsPath + "/tuist-cache-volume " + externalsStagePath + "/.tuist-cache-volume.partial; " +
+				"test -d " + externalsSource + "; " +
+				"if [ -e " + externalsSource + "/tuist-cache-volume ]; then " +
+				"cp -a " + externalsSource + "/tuist-cache-volume " + externalsStagePath + "/.tuist-cache-volume.partial; " +
 				"mv " + externalsStagePath + "/.tuist-cache-volume.partial " + externalsStagePath + "/tuist-cache-volume; fi; " +
-				"for f in " + externalsPath + "/* " + externalsPath + "/.[!.]*; do " +
+				"for f in " + externalsSource + "/* " + externalsSource + "/.[!.]*; do " +
 				"[ -e \"$f\" ] || continue; [ \"${f##*/}\" != tuist-cache-volume ] || continue; " +
 				"cp -a \"$f\" " + externalsStagePath + "/; done; " +
 				"touch " + externalsStagePath + "/" + externalsStagedMarker + "; fi"
 			initContainers = append(initContainers, corev1.Container{
 				Name:    "dind-externals",
-				Image:   pool.Spec.Image,
+				Image:   externalsSourceImage,
 				Command: []string{"sh", "-c"},
 				Args:    []string{"set -e; " + stage + "; trap 'exit 0' TERM; sleep infinity & wait"},
 				VolumeMounts: []corev1.VolumeMount{
@@ -604,7 +649,7 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 				VolumeMounts: []corev1.VolumeMount{
 					{Name: "dind-sock", MountPath: "/var/run"},
 					{Name: "work", MountPath: workPath},
-					{Name: "dind-externals", MountPath: externalsPath},
+					{Name: "dind-externals", MountPath: runnerExternals},
 					{Name: "dind-storage", MountPath: "/mnt/dind-disk"},
 				},
 			})
@@ -761,6 +806,9 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	annotations := map[string]string{}
 	if linuxPod {
 		annotations["tuist.dev/cache-volume-revision"] = CacheVolumeRevision(pool)
+		if injectAgent {
+			annotations[AgentImageAnnotation] = pool.Spec.AgentImage
+		}
 	}
 	if !linuxPod && pool.Spec.PodDiskGB > 0 {
 		// tart-kubelet grows the VM's disk to this before it boots
@@ -896,6 +944,10 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 	}
 	return pod, nil
 }
+
+// AgentImageAnnotation records the agent bundle a Pod was built with, so a
+// pool whose `agentImage` changes retires its Pods like an image change.
+const AgentImageAnnotation = "tuist.dev/agent-image"
 
 const (
 	// MacosSandboxWarmLabel marks a darwin RunnerPool, and its Pods, as
