@@ -116,12 +116,12 @@ class ChartTests(unittest.TestCase):
         secret = document(result.stdout, "externalsecret.yaml")
         self.assertIn('CREDENTIAL_ENCRYPTION_KEYS: "{{ .credential_encryption_keys | trim }}"',
                       secret)
+        self.assertNotIn("CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
+
+        result = render("credentialEncryption.legacyFallback=true", production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
         deployment = document(result.stdout, "deployment.yaml")
         self.assertIn("name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", deployment)
-
-        result = render("credentialEncryption.legacyFallback=false", production=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotIn("CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
         self.assertNotIn("CREDENTIAL_ENCRYPTION_KEYS", render().stdout)
 
     def test_invalid_cluster_settings(self):

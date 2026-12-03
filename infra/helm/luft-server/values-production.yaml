@@ -16,11 +16,11 @@ chatgptClient:
   enabled: true
 
 # Needs the LUFT_SERVER item's credential_encryption_keys field: a missing
-# field fails the ExternalSecret. legacyFallback stays on until
-# `reencrypt_stored/0` reports nothing left under SECRET_KEY_BASE.
+# field fails the ExternalSecret. Every stored credential was re-encrypted
+# under it on 2026-12-03, so SECRET_KEY_BASE no longer decrypts any.
 credentialEncryption:
   enabled: true
-  legacyFallback: true
+  legacyFallback: false
 
 ingress:
   enabled: true
