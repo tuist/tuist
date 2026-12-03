@@ -61,6 +61,11 @@ defmodule Tuist.Sandboxes do
   # A restore downloads the archive before it boots. Amp's dispatch allows
   # 240 seconds per request.
   @restore_timeout to_timeout(second: 200)
+  # A restore every node refuses while an Orb archive uploads waits for the
+  # room inside `@restore_timeout`, placing again this often and keeping
+  # this much of it for the restore itself (they take about 11 s).
+  @restore_room_poll_ms to_timeout(second: 10)
+  @restore_room_reserve_ms to_timeout(minute: 1)
   @macos_restore_timeout to_timeout(minute: 31)
   # How often a restore whose node connection dropped asks the node about it.
   @restore_poll_ms 2_000
@@ -979,7 +984,9 @@ defmodule Tuist.Sandboxes do
   # every node refuses it for room, until `deadline`. A refused placement
   # holds no node (a refusing macOS host is released before the next is
   # tried), so each attempt starts from the row as it is. Restores are never
-  # retried here: their callers keep the archive and retry themselves.
+  # retried here: their callers keep the archive and retry themselves, and a
+  # Linux restore waits only for an archive freeing room
+  # (`place_restore_waiting/2`).
   defp place_and_create_waiting(sandbox, args, source, prefer, deadline) do
     case place_and_create(sandbox, args, source, prefer) do
       {:error, :no_capacity} = refused when not (is_tuple(source) and elem(source, 0) == :archive) ->
@@ -1063,13 +1070,16 @@ defmodule Tuist.Sandboxes do
   # The node gives up on the restore when the server stops waiting for it,
   # rather than finishing it while the caller's retry restores elsewhere.
   defp place_and_create(sandbox, args, {:archive, source}, _prefer) do
-    expires_at = DateTime.add(DateTime.utc_now(), @restore_timeout, :millisecond)
-    restore_args = Map.merge(args, %{from_archive: source, expires_at_unix: DateTime.to_unix(expires_at)})
     deadline = System.monotonic_time(:millisecond) + @restore_timeout
 
-    with {:ok, node_name} <- place_restore(sandbox),
-         {:ok, data} <- restore_call(sandbox, node_name, restore_args, deadline) do
-      {:ok, node_name, data}
+    with {:ok, node_name} <- place_restore_waiting(sandbox, deadline) do
+      remaining_ms = deadline - System.monotonic_time(:millisecond)
+      expires_at = DateTime.add(DateTime.utc_now(), remaining_ms, :millisecond)
+      restore_args = Map.merge(args, %{from_archive: source, expires_at_unix: DateTime.to_unix(expires_at)})
+
+      with {:ok, data} <- restore_call(sandbox, node_name, restore_args, deadline) do
+        {:ok, node_name, data}
+      end
     end
   end
 
@@ -1528,6 +1538,33 @@ defmodule Tuist.Sandboxes do
         place_warm(sandbox, on_site, compat, avoid, Archives.warm_only?(subject))
     end
   end
+
+  # When every node refuses the restore for room while an Orb archive is
+  # queued or uploading, the disk it frees arrives within a minute or two
+  # (uploads took 80 to 110 s on 2026-12-03, when 38 restores failed in 15
+  # minutes waiting for them), so the restore places again until then
+  # instead of failing for Amp to retry. It waits inside the restore's own
+  # budget, so Amp never waits longer than for a slow restore.
+  defp place_restore_waiting(sandbox, deadline) do
+    case place_restore(sandbox) do
+      {:error, :no_capacity} = refused ->
+        poll_ms = restore_room_poll_ms()
+
+        if System.monotonic_time(:millisecond) + poll_ms + @restore_room_reserve_ms < deadline and
+             Archives.freeing_room?() do
+          Process.sleep(poll_ms)
+          sandbox |> Repo.reload!() |> release_node() |> place_restore_waiting(deadline)
+        else
+          refused
+        end
+
+      placed ->
+        placed
+    end
+  end
+
+  defp restore_room_poll_ms,
+    do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:restore_room_poll_ms, @restore_room_poll_ms)
 
   # A Mac already running the archived image restores without a pull. A
   # restore never claims a warm VM.

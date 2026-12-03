@@ -99,7 +99,10 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   (a snapshot copy, then an archived snapshot's node copy, then the archive
   of the oldest paused Orb or Claude Code sandbox, any account's), and the
   refusal stays
-  `:no_capacity`, which callers retry. Never leave an item
+  `:no_capacity`, which callers retry. A Linux archive restore every node
+  refuses while an Orb archive is due or uploading (`Archives.freeing_room?/0`)
+  places again every 10 s inside its own 200 s budget, keeping 60 s for the
+  restore, instead of failing (2026-12-03: uploads take 80 to 110 s). Never leave an item
   unacknowledged to wait for room: Anthropic offers it three times, 5 s
   apart, then stops; it stays `queued`, can no longer be acknowledged, and
   a new message does not requeue it (a stopped one is requeued by the

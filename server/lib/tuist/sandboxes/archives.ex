@@ -259,6 +259,27 @@ defmodule Tuist.Sandboxes.Archives do
   end
 
   @doc """
+  Whether a Linux node is about to free disk: an Orb archive uploads from
+  it, or an archive of the oldest paused Orb on some nodes is due
+  (`make_node_room/2`) and not yet uploading. A CI move-off scheduled for
+  later (`move_off_node/1`) does not count: most never run. A Linux restore
+  every node refused waits for it (`Tuist.Sandboxes`).
+  """
+  def freeing_room? do
+    worker = Oban.Worker.to_string(ArchiveSandboxesWorker)
+
+    Repo.exists?(
+      from s in Sandbox,
+        where: s.platform == :linux and not is_nil(s.node_name) and not is_nil(s.archive_upload_id)
+    ) or
+      Repo.exists?(
+        from j in Oban.Job,
+          where: j.worker == ^worker and j.state in ["available", "executing"],
+          where: not is_nil(fragment("?->>'node_names'", j.args))
+      )
+  end
+
+  @doc """
   Moves the paused sandboxes off a node CI is taking (its controller
   allocation asks for a reclaim, or a macOS host's grant is revoked for a
   CI host reservation), any source's, so a session that comes

@@ -1557,6 +1557,38 @@ defmodule Tuist.Sandboxes.ArchivesTest do
       assert key == sandbox.archive_key
     end
 
+    test "a restore every node refuses waits for an archive upload freeing room, and fails at once without one",
+         %{account: account} do
+      sandbox = archived_orb(account)
+      stub(Storage, :generate_download_url, fn _key, _account, _opts -> "https://s3/get" end)
+
+      # Nothing is freeing room: Amp gets the refusal now and retries.
+      expect(Capacity, :place, fn _placed -> {:error, :no_capacity} end)
+
+      assert {:error, :no_capacity} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+
+      assert %Sandbox{state: :archived, node_name: nil} = Repo.reload!(sandbox)
+
+      # Another Orb uploads from node-a, so the restore places again until
+      # that room arrives instead of failing.
+      uploading = paused_orb(account, archive_upload_id: "upload-1")
+      refute uploading.id == sandbox.id
+      expect(Capacity, :place, 2, fn _placed -> {:error, :no_capacity} end)
+
+      expect(Capacity, :place, fn %Sandbox{node_name: nil} = placed ->
+        Repo.update!(Sandbox.update_changeset(placed, %{node_name: "node-a"}))
+        {:ok, "node-a"}
+      end)
+
+      expect(Nodes, :call, fn "node-a", "create", %{from_archive: _}, _opts -> {:ok, %{"template_tag" => "sha-new"}} end)
+      stub(Storage, :delete_object, fn _key, _account -> :ok end)
+      expect(Nodes, :call, fn "node-a", "exec", _args, _opts -> {:ok, %{"exit_code" => 0}} end)
+
+      assert {:ok, %Sandbox{state: :running, node_name: "node-a"}} =
+               AmpOrbs.dispatch(account, "amp-thread", %{operation: "spawn", orb_token: "fresh"})
+    end
+
     test "pausing an archived Orb is a no-op and deleting it deletes the archive", %{account: account} do
       sandbox = archived_orb(account)
       reject(&Nodes.call/4)

@@ -113,7 +113,7 @@ config :tuist, Tuist.Repo,
   timeout: 60_000
 
 config :tuist, Tuist.Runners, volume_master_readable_interval_ms: 0
-config :tuist, Tuist.Sandboxes, capacity_poll_ms: 10, restore_poll_ms: 10
+config :tuist, Tuist.Sandboxes, capacity_poll_ms: 10, restore_poll_ms: 10, restore_room_poll_ms: 10
 config :tuist, Tuist.Sandboxes.Capacity, grow_wait_ms: 300, admission_grow_wait_ms: 300, resume_deferral_wait_ms: 1_000
 config :tuist, Tuist.Sandboxes.Commands, host_poll_ms: 10
 config :tuist, Tuist.Sandboxes.Concurrency, busy_wait_ms: 200, limit_poll_ms: 10
