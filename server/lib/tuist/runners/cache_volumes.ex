@@ -1255,8 +1255,9 @@ defmodule Tuist.Runners.CacheVolumes do
   The custom volumes that jobs of `repository` attached since `since`, keyed by
   the `{workflow_name, job_name}` of the job. A job attaches its volumes at
   runtime, so this history is how dispatch predicts the volumes a queued job
-  will attach. Each is `%{id, scope, reserved_bytes}`: the volume, its lineage
-  scope, and the cache disk room a host reserves when a job attaches it.
+  will attach. Each is `%{id, scope, generation, reserved_bytes}`: the volume,
+  its lineage scope, the generation of its saved HEAD (`nil` when it has none),
+  and the cache disk room a host reserves when a job attaches it.
   """
   def recent_job_volumes(account_id, repository, %DateTime{} = since)
       when is_integer(account_id) and is_binary(repository) do
@@ -1271,15 +1272,18 @@ defmodule Tuist.Runners.CacheVolumes do
         v.account_id == ^account_id and v.repository == ^repository and is_nil(v.deleted_at) and
           u.inserted_at >= ^since,
       distinct: true,
-      select: {j.workflow_name, j.job_name, v, head.volume_bytes, head.size_bytes}
+      select: {j.workflow_name, j.job_name, v, head.volume_bytes, head.size_bytes, head.published_generation}
     )
     |> Repo.all()
     |> Enum.group_by(
-      fn {workflow_name, job_name, _volume, _head_volume_bytes, _head_size_bytes} -> {workflow_name, job_name} end,
-      fn {_workflow_name, _job_name, volume, head_volume_bytes, head_size_bytes} ->
+      fn {workflow_name, job_name, _volume, _head_volume_bytes, _head_size_bytes, _head_generation} ->
+        {workflow_name, job_name}
+      end,
+      fn {_workflow_name, _job_name, volume, head_volume_bytes, head_size_bytes, head_generation} ->
         %{
           id: volume.id,
           scope: scope(volume),
+          generation: head_generation,
           reserved_bytes: reserved_bytes(volume.key, next_volume_bytes(volume, head_volume_bytes), head_size_bytes)
         }
       end
