@@ -1722,7 +1722,9 @@ func TestRenderVMEgressFirewallScript_GuardsGuestsInboundBeforeNAT(t *testing.T)
 // A rack guest leaves through the same public address the storage node uses
 // as its cluster InternalIP, so every Cilium node would take its packets for
 // the storage node's. The guard drops the cluster's node ports to every
-// destination.
+// destination. WireGuard's is among them: a guest sending from 51871 to a
+// node's 51871 would take the edge's masquerade mapping for that pair, and
+// the node's WireGuard replies to the storage node would go to the guest.
 func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	script, err := renderVMEgressFirewallScript(Config{VMCacheGatewayCIDRs: []string{"10.10.0.11/32"}})
 	if err != nil {
@@ -1730,7 +1732,7 @@ func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	}
 	anchor := vmGuardAnchor(t, script)
 	for _, drop := range []string{
-		"block drop in quick proto udp from <vm_sources> to any port 8472",
+		"block drop in quick proto udp from <vm_sources> to any port { 8472, 51871 }",
 		"block drop in quick proto tcp from <vm_sources> to any port { 4240, 10250 }",
 	} {
 		at := strings.Index(anchor, drop)
@@ -1748,6 +1750,7 @@ func TestRenderVMEgressFirewallScript_GuardDropsClusterNodePorts(t *testing.T) {
 	}
 	for _, rule := range []string{
 		"block drop in quick proto udp from <vm_sources> to any port = 8472",
+		"block drop in quick proto udp from <vm_sources> to any port = 51871",
 		"block drop in quick proto tcp from <vm_sources> to any port = 4240",
 		"block drop in quick proto tcp from <vm_sources> to any port = 10250",
 	} {
