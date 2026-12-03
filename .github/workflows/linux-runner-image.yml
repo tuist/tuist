@@ -396,6 +396,8 @@ jobs:
           docker run --rm --network none --user 1000 -e TUIST_AGENT_ROOT=/opt/tuist -v tuist-agent:/opt/tuist ubuntu:24.04 bash -ec '
             source <(sed -n "/^if \[ -n \"\${TUIST_AGENT_ROOT:-}\" \]; then/,/^fi/p" /opt/tuist/bin/run-job.sh)
             test "$DOTNET_SYSTEM_GLOBALIZATION_INVARIANT" = 1
+            test "$SSL_CERT_FILE" = /opt/tuist/share/ca-certificates.crt
+            grep -q "BEGIN CERTIFICATE" "$SSL_CERT_FILE"
             /opt/tuist/actions-runner/bin/Runner.Listener --version
           '
           docker volume rm tuist-agent >/dev/null

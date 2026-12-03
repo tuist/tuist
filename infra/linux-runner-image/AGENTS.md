@@ -21,7 +21,9 @@ The job image must be glibc-based (not Alpine) and carry libssl3 for the
 runner's HTTPS (stock `ubuntu` has it, `debian:*-slim` does not). Without
 ICU, which stock Ubuntu and Debian lack, `run-job.sh` starts the runner
 with .NET invariant globalization, and an image that runs as root (most
-do) runs its jobs as root, as GitHub's container jobs do.
+do) runs its jobs as root, as GitHub's container jobs do. An image without
+a CA bundle gets the agent's, the sidecar's policy-checked bundle, through
+`SSL_CERT_FILE`.
 
 ## What's in the image
 

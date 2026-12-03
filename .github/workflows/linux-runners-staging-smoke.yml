@@ -101,6 +101,8 @@ jobs:
           test ! -e /home/runner/actions-runner
           test -x /opt/tuist/bin/tuist-cache-volume
           test "${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-}" = 1
+          test "$(id -u)" = 0
+          test "${SSL_CERT_FILE:-}" = /opt/tuist/share/ca-certificates.crt
       # A JS action runs on the runner's own node, and without git in the
       # image it downloads the repository through the REST API.
       - uses: actions/checkout@v4

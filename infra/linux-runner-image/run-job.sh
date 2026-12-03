@@ -53,6 +53,12 @@ if [ -n "${TUIST_AGENT_ROOT:-}" ]; then
   if [ "$(id -u)" = 0 ]; then
     export RUNNER_ALLOW_RUNASROOT=1
   fi
+  # Stock images such as ubuntu:24.04 ship no CA bundle, so the runner could
+  # not reach GitHub. They get the agent's, which the job's steps inherit.
+  if [ -z "${SSL_CERT_FILE:-}" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ] \
+    && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ] && [ ! -s /etc/ssl/cert.pem ]; then
+    export SSL_CERT_FILE="${AGENT_SHARE}/ca-certificates.crt"
+  fi
 else
   AGENT_BIN=/usr/local/bin
   AGENT_SHARE=/usr/local/share/tuist

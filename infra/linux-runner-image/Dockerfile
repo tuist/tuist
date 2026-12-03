@@ -218,6 +218,9 @@ COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/act
 COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node24/bin/node
 COPY --from=runner-shell-agent-builder /out/tuist-node-shim /opt/tuist-agent/actions-runner/externals/node24_alpine/bin/node
 COPY --chmod=0755 run-job.sh vitals.sh memory-report.sh /opt/tuist-agent/bin/
+# The sidecar's CA bundle, already filtered by the certificate policy, for
+# job images without one (stock ubuntu:24.04 has none); see run-job.sh.
+COPY --from=sidecar /etc/ssl/certs/ca-certificates.crt /opt/tuist-agent/share/ca-certificates.crt
 
 FROM base-${OS_VERSION} AS runner
 
