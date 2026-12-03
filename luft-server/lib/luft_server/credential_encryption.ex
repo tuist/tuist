@@ -44,6 +44,9 @@ defmodule LuftServer.CredentialEncryption do
   """
   def reencrypt_stored do
     Application.load(:luft_server)
+    # `eval` starts no applications; Plug.Crypto caches derived keys in a
+    # table its application owns.
+    {:ok, _apps} = Application.ensure_all_started(:plug_crypto)
 
     {:ok, result, _apps} =
       Ecto.Migrator.with_repo(Repo, fn _repo -> reencrypt() end)
