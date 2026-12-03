@@ -1,4 +1,7 @@
 {{- if and .Values.redis.enabled (eq .Values.redis.mode "embedded") }}
+{{- $tls := .Values.redis.embedded.tls }}
+{{- $tlsMode := include "tuist.redisTLSMode" . }}
+{{- if has $tlsMode (list "off" "serve" "use") }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -87,5 +90,168 @@ spec:
       ports:
         - protocol: TCP
           port: 6379
+{{- end }}
+{{- end }}
+{{- if has $tlsMode (list "serve" "use" "only") }}
+{{- $name := include "tuist.componentName" (dict "root" . "component" "redis-tls") }}
+{{- if not $tls.existingSecret }}
+{{- /*
+Generated once and read back on every later upgrade: regenerating the
+password or CA would cut running server pods off the Valkey they use.
+*/}}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $name }}
+{{- $data := dict }}
+{{- if $existing }}
+  {{- range $key := list "ca.crt" "tls.crt" "tls.key" "password" }}
+    {{- $value := get ($existing.data | default dict) $key }}
+    {{- if not $value }}
+      {{- fail (printf "The existing %s Secret is missing %s. Restore it or delete the Secret to rotate Valkey's TLS material and password together." $name $key) }}
+    {{- end }}
+    {{- $_ := set $data $key ($value | b64dec) }}
+  {{- end }}
+{{- else }}
+  {{- $caKey := genPrivateKey "ecdsa" }}
+  {{- $ca := genCAWithKey (printf "%s-ca" $name) 3650 $caKey }}
+  {{- $dns := list $name (printf "%s.%s" $name .Release.Namespace) (printf "%s.%s.svc" $name .Release.Namespace) (printf "%s.%s.svc.cluster.local" $name .Release.Namespace) }}
+  {{- $certKey := genPrivateKey "ecdsa" }}
+  {{- $cert := genSignedCertWithKey $name nil $dns 3650 $ca $certKey }}
+  {{- $data = dict "ca.crt" $ca.Cert "tls.crt" $cert.Cert "tls.key" $cert.Key "password" (randAlphaNum 48) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  annotations:
+    # Kept when the mode returns to off, so stepping back up reuses it.
+    helm.sh/resource-policy: keep
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis-tls
+type: Opaque
+stringData:
+  {{- range $key, $value := $data }}
+  {{ $key }}: {{ $value | quote }}
+  {{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis-tls
+spec:
+  selector:
+    {{- include "tuist.componentLabels" (dict "root" . "component" "redis-tls") | nindent 4 }}
+  ports:
+    - name: redis-tls
+      port: 6380
+      targetPort: 6380
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis-tls
+spec:
+  replicas: 1
+  # Recreate for the same reason as the plaintext Valkey: one pod, no
+  # clustering or persistence behind one Service.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "tuist.componentLabels" (dict "root" . "component" "redis-tls") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "tuist.componentLabels" (dict "root" . "component" "redis-tls") | nindent 8 }}
+        {{- with .Values.global.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- include "tuist.podScheduling" . | nindent 6 }}
+      containers:
+        - name: redis
+          image: "{{ .Values.redis.embedded.image.repository }}:{{ .Values.redis.embedded.image.tag }}"
+          imagePullPolicy: {{ .Values.redis.embedded.image.pullPolicy }}
+          # The password goes in a config file, not argv, so it stays out
+          # of the process list.
+          command:
+            - /bin/sh
+            - -ec
+            - |
+              umask 077
+              printf 'requirepass %s\n' "$REDIS_PASSWORD" > /tmp/auth.conf
+              exec valkey-server /tmp/auth.conf \
+                --save "" --appendonly no \
+                --port 0 --tls-port 6380 \
+                --tls-cert-file /tls/tls.crt --tls-key-file /tls/tls.key \
+                --tls-ca-cert-file /tls/ca.crt --tls-auth-clients no
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tuist.redisTLSSecretName" . }}
+                  key: password
+          ports:
+            - containerPort: 6380
+              name: redis-tls
+          # A TCP probe would make Valkey log a failed TLS handshake each time.
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" valkey-cli --tls --cacert /tls/ca.crt -p 6380 ping | grep -q PONG"]
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "REDISCLI_AUTH=\"$REDIS_PASSWORD\" valkey-cli --tls --cacert /tls/ca.crt -p 6380 ping | grep -q PONG"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+          resources:
+            {{- toYaml .Values.redis.embedded.resources | nindent 12 }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ include "tuist.redisTLSSecretName" . }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+{{- if .Values.redis.embedded.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: redis-tls
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tuist.componentLabels" (dict "root" . "component" "redis-tls") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "tuist.componentLabels" (dict "root" . "component" "server") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 6380
+{{- end }}
 {{- end }}
 {{- end }}

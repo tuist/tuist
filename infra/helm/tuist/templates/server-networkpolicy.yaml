@@ -23,6 +23,10 @@ spec:
           port: epmd
         - protocol: TCP
           port: erlang-dist
+        {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
+        - protocol: TCP
+          port: {{ .Values.server.cluster.tls.port }}
+        {{- end }}
     {{- end }}
     - from:
         - namespaceSelector:
@@ -107,6 +111,10 @@ spec:
           port: 4369
         - protocol: TCP
           port: {{ .Values.server.cluster.distributionPort }}
+        {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
+        - protocol: TCP
+          port: {{ .Values.server.cluster.tls.port }}
+        {{- end }}
     {{- end }}
     - to:
         - namespaceSelector:

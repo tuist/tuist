@@ -538,6 +538,54 @@ names declared in `managed.roles[].passwordSecret.name`.
 {{- printf "%s-ro" (include "tuist.cnpgClusterName" .) -}}
 {{- end -}}
 
+{{/*
+CNPG clients connect over TLS and verify the server against the cluster's
+self-signed CA (`<cluster>-ca`, which CNPG generates and renews). Only its
+`ca.crt` key is mounted, never `ca.key`. The PgBouncer pooler presents the
+cluster's `-rw` certificate, which does not list the pooler Service, so
+pooled clients check the certificate against the `-rw` name instead.
+Call with (dict "root" $ "pooled" <bool>).
+*/}}
+{{- define "tuist.cnpgTLSEnv" -}}
+{{- $root := .root -}}
+{{- if $root.Values.postgresql.cnpg.clientTLS }}
+- name: TUIST_USE_SSL_FOR_DATABASE
+  value: "1"
+- name: TUIST_DATABASE_SSL_VERIFY
+  value: "1"
+- name: TUIST_DATABASE_SSL_CA_CERT_FILE
+  value: /var/run/secrets/postgresql-ca/ca.crt
+{{- if .pooled }}
+- name: TUIST_DATABASE_SSL_SERVER_NAME
+  value: {{ include "tuist.cnpgServiceRW" $root | quote }}
+{{- end }}
+{{- else }}
+- name: TUIST_USE_SSL_FOR_DATABASE
+  value: "0"
+{{- end }}
+{{- end -}}
+
+{{/* "true" when the pod needs the CNPG CA mounted, empty otherwise. */}}
+{{- define "tuist.cnpgCAMounted" -}}
+{{- if and (eq .Values.postgresql.mode "cnpg") .Values.postgresql.cnpg.clientTLS -}}true{{- end -}}
+{{- end -}}
+
+{{- define "tuist.cnpgCAVolumeMount" -}}
+- name: postgresql-ca
+  mountPath: /var/run/secrets/postgresql-ca
+  readOnly: true
+{{- end -}}
+
+{{/* No subPath, so the kubelet refreshes the file when CNPG renews the CA. */}}
+{{- define "tuist.cnpgCAVolume" -}}
+- name: postgresql-ca
+  secret:
+    secretName: {{ printf "%s-ca" (include "tuist.cnpgClusterName" .) }}
+    items:
+      - key: ca.crt
+        path: ca.crt
+{{- end -}}
+
 {{/* CNPG names the Pooler's Service after the Pooler CR's metadata.name. */}}
 {{- define "tuist.cnpgServicePooler" -}}
 {{- printf "%s-pooler-rw" (include "tuist.cnpgClusterName" .) -}}
@@ -721,8 +769,71 @@ http://{{ include "tuist.componentName" (dict "root" . "component" "clickhouse")
 {{- end -}}
 {{- end -}}
 
+{{/* The Erlang distribution TLS mode in effect: "off" without clustering. */}}
+{{- define "tuist.distributionTLSMode" -}}
+{{- if .Values.server.cluster.enabled -}}{{ .Values.server.cluster.tls.mode | default "off" }}{{- else -}}off{{- end -}}
+{{- end -}}
+
+{{- define "tuist.distributionTLSSecretName" -}}
+{{- .Values.server.cluster.tls.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "server-cluster-tls")) -}}
+{{- end -}}
+
+{{/* The embedded Valkey's TLS mode in effect: "off" without an embedded Valkey. */}}
+{{- define "tuist.redisTLSMode" -}}
+{{- if and .Values.redis.enabled (eq .Values.redis.mode "embedded") -}}{{ .Values.redis.embedded.tls.mode | default "off" }}{{- else -}}off{{- end -}}
+{{- end -}}
+
+{{/* "true" when the server talks to the embedded Valkey over TLS. */}}
+{{- define "tuist.redisTLS" -}}
+{{- if has (include "tuist.redisTLSMode" .) (list "use" "only") -}}true{{- end -}}
+{{- end -}}
+
+{{/*
+Refuses a deploy that moves a staged TLS mode (an ordered list in which pods
+only reach pods one step away) by more than one step from the live server
+Deployment, or that moves it at all while the previous rollout has not
+finished: the annotation changes when Helm applies the manifest, so until
+every pod has rolled, pods of the step before may still run. lookup is empty
+when rendering offline, which skips the check. `helm rollback` never renders
+templates, so roll back one revision at a time.
+Call with (dict "root" $ "modes" <list> "mode" <new mode> "annotation" <key>
+"value" <values path, for messages> "allowJump" <bool>).
+*/}}
+{{- define "tuist.stagedModeGuard" -}}
+{{- $root := .root -}}
+{{- if not (has .mode .modes) -}}
+{{- fail (printf "%s must be one of %s, got %q." .value (join ", " .modes) .mode) -}}
+{{- end -}}
+{{- $live := lookup "apps/v1" "Deployment" $root.Release.Namespace (include "tuist.componentName" (dict "root" $root "component" "server")) -}}
+{{- if and $live (not .allowJump) -}}
+{{- $liveMode := get ($live.metadata.annotations | default dict) .annotation | default "off" -}}
+{{- if ne $liveMode .mode -}}
+{{- $from := 0 -}}{{- $to := 0 -}}
+{{- range $i, $m := .modes -}}{{- if eq $m $liveMode -}}{{- $from = $i -}}{{- end -}}{{- if eq $m $.mode -}}{{- $to = $i -}}{{- end -}}{{- end -}}
+{{- if gt (sub (max $from $to) (min $from $to)) 1 -}}
+{{- fail (printf "%s moves from %q to %q, more than one step: old and new pods could not reach each other during the roll. Deploy %q first, or set allowModeJump on a cluster that is not serving." .value $liveMode .mode (index .modes (ternary (add $from 1) (sub $from 1) (lt $from $to)))) -}}
+{{- end -}}
+{{- $status := $live.status | default dict -}}
+{{- $replicas := get $status "replicas" | default 0 | int -}}
+{{- if or (lt (get $status "observedGeneration" | default 0 | int64) ($live.metadata.generation | int64)) (ne (get $status "updatedReplicas" | default 0 | int) $replicas) (ne (get $status "availableReplicas" | default 0 | int) $replicas) -}}
+{{- fail (printf "%s moves from %q to %q, but the server's previous rollout has not finished, so pods from before %q may still run. Wait for it (kubectl rollout status) and deploy again." .value $liveMode .mode $liveMode) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "tuist.redisTLSSecretName" -}}
+{{- .Values.redis.embedded.tls.existingSecret | default (include "tuist.componentName" (dict "root" . "component" "redis-tls")) -}}
+{{- end -}}
+
+{{/*
+The password is not in the URL: the server env defines TUIST_REDIS_PASSWORD
+from the Secret first, and Kubernetes expands it here.
+*/}}
 {{- define "tuist.redisUrl" -}}
-{{- if eq .Values.redis.mode "embedded" -}}
+{{- if include "tuist.redisTLS" . -}}
+rediss://default:$(TUIST_REDIS_PASSWORD)@{{ include "tuist.componentName" (dict "root" . "component" "redis-tls") }}:6380
+{{- else if eq .Values.redis.mode "embedded" -}}
 redis://{{ include "tuist.componentName" (dict "root" . "component" "redis") }}:6379
 {{- else -}}
 {{- .Values.redis.external.url -}}

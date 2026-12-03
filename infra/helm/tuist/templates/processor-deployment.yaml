@@ -135,13 +135,7 @@ spec:
             - name: TUIST_DATABASE_POOLED
               value: "1"
             {{- end }}
-            # Match the server / migration pods: the in-cluster Service is
-            # reached over plaintext. Without this, TUIST_USE_SSL_FOR_DATABASE
-            # defaults to "1" (runtime.exs) and only the processor would dial
-            # CNPG with SSL, diverging from the rest of the app's connection
-            # shape.
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" .Values.postgresql.cnpg.pooler.enabled) | nindent 12 }}
             {{- end }}
             # Override DATABASE_URL baked into priv/secrets/<env>.yml.enc with
             # the least-privilege tuist_processor role. Scope: SELECT/INSERT/
@@ -234,8 +228,14 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if include "tuist.cnpgCAMounted" . }}
+            {{- include "tuist.cnpgCAVolumeMount" . | nindent 12 }}
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.processor.tmpSizeLimit | quote }}
+        {{- if include "tuist.cnpgCAMounted" . }}
+        {{- include "tuist.cnpgCAVolume" . | nindent 8 }}
+        {{- end }}
 {{- end }}

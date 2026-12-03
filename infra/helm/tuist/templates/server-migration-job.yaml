@@ -139,8 +139,7 @@ spec:
             - name: TUIST_DATABASE_GRAFANA_ROLE
               value: {{ .Values.postgresql.cnpg.roles.grafanaRo.name | quote }}
             {{- end }}
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
             {{- end }}
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}
@@ -213,4 +212,10 @@ spec:
           {{- end }}
           resources:
             {{- toYaml .Values.server.migrationJob.resources | nindent 12 }}
+          {{- if include "tuist.cnpgCAMounted" . }}
+          volumeMounts:
+            {{- include "tuist.cnpgCAVolumeMount" . | nindent 12 }}
+      volumes:
+        {{- include "tuist.cnpgCAVolume" . | nindent 8 }}
+          {{- end }}
 {{- end }}

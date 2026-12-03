@@ -273,6 +273,10 @@ server:
   cluster:
     enabled: true
     applicationName: tuist
+    # TLS distribution, one step per deploy: off -> accept -> on -> only.
+    # Back the same way. See "Encrypting internal links" in README.md.
+    tls:
+      mode: "off"
 
   extraEnv:
     # Selects the runtime deployment target (Tuist.Environment.env()). The
@@ -665,6 +669,10 @@ kuraVolumesCSI:
 postgresql:
   mode: cnpg
   cnpg:
+    # TLS to CNPG verified against the cluster CA. Turned on per env, staging
+    # first, in its own deploy; false reverts it. See "Encrypting internal
+    # links" in README.md.
+    clientTLS: false
     instances: 3
     # Route the processor through the transaction-mode PgBouncer pooler.
     # Web tier stays direct on `-rw` (it holds a long-lived ~75-conn pool
@@ -2917,6 +2925,11 @@ runnersFleetLinux:
 # rate limiter falls back to the per-pod InMemory bucket.
 redis:
   enabled: true
+  # Valkey TLS and password, one step per deploy: off -> serve -> use ->
+  # only. Back the same way. See "Encrypting internal links" in README.md.
+  embedded:
+    tls:
+      mode: "off"
 
 ampOrbProvider:
   enabled: true

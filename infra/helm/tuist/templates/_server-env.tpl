@@ -51,8 +51,7 @@ environment.
                   name: {{ include "tuist.cnpgAppSecretName" . }}
                   {{- end }}
                   key: uri
-            - name: TUIST_USE_SSL_FOR_DATABASE
-              value: "0"
+            {{- include "tuist.cnpgTLSEnv" (dict "root" . "pooled" false) | nindent 12 }}
             {{- end }}
             - name: TUIST_DATABASE_SCHEMA
               value: {{ .Values.postgresql.schema | quote }}
@@ -472,6 +471,14 @@ environment.
               value: {{ .Values.server.cluster.applicationName | quote }}
             - name: TUIST_CLUSTER_DISTRIBUTION_PORT
               value: {{ .Values.server.cluster.distributionPort | quote }}
+            - name: TUIST_CLUSTER_DISTRIBUTION_TLS
+              value: {{ include "tuist.distributionTLSMode" . | quote }}
+            {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
+            - name: TUIST_CLUSTER_TLS_DISTRIBUTION_PORT
+              value: {{ .Values.server.cluster.tls.port | quote }}
+            - name: TUIST_CLUSTER_TLS_SERVER_NAME
+              value: {{ .Values.server.cluster.tls.serverName | quote }}
+            {{- end }}
             - name: RELEASE_COOKIE
               valueFrom:
                 secretKeyRef:
@@ -577,6 +584,15 @@ environment.
               value: {{ printf "http://%s.%s.svc.cluster.local.:%v" (include "tuist.componentName" (dict "root" . "component" "server")) .Release.Namespace (.Values.server.service.port | default 80) | quote }}
             {{- $redisUrl := include "tuist.redisUrl" . }}
             {{- if and .Values.redis.enabled $redisUrl }}
+            {{- if include "tuist.redisTLS" . }}
+            - name: TUIST_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tuist.redisTLSSecretName" . }}
+                  key: password
+            - name: TUIST_REDIS_CA_CERT_FILE
+              value: /var/run/secrets/redis-ca/ca.crt
+            {{- end }}
             - name: TUIST_REDIS_URL
               value: {{ $redisUrl | quote }}
             {{- end }}

@@ -558,13 +558,25 @@ defmodule Tuist.Environment do
   # Postgrex verifies the peer and hostname by default for `true` and keyword
   # lists, and sets SNI from the host of each connection, so neither is pinned
   # here. `true` also defers loading the OS trust store to connect time.
+  #
+  # TUIST_DATABASE_SSL_SERVER_NAME names the host the certificate must match
+  # when it differs from the one dialed: CNPG's PgBouncer pooler presents the
+  # cluster's `<cluster>-rw` certificate, which does not list the pooler's
+  # Service. It is sent as SNI and checked as the hostname.
   def database_ssl_options do
     ca_cert_file = System.get_env("TUIST_DATABASE_SSL_CA_CERT_FILE")
 
+    server_name =
+      case System.get_env("TUIST_DATABASE_SSL_SERVER_NAME") do
+        name when name in [nil, ""] -> []
+        name -> [server_name_indication: String.to_charlist(name)]
+      end
+
     cond do
       not truthy?(System.get_env("TUIST_DATABASE_SSL_VERIFY", "0")) -> [verify: :verify_none]
-      ca_cert_file in [nil, ""] -> true
-      true -> [cacertfile: validate_database_ca_cert_file!(ca_cert_file)]
+      ca_cert_file in [nil, ""] and server_name == [] -> true
+      ca_cert_file in [nil, ""] -> [cacerts: :public_key.cacerts_get()] ++ server_name
+      true -> [cacertfile: validate_database_ca_cert_file!(ca_cert_file)] ++ server_name
     end
   end
 
@@ -920,6 +932,16 @@ defmodule Tuist.Environment do
 
   def redis_conn_name do
     :redis
+  end
+
+  # PEM file with the CA that signs a `rediss://` Valkey's certificate, such as
+  # the embedded Valkey's chart-generated CA. Without it Redix verifies against
+  # CAStore.
+  def redis_ca_cert_file do
+    case System.get_env("TUIST_REDIS_CA_CERT_FILE") do
+      value when value in [nil, ""] -> nil
+      value -> value
+    end
   end
 
   def redis_url(secrets \\ secrets()) do

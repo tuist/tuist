@@ -2,6 +2,35 @@
 {{- if and (not .Values.server.cluster.enabled) (or (gt (int .Values.server.replicaCount) 1) (and .Values.server.autoscaling.enabled (gt (int .Values.server.autoscaling.maxReplicas) 1))) }}
 {{- fail "Multiple server replicas require server.cluster.enabled=true so Erlang nodes can discover one another." }}
 {{- end }}
+{{- $tlsMode := include "tuist.distributionTLSMode" . }}
+{{- $clusterTLS := .Values.server.cluster.tls }}
+{{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "accept" "on" "only") "mode" $tlsMode "annotation" "tuist.dev/distribution-tls-mode" "value" "server.cluster.tls.mode" "allowJump" $clusterTLS.allowModeJump) }}
+{{- $redisTLSMode := include "tuist.redisTLSMode" . }}
+{{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use" "only") "mode" $redisTLSMode "annotation" "tuist.dev/redis-tls-mode" "value" "redis.embedded.tls.mode" "allowJump" .Values.redis.embedded.tls.allowModeJump) }}
+{{- $liveServer := lookup "apps/v1" "Deployment" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "server")) }}
+{{- if $liveServer }}
+{{- $liveAnnotations := $liveServer.metadata.annotations | default dict }}
+{{- /*
+Every node dials its peers' TLS port with its own `port` and checks the
+certificate against its own `serverName`, and the Secret keeps the name it
+was generated with, so neither can change while TLS runs.
+*/}}
+{{- if and (ne $tlsMode "off") (ne (get $liveAnnotations "tuist.dev/distribution-tls-mode" | default "off") "off") }}
+{{- range $key, $value := dict "server-name" $clusterTLS.serverName "port" (toString $clusterTLS.port) }}
+{{- $liveValue := get $liveAnnotations (printf "tuist.dev/distribution-tls-%s" $key) }}
+{{- if and $liveValue (ne $liveValue $value) }}
+{{- fail (printf "server.cluster.tls %s changes from %q to %q while TLS distribution runs, which would split the cluster. Step the mode back to off first." $key $liveValue $value) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- /* The TLS Valkey must serve before servers move to it. */}}
+{{- if and (eq $redisTLSMode "use") (eq (get $liveAnnotations "tuist.dev/redis-tls-mode") "serve") (not .Values.redis.embedded.tls.allowModeJump) }}
+{{- $liveValkey := lookup "apps/v1" "Deployment" .Release.Namespace (include "tuist.componentName" (dict "root" . "component" "redis-tls")) }}
+{{- if or (not $liveValkey) (lt (get ($liveValkey.status | default dict) "availableReplicas" | default 0 | int) 1) }}
+{{- fail "redis.embedded.tls.mode moves to use, but the TLS Valkey is not available yet. Wait for it and deploy again." }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- $secretName := include "tuist.componentName" (dict "root" . "component" "app-secrets") }}
 {{- $objectStorageAccessKey := include "tuist.objectStorageAccessKey" . -}}
 {{- $objectStorageSecretKey := include "tuist.objectStorageSecretKey" . -}}
@@ -13,6 +42,12 @@ metadata:
   labels:
     {{- include "tuist.labels" . | nindent 4 }}
     app.kubernetes.io/component: server
+  annotations:
+    # Read back by the next deploy's checks above.
+    tuist.dev/distribution-tls-mode: {{ $tlsMode | quote }}
+    tuist.dev/distribution-tls-server-name: {{ $clusterTLS.serverName | quote }}
+    tuist.dev/distribution-tls-port: {{ $clusterTLS.port | toString | quote }}
+    tuist.dev/redis-tls-mode: {{ $redisTLSMode | quote }}
 spec:
   {{- if not .Values.server.autoscaling.enabled }}
   replicas: {{ .Values.server.replicaCount }}
@@ -66,8 +101,21 @@ spec:
         - name: server
           image: {{ include "tuist.serverImage" . | quote }}
           imagePullPolicy: {{ .Values.server.image.pullPolicy }}
-          {{- if or .Values.server.seedAccountCredentials.secretName .Values.server.atlasSupportIngest.enabled .Values.server.symptoms.enabled }}
+          {{- if or .Values.server.seedAccountCredentials.secretName .Values.server.atlasSupportIngest.enabled .Values.server.symptoms.enabled (include "tuist.cnpgCAMounted" .) (include "tuist.redisTLS" .) (ne $tlsMode "off") }}
           volumeMounts:
+            {{- if include "tuist.cnpgCAMounted" . }}
+            {{- include "tuist.cnpgCAVolumeMount" . | nindent 12 }}
+            {{- end }}
+            {{- if ne $tlsMode "off" }}
+            - name: server-cluster-tls
+              mountPath: /var/run/secrets/server-cluster-tls
+              readOnly: true
+            {{- end }}
+            {{- if include "tuist.redisTLS" . }}
+            - name: redis-ca
+              mountPath: /var/run/secrets/redis-ca
+              readOnly: true
+            {{- end }}
             {{- if .Values.server.symptoms.enabled }}
             - name: tuist-symptoms-api
               mountPath: /var/run/secrets/tuist-symptoms-api
@@ -101,6 +149,10 @@ spec:
               containerPort: 4369
             - name: erlang-dist
               containerPort: {{ .Values.server.cluster.distributionPort }}
+            {{- if ne $tlsMode "off" }}
+            - name: erlang-dist-tls
+              containerPort: {{ .Values.server.cluster.tls.port }}
+            {{- end }}
             {{- end }}
           env:{{ include "tuist.serverContainerEnv" . }}
           {{- $serverConfigEnvFrom := include "tuist.serverConfigEnvFrom" . | trim }}
@@ -145,8 +197,32 @@ spec:
                 command: ["sh", "-c", "touch /tmp/tuist-server-draining; sleep 15"]
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
-      {{- if or .Values.server.seedAccountCredentials.secretName .Values.server.atlasSupportIngest.enabled .Values.server.symptoms.enabled }}
+      {{- if or .Values.server.seedAccountCredentials.secretName .Values.server.atlasSupportIngest.enabled .Values.server.symptoms.enabled (include "tuist.cnpgCAMounted" .) (include "tuist.redisTLS" .) (ne $tlsMode "off") }}
       volumes:
+        {{- if include "tuist.cnpgCAMounted" . }}
+        {{- include "tuist.cnpgCAVolume" . | nindent 8 }}
+        {{- end }}
+        {{- if ne $tlsMode "off" }}
+        - name: server-cluster-tls
+          secret:
+            secretName: {{ include "tuist.distributionTLSSecretName" . }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+              - key: tls.crt
+                path: tls.crt
+              - key: tls.key
+                path: tls.key
+        {{- end }}
+        {{- if include "tuist.redisTLS" . }}
+        # Only the CA: the server never sees Valkey's private key.
+        - name: redis-ca
+          secret:
+            secretName: {{ include "tuist.redisTLSSecretName" . }}
+            items:
+              - key: ca.crt
+                path: ca.crt
+        {{- end }}
         {{- if .Values.server.symptoms.enabled }}
         - name: tuist-symptoms-api
           projected:

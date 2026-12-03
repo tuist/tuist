@@ -741,6 +741,32 @@ defmodule Tuist.EnvironmentTest do
       assert Environment.database_ssl_options() == [cacertfile: path]
     end
 
+    @tag :tmp_dir
+    test "checks the certificate against the configured server name instead of the dialed host", %{tmp_dir: tmp_dir} do
+      path = write_ca_pem(tmp_dir)
+
+      stub_database_ssl_env(%{
+        "TUIST_DATABASE_SSL_VERIFY" => "1",
+        "TUIST_DATABASE_SSL_CA_CERT_FILE" => path,
+        "TUIST_DATABASE_SSL_SERVER_NAME" => "tuist-tuist-pg-rw"
+      })
+
+      assert Environment.database_ssl_options() == [
+               cacertfile: path,
+               server_name_indication: ~c"tuist-tuist-pg-rw"
+             ]
+    end
+
+    test "verifies against the OS trust store and checks the configured server name without a CA file" do
+      stub_database_ssl_env(%{
+        "TUIST_DATABASE_SSL_VERIFY" => "1",
+        "TUIST_DATABASE_SSL_SERVER_NAME" => "db.example.com"
+      })
+
+      assert [cacerts: cacerts, server_name_indication: ~c"db.example.com"] = Environment.database_ssl_options()
+      assert cacerts != []
+    end
+
     test "raises when the configured CA file has no certificates" do
       stub_database_ssl_env(%{"TUIST_DATABASE_SSL_VERIFY" => "1", "TUIST_DATABASE_SSL_CA_CERT_FILE" => __ENV__.file})
 

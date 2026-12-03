@@ -725,11 +725,22 @@ defmodule Tuist.Application do
         do: [:inet6, {:keepalive, true}],
         else: [{:keepalive, true}]
 
+    # `rediss://` connects over TLS. Redix verifies the peer and its hostname
+    # by default; a private CA replaces its CAStore bundle.
+    tls? = parsed_url.scheme == "rediss"
+
+    socket_opts =
+      case {tls?, Environment.redis_ca_cert_file()} do
+        {true, ca_cert_file} when is_binary(ca_cert_file) -> socket_opts ++ [cacertfile: ca_cert_file]
+        _ -> socket_opts
+      end
+
     opts = [
       name: Environment.redis_conn_name(),
       host: parsed_url.host,
       port: parsed_url.port,
       sync_connect: false,
+      ssl: tls?,
       socket_opts: socket_opts
     ]
 

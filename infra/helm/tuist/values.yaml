@@ -1128,6 +1128,28 @@ server:
     enabled: false
     applicationName: tuist
     distributionPort: 9100
+    # TLS for Erlang distribution, with mutual certificate authentication from
+    # one cluster CA on top of the cookie. Nodes only connect to nodes one step
+    # away, so move one step per deploy and only once the previous step runs
+    # in every pod: off -> accept -> on -> only (and back the same way).
+    #   off     TCP only.
+    #   accept  also listens for TLS on `port`; still dials over TCP.
+    #   on      dials over TLS; still accepts TCP from `accept` pods.
+    #   only    TLS only.
+    # The chart compares `mode` with the live Deployment and refuses a jump of
+    # more than one step, a step while the previous rollout is unfinished, and
+    # a change to `port` or `serverName` while TLS runs; `allowModeJump`
+    # overrides the first two for a cluster that is not serving.
+    tls:
+      mode: "off"
+      port: 9101
+      # Name the cluster certificate carries and every node checks.
+      serverName: tuist-server-cluster
+      # Secret with ca.crt, tls.crt and tls.key. When empty, the chart
+      # generates the CA and certificate once and keeps them with `lookup`;
+      # renderers without cluster access must provide this Secret.
+      existingSecret: ""
+      allowModeJump: false
     # Shared across replicas and image versions. When empty, the chart creates
     # a Secret and preserves its cookie with lookup during upgrades.
     cookieExistingSecret: ""
@@ -4115,6 +4137,13 @@ postgresql:
     owner: tuist_app
     # Initial database created on bootstrap.
     database: tuist
+    # The server, processor, migrations and registry sync connect over TLS
+    # and verify CNPG's certificate against the cluster's own CA
+    # (`<cluster>-ca`). CNPG serves TLS and plaintext on the same port, so
+    # flipping this in either direction is one rolling deploy in which old
+    # and new pods both keep their connections. Off by default; managed
+    # environments turn it on one at a time in their overlays.
+    clientTLS: false
     # Server-level Postgres parameters merged into the Cluster CR's
     # spec.postgresql.parameters. max_connections must cover the aggregate
     # direct-connection budget: web replicas x TUIST_DATABASE_POOL_SIZE +
@@ -4562,6 +4591,28 @@ redis:
     # Requires a CNI that enforces NetworkPolicy (Cilium, Calico, etc.).
     networkPolicy:
       enabled: true
+    # Valkey over TLS (port 6380) with a password, from a second Deployment
+    # and Service (`<release>-redis-tls`). The rate limiter denies while its
+    # Valkey is unreachable, so the move keeps the Valkey every running server
+    # pod uses alive through each roll, one step per deploy:
+    #   off    plaintext Valkey only.
+    #   serve  also runs the TLS Valkey; servers still use plaintext.
+    #   use    servers use the TLS Valkey; the plaintext one keeps running.
+    #   only   TLS Valkey only.
+    # Roll back the same way, one step at a time. The chart refuses a jump of
+    # more than one step from the live mode unless `allowModeJump` is set.
+    # Old and new pods count against separate Valkeys while `use` rolls in or
+    # out, so a limit can briefly admit up to twice its budget.
+    # The CA, certificate, key and password live in a chart-generated Secret
+    # that later upgrades read back with `lookup`, kept by Helm when the mode
+    # returns to `off`. A renderer without cluster access must create it as
+    # `existingSecret` (keys ca.crt, tls.crt, tls.key, password; the password
+    # goes into the server's URL, so keep it URL-safe). `use` needs a server
+    # image that speaks rediss:// with a private CA.
+    tls:
+      mode: "off"
+      existingSecret: ""
+      allowModeJump: false
 
 objectStorage:
   mode: embedded

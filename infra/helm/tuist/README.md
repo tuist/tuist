@@ -302,6 +302,21 @@ Use a separately managed Secret for offline `helm template` and GitOps deploymen
 
 The replicas also need private connectivity on EPMD (TCP 4369) and the distribution port (TCP 9100 by default). Allow these connections only between trusted server peers. Enable `server.networkPolicy.enabled` to render the chart's peer rules, and verify that your cluster enforces them. Background processors remain outside the web cluster and scale separately.
 
+### Encrypt distribution traffic
+
+Distribution runs over plain TCP by default, authenticated only by the cookie. `server.cluster.tls.mode` moves it to TLS with mutual certificate authentication from one cluster CA, on a second listener (`server.cluster.tls.port`, TCP 9101 by default, which the chart's network policy and headless Service open). A node only connects to nodes one mode away, so move one step per deploy, and only after the previous step runs in every pod:
+
+| Mode | Listens on | Dials with |
+| --- | --- | --- |
+| `off` | TCP | TCP |
+| `accept` | TCP and TLS | TCP |
+| `on` | TCP and TLS | TLS |
+| `only` | TLS | TLS |
+
+The chart records the mode on the server Deployment and refuses an upgrade that moves it more than one step, or that moves it while the server's previous rollout has not finished; `server.cluster.tls.allowModeJump` overrides both for a cluster that is not serving. It also refuses a change to `serverName` or `port` while TLS runs. Roll back the same way, one step at a time. When `server.cluster.tls.existingSecret` is empty, the chart generates the CA and certificate once and reuses them; offline renderers must provide a Secret with `ca.crt`, `tls.crt` and `tls.key` whose certificate names `server.cluster.tls.serverName`. Replacing the CA needs every server pod replaced at once, like a cookie rotation. See [Encrypting internal links](#encrypting-internal-links) for the rollout and revert steps.
+
+After each step, check membership as below, and on one pod `rpc ':net_kernel.node_info(hd(Node.list()))'`: its address shows `protocol: :tls` from `on` onwards.
+
 ### Verify the rollout
 
 Once the replicas are running, use the release's `rpc 'Node.list()'` command on each web pod to check membership. With two healthy replicas, each should list the other. If the lists are empty, check that the pods use the same cookie and can reach each other's distribution ports.
@@ -309,3 +324,34 @@ Once the replicas are running, use the release's `rpc 'Node.list()'` command on 
 Before increasing traffic, exercise a rolling replacement and a replica failure under load. Check that requests continue to be served and that cross-replica PubSub and Oban notifications work across the deployed versions. Ready pods alone do not establish that the cluster is working.
 
 A surviving single replica should still serve requests. Do not make readiness depend on having a peer: otherwise, losing one replica would take the survivor out of service too.
+
+## Encrypting internal links
+
+Three links from the server run in plaintext by default: to CNPG Postgres, to the embedded Valkey that backs the rate limiter, and between server pods (Erlang distribution). Each has its own value, off by default, and each turns on in steps that a rolling deploy can take with old and new pods mixed. Change one link by one step per deploy, staging first, then canary, then production, and let a step run in every pod before taking the next. `helm rollback` does not render templates, so it skips the chart's checks: roll back one revision at a time, or deploy the previous value.
+
+### Postgres (`postgresql.cnpg.clientTLS`)
+
+`true` makes the server, processor, registry sync and migrations connect to CNPG over TLS and verify its certificate against the cluster CA (`<cluster>-ca`, only `ca.crt` mounted). Pooled clients check the certificate against the `-rw` name, which the PgBouncer pooler presents. CNPG accepts TLS and plaintext on the same port, so either direction is one deploy: running pods keep their connections, and new pods open theirs with the new setting. The migration job runs first with the new setting, so a CA or name mismatch fails the deploy before any server pod rolls.
+
+- Turn on: `clientTLS: true` in the environment's overlay.
+- Revert: `clientTLS: false`. New pods connect in plaintext; nothing else changes.
+- The xcresult processor (a macOS VM) is not covered: a macOS host is granted every Secret its Pod's env names, and CNPG's CA Secret also holds `ca.key`. Covering it needs a Secret with only `ca.crt`, kept in step with CNPG's CA renewals.
+
+### Valkey (`redis.embedded.tls.mode`)
+
+| Mode | Plaintext Valkey (6379) | TLS Valkey (6380, password) | Servers use |
+| --- | --- | --- | --- |
+| `off` | runs | - | plaintext |
+| `serve` | runs | runs | plaintext |
+| `use` | runs | runs | TLS |
+| `only` | - | runs | TLS |
+
+Only `serve` to `use` and back roll the server pods; the other steps only add or remove a Valkey that no server pod uses. While `use` rolls in or out, old and new pods count against different Valkeys, so a limit can admit up to twice its budget for the length of the roll. The chart refuses `use` until the TLS Valkey is available. The CA, certificate, key and password are generated once into `<release>-redis-tls`, read back on every upgrade and kept by Helm when the mode returns to `off`; renderers without cluster access must provide `existingSecret` (keys `ca.crt`, `tls.crt`, `tls.key`, `password`; the password must be URL-safe). `use` needs a server image that speaks `rediss://` with a private CA (the release that adds this mode); an older image denies rate-limited requests.
+
+- Revert from `only`: `use` brings the plaintext Valkey back with nothing using it.
+- Revert from `use`: `serve` rolls the servers back to plaintext.
+- Revert from `serve`: `off` removes the TLS Valkey.
+
+### Distribution (`server.cluster.tls.mode`)
+
+`off` → `accept` → `on` → `only`, as in [Encrypt distribution traffic](#encrypt-distribution-traffic). Each step rolls the server pods, and every pair of neighbouring modes connects in both directions, so a roll in either direction keeps one cluster. Revert by stepping back one mode per deploy; the chart refuses a bigger step and a step taken before the previous roll finished.
