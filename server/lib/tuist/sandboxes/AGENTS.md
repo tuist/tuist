@@ -556,7 +556,9 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   (measured, 2026-11). `Query.run(:create)` starts booting the image's newest
   Pro iPhone on a prepared Mac as a sandbox command
   (`Devices.boot_in_background/2`), so it is ready by the time the session's
-  first build ends instead of booting cold after it. That command first
+  first build ends instead of booting cold after it. It boots the device with
+  PosterBoard disabled, whose per-boot wallpaper rendering slowed the
+  session's first test run (see the script's comment). That command first
   signs the CLI in (`tuist auth token`) as `{:repository_mac, created_by}`
   and starts the `tuist.cas-proxy` launch agent. The creator can run
   commands on the Mac and read its credential, so through the API it is

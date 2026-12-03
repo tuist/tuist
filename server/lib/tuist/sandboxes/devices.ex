@@ -250,6 +250,17 @@ defmodule Tuist.Sandboxes.Devices do
   # Pro on Xcode 27.2), else of its first iPhone, picked as `create_device`
   # picks (a warm one first), so the warm original stays shut down for
   # `create_device` to clone. It must come after `@pick_source` is defined.
+  # It boots without PosterBoard, which renders the wallpaper posters on
+  # every boot and kept the device busy for the session's first test:
+  # TuistNavigation's first run 30 s after the boot took 11–26 s with it
+  # (median 13.9 s, 8 runs) and 4–10 s without (median 5.9 s, 6 runs; Xcode
+  # 27.2, measured 2026-12-03). Launching an app after the boot to warm the
+  # device up made that run slower, 14–26 s. The home screen and apps still
+  # render. PosterBoard runs in the device's `user/foreground` domain, which
+  # `simctl boot --disabledJob` does not reach, so the script writes the
+  # override `launchctl disable` would: the device's `disabled.plist`, which
+  # CoreSimulator keeps on the host and the device's launchd reads at boot.
+  # It stays for the device's later boots.
   @background_boot_script @prelude <>
                             @start_cache_proxy_script <>
                             """
@@ -261,6 +272,8 @@ defmodule Tuist.Sandboxes.Devices do
                             [ -n "$src" ] || exit #{@device_not_found}
                             clone="$(xcrun simctl clone "$src" "$TUIST_DEVICE")" || exit 1
                             echo "$clone" >> "$created"
+                            overrides="/private/var/tmp/com.apple.CoreSimulator.SimDevice.$clone"
+                            mkdir -p "$overrides" && /usr/libexec/PlistBuddy -c 'Delete :com.apple.PosterBoard' -c 'Add :com.apple.PosterBoard bool true' "$overrides/disabled.plist" >/dev/null 2>&1
                             xcrun simctl boot "$clone" || exit 1
                             xcrun simctl bootstatus "$clone" -b >/dev/null
                             """
