@@ -71,6 +71,7 @@ expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-bui
 expect keep "${tahoe}@sha256:tahoe-bundle-26 ${tahoe}@sha256:tahoe-27-3-beta" "bundle-26"
 expect free-floor-gb 120 "one added Xcode"
 expect populate-cache true "bundle-26"
+expect base-tags base-bundle-26 "bundle-26"
 
 # A beta reaches its profile through its channel tag and base-xcode-versions.
 # The Cirrus base it clones comes first, by the tag it is pulled by.
@@ -79,6 +80,7 @@ expect tag 27-3-beta-3 "a numbered beta"
 expect channel_tag 27-3-beta "a numbered beta"
 expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-1"]' "bundle-pre's base"
 expect keep "ghcr.io/cirruslabs/macos-tahoe-base:latest ${tahoe}@sha256:tahoe-bundle-26" "bundle-pre's base"
+expect base-tags base-bundle-pre "bundle-pre's base"
 
 # Golden Gate's bundle-27 is bundle-27-macos-27's base, not Tahoe bundle-27's.
 route 27 "27.3" bundle-27 "ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-gate-previous"
@@ -101,6 +103,7 @@ expect runs-on '["self-hosted", "macos", "bare-metal", "vm-image-builder"]' "an 
 expect keep "" "an unused image"
 expect free-floor-gb 300 "an unused image"
 expect populate-cache false "an unused image"
+expect base-tags "" "an unused image"
 
 # Beta 1's slug is already its channel.
 route 26 "27.4-beta" "" ""

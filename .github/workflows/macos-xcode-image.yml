@@ -125,6 +125,7 @@ jobs:
       keep: ${{ steps.route.outputs.keep }}
       free-floor-gb: ${{ steps.route.outputs.free-floor-gb }}
       populate-cache: ${{ steps.route.outputs.populate-cache }}
+      base-tags: ${{ steps.route.outputs.base-tags }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mise
@@ -419,6 +420,29 @@ jobs:
       - name: Cleanup
         if: always()
         run: tart delete "${{ steps.guest.outputs.name }}" 2>/dev/null || true
+
+  # The base of an active profile also goes under `tuist-runner:base-<profile>`,
+  # which the rack's image cache prewarms, so the cache holds it in the
+  # repository runner images come from before the release built on it pushes
+  # one (.github/scripts/ghcr-mount-base.sh). Best effort, beside the release.
+  tag-base:
+    name: Tag the base for the rack's image cache
+    needs: [route, build]
+    if: needs.route.outputs.base-tags != ''
+    runs-on: tuist-linux
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag the base in tuist-runner
+        env:
+          BASE_IMAGE: ${{ needs.build.outputs.repository }}:${{ needs.route.outputs.tag }}
+          BASE_TAGS: ${{ needs.route.outputs.base-tags }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for tag in $BASE_TAGS; do
+            .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner "$tag"
+          done
 
   roll-runner-images:
     name: Roll runner images onto the new base

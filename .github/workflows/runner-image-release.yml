@@ -402,6 +402,37 @@ jobs:
         if: always()
         run: tart delete tuist-runner 2>/dev/null || true
 
+  # Keeps `tuist-runner:base-<profile>` on each profile's base, which the rack's
+  # image cache prewarms so it holds a moved base in the repository it serves
+  # runner images from before this run pushes one built on it
+  # (.github/scripts/ghcr-mount-base.sh). macos-xcode-image.yml tags a base as
+  # soon as it publishes one; this covers bases published before it did and
+  # releases dispatched by hand. Best effort, beside the builds.
+  tag-bases:
+    name: Tag the runner image bases for the rack's image cache
+    if: github.repository == 'tuist/tuist' && github.event_name != 'pull_request'
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked jq"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - name: Tag each profile's base in tuist-runner
+        env:
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for profile in $(jq -r '.[]' infra/runner-image/profiles.json); do
+            .github/scripts/ghcr-mount-base.sh "$(.github/scripts/runner-image-base.sh "$profile")" \
+              tuist/tuist-runner "base-${profile//./-}"
+          done
+
   carry:
     name: Re-tag unchanged runner images
     needs: plan

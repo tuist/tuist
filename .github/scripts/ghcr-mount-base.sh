@@ -13,13 +13,23 @@
 # Best effort: any failure is a warning and exits 0, and the push then uploads
 # what is missing as it did before.
 #
-# Usage: ghcr-mount-base.sh <base image> <target repository>
+# With a tag, it also writes the base's manifest, byte for byte, under that tag
+# in the target. The rack's image cache (zot) reuses only blobs the same
+# repository holds when it syncs an image (`StatBlob` on the local repository,
+# never another one's), so the first runner image on a new base fetched all of
+# it from ghcr.io: about 98 minutes for bundle-26's 135 new GB in release
+# 0.80.0, against 3 minutes for 0.81.0 on the same base. The cache prewarms
+# `tuist-runner:base-<profile>` (rackFleet.imageCache.prewarm), so it holds the
+# base before the runner image built on it is pushed.
+#
+# Usage: ghcr-mount-base.sh <base image> <target repository> [tag]
 #   e.g. ghcr-mount-base.sh ghcr.io/tuist/macos-tahoe-xcode@sha256:… tuist/tuist-runner
 # Reads the registry credential from GHCR_USERNAME and GHCR_PASSWORD.
 set -uo pipefail
 
 base="${1:?usage: ghcr-mount-base.sh <base image> <target repository>}"
 target="${2:?usage: ghcr-mount-base.sh <base image> <target repository>}"
+tag="${3:-}"
 
 warn() {
   echo "::warning::ghcr-mount-base: $*; the push uploads the base's missing layers instead"
@@ -44,9 +54,14 @@ token="$(curl "${curl_args[@]}" --fail -u "${GHCR_USERNAME:-}:${GHCR_PASSWORD:-}
   sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 [ -n "$token" ] || warn "no registry token for ${target} and ${source}"
 
-manifest="$(curl "${curl_args[@]}" --fail -H "Authorization: Bearer ${token}" \
+# Kept in a file: the tag below must name these exact bytes, which a command
+# substitution would strip of their trailing newline.
+manifest_file="$(mktemp)"
+trap 'rm -f "$manifest_file"' EXIT
+curl "${curl_args[@]}" --fail -H "Authorization: Bearer ${token}" \
   -H 'Accept: application/vnd.oci.image.manifest.v1+json' \
-  "https://ghcr.io/v2/${source}/manifests/${ref}")" || warn "cannot read the manifest of ${base}"
+  "https://ghcr.io/v2/${source}/manifests/${ref}" > "$manifest_file" || warn "cannot read the manifest of ${base}"
+manifest="$(cat "$manifest_file")"
 
 # The config digest is in the list too; mounting it is harmless.
 digests="$(grep -oE '"digest" *: *"sha256:[a-f0-9]{64}"' <<< "$manifest" | grep -oE 'sha256:[a-f0-9]{64}' | sort -u)"
@@ -78,3 +93,11 @@ for digest in $digests; do
   warn "mounting ${digest} from ${source} answered ${code:-nothing} after ${mounted} mounts"
 done
 echo "Mounted ${mounted} blobs of ${base} into ${target} in $(($(date +%s) - start))s; ${present} were there already."
+
+[ -n "$tag" ] || exit 0
+media_type="$(grep -oE '"mediaType" *: *"[^"]*manifest[^"]*"' "$manifest_file" | head -n1 | sed -E 's/.*"([^"]*)"$/\1/')"
+code="$(curl "${curl_args[@]}" -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer ${token}" \
+  -H "Content-Type: ${media_type:-application/vnd.oci.image.manifest.v1+json}" --data-binary "@${manifest_file}" \
+  "https://ghcr.io/v2/${target}/manifests/${tag}")"
+[ "$code" = 201 ] || warn "tagging ${base} as ${target}:${tag} answered ${code:-nothing}"
+echo "Tagged ${base} as ${target}:${tag}."

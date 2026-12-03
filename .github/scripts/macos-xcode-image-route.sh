@@ -25,8 +25,12 @@
 #
 # Usage: MACOS_VERSION=26 XCODE_VERSION="26.7" BUNDLE_TAG=bundle-26 \
 #          BASE_IMAGE=ghcr.io/tuist/macos-tahoe-xcode:bundle-26 macos-xcode-image-route.sh
-# Writes tag, channel_tag, runs-on, keep, free-floor-gb and populate-cache to
-# GITHUB_OUTPUT.
+# `base-tags` names the `tuist-runner:base-<profile>` tag each of those profiles
+# keeps its base under, which the rack's image cache prewarms
+# (.github/scripts/ghcr-mount-base.sh).
+#
+# Writes tag, channel_tag, runs-on, keep, free-floor-gb, populate-cache and
+# base-tags to GITHUB_OUTPUT.
 # Resolves digests with `oras resolve`, so it needs a GHCR login for the
 # private macos-golden-gate-xcode.
 
@@ -115,6 +119,9 @@ fi
   echo "runs-on=${runs_on}"
   echo "free-floor-gb=${free_floor_gb}"
   echo "populate-cache=${populate_cache}"
+  base_tags=()
+  for profile in ${own_profiles[@]+"${own_profiles[@]}"}; do base_tags+=("base-${profile//./-}"); done
+  echo "base-tags=${base_tags[*]}"
   echo "keep<<KEEP_EOF"
   [ "${#keep[@]}" -eq 0 ] || printf '%s\n' "${keep[@]}"
   echo "KEEP_EOF"

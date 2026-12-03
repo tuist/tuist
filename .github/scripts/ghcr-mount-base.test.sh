@@ -18,6 +18,13 @@ case "$*" in
   *'ghcr.io/token?'*)
     [ "$TOKEN_OK" = 1 ] || exit 22
     echo '{"token":"fake-token"}' ;;
+  *'-X PUT'*)
+    # Keep the body the tag was written with.
+    args=("$@")
+    for ((i = 0; i < ${#args[@]}; i++)); do
+      [ "${args[$i]}" = --data-binary ] && cp "${args[$((i + 1))]#@}" "$PUT_BODY"
+    done
+    echo -n "$PUT_CODE" ;;
   *'/manifests/'*)
     [[ "$*" == *'/v2/tuist/macos-tahoe-xcode/manifests/'* ]] || exit 22
     printf '{\n  "config": {"digest": "%s"},\n  "layers": [\n    {"digest": "%s"},\n    {"digest":"%s"}\n  ]\n}\n' "$a" "$b" "$c" ;;
@@ -30,10 +37,10 @@ case "$*" in
 esac
 STUB
 chmod +x "$work/curl"
-export PATH="$work:$PATH" CURL_LOG="$work/log"
+export PATH="$work:$PATH" CURL_LOG="$work/log" PUT_BODY="$work/put-body"
 base="ghcr.io/tuist/macos-tahoe-xcode@$a"
 
-run() { : > "$CURL_LOG"; bash "$script" "$base" tuist/tuist-runner > "$work/out" 2>&1; }
+run() { : > "$CURL_LOG"; rm -f "$PUT_BODY"; bash "$script" "$base" tuist/tuist-runner "$@" > "$work/out" 2>&1; }
 
 # Mounts the blobs the target lacks, and only those.
 TOKEN_OK=1 MOUNT_CODE=201 run
@@ -59,4 +66,22 @@ base="ghcr.io/tuist/macos-tahoe-xcode:bundle-26"
 TOKEN_OK=1 MOUNT_CODE=201 run
 grep -q '/v2/tuist/macos-tahoe-xcode/manifests/bundle-26' "$CURL_LOG"
 grep -q "Mounted 2 blobs" "$work/out"
-echo 'ghcr-mount-base mounts missing base blobs and degrades to a warning on failure.'
+if grep -q -- '-X PUT' "$CURL_LOG"; then echo 'Tagged without a tag argument' >&2; exit 1; fi
+
+# With a tag, the target gets the base's manifest byte for byte under it, with
+# its trailing newline, which a command substitution would drop.
+base="ghcr.io/tuist/macos-tahoe-xcode@$a"
+TOKEN_OK=1 MOUNT_CODE=201 PUT_CODE=201 run base-bundle-26
+grep -q -- '-X PUT .*https://ghcr.io/v2/tuist/tuist-runner/manifests/base-bundle-26' "$CURL_LOG"
+printf '{\n  "config": {"digest": "%s"},\n  "layers": [\n    {"digest": "%s"},\n    {"digest":"%s"}\n  ]\n}\n' "$a" "$b" "$c" | cmp - "$PUT_BODY"
+grep -q 'Tagged .* as tuist/tuist-runner:base-bundle-26' "$work/out"
+
+# A refused tag is a warning, not a failure.
+TOKEN_OK=1 MOUNT_CODE=201 PUT_CODE=403 run base-bundle-26
+grep -q '::warning::.*tagging' "$work/out"
+
+# A mount that fails leaves the tag alone: its layers would be missing.
+TOKEN_OK=1 MOUNT_CODE=202 PUT_CODE=201 run base-bundle-26
+if grep -q -- '-X PUT' "$CURL_LOG"; then echo 'Tagged a base whose layers did not mount' >&2; exit 1; fi
+
+echo 'ghcr-mount-base mounts missing base blobs, tags them on request, and degrades to a warning on failure.'
