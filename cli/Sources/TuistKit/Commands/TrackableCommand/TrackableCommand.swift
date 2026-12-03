@@ -201,7 +201,10 @@ public class TrackableCommand {
             )
             let buildRunURL = await runMetadataStorage.buildRunURL
             let isAnalyticsRequired = (command as? TrackableParsableCommand)?.analyticsRequired == true
-            if isAnalyticsRequired || Environment.current.isCI {
+            // Setup must wait for a usable proxy, not best-effort run reporting.
+            // Keep required reports synchronous, even for a setup command.
+            let isCacheSetup = configuration._superCommandName == "setup" && configuration.commandName == "cache"
+            if isAnalyticsRequired || (Environment.current.isCI && !isCacheSetup) {
                 Logger.current.info("Uploading run metadata...")
                 let serverCommandEvent = try await uploadCommandEvent(
                     commandEvent,
