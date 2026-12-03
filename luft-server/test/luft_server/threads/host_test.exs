@@ -127,6 +127,9 @@ defmodule LuftServer.Threads.HostTest do
                JSV.build(tool["parameters"],
                  default_meta: "http://json-schema.org/draft-07/schema#"
                )
+
+      # ChatGPT refuses the whole request when any array schema lacks items.
+      assert arrays_without_items(tool["parameters"]) == [], tool["name"]
     end
 
     for name <-
@@ -450,4 +453,16 @@ defmodule LuftServer.Threads.HostTest do
       eventually(fun, tries - 1)
     end
   end
+
+  defp arrays_without_items(%{} = schema) do
+    own =
+      if schema["type"] == "array" and not Map.has_key?(schema, "items"), do: [schema], else: []
+
+    own ++ Enum.flat_map(Map.values(schema), &arrays_without_items/1)
+  end
+
+  defp arrays_without_items(list) when is_list(list),
+    do: Enum.flat_map(list, &arrays_without_items/1)
+
+  defp arrays_without_items(_), do: []
 end

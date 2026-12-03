@@ -13,7 +13,8 @@ defmodule LuftServer.Workspaces.BehaviorDefinition do
       "type" => "object",
       "properties" => %{
         "type" => %{"enum" => ["string", "integer", ["string", "null"]]},
-        "enum" => %{"type" => "array"},
+        # OpenAI rejects tool parameters with an array schema that lacks items.
+        "enum" => %{"type" => "array", "items" => %{"type" => ["string", "integer", "null"]}},
         "minimum" => %{"type" => "integer"},
         "maximum" => %{"type" => "integer"},
         "maxLength" => %{"type" => "integer", "minimum" => 0},
