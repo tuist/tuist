@@ -967,6 +967,12 @@ sandboxes:
       value: bare-metal
       effect: NoSchedule
   maxMemoryGiB: 48
+  # Soak window (infra/sandboxd/validation/soak.sh): the soak's admin-API
+  # sandboxes have no server rows, so the carve-out holds them only at its
+  # floor. This keeps 12 GiB (what the node had free) from the runner
+  # pools and replaces the daemon Pod when it changes; set it back to the
+  # chart's 1 GiB after the soak.
+  memoryGiB: 12
   # Qualifying the vmm container (step 2a of seamless daemon restarts) on
   # KVM before canary and production.
   vmm:
