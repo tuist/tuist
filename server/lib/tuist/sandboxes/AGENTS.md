@@ -130,7 +130,12 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   stays queued. The chart's floor is 1 GiB, so every node's first sandbox
   grows its carve-out. `Tuist.Sandboxes.Workers.ShrinkCarveOutsWorker` (every
   minute) shrinks carve-outs back toward what their running sandboxes hold,
-  never below the floor. It keeps a growth, and the room (memory and CPU
+  never below the floor. While an agent sandbox runs (or is creating or
+  resuming) on the node, it keeps one default shape (8 GiB plus its VMM) on top, so
+  a resume fits without growing and waiting for the daemon to report it
+  (admission was 866 ms p50, 3.1 s p99, against a 144 ms node resume, in
+  December 2026); this costs one 8 GiB warm-runner slot per such node, so
+  watch CI queue p90 (about a minute is the limit). It keeps a growth, and the room (memory and CPU
   guarantee) of an agent sandbox paused on the node, for five minutes, since
   each deferred growth retires an idle warm runner and each shrink lets a new
   one take the room; CI pressure or reclaim shrinks at once. It sends the daemon `reclaim` before the resize because the kubelet refuses

@@ -53,7 +53,8 @@ defmodule Tuist.Sandboxes.Capacity do
   shrink stops placements before the kubelet applies it. Grown carve-outs
   shrink back toward what their running sandboxes hold a while after
   their last growth (`shrink_carve_outs/0`), which hands the memory back
-  to the runner pools.
+  to the runner pools, keeping one default shape for a resume while an
+  agent sandbox runs on the node.
 
   CPU is not admitted: guests burst into the node's idle cores. The
   daemon's CPU request follows what its sandboxes are guaranteed
@@ -111,6 +112,14 @@ defmodule Tuist.Sandboxes.Capacity do
   # remote execution worker's warm floor moves between workers, retired a
   # warm runner per cycle (production, November 2026).
   @shrink_hold_seconds 300
+  # Room a carve-out keeps, past what its running sandboxes hold, while
+  # an agent sandbox runs on its node: one default (8 GiB) shape and its
+  # VMM, so a resume fits without a growth. Shrinking to the running
+  # sandboxes made nearly every resume grow the carve-out again and wait
+  # for the daemon to report it: admission took 866 ms p50 and 3.1 s p99
+  # against the node's own 144 ms resume (production, December 2026). CI
+  # pressure still shrinks it at once.
+  @resume_headroom_bytes 8 * @gib + @vm_overhead_bytes
   @allocation_ttl_seconds 15
   # How long a placement or resume waits for a growth to be reported, and
   # how long the poller's admission check does before it leaves a work item
@@ -1913,7 +1922,7 @@ defmodule Tuist.Sandboxes.Capacity do
            true <- pod_name == elastic.pod_name,
            row = at_least_floor(row, elastic.memory_floor_bytes),
            false <- (held?(row) or executing?(node)) and not urgent do
-        needed = reserved_bytes(node_name) + held_paused_bytes(node_name, urgent) + @daemon_reserve_bytes
+        needed = reserved_bytes(node_name) + resume_room_bytes(node_name, urgent) + @daemon_reserve_bytes
 
         target =
           needed
@@ -1960,10 +1969,21 @@ defmodule Tuist.Sandboxes.Capacity do
     )
   end
 
-  defp held_paused_bytes(_node_name, true = _urgent), do: 0
+  # Room kept for resumes: the sandboxes paused within the hold, and at
+  # least one default shape while an agent sandbox runs on the node.
+  defp resume_room_bytes(_node_name, true = _urgent), do: 0
 
-  defp held_paused_bytes(node_name, false = _urgent),
-    do: node_name |> recently_paused() |> Enum.map(&charge_bytes/1) |> Enum.sum()
+  defp resume_room_bytes(node_name, false = _urgent) do
+    held = node_name |> recently_paused() |> Enum.map(&charge_bytes/1) |> Enum.sum()
+    if runs_agent_sandbox?(node_name), do: max(held, @resume_headroom_bytes), else: held
+  end
+
+  defp runs_agent_sandbox?(node_name) do
+    Repo.exists?(
+      from s in Sandbox,
+        where: s.node_name == ^node_name and s.purpose == :agent and s.state in ^@charged_states
+    )
+  end
 
   defp held?(%SandboxNode{grown_at: nil}), do: false
 

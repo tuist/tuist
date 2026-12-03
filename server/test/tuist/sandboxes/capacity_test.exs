@@ -979,10 +979,10 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Capacity.memory_limit_bytes(node_info(node)) == 12 * @gib
     end
 
-    test "shrinks a grown carve-out to the floor once its sandboxes no longer need it", %{template: template} do
+    test "shrinks a grown carve-out to the floor once the node hosts no agent sandbox", %{template: template} do
       node = connect_elastic(template, %{capacity: %{memory_bytes: 12 * @gib, cpus: 16}})
       insert_row(node, "sandboxd-" <> node, 12 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
-      resident(template, node)
+      sandbox_fixture(template: template, state: :deleted, node_name: node)
       target = 8 * @gib - 256 * @mib
 
       expect(Nodes, :call, fn ^node, "reclaim", %{target_bytes: ^target}, _opts -> {:ok, %{}} end)
@@ -997,32 +997,66 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert %SandboxNode{memory_limit_bytes: ^limit} = Repo.get(SandboxNode, node)
     end
 
-    test "keeps what running sandboxes need when it shrinks", %{template: template} do
-      node = connect_elastic(template, %{capacity: %{memory_bytes: 16 * @gib, cpus: 16}})
-      insert_row(node, "sandboxd-" <> node, 16 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
+    test "keeps what running sandboxes need plus one default shape when it shrinks", %{template: template} do
+      node = connect_elastic(template, %{capacity: %{memory_bytes: 24 * @gib, cpus: 16}})
+      insert_row(node, "sandboxd-" <> node, 24 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
       for _ <- 1..2, do: resident(template, node)
       stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
       stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
 
-      # Two 4160 MiB guests plus the reserve round up to 9 GiB.
+      # Two 4160 MiB guests, an 8256 MiB resume and the reserve round up to 17 GiB.
       assert {:ok, limit} = Capacity.shrink(node_info(node))
-      assert limit == 9 * @gib
+      assert limit == 17 * @gib
     end
 
-    test "keeps room for an agent sandbox that paused a moment ago, until CI needs it", %{template: template} do
-      node = connect_elastic(template, %{capacity: %{memory_bytes: 16 * @gib, cpus: 16}})
-      insert_row(node, "sandboxd-" <> node, 16 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
-      resident(template, node)
-      ago = fn seconds -> DateTime.add(DateTime.utc_now(:second), -seconds, :second) end
-      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096, paused_at: ago.(60))
-      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 4096, paused_at: ago.(600))
+    test "keeps one default shape for a resume only while an agent sandbox runs there, and not under CI pressure",
+         %{template: template} do
+      node =
+        connect_elastic(template, %{
+          capacity: %{memory_bytes: 12 * @gib, cpus: 16},
+          elastic: %{memory_floor_bytes: @gib}
+        })
+
+      insert_row(node, "sandboxd-" <> node, 12 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
+      ten_minutes_ago = DateTime.add(DateTime.utc_now(:second), -600, :second)
+      running = resident(template, node, 2048)
+      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 2048, paused_at: ten_minutes_ago)
       stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
       stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
 
-      # The running guest and the one paused a minute ago (2 × 4160 MiB plus
-      # the reserve) round up to 9 GiB; the one paused ten minutes ago is not kept.
+      # The 2112 MiB running guest, an 8256 MiB resume and the reserve: 11 GiB.
       assert {:ok, limit} = Capacity.shrink(node_info(node))
-      assert limit == 9 * @gib
+      assert limit == 11 * @gib
+
+      # CI pressure takes the headroom: the running guest and the reserve.
+      assert {:ok, limit} = Capacity.shrink(node_info(node), true)
+      assert limit == 3 * @gib
+
+      # Once nothing runs there, paused sandboxes past the hold keep no room.
+      running |> Ecto.Changeset.change(state: :paused, paused_at: ten_minutes_ago) |> Repo.update!()
+      assert {:ok, limit} = Capacity.shrink(node_info(node))
+      assert limit == @gib
+    end
+
+    test "keeps room for agent sandboxes that paused a moment ago past the default shape, until CI needs it",
+         %{template: template} do
+      node = connect_elastic(template, %{capacity: %{memory_bytes: 24 * @gib, cpus: 16}})
+      insert_row(node, "sandboxd-" <> node, 24 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
+      resident(template, node)
+      ago = fn seconds -> DateTime.add(DateTime.utc_now(:second), -seconds, :second) end
+
+      for _ <- 1..2,
+          do: sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 8192, paused_at: ago.(60))
+
+      sandbox_fixture(template: template, state: :paused, node_name: node, memory_mb: 8192, paused_at: ago.(600))
+      stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+
+      # The running guest and the two paused a minute ago (4160 + 2 × 8256
+      # MiB plus the reserve) round up to 21 GiB; the one paused ten minutes
+      # ago is not kept.
+      assert {:ok, limit} = Capacity.shrink(node_info(node))
+      assert limit == 21 * @gib
 
       # CI pressure takes the held room too, down to the floor.
       assert {:ok, limit} = Capacity.shrink(node_info(node), true)
