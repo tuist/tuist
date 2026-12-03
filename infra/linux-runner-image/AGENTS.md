@@ -33,6 +33,12 @@ metrics sampler is written and tested for it.
   job environment, not the runner process's inherited environment.
   Keep environment-file expansion at hook execution time, since
   GitHub creates that file after `run-job.sh` starts.
+  The hook asks the node's cache agent (`tuist-cache-volume --grant`) for
+  the cache-signing grant: GitHub may run any queued job its labels match on
+  the runner, not the one dispatch claimed, so only the server's executed
+  binding decides it (none for a fork). The poller sends `execution_grant`
+  so dispatch stages none; a staged grant is used only when the agent cannot
+  answer.
 - `/usr/local/bin/vitals.sh` — periodic resource-vitals emitter.
   `run-job.sh` backgrounds it just before exec'ing the runner (the
   dispatch-poll rollout-bridge path does too), so it samples for the

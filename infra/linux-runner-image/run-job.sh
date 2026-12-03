@@ -277,14 +277,9 @@ if [ -n "\${TUIST_CACHE_ENDPOINT:-}" ]; then
     echo "::warning::Could not publish the runner cache endpoint to the job environment"
   fi
 fi
-for _var in TUIST_CACHE_SIGNING_GRANT TUIST_CACHE_VOLUME_URL TUIST_CACHE_VOLUME_POD TUIST_CACHE_VOLUME_UID; do
+for _var in TUIST_CACHE_VOLUME_URL TUIST_CACHE_VOLUME_POD TUIST_CACHE_VOLUME_UID; do
   _value="\${!_var:-}"
   if [ -n "\${_value}" ]; then
-    # GitHub prints GITHUB_ENV values in later step headers. Register the
-    # dispatch credential before publishing it to that environment.
-    if [ "\${_var}" = "TUIST_CACHE_SIGNING_GRANT" ]; then
-      printf '::add-mask::%s\\n' "\${_value}"
-    fi
     printf '%s=%s\\n' "\${_var}" "\${_value}" >> "\${GITHUB_ENV}"
   fi
 done
@@ -293,6 +288,21 @@ done
 # The runner offers a token only to jobs granted id-token: write.
 if [ -n "\${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "\${TUIST_CACHE_VOLUME_URL:-}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
   "${CACHE_VOLUME_BIN}" --prove-execution || true
+fi
+# GitHub runs any queued job its labels match on this runner, not necessarily
+# the one dispatch claimed it for, so the cache-signing grant comes from the
+# host for the job it actually runs: none for a fork's pull request. Only a host
+# that cannot say leaves a grant dispatch staged (an older poller's).
+if [ -n "\${TUIST_CACHE_VOLUME_URL:-}" ] && [ -x "${CACHE_VOLUME_BIN}" ]; then
+  if _grant="\$("${CACHE_VOLUME_BIN}" --grant)"; then
+    TUIST_CACHE_SIGNING_GRANT="\${_grant}"
+  fi
+fi
+if [ -n "\${TUIST_CACHE_SIGNING_GRANT:-}" ]; then
+  # GitHub prints GITHUB_ENV values in later step headers. Register the
+  # credential before publishing it to that environment.
+  printf '::add-mask::%s\\n' "\${TUIST_CACHE_SIGNING_GRANT}"
+  printf 'TUIST_CACHE_SIGNING_GRANT=%s\\n' "\${TUIST_CACHE_SIGNING_GRANT}" >> "\${GITHUB_ENV}"
 fi
 # Move dockerd onto the repository's Docker cache volume before the runner
 # pulls job and service containers, beside the cached checkout and within its

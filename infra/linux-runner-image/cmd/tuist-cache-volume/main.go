@@ -93,6 +93,9 @@ func main() {
 		}
 		return
 	}
+	if opts.grant {
+		os.Exit(grant())
+	}
 	if opts.checkout != "" {
 		// Never fails the job: without a cached checkout, actions/checkout clones as usual.
 		if runtime.GOOS == "darwin" {
@@ -145,6 +148,7 @@ func main() {
 
 type options struct {
 	proveExecution bool
+	grant          bool
 	detach         bool
 	checkout       string
 	export         bool
@@ -161,6 +165,7 @@ func parseArguments(args []string, output io.Writer) (options, error) {
 	flags := flag.NewFlagSet("tuist-cache-volume", flag.ContinueOnError)
 	flags.SetOutput(output)
 	proveExecution := flags.Bool("prove-execution", false, "Hand the host the job's GitHub OIDC token (before the first step)")
+	grant := flags.Bool("grant", false, "Print the cache-signing grant of the job this runner runs (before the first step)")
 	detach := flags.Bool("detach-all", false, "Detach macOS volumes after the job")
 	checkout := flags.String("checkout", "", "Mount the job's cached checkout at this workspace (before the first step)")
 	export := flags.Bool("checkout-export", false, "Hand the host what the job's checkout added (after the job)")
@@ -179,6 +184,9 @@ func parseArguments(args []string, output io.Writer) (options, error) {
 	}
 	if *proveExecution {
 		return options{proveExecution: true}, nil
+	}
+	if *grant {
+		return options{grant: true}, nil
 	}
 	if *checkout != "" {
 		return options{checkout: *checkout}, nil

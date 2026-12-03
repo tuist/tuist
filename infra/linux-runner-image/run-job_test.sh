@@ -20,6 +20,10 @@ export CACHE_VOLUME_BIN="${fixtures}/tuist-cache-volume"
 cat > "${CACHE_VOLUME_BIN}" <<'CLIENT'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "${CHECKOUT_CALLS}"
+if [ "$1" = --grant ]; then
+  [ -n "${HOST_GRANT:-}" ] && printf '%s\n' "${HOST_GRANT}"
+  exit "${HOST_GRANT_EXIT:-0}"
+fi
 exit "${CHECKOUT_EXIT:-0}"
 CLIENT
 chmod +x "${CACHE_VOLUME_BIN}"
@@ -65,6 +69,27 @@ grep -qx "TUIST_CACHE_VOLUME_URL=${TUIST_CACHE_VOLUME_URL}" "${GITHUB_ENV}"
 grep -qx "TUIST_CACHE_VOLUME_POD=${TUIST_CACHE_VOLUME_POD}" "${GITHUB_ENV}"
 grep -qx "TUIST_CACHE_VOLUME_UID=${TUIST_CACHE_VOLUME_UID}" "${GITHUB_ENV}"
 echo "ok: cache-volume settings reach container job steps"
+
+# The host answers for the job GitHub actually runs here, whatever dispatch staged.
+export TUIST_CACHE_SIGNING_GRANT="dispatch.grant"
+: > "${GITHUB_ENV}"
+HOST_GRANT="host.grant" bash -eu "${JOB_STARTED_HOOK}" > "${fixtures}/grant-mask"
+grep -qx '::add-mask::host.grant' "${fixtures}/grant-mask"
+grep -qx 'TUIST_CACHE_SIGNING_GRANT=host.grant' "${GITHUB_ENV}"
+! grep -q 'dispatch.grant' "${GITHUB_ENV}" || exit 1
+echo "ok: the executed job's grant replaces the one dispatch staged"
+
+: > "${GITHUB_ENV}"
+bash -eu "${JOB_STARTED_HOOK}" > "${fixtures}/grant-mask"
+! grep -q 'TUIST_CACHE_SIGNING_GRANT' "${GITHUB_ENV}" || exit 1
+! grep -q 'grant' "${fixtures}/grant-mask" || exit 1
+echo "ok: a job the host grants nothing (a fork's) gets no grant"
+
+: > "${GITHUB_ENV}"
+HOST_GRANT_EXIT=1 bash -eu "${JOB_STARTED_HOOK}" > /dev/null
+grep -qx 'TUIST_CACHE_SIGNING_GRANT=dispatch.grant' "${GITHUB_ENV}"
+unset TUIST_CACHE_SIGNING_GRANT
+echo "ok: a host that cannot answer leaves an older poller's dispatch grant"
 
 # Replay the actual Buildkite staging block, then source the global hook with
 # a sanitized environment just as buildkite-agent does.
