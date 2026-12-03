@@ -18,6 +18,7 @@ defmodule Tuist.Sandboxes.Nodes do
   """
 
   alias Phoenix.PubSub
+  alias Phoenix.Tracker
   alias Tuist.Sandboxes.NodePresence
 
   @pubsub Tuist.PubSub
@@ -50,28 +51,28 @@ defmodule Tuist.Sandboxes.Nodes do
     :ok = PubSub.broadcast_from(@pubsub, self(), topic(node_name), :sandbox_node_superseded)
     meta = Map.merge(info, %{pid: self(), node: node(), connected_at: DateTime.utc_now()})
 
-    case NodePresence.track(self(), @presence_topic, node_name, meta) do
+    case Tracker.track(NodePresence, self(), @presence_topic, node_name, meta) do
       {:ok, _ref} -> :ok
       {:error, reason} -> {:error, reason}
     end
   end
 
   def update(node_name, info) when is_binary(node_name) and is_map(info) do
-    case NodePresence.update(self(), @presence_topic, node_name, &Map.merge(&1, info)) do
+    case Tracker.update(NodePresence, self(), @presence_topic, node_name, &Map.merge(&1, info)) do
       {:ok, _ref} -> :ok
       {:error, _reason} -> {:error, :not_connected}
     end
   end
 
   def untrack(node_name) when is_binary(node_name) do
-    :ok = NodePresence.untrack(self(), @presence_topic, node_name)
+    :ok = Tracker.untrack(NodePresence, self(), @presence_topic, node_name)
     PubSub.unsubscribe(@pubsub, topic(node_name))
   end
 
   def lookup(node_name) when is_binary(node_name) do
-    case NodePresence.get_by_key(@presence_topic, node_name) do
-      %{metas: [_ | _] = metas} ->
-        %{pid: pid} = meta = latest(metas)
+    case Tracker.get_by_key(NodePresence, @presence_topic, node_name) do
+      [_ | _] = presences ->
+        %{pid: pid} = meta = presences |> Enum.map(&elem(&1, 1)) |> latest()
         {:ok, pid, info(meta)}
 
       _none ->
@@ -167,9 +168,10 @@ defmodule Tuist.Sandboxes.Nodes do
   end
 
   def connected_nodes do
-    @presence_topic
-    |> NodePresence.list()
-    |> Enum.map(fn {name, %{metas: metas}} -> metas |> latest() |> info() |> Map.put(:name, name) end)
+    NodePresence
+    |> Tracker.list(@presence_topic)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {name, metas} -> metas |> latest() |> info() |> Map.put(:name, name) end)
     |> Enum.sort_by(& &1.name)
   end
 

@@ -204,7 +204,8 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   vCPUs rounded up, since released CLIs decode them as integers.
 - `Tuist.Sandboxes.Nodes`: cluster-wide view of the connected nodes
   (`connected_nodes/0`) read from
-  `Tuist.Sandboxes.NodePresence`, a `Phoenix.Presence` on `Tuist.PubSub`
+  `Tuist.Sandboxes.NodePresence`, a bare `Phoenix.Tracker` (not a
+  `Phoenix.Presence`, whose diff tasks can crash the shard) on `Tuist.PubSub`
   keyed by node name under `"sandbox_nodes"` with the socket pid,
   Erlang node, capacity, templates and sandboxes as meta, and `call/4`,
   the blocking request/response bridge onto `TuistWeb.SandboxNodeWebSock`
