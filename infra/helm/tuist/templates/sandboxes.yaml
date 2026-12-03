@@ -324,12 +324,25 @@ spec:
           # vmm's tag, so a daemon upgrade leaves the Pod spec unchanged.
           image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
+          # With encryptedData.nodes set, only those nodes create the volume;
+          # a node that already has one always reopens it, so it never falls
+          # back to plaintext.
           command:
-            - /usr/local/bin/sandbox-data-key
-            - /usr/local/bin/provision-sandbox-filesystem
-            - /data/sandboxes
-            - {{ .Values.sandboxes.encryptedData.sizeGB | quote }}
+            - /bin/sh
+            - -c
+            - |
+              if [ -n "$ENCRYPTED_NODES" ] && [ ! -e /data/sandboxes.img ]; then
+                case " $ENCRYPTED_NODES " in
+                  *" $NODE_NAME "*) ;;
+                  *) echo "Node not in encryptedData.nodes; /data/sandboxes stays unencrypted."; exit 0 ;;
+                esac
+              fi
+              exec /usr/local/bin/sandbox-data-key /usr/local/bin/provision-sandbox-filesystem /data/sandboxes "$SIZE_GB"
           env:
+            - name: ENCRYPTED_NODES
+              value: {{ join " " .Values.sandboxes.encryptedData.nodes | quote }}
+            - name: SIZE_GB
+              value: {{ .Values.sandboxes.encryptedData.sizeGB | quote }}
             - name: TUIST_URL
               value: {{ $serverURL | quote }}
             - name: KEY_SERVICE_PUBLIC_KEY
@@ -741,7 +754,16 @@ spec:
           command:
             - /bin/sh
             - -c
-            - until [ "$(findmnt -n -o SOURCE --mountpoint /data/sandboxes)" = /dev/mapper/tuist-sandboxes ]; do sleep 2; done
+            - |
+              if [ -n "$ENCRYPTED_NODES" ] && [ ! -e /data/sandboxes.img ]; then
+                case " $ENCRYPTED_NODES " in *" $NODE_NAME "*) ;; *) exit 0 ;; esac
+              fi
+              until [ "$(findmnt -n -o SOURCE --mountpoint /data/sandboxes)" = /dev/mapper/tuist-sandboxes ]; do sleep 2; done
+          env:
+            - name: ENCRYPTED_NODES
+              value: {{ join " " .Values.sandboxes.encryptedData.nodes | quote }}
+            - name: NODE_NAME
+              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
           resources:
             requests: {cpu: 1m, memory: 8Mi}
             limits: {memory: 32Mi}

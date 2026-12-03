@@ -3069,6 +3069,11 @@ sandboxes:
   # infra/sandboxd/scripts/provision-sandbox-filesystem.sh.
   encryptedData:
     enabled: false
+    # Nodes that encrypt, by name. Empty means every node. A node outside
+    # the list keeps a plaintext /data/sandboxes unless it already has an
+    # encrypted volume, which it always reopens. Lets a fleet move one
+    # drained node at a time.
+    nodes: []
     # Size of the volume, fixed when it is created. Keep it above diskGiB.
     sizeGB: 0
     # Base64 X25519 key that authenticates the server's responses. Defaults
