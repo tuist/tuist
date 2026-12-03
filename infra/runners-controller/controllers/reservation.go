@@ -815,16 +815,27 @@ func (r *RunnerPoolReconciler) reservationSandboxDaemons(ctx context.Context, po
 // and the reservation never removes it. On 2026-12-01 a 16 vCPU pool, whose
 // Pod needs 30.01 of a RISE-L's 31 CPUs, reserved a host whose DaemonSets
 // and one gateway replica requested 1.04 CPUs, and its Pods stayed Pending
-// on "Insufficient cpu" for the whole reservation. macOS pools keep counting
-// the runners namespace only; their native sandbox sessions are weighed
-// separately.
+// on "Insufficient cpu" for the whole reservation. On macOS that is the
+// runners namespace plus the native sandbox executions, read uncached: an
+// execution holds one of the host's two VM slots and its CPU until the
+// session ends, which no reservation waits out. On 2026-12-02 the 16 vCPU
+// bundle-27 pool reserved ber1-runner-b08, whose 8 CPU sandbox had run for
+// 32 hours, held it to the 15-minute timeout with no job running there,
+// and three of its Pods stayed Pending meanwhile.
 func (r *RunnerPoolReconciler) reservationPods(ctx context.Context, pool *tuistv1.RunnerPool) ([]corev1.Pod, error) {
 	var pods corev1.PodList
 	if pool.Spec.OS != "linux" {
 		if err := r.List(ctx, &pods, client.InNamespace(pool.Namespace)); err != nil {
 			return nil, err
 		}
-		return pods.Items, nil
+		if r.SandboxesNamespace == "" {
+			return pods.Items, nil
+		}
+		var sandboxes corev1.PodList
+		if err := r.apiReader().List(ctx, &sandboxes, client.InNamespace(r.SandboxesNamespace), client.MatchingLabels{macosSandboxRole: "execution"}); err != nil {
+			return nil, err
+		}
+		return append(pods.Items, sandboxes.Items...), nil
 	}
 	if err := r.apiReader().List(ctx, &pods); err != nil {
 		return nil, err
