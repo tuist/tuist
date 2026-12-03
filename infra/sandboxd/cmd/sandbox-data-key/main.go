@@ -102,13 +102,23 @@ func run(logger *slog.Logger) error {
 	// The server may be rolling out or unreachable while the node boots;
 	// Fetch retries until the deadline, and the kubelet restarts the init
 	// container after that.
-	client := &nodekey.Client{Endpoint: env("TUIST_URL"), ServerPublic: serverPublic, Tokens: tokens, Node: env("NODE_NAME")}
+	// KEY_TRANSPORT/KEY_TRANSPORT_PERCENT switch to the hybrid v3 transport.
+	// They come from the sandboxd-key-transport ConfigMap, which no chart
+	// renders, so a deploy never changes them. A value this build does not
+	// know keeps v2, today's protocol, so a typo never keeps a node from
+	// opening its data.
+	transport, err := nodekey.ParseTransport(env("KEY_TRANSPORT"), env("KEY_TRANSPORT_PERCENT"), env("NODE_NAME"))
+	if err != nil {
+		logger.Error("invalid key transport; using v2", "error", err)
+		transport = nodekey.TransportV2
+	}
+	client := &nodekey.Client{Endpoint: env("TUIST_URL"), ServerPublic: serverPublic, Tokens: tokens, Node: env("NODE_NAME"), Transport: transport, Warn: logger.Warn}
 	key, version, err := client.Fetch(fetchCtx)
 	if err != nil {
 		return err
 	}
 	defer clear(key)
-	logger.Info("fetched the node key", "node", env("NODE_NAME"), "key_version", version)
+	logger.Info("fetched the node key", "node", env("NODE_NAME"), "key_version", version, "transport", transport)
 
 	encoded := make([]byte, base64.StdEncoding.EncodedLen(len(key))+1)
 	defer clear(encoded)

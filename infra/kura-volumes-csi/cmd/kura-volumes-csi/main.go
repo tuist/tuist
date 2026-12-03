@@ -98,6 +98,17 @@ func run(logger *slog.Logger, endpoint, nodeID, stateDir string, reserveBytes in
 	if err := tokens.Validate(); err != nil {
 		logger.Error("volumes cannot be created or staged", "error", err)
 	}
+	// KEY_TRANSPORT/KEY_TRANSPORT_PERCENT switch the key fetch to the hybrid
+	// v3 transport. They come from the kura-volumes-csi-key-transport
+	// ConfigMap, which no chart renders, so a deploy never changes them. A
+	// value this build does not know keeps v2, today's protocol, rather than
+	// stopping unstage and delete.
+	transport, err := volumekeys.ParseTransport(os.Getenv("KEY_TRANSPORT"), os.Getenv("KEY_TRANSPORT_PERCENT"), nodeID)
+	if err != nil {
+		logger.Error("invalid key transport; using v2", "error", err)
+		transport = volumekeys.TransportV2
+	}
+	logger.Info("volume key transport", "transport", transport)
 	if thin.Pool == "" {
 		thin, err = driver.LoadThinConfig(stateDir)
 		if err != nil {
@@ -111,7 +122,7 @@ func run(logger *slog.Logger, endpoint, nodeID, stateDir string, reserveBytes in
 		ReserveBytes: reserveBytes,
 		VolumeGroup:  volumeGroup,
 		Version:      version,
-		Keys:         volumekeys.New(keyServiceURL, serverPublic, tokens, volumekeys.WithLogger(logger)),
+		Keys:         volumekeys.New(keyServiceURL, serverPublic, tokens, volumekeys.WithLogger(logger), volumekeys.WithTransport(transport)),
 		Runner:       driver.ExecRunner{},
 		Mounts:       driver.ProcMountTable{Path: "/proc/self/mountinfo"},
 		Host:         driver.OSHost{},

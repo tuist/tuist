@@ -399,6 +399,17 @@ spec:
               valueFrom: {fieldRef: {fieldPath: metadata.uid}}
             - name: POD_NAMESPACE
               valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+          # KEY_TRANSPORT and KEY_TRANSPORT_PERCENT (infra/kura-volumes-csi/
+          # security/key-management.md) come only from this ConfigMap, which
+          # no chart renders: an operator creates or patches it with kubectl
+          # and a deploy never resets it. The init container reads it on the
+          # Pod's next start, so changing it never restarts a running
+          # sandbox. Without it the node keeps v2. Never set either name
+          # under env above: an explicit env entry beats envFrom.
+          envFrom:
+            - configMapRef:
+                name: sandboxd-key-transport
+                optional: true
           securityContext:
             # Loop devices, dm-crypt and a mount that propagates to the host.
             privileged: true
