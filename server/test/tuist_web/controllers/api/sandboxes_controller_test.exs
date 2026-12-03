@@ -1751,6 +1751,56 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert (expires_at_ms - System.system_time(:millisecond)) in 1..60_000
     end
 
+    test "a resumable forward asks the host for a session and resumes it on a new WebSocket", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      test = self()
+      session = String.duplicate("cd", 16)
+
+      expect(Nodes, :call, 2, fn "node-a", "open_port", args, _opts ->
+        send(test, {:open_port, args})
+        {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800, "session" => session}}
+      end)
+
+      opened =
+        conn
+        |> websocket()
+        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=new")
+
+      assert opened.state == :upgraded
+      assert get_resp_header(opened, "x-tuist-port-session") == [session]
+      assert_received {:open_port, %{port: 3200, session: "new"}}
+
+      # A resumed reverse connection names its session: the host knows the rest.
+      resumed =
+        conn
+        |> websocket()
+        |> get(
+          ~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=#{session}&connection=#{String.duplicate("ab", 16)}"
+        )
+
+      assert resumed.state == :upgraded
+      assert_received {:open_port, %{port: 3200, session: ^session} = args}
+      refute Map.has_key?(args, :connection_id)
+    end
+
+    test "a session id that is not one the host hands out is gone without asking the host", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      reject(&Nodes.call/4)
+
+      assert %{"code" => "connection_gone"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=../x")
+               |> json_response(:not_found)
+    end
+
     test "a Linux sandbox forwards no ports", %{conn: conn, account: account} do
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
       reject(&Nodes.call/4)

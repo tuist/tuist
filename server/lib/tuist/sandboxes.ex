@@ -2216,11 +2216,32 @@ defmodule Tuist.Sandboxes do
   (`infra/tart-kubelet/macos-sandboxes.md`). Linux sandboxes answer
   `:ports_unsupported`.
   """
-  def open_port(%Sandbox{platform: :darwin} = sandbox, port) when is_integer(port) and port in 1..65_535,
-    do: admit_port(sandbox, "open_port", %{port: port})
+  #
+  # `session: "new"` makes the connection resumable: the answer carries the
+  # node's `session` and the relay connection carries framed records
+  # (`infra/tart-kubelet/internal/macosandbox/sessions.go`); `session: id`
+  # resumes that session on a new relay connection, as after a web deploy.
+  def open_port(sandbox, port, opts \\ [])
 
-  def open_port(%Sandbox{platform: :darwin}, _port), do: {:error, :invalid_port}
-  def open_port(%Sandbox{}, _port), do: {:error, :ports_unsupported}
+  def open_port(%Sandbox{platform: :darwin} = sandbox, port, opts) when is_integer(port) and port in 1..65_535 do
+    with {:ok, args} <- put_session(%{port: port}, opts), do: admit_port(sandbox, "open_port", args)
+  end
+
+  def open_port(%Sandbox{platform: :darwin}, _port, _opts), do: {:error, :invalid_port}
+  def open_port(%Sandbox{}, _port, _opts), do: {:error, :ports_unsupported}
+
+  defp put_session(args, opts) do
+    case Keyword.get(opts, :session) do
+      nil ->
+        {:ok, args}
+
+      "new" ->
+        {:ok, Map.put(args, :session, "new")}
+
+      id when is_binary(id) ->
+        if id =~ ~r/\A[0-9a-f]{32}\z/, do: {:ok, Map.put(args, :session, id)}, else: {:error, :connection_gone}
+    end
+  end
 
   @doc """
   Admits a reverse forward on `port` of a macOS sandbox's guest loopback
@@ -2233,24 +2254,27 @@ defmodule Tuist.Sandboxes do
   `:connection_gone`. The caller's machine decides where each connection
   goes: the guest never dials out for it.
   """
-  def open_reverse_port(sandbox, port, connection \\ nil)
+  # A claimed connection takes `session: "new"` like `open_port/3`; it is
+  # then resumed through `open_port/3` with its session.
+  def open_reverse_port(sandbox, port, connection \\ nil, opts \\ [])
 
-  def open_reverse_port(%Sandbox{platform: :darwin} = sandbox, port, connection)
+  def open_reverse_port(%Sandbox{platform: :darwin} = sandbox, port, connection, opts)
       when is_integer(port) and port in 1..65_535 do
     cond do
       is_nil(connection) ->
         admit_port(sandbox, "open_reverse_port", %{port: port})
 
       is_binary(connection) and connection =~ ~r/\A[0-9a-f]{32}\z/ ->
-        admit_port(sandbox, "open_reverse_port", %{port: port, connection_id: connection})
+        with {:ok, args} <- put_session(%{port: port, connection_id: connection}, opts),
+             do: admit_port(sandbox, "open_reverse_port", args)
 
       true ->
         {:error, :connection_gone}
     end
   end
 
-  def open_reverse_port(%Sandbox{platform: :darwin}, _port, _connection), do: {:error, :invalid_port}
-  def open_reverse_port(%Sandbox{}, _port, _connection), do: {:error, :ports_unsupported}
+  def open_reverse_port(%Sandbox{platform: :darwin}, _port, _connection, _opts), do: {:error, :invalid_port}
+  def open_reverse_port(%Sandbox{}, _port, _connection, _opts), do: {:error, :ports_unsupported}
 
   defp admit_port(sandbox, op, args) do
     ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
@@ -2264,10 +2288,14 @@ defmodule Tuist.Sandboxes do
       })
 
     with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
-         {:ok, %{"relay_host" => host, "relay_port" => relay_port}} when is_binary(host) and host != "" <-
+         {:ok, %{"relay_host" => host, "relay_port" => relay_port} = answer} when is_binary(host) and host != "" <-
            node_call(running, op, args, []) do
       record_activity(running)
-      {:ok, %{relay_host: host, relay_port: relay_port, ticket: ticket, expires_at: expires_at}}
+
+      # A host that predates sessions leaves `session` out and carries raw
+      # bytes; the caller then forwards as before.
+      {:ok,
+       %{relay_host: host, relay_port: relay_port, ticket: ticket, expires_at: expires_at, session: answer["session"]}}
     else
       {:ok, %Sandbox{}} -> {:error, :no_node}
       {:ok, _answer} -> {:error, :ports_unsupported}

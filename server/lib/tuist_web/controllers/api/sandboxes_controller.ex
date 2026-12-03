@@ -693,6 +693,13 @@ defmodule TuistWeb.API.SandboxesController do
             required: false,
             description:
               "A connection a reverse forward announced (`GET .../ports/:port/listen`): carries that connection a guest process made instead of dialing the port. Each is claimed once."
+          ],
+          session: [
+            in: :query,
+            type: :string,
+            required: false,
+            description:
+              ~s|`new` makes the connection resumable: when the host supports it, the 101 response's `x-tuist-port-session` header names the session, and binary frames carry the host's session records instead of raw bytes. Passing that session ID instead carries the same connection on a new WebSocket for about a minute after the previous one dropped, such as during a server deploy.|
           ]
         ],
     responses:
@@ -710,18 +717,20 @@ defmodule TuistWeb.API.SandboxesController do
         _params
       ) do
     connection = conn.query_params["connection"]
+    opts = if session = conn.query_params["session"], do: [session: session], else: []
 
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
       opened =
-        if connection,
-          do: Sandboxes.open_reverse_port(sandbox, port, connection),
-          else: Sandboxes.open_port(sandbox, port)
+        if connection && Keyword.get(opts, :session) in [nil, "new"],
+          do: Sandboxes.open_reverse_port(sandbox, port, connection, opts),
+          else: Sandboxes.open_port(sandbox, port, opts)
 
       case opened do
         {:ok, relay} ->
           if is_nil(connection), do: log_guest_command(conn, sandbox, "port #{port} forward")
 
           conn
+          |> put_port_session(relay)
           |> WebSockAdapter.upgrade(TuistWeb.SandboxPortWebSock, %{sandbox: sandbox, port: port, relay: relay},
             timeout: to_timeout(minute: 65)
           )
@@ -732,6 +741,13 @@ defmodule TuistWeb.API.SandboxesController do
       end
     end)
   end
+
+  # The 101 names a resumable connection's session: clients learn it before
+  # any frame, so a forward that waits for its client to speak still knows.
+  defp put_port_session(conn, %{session: session}) when is_binary(session),
+    do: put_resp_header(conn, "x-tuist-port-session", session)
+
+  defp put_port_session(conn, _relay), do: conn
 
   operation(:listen_port,
     summary: "Forward connections from a port in a sandbox back to the caller.",
