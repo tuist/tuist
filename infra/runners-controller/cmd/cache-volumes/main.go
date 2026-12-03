@@ -121,6 +121,9 @@ func (a *agent) serve(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "POST" && r.URL.Path == "/execution":
 		a.serveExecution(w, r)
 		return
+	case r.Method == "POST" && r.URL.Path == "/grant":
+		a.serveGrant(w, r)
+		return
 	case r.Method != "POST" || r.URL.Path != "/acquire":
 		http.NotFound(w, r)
 		return
