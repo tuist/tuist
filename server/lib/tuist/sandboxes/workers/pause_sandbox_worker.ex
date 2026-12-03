@@ -54,9 +54,16 @@ defmodule Tuist.Sandboxes.Workers.PauseSandboxWorker do
       # Orb's bootstrap timing out ends the turn and pauses at once on a shared
       # node while the node still runs the exec), so retrying soon pauses it.
       # Failing instead spent the job's three attempts and could leave the
-      # sandbox running with nothing left to pause it.
+      # sandbox running with nothing left to pause it. A macOS host also
+      # refuses while a port forward or `-R` listener is open, which keeps the
+      # sandbox awake for as long as it is: a forward's close schedules the
+      # pause again, but not when its web pod died first (a deploy).
       {:error, "sandbox has a worker or exec running" <> _id} ->
         Logger.info("sandboxes: scheduled pause waits for an exec to end", sandbox_id: sandbox_id)
+        {:snooze, @busy_snooze_seconds}
+
+      {:error, "sandbox has active work"} ->
+        Logger.info("sandboxes: scheduled pause waits for guest work to end", sandbox_id: sandbox_id)
         {:snooze, @busy_snooze_seconds}
 
       {:error, reason} ->
