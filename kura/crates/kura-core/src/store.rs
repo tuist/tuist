@@ -65,7 +65,7 @@ use crate::{
     reapi::chunking::{canonical_blob_key, is_recipe_key, recipe_key, recipe_referenced_blob_keys},
     segment::{
         generation::SegmentGeneration,
-        reader::{FileChunk, SegmentReader},
+        reader::{FileChunk, SegmentReader, read_resident},
         reference::SegmentReference,
         state::SegmentState,
     },
@@ -119,10 +119,20 @@ pub const EXISTENCE_CACHE_CAPACITY: usize = 65_536;
 const EXISTENCE_CACHE_TTL: Duration = Duration::from_secs(30);
 pub const SEGMENT_COPY_BUFFER_BYTES: usize = 256 * 1024;
 const SEGMENT_POSITIONED_WRITE_SLOTS: usize = 32;
-// Two commit threads keep one long RocksDB write (a large namespace-delete
-// batch, a write stall) from queueing every other commit behind it; more would bring back the write
-// group handoffs a pool of concurrent writers pays for.
-const METADATA_COMMIT_THREADS: usize = 2;
+/// Metadata commit threads for a runtime of `runtime_workers` threads.
+///
+/// Two keep one long RocksDB write (a large namespace-delete batch, a write
+/// stall) from queueing every other commit behind it. Four commit more under
+/// concurrent writers once there are cores to run them on; with fewer they
+/// bring back the write group handoffs a pool of concurrent writers pays for.
+///
+/// The runtime's worker count stands in for those cores: it is how the node
+/// is told what CPU it has (`KURA_TOKIO_WORKER_THREADS`, or else the cores
+/// its affinity and CPU limit allow). A container with a CPU request and no
+/// limit looks like its whole host by either measure.
+fn metadata_commit_threads(runtime_workers: usize) -> usize {
+    if runtime_workers >= 8 { 4 } else { 2 }
+}
 const METADATA_COMMIT_QUEUE_DEPTH: usize = 64;
 const MULTIPART_CAPACITY_ERROR: &str = "multipart capacity exhausted";
 // The production backfill averaged thousands of reverse rows per action-cache
@@ -1631,7 +1641,12 @@ impl Store {
                 .map(Duration::from_millis),
             relaxed_unsynced_segment_bytes: AtomicU64::new(0),
             commit_threads: CommitThreads::new(
-                METADATA_COMMIT_THREADS,
+                // The store opens on the runtime that will serve it. Opened
+                // outside one, it takes the smaller count.
+                metadata_commit_threads(
+                    tokio::runtime::Handle::try_current()
+                        .map_or(0, |runtime| runtime.metrics().num_workers()),
+                ),
                 METADATA_COMMIT_QUEUE_DEPTH,
             )
             .map_err(|error| format!("failed to start metadata commit threads: {error}"))?,
@@ -2481,6 +2496,32 @@ impl Store {
         Ok(None)
     }
 
+    /// Runs `read` over an inline artifact's bytes where RocksDB holds them,
+    /// for a caller that only decodes them: [`Store::read_artifact_bytes`]
+    /// copies them into a vector first. `manifest` must be inline.
+    pub async fn read_inline_artifact_with<T>(
+        &self,
+        manifest: &ArtifactManifest,
+        read: impl FnOnce(&[u8]) -> T,
+    ) -> Result<T, String> {
+        debug_assert!(manifest.inline, "only inline artifacts live in RocksDB");
+        let value = {
+            let bytes = self
+                .db
+                .get_pinned_cf(
+                    self.cf(ROCKSDB_CF_KEY_VALUE),
+                    manifest.artifact_id.as_bytes(),
+                )
+                .map_err(|error| format!("failed to read inline artifact bytes: {error}"))?
+                .ok_or_else(|| "inline artifact bytes are missing".to_string())?;
+            read(&bytes)
+        };
+        self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
+            .await?;
+        self.note_artifact_exists(&manifest.artifact_id);
+        Ok(value)
+    }
+
     pub async fn read_artifact_bytes(
         &self,
         manifest: &ArtifactManifest,
@@ -2500,11 +2541,7 @@ impl Store {
                 .segment_offset
                 .ok_or_else(|| "segment-backed manifest is missing segment offset".to_string())?;
             let handle = self.segment_handle(segment_id).await?;
-            let size = manifest.size;
-            let bytes =
-                tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), offset, size))
-                    .await
-                    .map_err(|error| format!("failed to join segment read task: {error}"))??;
+            let bytes = read_file_range(handle, offset, manifest.size).await?;
             self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
                 .await?;
             self.note_artifact_exists(&manifest.artifact_id);
@@ -2513,11 +2550,7 @@ impl Store {
 
         if let Some(blob_path) = &manifest.blob_path {
             let handle = self.blob_handle(blob_path).await?;
-            let size = manifest.size;
-            let bytes =
-                tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), 0, size))
-                    .await
-                    .map_err(|error| format!("failed to join blob read task: {error}"))??;
+            let bytes = read_file_range(handle, 0, manifest.size).await?;
             self.hit_failpoint(FailpointName::AfterReadArtifactBytesBeforeReturn)
                 .await?;
             self.note_artifact_exists(&manifest.artifact_id);
@@ -2557,9 +2590,10 @@ impl Store {
     }
 
     /// Reads several artifacts with at most one blocking-pool task, returning
-    /// one result per manifest in order. A small batch read otherwise pays a
-    /// blocking-pool hand-off (a futex wake of an idle thread) per blob, which
-    /// costs far more than a page-cache `pread` of a few KiB. Errors are per
+    /// one result per manifest in order. Small blobs that are in the page
+    /// cache are copied out on the calling thread; the rest share
+    /// one blocking-pool task, since a hand-off (a futex wake of an idle
+    /// thread) per blob costs far more than a `pread` of a few KiB. Errors are per
     /// manifest and not promotion-tolerant: callers retry a failed item through
     /// [`Store::read_artifact_bytes_tolerating_promotion`].
     pub async fn read_artifacts_bytes(
@@ -2584,12 +2618,19 @@ impl Store {
             } else {
                 Err("manifest does not have a readable storage location".to_string())
             };
-            match target {
-                Ok((handle, offset)) => {
+            let (handle, offset) = match target {
+                Ok(target) => target,
+                Err(error) => {
+                    results.push(Some(Err(error)));
+                    continue;
+                }
+            };
+            match read_resident(&handle, offset, manifest.size).await {
+                Some(bytes) => results.push(Some(Ok(bytes))),
+                None => {
                     results.push(None);
                     reads.push((index, handle, offset, manifest.size));
                 }
-                Err(error) => results.push(Some(Err(error))),
             }
         }
         if !reads.is_empty() {
@@ -11977,7 +12018,7 @@ mod linked_access_order_tests {
 }
 
 struct ManifestCache {
-    entries: HashMap<Arc<str>, CachedManifest>,
+    entries: HashMap<Arc<str>, CachedManifest, SeededArtifactIdBuildHasher>,
     total_bytes: usize,
     access: LinkedAccessOrder,
     max_bytes: usize,
@@ -12116,6 +12157,29 @@ impl std::hash::Hasher for ArtifactIdHasher {
     }
 }
 
+/// [`ArtifactIdBuildHasher`] started from a state drawn when the map is
+/// created, for the manifest cache. That cache is one map behind one lock, so
+/// keys chosen to share a bucket would slow every lookup, not one shard's;
+/// without the seed nobody can choose them ahead of time.
+#[derive(Clone, Copy)]
+struct SeededArtifactIdBuildHasher(u64);
+
+impl Default for SeededArtifactIdBuildHasher {
+    fn default() -> Self {
+        use std::hash::{BuildHasher as _, Hasher as _};
+
+        Self(std::hash::RandomState::new().build_hasher().finish())
+    }
+}
+
+impl std::hash::BuildHasher for SeededArtifactIdBuildHasher {
+    type Hasher = ArtifactIdHasher;
+
+    fn build_hasher(&self) -> ArtifactIdHasher {
+        ArtifactIdHasher(self.0)
+    }
+}
+
 fn artifact_id_hash(artifact_id: &str) -> u64 {
     use std::hash::Hasher as _;
 
@@ -12152,7 +12216,7 @@ enum ManifestCacheInsertResult {
 impl ManifestCache {
     fn new(max_bytes: usize) -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: HashMap::default(),
             total_bytes: 0,
             access: LinkedAccessOrder::new(),
             max_bytes,
@@ -12167,14 +12231,12 @@ impl ManifestCache {
         self.total_bytes
     }
 
+    /// A hit is one map lookup and a relink of the row's recency node, which
+    /// already holds the row's key: every serving read runs this under the
+    /// cache's one lock.
     fn get(&mut self, artifact_id: &str) -> Option<Arc<ArtifactManifest>> {
-        let (key, previous_order) = self
-            .entries
-            .get_key_value(artifact_id)
-            .map(|(key, cached)| (key.clone(), cached.access_order))?;
-        let access_order = self.access.touch(key, Some(previous_order));
-        let cached = self.entries.get_mut(artifact_id)?;
-        cached.access_order = access_order;
+        let cached = self.entries.get(artifact_id)?;
+        self.access.touch_existing(cached.access_order);
         Some(cached.manifest.clone())
     }
 
@@ -12944,6 +13006,21 @@ where
     }
     bytes.truncate(size);
     Ok(bytes)
+}
+
+/// Reads `size` bytes at `offset` of a segment or blob file: on the calling
+/// thread when [`read_resident`] can, in a blocking-pool task otherwise.
+async fn read_file_range(
+    handle: Arc<PersistentFile>,
+    offset: u64,
+    size: u64,
+) -> Result<Vec<u8>, String> {
+    if let Some(bytes) = read_resident(&handle, offset, size).await {
+        return Ok(bytes);
+    }
+    tokio::task::spawn_blocking(move || read_bytes_at(handle.as_std(), offset, size))
+        .await
+        .map_err(|error| format!("failed to join artifact read task: {error}"))?
 }
 
 fn read_bytes_at(file: &std::fs::File, offset: u64, size: u64) -> Result<Vec<u8>, String> {
@@ -18579,6 +18656,93 @@ mod tests {
                 .expect("tolerant read should not error on a miss"),
             None
         );
+    }
+
+    // A group read copies what it can out of the page cache and reads the
+    // rest in one blocking task: blobs too long to copy on the worker, and blobs whose
+    // pages are not resident. Each result has to land on its own manifest
+    // whichever way it was read.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn grouped_reads_return_each_blob_whether_its_pages_are_resident_or_not() {
+        let (_temp_dir, _config, store) = temp_store();
+        let body = |seed: usize, len: usize| -> Vec<u8> {
+            (0..len)
+                .map(|index| ((index + seed) * 31 % 251) as u8)
+                .collect()
+        };
+        let bodies = [
+            body(1, 10_000),
+            body(2, 700 * 1_024),
+            body(3, 3_000),
+            body(4, 300 * 1_024),
+        ];
+        let items: Vec<(String, &[u8])> = bodies
+            .iter()
+            .enumerate()
+            .map(|(index, body)| (format!("blob-{index}"), body.as_slice()))
+            .collect();
+        let items: Vec<(&str, &[u8])> = items
+            .iter()
+            .map(|(key, body)| (key.as_str(), *body))
+            .collect();
+        let manifests: Vec<ArtifactManifest> = store
+            .persist_artifacts_from_bytes_and_replicate(
+                ArtifactProducer::Reapi,
+                "ios",
+                "application/octet-stream",
+                &items,
+            )
+            .await
+            .into_iter()
+            .map(|persisted| persisted.expect("grouped persist should succeed").manifest)
+            .collect();
+        let unreadable = ArtifactManifest {
+            segment_offset: None,
+            ..manifests[0].clone()
+        };
+        let group: Vec<&ArtifactManifest> = manifests[..2]
+            .iter()
+            .chain([&unreadable])
+            .chain(&manifests[2..])
+            .collect();
+        let assert_group_reads = |reads: Vec<Result<Vec<u8>, String>>| {
+            let mut reads = reads.into_iter();
+            for body in &bodies[..2] {
+                assert_eq!(&reads.next().unwrap().expect("readable"), body);
+            }
+            reads
+                .next()
+                .unwrap()
+                .expect_err("a manifest without an offset");
+            for body in &bodies[2..] {
+                assert_eq!(&reads.next().unwrap().expect("readable"), body);
+            }
+            assert!(reads.next().is_none());
+        };
+
+        assert_group_reads(store.read_artifacts_bytes(&group).await);
+
+        // Drop the middle of the segment from the page cache, so the group
+        // holds resident and cold blobs side by side where the kernel obliges.
+        let segment_id = manifests[0].segment_id.as_deref().expect("segment-backed");
+        let segment = std::fs::File::open(store.segment_path(segment_id)).expect("segment exists");
+        rustix::fs::fsync(&segment).expect("sync segment");
+        rustix::fs::fadvise(
+            &segment,
+            manifests[1].segment_offset.expect("segment offset"),
+            std::num::NonZeroU64::new((bodies[1].len() + bodies[2].len()) as u64),
+            rustix::fs::Advice::DontNeed,
+        )
+        .expect("drop cached pages");
+
+        assert_group_reads(store.read_artifacts_bytes(&group).await);
+        for (manifest, body) in manifests.iter().zip(&bodies) {
+            assert_eq!(
+                &store.read_artifact_bytes(manifest).await.expect("readable"),
+                body
+            );
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -13,35 +13,104 @@ use crate::io::PersistentFile;
 
 const READ_CHUNK_BYTES: usize = 512 * 1024;
 
-/// Bytes a runtime worker copies out of the page cache before the reader it is
-/// running yields. A cold chunk hands the worker's queue to another thread,
-/// but a cached one runs on the worker itself, so a caller that loops over
+/// Bytes one task copies out of the page cache between two returns to the
+/// scheduler. A cold chunk leaves the runtime worker for a blocking read, but
+/// a cached one is copied on the worker itself, so a task that loops over
 /// resident bytes without another await would otherwise hold that worker for
 /// as long as the loop runs.
 const CACHED_READ_YIELD_BYTES: usize = 2 * READ_CHUNK_BYTES;
 
-thread_local! {
-    /// Bytes this thread's readers have copied out of the page cache since
-    /// one of them last yielded. The budget belongs to the thread, not to a
-    /// reader: a chunked blob is read through one short reader per chunk, and
-    /// a budget each of them started afresh would never be spent.
-    static CACHED_BYTES_SINCE_YIELD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+/// What the task running on a thread has copied out of the page cache in its
+/// current turn, a stretch of copying that ends with the task yielding.
+#[derive(Clone, Copy)]
+struct CachedReadTurn {
+    task: Option<tokio::task::Id>,
+    /// Bytes admitted in this turn.
+    spent: usize,
+    /// Set once the turn has refused a read: the ticket its refused readers
+    /// wait on. Zero while the turn still admits reads.
+    closed: u64,
+    /// The ticket whose first waiter to resume began this turn.
+    began_after: u64,
 }
 
-/// Charges `bytes` of cached reading to this thread and yields to the
-/// scheduler once it has spent [`CACHED_READ_YIELD_BYTES`].
-async fn yield_after_cached_read(bytes: usize) {
-    let spent = CACHED_BYTES_SINCE_YIELD.with(|spent| {
-        let total = spent.get().saturating_add(bytes);
-        spent.set(if total >= CACHED_READ_YIELD_BYTES {
-            0
-        } else {
-            total
+thread_local! {
+    static CACHED_READ_TURN: std::cell::Cell<CachedReadTurn> = const {
+        std::cell::Cell::new(CachedReadTurn {
+            task: None,
+            spent: 0,
+            closed: 0,
+            began_after: 0,
+        })
+    };
+}
+
+/// Tickets are unique in the process, so a waiter that resumes on another
+/// thread never mistakes that thread's turn for the one it waited on.
+static NEXT_CACHED_READ_TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Waits until the running task may copy `bytes` more out of the page cache
+/// on this thread. A task copies [`CACHED_READ_YIELD_BYTES`] per turn; the
+/// read that would exceed that yields to the scheduler first.
+///
+/// The budget belongs to the task, not to a reader or to the thread:
+///
+/// - A chunked blob is read through one short reader per chunk, and a budget
+///   each of them started afresh would never be spent.
+/// - A task that reads through several futures at once (`buffered`, `join`)
+///   polls them all before it returns to the scheduler. Once the turn is
+///   spent every one of them is refused, and when the task runs again only
+///   the first to resume begins the next turn, so together they copy one
+///   budget per turn and not one each.
+/// - Another task charging the thread means the worker has been back to the
+///   scheduler, so that task starts a turn of its own. Counting every task's
+///   bytes together made a request yield in the middle of its reads for what
+///   the requests before it had copied.
+async fn admit_cached_read(bytes: usize) {
+    loop {
+        let task = tokio::task::try_id();
+        let ticket = CACHED_READ_TURN.with(|cell| {
+            let mut turn = cell.get();
+            if turn.task != task {
+                turn = CachedReadTurn {
+                    task,
+                    spent: 0,
+                    closed: 0,
+                    began_after: 0,
+                };
+            }
+            // A turn always admits its first read, whatever its size.
+            let admitted = turn.closed == 0
+                && (turn.spent == 0 || turn.spent.saturating_add(bytes) <= CACHED_READ_YIELD_BYTES);
+            if admitted {
+                turn.spent = turn.spent.saturating_add(bytes);
+            } else if turn.closed == 0 {
+                turn.closed =
+                    NEXT_CACHED_READ_TICKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            cell.set(turn);
+            (!admitted).then_some(turn.closed)
         });
-        total
-    });
-    if spent >= CACHED_READ_YIELD_BYTES {
+        let Some(ticket) = ticket else {
+            return;
+        };
         tokio::task::yield_now().await;
+        CACHED_READ_TURN.with(|cell| {
+            let turn = cell.get();
+            // The first refused reader to resume begins the next turn. One
+            // that resumes after it, with the same ticket or an older one,
+            // reads on in that turn. Tickets only grow, so this also replaces
+            // what an earlier visit of the task left on a thread it has since
+            // moved back to.
+            if turn.task != task || ticket > turn.began_after {
+                cell.set(CachedReadTurn {
+                    task,
+                    spent: 0,
+                    closed: 0,
+                    began_after: ticket,
+                });
+            }
+        });
     }
 }
 
@@ -87,15 +156,16 @@ impl SegmentReader {
             .min(max_bytes as u64)
             .min(READ_CHUNK_BYTES as u64) as usize;
         let offset = self.offset;
+        // Admitted before the read, so that of several readers one task polls
+        // together the refused ones have copied nothing yet. Dropping this
+        // future at the yield leaves the reader where it was.
+        admit_cached_read(len).await;
         // A chunk that is already in the page cache is copied out on this
         // worker: the kernel refuses that read rather than wait for disk, so
         // only a cold chunk pays the hand-off below. Both reads fill the same
         // allocation, which becomes the caller's chunk.
         let bytes = match read_cached_chunk(&self.handle, offset, len) {
-            Ok(bytes) => {
-                yield_after_cached_read(bytes.len()).await;
-                bytes
-            }
+            Ok(bytes) => bytes,
             Err(buffer) => {
                 let read = || read_chunk_into(self.handle.as_std(), offset, len, buffer);
                 match tokio::runtime::Handle::current().runtime_flavor() {
@@ -116,7 +186,7 @@ impl SegmentReader {
     /// Hands out the next chunk of the range without reading it, for a
     /// caller that reads it into its own buffer ([`FileChunk::read_into`]).
     /// That read may run on a runtime worker, so the chunk is charged to the
-    /// thread's cached-read budget here, where the reader can still yield.
+    /// task's cached-read budget here, where the reader can still yield.
     pub async fn next_file_chunk(&mut self, max_bytes: usize) -> io::Result<Option<FileChunk>> {
         if max_bytes == 0 {
             return Err(io::Error::new(
@@ -138,7 +208,7 @@ impl SegmentReader {
             .min(READ_CHUNK_BYTES as u64) as usize;
         // Yield before the range advances, so a caller that drops this
         // future at the yield and asks again is handed the same chunk.
-        yield_after_cached_read(len).await;
+        admit_cached_read(len).await;
         let chunk = FileChunk {
             handle: self.handle.clone(),
             offset: self.offset,
@@ -148,6 +218,28 @@ impl SegmentReader {
         self.remaining -= len as u64;
         Ok(Some(chunk))
     }
+}
+
+/// Longest range [`read_resident`] copies on the calling thread.
+///
+/// Below it the hand-off to the blocking pool (waking and parking a thread)
+/// costs more than the copy it moves off the worker. Above it the hand-off is
+/// small next to the copy, and a worker cannot be preempted in the middle of
+/// one the way a blocking thread can, so requests queued behind it wait
+/// longer.
+const RESIDENT_READ_MAX_BYTES: usize = 64 * 1024;
+
+/// Reads `len` bytes at `offset` on the calling thread when they are all in
+/// the page cache, and `None` when the caller's blocking read has to: for a
+/// range that is cold, partly cold or past the end of the file, and for one
+/// longer than [`RESIDENT_READ_MAX_BYTES`].
+pub(crate) async fn read_resident(file: &PersistentFile, offset: u64, len: u64) -> Option<Vec<u8>> {
+    if len > RESIDENT_READ_MAX_BYTES as u64 {
+        return None;
+    }
+    let len = len as usize;
+    admit_cached_read(len).await;
+    read_cached_chunk(file, offset, len).ok()
 }
 
 /// One chunk of a file-backed range that has not been read yet. Whoever
@@ -357,9 +449,19 @@ unsafe fn read_cached(file: &PersistentFile, offset: u64, dst: *mut u8, len: usi
     if CACHED_READS_UNSUPPORTED.load(Ordering::Relaxed) || file.cached_reads_unsupported() {
         return false;
     }
+    // The range has to end within the largest file offset. The kernel answers
+    // one that does not with `EINVAL`, which below would be taken for a kernel
+    // without the flag and turn cached reads off for the whole process.
     let Ok(file_offset) = libc::off_t::try_from(offset) else {
         return false;
     };
+    if libc::off_t::try_from(len)
+        .ok()
+        .and_then(|len| file_offset.checked_add(len))
+        .is_none()
+    {
+        return false;
+    }
     let iov = libc::iovec {
         iov_base: dst.cast(),
         iov_len: len,
@@ -672,6 +774,253 @@ mod tests {
             bytes.len(),
             polls.load(std::sync::atomic::Ordering::Relaxed)
         );
+    }
+
+    /// Counts the turns another task gets while `read` runs. On a
+    /// single-threaded runtime that task runs only when the reading one
+    /// yields.
+    #[cfg(target_os = "linux")]
+    async fn turns_of_another_task_during(read: impl Future<Output = ()>) -> usize {
+        let turns = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let other_task = tokio::spawn({
+            let turns = turns.clone();
+            async move {
+                loop {
+                    turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    tokio::task::yield_now().await;
+                }
+            }
+        });
+        read.await;
+        other_task.abort();
+        turns.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    // The kernel may drop a page between the write and the read, so a range
+    // that should be resident may still come back `None`; what is returned
+    // is always the whole range.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn resident_reads_return_the_whole_range_or_nothing() {
+        let bytes = patterned(2 * READ_CHUNK_BYTES + 1_234);
+        let (_directory, file) = persistent_file(&bytes).await;
+        if !cached_reads_are_supported(&file) {
+            return;
+        }
+
+        let mut resident = 0;
+        for (start, len) in [
+            (0, 1),
+            (4_099, 10_000),
+            (777, RESIDENT_READ_MAX_BYTES),
+            (17, 0),
+        ] {
+            if let Some(read) = read_resident(&file, start as u64, len as u64).await {
+                assert_eq!(read, bytes[start..start + len]);
+                resident += 1;
+            }
+        }
+        assert!(resident > 0, "no range of a file just written was resident");
+
+        // Longer than the limit, and past the end of the file: the blocking
+        // read's to do and to report.
+        assert_eq!(
+            read_resident(&file, 0, RESIDENT_READ_MAX_BYTES as u64 + 1).await,
+            None
+        );
+        assert_eq!(
+            read_resident(&file, bytes.len() as u64 - 100, 4_096).await,
+            None
+        );
+
+        drop_cached_pages(&file, 4 * 4_096, 4 * 4_096);
+        if let Some(read) = read_resident(&file, 0, RESIDENT_READ_MAX_BYTES as u64).await {
+            assert_eq!(read, bytes[..RESIDENT_READ_MAX_BYTES]);
+        }
+    }
+
+    // A range that ends past the largest file offset is refused before the
+    // kernel sees it. The kernel's own refusal reads as a kernel without
+    // page-cache-only reads, which turns them off for the whole process.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_range_past_the_largest_offset_leaves_cached_reads_on() {
+        let (_directory, file) = persistent_file(&patterned(4_096)).await;
+        if !cached_reads_are_supported(&file) {
+            return;
+        }
+
+        assert!(read_cached_chunk(&file, i64::MAX as u64 - 10, 100).is_err());
+        assert!(read_cached_chunk(&file, u64::MAX - 10, 100).is_err());
+        assert!(
+            read_cached_chunk(&file, 0, 1).is_ok(),
+            "a resident byte is still read from the page cache"
+        );
+    }
+
+    // A batch read copies many small resident blobs with nothing else to
+    // await in between.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn resident_reads_yield_to_other_tasks() {
+        const BLOB_BYTES: usize = 4 * 1_024;
+        let bytes = patterned(8 * CACHED_READ_YIELD_BYTES);
+        let (_directory, file) = persistent_file(&bytes).await;
+        if !cached_reads_are_supported(&file) {
+            return;
+        }
+
+        let turns = turns_of_another_task_during(async {
+            for offset in (0..bytes.len()).step_by(BLOB_BYTES) {
+                if let Some(read) = read_resident(&file, offset as u64, BLOB_BYTES as u64).await {
+                    assert_eq!(read, bytes[offset..offset + BLOB_BYTES]);
+                }
+            }
+        })
+        .await;
+
+        // One turn per budget, less the one the last budget does not need.
+        assert!(
+            turns >= 7,
+            "reading {} bytes let the other task run only {turns} times",
+            bytes.len()
+        );
+    }
+
+    // A request reads its blobs through several futures at once, and a task
+    // polls all of them before it returns to the scheduler. They share the
+    // task's budget: a budget each would let one poll copy sixteen of them.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn concurrent_reads_of_one_task_share_its_budget() {
+        use futures_util::StreamExt as _;
+
+        const CONCURRENCY: usize = 16;
+        const BLOB_BYTES: usize = RESIDENT_READ_MAX_BYTES;
+        const BLOBS: usize = 16 * CACHED_READ_YIELD_BYTES / BLOB_BYTES;
+        let bytes = patterned(BLOBS * BLOB_BYTES);
+        let (_directory, file) = persistent_file(&bytes).await;
+        if !cached_reads_are_supported(&file) {
+            return;
+        }
+
+        let turns = turns_of_another_task_during(async {
+            let reads: Vec<_> = futures_util::stream::iter(0..BLOBS)
+                .map(|blob| {
+                    let file = file.clone();
+                    async move {
+                        let offset = blob * BLOB_BYTES;
+                        read_resident(&file, offset as u64, BLOB_BYTES as u64)
+                            .await
+                            .map(|read| (offset, read))
+                    }
+                })
+                .buffered(CONCURRENCY)
+                .collect()
+                .await;
+            for (offset, read) in reads.into_iter().flatten() {
+                assert_eq!(read, bytes[offset..offset + BLOB_BYTES]);
+            }
+        })
+        .await;
+
+        assert!(
+            turns >= 15,
+            "reading sixteen budgets let the other task run only {turns} times"
+        );
+    }
+
+    /// Whether the read is admitted when first polled, which one that has to
+    /// yield first is not.
+    #[cfg(target_os = "linux")]
+    async fn admitted_without_yielding(file: &PersistentFile, offset: usize) -> bool {
+        let mut read = std::pin::pin!(read_resident(
+            file,
+            offset as u64,
+            RESIDENT_READ_MAX_BYTES as u64
+        ));
+        std::future::poll_fn(|cx| Poll::Ready(read.as_mut().poll(cx).is_ready())).await
+    }
+
+    // The budget is a task's: what the task before it copied on the thread
+    // does not count against it, and what its own readers copied does.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_task_yields_for_its_own_cached_bytes_only() {
+        const READS_PER_TURN: usize = CACHED_READ_YIELD_BYTES / RESIDENT_READ_MAX_BYTES;
+        let (_directory, file) = persistent_file(&patterned(RESIDENT_READ_MAX_BYTES)).await;
+        if !cached_reads_are_supported(&file) {
+            return;
+        }
+
+        for _ in 0..2 {
+            let file = file.clone();
+            let admitted = tokio::spawn(async move {
+                let mut admitted = Vec::new();
+                for _ in 0..READS_PER_TURN {
+                    admitted.push(admitted_without_yielding(&file, 0).await);
+                }
+                admitted
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                admitted, [true; READS_PER_TURN],
+                "each task reads a budget of its own before it yields"
+            );
+        }
+
+        let over_budget = tokio::spawn(async move {
+            for _ in 0..READS_PER_TURN {
+                admitted_without_yielding(&file, 0).await;
+            }
+            admitted_without_yielding(&file, 0).await
+        })
+        .await
+        .unwrap();
+        assert!(!over_budget, "the read past the task's budget yields first");
+    }
+
+    // On a multi-threaded runtime tasks move between workers in the middle
+    // of a read. Whatever a task finds on the thread it resumes on, every
+    // read is admitted in the end and returns its own range.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_tasks_finish_their_reads_on_any_worker() {
+        use futures_util::StreamExt as _;
+
+        const BLOBS: usize = 32;
+        let bytes = Arc::new(patterned(BLOBS * READ_CHUNK_BYTES));
+        let (_directory, file) = persistent_file(&bytes).await;
+
+        let mut tasks = tokio::task::JoinSet::new();
+        for task in 0..16 {
+            let (file, bytes) = (file.clone(), bytes.clone());
+            tasks.spawn(async move {
+                let reads: Vec<_> = futures_util::stream::iter(0..BLOBS)
+                    .map(|blob| {
+                        let file = file.clone();
+                        async move {
+                            let offset = (blob + task) % BLOBS * READ_CHUNK_BYTES;
+                            let mut reader =
+                                SegmentReader::new(file, offset as u64, READ_CHUNK_BYTES as u64);
+                            (offset, reader.read_chunk_owned(READ_CHUNK_BYTES).await)
+                        }
+                    })
+                    .buffered(8)
+                    .collect()
+                    .await;
+                for (offset, read) in reads {
+                    assert_eq!(read.unwrap(), bytes[offset..offset + READ_CHUNK_BYTES]);
+                }
+            });
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(60), async {
+            while let Some(task) = tasks.join_next().await {
+                task.unwrap();
+            }
+        })
+        .await
+        .expect("every task finishes its reads");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

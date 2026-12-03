@@ -3884,21 +3884,31 @@ where
     if let Some(budget) = materialization_budget {
         budget.claim(manifest.size, label)?;
     }
-    let bytes = read_manifest_bytes(state, &manifest)
-        .await
-        .map_err(|error| {
-            state
-                .metrics
-                .record_artifact_read(ArtifactProducer::Reapi, "error", 0);
-            Status::internal(format!("failed to load {label}: {error}"))
-        })?;
-    let decoded = T::decode(bytes.as_slice()).map_err(|error| {
+    // An inline value (every action result of ordinary size) is decoded from
+    // the bytes RocksDB holds; only a file-backed one is read into a vector.
+    let read = if manifest.inline {
+        state
+            .store
+            .read_inline_artifact_with(&manifest, |bytes| (bytes.len(), T::decode(bytes)))
+            .await
+    } else {
+        read_manifest_bytes(state, &manifest)
+            .await
+            .map(|bytes| (bytes.len(), T::decode(bytes.as_slice())))
+    };
+    let (len, decoded) = read.map_err(|error| {
+        state
+            .metrics
+            .record_artifact_read(ArtifactProducer::Reapi, "error", 0);
+        Status::internal(format!("failed to load {label}: {error}"))
+    })?;
+    let decoded = decoded.map_err(|error| {
         state
             .metrics
             .record_artifact_read(ArtifactProducer::Reapi, "error", 0);
         Status::internal(format!("failed to decode {label}: {error}"))
     })?;
-    Ok((bytes.len() as u64, decoded))
+    Ok((len as u64, decoded))
 }
 
 /// One blob of an action-result inline read. This existing helper shares the
@@ -3958,12 +3968,15 @@ async fn batch_read_one(
 /// One `BatchReadBlobs` item: its bytes, a miss, or the item's failure.
 type BlobRead = Result<Option<Vec<u8>>, Status>;
 
-/// Blobs read per blocking-pool task by [`batch_read_many_atomic`].
+/// Blobs [`batch_read_many_atomic`] reads together. The ones a group cannot
+/// copy out of the page cache on the request's own thread share one
+/// blocking-pool task.
 const BATCH_READ_GROUP_ITEMS: usize = 8;
 /// Read groups of one `BatchReadBlobs` request in flight at once: the same
 /// 16 concurrent reads the per-blob path allows, so a cold batch keeps as
-/// many reads in flight while a warm one pays one blocking-pool hand-off per
-/// group instead of per blob.
+/// many reads in flight for one blocking-pool hand-off per group instead of
+/// per blob. A warm batch hands nothing off, and its groups run one after
+/// another on the request's thread.
 const BATCH_READ_GROUP_CONCURRENCY: usize = 16;
 
 /// Digests one `BatchReadBlobs` manifest lookup resolves under a single
@@ -3981,8 +3994,8 @@ const BATCH_READ_LOOKUP_DIGESTS: usize = 1024;
 /// until the response was read, which is how a build probing an evicted
 /// cache filled the pool with reservations for bytes it never received.
 ///
-/// Direct blobs are read in groups, one blocking-pool task per group instead
-/// of one per blob; chunked blobs are reassembled from their recipe. A direct
+/// Direct blobs are read in groups, with at most one blocking-pool task per
+/// group instead of one per blob; chunked blobs are reassembled from their recipe. A direct
 /// read that fails (for example a blob relocated by a concurrent promotion)
 /// falls back to the per-blob serving read, so answers are unchanged.
 async fn batch_read_many_atomic<'a>(

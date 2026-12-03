@@ -1,4 +1,11 @@
-use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FailpointName {
@@ -66,11 +73,18 @@ struct FailpointBehavior {
 
 #[derive(Default)]
 pub struct FailpointSet {
+    /// Whether a failpoint was ever set. Every read and write passes several
+    /// failpoints, and only tests set one, so a set that never had one
+    /// answers from this flag instead of taking a lock all requests share.
+    armed: AtomicBool,
     behaviors: Mutex<BTreeMap<FailpointName, FailpointBehavior>>,
 }
 
 impl FailpointSet {
     pub async fn hit(&self, name: FailpointName) -> Result<(), String> {
+        if !self.armed.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let action = {
             let mut behaviors = self
                 .behaviors
@@ -115,6 +129,9 @@ impl FailpointSet {
     /// Blocking-context counterpart of [`Self::hit`] for failpoints on code
     /// that runs on the blocking pool (no async runtime to sleep on).
     pub fn hit_blocking(&self, name: FailpointName) -> Result<(), String> {
+        if !self.armed.load(Ordering::Acquire) {
+            return Ok(());
+        }
         let action = {
             let mut behaviors = self
                 .behaviors
@@ -186,5 +203,6 @@ impl FailpointSet {
                     remaining_hits,
                 },
             );
+        self.armed.store(true, Ordering::Release);
     }
 }
