@@ -11,6 +11,8 @@ defmodule LuftServer.Application do
       migrate()
     end
 
+    LuftServer.JobFailures.attach()
+
     children =
       [
         LuftServer.Repo,
