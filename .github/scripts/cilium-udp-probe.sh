@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Sends UDP between every pair of Ready Cilium nodes and prints each
 # "<from> -> <to>" pair whose datagrams never arrived. Exits 1 if there is
-# any, or if the probe could not run on a node. Two modes:
+# any, or if the probe could not run on a node. Only those results go to
+# stdout, which callers compare across runs; progress goes to stderr.
+# Two modes:
 #
 #   wg-port    Host network, port 51871, small datagrams. Proves WireGuard's
 #              port is open between every pair, in both directions, before
@@ -173,7 +175,7 @@ done
 # nodes.txt: every Ready node, with its listener's address or none.
 join -a 1 "$work/ready.txt" "$work/joined.txt" | awk '{ print $1, $3 }' > "$work/nodes.txt"
 mapfile -t PEERS < <(awk '{ print $1, $3 }' "$work/joined.txt")
-echo "Probing $MODE UDP between $(wc -l < "$work/joined.txt") of $(wc -l < "$work/ready.txt") Ready nodes"
+echo "Probing $MODE UDP between $(wc -l < "$work/joined.txt") of $(wc -l < "$work/ready.txt") Ready nodes" >&2
 
 while read -r node pod _; do
   timeout 60 kubectl -n kube-system exec "$pod" -- \
@@ -192,8 +194,8 @@ while read -r node pod _; do
   fi
 done < "$work/joined.txt"
 if [ "$MODE" = "full-size" ]; then
-  echo "Datagram sizes sent (route MTU minus 28):"
-  cat "$work"/send-*.txt | awk '$1 == "SIZE" { print $3 }' | sort -n | uniq -c
+  echo "Datagram sizes sent (route MTU minus 28):" >&2
+  cat "$work"/send-*.txt | awk '$1 == "SIZE" { print $3 }' | sort -n | uniq -c >&2
 fi
 
 analyze "$work"
