@@ -25692,6 +25692,14 @@ paths:
             type: integer
             x-struct:
             x-validate:
+        - description: 'A connection a reverse forward announced (`GET .../ports/:port/listen`): carries that connection a guest process made instead of dialing the port. Each is claimed once.'
+          in: query
+          name: connection
+          required: false
+          schema:
+            type: string
+            x-struct:
+            x-validate:
       responses:
         '101':
           description: The WebSocket carrying the connection
@@ -25759,6 +25767,107 @@ paths:
                 $ref: '#/components/schemas/SandboxError'
           description: The sandbox node did not answer in time
       summary: Forward a TCP connection to a port in a sandbox.
+      tags:
+        - Sandboxes
+  /api/accounts/{account_handle}/sandboxes/{sandbox_id}/ports/{port}/listen:
+    get:
+      callbacks: {}
+      description: "A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{\"type\":\"listening\"}` once, then `{\"type\":\"connection\",\"id\":…}` for each connection a process in the sandbox makes, or `{\"type\":\"error\",\"error\":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`."
+      operationId: listenSandboxPort
+      parameters:
+        - description: The account handle.
+          in: path
+          name: account_handle
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The sandbox identifier.
+          in: path
+          name: sandbox_id
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+        - description: The guest port to listen on.
+          in: path
+          name: port
+          required: true
+          schema:
+            maximum: 65535
+            minimum: 1
+            type: integer
+            x-struct:
+            x-validate:
+      responses:
+        '101':
+          description: The WebSocket carrying the reverse forward's announcements
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox forwards no ports (`ports_unsupported`)
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: Forbidden
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox was not found
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox is not in a state that allows the operation
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+          headers:
+            retry-after:
+              description: Whole seconds to wait before retrying.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+            x-tuist-throttle-reason:
+              description: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+              schema:
+                type: string
+                x-struct:
+                x-validate:
+              style: simple
+        '502':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node rejected the operation
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: No sandbox node is available
+        '504':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SandboxError'
+          description: The sandbox node did not answer in time
+      summary: Forward connections from a port in a sandbox back to the caller.
       tags:
         - Sandboxes
   /api/accounts/{account_handle}/runners/jobs/{workflow_job_id}:
