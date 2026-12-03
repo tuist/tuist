@@ -18,6 +18,7 @@ defmodule LuftServer.Application do
         LuftServer.Repo,
         {DNSCluster, query: Application.get_env(:luft_server, :dns_cluster_query) || :ignore},
         {Phoenix.PubSub, name: LuftServer.PubSub},
+        LuftServer.Tuist.ScopeCache,
         LuftServer.Lounges.Presence,
         LuftServer.Threads.Clients,
         {Oban, Application.fetch_env!(:luft_server, Oban)},

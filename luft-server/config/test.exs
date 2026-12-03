@@ -31,7 +31,9 @@ config :luft_server,
   mcp_req_options: [plug: {Req.Test, LuftServer.MCPServers}],
   chatgpt_client_id: "test-chatgpt-client",
   # Each test stubs its own provider; a node-wide cache would leak between them.
-  cache_provider_metadata: false
+  cache_provider_metadata: false,
+  # Each test stubs its own Tuist answers; `Tuist.ScopeTest` turns the cache on.
+  scope_cache_ttl_ms: 0
 
 config :phoenix, :plug_init_mode, :runtime
 config :luft_server, migrate_on_boot: false
