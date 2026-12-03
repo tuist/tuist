@@ -4989,3 +4989,59 @@ fn live_refreshes_reach_the_edge_while_refresh_tokens_stay_scrubbed() {
     assert!(profile.get("refresh").is_none() && profile.get("access").is_none());
     assert!(!out.to_string().contains("refresh-1"));
 }
+
+#[test]
+fn failure_matches_a_new_clients_envelope() {
+    // Swift decodes `view` strictly before it reads `error`, so a field the
+    // constant lacks turns every bridge failure into a decoding error.
+    let failure: Value = serde_json::from_str(crate::bridge::FAILURE).unwrap();
+    let fresh: Value =
+        serde_json::from_str(&MobileClient::new().read_error("Native bridge failed")).unwrap();
+    assert_eq!(failure, fresh);
+}
+
+#[test]
+fn a_panicked_operation_does_not_disable_the_bridge() {
+    use std::sync::{Arc, Mutex};
+
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let id = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let client = Arc::new(Mutex::new(c));
+    let holder = client.clone();
+    let panicked = std::thread::spawn(move || {
+        let _guard = holder.lock().unwrap();
+        panic!("an operation panicked while holding the client");
+    })
+    .join();
+    assert!(panicked.is_err() && client.is_poisoned());
+
+    let request = json!({"operation":"snapshot","args":{}}).to_string();
+    let after: Value =
+        serde_json::from_str(&crate::bridge::dispatch(&client, &request, &mut h)).unwrap();
+
+    // The recovered client reads the vault from the host again.
+    assert!(after.get("error").is_none(), "{after}");
+    assert_eq!(after["view"]["active_profile_id"], id.as_str(), "{after}");
+    assert!(!client.is_poisoned());
+}
+
+#[test]
+fn a_socket_without_a_stored_thread_keeps_the_active_profiles_store() {
+    let (mut c, mut h) = (MobileClient::new(), Fake::default());
+    let other = login(&mut c, &mut h, "https://one.test", 1, i64::MAX);
+    let active = login(&mut c, &mut h, "https://two.test", 2, i64::MAX);
+    let cached = call(&mut c, &mut h, "cached_threads", json!({}));
+    assert!(cached.get("error").is_none(), "{cached}");
+    assert_eq!(c.store.as_ref().map(|(profile, _)| profile), Some(&active));
+
+    // Settings follows another profile's AI subscriptions while the active
+    // profile's inbox stays open.
+    let plan = call(
+        &mut c,
+        &mut h,
+        "live_connect",
+        json!({"id":crate::live::AI_SUBSCRIPTIONS,"socket":"a","profile_id":other}),
+    );
+    assert!(plan.get("error").is_none(), "{plan}");
+    assert_eq!(c.store.as_ref().map(|(profile, _)| profile), Some(&active));
+}

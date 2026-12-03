@@ -466,8 +466,12 @@ impl MobileClient {
                 // A thread syncs from the revision the store has, so the
                 // server sends only what changed since; without a store it
                 // reloads on each change, as before.
-                let sync = match self.store(index, host) {
-                    Ok(store) if is_uuid(id) => Some(store.revision(id)?),
+                // Only a thread has a stored revision. `inbox` and
+                // `ai_subscriptions` must not open a store: there is one open
+                // store, so opening another profile's closes the active one
+                // and supersedes its in-flight reads.
+                let sync = match is_uuid(id).then(|| self.store(index, host)) {
+                    Some(Ok(store)) => Some(store.revision(id)?),
                     _ => None,
                 };
                 self.live
