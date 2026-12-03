@@ -114,12 +114,18 @@ for name, ip in peers:
         continue
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     size = 512  # room for the header with any node name (at most 253 bytes)
-    if mode == "full-size":
-        s.setsockopt(socket.IPPROTO_IP, 10, 2)  # IP_MTU_DISCOVER = IP_PMTUDISC_DO
-        s.connect((ip, port))
-        size = min(s.getsockopt(socket.IPPROTO_IP, 14) - 28, 65507)  # IP_MTU minus IPv4 and UDP headers
-    else:
-        s.connect((ip, port))
+    # A peer this host has no route to (EHOSTUNREACH) is that pair failing,
+    # not the whole probe: say so and keep probing the others.
+    try:
+        if mode == "full-size":
+            s.setsockopt(socket.IPPROTO_IP, 10, 2)  # IP_MTU_DISCOVER = IP_PMTUDISC_DO
+            s.connect((ip, port))
+            size = min(s.getsockopt(socket.IPPROTO_IP, 14) - 28, 65507)  # IP_MTU minus IPv4 and UDP headers
+        else:
+            s.connect((ip, port))
+    except OSError as e:
+        print("SENDFAIL", name, ip, e, flush=True)
+        continue
     head = ("tuist-udp-probe %s %d " % (me, size)).encode()
     socks.append((name, s, head + b"x" * (size - len(head))))
     print("SIZE", name, size, flush=True)

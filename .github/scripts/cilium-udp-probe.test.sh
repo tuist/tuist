@@ -67,13 +67,20 @@ for mode in wg-port full-size; do
   python3 -u "$work/listener.py" "$port" > "$work/heard-$mode.txt" 2>&1 &
   pid=$!
   sleep 1
-  python3 "$work/sender.py" "$long" "$port" "$mode" "$long 127.0.0.1" "peer 127.0.0.1" > /dev/null 2>&1 || true
+  # "dead" cannot be connected to; the sender must still reach the peer after it.
+  python3 "$work/sender.py" "$long" "$port" "$mode" "$long 127.0.0.1" "dead 256.0.0.1" "peer 127.0.0.1" > "$work/sent-$mode.txt" 2>&1 || true
   sleep 1
   kill "$pid" 2>/dev/null || true
   if grep -qx "HEARD $long" "$work/heard-$mode.txt"; then
     echo "ok   $mode datagram from a long node name is accepted"
   else
     echo "FAIL $mode datagram from a long node name is accepted:"; cat "$work/heard-$mode.txt"
+    fail=1
+  fi
+  if grep -q "^SENDFAIL dead 256.0.0.1 " "$work/sent-$mode.txt"; then
+    echo "ok   $mode unreachable peer is reported, not fatal"
+  else
+    echo "FAIL $mode unreachable peer is reported, not fatal:"; cat "$work/sent-$mode.txt"
     fail=1
   fi
 done
