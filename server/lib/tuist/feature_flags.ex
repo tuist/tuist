@@ -475,6 +475,24 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the server dials a Mac's VNC and sandbox port relays only at the
+  address it derives (`Tuist.Environment.macos_relay_host/1`, the fixed relay
+  ports) rather than the address the host reports. On by default; the flag is
+  a kill switch, not an opt-in: enabling `macos_relay_derived_address_kill_switch`
+  (via /ops/flags, no deploy) goes back to dialing what the host reports,
+  which lets a compromised host point the server at anything its pod
+  reaches, so use it only to restore relays the derivation broke. Both modes
+  log a host whose report differs from the derived address.
+  """
+  def macos_relay_derived_address_enabled?(flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :macos_relay_derived_address,
+      nil,
+      not flag_enabled?(:macos_relay_derived_address_kill_switch, nil, flags)
+    )
+  end
+
+  @doc """
   Whether the Cloudflare Turnstile signup gate is active. The env-var
   toggle (`TUIST_TURNSTILE_ENABLED`) still decides which environments
   render the widget at all; the flag on top is a kill switch, not an

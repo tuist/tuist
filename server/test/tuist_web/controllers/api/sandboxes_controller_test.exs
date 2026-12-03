@@ -1758,6 +1758,15 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   end
 
   describe "port forwarding" do
+    setup do
+      stub(System, :get_env, fn
+        "TUIST_MACOS_EGRESS_NAMESPACE", _default -> "tailscale-operator"
+        name, default -> Mimic.call_original(System, :get_env, [name, default])
+      end)
+
+      :ok
+    end
+
     defp websocket(conn) do
       %{conn | host: "www.example.com", req_headers: [{"host", "www.example.com"} | conn.req_headers]}
       |> put_req_header("connection", "upgrade")
@@ -1836,6 +1845,57 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> websocket()
                |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/3200/connect?session=../x")
                |> json_response(:not_found)
+    end
+
+    test "dials the Mac's egress Service, never an address the node reports", %{account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+      # A compromised host answers with an address inside the server pod's
+      # network (Postgres, Redis, a sidecar on loopback).
+      expect(Nodes, :call, fn "node-a", "open_port", _args, _opts ->
+        {:ok, %{"relay_host" => "127.0.0.1", "relay_port" => 5432}}
+      end)
+
+      assert {:ok, %{relay_host: "node-a.tailscale-operator.svc.cluster.local", relay_port: 5910}} =
+               Sandboxes.open_port(sandbox, 3200)
+
+      expect(Nodes, :call, fn "node-a", "open_reverse_port", _args, _opts ->
+        {:ok, %{"relay_host" => "127.0.0.1", "relay_port" => 5432}}
+      end)
+
+      assert {:ok, %{relay_host: "node-a.tailscale-operator.svc.cluster.local", relay_port: 5910}} =
+               Sandboxes.open_reverse_port(sandbox, 3200)
+    end
+
+    test "the kill switch dials the address the node reports again", %{account: account} do
+      stub(Tuist.FeatureFlags, :macos_relay_derived_address_enabled?, fn -> false end)
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+      expect(Nodes, :call, fn "node-a", "open_port", _args, _opts ->
+        {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800}}
+      end)
+
+      {result, log} = with_log(fn -> Sandboxes.open_port(sandbox, 3200) end)
+
+      assert {:ok, %{relay_host: "10.0.0.5", relay_port: 7800}} = result
+
+      assert log =~
+               ~s(node node-a reported port relay "10.0.0.5":7800, derived "node-a.tailscale-operator.svc.cluster.local":5910, dialing the reported one)
+    end
+
+    test "forwards no ports without the egress namespace", %{account: account} do
+      stub(System, :get_env, fn
+        "TUIST_MACOS_EGRESS_NAMESPACE", default -> default
+        name, default -> Mimic.call_original(System, :get_env, [name, default])
+      end)
+
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      reject(&Nodes.call/4)
+
+      assert {:error, :ports_unsupported} = Sandboxes.open_port(sandbox, 3200)
     end
 
     test "a Linux sandbox forwards no ports", %{conn: conn, account: account} do

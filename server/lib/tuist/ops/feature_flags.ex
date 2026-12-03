@@ -69,6 +69,8 @@ defmodule Tuist.Ops.FeatureFlags do
     {:build_entities_kill_switch, "global", "Enabling stops build inventories for every project."},
     {:kura_rollout_orchestration_kill_switch, "global", "Enabling stops Kura rollout orchestration."},
     {:turnstile_kill_switch, "global", "Enabling disables Turnstile; environment configuration still applies."},
+    {:macos_relay_derived_address_kill_switch, "global",
+     "Enabling makes the server dial the VNC and sandbox port relay address a Mac reports instead of its egress Service; reopens the relay pivot."},
     {:public_page_challenge_kill_switch, "global",
      "Enabling disables public-page challenges; environment configuration still applies."},
     {:runner_pod_reconciliation_paused, "global", "Enabling pauses runner pod reconciliation."}
@@ -110,12 +112,14 @@ defmodule Tuist.Ops.FeatureFlags do
     build_entities: {FeatureFlags, :build_entities_enabled?},
     kura_rollout_orchestration_kill_switch: {FeatureFlags, :kura_rollout_orchestration_enabled?},
     turnstile_kill_switch: {FeatureFlags, :turnstile_enabled?},
+    macos_relay_derived_address_kill_switch: {FeatureFlags, :macos_relay_derived_address_enabled?},
     public_page_challenge_kill_switch: {FeatureFlags, :public_page_challenge_enabled?}
   }
   @effective_names %{
     runner_concurrency_growth_paused: :runner_concurrency_growth,
     kura_rollout_orchestration_kill_switch: :kura_rollout_orchestration,
     turnstile_kill_switch: :turnstile,
+    macos_relay_derived_address_kill_switch: :macos_relay_derived_address,
     public_page_challenge_kill_switch: :public_page_challenge
   }
 

@@ -785,7 +785,8 @@ defmodule TuistWeb.API.SandboxesController do
 
       case opened do
         {:ok, relay} ->
-          if is_nil(connection), do: log_guest_command(conn, sandbox, "port #{port} forward")
+          if is_nil(connection),
+            do: log_guest_command(conn, sandbox, "port #{port} forward through #{relay.relay_host}:#{relay.relay_port}")
 
           conn
           |> put_port_session(relay)
@@ -836,7 +837,7 @@ defmodule TuistWeb.API.SandboxesController do
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
       case Sandboxes.open_reverse_port(sandbox, port) do
         {:ok, relay} ->
-          log_guest_command(conn, sandbox, "port #{port} reverse forward")
+          log_guest_command(conn, sandbox, "port #{port} reverse forward through #{relay.relay_host}:#{relay.relay_port}")
 
           conn
           |> WebSockAdapter.upgrade(TuistWeb.SandboxPortWebSock, %{sandbox: sandbox, port: port, relay: relay},

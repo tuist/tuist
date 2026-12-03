@@ -77,6 +77,8 @@ defmodule Tuist.Sandboxes do
   @exec_default_timeout_ms 60_000
   # The caller dials the node's port relay right after `open_port/2`.
   @port_ticket_ttl_seconds 60
+  # `SandboxPortRelayPort` in infra/cluster-api-provider-tuist.
+  @port_relay_port 5910
   @exec_max_timeout_ms 600_000
   # sandboxd ends an exec `timeout_ms` plus 10 s after it starts, then
   # takes up to 5 s more to kill the guest process (a macOS host 5 s in
@@ -2292,9 +2294,16 @@ defmodule Tuist.Sandboxes do
         expires_at_ms: DateTime.to_unix(expires_at, :millisecond)
       })
 
+    # The node's answer names an address too, but the server dials only the
+    # node's own egress Service at the fixed relay port
+    # (`Tuist.Environment.macos_relay_host/1`), unless the kill switch
+    # (`FeatureFlags.macos_relay_derived_address_enabled?/1`) is on.
+    derived? = Tuist.FeatureFlags.macos_relay_derived_address_enabled?()
+
     with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
-         {:ok, %{"relay_host" => host, "relay_port" => relay_port} = answer} when is_binary(host) and host != "" <-
-           node_call(running, op, args, []) do
+         {:ok, derived_host} <- port_relay_host(node_name, derived?),
+         {:ok, %{"relay_host" => reported, "relay_port" => reported_port} = answer} <- node_call(running, op, args, []),
+         {:ok, host, relay_port} <- port_relay_target(node_name, derived?, derived_host, reported, reported_port) do
       record_activity(running)
 
       # A host that predates sessions leaves `session` out and carries raw
@@ -2310,6 +2319,28 @@ defmodule Tuist.Sandboxes do
       {:error, "port forwarding is not enabled" <> _} -> {:error, :ports_unsupported}
       {:error, "the connection is gone" <> _} -> {:error, :connection_gone}
       {:error, reason} -> {:error, reason}
+    end
+  end
+
+  defp port_relay_host(node_name, derived?) do
+    case Tuist.Environment.macos_relay_host(node_name) do
+      nil when derived? -> {:error, :ports_unsupported}
+      host -> {:ok, host}
+    end
+  end
+
+  defp port_relay_target(node_name, derived?, derived_host, reported_host, reported_port) do
+    if {reported_host, reported_port} != {derived_host, @port_relay_port} do
+      Logger.warning(
+        "sandboxes: node #{node_name} reported port relay #{inspect(reported_host)}:#{inspect(reported_port)}, " <>
+          "derived #{inspect(derived_host)}:#{@port_relay_port}, dialing the #{if derived?, do: "derived", else: "reported"} one"
+      )
+    end
+
+    cond do
+      derived? -> {:ok, derived_host, @port_relay_port}
+      is_binary(reported_host) and reported_host != "" -> {:ok, reported_host, reported_port}
+      true -> {:error, :ports_unsupported}
     end
   end
 

@@ -365,8 +365,14 @@ serve-sim on 3200. With `--sandbox-port-relay-port` set, the host listens on
 sends its SHA-256 with `open_port {sandbox_id, port, ticket_sha256,
 expires_at_ms}`; the host resumes a paused sandbox, keeps only the hash (for at
 most five minutes) and answers with the relay address, under `--vnc-relay-host`
-when set, so the server dials it through the per-Mac egress Service like the
-VNC relay. The CAPI operator renders the flag with port 5910
+when set. The server ignores that address: it dials the node's own egress
+Service (`<node>.<TUIST_MACOS_EGRESS_NAMESPACE>.svc.cluster.local`) at 5910, and
+for the VNC relay that Service at a port in 5900-5909, so a compromised host
+cannot point it anywhere else. A host whose report differs is logged
+(`reported port relay`, `reported VNC relay`). Enabling the global
+`macos_relay_derived_address_kill_switch` at /ops/flags goes back to dialing
+the reported address with no deploy; it reopens that pivot, so only use it
+until a broken derivation is fixed. The CAPI operator renders the flag with port 5910
 (`SandboxPortRelayPort`) when the chart's `macosFleet.sandboxPortRelay` is on
 (`--sandbox-port-relay`); every egress Service declares that port as
 `sandbox-ports`, and `infra/tailscale/acls.json` grants `tcp:5910`, which must

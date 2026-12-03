@@ -281,6 +281,13 @@ environment.
               value: {{ . | toJson | quote }}
             {{- end }}
             {{- end }}
+            {{- if .Values.macosFleet.tailscaleEgress.enabled }}
+            # Where each Mac's egress Service lives. The server dials a Mac's
+            # VNC and sandbox port relays at `<node>.<namespace>.svc.cluster.local`,
+            # never at an address the host reports (Tuist.Environment.macos_relay_host/1).
+            - name: TUIST_MACOS_EGRESS_NAMESPACE
+              value: {{ .Values.macosFleet.tailscaleEgress.namespace | quote }}
+            {{- end }}
             {{- if or .Values.sandboxes.enabled .Values.sandboxes.macos.enabled }}
             # Sandboxes namespace: the principal namespace the server requires
             # on the sandboxd node connection's TokenReview.

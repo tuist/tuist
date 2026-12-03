@@ -2889,6 +2889,25 @@ defmodule Tuist.Environment do
   def macos_sandbox_bundles, do: macos_bundles_env("TUIST_MACOS_SANDBOX_BUNDLES")
 
   @doc """
+  The in-cluster address of a Mac node's relays: its per-Mac Tailscale egress
+  Service, `<node>.<TUIST_MACOS_EGRESS_NAMESPACE>.svc.cluster.local`, which
+  the CAPI operator names after the machine, as it names the Node
+  (`egressServiceHost` in `infra/cluster-api-provider-tuist`). The server
+  derives it rather than dialing the address a host reports, which a
+  compromised host could point at anything the server pod reaches. `nil`
+  without a namespace or for a name that is not one DNS label.
+  """
+  def macos_relay_host(node_name) when is_binary(node_name) do
+    namespace = System.get_env("TUIST_MACOS_EGRESS_NAMESPACE", "")
+
+    if namespace != "" and node_name =~ ~r/\A[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\z/ do
+      "#{node_name}.#{namespace}.svc.cluster.local"
+    end
+  end
+
+  def macos_relay_host(_node_name), do: nil
+
+  @doc """
   The simulators each macOS runner profile's image ships pre-booted, as
   `%{profile => [%{runtime:, name:}]}` keyed like `profiles.json` (`bundle-27`,
   `bundle-27-macos-27`), from `TUIST_RUNNER_MACOS_PREBOOTED_SIMULATORS` (JSON,
