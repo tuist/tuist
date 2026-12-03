@@ -9,6 +9,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
   alias Tuist.Accounts.AuthenticatedAccount
   alias Tuist.Environment
   alias Tuist.MCP.Components.Tools.CreateSandbox
+  alias Tuist.MCP.Components.Tools.SandboxTools
   alias Tuist.Repo
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Capacity
@@ -1081,7 +1082,9 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       assert claims["scopes"] == ["account:cache:read", "project:cache:read"]
 
       # A token without cache access gets the environment but no credential.
-      sandbox = Repo.reload!(sandbox)
+      # Each caller gets its own sandbox: a guest one caller's credential
+      # reached is closed to callers with less (see "repository Macs").
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
       {_id, env} = command_env(token_conn(account, ["account:sandboxes:write"]), account, sandbox, %{command: "true"})
       assert env["TUIST_URL"]
       refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
@@ -1097,7 +1100,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         })
         |> put_req_header("content-type", "application/json")
 
-      {_id, env} = command_env(project_token, account, Repo.reload!(sandbox), %{command: "true"})
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      {_id, env} = command_env(project_token, account, sandbox, %{command: "true"})
 
       {:ok, claims} =
         env["TUIST_OIDC_TOKEN"]
@@ -1492,7 +1496,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         {:ok, %{exit_code: 0}}
       end)
 
-      %{account: account, member: member, repository_project: repository_project, snapshot: snapshot}
+      %{account: account, admin: admin, member: member, repository_project: repository_project, snapshot: snapshot}
     end
 
     # Creates a Mac for the repository and returns the environment its boot
@@ -1634,6 +1638,84 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
       conn = %Plug.Conn{assigns: %{current_subject: sandboxes_only}}
       {env, _log} = create_repository_mac(mcp_create.(conn), snapshot)
+      refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+
+      # Its device tools stay out of the user's Mac, whose guest holds CI;
+      # the user's own reach it.
+      user_mac = Sandbox |> Repo.all_by(account_id: account.id) |> Enum.find(&(&1.guest_grant["scopes"] == ["ci"]))
+      args = %{"account_handle" => account.name, "sandbox_id" => user_mac.id}
+
+      assert {:error, message} = SandboxTools.execute(:devices, conn, args)
+      assert message =~ "cache access this credential lacks"
+
+      user_conn = %Plug.Conn{assigns: %{current_subject: oauth, current_user: member}}
+      refute match?({:error, "The sandbox was created" <> _}, SandboxTools.execute(:devices, user_conn, args))
+    end
+
+    test "only callers whose cache access covers what a Mac's guest may hold reach inside it", %{
+      account: account,
+      admin: admin,
+      member: member,
+      repository_project: repository_project,
+      snapshot: snapshot
+    } do
+      other_project = ProjectsFixtures.project_fixture(account: account)
+
+      # An administrator's Mac boots with CI on every project, which its boot
+      # stores on disk with `tuist auth token`.
+      {boot_env, _log} =
+        create_repository_mac(api_create(Authentication.put_current_user(build_conn(), admin), account), snapshot)
+
+      assert boot_grant(boot_env) == %{"all_projects" => true, "scopes" => ["ci"]}
+      [sandbox] = Repo.all_by(Sandbox, account_id: account.id)
+
+      start = fn conn, sandbox ->
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands", %{command: "true"})
+      end
+
+      # A token limited to sandboxes and one project could otherwise read that
+      # session, or plant code in `~/.bash_profile` or the repository's boot,
+      # and write project P2's cache and previews with it.
+      sandboxes_only = %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: false,
+        project_ids: [repository_project.id],
+        token_id: Ecto.UUID.generate()
+      }
+
+      attacker = assign(build_conn(), :current_subject, sandboxes_only)
+      assert %{"code" => "forbidden"} = attacker |> start.(sandbox) |> json_response(:forbidden)
+
+      assert %{"code" => "forbidden"} =
+               attacker
+               |> put_req_header("content-type", "application/json")
+               |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/exec", %{command: "cat ~/.bash_profile"})
+               |> json_response(:forbidden)
+
+      refute_received {:env, _env}
+      assert Tuist.Authorization.authorize(:project_cache_create, sandboxes_only, other_project) != :ok
+
+      # A member who writes the whole cache, and an automation token holding
+      # CI on every project, hold what it holds and still run commands there.
+      build_conn() |> Authentication.put_current_user(member) |> start.(sandbox) |> json_response(:accepted)
+      assert_received {:env, env}
+      assert boot_grant(env) == %{"all_projects" => true, "scopes" => ["ci"]}
+
+      automation = %{sandboxes_only | scopes: ["account:sandboxes:write", "ci"], all_projects: true, project_ids: []}
+      build_conn() |> assign(:current_subject, automation) |> start.(sandbox) |> json_response(:accepted)
+      assert_received {:env, _env}
+
+      # The other way round: a member's commands in a Mac that token created
+      # get no more than the token itself, so it reads nothing broader back.
+      {_env, _log} =
+        create_repository_mac(api_create(assign(build_conn(), :current_subject, sandboxes_only), account), snapshot)
+
+      [narrow] = Sandbox |> Repo.all_by(account_id: account.id) |> Enum.reject(&(&1.id == sandbox.id))
+      build_conn() |> Authentication.put_current_user(member) |> start.(narrow) |> json_response(:accepted)
+      assert_received {:env, env}
       refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
     end
   end

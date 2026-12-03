@@ -6,6 +6,7 @@ defmodule TuistWeb.API.SandboxesController do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.AgentEnvironment
   alias Tuist.Sandboxes.Anthropic.Federation
+  alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Query
   alias Tuist.Sandboxes.Schemas, as: SandboxSchemas
@@ -1276,6 +1277,11 @@ defmodule TuistWeb.API.SandboxesController do
     )
   end
 
+  # A member sandbox's commands share one guest user and home, so a session
+  # one caller's command stored, or code one planted, reaches the next: only
+  # callers whose cache access covers what its guest may hold reach inside
+  # (`CommandCredentials.guest_access?/2`).
+  #
   # A sandbox that serves an agent environment, an Amp Orb, a provider
   # environment or remote execution runs someone's session: its guest holds
   # their checkout and the integration's credentials, such as a Claude Code
@@ -1286,12 +1292,22 @@ defmodule TuistWeb.API.SandboxesController do
   defp require_guest_access(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id}} = conn, _opts) do
     subject = TuistWeb.Authentication.authenticated_subject(conn)
 
-    with {:ok, sandbox} <- Sandboxes.get_sandbox(account, sandbox_id),
-         false <- Sandboxes.member_sandbox?(sandbox),
-         false <- Tuist.Authorization.authorize(:account_update, subject, account) == :ok do
-      conn |> sandbox_error(:integration_sandbox) |> halt()
-    else
-      _ -> conn
+    case Sandboxes.get_sandbox(account, sandbox_id) do
+      {:ok, sandbox} ->
+        cond do
+          not Sandboxes.member_sandbox?(sandbox) and
+              Tuist.Authorization.authorize(:account_update, subject, account) != :ok ->
+            conn |> sandbox_error(:integration_sandbox) |> halt()
+
+          Sandboxes.member_sandbox?(sandbox) and not CommandCredentials.guest_access?(subject, sandbox) ->
+            conn |> sandbox_error(:guest_grant_exceeded) |> halt()
+
+          true ->
+            conn
+        end
+
+      _ ->
+        conn
     end
   end
 

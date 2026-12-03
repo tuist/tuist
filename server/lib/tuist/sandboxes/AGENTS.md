@@ -560,7 +560,8 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   signs the CLI in (`tuist auth token`) as `{:repository_mac, created_by}`
   and starts the `tuist.cas-proxy` launch agent. The creator can run
   commands on the Mac and read its credential, so through the API it is
-  bounded by the creator's cache access like their own commands'. A Mac the
+  bounded by the creator's cache access like their own commands', and so is
+  every later caller, who must cover it to reach inside (`guest_grant`). A Mac the
   `create_sandbox` MCP tool creates for a user (an `mcp` credential they
   granted or claimed, `{:mcp_user, subject}`) gets the snapshot build's
   account-wide CI grant, since that preset holds no cache access; an account
@@ -1119,8 +1120,18 @@ socket, the poller and the caller share a replica:
   `account:sandboxes:write`, so a prompt-injected session would otherwise
   read everyone else's. An account token is never an administrator. Agent
   environments, which hold Anthropic credentials, and Orb dispatch stay
-  admin-only. The MCP sandbox tools expose no guest access and apply the
-  same rule. Exec and command starts log their caller (never the command),
+  admin-only. Inside a plain sandbox, commands share one guest user, home and
+  `bash -l`, so a session one caller's command stored (`tuist auth token`)
+  or code one planted (`~/.bash_profile`, a repository's `boot`) reaches
+  every later caller. `Query.run(:create)` therefore stores the sandbox's
+  `guest_grant`, what its creator's commands, or a repository Mac's boot,
+  get (`CommandCredentials.creator_grant/2`); every command's credential is
+  capped at it, and only administrators and callers whose own cache access
+  covers it reach inside (`CommandCredentials.guest_access?/2`, 403
+  `forbidden` otherwise), through the API and the MCP device tools alike. A
+  user acting through MCP holds the snapshot's CI grant, as their Macs boot
+  with it. A sandbox created before the column takes its first caller's
+  grant. Exec and command starts log their caller (never the command),
   which no row stores.
 - Dashboard: `TuistWeb.SandboxesLive` (`/:account_handle/sandboxes`),
   `SandboxInstancesLive` (`/sandboxes/instances`) and `SandboxLive`

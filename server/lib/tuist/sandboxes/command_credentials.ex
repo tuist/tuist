@@ -43,6 +43,12 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   built with, so every session's first build reaches the cache. Each
   issuance is logged with the creator, the only record of whose access the
   Mac's proxy holds. Only the server starts commands as it.
+
+  Every command in a plain sandbox shares one guest user and home, so the
+  sandbox's `guest_grant` (`creator_grant/2`) caps every command's
+  credential, and only callers covering it reach inside (`guest_access?/2`):
+  otherwise a token limited to sandboxes would read the session another
+  member's command stored, or plant code their next command runs.
   """
 
   import Ecto.Query
@@ -61,6 +67,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   @prefix "tuist-sandbox-"
   @salt "sandbox command identity"
   @read_scopes ["account:cache:read", "project:cache:read"]
+  @no_grant %{"scopes" => []}
   # Commands run for at most six hours; the token's own expiry is the command's deadline.
   @max_age_seconds 7 * 3600
 
@@ -74,7 +81,9 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
       env = Sandboxes.tuist_env(account, sandbox)
 
-      grant = grant(subject, account)
+      # A snapshot builder serves no members, so nothing caps its grant.
+      guest = if Sandboxes.member_sandbox?(sandbox), do: guest_grant(sandbox, subject)
+      grant = subject |> grant(account) |> within(guest)
       log_repository_mac_grant(subject, sandbox, grant)
 
       case grant do
@@ -83,6 +92,107 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       end
     else
       %{}
+    end
+  end
+
+  @doc """
+  The grant a member sandbox's guest may ever hold, which `Query.run(:create)`
+  stores as `guest_grant` when `created_by` creates it: what its creator's own
+  command would get (`{:repository_mac, created_by}` for a repository's Mac).
+  Commands share one guest user, a home directory and `bash -l`, so a
+  credential one caller's command stores, or code one caller plants, reaches
+  every later caller. Every command's credential is therefore capped at it,
+  and only callers whose own access covers it reach inside (`guest_access?/3`).
+  """
+  def creator_grant(created_by, %Account{} = account),
+    do: Map.put_new(grant(created_by, account) || @no_grant, "all_projects", false)
+
+  @doc """
+  Whether `subject` may run code in, or read or hand files to, the guest of
+  member sandbox `sandbox`: account administrators always, as for
+  integration sandboxes; anyone else only when their own cache access covers
+  the sandbox's `guest_grant`, so they can take nothing from it they don't
+  hold. `subject` is `{:mcp_user, subject}` for a user acting through MCP,
+  whose Macs boot with the snapshot's CI grant.
+  A sandbox created before the grant was stored takes the first caller's.
+  """
+  def guest_access?(subject, %Sandbox{} = sandbox) do
+    %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
+
+    Authorization.authorize(:account_update, plain(subject), account) == :ok or
+      covers?(caller_grant(subject, account), guest_grant(sandbox, subject))
+  end
+
+  defp plain({:mcp_user, subject}), do: subject
+  defp plain(subject), do: subject
+
+  defp caller_grant({:mcp_user, _subject} = subject, account), do: creator_grant({:repository_mac, subject}, account)
+  defp caller_grant(subject, account), do: creator_grant(subject, account)
+
+  # Set once, atomically: the first caller of a sandbox created before
+  # `guest_grant` existed fixes it.
+  defp guest_grant(%Sandbox{guest_grant: %{} = grant}, _subject), do: grant
+
+  defp guest_grant(%Sandbox{} = sandbox, subject) do
+    %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
+    first = caller_grant(guest_subject(subject), account)
+
+    Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id and is_nil(s.guest_grant)), set: [guest_grant: first])
+    Repo.one!(from(s in Sandbox, where: s.id == ^sandbox.id, select: s.guest_grant)) || first
+  end
+
+  defp guest_subject({:repository_mac, created_by}), do: created_by
+  defp guest_subject(subject), do: subject
+
+  # Whether a holder of `held` can do everything `wanted` allows. A write
+  # scope also allows its read.
+  defp covers?(held, wanted) do
+    held_scopes = scopes(held)
+
+    Enum.all?(scopes(wanted), &(&1 in held_scopes)) and
+      (scopes(wanted) == [] or projects_cover?(held, wanted))
+  end
+
+  defp projects_cover?(%{"all_projects" => true}, _wanted), do: true
+  defp projects_cover?(_held, %{"all_projects" => true}), do: false
+
+  defp projects_cover?(held, wanted),
+    do: Enum.all?(Map.get(wanted, "project_ids", []), &(&1 in Map.get(held, "project_ids", [])))
+
+  defp scopes(grant) do
+    expanded = grant |> Map.get("scopes", []) |> AccountToken.expand_scopes()
+
+    Enum.uniq(
+      expanded ++
+        for(scope <- expanded, String.ends_with?(scope, ":write"), do: String.replace_suffix(scope, ":write", ":read"))
+    )
+  end
+
+  # A command's grant, capped at its sandbox's guest grant.
+  defp within(nil, _guest), do: nil
+  defp within(grant, nil), do: grant
+
+  defp within(grant, guest) do
+    cond do
+      covers?(guest, grant) ->
+        grant
+
+      covers?(grant, guest) ->
+        if scopes(guest) == [], do: nil, else: Map.take(guest, ["all_projects", "project_ids", "scopes"])
+
+      true ->
+        guest_scopes = scopes(guest)
+        shared = grant |> Map.get("scopes") |> AccountToken.expand_scopes() |> Enum.filter(&(&1 in guest_scopes))
+
+        projects =
+          case {grant, guest} do
+            {%{"all_projects" => true}, %{"all_projects" => true}} -> %{"all_projects" => true}
+            {%{"all_projects" => true}, _} -> %{"project_ids" => Map.get(guest, "project_ids", [])}
+            {_, %{"all_projects" => true}} -> %{"project_ids" => Map.get(grant, "project_ids", [])}
+            _ -> %{"project_ids" => Enum.filter(grant["project_ids"] || [], &(&1 in (guest["project_ids"] || [])))}
+          end
+
+        if shared == [], do: nil, else: Map.put(projects, "scopes", shared)
     end
   end
 

@@ -9,6 +9,7 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes
   alias Tuist.Sandboxes.Analytics
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
+  alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Commands
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Devices
@@ -229,6 +230,8 @@ defmodule Tuist.Sandboxes.Query do
     # Sandboxes created here are the caller's to end; a lifetime ends the
     # ones they forget (`Sandboxes.expire_sandboxes/0`).
     attrs = Map.put_new(attrs, :lifetime_seconds, Sandbox.default_lifetime_seconds())
+    # The most any command in it may hold: whoever reaches inside must cover it.
+    attrs = Map.put(attrs, :guest_grant, CommandCredentials.creator_grant(boot_subject(params, created_by), account))
 
     with :ok <- limit_creates(account),
          {:ok, source} <- ClaudeCodeSnapshots.mac_source(account, params["repository"], attrs),
@@ -298,6 +301,11 @@ defmodule Tuist.Sandboxes.Query do
     do:
       {:bad_request, "invalid_request",
        "Xcode #{version} is not served. Choose one of: #{Enum.join(Xcode.versions(), ", ")}."}
+
+  defp describe(:guest_grant_exceeded),
+    do:
+      {:forbidden, "forbidden",
+       "The sandbox was created with cache access this credential lacks, which its commands may hold. Only account administrators and callers with that access can run commands in it or reach its files."}
 
   defp describe(:integration_sandbox),
     do:
@@ -588,6 +596,13 @@ defmodule Tuist.Sandboxes.Query do
   defp snapshot_xcode(%{"template" => template}) when template not in [nil, "", "macos"], do: Xcode.version(template)
 
   defp snapshot_xcode(_params), do: nil
+
+  # A repository's Mac boots as `{:repository_mac, created_by}`, whose grant
+  # its guest then holds; any other sandbox holds what its creator's commands get.
+  defp boot_subject(%{"repository" => repository}, created_by) when is_binary(repository),
+    do: {:repository_mac, created_by}
+
+  defp boot_subject(_params, created_by), do: created_by
 
   defp start_repository_setup(account, sandbox, source, created_by) do
     case RepositoryBoot.start(account, sandbox, source, created_by) do

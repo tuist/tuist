@@ -4,6 +4,7 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   alias Tuist.FeatureFlags
   alias Tuist.MCP.Tool, as: MCPTool
   alias Tuist.Sandboxes
+  alias Tuist.Sandboxes.CommandCredentials
   alias Tuist.Sandboxes.Query
 
   # The device actions run fixed commands in the guest.
@@ -58,30 +59,42 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   # token reaches this endpoint too, and stays bounded by its own access, as
   # on the HTTP API: it could otherwise take that grant from the Mac.
   defp run(:create, account, args, conn) do
-    subject = MCPTool.authenticated_subject(conn.assigns)
-    created_by = if match?(%User{}, conn.assigns[:current_user]), do: {:mcp_user, subject}, else: subject
-    Query.run(:create, account, args, created_by)
+    Query.run(:create, account, args, guest_subject(conn))
   end
 
   defp run(action, account, args, _conn), do: Query.run(action, account, args)
+
+  # Judged like `run(:create, ...)`: a user through MCP holds what a Mac they
+  # create boots with.
+  defp guest_subject(conn) do
+    subject = MCPTool.authenticated_subject(conn.assigns)
+    if match?(%User{}, conn.assigns[:current_user]), do: {:mcp_user, subject}, else: subject
+  end
 
   # A guest action is logged like the API's exec, in the same format, before it
   # runs: nothing else records who reached inside which sandbox.
   defp guest_access(action, conn, account, %{"sandbox_id" => id} = args) when action in @guest_actions do
     with {:ok, id} <- Ecto.UUID.cast(id),
          {:ok, sandbox} <- Sandboxes.get_sandbox(account, id) do
-      if Sandboxes.member_sandbox?(sandbox) or
-           match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :update, :account)) do
-        Sandboxes.log_guest_action(
-          sandbox,
-          guest_kind(action, args),
-          MCPTool.authenticated_subject(conn.assigns),
-          bearer(conn)
-        )
+      admin? = match?({:ok, _}, MCPTool.authorize_account(conn.assigns, account, :update, :account))
 
-        :ok
-      else
-        {:error, error_text(Query.error(:integration_sandbox))}
+      cond do
+        not Sandboxes.member_sandbox?(sandbox) and not admin? ->
+          {:error, error_text(Query.error(:integration_sandbox))}
+
+        Sandboxes.member_sandbox?(sandbox) and not admin? and
+            not CommandCredentials.guest_access?(guest_subject(conn), sandbox) ->
+          {:error, error_text(Query.error(:guest_grant_exceeded))}
+
+        true ->
+          Sandboxes.log_guest_action(
+            sandbox,
+            guest_kind(action, args),
+            MCPTool.authenticated_subject(conn.assigns),
+            bearer(conn)
+          )
+
+          :ok
       end
     else
       _ -> :ok

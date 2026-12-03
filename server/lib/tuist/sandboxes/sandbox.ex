@@ -121,6 +121,8 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :archive_memory, :map
     # `%{"key_version" => v, "id" => id}` of a sealed archive (`Archives`).
     field :archive_seal, :map
+    # See `Tuist.Sandboxes.CommandCredentials`: set once, never by a caller's params.
+    field :guest_grant, :map
     field :archive_attempted_at, :utc_datetime
     field :archived_at, :utc_datetime
     # The runner cache volume and saved generation the sandbox's cache drive
@@ -235,7 +237,8 @@ defmodule Tuist.Sandboxes.Sandbox do
       :memory_mb,
       :workspace_gb,
       :guaranteed_cpu_milli,
-      :lifetime_seconds
+      :lifetime_seconds,
+      :guest_grant
     ])
     |> validate_required([:account_id, :template, :vcpus, :memory_mb, :workspace_gb])
     |> validate_lifetime()

@@ -8,7 +8,8 @@
   schemas and regenerate OpenAPI; never edit generated files.
 - The server enforces roles (members and `account:sandboxes:write` tokens reach
   every sandbox, but only administrators run commands in or upload to one that
-  serves an integration, answered 403 `forbidden`; read-only viewers none); the CLI does not check them. `--account` overrides the project
+  serves an integration, or one whose creator holds cache access the caller
+  lacks, answered 403 `forbidden`; read-only viewers none); the CLI does not check them. `--account` overrides the project
   full-handle account.
 - `exec` joins the arguments after `--` with spaces and the server runs them with
   `bash -l`; it streams stdout and stderr and exits with the command's exit status
