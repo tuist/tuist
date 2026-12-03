@@ -73,12 +73,12 @@ expect free-floor-gb 120 "one added Xcode"
 expect populate-cache true "bundle-26"
 
 # A beta reaches its profile through its channel tag and base-xcode-versions.
-# It clones the Cirrus base, which reclaim need not keep.
+# The Cirrus base it clones comes first, by the tag it is pulled by.
 route 26 "27.3-beta-3" "" ""
 expect tag 27-3-beta-3 "a numbered beta"
 expect channel_tag 27-3-beta "a numbered beta"
 expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-1"]' "bundle-pre's base"
-expect keep "${tahoe}@sha256:tahoe-bundle-26" "bundle-pre's base"
+expect keep "ghcr.io/cirruslabs/macos-tahoe-base:latest ${tahoe}@sha256:tahoe-bundle-26" "bundle-pre's base"
 
 # Golden Gate's bundle-27 is bundle-27-macos-27's base, not Tahoe bundle-27's.
 route 27 "27.3" bundle-27 "ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-gate-previous"
@@ -91,7 +91,7 @@ expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-bui
 # A bundle started with several Xcodes leaves room for each of them.
 route 26 "26.1.1 26.3 26.5 26.6" bundle-26 ""
 expect free-floor-gb 240 "four added Xcodes"
-expect keep "${tahoe}@sha256:tahoe-27-3-beta" "a first bundle link"
+expect keep "ghcr.io/cirruslabs/macos-tahoe-base:latest ${tahoe}@sha256:tahoe-27-3-beta" "a first bundle link"
 
 # An image no profile builds on goes to any image builder, as before.
 route 26 "26.6" "" ""

@@ -84,12 +84,15 @@ if [ -n "$builder" ]; then
   runs_on="$(jq -cn --arg builder "$builder" '["self-hosted", "macos", "bare-metal", "macos-27", $builder]')"
   free_floor_gb=$((80 + 40 * $(wc -w <<< "$XCODE_VERSION")))
   populate_cache=true
+  # reclaim-tart-disk never evicts the first image, the one this build clones:
+  # ours by digest, as stacked builds cache them, and a Cirrus base by the tag
+  # it is pulled by.
   case "${BASE_IMAGE:-}" in
-    ghcr.io/tuist/*)
-      name="$(cached_name "$BASE_IMAGE")"
-      [ -z "$name" ] || keep+=("$name")
-      ;;
+    ghcr.io/tuist/*) clone_source="$(cached_name "$BASE_IMAGE")" ;;
+    "") clone_source="ghcr.io/cirruslabs/$([ "${MACOS_VERSION:-26}" = 27 ] && echo macos-golden-gate-base || echo macos-tahoe-base):latest" ;;
+    *) clone_source="$BASE_IMAGE" ;;
   esac
+  keep+=("${clone_source:-$BASE_IMAGE}")
   for profile in $(jq -r --arg builder "$builder" '.[$builder][]' "$builders_file"); do
     # The bases this build replaces go once it is published.
     printf '%s\n' "${own_profiles[@]}" | grep -qxF "$profile" && continue
