@@ -1213,6 +1213,18 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert Repo.get!(SandboxNode, node).memory_limit_bytes == 9 * @gib
     end
 
+    test "execution VMs skip a host the disk guard holds, even within its floor, until the guard lifts" do
+      {node, image} = connect_execution(%{})
+      set_grant(node, allocation_reclaim: true, allocation_disk_guard: true)
+      reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+
+      # The 9 GiB floor has room, which a revoked grant alone would use.
+      assert {:error, :no_capacity} = Capacity.place_execution(execution_vm(), image)
+
+      set_grant(node, allocation_reclaim: false, allocation_disk_guard: false)
+      assert {:ok, ^node} = Capacity.place_execution(execution_vm(), image)
+    end
+
     test "execution VMs need free space above the kubelet's line for their whole ceiling, whatever their budget" do
       # The worker's budget takes many VMs, but the filesystem it shares
       # with the host's agent daemon has 50 GiB above the 150 GiB line:

@@ -191,6 +191,8 @@ defmodule Tuist.Sandboxes.Capacity do
     sibling = params["sibling_memory_bytes"]
     # Controllers before protected-floor hosts send no `avoid`.
     avoid = Map.get(params, "avoid", false)
+    # Controllers before the disk guard send no `disk_guard`.
+    disk_guard = Map.get(params, "disk_guard", false)
 
     with true <- count?(warm),
          true <- count?(warm_cpu),
@@ -200,6 +202,7 @@ defmodule Tuist.Sandboxes.Capacity do
          true <- is_nil(cpu_free) or count?(cpu_free),
          true <- count?(cpu_reclaimable),
          true <- is_boolean(avoid),
+         true <- is_boolean(disk_guard),
          {:ok, timestamp} <- allocation_timestamp(observed) do
       store_allocation(name, pod, timestamp, %{
         allocation_memory_bytes: memory,
@@ -210,7 +213,8 @@ defmodule Tuist.Sandboxes.Capacity do
         allocation_warm_bytes: warm,
         allocation_warm_cpu_milli: warm_cpu,
         allocation_sibling_memory_bytes: sibling,
-        allocation_avoid: avoid
+        allocation_avoid: avoid,
+        allocation_disk_guard: disk_guard
       })
     else
       _ -> {:error, :invalid_allocation}
@@ -293,6 +297,18 @@ defmodule Tuist.Sandboxes.Capacity do
   def ci_reclaim?(name) when is_binary(name) do
     match?(%SandboxNode{allocation_reclaim: true}, Repo.get(SandboxNode, name))
   end
+
+  @doc """
+  Whether the runners controller's latest grant for the node says its host
+  is held by the disk guard (`tuist.dev/disk-guard`): its /data is close to
+  the kubelet's eviction threshold, so no remote execution VM is placed on
+  it, not even within the worker's current carve-out. A VM's workspace
+  fills that filesystem, and an eviction there takes the host's sandbox
+  daemons with it. Unlike `avoided?/1` an expired grant keeps the hold: the
+  controller publishes the lift with its next grant.
+  """
+  def disk_guarded?(name) when is_binary(name),
+    do: match?(%SandboxNode{allocation_disk_guard: true}, Repo.get(SandboxNode, name))
 
   def shared_node?(name) when is_binary(name), do: Repo.get(SandboxNode, name) != nil
   def shared_node?(_name), do: false
@@ -898,18 +914,19 @@ defmodule Tuist.Sandboxes.Capacity do
   placing into it needs no runners-controller grant. Actions run on behalf
   of CI jobs that hold their runners while they wait, so a CI burst that
   revokes grants must not starve them: a shared host's floor always takes
-  VMs. When nothing fits, a shared host's carve-out grows toward its
-  ceiling ahead of queued CI (see `allocation_allows?/2`): a growth the
-  kubelet defers stays asked for on every node it tried, not only the last,
-  which keeps new runner Pods off the room that running jobs free and has
-  the runners controller retire idle runners on all of them at once.
+  VMs, unless the disk guard holds the host (`disk_guarded?/1`). When
+  nothing fits, a shared host's carve-out grows toward its ceiling ahead
+  of queued CI (see `allocation_allows?/2`): a growth the kubelet defers
+  stays asked for on every node it tried, not only the last, which keeps
+  new runner Pods off the room that running jobs free and has the runners
+  controller retire idle runners on all of them at once.
   `on_grow` runs before it waits for a growth, so
   callers can tell that wait for room from the VM's preparation.
   """
   def place_execution(%Sandbox{} = sandbox, image_tag, on_grow \\ fn -> :ok end) do
     candidates =
       Enum.filter(Nodes.connected_nodes(), fn node ->
-        execution_node?(node, image_tag, sandbox)
+        execution_node?(node, image_tag, sandbox) and not disk_guarded?(node.name)
       end)
 
     charge = charge_bytes(sandbox)
