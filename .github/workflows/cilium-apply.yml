@@ -53,11 +53,12 @@ jobs:
     # a time, and --atomic may add a rollback on top. A job timeout is a
     # cancellation, so the rollback step (`failure()`) never runs after one:
     # the budget must cover the worst forward path AND a full rollback.
-    # Forward: WireGuard port preflight 6 + full-size baseline 6 + helm 10
-    # + reconcile 4x15 + gate 15 (wall-clock) + one in-flight sample +
-    # full-size check 2x6 = about 115. Rollback:
-    # helm (no wait) + reconcile 4x15 = 60. Plus setup.
-    timeout-minutes: 200
+    # Sized for production's 70 nodes. Forward: WireGuard port preflight 6
+    # + full-size baseline 6 + helm 10 + reconcile (two DaemonSets at a
+    # minute per two nodes, 35 each, plus two Deployments at 15) + gate
+    # (4 probe intervals, 20) + one in-flight sample + full-size check 2x6
+    # = about 155. Rollback: helm (no wait) + reconcile 100. Plus setup.
+    timeout-minutes: 270
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
@@ -423,7 +424,15 @@ jobs:
           fi
           clean=0
           attempt=0
-          DEADLINE=$((SECONDS + 900))
+          # Every agent probes every node once per interval, which Cilium
+          # sets to 60s x ln(1 + probed IPs), two IPs per node: 3.5 minutes
+          # on canary's 16 nodes, 5 on production's 70. A pair needs a probe
+          # taken after the roll and two clean samples, which took canary 2.2
+          # intervals, so allow four, and never less than 15 minutes.
+          AGENTS="$(kubectl -n kube-system get daemonset cilium -o jsonpath='{.status.desiredNumberScheduled}')"
+          LIMIT="$(awk -v n="${AGENTS:-0}" 'BEGIN { s = 4 * 60 * log(1 + 2 * n); print (s > 900 ? int(s) : 900) }')"
+          echo "Waiting up to ${LIMIT}s for ${AGENTS} agents' probes."
+          DEADLINE=$((SECONDS + LIMIT))
           while [ "$SECONDS" -lt "$DEADLINE" ]; do
             attempt=$((attempt + 1))
             bash .github/scripts/cilium-health-pairs.sh | sed 's/ pending$//' | sort -u > "$RUNNER_TEMP/pairs-after.txt"

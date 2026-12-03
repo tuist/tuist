@@ -47,7 +47,18 @@ reconcile() {
     echo "   already current, but force_restart was requested"
     kubectl -n kube-system rollout restart "$kind" "$name"
   fi
-  kubectl -n kube-system rollout status "$kind" "$name" --timeout=15m
+  kubectl -n kube-system rollout status "$kind" "$name" --timeout="$(rollout_minutes "$kind" "$name")m"
+}
+
+# 15 minutes, or for a DaemonSet a minute per batch of two nodes (its
+# maxUnavailable) when that is longer: a DaemonSet rolls node by node, and
+# production's 70 nodes take 35 batches where canary's 16 took 8 in two
+# minutes. A timeout here fails the run and rolls back a healthy change.
+rollout_minutes() {
+  local kind="$1" name="$2" nodes
+  if [ "$kind" != daemonset ]; then echo 15; return; fi
+  nodes="$(kubectl -n kube-system get daemonset "$name" -o jsonpath='{.status.desiredNumberScheduled}')"
+  echo $(( (${nodes:-0} + 1) / 2 > 15 ? (${nodes:-0} + 1) / 2 : 15 ))
 }
 
 # Agent first: it is the dataplane, and the rest are useless if it
