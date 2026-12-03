@@ -1120,6 +1120,8 @@ defmodule TuistWeb.Router do
 
     post "/runners/interactive/shell", RunnerInteractiveShellSessionController, :create
     get "/runners/interactive/shell/connect", RunnerInteractiveShellController, :connect
+    post "/runners/interactive/vnc", RunnerInteractiveVNCSessionController, :create
+    get "/runners/interactive/vnc/connect", RunnerInteractiveVNCController, :connect
     post "/runs/:run_id/start", AnalyticsController, :multipart_start
 
     post "/runs/:run_id/generate-url",
