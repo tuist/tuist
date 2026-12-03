@@ -2121,8 +2121,14 @@ defmodule Tuist.Sandboxes do
           {:ok, deleted}
         end
       else
+        # From the row as it is now, `deleted`: a changeset on the row read
+        # before the delete changes nothing when that row already said this
+        # error, and left the row `deleted`, which nothing retries
+        # (production, 2026-11-26 and 12-02).
         {:error, reason} ->
-          {:ok, _} = update_sandbox(sandbox, %{state: :error, error_message: error_message(reason)})
+          {:ok, _} =
+            update_sandbox(get_sandbox_by_id(id) || sandbox, %{state: :error, error_message: error_message(reason)})
+
           {:error, reason}
       end
     end)

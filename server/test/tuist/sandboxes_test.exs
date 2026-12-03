@@ -659,6 +659,21 @@ defmodule Tuist.SandboxesTest do
       assert {:error, "netns busy"} = Sandboxes.delete(sandbox)
       assert %Sandbox{state: :error, error_message: "netns busy"} = Repo.reload!(sandbox)
     end
+
+    test "keeps an errored row errored when its delete fails with the same error" do
+      sandbox =
+        sandbox_fixture(
+          platform: :darwin,
+          state: :error,
+          node_name: "node-a",
+          error_message: "node disconnected during the operation"
+        )
+
+      expect(Nodes, :call, fn "node-a", "delete", _args, _opts -> {:error, :node_disconnected} end)
+
+      assert {:error, :node_disconnected} = Sandboxes.delete(sandbox)
+      assert %Sandbox{state: :error} = Repo.reload!(sandbox)
+    end
   end
 
   describe "exec/3" do
