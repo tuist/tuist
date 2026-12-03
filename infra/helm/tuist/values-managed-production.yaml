@@ -2012,8 +2012,10 @@ rackFleet:
           maxLearnedWarmPoolFloor: 1
           maxReplicas: 26
     # A 16 vCPU guest takes the whole host, so it gets the disk the plan in
-    # `machine` above counts for the host's two 200 GB guests: 400 GB, about
-    # 300 GiB free to a job against 118 GiB. A module-cache warm of a
+    # `machine` above counts for the host's two 200 GB guests: 400 GB (372
+    # GiB). A job gets that less what the image uses, the same as on the
+    # image's own disk: bundle-27 used 104 GiB, so 268 GiB free against 119
+    # on its 240 GB disk (2026-12-03). A module-cache warm of a
     # customer's 230-module app after a build-for-testing in one job ran out of the
     # 200 GB disk on 2026-11-24. The image's own `disk_size_gb` stays 200
     # for every other shape. Needs a runner image whose dispatch-poll.sh
