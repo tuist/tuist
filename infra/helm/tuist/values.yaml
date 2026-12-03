@@ -4056,9 +4056,18 @@ postgresql:
     enabled: false
     # Image tag tracks the CNPG operator's compatibility table. Bump
     # together with the operator chart version installed on the platform.
+    #
+    # 16.16 fixes the 2026-11-12 CVE batch, including CVE-2026-6460 and the
+    # other CVSS 8.8 low-privilege RCE issues. CNPG stopped publishing the
+    # bare `X.Y` operand tags (no `16.16` exists), so this moves to the
+    # maintained `-standard-bookworm` flavor; that also changes the base
+    # from bullseye (glibc 2.31) to bookworm (glibc 2.36). The cluster is
+    # initdb'd with the C collation (localeCollate/localeCType = C), so the
+    # glibc change does not reorder the default-collation indexes and needs
+    # no collation REINDEX.
     image:
       repository: ghcr.io/cloudnative-pg/postgresql
-      tag: "16.6"
+      tag: "16.16-standard-bookworm"
     # Number of cluster members. The primary plus (instances - 1)
     # replicas. We run sync replication (1 sync + N-2 async); see the
     # `synchronous` block in templates/postgresql-cnpg.yaml.

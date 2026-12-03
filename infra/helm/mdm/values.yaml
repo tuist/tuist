@@ -139,7 +139,12 @@ postgresql:
   instances: 2
   image:
     repository: ghcr.io/cloudnative-pg/postgresql
-    tag: "17.5"
+    # 17.12 fixes the 2026-11-12 CVE batch (CVE-2026-6460 and the other
+    # CVSS 8.8 low-privilege RCE issues). CNPG no longer ships bare `X.Y`
+    # operand tags, so this uses the maintained `-standard-bookworm`
+    # flavor (base moves bullseye->bookworm). Cluster is C-collation, so
+    # no collation REINDEX is required.
+    tag: "17.12-standard-bookworm"
   database: mdm
   owner: mdm
   storageSize: 5Gi
