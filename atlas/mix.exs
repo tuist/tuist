@@ -90,6 +90,7 @@ defmodule Atlas.MixProject do
       {:mimic, "~> 2.0", only: :test},
       {:tidewave, "~> 0.9", only: :dev},
       {:condukt, path: "../condukt", override: true},
+      {:mldsa, path: "../mldsa"},
       {:mail, "~> 0.5"},
       {:multipart, "~> 0.4"},
       {:oban, "~> 2.19"},

@@ -105,6 +105,7 @@ ENV MIX_ENV="prod"
 # A noora change then recompiles noora alone instead of every dependency.
 COPY noora/mix.exs noora/mix.lock /noora/
 COPY condukt/mix.exs /condukt/mix.exs
+COPY mldsa/mix.exs /mldsa/mix.exs
 
 # install mix dependencies
 COPY atlas/mix.exs atlas/mix.lock ./
@@ -129,6 +130,12 @@ RUN mix deps.compile noora --force
 COPY condukt/lib /condukt/lib
 COPY condukt/priv /condukt/priv
 RUN mix deps.compile condukt
+
+# The ML-DSA NIF that signs air-gapped license files, built from vendored C.
+COPY mldsa/Makefile /mldsa/Makefile
+COPY mldsa/lib /mldsa/lib
+COPY mldsa/c_src /mldsa/c_src
+RUN mix deps.compile mldsa
 
 # Copied before the code because they rarely change: every instruction after
 # the one an edit invalidates runs again.

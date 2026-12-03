@@ -100,6 +100,7 @@
       "include_paths": [
         "atlas/**/*",
         "condukt/**/*",
+        "mldsa/**/*",
         "infra/certificate-trust/policy.json",
         "infra/certificate-trust/pem-store.sh",
         "infra/helm/atlas/**/*",

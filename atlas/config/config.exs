@@ -185,7 +185,7 @@ config :atlas, :http,
     ]
   }
 
-config :atlas, :licenses, signing_private_key: nil
+config :atlas, :licenses, signing_private_key: nil, mldsa65_signing_seed: nil, mldsa65_scope: nil
 config :atlas, :llm, receive_timeout: llm_receive_timeout
 
 config :atlas, :pingen,

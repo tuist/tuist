@@ -464,6 +464,13 @@ if license_signing_private_key = System.get_env("ATLAS_LICENSE_SIGNING_PRIVATE_K
   config :atlas, :licenses, signing_private_key: license_signing_private_key
 end
 
+# Setting the seed turns on hybrid ed25519+mldsa65 license files, for the
+# license and account IDs in the scope or, without one, every license. See
+# server/docs/license-signatures.md before changing either.
+config :atlas, :licenses,
+  mldsa65_signing_seed: System.get_env("ATLAS_LICENSE_MLDSA65_SIGNING_SEED"),
+  mldsa65_scope: System.get_env("ATLAS_LICENSE_MLDSA65_SCOPE")
+
 # Headless-browser pool for the `browse_url` MCP tool. Off by default; set
 # CHROME_PATH (typically baked into the Docker image) to enable.
 if chrome_path = System.get_env("CHROME_PATH") do
