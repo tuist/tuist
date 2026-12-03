@@ -110,8 +110,42 @@ permissions:
   packages: write
 
 jobs:
+  # The tags this run publishes and its builder: the base of an active runner
+  # image profile builds on the builder that profile's stacked builds run on,
+  # and stays in its Tart cache (.github/scripts/macos-xcode-image-route.sh).
+  route:
+    runs-on: tuist-linux
+    timeout-minutes: 5
+    env:
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.route.outputs.tag }}
+      channel_tag: ${{ steps.route.outputs.channel_tag }}
+      runs-on: ${{ steps.route.outputs.runs-on }}
+      keep: ${{ steps.route.outputs.keep }}
+      free-floor-gb: ${{ steps.route.outputs.free-floor-gb }}
+      populate-cache: ${{ steps.route.outputs.populate-cache }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/mise
+        with:
+          install_args: "--locked jq oras"
+          cache: "false"
+          github_token: ${{ env.MISE_GITHUB_TOKEN }}
+      - run: bash .github/scripts/macos-xcode-image-route.test.sh
+      - name: Log in to GHCR
+        run: printf '%s' "${{ secrets.GITHUB_TOKEN }}" | oras login ghcr.io --username tuist-bot --password-stdin
+      - id: route
+        env:
+          MACOS_VERSION: ${{ inputs.macos_version || '26' }}
+          XCODE_VERSION: ${{ inputs.xcode_version }}
+          BUNDLE_TAG: ${{ inputs.bundle_tag }}
+          BASE_IMAGE: ${{ inputs.base_image }}
+        run: .github/scripts/macos-xcode-image-route.sh
+
   build:
-    runs-on: [self-hosted, macos, bare-metal, vm-image-builder]
+    needs: route
+    runs-on: ${{ fromJSON(needs.route.outputs.runs-on) }}
     # A fresh Xcode major's `-downloadAllPlatforms` pulls brand-new
     # simulator runtimes from Apple that aren't cached yet, which can
     # push the build step alone past 50 min (26.6 took ~54 min) and
@@ -122,8 +156,8 @@ jobs:
     timeout-minutes: ${{ inputs.bundle_tag && 300 || 180 }}
     outputs:
       repository: ${{ steps.guest.outputs.repository }}
-      tag: ${{ steps.build.outputs.tag }}
-      channel_tag: ${{ steps.build.outputs.channel_tag }}
+      tag: ${{ needs.route.outputs.tag }}
+      channel_tag: ${{ needs.route.outputs.channel_tag }}
     steps:
       - uses: actions/checkout@v4
 
@@ -275,9 +309,11 @@ jobs:
           done
 
       - uses: ./.github/actions/reclaim-tart-disk
+        with:
+          free-floor-gb: ${{ needs.route.outputs.free-floor-gb }}
+          keep: ${{ needs.route.outputs.keep }}
 
       - name: Build image
-        id: build
         working-directory: infra/macos-xcode-image
         env:
           XCODE_VERSION: ${{ inputs.xcode_version }}
@@ -350,47 +386,6 @@ jobs:
             -var "memory_gb=${memory_gb}" \
             macos-xcode.pkr.hcl
 
-          # Tag is the full version with dots → dashes:
-          #   26.4.1      → 26-4-1
-          #   26.5        → 26-5
-          #   27.0-beta-6 → 27-0-beta-6
-          # Downstream images (runner-image, xcresult-processor) and
-          # the chart's `runnersFleet.runnerImage` digest pin reference
-          # this tag, so a 26.4.0 → 26.4.1 Apple bump is a *new* tag
-          # (`:26-4-1`), not a same-tag replacement.
-          LAST_XCODE=$(echo $XCODE_VERSION | awk '{print $NF}')
-          TAG=$(echo "${LAST_XCODE}" | tr '.' '-')
-          if [ -n "$BUNDLE_TAG" ]; then
-            # The moving bundle tag is what profiles.json names; the
-            # immutable one records which Xcode was added last.
-            echo "tag=${BUNDLE_TAG}-${TAG}" >> "$GITHUB_OUTPUT"
-            echo "channel_tag=${BUNDLE_TAG}" >> "$GITHUB_OUTPUT"
-            echo "Publishing :${BUNDLE_TAG}-${TAG} and moving :${BUNDLE_TAG} onto it"
-            exit 0
-          fi
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-
-          # Prereleases also publish a channel tag with the beta
-          # number dropped. That is the tag profiles.json names, so
-          # moving it is what puts a new beta in front of the next
-          # runner-image release. Beta 1 carries no number, so its
-          # slug already IS the channel and the second tag is
-          # skipped rather than pushed twice.
-          #   27.0-beta-6              is 27-0-beta
-          #   27.1-rc-2                is 27-1-rc
-          #   26.4.1                   has none; stable
-          CHANNEL_TAG=""
-          if [[ "$TAG" =~ ^(.+-(beta|rc|release-candidate))-[0-9]+$ ]]; then
-            CHANNEL_TAG="${BASH_REMATCH[1]}"
-          fi
-          echo "channel_tag=${CHANNEL_TAG}" >> "$GITHUB_OUTPUT"
-
-          if [ -n "$CHANNEL_TAG" ]; then
-            echo "Publishing :${TAG} and moving :${CHANNEL_TAG} onto it"
-          else
-            echo "Publishing :${TAG}"
-          fi
-
       # Logging in AFTER the Packer build is intentional: this image's
       # base is a *public* `ghcr.io/cirruslabs/macos-*-base`, so
       # Packer's clone is anonymous (see the credential-dropping step
@@ -414,8 +409,12 @@ jobs:
           # the blobs are shared, so the channel tag costs a manifest
           # write rather than a second upload of a ~50 GB image.
           remote-names: |
-            ${{ steps.guest.outputs.repository }}:${{ steps.build.outputs.tag }}
-            ${{ steps.build.outputs.channel_tag && format('{0}:{1}', steps.guest.outputs.repository, steps.build.outputs.channel_tag) || '' }}
+            ${{ steps.guest.outputs.repository }}:${{ needs.route.outputs.tag }}
+            ${{ needs.route.outputs.channel_tag && format('{0}:{1}', steps.guest.outputs.repository, needs.route.outputs.channel_tag) || '' }}
+          # The base of an active profile stays cached on the builder its
+          # stacked builds run on, so the release that follows clones it from
+          # disk instead of pulling it back.
+          populate-cache: ${{ needs.route.outputs.populate-cache }}
 
       - name: Cleanup
         if: always()

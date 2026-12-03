@@ -367,7 +367,9 @@ a different artifact.
 ## Workflow `runs-on:` selector
 
 Both image-build workflows pin
-`runs-on: [self-hosted, macos, bare-metal, vm-image-builder]`. Those
+`runs-on: [self-hosted, macos, bare-metal, vm-image-builder]`, except
+for the builds that go to a `runner-image-builder-<n>` label (see
+[Stacked build labels](#stacked-build-labels)). Those
 four labels are the chart-default `ghRunnerLabels`. Production
 registers its builders with `macos-27` instead (see
 [Moving the fleet to a new macOS release](#moving-the-fleet-to-a-new-macos-release)),
@@ -388,6 +390,14 @@ lists the profiles of each `runner-image-builder-<n>` label, and
 name goes to the label with the fewest profiles, and the disk reclaim
 keeps every base of the builder's profiles cached, so a builder pulls a
 base only when it moves. Keep at most four profiles per label.
+
+A moved base is not pulled either: `macos-xcode-image.yml` builds the
+Layer 1 base of an active profile on that profile's label and pushes it
+with `--populate-cache`, so it lands in that builder's Tart cache and the
+release it dispatches clones it from disk. Skipping the pull saved
+27.5 minutes for bundle-26's 171 GB base.
+[`macos-xcode-image-route.sh`](../.github/scripts/macos-xcode-image-route.sh)
+picks the label, and the bases the builder's disk reclaim keeps.
 
 Each label is a custom label added by hand to one macOS 27 runner in the
 org's Settings → Actions → Runners; bootstrap does not set it, so a

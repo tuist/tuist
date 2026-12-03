@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Test where a macOS + Xcode image builds, what it publishes, and which cached
+# bases its builder keeps.
+
+set -euo pipefail
+
+SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+
+mkdir -p "$scratch/bin" "$scratch/repo/infra/runner-image" "$scratch/repo/.github/scripts"
+cp "$SCRIPTS/macos-xcode-image-route.sh" "$SCRIPTS/runner-image-base.sh" "$scratch/repo/.github/scripts/"
+echo '["bundle-27", "bundle-27-macos-27", "bundle-26", "bundle-pre"]' > "$scratch/repo/infra/runner-image/profiles.json"
+echo '{"bundle-pre": "27.3-beta"}' > "$scratch/repo/infra/runner-image/base-xcode-versions.json"
+cat > "$scratch/repo/infra/runner-image/stacked-builders.json" <<'JSON'
+{
+  "runner-image-builder-1": ["bundle-26", "bundle-pre"],
+  "runner-image-builder-2": ["bundle-27-macos-27"],
+  "runner-image-builder-3": ["bundle-27"]
+}
+JSON
+
+# Each image resolves to the digest named after its repository and reference,
+# and the Cirrus bases do not resolve, as they would not without their login.
+cat > "$scratch/bin/oras" <<'BASH'
+#!/usr/bin/env bash
+ref="$2"
+case "$ref" in
+  ghcr.io/tuist/macos-tahoe-xcode:*) echo "sha256:tahoe-${ref##*:}" ;;
+  ghcr.io/tuist/macos-golden-gate-xcode:*) echo "sha256:golden-gate-${ref##*:}" ;;
+  ghcr.io/tuist/*@*) echo "${ref##*@}" ;;
+  *) exit 1 ;;
+esac
+BASH
+chmod +x "$scratch/bin/oras"
+
+# $1 MACOS_VERSION, $2 XCODE_VERSION, $3 BUNDLE_TAG, $4 BASE_IMAGE.
+route() {
+  rm -f "$scratch/output"
+  (cd "$scratch/repo" && PATH="$scratch/bin:$PATH" GITHUB_OUTPUT="$scratch/output" \
+    MACOS_VERSION="$1" XCODE_VERSION="$2" BUNDLE_TAG="$3" BASE_IMAGE="$4" \
+    bash .github/scripts/macos-xcode-image-route.sh >/dev/null 2>&1)
+}
+
+output() {
+  if [ "$1" = keep ]; then
+    sed -n '/^keep<<KEEP_EOF$/,/^KEEP_EOF$/p' "$scratch/output" | sed '1d;$d' | paste -sd ' ' -
+  else
+    sed -n "s/^$1=//p" "$scratch/output"
+  fi
+}
+
+# $1 output, $2 expected value, $3 description.
+expect() {
+  local actual
+  actual="$(output "$1")"
+  if [ "$actual" != "$2" ]; then
+    echo "Expected $1=$2 for $3, got $actual." >&2
+    exit 1
+  fi
+}
+
+tahoe=ghcr.io/tuist/macos-tahoe-xcode
+
+# An Xcode chained onto bundle-26 builds on bundle-26's builder and keeps the
+# bundle it clones and the builder's other base, not bundle-27's.
+route 26 "26.7" bundle-26 "${tahoe}:bundle-26"
+expect tag bundle-26-26-7 "a bundle link"
+expect channel_tag bundle-26 "a bundle link"
+expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-1"]' "bundle-26"
+expect keep "${tahoe}@sha256:tahoe-bundle-26 ${tahoe}@sha256:tahoe-27-3-beta" "bundle-26"
+expect free-floor-gb 120 "one added Xcode"
+expect populate-cache true "bundle-26"
+
+# A beta reaches its profile through its channel tag and base-xcode-versions.
+# It clones the Cirrus base, which reclaim need not keep.
+route 26 "27.3-beta-3" "" ""
+expect tag 27-3-beta-3 "a numbered beta"
+expect channel_tag 27-3-beta "a numbered beta"
+expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-1"]' "bundle-pre's base"
+expect keep "${tahoe}@sha256:tahoe-bundle-26" "bundle-pre's base"
+
+# Golden Gate's bundle-27 is bundle-27-macos-27's base, not Tahoe bundle-27's.
+route 27 "27.3" bundle-27 "ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-gate-previous"
+expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-2"]' "Golden Gate bundle-27"
+expect keep "ghcr.io/tuist/macos-golden-gate-xcode@sha256:golden-gate-previous" "Golden Gate bundle-27"
+
+route 26 "27.3" bundle-27 "${tahoe}:bundle-27"
+expect runs-on '["self-hosted","macos","bare-metal","macos-27","runner-image-builder-3"]' "Tahoe bundle-27"
+
+# A bundle started with several Xcodes leaves room for each of them.
+route 26 "26.1.1 26.3 26.5 26.6" bundle-26 ""
+expect free-floor-gb 240 "four added Xcodes"
+expect keep "${tahoe}@sha256:tahoe-27-3-beta" "a first bundle link"
+
+# An image no profile builds on goes to any image builder, as before.
+route 26 "26.6" "" ""
+expect tag 26-6 "a stable Xcode"
+expect channel_tag "" "a stable Xcode"
+expect runs-on '["self-hosted", "macos", "bare-metal", "vm-image-builder"]' "an unused image"
+expect keep "" "an unused image"
+expect free-floor-gb 300 "an unused image"
+expect populate-cache false "an unused image"
+
+# Beta 1's slug is already its channel.
+route 26 "27.4-beta" "" ""
+expect tag 27-4-beta "beta 1"
+expect channel_tag "" "beta 1"
+
+echo "macos-xcode-image-route tests passed"
