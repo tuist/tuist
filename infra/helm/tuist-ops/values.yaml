@@ -119,13 +119,17 @@ postgresql:
   owner: tuist_ops
   image:
     repository: ghcr.io/cloudnative-pg/postgresql
-    # Pinned to the live cluster's image. #11224 bumped this to 16.6 AND
-    # added max_connections in one change, but CNPG's webhook rejects
-    # changing the image and parameters in the same apply — which is why
-    # tuist-ops hasn't deployed since 2026-06-11. Apply the parameters
-    # first (image unchanged = config-only change); the 16.6 bump lands in
-    # a follow-up once this is live (image-only change, also allowed).
-    tag: "16.4"
+    # 16.16 fixes the 2026-11-12 CVE batch (CVE-2026-6460 and the other
+    # CVSS 8.8 low-privilege RCE issues). CNPG no longer ships bare `X.Y`
+    # operand tags, so this uses the maintained `-standard-bookworm`
+    # flavor (base moves bullseye->bookworm); the cluster is C-collation,
+    # so no collation REINDEX is required.
+    #
+    # CNPG's webhook rejects changing the image and `parameters` in the
+    # same apply, so this is an image-only change: leave `max_connections`
+    # (below) exactly as it is on the live cluster. If parameters must
+    # also change, do it in a separate apply (before or after this one).
+    tag: "16.16-standard-bookworm"
   parameters:
     max_connections: "40"
   resources:

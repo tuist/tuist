@@ -58,7 +58,12 @@ postgresql:
   owner: luft_server
   image:
     repository: ghcr.io/cloudnative-pg/postgresql
-    tag: "16.4"
+    # 16.16 fixes the 2026-11-12 CVE batch (CVE-2026-6460 and the other
+    # CVSS 8.8 low-privilege RCE issues). CNPG no longer ships bare `X.Y`
+    # operand tags, so this uses the maintained `-standard-bookworm`
+    # flavor (base moves bullseye->bookworm). Cluster is C-collation, so
+    # no collation REINDEX is required.
+    tag: "16.16-standard-bookworm"
   resources:
     requests:
       cpu: 50m
