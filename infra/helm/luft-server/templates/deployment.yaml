@@ -81,6 +81,12 @@ spec:
               value: {{ .Values.publicUrl | quote }}
             - name: TUIST_URL
               value: {{ .Values.tuistUrl | quote }}
+            {{- if .Values.credentialEncryption.legacyFallback }}
+            # Reads credentials still under SECRET_KEY_BASE until they are
+            # re-encrypted; turn off once reencrypt_stored/0 reports none left.
+            - name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK
+              value: "true"
+            {{- end }}
             {{- if .Values.cluster.enabled }}
             - name: DNS_CLUSTER_QUERY
               value: {{ printf "%s-headless.%s.svc" (include "luft-server.fullname" .) .Release.Namespace | quote }}

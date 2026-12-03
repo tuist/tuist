@@ -14,6 +14,8 @@ defmodule LuftServer.MCPServers.EncryptedBinary do
 
   @salt "luft mcp server credential v1"
 
+  def salt, do: @salt
+
   def type, do: :binary
 
   def cast(value) when is_binary(value), do: {:ok, value}

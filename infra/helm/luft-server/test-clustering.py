@@ -110,6 +110,20 @@ class ChartTests(unittest.TestCase):
         self.assertIn("except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]", egress)
         self.assertIn("port: 443", egress)
 
+    def test_production_credential_encryption_keys(self):
+        result = render(production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        secret = document(result.stdout, "externalsecret.yaml")
+        self.assertIn('CREDENTIAL_ENCRYPTION_KEYS: "{{ .credential_encryption_keys | trim }}"',
+                      secret)
+        deployment = document(result.stdout, "deployment.yaml")
+        self.assertIn("name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", deployment)
+
+        result = render("credentialEncryption.legacyFallback=false", production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
+        self.assertNotIn("CREDENTIAL_ENCRYPTION_KEYS", render().stdout)
+
     def test_invalid_cluster_settings(self):
         for overrides, message in (
             (("cluster.enabled=false",), "Multiple Luft replicas require"),

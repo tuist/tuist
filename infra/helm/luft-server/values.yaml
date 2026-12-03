@@ -31,6 +31,16 @@ externalSecret:
     name: onepassword
     kind: ClusterSecretStore
 
+# Dedicated keys for stored AI subscription and MCP server credentials
+# (CREDENTIAL_ENCRYPTION_KEYS), from externalSecret.item's
+# credential_encryption_keys field: comma-separated, newest first, each at
+# least 32 bytes. The server refuses to boot in production without them.
+# legacyFallback keeps values still under SECRET_KEY_BASE readable until
+# `LuftServer.CredentialEncryption.reencrypt_stored/0` has moved them.
+credentialEncryption:
+  enabled: false
+  legacyFallback: false
+
 # Public OAuth client ID for ChatGPT subscription sign-in
 # (LUFT_CHATGPT_CLIENT_ID), read through externalSecret's store. Without it
 # ChatGPT can't connect. Enable only after the item exists in the

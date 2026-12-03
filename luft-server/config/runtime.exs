@@ -4,7 +4,8 @@ config :luft_server, dns_cluster_query: System.get_env("DNS_CLUSTER_QUERY")
 config :luft_server, git_endpoint: System.get_env("LUFT_GIT_ENDPOINT")
 
 # Dedicated keys for stored credentials, newest first, comma-separated
-# (`LuftServer.CredentialEncryption`). Unset, credentials use SECRET_KEY_BASE.
+# (`LuftServer.CredentialEncryption`). Production requires one (below);
+# elsewhere, unset, credentials use SECRET_KEY_BASE.
 credential_encryption_keys =
   "CREDENTIAL_ENCRYPTION_KEYS"
   |> System.get_env("")
@@ -25,6 +26,18 @@ if config_env() == :prod do
   fetch! = fn name ->
     System.get_env(name) || raise "environment variable #{name} is missing."
   end
+
+  # Production never keys stored credentials off SECRET_KEY_BASE alone, and
+  # reads values still under it only while CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK
+  # is on, until `LuftServer.CredentialEncryption.reencrypt_stored/0` has moved
+  # them to a dedicated key.
+  if credential_encryption_keys == [] do
+    raise "CREDENTIAL_ENCRYPTION_KEYS is required: stored credentials must not depend on SECRET_KEY_BASE."
+  end
+
+  config :luft_server,
+    credential_encryption_legacy_fallback:
+      System.get_env("CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK") in ["1", "true"]
 
   public_url = System.get_env("PUBLIC_URL", "https://luft.work")
   secret_key_base = fetch!.("SECRET_KEY_BASE")
