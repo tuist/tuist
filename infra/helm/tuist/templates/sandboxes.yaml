@@ -207,6 +207,9 @@ running daemons alone. */}}
 {{- if .Values.sandboxes.toolsDrive }}
 {{- $_ := set $config "TOOLS_DRIVE" "true" }}
 {{- end }}
+{{- if .Values.sandboxes.uffdResumes }}
+{{- $_ := set $config "UFFD_RESUMES" "true" }}
+{{- end }}
 {{- $configData := "" }}
 {{- range $key, $value := $config }}
 {{- $configData = printf "%s%s=%s\n" $configData $key $value }}
@@ -495,6 +498,10 @@ spec:
             {{- if $config.TOOLS_DRIVE }}
             - name: TOOLS_DRIVE
               value: {{ $config.TOOLS_DRIVE | quote }}
+            {{- end }}
+            {{- if $config.UFFD_RESUMES }}
+            - name: UFFD_RESUMES
+              value: {{ $config.UFFD_RESUMES | quote }}
             {{- end }}
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"

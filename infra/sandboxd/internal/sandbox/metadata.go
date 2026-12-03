@@ -62,6 +62,13 @@ type Metadata struct {
 	// pages it changed on top of a clone of that file (Config.DiffSnapshots).
 	MemoryTracked bool `json:"memory_tracked,omitempty"`
 
+	// MemoryAnonymous records that the running VM's guest memory is
+	// anonymous (a cold boot, or a restore through userfaultfd), not a
+	// private mapping of a memory file: Firecracker then discards what the
+	// balloon takes with madvise, which adds no mappings, so its balloon
+	// re-inflates without reinflateBudgetMiB.
+	MemoryAnonymous bool `json:"memory_anonymous,omitempty"`
+
 	// Handover names the Firecracker process a daemon left running in the
 	// vmm container for the next daemon to attach (step 2b), with State
 	// still running. Without it, or when vmm no longer holds exactly that

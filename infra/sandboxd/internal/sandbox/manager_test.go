@@ -2077,3 +2077,94 @@ func TestBalloonReinflationIsBoundedPerProcess(t *testing.T) {
 		t.Fatalf("re-inflated an adopted process: %v", got)
 	}
 }
+
+// With UffdResumes, a resume serves the guest's memory from its jail's
+// memory file through userfaultfd: the guest gets exactly that image as
+// anonymous memory, the file stays the base of a Diff, and with no file
+// mapping for discards to split, the balloon re-inflates without the
+// per-process budget. Template creates still map the template memfile.
+func TestUffdResumesServeTheJailsMemoryImage(t *testing.T) {
+	if !fakevm.UserfaultfdSupported() {
+		t.Skip("this kernel has no unprivileged userfaultfd")
+	}
+	h := newHarness(t)
+	h.m.builder.Balloon = true
+	h.m.cfg.UffdResumes = true
+	h.launcher.SizedMemory = true
+	ctx := context.Background()
+	if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: testID, Template: "default", VCPUs: 2, MemoryMB: 4096, MemoryRequestMB: 512}); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadBackend(h.launcher.Last()); got != "File" {
+		t.Fatalf("a template create loaded %v memory, want File", got)
+	}
+	if _, err := h.m.Pause(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	h.m.cfg.DiffSnapshots = true
+	// What the guest had in memory, which the resume must hand back.
+	memPath := filepath.Join(vm.RootDir(h.jailBase, testID), "mem")
+	mem, err := os.OpenFile(memPath, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marks := map[int64][]byte{}
+	for _, at := range []int64{5 << 20, 33<<20 + 123, 4096<<20 - 8192} {
+		marks[at] = bytes.Repeat([]byte(fmt.Sprintf("page@%d ", at)), 300)
+		if _, err := mem.WriteAt(marks[at], at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mem.Close()
+	if _, err := h.m.Resume(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+	inst := h.launcher.Last()
+	var tracked any
+	for _, c := range inst.Calls() {
+		if c.Path == "/snapshot/load" {
+			tracked = c.Body["track_dirty_pages"]
+		}
+	}
+	if got := loadBackend(inst); got != "Uffd" || tracked != true {
+		t.Fatalf("resumed with %v memory and track_dirty_pages %v, want Uffd and true", got, tracked)
+	}
+	// Loaded, the memory is released and no longer blocks a handover.
+	deadline := time.Now().Add(10 * time.Second)
+	for _, served := h.m.HandoverBlocked(); served != 0; _, served = h.m.HandoverBlocked() {
+		if time.Now().After(deadline) {
+			t.Fatal("the resumed guest's memory was never released")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for at, want := range marks {
+		if got := inst.Memory()[at : at+int64(len(want))]; !bytes.Equal(got, want) {
+			t.Fatalf("the guest's memory at %d differs from its image", at)
+		}
+	}
+	// The image it was served from is the base its next pause merges a
+	// Diff onto.
+	saved, err := LoadMetadata(vm.RootDir(h.jailBase, testID))
+	if err != nil || !saved.MemoryAnonymous || !saved.MemoryTracked {
+		t.Fatalf("memory_anonymous %v and memory_tracked %v recorded (%v), want both", saved.MemoryAnonymous, saved.MemoryTracked, err)
+	}
+	sb, err := h.m.get(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mib := func(n int64) *int64 { n <<= 20; return &n }
+	inst.SetBalloonStatistics(firecracker.BalloonStatistics{TargetMiB: 3584, ActualMiB: 100, AvailableMemory: mib(3300)})
+	h.m.holdRunning(ctx, sb)
+	if got := balloonTargets(inst); len(got) == 0 || got[len(got)-1] != 100+3300-balloonMarginMiB {
+		t.Fatalf("re-inflation %v of anonymous memory, want one not bounded by the budget", got)
+	}
+}
+
+func loadBackend(inst *fakevm.Instance) any {
+	for _, c := range inst.Calls() {
+		if c.Path == "/snapshot/load" {
+			return c.Body["mem_backend"].(map[string]any)["backend_type"]
+		}
+	}
+	return nil
+}

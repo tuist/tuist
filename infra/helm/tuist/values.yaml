@@ -3125,6 +3125,13 @@ sandboxes:
   # effect for VMs restored after it is on. See infra/sandboxd/AGENTS.md,
   # DIFF_SNAPSHOTS.
   diffSnapshots: false
+  # Experimental: resumes on the node serve a paused sandbox's memory from its
+  # memory file through userfaultfd, filled eagerly, instead of mapping the
+  # file, so balloon and free page reporting discards no longer add mappings
+  # to Firecracker (the `discard_range: mmap failed` crashes). Template
+  # creates keep mapping the template memfile. Takes effect at each VM's next
+  # resume. See infra/sandboxd/AGENTS.md, UFFD_RESUMES.
+  uffdResumes: false
   # Size of the root filesystem every sandbox gets, which holds home (mise
   # toolchains, caches, Amp Desktop's Chrome) beside the separate workspace.
   # The template's init container grows the image to it, sparse, when it

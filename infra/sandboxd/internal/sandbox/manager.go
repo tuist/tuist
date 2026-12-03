@@ -25,6 +25,7 @@ import (
 	"github.com/tuist/tuist/infra/sandboxd/internal/lazydisk"
 	"github.com/tuist/tuist/infra/sandboxd/internal/network"
 	"github.com/tuist/tuist/infra/sandboxd/internal/template"
+	"github.com/tuist/tuist/infra/sandboxd/internal/uffd"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vm"
 	"github.com/tuist/tuist/infra/sandboxd/internal/vsock"
 	"github.com/tuist/tuist/infra/sandboxd/pkg/protocol"
@@ -85,6 +86,13 @@ type Config struct {
 	// into a reflink of that image, so a pause writes what the guest changed
 	// since its restore rather than all of its memory.
 	DiffSnapshots bool
+	// UffdResumes restores a paused sandbox's memory through userfaultfd,
+	// served from its jail's memory file and filled eagerly, instead of
+	// mapping that file: the guest's memory is then anonymous, so balloon
+	// and free page reporting discards are madvise calls rather than one
+	// mapping each. Template creates keep mapping the shared template
+	// memfile.
+	UffdResumes bool
 }
 
 type Deps struct {
@@ -697,7 +705,7 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	if _, err := agent.Ping(ctx); err != nil {
 		return fail(fmt.Errorf("ping: %w", err))
 	}
-	reinflated := m.holdBalloon(ctx, inst.API(), meta, reinflateBudgetMiB)
+	reinflated := m.holdBalloon(ctx, inst.API(), meta, meta.reinflateBudget())
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch
@@ -713,13 +721,16 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 // brings the guest agent up to date. beforeAgent runs after the load and
 // before the agent handshake.
 func (m *Manager) restore(ctx context.Context, sb *Sandbox, log *slog.Logger, beforeAgent func(*firecracker.Client, vm.Instance) error, formatWorkspace bool) (vm.Instance, vsock.Agent, error) {
-	return m.restoreWith(ctx, sb, log, "", beforeAgent, formatWorkspace)
+	return m.restoreWith(ctx, sb, log, "", m.cfg.DiffSnapshots, beforeAgent, formatWorkspace)
 }
 
 // restoreWith is restore with the memory served through the userfaultfd
-// socket at memSocket in the jail instead of /mem, when it is set.
-func (m *Manager) restoreWith(ctx context.Context, sb *Sandbox, log *slog.Logger, memSocket string, beforeAgent func(*firecracker.Client, vm.Instance) error, formatWorkspace bool) (vm.Instance, vsock.Agent, error) {
+// socket at memSocket in the jail instead of /mem, when it is set. tracked
+// says the jail's mem holds the guest's memory at the load, so with Diff
+// snapshots a pause can merge what the guest changed onto it.
+func (m *Manager) restoreWith(ctx context.Context, sb *Sandbox, log *slog.Logger, memSocket string, tracked bool, beforeAgent func(*firecracker.Client, vm.Instance) error, formatWorkspace bool) (vm.Instance, vsock.Agent, error) {
 	sb.mu.Lock()
+	sb.meta.MemoryAnonymous = memSocket != ""
 	meta := sb.meta
 	sb.mu.Unlock()
 	inst, fail, err := m.spawn(ctx, sb, meta)
@@ -732,11 +743,11 @@ func (m *Manager) restoreWith(ctx context.Context, sb *Sandbox, log *slog.Logger
 	if memSocket != "" {
 		backend = firecracker.MemoryBackend{BackendType: "Uffd", BackendPath: inst.GuestPath(memSocket)}
 	}
-	// A VM mapped from the jail's own memory file has a base a Diff can be
-	// merged onto. One served through userfaultfd tracks dirty pages too,
-	// and gets its base once the restore has written every chunk to the
-	// jail's memory file (trackFromBase).
-	tracked := m.cfg.DiffSnapshots && memSocket == ""
+	// A VM restored from the jail's own memory file, mapped or served from
+	// it, has a base a Diff can be merged onto. A warm archive restore
+	// tracks dirty pages too, and gets its base once it has written every
+	// chunk to the jail's memory file (trackFromBase).
+	tracked = tracked && m.cfg.DiffSnapshots
 	if err := api.LoadSnapshot(ctx, firecracker.SnapshotLoadParams{
 		SnapshotPath:    inst.GuestPath(firecracker.SnapshotPath),
 		MemBackend:      backend,
@@ -757,6 +768,113 @@ func (m *Manager) restoreWith(ctx context.Context, sb *Sandbox, log *slog.Logger
 	return m.attach(ctx, sb, inst, meta, formatWorkspace, fail)
 }
 
+// resumeChunkSize is the unit restoreServed installs the jail's memory
+// file in. A fault waits for its whole chunk, so it is far smaller than an
+// archive's 2 MiB: serving a 4 GiB image with 1.2 GiB of data to random
+// touches, a fault took 25 µs at the median and under 250 µs at p99 with
+// 64 KiB chunks, against 1 to 4 ms with 2 MiB ones, and the whole fill
+// finished sooner (0.3 to 0.5 s against 0.6 to 1 s).
+const (
+	resumeChunkSize    = 64 << 10
+	resumeFaultWorkers = 2
+	resumeFillWorkers  = 4
+)
+
+// restoreServed is restore with the guest's memory served from the jail's
+// memory file through userfaultfd (Config.UffdResumes) instead of mapped
+// from it: Firecracker maps the guest's memory anonymously, a fault
+// installs its chunk ahead of the rest, and a fill installs everything else
+// at once. Once every chunk is in, the memory is released and the VM no
+// longer depends on this process; until then a handover pauses it
+// (memoryServed). Pages that are zero in the file stay the kernel's zero
+// page, so the guest holds what it held at its pause, now as anonymous
+// memory charged to its cgroup rather than clean page cache of the file.
+//
+// The jail's mem stays the base a Diff merges onto, as for a mapped
+// restore. A bursting guest whose image holds more than its request is
+// still mapped from the file: installing all of it at once would pass the
+// cap CapBursts gives its cgroup, where file pages could have been
+// reclaimed instead.
+func (m *Manager) restoreServed(ctx context.Context, sb *Sandbox, log *slog.Logger, beforeAgent func(*firecracker.Client, vm.Instance) error, formatWorkspace bool) (vm.Instance, vsock.Agent, error) {
+	sb.mu.Lock()
+	meta := sb.meta
+	sb.mu.Unlock()
+	memPath := filepath.Join(sb.root, firecracker.MemPath)
+	// A pause punches the image's zero blocks, so what it allocates is
+	// about what the guest held.
+	if held := allocatedBytes(memPath); meta.BalloonTargetMiB() > 0 && held > int64(meta.RequestMB())<<20 {
+		log.Info("restoring a bursting guest's memory from its file: its image holds more than its request", "image_bytes", held, "request_mb", meta.RequestMB())
+		return m.restore(ctx, sb, log, beforeAgent, formatWorkspace)
+	}
+	source, err := uffd.OpenFile(memPath, resumeChunkSize)
+	if err != nil {
+		log.Warn("serving the guest's memory failed; mapping its file", "error", err)
+		return m.restore(ctx, sb, log, beforeAgent, formatWorkspace)
+	}
+	sockPath := filepath.Join(sb.root, memSocket)
+	server, err := uffd.Listen(sockPath)
+	if err == nil {
+		uid := m.cfg.UIDBase + meta.Slot
+		if err = vm.Chown(sockPath, uid, uid); err != nil {
+			server.Close()
+		}
+	}
+	if err != nil {
+		source.Close()
+		log.Warn("serving the guest's memory failed; mapping its file", "error", err)
+		return m.restore(ctx, sb, log, beforeAgent, formatWorkspace)
+	}
+	serveCtx, stopServing := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	started := time.Now()
+	// Set once the memory is released, which may come before the restore
+	// below returns; under sb.mu.
+	released := false
+	go func() {
+		defer source.Close()
+		served <- server.Serve(serveCtx, source, uffd.Options{
+			FaultWorkers: resumeFaultWorkers, FillWorkers: resumeFillWorkers, Release: true,
+			OnLoaded: func(stats uffd.Stats) {
+				sb.mu.Lock()
+				if stats.Released {
+					released = true
+					sb.memoryServed = nil
+				}
+				sb.mu.Unlock()
+				m.observePhase("memory_fill", started)
+				log.Info("sandbox memory loaded from its image", "elapsed", time.Since(started), "chunks", stats.Chunks,
+					"faulted", stats.Faulted, "filled", stats.Filled, "zero", stats.Zero, "faults", stats.Faults, "bytes", stats.Bytes, "released", stats.Released)
+			},
+		})
+	}()
+	inst, agent, err := m.restoreWith(ctx, sb, log, memSocket, true, beforeAgent, formatWorkspace)
+	if err != nil {
+		stopServing()
+		server.Close()
+		<-served
+		return nil, nil, err
+	}
+	// The memory server lives as long as this Firecracker process.
+	go func() {
+		select {
+		case <-inst.Done():
+			stopServing()
+			<-served
+		case err := <-served:
+			stopServing()
+			if err != nil && !errors.Is(err, uffd.ErrProcessGone) {
+				m.memoryFailed(sb, inst, fmt.Errorf("serving memory from its image: %w", err))
+			}
+		}
+	}()
+	sb.mu.Lock()
+	if !released {
+		sb.memoryServed = inst
+	}
+	sb.mu.Unlock()
+	return inst, agent, nil
+}
+
 // boot starts the sandbox from its kernel and its own disks without any
 // memory image: the cold path for a sandbox whose last snapshot no longer
 // matches its disks. For the guest it is a power cut: processes are gone,
@@ -766,6 +884,7 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 	sb.mu.Lock()
 	// A booted guest has no memory image under it to merge a Diff onto.
 	sb.meta.MemoryTracked = false
+	sb.meta.MemoryAnonymous = true
 	meta := sb.meta
 	sb.mu.Unlock()
 	inst, fail, err := m.spawn(ctx, sb, meta)
@@ -876,8 +995,19 @@ const (
 // production sandboxes died this way on 2026-12-02 after 6 to 7 GiB of
 // re-inflation. 1 GiB stays near 260k VMAs; past it, free page reporting
 // (2 MiB blocks) still returns freed memory, and the next pause or resume
-// starts a fresh process with a fresh budget.
+// starts a fresh process with a fresh budget. A process whose guest memory
+// is anonymous has none (Metadata.MemoryAnonymous).
 const reinflateBudgetMiB = 1024
+
+// reinflateBudget is the reinflateBudgetMiB of the sandbox's process, or no
+// bound (-1) when its guest memory is anonymous: Firecracker then discards
+// with madvise, which adds no mappings.
+func (m Metadata) reinflateBudget() int {
+	if m.MemoryAnonymous {
+		return -1
+	}
+	return reinflateBudgetMiB
+}
 
 // holdBalloon sets a bursting guest's balloon to MemoryMB − request, which
 // keeps its page cache and idle memory within the request; deflateBalloon
@@ -938,14 +1068,21 @@ func (m *Manager) holdBalloon(ctx context.Context, api *firecracker.Client, meta
 }
 
 // holdRunning is HoldBalloons' re-inflation of one running sandbox, within
-// what is left of its process's reinflateBudgetMiB. A sandbox being paused
-// is skipped: Firecracker serves the API on the thread writing the
-// snapshot, so the call would only time out.
+// what is left of its process's reinflateBudgetMiB when it has one. A
+// sandbox being paused is skipped: Firecracker serves the API on the
+// thread writing the snapshot, so the call would only time out.
 func (m *Manager) holdRunning(ctx context.Context, sb *Sandbox) {
 	sb.mu.Lock()
 	meta, inst, pausing, used := sb.meta, sb.inst, sb.pausing, sb.reinflatedMiB
 	sb.mu.Unlock()
-	if inst == nil || pausing || meta.State != protocol.StateRunning || used >= reinflateBudgetMiB {
+	if inst == nil || pausing || meta.State != protocol.StateRunning {
+		return
+	}
+	if meta.MemoryAnonymous {
+		m.holdBalloon(ctx, inst.API(), meta, -1)
+		return
+	}
+	if used >= reinflateBudgetMiB {
 		return
 	}
 	got := m.holdBalloon(ctx, inst.API(), meta, reinflateBudgetMiB-used)
@@ -1318,7 +1455,11 @@ func (m *Manager) Resume(ctx context.Context, id string) (res protocol.ResumeRes
 		inst, agent, err = m.boot(ctx, sb, log)
 	} else {
 		loaded := false
-		inst, agent, err = m.restore(ctx, sb, log, func(*firecracker.Client, vm.Instance) error {
+		restore := m.restore
+		if m.cfg.UffdResumes {
+			restore = m.restoreServed
+		}
+		inst, agent, err = restore(ctx, sb, log, func(*firecracker.Client, vm.Instance) error {
 			loaded = true
 			return nil
 		}, false)
@@ -2261,8 +2402,14 @@ func (m *Manager) adopt(ctx context.Context, sb *Sandbox, attacher vm.Attacher) 
 		return fail(fmt.Errorf("guest agent: %w", err))
 	}
 	// How far the previous daemon re-inflated this process is unknown, so
-	// it is not re-inflated again until its next pause.
-	m.holdBalloon(checkCtx, inst.API(), meta, 0)
+	// one mapped from a memory file is not re-inflated again until its next
+	// pause. One with anonymous memory, as the previous daemon recorded, has
+	// no budget to keep.
+	budget := 0
+	if meta.MemoryAnonymous {
+		budget = -1
+	}
+	m.holdBalloon(checkCtx, inst.API(), meta, budget)
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch

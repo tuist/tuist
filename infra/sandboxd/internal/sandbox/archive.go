@@ -880,7 +880,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 	sb.memoryPending = true
 	sb.memoryLoading = loading
 	sb.mu.Unlock()
-	inst, _, err := m.restoreWith(ctx, sb, log, memSocket, nil, false)
+	inst, _, err := m.restoreWith(ctx, sb, log, memSocket, false, nil, false)
 	sb.mu.Lock()
 	sb.memoryLoading = nil
 	sb.mu.Unlock()
@@ -902,7 +902,7 @@ func (m *Manager) warmCreate(ctx context.Context, sb *Sandbox, src *protocol.Arc
 		case err := <-served:
 			stopServing()
 			if err != nil && !errors.Is(err, uffd.ErrProcessGone) {
-				m.memoryFailed(sb, inst, err)
+				m.memoryFailed(sb, inst, fmt.Errorf("restoring memory from the archive: %w", err))
 			}
 		}
 	}()
@@ -1051,7 +1051,7 @@ func (m *Manager) restorePartLoaded(sb *Sandbox, memory bool) {
 	}
 }
 
-// memoryFailed kills a VM whose memory can no longer be fetched: its vCPUs
+// memoryFailed kills a VM whose memory can no longer be served: its vCPUs
 // would wait on the missing pages forever.
 func (m *Manager) memoryFailed(sb *Sandbox, inst vm.Instance, err error) {
 	sb.mu.Lock()
@@ -1064,5 +1064,5 @@ func (m *Manager) memoryFailed(sb *Sandbox, inst vm.Instance, err error) {
 	killCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	_ = inst.Kill(killCtx)
-	m.markDied(sb, fmt.Sprintf("restoring memory from the archive: %v", err))
+	m.markDied(sb, err.Error())
 }

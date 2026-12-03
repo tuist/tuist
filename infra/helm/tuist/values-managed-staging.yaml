@@ -991,6 +991,9 @@ sandboxes:
   balloonFreePageReporting: true
   # Memory bursting: pauses write only what the guest changed.
   diffSnapshots: true
+  # Resumes serve memory through userfaultfd: anonymous guest memory, so
+  # balloon discards add no mappings. Soak here before canary.
+  uffdResumes: true
   diskGiB: 60
   archiveAfterHours: 24
   admin:

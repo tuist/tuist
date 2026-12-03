@@ -442,6 +442,7 @@ func main() {
 		CacheImageDir: os.Getenv("CACHE_IMAGE_DIR"), CacheImagesBytes: int64(cacheImagesGiB) << 30,
 		CacheImagesTTL: durationEnv(logger, "CACHE_IMAGES_TTL", 24*time.Hour),
 		DiffSnapshots:  os.Getenv("DIFF_SNAPSHOTS") == "true",
+		UffdResumes:    os.Getenv("UFFD_RESUMES") == "true",
 	}, sandbox.Deps{
 		Store: store, Builder: builder, Launcher: launcher, Network: netManager, Slots: slots, Agent: agent,
 		Metrics: metrics, Events: events, Log: logger,
