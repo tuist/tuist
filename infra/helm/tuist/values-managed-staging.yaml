@@ -1114,6 +1114,22 @@ runnersFleetLinux:
         minWarmPoolFloor: 0
         maxReplicas: 4
         scaleDownCooldownSeconds: 300
+    # A stock Ubuntu image Tuist did not build, which gets the runner agent
+    # from the `agent` image (externalImage). The Linux runners staging smoke
+    # test's `external_image` job targets it; it scales to zero.
+    - name: stock-2vcpu-8gb
+      dispatchLabel: tuist-staging-linux-stock
+      runnerImage: public.ecr.aws/docker/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+      externalImage: true
+      runtimeClass: kata-qemu
+      pod:
+        cpuMilli: 2000
+        memoryMB: 8192
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 1
+        scaleDownCooldownSeconds: 300
   # Shape-keyed pools backing Runner Profiles. Customers reference them
   # via account-scoped profiles (`runs-on: tuist-<name>`); the server
   # resolves the profile's (vcpus, memory_gb) to one of these CRs. Keep

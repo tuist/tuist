@@ -619,6 +619,17 @@ must leave headroom past that base or the host OOM killer stops the whole VM.
 {{- $kataExclusiveClasses := dict }}
 {{- range $pool := $pools }}
 {{- $name := required "runnersFleetLinux.pools[].name required" $pool.name }}
+{{- /* A pool with `externalImage: true` runs an image Tuist did not build and
+gets the runner agent from runnersFleetLinux.agentImage. Without that or the
+sidecar image, which keeps the dispatch token out of the job's image, it is
+not rendered. */}}
+{{- $agentImage := "" }}
+{{- if $pool.externalImage }}
+{{- $agentImage = and $.Values.runnersController.sidecarImage $.Values.runnersFleetLinux.agentImage | default "" }}
+{{- if not $agentImage }}
+{{- continue }}
+{{- end }}
+{{- end }}
 {{- $image := required (printf "runnersFleetLinux.pools[%s].runnerImage (or runnersFleetLinux.shapeRunnerImage) required" $name) ($pool.runnerImage | default $.Values.runnersFleetLinux.shapeRunnerImage) }}
 {{- $dispatchLabel := required (printf "runnersFleetLinux.pools[%s].dispatchLabel required" $name) $pool.dispatchLabel }}
 {{- $replicas := $pool.replicas | default 0 }}
@@ -676,6 +687,9 @@ spec:
   replicas: {{ $replicas }}
   image: {{ $image | quote }}
   os: linux
+  {{- with $agentImage }}
+  agentImage: {{ . | quote }}
+  {{- end }}
   fleetSelector: {{ $hostFleetName | quote }}
   dispatchLabel: {{ $dispatchLabel | quote }}
   runnerLabels:
