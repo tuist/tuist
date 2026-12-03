@@ -166,8 +166,9 @@ jobs:
               echo
               echo "| Severity | Vulnerability | Package | Installed | Fixed |"
               echo "| --- | --- | --- | --- | --- |"
-              jq -r '[.Results[]?.Vulnerabilities[]?] | unique_by([.VulnerabilityID, .PkgName]) | sort_by(.Severity, .PkgName)[]
-                | "| \(.Severity) | \(.VulnerabilityID) | \(.PkgName) | \(.InstalledVersion) | \(.FixedVersion) |"' trivy-report/gate.json | head -200
+              # Truncate in jq: `| head` would kill jq with SIGPIPE under pipefail.
+              jq -r '[.Results[]?.Vulnerabilities[]?] | unique_by([.VulnerabilityID, .PkgName]) | sort_by(.Severity, .PkgName)[:200][]
+                | "| \(.Severity) | \(.VulnerabilityID) | \(.PkgName) | \(.InstalledVersion) | \(.FixedVersion) |"' trivy-report/gate.json
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "$count" -gt 0 ]; then
