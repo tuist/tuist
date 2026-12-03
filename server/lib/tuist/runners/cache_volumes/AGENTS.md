@@ -47,7 +47,10 @@ these schemas persist volume identities and per-job uses.
 - `recent_job_volumes/3` predicts a queued job's custom volumes for dispatch
   affinity and for the macOS Pod placement preferences in the scaling signals:
   the volumes jobs of the same repository, workflow name and job name attached
-  since a cutoff, each with the cache disk room a host reserves for it (what it
+  since a cutoff, and `[]` for a job of the repository that completed in that
+  time without attaching any; dispatch predicts a job with neither (a new or
+  renamed workflow or job) to attach every volume of the repository. Each
+  volume comes with the cache disk room a host reserves for it (what it
   is expected to write, as runner-cache's `Identity.ExpectedBytes` computes it
   from the capacity and the saved head's size, or the checkout growth
   reservation; keep the two in step). It starts from the account's

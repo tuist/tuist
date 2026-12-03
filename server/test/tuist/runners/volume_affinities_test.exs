@@ -102,13 +102,26 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
 
     test "matches the workflow and job that used the volume", %{account: account} do
       volume = used_custom_volume(account, "CI", "Build")
+      lint = used_custom_volume(account, "CI", "Lint")
+      Repo.delete_all(from(u in Usage, where: u.volume_id == ^lint.id))
       stub_custom_residency([volume])
       now = DateTime.utc_now()
       head = queued(account, "CI", "Lint", now)
-      other_workflow = queued(account, "Release", "Build", DateTime.add(now, 5, :second))
+      build = queued(account, "CI", "Build", DateTime.add(now, 5, :second))
 
-      assert VolumeAffinities.select_candidate([head, other_workflow], "linux-01", tolerance_seconds: 30) ==
-               {head, :no_resident_candidate}
+      assert VolumeAffinities.select_candidate([head, build], "linux-01", tolerance_seconds: 30) ==
+               {build, :resident}
+    end
+
+    test "predicts the repository's volumes for a job with no history of its own", %{account: account, other: other} do
+      volume = used_custom_volume(account, "CI", "Build")
+      stub_custom_residency([volume])
+      now = DateTime.utc_now()
+      head = queued(other, "CI", "Build", now)
+      renamed = queued(account, "Size measurement", "fill-rider", DateTime.add(now, 5, :second))
+
+      assert VolumeAffinities.select_candidate([head, renamed], "linux-01", tolerance_seconds: 30) ==
+               {renamed, :resident}
     end
 
     test "only predicts from the last week of uses", %{account: account, other: other} do
@@ -638,7 +651,8 @@ defmodule Tuist.Runners.VolumeAffinitiesTest do
       assert VolumeAffinities.preferred_nodes("macos-ber1", builds, 2) == ["mac-01", "mac-01"]
     end
 
-    test "prefers no Node for jobs with no recent volume", %{account: account, volumes: volumes} do
+    test "prefers no Node for jobs that ran without volumes", %{account: account, volumes: volumes} do
+      record_job(account, "CI", "Deploy", [])
       stub_fleet([{"mac-01", node_labels([volumes.xcode, volumes.module], 100)}])
 
       assert VolumeAffinities.preferred_nodes(

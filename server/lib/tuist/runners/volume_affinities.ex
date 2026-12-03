@@ -17,7 +17,10 @@ defmodule Tuist.Runners.VolumeAffinities do
   they hold a master of. A job attaches its custom volumes at runtime, so which
   ones a queued job will attach is predicted from history: the custom volumes
   that jobs with the same account, repository, workflow name and job name
-  attached in the last week. A candidate counts as resident when the node holds
+  attached in the last week. A job whose workflow and job name no completed job
+  of the week had (a new workflow, a renamed job) is predicted to attach every
+  custom volume the repository's jobs attached; one that completed without
+  attaching any is predicted to attach none. A candidate counts as resident when the node holds
   any of them. Residency comes only from the host; history only predicts.
 
   A label's value is the newest generation of the lineage the host holds. A
@@ -479,7 +482,13 @@ defmodule Tuist.Runners.VolumeAffinities do
         end
       )
 
-    Map.get(volumes, {Map.get(candidate, :workflow_name), Map.get(candidate, :job_name)}, [])
+    # A workflow or job seen for the first time (new, renamed, a new matrix
+    # entry) has no history of its own: predict what the repository's jobs
+    # attached, or none of its jobs would be steered to a holder.
+    case Map.fetch(volumes, {Map.get(candidate, :workflow_name), Map.get(candidate, :job_name)}) do
+      {:ok, predicted} -> predicted
+      :error -> volumes |> Map.values() |> List.flatten() |> Enum.uniq_by(& &1.id)
+    end
   end
 
   defp predicted_volumes(_candidate), do: []

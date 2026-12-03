@@ -1281,10 +1281,27 @@ defmodule Tuist.Runners.CacheVolumes do
   runtime, so this history is how dispatch predicts the volumes a queued job
   will attach. Each is `%{id, scope, generation, reserved_bytes}`: the volume,
   its lineage scope, the generation of its saved HEAD (`nil` when it has none),
-  and the cache disk room a host reserves when a job attaches it.
+  and the cache disk room a host reserves when a job attaches it. A job of the
+  repository that completed since `since` without attaching any is keyed to
+  `[]`, so dispatch can tell it from a job it has no history of.
   """
   def recent_job_volumes(account_id, repository, %DateTime{} = since)
       when is_integer(account_id) and is_binary(repository) do
+    from(j in WorkflowJob,
+      where:
+        j.account_id == ^account_id and j.repository == ^repository and j.status == "completed" and
+          j.enqueued_at >= ^since,
+      distinct: true,
+      select: {{j.workflow_name, j.job_name}, []}
+    )
+    |> Repo.all()
+    |> Map.new()
+    |> Map.merge(attached_job_volumes(account_id, repository, since))
+  end
+
+  def recent_job_volumes(_account_id, _repository, _since), do: %{}
+
+  defp attached_job_volumes(account_id, repository, since) do
     from(v in Volume,
       join: u in Usage,
       on: u.volume_id == v.id,
@@ -1313,8 +1330,6 @@ defmodule Tuist.Runners.CacheVolumes do
       end
     )
   end
-
-  def recent_job_volumes(_account_id, _repository, _since), do: %{}
 
   @doc """
   The nodes on which a sandbox used `repository`'s `platform` checkout volume
