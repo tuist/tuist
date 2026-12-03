@@ -685,6 +685,32 @@ defmodule Tuist.RunnersTest do
                Runners.dispatch_for_sa("tuist-runners", "pod-1", %{site: "attacker"})
     end
 
+    test "stages no grant for a Linux runner that asks for its executed job's grant" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      stub_dispatch_path(account, candidate, self())
+      stub(Catalog, :fleet_platform, fn _ -> :linux end)
+      stub(Tuist.Environment, :runner_cache_volumes_enabled?, fn :linux -> true end)
+      reject(&CacheGrant.mint/2)
+
+      # GitHub may run another job on this runner, so the claimed job's trust
+      # says nothing about the job the grant would reach.
+      assert {:ok, %{cache_signing_grant: nil}} =
+               Runners.dispatch_for_sa("tuist-runners", "pod-1", %{execution_grant: true})
+    end
+
+    test "still stages the grant where no cache agent could hand one out" do
+      account = account_fixture()
+      candidate = candidate_with_label(account, "tuist-default")
+      stub_dispatch_path(account, candidate, self())
+      stub(Catalog, :fleet_platform, fn _ -> :linux end)
+      stub(Tuist.Environment, :runner_cache_volumes_enabled?, fn :linux -> false end)
+      stub(CacheGrant, :mint, fn _account_id, _opts -> "signed-grant" end)
+
+      assert {:ok, %{cache_signing_grant: "signed-grant"}} =
+               Runners.dispatch_for_sa("tuist-runners", "pod-1", %{execution_grant: true})
+    end
+
     test "withholds the cache signing grant from an untrusted fork job" do
       account = account_fixture()
       candidate = candidate_with_label(account, "tuist-default")

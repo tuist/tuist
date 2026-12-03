@@ -9,6 +9,7 @@ defmodule Tuist.Runners.CacheVolumesTest do
   alias Tuist.Repo
   alias Tuist.Runners
   alias Tuist.Runners.Buildkite
+  alias Tuist.Runners.CacheGrant
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.CacheVolumes.Measurement
   alias Tuist.Runners.CacheVolumes.Query
@@ -2254,6 +2255,119 @@ defmodule Tuist.Runners.CacheVolumesTest do
       complete(job)
       assert {:ok, %{action: "keep"}} = publish_report("node", main.id)
       assert volume(account).head_id == main.id
+    end
+  end
+
+  describe "cache_grant/1" do
+    # GitHub hands a JIT runner any queued job its labels match, so the claimed
+    # job (`workflow_job_id`) and the executed one differ; only the second counts.
+    setup %{account: account, job: job} do
+      fork_run = 900
+      own_run = job.workflow_run_id
+
+      stub(VCS, :get_github_app_installation_for_account, fn _ -> {:ok, %{installation_id: "99", client_url: nil}} end)
+
+      stub(GitHubClient, :get_workflow_run, fn %{run_id: run_id} ->
+        head_id = if run_id == fork_run, do: 456, else: 123
+
+        {:ok,
+         %{
+           "id" => run_id,
+           "run_attempt" => 1,
+           "head_branch" => "feature",
+           "event" => "pull_request",
+           "repository" => %{"id" => 123},
+           "head_repository" => %{"id" => head_id}
+         }}
+      end)
+
+      stub(GitHubClient, :get_repository, fn _, _ ->
+        {:ok, %{"id" => 123, "full_name" => job.repository, "default_branch" => "main"}}
+      end)
+
+      stub(Tuist.Runners.Sites, :shard_storage_site, fn "linux-node" -> "gra" end)
+
+      insert_job = fn run_id ->
+        id = System.unique_integer([:positive])
+
+        Repo.insert!(
+          struct(
+            WorkflowJob,
+            Map.merge(job, %{
+              workflow_job_id: id,
+              workflow_run_id: run_id,
+              provider: "github",
+              status: "running",
+              fleet_name: "linux",
+              enqueued_at: DateTime.utc_now()
+            })
+          )
+        )
+
+        id
+      end
+
+      insert_session = fn claimed, executed ->
+        Repo.insert!(%RunnerSession{
+          account_id: account.id,
+          workflow_job_id: claimed,
+          executed_workflow_job_id: executed,
+          fleet_name: "linux",
+          pod_name: "linux-pod",
+          node_name: "linux-node",
+          platform: :linux,
+          vcpus: 2,
+          memory_gb: 8,
+          billing_multiplier: 10_000,
+          started_at: DateTime.utc_now()
+        })
+      end
+
+      %{
+        fork_job: insert_job.(fork_run),
+        own_job: insert_job.(own_run),
+        insert_session: insert_session,
+        params: %{"pod_name" => "linux-pod", "node_name" => "linux-node"}
+      }
+    end
+
+    test "grants the repository's own job run on a runner claimed for a fork's", %{
+      account: account,
+      fork_job: fork_job,
+      own_job: own_job,
+      insert_session: insert_session,
+      params: params
+    } do
+      insert_session.(fork_job, own_job)
+      account_id = account.id
+
+      expect(CacheGrant, :mint, fn ^account_id, [site: "gra", platform: :linux] -> "signed-grant" end)
+
+      assert {:ok, "signed-grant"} = CacheVolumes.cache_grant(params)
+    end
+
+    test "withholds it from a fork's job run on a runner claimed for the repository's own", %{
+      fork_job: fork_job,
+      own_job: own_job,
+      insert_session: insert_session,
+      params: params
+    } do
+      insert_session.(own_job, fork_job)
+      reject(&CacheGrant.mint/2)
+
+      assert {:error, :untrusted} = CacheVolumes.cache_grant(params)
+    end
+
+    test "is pending until GitHub says which job the runner runs", %{
+      own_job: own_job,
+      insert_session: insert_session,
+      params: params
+    } do
+      session = insert_session.(own_job, nil)
+      reject(&CacheGrant.mint/2)
+
+      assert {:error, :pending} = CacheVolumes.cache_grant(params)
+      assert_enqueued(worker: ExecutionLookupWorker, args: %{session_id: session.id})
     end
   end
 

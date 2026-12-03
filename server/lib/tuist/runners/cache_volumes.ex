@@ -16,6 +16,7 @@ defmodule Tuist.Runners.CacheVolumes do
   alias Tuist.GitHub.Client, as: GitHubClient
   alias Tuist.Repo
   alias Tuist.Runners
+  alias Tuist.Runners.CacheGrant
   alias Tuist.Runners.CacheVolumes.Identity
   alias Tuist.Runners.CacheVolumes.Measurement
   alias Tuist.Runners.CacheVolumes.SavedSize
@@ -25,6 +26,7 @@ defmodule Tuist.Runners.CacheVolumes do
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
   alias Tuist.Runners.RunnerSession
+  alias Tuist.Runners.Sites
   alias Tuist.Runners.VolumeHeads
   alias Tuist.Runners.VolumePlacement
   alias Tuist.Runners.Workers.ExecutionLookupWorker
@@ -195,6 +197,28 @@ defmodule Tuist.Runners.CacheVolumes do
   end
 
   def allocate_checkout(_), do: {:error, :unavailable}
+
+  @doc """
+  The cache-signing grant (`Tuist.Runners.CacheGrant`) for the GitHub job a
+  Linux runner Pod actually executes. GitHub hands a JIT runner any queued job
+  its labels match, not the one dispatch claimed it for, so the grant follows
+  the session's executed binding: a job of the repository itself gets one, a
+  fork's pull request gets `{:error, :untrusted}`.
+  """
+  def cache_grant(%{"pod_name" => pod, "node_name" => node}) do
+    with {:ok, %WorkflowJob{provider: "github"} = job, :linux} <- executing_job(pod, node),
+         {:ok, %{same_repository: true}} <- Identity.resolve(job),
+         grant when is_binary(grant) <-
+           CacheGrant.mint(job.account_id, site: Sites.shard_storage_site(node), platform: :linux) do
+      {:ok, grant}
+    else
+      {:error, :pending} -> {:error, :pending}
+      {:ok, %{}} -> {:error, :untrusted}
+      _ -> {:error, :unavailable}
+    end
+  end
+
+  def cache_grant(_), do: {:error, :unavailable}
 
   @doc """
   Allocates, for one worker start of a sandbox session (a Claude Code session),

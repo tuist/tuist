@@ -1508,8 +1508,11 @@ defmodule Tuist.Runners do
              # untrusted (fork) job or when minting is unconfigured; the runner
              # then falls back to the MAC default (machine-local), so an
              # untrusted job's cache is never account-portable.
+             # GitHub may run another job on this runner than the one claimed, so
+             # a poller that says its runner asks for the grant of the job it
+             # actually executes (`CacheVolumes.cache_grant/1`) gets none here.
              cache_signing_grant:
-               if(trusted,
+               if(trusted and not execution_grant?(candidate, fleet_name, context),
                  do:
                    CacheGrant.mint(candidate.account_id,
                      site: runner_grant_site(fleet_name, context),
@@ -1742,6 +1745,14 @@ defmodule Tuist.Runners do
   defp github_org_login(_candidate, account), do: account.name
 
   defp provider(candidate), do: Map.get(candidate, :provider) || "github"
+
+  # The runner gets its grant from the node's cache agent, which only Linux
+  # cache volumes deploy.
+  defp execution_grant?(candidate, fleet_name, context) do
+    provider(candidate) == "github" and Catalog.fleet_platform(fleet_name) == :linux and
+      Map.get(Map.get(context, :guest, %{}), :execution_grant) == true and
+      Tuist.Environment.runner_cache_volumes_enabled?(:linux)
+  end
 
   # The one place the two CI providers genuinely diverge. Both hand the Pod
   # a short-lived credential that lets it take exactly one unit of work;
