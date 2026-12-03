@@ -22,7 +22,7 @@
 ARG OS_VERSION=ubuntu-24.04
 # The actions/runner release the `agent` and `runner` stages install.
 # renovate: datasource=github-releases depName=actions/runner
-ARG RUNNER_VERSION=2.337.0
+ARG RUNNER_VERSION=2.338.2
 ARG RUNNER_ARCH=x64
 
 FROM --platform=$BUILDPLATFORM golang:1.26.10-bookworm AS runner-shell-agent-builder
