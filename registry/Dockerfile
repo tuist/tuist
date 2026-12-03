@@ -48,7 +48,10 @@ RUN mix release
 
 FROM ${RUNNER_IMAGE}
 
+# `apt-get upgrade` installs the security fixes published since the pinned
+# Debian snapshot was built.
 RUN apt-get update -y && \
+	apt-get upgrade -y && \
 	apt-get install -y libstdc++6 openssl locales ca-certificates \
 	&& sed -i -e 's|^mozilla/emSign_ECC_Root_CA_-_G3.crt|!&|' -e 's|^mozilla/Comodo_AAA_Services_root.crt|!&|' /etc/ca-certificates.conf \
 	&& update-ca-certificates \
