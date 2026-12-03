@@ -66,6 +66,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   @retention_days 31
   @settings [insert_quorum: "auto", insert_quorum_timeout: 10_000, select_sequential_consistency: 1, max_threads: 4]
   @write_timeout to_timeout(minute: 5)
+  # Inserts of a line numbering a quorum left unconfirmed, at most.
+  @quorum_attempts 3
   # Evidence rows a write reads at once. A run's writes go one part of its
   # suites at a time, so a statement's memory stays bounded however many
   # tests the run holds: its file sets grow with the part, about 155 MiB for
@@ -281,40 +283,89 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   # week hasn't numbered, then the lines of the sets it doesn't hold, then the
   # sets. Path and pattern numbers are allocated one writer at a time per
   # project, so the sets written after read every pattern they name.
-  defp write_paths(project_id, params), do: numbering(project_id, fn -> execute!(line_paths_sql(), params) end)
+  defp write_paths(project_id, params) do
+    numbering(project_id, params, "test_impact_line_paths", ~w(path path_id), ~w(String UInt32), line_paths_sql())
+  end
 
   defp write_lines(project_id, params) do
-    numbering(project_id, fn -> execute!(line_patterns_sql(), params) end)
+    numbering(
+      project_id,
+      params,
+      "test_impact_line_patterns",
+      ~w(pattern path_id line_ranges),
+      ["UInt32", "UInt32", "Array(UInt32)"],
+      line_patterns_sql()
+    )
+
     execute!(line_set_rows_sql(), params)
   end
 
-  defp numbering(project_id, fun) do
+  # Numbers the rows `select_sql` reads (`columns` of `types`, after the
+  # project and epoch) and inserts them, one writer per project at a time.
+  # The next writer numbers from what this one inserted, so the insert's
+  # quorum is confirmed before the lock is released: an insert whose quorum
+  # timed out (UNKNOWN_STATUS_OF_INSERT, 319) is on the replica that took it
+  # alone, and a writer reading another replica would number its rows again.
+  # It's retried as the same rows, the same block, which a replicated table
+  # deduplicates while waiting for the original part's quorum. Running the
+  # numbering again instead could find the rows on the replica that took
+  # them, insert nothing, and release the lock with the quorum unconfirmed.
+  defp numbering(project_id, params, table, columns, types, select_sql) do
     {:ok, _} =
       Repo.transaction(
         fn ->
           Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["test_impact_line_paths:#{project_id}"])
-          fun.()
+          %{rows: rows} = query!(select_sql, params, timeout: @write_timeout)
+
+          if rows != [] do
+            expires_at = DateTime.from_unix!(params.sets_expire_at)
+
+            body =
+              rows
+              |> Enum.map(&([params.project_id, params.epoch | &1] ++ [expires_at]))
+              |> Ch.RowBinary.encode_rows(["Int64", "Date" | types] ++ ["DateTime"])
+              |> IO.iodata_to_binary()
+
+            insert_rows!("INSERT INTO #{table} (project_id, epoch, #{Enum.join(columns, ", ")}, expires_at)", body)
+          end
         end,
-        timeout: 2 * @write_timeout
+        timeout: (@quorum_attempts + 1) * @write_timeout
       )
+  end
+
+  defp insert_rows!(sql, body, attempt \\ 1) do
+    IngestRepo.query!("#{sql} FORMAT RowBinary", body,
+      settings: @settings,
+      timeout: @write_timeout,
+      command: :insert,
+      encode: false,
+      cast_params: []
+    )
+  rescue
+    error in Ch.Error ->
+      if error.code != 319 or attempt >= @quorum_attempts, do: reraise(error, __STACKTRACE__)
+
+      Logger.info(
+        "The replicas didn't confirm a test evidence line numbering in time, inserting it again: " <>
+          Exception.message(error)
+      )
+
+      insert_rows!(sql, body, attempt + 1)
   end
 
   defp line_paths_sql do
     """
-    INSERT INTO test_impact_line_paths (project_id, epoch, path, path_id, expires_at)
     WITH #{line_report_sql()},
     known AS (
       SELECT path, path_id FROM test_impact_line_paths WHERE project_id = {project_id:Int64} AND epoch = {epoch:Date}
     )
-    SELECT {project_id:Int64}, {epoch:Date}, path,
-      toUInt32((SELECT max(path_id) FROM known) + row_number() OVER (ORDER BY path)), {sets_expire_at:DateTime}
+    SELECT path, toUInt32((SELECT max(path_id) FROM known) + row_number() OVER (ORDER BY path))
     FROM line_report WHERE path NOT IN (SELECT path FROM known)
     """
   end
 
   defp line_patterns_sql do
     """
-    INSERT INTO test_impact_line_patterns (project_id, epoch, pattern, path_id, line_ranges, expires_at)
     WITH #{new_set_lines_sql()},
     fresh AS (
       SELECT DISTINCT n.path_id AS path_id, k.ranges AS ranges
@@ -323,9 +374,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       WHERE (k.scope_kind, k.scope_id) IN (SELECT scope_kind, scope_id FROM new_sets)
         AND (n.path_id, k.ranges) NOT IN (SELECT path_id, line_ranges FROM known)
     )
-    SELECT {project_id:Int64}, {epoch:Date},
-      toUInt32((SELECT max(pattern) FROM known) + row_number() OVER (ORDER BY path_id, ranges)), path_id, ranges,
-      {sets_expire_at:DateTime}
+    SELECT toUInt32((SELECT max(pattern) FROM known) + row_number() OVER (ORDER BY path_id, ranges)), path_id,
+      CAST(ranges, 'Array(UInt32)')
     FROM fresh
     """
   end

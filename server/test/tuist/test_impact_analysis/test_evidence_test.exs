@@ -225,6 +225,57 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
     assert {versions, orphaned, filesets} == {kept, 0, 1}
   end
 
+  test "numbers a run's line patterns once when a replica doesn't confirm their insert in time" do
+    # The replica that took the patterns keeps them; the others didn't confirm
+    # the quorum. The rows are inserted again as the same block, which a
+    # replicated table deduplicates (the test database's isn't replicated,
+    # so it keeps both copies), and the run's evidence is whole.
+    account = AccountsFixtures.user_fixture(preload: [:account]).account
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+    CoverageFixtures.seed_history(account, [CoverageFixtures.commit("q1", [], 0)])
+    listing(account, "q1", "a", "lock-1")
+
+    Mimic.stub(Tuist.IngestRepo, :query!, fn sql, params, opts ->
+      result = Mimic.call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
+      patterns? = String.starts_with?(sql, "INSERT INTO test_impact_line_patterns")
+      if patterns?, do: Process.put(:pattern_inserts, [params | Process.get(:pattern_inserts, [])])
+
+      if patterns? and Process.get(:quorum) == nil do
+        Process.put(:quorum, :unconfirmed)
+
+        raise Ch.Error,
+          code: 319,
+          message: "Unknown quorum status. Reason: Timeout while waiting for quorum. (UNKNOWN_STATUS_OF_INSERT)"
+      end
+
+      result
+    end)
+
+    run = run(project, account, "q1", "a")
+    assert Process.get(:quorum) == :unconfirmed
+    assert [body, body] = Process.get(:pattern_inserts)
+
+    %{rows: [[confirmations, line_sets, patterns, numbers, distinct]]} =
+      Tuist.IngestRepo.query!(
+        """
+        SELECT
+          (SELECT count() FROM test_evidence_confirmations FINAL
+           WHERE project_id = {p:Int64} AND test_run_id = {r:UUID} AND status = 'passed' AND test_line_set != 0),
+          (SELECT count() FROM test_impact_line_sets FINAL WHERE project_id = {p:Int64}),
+          (SELECT count() FROM test_impact_line_patterns FINAL WHERE project_id = {p:Int64}),
+          (SELECT uniqExact(pattern) FROM test_impact_line_patterns WHERE project_id = {p:Int64}),
+          (SELECT uniqExact(path_id, line_ranges) FROM test_impact_line_patterns WHERE project_id = {p:Int64})
+        """,
+        %{p: project.id, r: run.id}
+      )
+
+    assert confirmations == 2
+    assert line_sets > 0
+    assert patterns > 0
+    assert numbers == patterns
+    assert distinct == patterns
+  end
+
   test "writes a run split into parts with each test's whole file set" do
     # Two suites of 11 tests, three evidence rows each, written in parts of
     # 20 rows (config/test.exs): MathTests and MathTestsLong, whose key sorts
