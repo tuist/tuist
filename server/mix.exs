@@ -202,6 +202,7 @@ defmodule Tuist.MixProject do
       {:boruta, git: "https://github.com/malach-it/boruta_auth", ref: "f72db0b1a85b3ed1bc4e2b1f5ea77421fa92c7d4"},
       {:minio_server, github: "LostKobrakai/minio_server", only: :dev},
       {:tuist_common, path: "../tuist_common"},
+      {:mldsa, path: "../mldsa"},
       {:tuist_ex, path: "../tuist_ex", runtime: false},
       {:slipstream, "~> 1.2.0"},
       {:lazy_html, ">= 0.1.0", only: :test},

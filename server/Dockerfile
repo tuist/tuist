@@ -135,6 +135,10 @@ ARG MIX_ENV=prod
 ENV MIX_ENV=$MIX_ENV
 ARG TUIST_HOSTED=1
 ENV TUIST_HOSTED=$TUIST_HOSTED
+# Waives the self-hosted build check for an empty pinned ML-DSA license key
+# (Tuist.License); server-build-publish.yml passes the repository variable.
+ARG TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY=
+ENV TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY=$TUIST_LICENSE_ALLOW_UNPINNED_MLDSA65_KEY
 
 # Longer per-request hex.pm timeout to absorb transient network hiccups
 # during the first resolver fetch. No measurable effect on fast networks.
@@ -157,6 +161,7 @@ COPY tuist_common/mix.exs /tuist_common/mix.exs
 COPY tuist_ex/mix.exs /tuist_ex/mix.exs
 COPY noora/mix.exs /noora/mix.exs
 COPY condukt/mix.exs /condukt/mix.exs
+COPY mldsa/mix.exs /mldsa/mix.exs
 
 # Retry deps.get up to 3 times — hex.pm resolver can fall through to an empty
 # local cache on network flakes, producing "Unknown package in lockfile"
@@ -212,6 +217,9 @@ COPY tuist_ex /tuist_ex
 COPY noora /noora
 COPY condukt/lib /condukt/lib
 COPY condukt/priv /condukt/priv
+COPY mldsa/Makefile /mldsa/Makefile
+COPY mldsa/lib /mldsa/lib
+COPY mldsa/c_src /mldsa/c_src
 COPY server/priv priv
 COPY skills/skills priv/static/skills
 COPY server/assets assets

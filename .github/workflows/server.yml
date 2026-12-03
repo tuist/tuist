@@ -10,6 +10,7 @@ on:
       - tuist_ex/**
       - noora/**
       - condukt/**
+      - mldsa/**
       - .github/workflows/server.yml
       - .github/actions/setup-server-mix/action.yml
       - .github/actions/mise/action.yml
@@ -24,6 +25,7 @@ on:
       - tuist_ex/**
       - noora/**
       - condukt/**
+      - mldsa/**
       - .github/workflows/server.yml
       - .github/actions/setup-server-mix/action.yml
       - .github/actions/mise/action.yml

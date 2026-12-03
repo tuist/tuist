@@ -926,6 +926,10 @@ defmodule Tuist.Environment do
     System.get_env("TUIST_LICENSE_VERIFY_KEY") || get([:license, :verify_key], secrets)
   end
 
+  def license_algorithms(secrets \\ secrets()) do
+    System.get_env("TUIST_LICENSE_ALGORITHMS") || get([:license, :algorithms], secrets)
+  end
+
   def use_ipv6?(secrets \\ secrets()) do
     get([:use_ipv6], secrets)
   end

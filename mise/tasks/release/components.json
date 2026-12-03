@@ -79,6 +79,7 @@
       "include_paths": [
         "server/**/*",
         "condukt/**/*",
+        "mldsa/**/*",
         "infra/certificate-trust/policy.json",
         "infra/certificate-trust/pem-store.sh",
         "tuist_common/**/*",

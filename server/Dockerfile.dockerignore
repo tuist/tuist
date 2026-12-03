@@ -31,6 +31,12 @@
 !noora/
 !noora/**
 !condukt/mix.exs
+!mldsa/mix.exs
+!mldsa/Makefile
+!mldsa/lib/
+!mldsa/lib/**
+!mldsa/c_src/
+!mldsa/c_src/**
 !condukt/lib/
 !condukt/lib/**
 !condukt/priv/

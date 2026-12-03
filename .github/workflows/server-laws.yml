@@ -9,6 +9,7 @@ on:
       - tuist_ex/**
       - noora/**
       - condukt/**
+      - mldsa/**
       - mise.toml
       - mise.lock
       - .github/actions/**
@@ -20,6 +21,7 @@ on:
       - tuist_ex/**
       - noora/**
       - condukt/**
+      - mldsa/**
       - mise.toml
       - mise.lock
       - .github/actions/**
