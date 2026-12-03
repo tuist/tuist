@@ -1,0 +1,109 @@
+defmodule Tuist.MCP.Components.Tools.RunnerInteractiveToolsTest do
+  use TuistTestSupport.Cases.DataCase, async: true
+  use Mimic
+
+  import ExUnit.CaptureLog
+
+  alias Tuist.Accounts
+  alias Tuist.Accounts.AuthenticatedAccount
+  alias Tuist.Environment
+  alias Tuist.MCP.Components.Tools.RunnerInteractiveTools
+  alias Tuist.MCP.Components.Tools.RunRunnerJobCommand
+  alias Tuist.Runners.Jobs
+  alias Tuist.Runners.ShellCommands
+  alias TuistTestSupport.Fixtures.AccountsFixtures
+
+  setup do
+    member = AccountsFixtures.user_fixture(preload: [:account])
+    viewer = AccountsFixtures.user_fixture(preload: [:account])
+    organization = AccountsFixtures.organization_fixture(preload: [:account])
+    Accounts.add_user_to_organization(member, organization, role: :user)
+    Accounts.add_user_to_organization(viewer, organization, role: :viewer)
+    account = organization.account
+
+    stub(Environment, :runners_available?, fn -> true end)
+
+    stub(Jobs, :get_for_account, fn account_id, 42 when account_id == account.id ->
+      {:ok, job(account, %{})}
+    end)
+
+    Logger.put_module_level(RunnerInteractiveTools, :info)
+    on_exit(fn -> Logger.delete_module_level(RunnerInteractiveTools) end)
+
+    %{account: account, member: member, viewer: viewer}
+  end
+
+  defp job(account, attrs) do
+    Map.merge(
+      %{
+        account_id: account.id,
+        workflow_job_id: 42,
+        fleet_name: "macos-xcode-26-5",
+        status: "running",
+        pod_name: "tuist-macos-runner-1"
+      },
+      attrs
+    )
+  end
+
+  defp args(account, extra \\ %{}), do: Map.merge(%{"account_handle" => account.name, "workflow_job_id" => 42}, extra)
+
+  defp error_text(%{"isError" => true, "content" => [%{"text" => text}]}), do: text
+
+  describe "run_runner_job_command" do
+    test "runs the command as the member and logs the call without the command", context do
+      %{account: account, member: member} = context
+
+      expect(ShellCommands, :run, fn job, ^account, ^member, "cat $SECRET_FILE", opts ->
+        assert job.workflow_job_id == 42
+        assert opts[:timeout_ms] == 5000
+        {:ok, %{exit_status: 0, output: "hi\n", output_truncated: false, timed_out: false}}
+      end)
+
+      conn = %Plug.Conn{assigns: %{current_user: member}}
+
+      log =
+        capture_log([level: :info], fn ->
+          result =
+            RunRunnerJobCommand.call(conn, args(account, %{"command" => "cat $SECRET_FILE", "timeout_seconds" => 5}))
+
+          assert result["structuredContent"] == %{
+                   "workflow_job_id" => 42,
+                   "exit_status" => 0,
+                   "output" => "hi\n",
+                   "output_truncated" => false,
+                   "timed_out" => false
+                 }
+        end)
+
+      assert log =~ "runners: mcp exec in job 42 of account #{account.id} by user #{member.id}"
+      refute log =~ "SECRET_FILE"
+    end
+
+    test "refuses a viewer without reaching the job", %{account: account, viewer: viewer} do
+      reject(&ShellCommands.run/5)
+      conn = %Plug.Conn{assigns: %{current_user: viewer}}
+
+      assert error_text(RunRunnerJobCommand.call(conn, args(account, %{"command" => "true"}))) =~
+               "You do not have access"
+    end
+
+    test "refuses an account token", %{account: account} do
+      reject(&ShellCommands.run/5)
+      token = %AuthenticatedAccount{account: account, scopes: ["account:runners:write"], all_projects: true}
+      conn = %Plug.Conn{assigns: %{current_subject: token}}
+
+      assert error_text(RunRunnerJobCommand.call(conn, args(account, %{"command" => "true"}))) =~
+               "You do not have access"
+    end
+
+    test "refuses a job that is no longer running", %{account: account, member: member} do
+      stub(Jobs, :get_for_account, fn _account_id, 42 -> {:ok, job(account, %{status: "completed"})} end)
+      reject(&ShellCommands.run/5)
+      conn = %Plug.Conn{assigns: %{current_user: member}}
+
+      assert error_text(RunRunnerJobCommand.call(conn, args(account, %{"command" => "true"}))) =~
+               "code: job_not_running"
+    end
+  end
+end

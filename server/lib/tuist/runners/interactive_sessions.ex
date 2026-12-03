@@ -620,6 +620,23 @@ defmodule Tuist.Runners.InteractiveSessions do
     end
   end
 
+  @doc """
+  `:attached` while a client (a browser terminal, `tuist runner ssh` or an
+  MCP command) is connected to the session, else since when nobody has been:
+  its last client's disconnect, or its last activity when none ever connected.
+  The reconnect grace (`disconnect_grace_seconds/0`) counts from it.
+  """
+  def unattended_since(%InteractiveSession{id: id} = session) do
+    if active_connection?(id) do
+      :attached
+    else
+      InteractiveSessionConnection
+      |> where([connection], connection.interactive_session_id == ^id)
+      |> select([connection], max(connection.disconnected_at))
+      |> Repo.one() || session.last_activity_at || session.inserted_at
+    end
+  end
+
   defp active_connection?(interactive_session_id) do
     InteractiveSessionConnection
     |> where(

@@ -592,16 +592,21 @@ defmodule Tuist.Sandboxes do
     Logger.info("sandboxes: #{kind} in #{sandbox.id} of account #{sandbox.account_id} by #{guest_actor(subject, bearer)}")
   end
 
-  defp guest_actor(%User{id: id}, _bearer), do: "user #{id}"
+  @doc """
+  Who a guest action's caller is, for an audit log line: the user, or the
+  account token with the user who issued it and its OAuth client. Runner jobs'
+  interactive MCP tools log their callers the same way.
+  """
+  def guest_actor(%User{id: id}, _bearer), do: "user #{id}"
 
-  defp guest_actor(%Tuist.Accounts.AuthenticatedAccount{} = subject, bearer) do
+  def guest_actor(%Tuist.Accounts.AuthenticatedAccount{} = subject, bearer) do
     "account token #{subject.token_id || "(exchanged)"} of account #{subject.account.id}" <>
       if(subject.issued_by, do: " issued by user #{subject.issued_by.id}", else: "") <>
       if(subject.agent_registration_id, do: " through registration #{subject.agent_registration_id}", else: "") <>
       oauth_client(subject, bearer)
   end
 
-  defp guest_actor(subject, _bearer), do: inspect(subject.__struct__)
+  def guest_actor(subject, _bearer), do: inspect(subject.__struct__)
 
   defp oauth_client(%{issued_by: %User{}}, bearer) when is_binary(bearer) do
     case Tuist.Guardian.peek(bearer) do

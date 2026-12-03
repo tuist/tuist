@@ -52,6 +52,15 @@
 
 - Numeric retained Bazel IDs stay readable across profile publication; missing indexed rows report unavailable rather than an empty available timeline. Gradle step tools include zero-duration cache and skip outcomes.
 
+- `run_runner_job_command` goes through `Runners.ShellCommands`, which drives
+  the job's interactive shell tunnel as a client. It requires `:runners`
+  `:interactive_access` and a user (`current_user`), works only while
+  `InteractiveSessions.shell_requestable?/1` holds, refuses while a person is
+  attached to the job's shell and waits out a closed terminal's reconnect grace, and logs every call (never the command) before
+  running it, since it reaches the job's secrets. There is deliberately no
+  runner job screenshot tool: agents read a stuck simulator as text through
+  `simctl` and AXe (Marek's decision, 2026-12). Keep it out of WebMCP.
+
 - Runner-volume tools share `Runners.CacheVolumes.Query` with the public API and
   derive schemas from `Runners.CacheVolumes.Schemas`. Reads require runners-read;
   clearing requires account-update and carries destructive annotations. Keep
