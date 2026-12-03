@@ -689,6 +689,19 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
 
       html = html_response(conn, 200)
       assert html =~ "marketing-compute"
+
+      actions =
+        html
+        |> Floki.parse_document!()
+        |> Floki.find("#marketing-compute > header nav[data-part=actions] a")
+
+      assert Enum.map(actions, &Floki.text/1) == ["Get started", "Talk to us"]
+
+      assert Floki.attribute(actions, "href") == [
+               "/users/register",
+               "https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+             ]
+
       # The hero's CI switch and the migration diffs it toggles between.
       assert html =~ ~s(data-part="ci-switch")
       diff = html |> Floki.parse_document!() |> Floki.find("[data-part=diff]") |> Floki.text()

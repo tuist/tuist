@@ -183,7 +183,7 @@ msgstr ""
 #: lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:269
 #: lib/tuist_web/marketing/components/marketing_layout_components/navbar.html.heex:572
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:268
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:70
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:61
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:55
 #: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:72
 #: lib/tuist_web/marketing/live/marketing_previews_live/previews.html.heex:466
@@ -516,6 +516,7 @@ msgstr ""
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:56
 #: lib/tuist_web/marketing/controllers/marketing_html/newsletter.html.heex:140
 #: lib/tuist_web/marketing/controllers/marketing_html/pricing.html.heex:690
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:43
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:392
 #: lib/tuist_web/marketing/live/marketing_blog_post_live/blog_post.html.heex:124
 #: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:59
@@ -886,7 +887,6 @@ msgstr ""
 msgid "Make code review hands-on"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:52
 #: lib/tuist_web/marketing/controllers/marketing_html/runners_provider.html.heex:20
 #: lib/tuist_web/marketing/controllers/marketing_html/tests.html.heex:43
 #: lib/tuist_web/marketing/live/marketing_previews_live/previews.html.heex:362
@@ -2874,27 +2874,27 @@ msgstr ""
 msgid "Bazel cache for GitHub Actions"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:426
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:417
 #, elixir-autogen, elixir-format
 msgid "A build cache on the same network"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:72
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:63
 #, elixir-autogen, elixir-format
 msgid "CI runners without the fleet work"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:558
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:549
 #, elixir-autogen, elixir-format
 msgid "Debug failed jobs"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:265
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:256
 #, elixir-autogen, elixir-format
 msgid "Every CI job, with its build data"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:440
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:431
 #, elixir-autogen, elixir-format
 msgid "Everything you need from a CI runner"
 msgstr ""
@@ -2904,12 +2904,12 @@ msgstr ""
 msgid "Faster macOS and"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:561
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:552
 #, elixir-autogen, elixir-format
 msgid "Inspect the job record and machine metrics of the runner where a job failed. Log and step visibility depends on your CI integration."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:608
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:599
 #, elixir-autogen, elixir-format
 msgid "Latest Xcode and macOS"
 msgstr ""
@@ -2919,7 +2919,7 @@ msgstr ""
 msgid "Linux CI runners."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:515
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:506
 #, elixir-autogen, elixir-format
 msgid "Machines sized for the job"
 msgstr ""
@@ -2935,22 +2935,22 @@ msgstr ""
 msgid "Move your next CI job to Tuist"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:473
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:464
 #, elixir-autogen, elixir-format
 msgid "No fleet to maintain"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:518
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:509
 #, elixir-autogen, elixir-format
 msgid "Pick a macOS or Linux profile by CPU, memory, and Xcode version, and reference it from your pipeline. Linux runners include KVM for Android emulators."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:476
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:467
 #, elixir-autogen, elixir-format
 msgid "Retire the Mac minis and autoscaling groups. Jobs run on Tuist's managed fleet within your account's concurrency limits and queue only when they would exceed them."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:611
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:602
 #, elixir-autogen, elixir-format
 msgid "Run on current Xcode and macOS releases without building runner images or installing toolchains yourself."
 msgstr ""
@@ -2964,12 +2964,12 @@ msgstr ""
 msgid "Runners"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:268
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:259
 #, elixir-autogen, elixir-format
 msgid "See each runner job next to its build performance, cache activity, and CPU and memory usage in the Tuist dashboard. The detail available depends on your CI integration."
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:59
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:50
 #, elixir-autogen, elixir-format
 msgid "Supported CI providers"
 msgstr ""
@@ -2980,7 +2980,7 @@ msgstr ""
 msgid "Supported toolchains"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:75
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:66
 #, elixir-autogen, elixir-format
 msgid "Tuist is build infrastructure for engineering teams and coding agents. Keep your CI provider, pipelines, and triggers, point jobs at our managed macOS and Linux machines, and let us handle images, capacity, and upkeep."
 msgstr ""
@@ -3066,7 +3066,7 @@ msgstr ""
 msgid "Explore Enterprise cache nodes"
 msgstr ""
 
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:429
+#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:420
 #, elixir-autogen, elixir-format
 msgid "Runners access your team's shared Tuist cache on the same private network, reducing network overhead for cache lookups and restores. The cache mesh replicates outputs between locations over time. Cache volumes also keep directories like DerivedData and Gradle caches between jobs."
 msgstr ""
@@ -3117,7 +3117,6 @@ msgid "Already caching?"
 msgstr ""
 
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:1061
-#: lib/tuist_web/marketing/controllers/marketing_html/runners.html.heex:43
 #: lib/tuist_web/marketing/controllers/marketing_html/runners/runners_cta.html.heex:36
 #: lib/tuist_web/marketing/live/marketing_cache_live/cache.html.heex:413
 #, elixir-autogen, elixir-format
