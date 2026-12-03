@@ -123,6 +123,7 @@ for name, ip in peers:
     head = ("tuist-udp-probe %s %d " % (me, size)).encode()
     socks.append((name, s, head + b"x" * (size - len(head))))
     print("SIZE", name, size, flush=True)
+    print("SRC", name, s.getsockname()[0], flush=True)
 for _ in range(5):
     for name, s, payload in socks:
         try:
@@ -192,6 +193,14 @@ while read -r node pod _; do
     echo "$node: sender failed:" >&2
     cat "$work/send-$node.txt" >&2 || true
   fi
+done < "$work/joined.txt"
+# A send the local host refused (EPERM from an output filter) or one from
+# an address other than the node's own explains a node that reaches nobody,
+# so show each.
+while read -r node _ ip; do
+  [ -f "$work/send-$node.txt" ] || continue
+  awk -v n="$node" '$1 == "SENDFAIL" { $1 = ""; $2 = ""; print n ": send failed:" $0 }' "$work/send-$node.txt" | sort -u | head -3 >&2
+  awk -v n="$node" -v ip="$ip" '$1 == "SRC" && $3 != ip { print n ": sends from " $3 ", not " ip }' "$work/send-$node.txt" | sort -u | head -3 >&2
 done < "$work/joined.txt"
 if [ "$MODE" = "full-size" ]; then
   echo "Datagram sizes sent (route MTU minus 28):" >&2
