@@ -740,9 +740,11 @@ spec:
         # Seeds nothing until the daemon Pod has opened the node's encrypted
         # /data/sandboxes: a template written before would sit in plaintext
         # under the mount, and the volume refuses a non-empty directory.
-        # With encryptedData.nodeLabel set, it waits only on a node that
-        # has the volume: when a node opts in, delete this Pod after the
-        # daemon Pod there has created it.
+        # With encryptedData.nodeLabel set, a plaintext directory that
+        # holds anything is a node that stays unencrypted (the daemon Pod
+        # leaves .unencrypted on a new one), so this waits only on an empty
+        # one: a node emptied to opt in, until its volume is mounted,
+        # whichever Pod starts first.
         - name: wait-for-encrypted-data
           image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageTag }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
@@ -750,8 +752,8 @@ spec:
             - /bin/sh
             - -c
             - |
-              if [ -n "$NODE_LABEL" ] && [ ! -e /data/sandboxes.img ]; then exit 0; fi
-              until [ "$(findmnt -n -o SOURCE --mountpoint /data/sandboxes)" = /dev/mapper/tuist-sandboxes ]; do sleep 2; done
+              until { [ -n "$NODE_LABEL" ] && [ -n "$(find /data/sandboxes -mindepth 1 -maxdepth 1 -print 2>/dev/null | head -n1)" ]; } ||
+                [ "$(findmnt -n -o SOURCE --mountpoint /data/sandboxes)" = /dev/mapper/tuist-sandboxes ]; do sleep 2; done
           env:
             - name: NODE_LABEL
               value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}

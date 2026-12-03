@@ -79,6 +79,16 @@ func run(logger *slog.Logger) error {
 				return err
 			}
 			if value != "true" {
+				// The template installer seeds a plaintext directory only
+				// once it holds something; on a new node this is it.
+				// Emptying the directory to opt the node in removes it, so
+				// the installer then waits for the volume.
+				if err := os.MkdirAll(os.Args[2], 0o755); err != nil {
+					return err
+				}
+				if err := os.WriteFile(os.Args[2]+"/.unencrypted", nil, 0o644); err != nil {
+					return err
+				}
 				logger.Info("node not opted in; /data/sandboxes stays unencrypted", "node", env("NODE_NAME"), "label", label)
 				return nil
 			}
