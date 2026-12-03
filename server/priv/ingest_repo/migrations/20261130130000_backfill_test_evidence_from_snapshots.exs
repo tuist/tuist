@@ -57,6 +57,8 @@ defmodule Tuist.IngestRepo.Migrations.BackfillTestEvidenceFromSnapshots do
     max_threads: 4
   ]
   @timeout to_timeout(minute: 10)
+  # Evicted versions per delete, bounding its parameter.
+  @evicted_chunk 1_000
   # Impact runs per decision copy: a run selects at most a few thousand tests.
   @decision_runs_chunk 50
 
@@ -456,26 +458,31 @@ defmodule Tuist.IngestRepo.Migrations.BackfillTestEvidenceFromSnapshots do
       |> Map.fetch!(:rows)
       |> Enum.map(&hd/1)
 
-    evicted = """
-    SELECT scope, test_case_id, fileset_id, state_digest FROM test_evidence_versions FINAL
-    WHERE project_id = {project_id:Int64}
-    ORDER BY created_at DESC, fileset_id, state_digest
-    LIMIT 4294967295 OFFSET 50 BY scope, test_case_id
-    """
-
+    # The evicted keys are read first and deleted by value: replicated
+    # tables refuse a delete whose condition is a subquery.
     for project_id <- projects do
-      params = %{project_id: project_id}
-
-      for table <- ~w(test_evidence_confirmations test_evidence_versions) do
-        # excellent_migrations:safety-assured-for-next-line raw_sql_executed
-        query!(
-          """
-          DELETE FROM #{table} WHERE project_id = {project_id:Int64}
-            AND (scope, test_case_id, fileset_id, state_digest) IN (#{evicted})
-          """,
-          params
-        )
-      end
+      """
+      SELECT scope, toString(test_case_id), fileset_id, state_digest FROM test_evidence_versions FINAL
+      WHERE project_id = {project_id:Int64}
+      ORDER BY created_at DESC, fileset_id, state_digest
+      LIMIT 4294967295 OFFSET 50 BY scope, test_case_id
+      """
+      |> query!(%{project_id: project_id})
+      |> Map.fetch!(:rows)
+      |> Enum.map(&List.to_tuple/1)
+      |> Enum.chunk_every(@evicted_chunk)
+      |> Enum.each(fn keys ->
+        for table <- ~w(test_evidence_confirmations test_evidence_versions) do
+          # excellent_migrations:safety-assured-for-next-line raw_sql_executed
+          query!(
+            """
+            DELETE FROM #{table} WHERE project_id = {project_id:Int64}
+              AND (scope, test_case_id, fileset_id, state_digest) IN {keys:Array(Tuple(UInt64, UUID, UInt64, UInt64))}
+            """,
+            %{project_id: project_id, keys: keys}
+          )
+        end
+      end)
     end
   end
 

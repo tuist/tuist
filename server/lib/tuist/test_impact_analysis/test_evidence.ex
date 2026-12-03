@@ -227,35 +227,42 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
 
   # Keeps only the newest versions of the run's tests in its scope, the ones
   # every read matches: an older version is deleted with its confirmations.
-  # Deletes only when a test has more, so most runs issue a single read. File
-  # sets aren't deleted: few, shared by many tests and versions, and named
-  # by the carry plans commits keep (`Tuist.TestImpactAnalysis.Carry`), they
-  # expire on their time-to-live, renewed by every write.
+  # Deletes only when a test has more, so most runs issue a single read. The
+  # evicted keys are read first and deleted by value: replicated tables
+  # refuse a delete whose condition is a subquery, which each replica could
+  # evaluate differently. File sets aren't deleted: few, shared by many tests
+  # and versions, and named by the carry plans commits keep
+  # (`Tuist.TestImpactAnalysis.Carry`), they expire on their time-to-live,
+  # renewed by every write.
   defp prune(params) do
-    evicted = """
-    SELECT test_case_id, fileset_id, state_digest FROM test_evidence_versions FINAL
-    WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64}
-      AND test_case_id IN (
-        SELECT test_case_id FROM test_case_runs
-        WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND test_case_id IS NOT NULL
+    %{rows: evicted} =
+      IngestRepo.query!(
+        """
+        SELECT toString(test_case_id), fileset_id, state_digest FROM test_evidence_versions FINAL
+        WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64}
+          AND test_case_id IN (
+            SELECT test_case_id FROM test_case_runs
+            WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND test_case_id IS NOT NULL
+          )
+        ORDER BY created_at DESC, fileset_id, state_digest
+        LIMIT 4294967295 OFFSET {versions:UInt32} BY test_case_id
+        """,
+        Map.put(params, :versions, @versions_per_test),
+        settings: @settings
       )
-    ORDER BY created_at DESC, fileset_id, state_digest
-    LIMIT 4294967295 OFFSET {versions:UInt32} BY test_case_id
-    """
 
-    params = Map.put(params, :versions, @versions_per_test)
+    if evicted != [] do
+      {keys_sql, keys_params} =
+        Storage.array_param("evicted", "Array(Tuple(UUID, UInt64, UInt64))", Enum.map(evicted, &List.to_tuple/1))
 
-    %{rows: [[count]]} = IngestRepo.query!("SELECT count() FROM (#{evicted})", params, settings: @settings)
-
-    if count > 0 do
       for table <- ~w(test_evidence_confirmations test_evidence_versions) do
         execute!(
           """
           DELETE FROM #{table}
           WHERE project_id = {project_id:Int64} AND scope = {scope:UInt64}
-            AND (test_case_id, fileset_id, state_digest) IN (#{evicted})
+            AND (test_case_id, fileset_id, state_digest) IN #{keys_sql}
           """,
-          params
+          Map.merge(params, keys_params)
         )
       end
     end
