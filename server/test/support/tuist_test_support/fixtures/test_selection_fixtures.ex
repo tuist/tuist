@@ -1,14 +1,18 @@
 defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
   @moduledoc """
   Fixtures for coverage-based test selection: impact runs with the decision
-  they stored, their diffs, the snapshots decisions are numbered by, and the
-  baseline runs whose tests a fallback's and the modules hashing skipped are
-  derived from.
+  they stored, their diffs, the baselines requests resolve
+  (`Tuist.TestImpactAnalysis.Baseline`), and the baseline runs whose tests
+  a decision, a fallback and the modules hashing skipped are derived from.
   """
+  import Ecto.Query
+
+  alias Tuist.ClickHouseRepo
   alias Tuist.IngestRepo
   alias Tuist.Repo
+  alias Tuist.TestImpactAnalysis.Baseline
+  alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Run
-  alias Tuist.TestImpactAnalysis.Snapshot
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.CoverageRun
   alias Tuist.Tests.TestCase
@@ -19,9 +23,12 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
   `skipped` are the tests its decision selected and skipped as `unaffected`
   (maps over a test's fields; `name` at least, and `reason` and
   `matched_path` for a selected one): a selected run with a baseline and
-  tests stores them as its decision, numbered by a checkpoint at the
-  baseline that holds them (`snapshot_fixture/1`). The selected count is
-  derived from them. `skipped_count` defaults to the `unaffected` rule's
+  tests stores its selected ones as its decision, against a baseline run
+  that executed all of them (`baseline_fixture/1`), whose id it records in
+  `baseline_run_ids`, or against the baseline runs already seeded at the
+  baseline for its scheme. The selected count is derived from them, unless
+  `selected_count` says otherwise (more than stored makes the decision
+  incomplete). `skipped_count` defaults to the `unaffected` rule's
   skips in `rule_trace` plus the tests in `skipped_modules` (the modules
   hashing found not changed and their tests).
 
@@ -56,6 +63,15 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
     skipped_modules = Keyword.get(attrs, :skipped_modules, %{})
     skipped_count = Keyword.get(attrs, :skipped_count, unaffected + Enum.sum(Map.values(skipped_modules)))
 
+    decided? = outcome == "selected" and baseline_sha not in [nil, ""] and selected ++ skipped != []
+
+    baseline_run_ids =
+      Keyword.get_lazy(attrs, :baseline_run_ids, fn ->
+        if decided?,
+          do: baseline_run_ids(project_id, baseline_sha, Map.get(build_context, "scheme", ""), selected ++ skipped),
+          else: []
+      end)
+
     run =
       struct(Run, %{
         id: id,
@@ -64,6 +80,7 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
         head_sha: Keyword.get(attrs, :head_sha, commit_sha),
         commit_sha: commit_sha,
         baseline_sha: baseline_sha,
+        baseline_run_ids: baseline_run_ids,
         git_branch: Keyword.get(attrs, :git_branch, "feature/search"),
         dirty: Keyword.get(attrs, :dirty, false),
         dirty_files: attrs |> Keyword.get(:dirty_files, []) |> Enum.map(&{&1.path, &1.status, &1.blob}),
@@ -71,7 +88,8 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
         build_system: "xcode",
         platform: platform,
         build_context: build_context,
-        requested_modules: Keyword.get(attrs, :requested_modules, []),
+        requested_modules:
+          Keyword.get_lazy(attrs, :requested_modules, fn -> decided_modules(decided?, selected ++ skipped) end),
         outcome: outcome,
         reason: Keyword.get(attrs, :reason, ""),
         matched_path: Keyword.get(attrs, :matched_path, ""),
@@ -88,158 +106,154 @@ defmodule TuistTestSupport.Fixtures.TestSelectionFixtures do
 
     {:ok, _} = IngestRepo.insert(run)
 
-    if outcome == "selected" and baseline_sha not in [nil, ""] and selected ++ skipped != [] do
-      snapshot =
-        snapshot_fixture(
-          project_id: project_id,
-          commit_sha: baseline_sha,
-          scheme: Map.get(build_context, "scheme", ""),
-          platform: platform,
-          tests: selected ++ skipped
-        )
-
-      decision_fixture(project_id: project_id, run_id: id, snapshot: snapshot, tests: selected ++ skipped)
-    end
+    if decided?, do: store_decided(project_id, id, selected, skipped, hd(baseline_run_ids))
 
     {:ok, run} = Storage.get_run(project_id, id)
     run
   end
+
+  # The decided tests' names, the evidence of those with `:files` (as the
+  # baseline run `test_run_id` recorded it) and the stored decision.
+  defp store_decided(project_id, run_id, selected, skipped, test_run_id) do
+    names_fixture(project_id, selected ++ skipped)
+
+    for test <- selected ++ skipped, files = Map.get(test, :files), files != nil do
+      evidence_fixture(project_id: project_id, test: test, files: files, test_run_id: test_run_id)
+    end
+
+    Decision.store(
+      project_id,
+      run_id,
+      Map.new(selected, fn test ->
+        {test.test_case_id, Map.merge(test, %{decision: :selected, matched_path: Map.get(test, :matched_path, "")})}
+      end)
+    )
+  end
+
+  # The baseline's runs of `scheme` at `baseline_sha`, or a new baseline run
+  # holding the decided tests when it has none.
+  defp baseline_run_ids(project_id, baseline_sha, scheme, tests) do
+    existing =
+      ClickHouseRepo.all(
+        from(r in CoverageRun,
+          where: r.project_id == ^project_id and r.git_commit_sha == ^baseline_sha and r.scheme == ^scheme,
+          distinct: true,
+          select: r.test_run_id
+        )
+      )
+
+    if existing == [] do
+      baseline =
+        baseline_fixture(
+          project_id: project_id,
+          baseline_sha: baseline_sha,
+          scheme: scheme,
+          tests: Enum.map(tests, &Map.take(&1, [:test_case_id, :module_name, :suite_name, :name]))
+        )
+
+      [baseline.id]
+    else
+      existing
+    end
+  end
+
+  defp decided_modules(false, _tests), do: []
+  defp decided_modules(true, tests), do: tests |> Enum.map(& &1.module_name) |> Enum.uniq()
 
   defp test_attrs(test) do
     Map.merge(%{test_case_id: UUIDv7.generate(), module_name: "AppTests", suite_name: "AppTests"}, test)
   end
 
   @doc """
-  Inserts a checkpoint (`Tuist.TestImpactAnalysis.Snapshot`) at `commit_sha`
-  for the scope (`scheme`, `platform`) holding `tests` (maps with
-  `test_case_id`, `module_name`, `suite_name` and `name`, and optionally
-  `files`, the paths the test executed), numbered in module, suite and name
-  order, each named in `test_cases`. Returns the snapshot with its tests
-  (`tests`, each with its number as `idx`).
+  Inserts a baseline (`Tuist.TestImpactAnalysis.Baseline`) at `commit_sha`
+  for the scope (`repository_id`, `scheme`, `platform`) holding the runs
+  `test_run_ids`, and returns it.
   """
-  def snapshot_fixture(attrs \\ []) do
-    project_id = Keyword.fetch!(attrs, :project_id)
-    id = UUIDv7.generate()
+  def baseline_record_fixture(attrs \\ []) do
     now = DateTime.utc_now()
-    expires_at = DateTime.add(now, 31, :day)
 
-    tests =
-      attrs
-      |> Keyword.get(:tests, [])
-      |> Enum.sort_by(&{&1.module_name, &1.suite_name, &1.name})
-      |> Enum.with_index(&Map.put(&1, :idx, &2))
-
-    snapshot =
-      Repo.insert!(%Snapshot{
-        id: id,
-        project_id: project_id,
-        repository_id: Keyword.get(attrs, :repository_id, 1),
-        commit_sha: Keyword.get(attrs, :commit_sha, "0f0f0f0f0f0f"),
-        kind: :checkpoint,
-        scheme: Keyword.get(attrs, :scheme, "App"),
-        platform: Keyword.get(attrs, :platform, "ios"),
-        test_run_ids: Keyword.get(attrs, :test_run_ids, []),
-        tests_count: length(tests),
-        ran_at: now,
-        expires_at: expires_at
-      })
-
-    params = %{project_id: project_id, snapshot_id: id, expires_at: DateTime.to_unix(expires_at)}
-
-    if tests != [] do
-      IngestRepo.query!(
-        """
-        INSERT INTO test_impact_snapshot_tests (project_id, snapshot_id, test_idx, test_case_id, module_name,
-          suite_name, status, files_hash, lines_hash, expires_at)
-        SELECT {project_id:Int64}, {snapshot_id:UUID}, idx, toUUID(id), module_name, suite_name, 'passed', 0, 0,
-          toDateTime({expires_at:Int64})
-        FROM (
-          SELECT arrayJoin(arrayZip({idx:Array(UInt32)}, {ids:Array(String)}, {modules:Array(String)},
-            {suites:Array(String)})) AS t, t.1 AS idx, t.2 AS id, t.3 AS module_name, t.4 AS suite_name
-        )
-        """,
-        Map.merge(params, %{
-          idx: Enum.map(tests, & &1.idx),
-          ids: Enum.map(tests, & &1.test_case_id),
-          modules: Enum.map(tests, & &1.module_name),
-          suites: Enum.map(tests, & &1.suite_name)
-        })
-      )
-
-      IngestRepo.insert_all(
-        TestCase,
-        Enum.map(tests, fn test ->
-          %{
-            id: test.test_case_id,
-            project_id: project_id,
-            name: test.name,
-            module_name: test.module_name,
-            suite_name: test.suite_name,
-            last_status: "success",
-            last_duration: 0,
-            last_ran_at: NaiveDateTime.utc_now(),
-            state: "enabled",
-            inserted_at: NaiveDateTime.utc_now(),
-            recent_durations: [],
-            avg_duration: 0
-          }
-        end)
-      )
-    end
-
-    tests
-    |> Enum.flat_map(fn test -> Enum.map(Map.get(test, :files, []), &{&1, test.idx}) end)
-    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
-    |> Enum.each(fn {path, idx} ->
-      IngestRepo.query!(
-        """
-        INSERT INTO test_impact_snapshot_files (project_id, snapshot_id, path, is_test, tests, suite_tests,
-          expires_at)
-        SELECT {project_id:Int64}, {snapshot_id:UUID}, {path:String}, false, bitmapBuild({idx:Array(UInt32)}),
-          bitmapBuild(emptyArrayUInt32()), toDateTime({expires_at:Int64})
-        """,
-        Map.merge(params, %{path: path, idx: idx})
-      )
-    end)
-
-    Map.put(snapshot, :tests, tests)
+    Repo.insert!(%Baseline{
+      id: UUIDv7.generate(),
+      project_id: Keyword.fetch!(attrs, :project_id),
+      repository_id: Keyword.get(attrs, :repository_id, 1),
+      commit_sha: Keyword.get(attrs, :commit_sha, "0f0f0f0f0f0f"),
+      scheme: Keyword.get(attrs, :scheme, "App"),
+      platform: Keyword.get(attrs, :platform, "ios"),
+      test_run_ids: Keyword.get(attrs, :test_run_ids, []),
+      ran_at: Keyword.get(attrs, :ran_at, now),
+      expires_at: DateTime.add(now, 31, :day)
+    })
   end
 
   @doc """
-  Stores the decision of the impact run `run_id` over `snapshot`'s tests
-  (`snapshot_fixture/1`): `tests` are maps with `test_case_id`, `reason`
-  and `matched_path`, a bitmap per decision, reason and matched path,
-  `unaffected` ones skipped. `decided` defaults to how many tests that is;
-  more makes the decision incomplete.
+  Records the content-addressed evidence of `test` (a map with
+  `test_case_id`, `module_name` and `suite_name`): a version over `files`
+  (the paths it executed, `Tests/` ones its test code), created `at`, and a
+  passing confirmation by the run `test_run_id` at `commit_sha`.
   """
-  def decision_fixture(attrs \\ []) do
-    snapshot = Keyword.fetch!(attrs, :snapshot)
-    tests = Keyword.fetch!(attrs, :tests)
-    idx = Map.new(snapshot.tests, &{&1.test_case_id, &1.idx})
-    decided = Keyword.get(attrs, :decided, length(tests))
+  def evidence_fixture(attrs \\ []) do
+    test = Keyword.fetch!(attrs, :test)
+    paths = attrs |> Keyword.fetch!(:files) |> Enum.sort()
+    at = Keyword.get(attrs, :at, NaiveDateTime.utc_now())
 
-    tests
-    |> Enum.group_by(&{if(&1.reason == "unaffected", do: "skipped", else: "selected"), &1.reason, &1.matched_path})
-    |> Enum.each(fn {{decision, reason, matched_path}, tests} ->
-      IngestRepo.query!(
-        """
-        INSERT INTO test_impact_run_decisions (project_id, test_impact_run_id, snapshot_id, evidence_snapshot_id,
-          decision, reason, matched_path, chunk, tests, decided, inserted_at)
-        SELECT {project_id:Int64}, {run_id:UUID}, {snapshot_id:UUID}, {snapshot_id:UUID}, {decision:String},
-          {reason:String}, {matched_path:String}, 0, bitmapBuild({idx:Array(UInt32)}), {decided:UInt32}, now64(6)
-        """,
+    params = %{
+      project_id: Keyword.fetch!(attrs, :project_id),
+      test_case_id: test.test_case_id,
+      module_name: test.module_name,
+      suite_name: test.suite_name,
+      fileset_id: :erlang.phash2(paths, 4_294_967_296),
+      paths: paths,
+      commit_sha: Keyword.get(attrs, :commit_sha, "0f0f0f0f0f0f"),
+      test_run_id: Keyword.get_lazy(attrs, :test_run_id, &UUIDv7.generate/0),
+      at: at
+    }
+
+    for sql <- [
+          """
+          INSERT INTO test_evidence_filesets (project_id, fileset_id, paths, test_paths, recorded_at)
+          SELECT {project_id:Int64}, {fileset_id:UInt64}, {paths:Array(String)},
+            arrayFilter(p -> startsWith(p, 'Tests/'), {paths:Array(String)}), {at:DateTime64(6)}
+          """,
+          """
+          INSERT INTO test_evidence_versions
+            (project_id, scope, test_case_id, fileset_id, state_digest, module_name, suite_name, created_at, confirmed_at)
+          SELECT {project_id:Int64}, 0, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {module_name:String},
+            {suite_name:String}, {at:DateTime64(6)}, {at:DateTime64(6)}
+          """,
+          """
+          INSERT INTO test_evidence_confirmations
+            (project_id, scope, test_case_id, fileset_id, state_digest, commit_sha, status, test_run_id, epoch,
+             test_line_set, suite_line_set, recorded_at)
+          SELECT {project_id:Int64}, 0, toUUID({test_case_id:String}), {fileset_id:UInt64}, 0, {commit_sha:String},
+            'passed', toUUID({test_run_id:String}), toMonday({at:DateTime64(6)}), 0, 0, {at:DateTime64(6)}
+          """
+        ],
+        do: IngestRepo.query!(sql, params)
+
+    :ok
+  end
+
+  # Names the tests in `test_cases`, as the pages read them.
+  defp names_fixture(project_id, tests) do
+    IngestRepo.insert_all(
+      TestCase,
+      Enum.map(tests, fn test ->
         %{
-          project_id: Keyword.fetch!(attrs, :project_id),
-          run_id: Keyword.fetch!(attrs, :run_id),
-          snapshot_id: snapshot.id,
-          decision: decision,
-          reason: reason,
-          matched_path: matched_path,
-          idx: Enum.map(tests, &Map.fetch!(idx, &1.test_case_id)),
-          decided: decided
+          id: test.test_case_id,
+          project_id: project_id,
+          name: test.name,
+          module_name: test.module_name,
+          suite_name: test.suite_name,
+          last_status: "success",
+          last_duration: 0,
+          last_ran_at: NaiveDateTime.utc_now(),
+          state: "enabled",
+          inserted_at: NaiveDateTime.utc_now(),
+          recent_durations: [],
+          avg_duration: 0
         }
-      )
-    end)
+      end)
+    )
   end
 
   @doc """

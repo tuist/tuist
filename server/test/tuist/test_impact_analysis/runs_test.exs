@@ -7,8 +7,6 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
   alias Tuist.Shards
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Runs
-  alias Tuist.TestImpactAnalysis.Snapshot
-  alias Tuist.TestImpactAnalysis.Snapshots
   alias Tuist.TestImpactAnalysis.Storage
   alias TuistTestSupport.Fixtures.AccountsFixtures
   alias TuistTestSupport.Fixtures.CoverageFixtures
@@ -100,12 +98,10 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
     end
   end
 
-  defp named_selected(project, %{snapshot_id: snapshot_id, tests: tests}) do
-    tests = Enum.filter(tests, &(&1.decision == :selected))
-    names = Snapshots.names(project.id, %{checkpoint: %Snapshot{id: snapshot_id}}, Enum.map(tests, & &1.idx))
-
+  defp named_selected(_project, %{tests: tests}) do
     tests
-    |> Enum.map(&{&1.module_name, &1.suite_name, names[&1.idx].name, to_string(&1.reason), &1.matched_path})
+    |> Enum.filter(&(&1.decision == :selected))
+    |> Enum.map(&{&1.module_name, &1.suite_name, &1.name, to_string(&1.reason), &1.matched_path})
     |> Enum.sort()
   end
 
@@ -117,7 +113,7 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
       assert run.commit_sha == "c2"
       assert run.baseline_run_ids == [baseline.id]
       assert {run.requested_count, run.selected_count, run.skipped_count} == {5, 2, 3}
-      assert run.rules_version == "4"
+      assert run.rules_version == "5"
       assert List.last(run.rule_trace).rule == "unaffected"
       assert run.build_context == %{"scheme" => "App"}
 

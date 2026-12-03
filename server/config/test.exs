@@ -70,6 +70,7 @@ config :tuist, Tuist.IngestRepo,
 # Same for the Kura cache-demand buffer, which is otherwise process-wide and
 # would let one async test's demand be flushed inside another's transaction.
 config :tuist, Tuist.Kura.Demand, write_through_repo: true
+
 # A run's clock, tightened so a test can spend it with a handful of slow
 # checks instead of the seven seconds production allows, but left wide enough
 # that the check-count cap is reached long before it on a loaded machine.
@@ -119,6 +120,17 @@ config :tuist, Tuist.Sandboxes.Concurrency, busy_wait_ms: 200, limit_poll_ms: 10
 config :tuist, Tuist.Sandboxes.Nodes, presence_wait_ms: 0
 config :tuist, Tuist.Sandboxes.Query, capacity_wait_ms: 100
 config :tuist, Tuist.Tasks, sync: true
+
+# Production splits an array parameter every 100,000 bytes; 2,000 bytes make
+# every lookup of paths and blobs bind them as several parameters, as a large
+# project's does.
+config :tuist, Tuist.TestImpactAnalysis.Storage, param_bytes: 2_000
+
+# Production keeps 50 versions per test and writes 25,000 evidence rows per
+# part: a lower cap lets a test reach the prune in a few runs, and a few rows
+# per part make every test that records evidence write its run in several
+# parts of its suites, as a large run does.
+config :tuist, Tuist.TestImpactAnalysis.TestEvidence, versions_per_test: 8, rows_per_part: 20
 
 # Keep ClickHouse buffer writes in the calling test process so they share the sandboxed transaction.
 config :tuist, TuistCommon.Ingestion.Bufferable, write_through_repo: true

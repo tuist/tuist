@@ -31,8 +31,9 @@ defmodule Tuist.Tests.Coverage.Evidence do
   never reach a total. Like the run's coverage, a report replaces the shard's
   earlier one: readers use each shard's latest.
 
-  The rows are only what a commit's fold builds its test maps from
-  (`Tuist.TestImpactAnalysis.Snapshots`), seconds after the run reports, so
+  The rows are only what a commit's fold records its content-addressed
+  evidence from (`Tuist.TestImpactAnalysis.TestEvidence`), seconds after the
+  run reports, so
   they expire `retention_days/0` after they were inserted, long before the
   run's own rows.
   """

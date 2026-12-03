@@ -169,4 +169,35 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
                IngestRepo.one(from(t in Test.query(), where: t.project_id == ^project.id and t.id == ^id))
     end
   end
+
+  # The test configuration splits parameters every 2,000 bytes, so these lists
+  # travel as several parameters, as a large project's paths and blobs do.
+  describe "array parameters" do
+    test "a list past the parameter size reaches ClickHouse whole and in order" do
+      values = for i <- 1..200, do: {"server/lib/tuist/file_#{i}.ex", "blob#{i}"}
+      {sql, params} = Storage.array_param("head", "Array(Tuple(String, String))", values)
+
+      assert map_size(params) > 1
+
+      assert %{rows: rows} = Storage.query!("SELECT t.1, t.2 FROM (SELECT arrayJoin(#{sql}) AS t)", params)
+      assert rows == Enum.map(values, &Tuple.to_list/1)
+    end
+
+    test "a joined list past the parameter size reaches ClickHouse whole and in order" do
+      values = for i <- 1..200, do: "2026-11-30:#{i}:#{rem(i, 3)}"
+      {sql, params} = Storage.joined_param("sets", values)
+
+      assert map_size(params) > 1
+      assert %{rows: rows} = Storage.query!("SELECT arrayJoin(#{sql})", params)
+      assert rows == Enum.map(values, &[&1])
+    end
+
+    test "an empty list binds an empty array" do
+      {sql, params} = Storage.array_param("ids", "Array(UUID)", [])
+      assert %{rows: [[0]]} = Storage.query!("SELECT length(#{sql})", params)
+
+      {sql, params} = Storage.joined_param("sets", [])
+      assert %{rows: [[0]]} = Storage.query!("SELECT length(#{sql})", params)
+    end
+  end
 end

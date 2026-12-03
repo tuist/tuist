@@ -1009,7 +1009,7 @@ defmodule Tuist.Tests.Coverage do
 
   @doc """
   `report_files_for_runs/3`'s choice of reports as raw SQL, for raw queries
-  that read `coverage_run_files` themselves (`Tuist.TestImpactAnalysis.Snapshots`):
+  that read `coverage_run_files` themselves (`Tuist.TestImpactAnalysis.TestEvidence`):
   the `(test_run_id, shard_index, inserted_at)` of each shard's report the
   runs' newest totals pin, read from `coverage_runs` alone. It reads the
   parameters `{project_id:Int64}` and `{run_ids:Array(UUID)}`, so a query
