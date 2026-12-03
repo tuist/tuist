@@ -91,6 +91,9 @@ on:
       macos_runner_image_tag:
         description: Pre-built macOS 26.5 runner image tag to pin (e.g. `macos-26-5-9d343ebe`); wins over the resolved `runner-image@*` semver for that pool
         required: false
+      macos_runner_image_version:
+        description: macOS runner image release to pin every catalog pool to (e.g. `0.79.0`, a `runner-image@*` tag); wins over the newest one the commit contains. Use to ship a deploy while hosts cannot stage the newest release.
+        required: false
       capi_image_tag:
         description: Pre-built CAPI provider image tag to pin (e.g. `05057033`); wins over the resolved `capi-scaleway@*` semver. Use when a chart change adds operator flags before the provider image is released.
         required: false
@@ -1076,6 +1079,7 @@ jobs:
       KURA_CONTROLLER_IMAGE_TAG_INPUT: ${{ inputs.kura_controller_image_tag }}
       LINUX_RUNNER_IMAGE_TAG_INPUT: ${{ inputs.linux_runner_image_tag }}
       MACOS_RUNNER_IMAGE_TAG_INPUT: ${{ inputs.macos_runner_image_tag }}
+      MACOS_RUNNER_IMAGE_VERSION_INPUT: ${{ inputs.macos_runner_image_version }}
       CAPI_IMAGE_TAG_INPUT: ${{ inputs.capi_image_tag }}
       RUNNERS_CONTROLLER_IMAGE_TAG_INPUT: ${{ inputs.runners_controller_image_tag }}
       EGRESS_TREE_AGENT_IMAGE_TAG_INPUT: ${{ inputs.egress_tree_agent_image_tag }}
@@ -1160,6 +1164,17 @@ jobs:
           }
 
           runner_image_semver="$(resolve 'runner-image@')"
+          # A pinned release keeps the pools on images their hosts hold when
+          # they cannot stage the newest one; the staging gate then finds
+          # nothing to move.
+          if [ -n "${MACOS_RUNNER_IMAGE_VERSION_INPUT:-}" ]; then
+            if ! git rev-parse -q --verify "refs/tags/runner-image@${MACOS_RUNNER_IMAGE_VERSION_INPUT}" >/dev/null; then
+              echo "::error::runner-image@${MACOS_RUNNER_IMAGE_VERSION_INPUT} is not a tag."
+              exit 1
+            fi
+            echo "Pinning macOS runner images to runner-image@${MACOS_RUNNER_IMAGE_VERSION_INPUT} instead of ${runner_image_semver:-none}."
+            runner_image_semver="$MACOS_RUNNER_IMAGE_VERSION_INPUT"
+          fi
 
           {
             echo "XCRESULT_PROCESSOR_TAG=$(resolve 'xcresult-processor-image@' 'tuist/tuist-xcresult-processor')"
