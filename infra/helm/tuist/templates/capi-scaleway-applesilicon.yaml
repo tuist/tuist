@@ -925,6 +925,9 @@ spec:
             - --linux-node-certificates
             {{- end }}
             - --linux-rollout-max-draining={{ .Values.macosFleet.linuxRolloutMaxDraining | default 1 }}
+            {{- with .Values.macosFleet.kataExtraEnableAnnotations }}
+            - --kata-extra-enable-annotations={{ join "," . }}
+            {{- end }}
             {{- if .Values.macosFleet.nodeIdentitySweep.revoke }}
             # Revoke node identities whose machine, lease and Node are gone
             # (controllers/shared/node_identity_gc.go); report-only without.

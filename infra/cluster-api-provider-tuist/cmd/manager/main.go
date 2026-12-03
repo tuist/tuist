@@ -140,6 +140,7 @@ func main() {
 		linuxNodeCertificates        bool
 		ovhPoolPrepInterval          time.Duration
 		linuxRolloutMaxDraining      int
+		kataExtraEnableAnnotations   string
 	)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "Prometheus metrics endpoint")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "Liveness/readiness probe endpoint")
@@ -556,6 +557,10 @@ func main() {
 	flag.IntVar(&linuxRolloutMaxDraining, "linux-rollout-max-draining", linux.DefaultKataBlockRootfsMaxConverting,
 		"How many Kata runner boxes the in-place host rollouts (a kubelet config re-push, "+
 			"the devmapper rootfs conversion) may cordon and drain at once, across the cluster.")
+
+	flag.StringVar(&kataExtraEnableAnnotations, "kata-extra-enable-annotations", "",
+		"Comma-separated Kata hypervisor annotations (such as default_memory) Kata "+
+			"runner Pods may set, added to the nested-virtualization drop-in's list. Empty by default.")
 
 	opts := zap.Options{Development: false}
 	opts.BindFlags(flag.CommandLine)
@@ -1132,6 +1137,7 @@ func main() {
 			// Shared by the kubelet config re-push and the devmapper
 			// conversion (rolloutSlotsTaken).
 			KataBlockRootfsMaxConverting: linuxRolloutMaxDraining,
+			KataExtraEnableAnnotations:   parseCommaList(kataExtraEnableAnnotations),
 		}).SetupWithManager(mgr); err != nil {
 			setupLog.Error(err, "setup OVHDedicatedMachineReconciler")
 			os.Exit(1)

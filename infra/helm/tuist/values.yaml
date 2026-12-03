@@ -2542,6 +2542,10 @@ macosFleet:
   # (it waits out the box's exclusive-CPU runners, whose cores a kubelet
   # restart leaks) and the devmapper rootfs conversion share these slots.
   linuxRolloutMaxDraining: 1
+  # Extra Kata hypervisor annotations runner Pods may set (such as
+  # default_memory), added to the nested-virtualization drop-in on every Kata
+  # host. Empty: Pods may set only the kernel and its parameters.
+  kataExtraEnableAnnotations: []
 
   # tart-kubelet — kubelet-shaped agent the CAPI provider installs on
   # each Mac mini. Each Mac mini joins the cluster as a real Node and

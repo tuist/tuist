@@ -815,6 +815,10 @@ macosFleet:
   sandboxPortRelay: true
   enabled: true
   replicas: 1
+  # Lets test Pods shrink Kata's 2 GiB guest base and hand freed guest memory
+  # back to the host, for the shared-CPU runner Phase 0 density tests. Staging
+  # only; no runner pool sets these annotations.
+  kataExtraEnableAnnotations: [default_memory, reclaim_guest_freed_memory]
   # Revoke tart-kubelet identities whose machine, lease and Node are gone.
   nodeIdentitySweep:
     revoke: true

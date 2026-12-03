@@ -73,6 +73,11 @@ type linuxCloudInitOptions struct {
 	// kataBlockRootfsSetup.
 	KataBlockRootfs bool
 
+	// KataExtraEnableAnnotations adds Kata hypervisor annotations Pods may
+	// set, beyond the nested-virtualization drop-in's base list
+	// (kataKVMDropInContent). Empty everywhere but staging.
+	KataExtraEnableAnnotations []string
+
 	// BootstrapUser is the OS login user the install lands on. Empty (the
 	// Instance default) means the bootstrap runs directly as root with no
 	// privilege-escalation prefix. A non-root value (OVH's "ubuntu")
