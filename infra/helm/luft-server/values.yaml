@@ -90,3 +90,9 @@ podAnnotations: {}
 
 probes:
   path: /healthz
+
+# A stopping replica drains its agent sessions before it exits: the agent
+# runner waits up to 25 s for them and the supervisor gives it 35 s
+# (`LuftServer.Application`). Kubernetes' default of 30 s kills the pod in the
+# middle of that, so keep this above the runner's shutdown time.
+terminationGracePeriodSeconds: 60

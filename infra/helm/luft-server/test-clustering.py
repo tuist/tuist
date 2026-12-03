@@ -61,6 +61,24 @@ class ChartTests(unittest.TestCase):
             self.assertIn(expected, cookie)
         self.assertNotIn("refreshInterval:", cookie)
 
+    def test_replicas_drain_one_at_a_time_and_outlive_the_agent_drain(self):
+        single = render()
+        self.assertEqual(single.returncode, 0, single.stderr)
+        self.assertEqual(document(single.stdout, "poddisruptionbudget.yaml"), "")
+        self.assertNotIn("topologySpreadConstraints", single.stdout)
+        # Above the agent runner's 35 s shutdown in LuftServer.Application.
+        self.assertIn("terminationGracePeriodSeconds: 60", single.stdout)
+
+        result = render(production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        budget = document(result.stdout, "poddisruptionbudget.yaml")
+        self.assertIn("maxUnavailable: 1", budget)
+        self.assertIn("app.kubernetes.io/instance: luft-check", budget)
+        deployment = document(result.stdout, "deployment.yaml")
+        self.assertIn("terminationGracePeriodSeconds: 60", deployment)
+        self.assertIn("topologyKey: kubernetes.io/hostname", deployment)
+        self.assertIn("whenUnsatisfiable: ScheduleAnyway", deployment)
+
     def test_cluster_cookie_external_secret_is_optional_and_configurable(self):
         result = render("cluster.externalSecret.enabled=false", production=True)
         self.assertEqual(result.returncode, 0, result.stderr)

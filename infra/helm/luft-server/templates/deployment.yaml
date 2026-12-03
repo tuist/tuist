@@ -30,6 +30,17 @@ spec:
       {{- end }}
     spec:
       automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- if gt (int .Values.replicaCount) 1 }}
+      # Soft, so a rollout or a short node pool never blocks scheduling.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "luft-server.selectorLabels" . | nindent 14 }}
+      {{- end }}
       securityContext:
         seccompProfile:
           type: RuntimeDefault
