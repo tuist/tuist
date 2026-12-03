@@ -37,7 +37,7 @@ pub mod upstream;
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use proxy_proto::{ProxyClient, Resolution};
 use reapi::OpStats;
@@ -447,6 +447,67 @@ struct CasState {
     stats_mat_store: OpStats,
     stats_mat_store_bytes: AtomicU64,
     stats_local_put_ms: AtomicU64,
+    queries: Arc<QueryTracker>,
+}
+
+#[derive(Default)]
+struct QueryTracker {
+    pending: Mutex<usize>,
+    done: Condvar,
+}
+
+type QueryJob = Box<dyn FnOnce() + Send>;
+
+fn dispatch_query(job: QueryJob) -> Result<(), QueryJob> {
+    static QUERIES: OnceLock<Option<std::sync::mpsc::SyncSender<QueryJob>>> = OnceLock::new();
+    let sender = QUERIES.get_or_init(|| {
+        let (sender, receiver) = std::sync::mpsc::sync_channel::<QueryJob>(256);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let mut started = 0;
+        for _ in 0..16 {
+            let receiver = Arc::clone(&receiver);
+            if std::thread::Builder::new().name("cas-query".into()).spawn(move || loop {
+                let job = receiver.lock().unwrap().recv();
+                let Ok(job) = job else { return };
+                job();
+            }).is_ok() {
+                started += 1;
+            }
+        }
+        (started != 0).then_some(sender)
+    });
+    let Some(sender) = sender else { return Err(job) };
+    sender.try_send(job).map_err(|error| match error {
+        std::sync::mpsc::TrySendError::Full(job) | std::sync::mpsc::TrySendError::Disconnected(job) => job,
+    })
+}
+
+thread_local! {
+    static IN_QUERY_CALLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct QueryCallback(bool);
+
+impl QueryCallback {
+    fn enter() -> Self {
+        Self(IN_QUERY_CALLBACK.replace(true))
+    }
+}
+
+impl Drop for QueryCallback {
+    fn drop(&mut self) {
+        IN_QUERY_CALLBACK.set(self.0);
+    }
+}
+
+struct QueryCompletion(Arc<QueryTracker>);
+
+impl Drop for QueryCompletion {
+    fn drop(&mut self) {
+        let mut queries = self.0.pending.lock().unwrap();
+        *queries -= 1;
+        self.0.done.notify_all();
+    }
 }
 
 /// Process CPU (user+system) in milliseconds, for attributing wall-time gaps
@@ -689,7 +750,7 @@ pub unsafe extern "C" fn llcas_cas_create(
     if let (Some(store), Some(instance)) = (&store_key, &declared_instance) {
         declare_instance(store, instance);
     }
-    let state_ptr = Box::into_raw(Box::new(CasState {
+    let state_ptr = Arc::into_raw(Arc::new(CasState {
         up,
         cas: upstream_cas,
         proxy,
@@ -716,6 +777,7 @@ pub unsafe extern "C" fn llcas_cas_create(
         stats_mat_store: OpStats::default(),
         stats_mat_store_bytes: AtomicU64::new(0),
         stats_local_put_ms: AtomicU64::new(0),
+        queries: Arc::new(QueryTracker::default()),
     }));
     state_ptr as llcas_cas_t
 }
@@ -762,19 +824,22 @@ pub unsafe extern "C" fn llcas_cas_dispose(cas: llcas_cas_t) {
     if cas.is_null() {
         return;
     }
-    let state_ptr = cas as *mut CasState;
-    proxy_failure::handle_disposed(state_ptr as usize);
-    {
-        // Workers reference this state; join them before freeing anything.
-        // Prefetches are droppable; queued uploads must flush.
-        let state = &*state_ptr;
-        // Drain FIRST: it sets the uploader's shutdown flag, which is what
-        // tells a still-waiting sweeper to abort. Joining the sweeper before
-        // the flag is set would serialize its startup delay onto every
-        // process exit. Post-shutdown sweeper enqueues are dropped harmlessly
-        // (the records persist for a later sweep).
-        // Bounded drain keeps process exit off the build's critical path;
+    let state = Arc::from_raw(cas as *const CasState);
+    // A callback may release this or another handle. Waiting from a pool
+    // callback can deadlock on itself or on callbacks queued behind it. Each
+    // outstanding query retains an Arc, so native disposal is deferred safely.
+    if !IN_QUERY_CALLBACK.get() {
+        let mut queries = state.queries.pending.lock().unwrap();
+        while *queries != 0 {
+            queries = state.queries.done.wait(queries).unwrap();
+        }
+    }
+}
 
+impl Drop for CasState {
+    fn drop(&mut self) {
+        let state = &*self;
+        proxy_failure::handle_disposed(state as *const CasState as usize);
         // A summary only: most compiler processes exit without disposing (see the
         // PublishRecord note above), so the per-event lines are the real signal.
         // This does cover the build system's own instance, which issues the gets.
@@ -810,9 +875,8 @@ pub unsafe extern "C" fn llcas_cas_dispose(cas: llcas_cas_t) {
                 state.stats_local_put_ms.load(Ordering::Relaxed),
             ));
         }
-        (state.up.llcas_cas_dispose)(state.cas);
+        unsafe { (state.up.llcas_cas_dispose)(state.cas) };
     }
-    drop(Box::from_raw(state_ptr));
 }
 
 
@@ -1332,6 +1396,17 @@ unsafe fn actioncache_get_impl(
         return LLCAS_LOOKUP_RESULT_NOTFOUND;
     }
 
+    actioncache_get_remote(state, key, globally, p_value, error)
+}
+
+unsafe fn actioncache_get_remote(
+    state: &CasState,
+    key: &[u8],
+    globally: bool,
+    p_value: *mut llcas_objectid_t,
+    error: *mut *mut c_char,
+) -> llcas_lookup_result_t {
+    let key_digest = llcas_digest_t { data: key.as_ptr(), size: key.len() };
     let _demand_guard = DemandWaitGuard { state, started: std::time::Instant::now() };
     let client = &state.proxy;
     let cas_path = state
@@ -1589,21 +1664,71 @@ pub unsafe extern "C" fn llcas_actioncache_get_for_digest_async(
 ) {
     let state = cas_state(cas);
     let key_bytes = std::slice::from_raw_parts(key.data, key.size).to_vec();
-    let _ = ours_cancel_token(cancel_tok);
+    let cancelled = ours_cancel_token(cancel_tok);
 
-    // Answered on the caller's thread; see llcas_cas_load_object_async. Do not
-    // reintroduce a local "fast path" here: it saves nothing (this is synchronous
-    // either way), and a second home for the local decision is how this entry point
-    // came to be missing the verification the sync one had.
     let mut value = llcas_objectid_t { opaque: 0 };
     let mut error: *mut c_char = std::ptr::null_mut();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        actioncache_get_impl(state, &key_bytes, globally, &mut value, &mut error)
+        if globally {
+            verified_local_get(state, key, globally, &mut value, &mut error)
+        } else {
+            actioncache_get_impl(state, &key_bytes, globally, &mut value, &mut error)
+        }
     }))
     .unwrap_or_else(|_| {
         set_error(&mut error, "tuist-cas-plugin: panic during cache query");
         LLCAS_LOOKUP_RESULT_ERROR
     });
+    if globally && result == LLCAS_LOOKUP_RESULT_NOTFOUND {
+        // Copy borrowed inputs and retain the native store through the callback.
+        *state.queries.pending.lock().unwrap() += 1;
+        let queries = Arc::clone(&state.queries);
+        let state_ptr = state as *const CasState as usize;
+        Arc::increment_strong_count(state_ptr as *const CasState);
+        let ctx = ctx_cb as usize;
+        let job: QueryJob = Box::new(move || {
+            // Drop the native-store owner BEFORE waking an ordinary disposer.
+            // The independent tracker outlives the store even when a callback
+            // has already released the handle's original ownership.
+            let _completion = QueryCompletion(queries);
+            let state = Arc::from_raw(state_ptr as *const CasState);
+            let mut value = llcas_objectid_t { opaque: 0 };
+            let mut error = std::ptr::null_mut();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if cancelled.load(Ordering::Relaxed) {
+                    log_line("async query cancelled before remote lookup");
+                    LLCAS_LOOKUP_RESULT_NOTFOUND
+                } else {
+                    actioncache_get_remote(&state, &key_bytes, true, &mut value, &mut error)
+                }
+            }))
+            .unwrap_or_else(|_| {
+                set_error(&mut error, "tuist-cas-plugin: panic during cache query");
+                LLCAS_LOOKUP_RESULT_ERROR
+            });
+            // Cancellation may arrive while a bounded proxy request is active.
+            // Complete exactly once, but do not advertise its result as a hit.
+            let result = if cancelled.load(Ordering::Relaxed) {
+                log_line("async query cancelled before completion");
+                llcas_string_dispose(error);
+                error = std::ptr::null_mut();
+                value = llcas_objectid_t { opaque: 0 };
+                LLCAS_LOOKUP_RESULT_NOTFOUND
+            } else {
+                result
+            };
+            let _callback = QueryCallback::enter();
+            callback(ctx as *mut c_void, result, value, error);
+        });
+        if let Err(job) = dispatch_query(job) {
+            // Preserve hits under bursts without growing the queue or spawning
+            // unbounded workers. The ABI permits synchronous completion; this
+            // exceptional path pays the bounded lookup on the caller instead.
+            log_line("async query dispatch refused; running on caller");
+            job();
+        }
+        return;
+    }
     callback(ctx_cb, result, value, error);
 }
 

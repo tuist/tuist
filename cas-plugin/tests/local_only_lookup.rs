@@ -243,24 +243,24 @@ impl PluginCas {
             _value: llcas_objectid_t,
             error: *mut c_char,
         ) {
-            let slot = &mut *(ctx as *mut (llcas_lookup_result_t, usize));
-            slot.0 = result;
-            slot.1 += 1;
+            let sender = Box::from_raw(ctx as *mut std::sync::mpsc::Sender<llcas_lookup_result_t>);
             take_error(error);
+            sender.send(result).unwrap();
         }
 
-        let mut slot: (llcas_lookup_result_t, usize) = (LLCAS_LOOKUP_RESULT_ERROR, 0);
+        let (sender, receiver) = std::sync::mpsc::channel::<llcas_lookup_result_t>();
         unsafe {
             tuist_cas_plugin::llcas_actioncache_get_for_digest_async(
                 self.raw,
                 llcas_digest_t { data: key.as_ptr(), size: key.len() },
                 globally,
-                &mut slot as *mut (llcas_lookup_result_t, usize) as *mut c_void,
+                Box::into_raw(Box::new(sender)) as *mut c_void,
                 callback,
                 ptr::null_mut(),
             );
         }
-        slot
+        let result = receiver.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        (result, 1 + receiver.try_iter().count())
     }
 }
 
