@@ -1223,11 +1223,18 @@ defmodule Tuist.Sandboxes do
   # So the same create goes again to that host once it reconnects: the host
   # runs creates one at a time, and answers one it already ran with the same
   # arguments as done. On 2026-11-30, 3 of the 9 macOS create failures since
-  # 11-26 came from the 13:55 rollout.
+  # 11-26 came from the 13:55 rollout. It waits for a connection other than
+  # the one the create went out on (`Nodes.await_reconnect/3`).
   defp macos_create_call(sandbox, args, timeout, reconnects) do
+    sent_on =
+      case Nodes.lookup(sandbox.node_name) do
+        {:ok, pid, _info} -> pid
+        _ -> nil
+      end
+
     case node_call(sandbox, "create", args, timeout: timeout) do
       {:error, reason} = error when reason in [:not_connected, :node_disconnected] and reconnects > 0 ->
-        case Nodes.await_lookup(sandbox.node_name, @reconnect_wait_ms) do
+        case Nodes.await_reconnect(sandbox.node_name, sent_on, @reconnect_wait_ms) do
           {:ok, _pid, _info} ->
             Logger.info("sandboxes: macOS host dropped the create, sending it again",
               sandbox_id: sandbox.id,

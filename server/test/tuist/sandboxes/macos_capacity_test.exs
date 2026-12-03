@@ -576,7 +576,9 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
       {:error, :node_disconnected}
     end)
 
-    expect(Nodes, :await_lookup, fn ^name, _wait_ms -> {:ok, self(), %{name: name}} end)
+    test_pid = self()
+    # The resend waits for a connection other than the one the create went out on.
+    expect(Nodes, :await_reconnect, fn ^name, ^test_pid, _wait_ms -> {:ok, spawn(fn -> :ok end), %{name: name}} end)
 
     expect(Nodes, :call, fn ^name, "create", args, _opts ->
       assert_received {:first_create, ^args}
@@ -590,7 +592,7 @@ defmodule Tuist.Sandboxes.MacosCapacityTest do
   test "a create whose host does not come back fails without waiting longer", %{node: node} do
     name = node.name
     expect(Nodes, :call, fn ^name, "create", _args, _opts -> {:error, :node_disconnected} end)
-    expect(Nodes, :await_lookup, fn ^name, _wait_ms -> {:error, :not_connected} end)
+    expect(Nodes, :await_reconnect, fn ^name, _gone, _wait_ms -> {:error, :not_connected} end)
     stub(Nodes, :call, fn ^name, "delete", _args, _opts -> {:error, :not_connected} end)
 
     assert {:error, :node_disconnected} = Sandboxes.create_sandbox(account_fixture(), %{platform: :darwin})
