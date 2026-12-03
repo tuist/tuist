@@ -38,11 +38,12 @@ run_probe() {
 
   # gh prints the new run's URL. Searching the run list by correlation ID is
   # only the fallback: on 2026-12-02 the filtered list did not show a
-  # dispatched run for 4 minutes twice in a row, failing passing probes.
+  # dispatched run for 4 minutes twice in a row, failing passing probes, so
+  # the fallback lists every event: the correlation ID alone is unique.
   run_id="$(grep -oE '/actions/runs/[0-9]+' <<< "${dispatched}" | head -n1 | grep -oE '[0-9]+$' || true)"
   for _ in $(seq 1 36); do
     [ -n "${run_id}" ] && break
-    run_id="$(gh_retry gh run list --repo "${GITHUB_REPOSITORY}" --workflow runners-acceptance.yml --event workflow_dispatch \
+    run_id="$(gh_retry gh run list --repo "${GITHUB_REPOSITORY}" --workflow runners-acceptance.yml \
       --limit 30 --json databaseId,displayTitle \
       --jq "[.[] | select(.displayTitle | contains(\"${correlation}\"))][0].databaseId // empty")"
     [ -n "${run_id}" ] && break
