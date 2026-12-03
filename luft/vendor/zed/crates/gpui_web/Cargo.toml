@@ -22,7 +22,7 @@ unicode-script = { version = "0.5.7" }
 unicode-segmentation = { version = "1.10" }
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-gpui = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216", default-features = false }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "00ef90f87aada637ab6f4a9029aecef2f90af4cf", default-features = false }
 scheduler = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216" }
 parking_lot = { version = "0.12.1", features = ["nightly"] }
 gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216" }
