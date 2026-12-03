@@ -28,7 +28,7 @@ Run the selected tests to establish discovery before planning:
 struo test MyTests --format json
 ```
 
-The available batch granularity depends on the runner. Some test targets support file or case batches; others remain target-level. Follow [Struo's testing guide](https://struo.run/docs/guide/graph/testing) for discovery and batching capabilities.
+The available batch granularity depends on the runner. Some test targets support file or case batches; others remain target-level. Follow [Struo's testing guide](https://struo.run/docs/guide/graph/testing?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-test-sharding) for discovery and batching capabilities.
 
 ## Create a hosted plan {#create-a-hosted-plan}
 

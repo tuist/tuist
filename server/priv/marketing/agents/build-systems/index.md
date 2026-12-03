@@ -59,7 +59,7 @@ A closed hosted service leaves implementation changes entirely with the provider
 
 - [Tuist getting-started paths](/en/docs-markdown/guides/get-started)
 - [Build insights](/en/docs-markdown/guides/features/build-insights) and [test insights](/en/docs-markdown/guides/features/test-insights)
-- [Struo's Tuist provider](https://struo.run/docs/guide/infrastructure/tuist)
+- [Struo's Tuist provider](https://struo.run/docs/guide/infrastructure/tuist?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=agents-build-systems)
 - [Problem guides](/marketing-markdown/solutions/slow-builds) and [provider comparisons](/marketing-markdown/compare)
 
 Written by Tuist. Sources reviewed on **2026-12-02** against the linked Tuist setup/cache guides and Rust benchmark; the individual guides link primary build-system documentation and feature-specific setup references.

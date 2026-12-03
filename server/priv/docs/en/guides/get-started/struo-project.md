@@ -18,11 +18,11 @@ https://tuist.dev/en/docs/guides/get-started/struo-project
 
 :::
 
-[Struo](https://struo.run) runs cacheable scripts and build graphs. Connect it to Tuist to share cached work across machines, follow runs live, and publish applications for your team to try. Keep your existing project sources and build definitions; the integration lives in `struo.toml`.
+[Struo](https://struo.run/?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) runs cacheable scripts and build graphs. Connect it to Tuist to share cached work across machines, follow runs live, and publish applications for your team to try. Keep your existing project sources and build definitions; the integration lives in `struo.toml`.
 
 ## Prerequisites
 
-- [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) or later installed and a workspace or cacheable script. Follow the [installation guide](https://struo.run/docs/guide/getting-started), or pin it with mise:
+- [Struo 1.0.0](https://github.com/tuist/struo/releases/tag/1.0.0) or later installed and a workspace or cacheable script. Follow the [installation guide](https://struo.run/docs/guide/getting-started?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started), or pin it with mise:
 
   ```bash
   mise use -g github:tuist/struo@1.0.0
@@ -36,7 +36,7 @@ Struo is the new name for Once. Rename `once.toml` files to `struo.toml`, update
 
 Change `.once/` entries in ignore files to `.struo/`. Outputs now live under `.struo/out/`, and the shared local content cache uses `$XDG_CACHE_HOME/struo/cas` (by default `~/.cache/struo/cas`). Cache keys and local storage use the new name, so expect a cold local cache after upgrading rather than moving old cache entries. Sign in again with `struo auth login --provider tuist`.
 
-The rename does not change Tuist's compatibility endpoints: live reporting still uses `once.events.v1`, and existing `/api/.../once` routes remain supported. See the [upstream rename guide](https://struo.run/changelog/2026-11-18-once-is-now-struo).
+The rename does not change Tuist's compatibility endpoints: live reporting still uses `once.events.v1`, and existing `/api/.../once` routes remain supported. See the [upstream rename guide](https://struo.run/changelog/2026-11-18-once-is-now-struo?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started).
 
 ## Connect the project {#connect-the-project}
 
@@ -46,7 +46,7 @@ From your repository root, run:
 struo connect --provider tuist --create
 ```
 
-Struo signs you in when needed, creates a Tuist project under your personal account, and writes the provider binding to `struo.toml`. See [Connect a project](https://struo.run/docs/guide/infrastructure/connect) to select another account or an existing project.
+Struo signs you in when needed, creates a Tuist project under your personal account, and writes the provider binding to `struo.toml`. See [Connect a project](https://struo.run/docs/guide/infrastructure/connect?utm_source=tuist.dev&utm_medium=referral&utm_campaign=cross-site&utm_content=docs-get-started) to select another account or an existing project.
 
 For an existing Tuist project, configure the provider and cache binding yourself:
 
