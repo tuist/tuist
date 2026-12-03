@@ -1095,6 +1095,24 @@ runnersFleetLinux:
         minWarmPoolFloor: 0
         maxReplicas: 2
         scaleDownCooldownSeconds: 300
+    # Shared-CPU pricing Phase 0: the default 2 vCPU / 8 GB shape with a
+    # 512 MiB Kata guest base instead of 2 GiB, and freed guest memory handed
+    # back to the host, measured under real jobs before podFixed shrinks.
+    # Workflows target it by its dispatch label; it scales to zero.
+    - name: lean-2vcpu-8gb
+      dispatchLabel: tuist-staging-linux-lean
+      runtimeClass: kata-qemu
+      pod:
+        cpuMilli: 2000
+        memoryMB: 8192
+      kataAnnotations:
+        default_memory: "512"
+        reclaim_guest_freed_memory: "true"
+      autoscaling:
+        enabled: true
+        minWarmPoolFloor: 0
+        maxReplicas: 4
+        scaleDownCooldownSeconds: 300
   # Shape-keyed pools backing Runner Profiles. Customers reference them
   # via account-scoped profiles (`runs-on: tuist-<name>`); the server
   # resolves the profile's (vcpus, memory_gb) to one of these CRs. Keep

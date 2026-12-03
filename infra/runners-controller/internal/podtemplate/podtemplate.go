@@ -108,6 +108,10 @@ const (
 	// installed KVM-enabled guest kernel (`kataKVMKernelLink` there).
 	KVMGuestKernelPath = "/opt/kata/share/kata-containers/vmlinux-tuist-kvm.container"
 
+	// KataHypervisorAnnotationPrefix marks RunnerPool annotations Build
+	// copies onto a Kata pool's Pods.
+	KataHypervisorAnnotationPrefix = "io.katacontainers.config.hypervisor."
+
 	// kataKernelAnnotation selects the guest kernel per Pod. Honoured only
 	// because the provider's Kata drop-in adds `kernel` to the hypervisor's
 	// enable_annotations.
@@ -764,6 +768,15 @@ func Build(pool *tuistv1.RunnerPool, podName, saName, dispatchURL, dispatchInter
 		annotations[GuestDiskGBAnnotation] = strconv.Itoa(int(pool.Spec.PodDiskGB))
 	}
 	if linuxPod && IsKataRuntimeClass(pool.Spec.RuntimeClass) {
+		// A pool's own hypervisor annotations (the chart's
+		// `kataAnnotations`, such as a smaller guest base memory) reach
+		// its Pods. Kata honours only those its host config lists in
+		// enable_annotations; the settings below win over them.
+		for key, value := range pool.Annotations {
+			if strings.HasPrefix(key, KataHypervisorAnnotationPrefix) {
+				annotations[key] = value
+			}
+		}
 		// Enable PSI (/proc/pressure/*) in the kata guest so the runner
 		// vitals probe can report CPU/memory pressure. The stock kata
 		// kernel ships CONFIG_PSI=y but boots with PSI disabled; `psi=1`

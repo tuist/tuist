@@ -3624,6 +3624,11 @@ runnersFleetLinux:
     #   # Optional. Whole cores for each Pod; needs an even pod.cpuMilli.
     #   # Defaults to `runnersFleetLinux.exclusiveCPUs.defaultEnabled`.
     #   exclusiveCPUs: false
+    #   # Optional, kata-qemu only. Kata hypervisor options for the pool's
+    #   # Pods, keyed without the `io.katacontainers.config.hypervisor.`
+    #   # prefix. Kata ignores a key `macosFleet.kataExtraEnableAnnotations` omits.
+    #   kataAnnotations:
+    #     default_memory: "512"
     #   provisioning:
     #     maxConcurrentPerNode: 6
     #     startTimeoutSeconds: 300

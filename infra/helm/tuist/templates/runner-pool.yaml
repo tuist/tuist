@@ -647,8 +647,16 @@ metadata:
   name: {{ $poolName | quote }}
   namespace: {{ $namespace | quote }}
   {{- if eq $runtimeClass "kata-qemu" }}
+  {{- /* `kataAnnotations` sets Kata hypervisor options on this pool's Pods; the provider's `kataExtraEnableAnnotations` must allow each key. Part of the revision, so a change rolls idle Pods. */}}
+  {{- $kataAnnotations := $pool.kataAnnotations | default dict }}
+  {{- if $kataAnnotations }}
+  {{- $runtimeClassRevision = printf "%s|kata=%s" $runtimeClassRevision (toJson $kataAnnotations) | sha256sum }}
+  {{- end }}
   annotations:
     tuist.dev/runtime-class-revision: {{ ternary (printf "%s|nested-kvm=v2" $runtimeClassRevision | sha256sum) $runtimeClassRevision $nested | quote }}
+    {{- range $key, $value := $kataAnnotations }}
+    io.katacontainers.config.hypervisor.{{ $key }}: {{ $value | toString | quote }}
+    {{- end }}
   {{- end }}
   labels:
     {{- $labels | nindent 4 }}

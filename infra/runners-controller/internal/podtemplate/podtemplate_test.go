@@ -1142,6 +1142,32 @@ func TestBuild_LinuxPodEnablesPSIViaKataAnnotation(t *testing.T) {
 	}
 }
 
+func TestBuild_KataPodTakesThePoolsHypervisorAnnotations(t *testing.T) {
+	// A pool's hypervisor annotations reach its Pods, but cannot replace
+	// the kernel parameters the vitals probe depends on, and other pool
+	// annotations stay on the pool.
+	pool := basePool("linux")
+	pool.Annotations = map[string]string{
+		"io.katacontainers.config.hypervisor.default_memory":             "512",
+		"io.katacontainers.config.hypervisor.reclaim_guest_freed_memory": "true",
+		"io.katacontainers.config.hypervisor.kernel_params":              "quiet",
+		"meta.helm.sh/release-name":                                      "tuist",
+	}
+	pod := build(t, pool)
+	for key, want := range map[string]string{
+		"io.katacontainers.config.hypervisor.default_memory":             "512",
+		"io.katacontainers.config.hypervisor.reclaim_guest_freed_memory": "true",
+		"io.katacontainers.config.hypervisor.kernel_params":              "psi=1",
+	} {
+		if got := pod.Annotations[key]; got != want {
+			t.Errorf("%s = %q, want %q", key, got, want)
+		}
+	}
+	if _, ok := pod.Annotations["meta.helm.sh/release-name"]; ok {
+		t.Error("pod carries the pool's Helm annotation")
+	}
+}
+
 func TestBuild_MacOSPodHasNoKataKernelParamsAnnotation(t *testing.T) {
 	// psi=1 is a kata-guest concern; macOS pods aren't kata, so the
 	// annotation must not leak onto them.
