@@ -56,6 +56,28 @@
     flex-direction: column;
     gap: var(--noora-spacing-4);
   }
+
+  & [data-part="payment-widgets"] {
+    display: flex;
+    gap: var(--noora-spacing-4);
+    & > * { flex: 1; min-width: 0; }
+    @media (max-width: 768px) { flex-direction: column; }
+  }
+
+  & [data-part="reporting-details"] {
+    /* Expanded prose must wrap to the table, not set its intrinsic width. */
+    contain: inline-size;
+    display: flex;
+    flex-direction: column;
+    gap: var(--noora-spacing-5);
+    padding: var(--noora-spacing-5);
+    color: var(--noora-surface-label-secondary);
+    font: var(--noora-font-body-small);
+    overflow-wrap: anywhere;
+
+    & ul { margin: 0; padding-inline-start: var(--noora-spacing-5); }
+    & li + li { margin-top: var(--noora-spacing-3); }
+  }
 }
 
 #acquisition {

@@ -11,14 +11,14 @@
 msgid ""
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:593
+#: lib/atlas_web/live/postal_live.ex:594
 #, elixir-autogen, elixir-format
 msgid "Awaiting signature"
 msgstr ""
 
 #: lib/atlas_web/live/email_mailbox_live.ex:362
 #: lib/atlas_web/live/gtm_email_live.ex:741
-#: lib/atlas_web/live/postal_live.ex:599
+#: lib/atlas_web/live/postal_live.ex:600
 #: lib/atlas_web/live/support_live.ex:1072
 #, elixir-autogen, elixir-format
 msgid "Delivered"
@@ -26,37 +26,37 @@ msgstr ""
 
 #: lib/atlas_web/components/agent_session_components.ex:338
 #: lib/atlas_web/live/automation_live.ex:777
-#: lib/atlas_web/live/automation_live/table.ex:247
+#: lib/atlas_web/live/automation_live/table.ex:245
 #: lib/atlas_web/live/document_live.ex:171
 #: lib/atlas_web/live/documents_live.ex:383
 #: lib/atlas_web/live/email_mailbox_live.ex:532
 #: lib/atlas_web/live/gtm_email_live.ex:1559
-#: lib/atlas_web/live/postal_live.ex:601
+#: lib/atlas_web/live/postal_live.ex:602
 #: lib/atlas_web/live/social_publishing_live.ex:619
 #, elixir-autogen, elixir-format
 msgid "Failed"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:594
+#: lib/atlas_web/live/postal_live.ex:595
 #, elixir-autogen, elixir-format
 msgid "Preparing delivery"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:773
-#: lib/atlas_web/live/automation_live/table.ex:243
+#: lib/atlas_web/live/automation_live/table.ex:241
 #: lib/atlas_web/live/email_mailbox_live.ex:358
 #: lib/atlas_web/live/email_mailbox_live.ex:530
-#: lib/atlas_web/live/postal_live.ex:596
+#: lib/atlas_web/live/postal_live.ex:597
 #, elixir-autogen, elixir-format
 msgid "Queued"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:362
+#: lib/atlas_web/live/postal_live.ex:363
 #, elixir-autogen, elixir-format
 msgid "Refresh delivery status"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:600
+#: lib/atlas_web/live/postal_live.ex:601
 #, elixir-autogen, elixir-format
 msgid "Undeliverable"
 msgstr ""
@@ -66,6 +66,7 @@ msgstr ""
 #: lib/atlas_web/live/account_live.ex:4522
 #: lib/atlas_web/live/account_live/formatters.ex:332
 #: lib/atlas_web/live/account_live/formatters.ex:349
+#: lib/atlas_web/live/acquisition_live.ex:876
 #: lib/atlas_web/live/gtm_email_live.ex:1550
 #: lib/atlas_web/live/gtm_email_live.ex:1560
 #: lib/atlas_web/live/gtm_live.ex:1110
@@ -74,7 +75,7 @@ msgstr ""
 #: lib/atlas_web/live/gtm_live.ex:1167
 #: lib/atlas_web/live/hardware_show_live.ex:481
 #: lib/atlas_web/live/outreach_contacts_live.ex:1425
-#: lib/atlas_web/live/postal_live.ex:602
+#: lib/atlas_web/live/postal_live.ex:603
 #: lib/atlas_web/live/sales_live.ex:419
 #: lib/atlas_web/live/support_live.ex:1026
 #, elixir-autogen, elixir-format
@@ -82,15 +83,15 @@ msgid "Unknown"
 msgstr ""
 
 #: lib/atlas_web/components/core_components.ex:369
-#: lib/atlas_web/components/time_off_components.ex:176
-#: lib/atlas_web/components/time_off_components.ex:215
+#: lib/atlas_web/components/time_off_components.ex:167
+#: lib/atlas_web/components/time_off_components.ex:206
 #: lib/atlas_web/live/admin/users_live.ex:130
 #: lib/atlas_web/live/automation_live.ex:742
 #: lib/atlas_web/live/automation_live.ex:746
 #: lib/atlas_web/live/automation_live.ex:749
 #: lib/atlas_web/live/automation_live.html.heex:709
 #: lib/atlas_web/live/financing_show_live.ex:363
-#: lib/atlas_web/live/licenses_live.ex:473
+#: lib/atlas_web/live/licenses_live.ex:468
 #: lib/atlas_web/live/llm_provider_settings_live.ex:346
 #: lib/atlas_web/live/mcp_live.ex:438
 #: lib/atlas_web/live/outreach_contacts_live.ex:467
@@ -136,12 +137,10 @@ msgstr ""
 msgid "Settings"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:49
 #: lib/atlas_web/components/domain_components.ex:310
 #: lib/atlas_web/components/domain_components.ex:414
 #: lib/atlas_web/components/moodboard_components.ex:124
-#: lib/atlas_web/components/time_off_components.ex:82
-#: lib/atlas_web/components/time_off_components.ex:115
+#: lib/atlas_web/components/time_off_components.ex:106
 #: lib/atlas_web/live/account_live.ex:1271
 #: lib/atlas_web/live/account_live.ex:1416
 #: lib/atlas_web/live/account_live.ex:1754
@@ -155,11 +154,9 @@ msgstr ""
 #: lib/atlas_web/live/account_live.ex:3981
 #: lib/atlas_web/live/account_live.ex:4041
 #: lib/atlas_web/live/accounts_live.ex:192
-#: lib/atlas_web/live/acquisition_live.ex:259
-#: lib/atlas_web/live/admin/inference_helpers.ex:82
 #: lib/atlas_web/live/admin/inference_live.ex:415
-#: lib/atlas_web/live/admin/inference_profile_live.ex:556
-#: lib/atlas_web/live/admin/inference_profile_live.ex:634
+#: lib/atlas_web/live/admin/inference_profile_live.ex:548
+#: lib/atlas_web/live/admin/inference_profile_live.ex:626
 #: lib/atlas_web/live/admin/inference_providers_live.ex:220
 #: lib/atlas_web/live/admin/inference_token_live.ex:201
 #: lib/atlas_web/live/admin/roles_live.ex:324
@@ -170,13 +167,8 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.html.heex:249
 #: lib/atlas_web/live/data_center_show_live.ex:170
 #: lib/atlas_web/live/data_centers_live.ex:208
-#: lib/atlas_web/live/errors_live/index.ex:180
-#: lib/atlas_web/live/errors_live/show.ex:279
 #: lib/atlas_web/live/feature_interests_live.ex:200
 #: lib/atlas_web/live/feature_interests_live.ex:405
-#: lib/atlas_web/live/finance_live.ex:152
-#: lib/atlas_web/live/finance_live.ex:571
-#: lib/atlas_web/live/finance_vendor_live.ex:130
 #: lib/atlas_web/live/financing_show_live.ex:325
 #: lib/atlas_web/live/financings_live.ex:311
 #: lib/atlas_web/live/gtm_email_live.ex:839
@@ -189,15 +181,14 @@ msgstr ""
 #: lib/atlas_web/live/hardware_live.ex:300
 #: lib/atlas_web/live/hardware_show_live.ex:242
 #: lib/atlas_web/live/insurance_live.ex:271
-#: lib/atlas_web/live/licenses_live.ex:332
-#: lib/atlas_web/live/licenses_live.ex:567
+#: lib/atlas_web/live/licenses_live.ex:327
+#: lib/atlas_web/live/licenses_live.ex:562
 #: lib/atlas_web/live/llm_provider_settings_live.ex:305
 #: lib/atlas_web/live/llm_provider_settings_live.ex:398
 #: lib/atlas_web/live/mcp_live.ex:284
 #: lib/atlas_web/live/mcp_live.ex:330
 #: lib/atlas_web/live/mcp_live.ex:387
-#: lib/atlas_web/live/overview_live.ex:150
-#: lib/atlas_web/live/postal_live.ex:457
+#: lib/atlas_web/live/postal_live.ex:458
 #: lib/atlas_web/live/project_live/alerts.ex:285
 #: lib/atlas_web/live/project_live/index.ex:236
 #: lib/atlas_web/live/project_live/show.ex:493
@@ -239,7 +230,7 @@ msgstr ""
 msgid "Remove"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:565
+#: lib/atlas_web/live/admin/inference_profile_live.ex:557
 #: lib/atlas_web/live/admin/memory_live.ex:437
 #: lib/atlas_web/live/admin/users_live.ex:260
 #: lib/atlas_web/live/data_center_show_live.ex:180
@@ -279,7 +270,7 @@ msgid "Connection lost. Attempting to reconnect..."
 msgstr ""
 
 #: lib/atlas_web/live/admin/inference_live.ex:424
-#: lib/atlas_web/live/admin/inference_profile_live.ex:643
+#: lib/atlas_web/live/admin/inference_profile_live.ex:635
 #: lib/atlas_web/live/admin/inference_providers_live.ex:229
 #, elixir-autogen, elixir-format
 msgid "Create"
@@ -299,16 +290,16 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.ex:749
 #: lib/atlas_web/live/automation_live.html.heex:81
 #: lib/atlas_web/live/automation_live.html.heex:560
-#: lib/atlas_web/live/automation_live/table.ex:175
-#: lib/atlas_web/live/automation_live/table.ex:182
-#: lib/atlas_web/live/automation_live/table.ex:186
-#: lib/atlas_web/live/automation_live/table.ex:196
-#: lib/atlas_web/live/automation_live/table.ex:205
+#: lib/atlas_web/live/automation_live/table.ex:173
+#: lib/atlas_web/live/automation_live/table.ex:180
+#: lib/atlas_web/live/automation_live/table.ex:184
+#: lib/atlas_web/live/automation_live/table.ex:194
+#: lib/atlas_web/live/automation_live/table.ex:203
 #: lib/atlas_web/live/data_center_show_live.ex:136
 #: lib/atlas_web/live/data_centers_live.ex:170
 #: lib/atlas_web/live/data_centers_live.ex:240
 #: lib/atlas_web/live/errors_live/event_panels.ex:228
-#: lib/atlas_web/live/errors_live/show.ex:577
+#: lib/atlas_web/live/errors_live/show.ex:568
 #: lib/atlas_web/live/gtm_email_live.ex:980
 #: lib/atlas_web/live/hardware_live.ex:157
 #: lib/atlas_web/live/hardware_show_live.ex:144
@@ -355,17 +346,18 @@ msgstr ""
 #: lib/atlas_web/components/agent_session_components.ex:33
 #: lib/atlas_web/components/agent_session_components.ex:89
 #: lib/atlas_web/live/accounts_live.ex:252
-#: lib/atlas_web/live/acquisition_live.ex:663
-#: lib/atlas_web/live/acquisition_live.ex:726
-#: lib/atlas_web/live/acquisition_live/tables.ex:179
+#: lib/atlas_web/live/acquisition_live.ex:803
+#: lib/atlas_web/live/acquisition_live.ex:960
+#: lib/atlas_web/live/acquisition_live.ex:1023
+#: lib/atlas_web/live/acquisition_live/tables.ex:177
 #: lib/atlas_web/live/connections_live.ex:67
 #: lib/atlas_web/live/document_live.ex:86
 #: lib/atlas_web/live/documents_live.ex:311
 #: lib/atlas_web/live/documents_live.ex:581
 #: lib/atlas_web/live/email_mailbox_live.ex:142
 #: lib/atlas_web/live/email_mailbox_live.ex:366
-#: lib/atlas_web/live/finance_live.ex:433
-#: lib/atlas_web/live/finance_live.ex:625
+#: lib/atlas_web/live/finance_live.ex:425
+#: lib/atlas_web/live/finance_live.ex:609
 #: lib/atlas_web/live/finance_live/filters.ex:49
 #: lib/atlas_web/live/gtm_email_live.ex:656
 #: lib/atlas_web/live/licenses_live.ex:256
@@ -398,7 +390,7 @@ msgstr ""
 #: lib/atlas_web/live/accounts_live.ex:20
 #: lib/atlas_web/live/accounts_live.ex:59
 #: lib/atlas_web/live/accounts_live.ex:214
-#: lib/atlas_web/live/finance_live.ex:430
+#: lib/atlas_web/live/finance_live.ex:422
 #: lib/atlas_web/live/licenses_live.ex:273
 #: lib/atlas_web/live/social_performance_live.ex:78
 #, elixir-autogen, elixir-format
@@ -463,8 +455,8 @@ msgid "Address, billing identifiers, and contract signatory."
 msgstr ""
 
 #: lib/atlas_web/live/account_live.ex:2913
-#: lib/atlas_web/live/finance_live.ex:505
-#: lib/atlas_web/live/finance_live.ex:641
+#: lib/atlas_web/live/finance_live.ex:497
+#: lib/atlas_web/live/finance_live.ex:625
 #: lib/atlas_web/live/financing_show_live.ex:454
 #: lib/atlas_web/live/sales_live.ex:294
 #, elixir-autogen, elixir-format
@@ -615,9 +607,9 @@ msgstr ""
 #: lib/atlas_web/live/account_live.ex:4134
 #: lib/atlas_web/live/account_live.ex:4179
 #: lib/atlas_web/live/accounts_live.ex:130
-#: lib/atlas_web/live/licenses_live.ex:404
-#: lib/atlas_web/live/licenses_live.ex:540
-#: lib/atlas_web/live/licenses_live.ex:810
+#: lib/atlas_web/live/licenses_live.ex:399
+#: lib/atlas_web/live/licenses_live.ex:535
+#: lib/atlas_web/live/licenses_live.ex:805
 #: lib/atlas_web/live/support_live.ex:1039
 #, elixir-autogen, elixir-format
 msgid "Customer"
@@ -628,11 +620,11 @@ msgstr ""
 msgid "Customers, leads, and prospects stored in Atlas so the product can operate from local revenue data."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:246
+#: lib/atlas_web/components/time_off_components.ex:237
 #: lib/atlas_web/live/account_live.ex:2907
 #: lib/atlas_web/live/document_live.ex:100
-#: lib/atlas_web/live/finance_live.ex:489
-#: lib/atlas_web/live/finance_live.ex:616
+#: lib/atlas_web/live/finance_live.ex:481
+#: lib/atlas_web/live/finance_live.ex:600
 #: lib/atlas_web/live/time_off_live.ex:302
 #, elixir-autogen, elixir-format
 msgid "Date"
@@ -680,7 +672,7 @@ msgstr ""
 #: lib/atlas_web/live/account_live.ex:1538
 #: lib/atlas_web/live/accounts_live.ex:175
 #: lib/atlas_web/live/admin/inference_live.ex:360
-#: lib/atlas_web/live/admin/inference_profile_live.ex:504
+#: lib/atlas_web/live/admin/inference_profile_live.ex:496
 #: lib/atlas_web/live/admin/roles_live.ex:297
 #: lib/atlas_web/live/automation_live.html.heex:89
 #: lib/atlas_web/live/gtm_email_live.ex:996
@@ -803,7 +795,7 @@ msgid "Imported contacts will appear here, and you can also add your own people 
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:239
-#: lib/atlas_web/live/errors_live/show.ex:588
+#: lib/atlas_web/live/errors_live/show.ex:579
 #, elixir-autogen, elixir-format
 msgid "Integrations"
 msgstr ""
@@ -963,7 +955,7 @@ msgid "Nothing scheduled."
 msgstr ""
 
 #: lib/atlas_web/live/account_live.ex:2910
-#: lib/atlas_web/live/finance_live.ex:502
+#: lib/atlas_web/live/finance_live.ex:494
 #: lib/atlas_web/live/sales_live.ex:291
 #, elixir-autogen, elixir-format
 msgid "Number"
@@ -988,6 +980,7 @@ msgstr ""
 
 #: lib/atlas_web/components/layouts/dashboard.html.heex:26
 #: lib/atlas_web/live/account_live.ex:1443
+#: lib/atlas_web/live/acquisition_live.ex:155
 #: lib/atlas_web/live/errors_live/show.ex:159
 #: lib/atlas_web/live/overview_live.ex:23
 #: lib/atlas_web/live/overview_live.ex:135
@@ -1155,12 +1148,12 @@ msgstr ""
 
 #: lib/atlas_web/components/agent_session_components.ex:30
 #: lib/atlas_web/components/agent_session_components.ex:86
-#: lib/atlas_web/components/time_off_components.ex:170
-#: lib/atlas_web/components/time_off_components.ex:209
+#: lib/atlas_web/components/time_off_components.ex:161
+#: lib/atlas_web/components/time_off_components.ex:200
 #: lib/atlas_web/live/account_live.ex:2068
 #: lib/atlas_web/live/account_live.ex:2918
-#: lib/atlas_web/live/acquisition_live.ex:676
-#: lib/atlas_web/live/acquisition_live/tables.ex:205
+#: lib/atlas_web/live/acquisition_live.ex:973
+#: lib/atlas_web/live/acquisition_live/tables.ex:203
 #: lib/atlas_web/live/admin/inference_live.ex:240
 #: lib/atlas_web/live/admin/inference_live.ex:544
 #: lib/atlas_web/live/admin/inference_profile_live.ex:304
@@ -1179,15 +1172,15 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.html.heex:582
 #: lib/atlas_web/live/automation_live.html.heex:617
 #: lib/atlas_web/live/automation_live.html.heex:647
-#: lib/atlas_web/live/automation_live/table.ex:176
-#: lib/atlas_web/live/automation_live/table.ex:188
-#: lib/atlas_web/live/automation_live/table.ex:198
-#: lib/atlas_web/live/automation_live/table.ex:207
-#: lib/atlas_web/live/automation_live/table.ex:216
-#: lib/atlas_web/live/automation_live/table.ex:242
-#: lib/atlas_web/live/automation_live/table.ex:261
-#: lib/atlas_web/live/automation_live/table.ex:281
-#: lib/atlas_web/live/automation_live/table.ex:294
+#: lib/atlas_web/live/automation_live/table.ex:174
+#: lib/atlas_web/live/automation_live/table.ex:186
+#: lib/atlas_web/live/automation_live/table.ex:196
+#: lib/atlas_web/live/automation_live/table.ex:205
+#: lib/atlas_web/live/automation_live/table.ex:214
+#: lib/atlas_web/live/automation_live/table.ex:240
+#: lib/atlas_web/live/automation_live/table.ex:259
+#: lib/atlas_web/live/automation_live/table.ex:279
+#: lib/atlas_web/live/automation_live/table.ex:292
 #: lib/atlas_web/live/data_centers_live.ex:272
 #: lib/atlas_web/live/document_live.ex:108
 #: lib/atlas_web/live/documents_live.ex:352
@@ -1195,13 +1188,13 @@ msgstr ""
 #: lib/atlas_web/live/email_mailbox_live.ex:242
 #: lib/atlas_web/live/email_mailbox_live.ex:347
 #: lib/atlas_web/live/email_mailbox_live.ex:468
-#: lib/atlas_web/live/errors_live/index.ex:519
+#: lib/atlas_web/live/errors_live/index.ex:510
 #: lib/atlas_web/live/errors_live/show.ex:163
-#: lib/atlas_web/live/finance_live.ex:453
-#: lib/atlas_web/live/finance_live.ex:510
-#: lib/atlas_web/live/finance_live.ex:653
+#: lib/atlas_web/live/finance_live.ex:445
+#: lib/atlas_web/live/finance_live.ex:502
+#: lib/atlas_web/live/finance_live.ex:637
 #: lib/atlas_web/live/finance_live/filters.ex:58
-#: lib/atlas_web/live/finance_vendor_live.ex:658
+#: lib/atlas_web/live/finance_vendor_live.ex:650
 #: lib/atlas_web/live/financing_show_live.ex:457
 #: lib/atlas_web/live/financings_live.ex:362
 #: lib/atlas_web/live/gtm_email_live.ex:496
@@ -1217,12 +1210,12 @@ msgstr ""
 #: lib/atlas_web/live/insurance_live.ex:323
 #: lib/atlas_web/live/insurance_show_live.ex:200
 #: lib/atlas_web/live/insurance_show_live.ex:233
-#: lib/atlas_web/live/licenses_live.ex:462
-#: lib/atlas_web/live/licenses_live.ex:822
+#: lib/atlas_web/live/licenses_live.ex:457
+#: lib/atlas_web/live/licenses_live.ex:817
 #: lib/atlas_web/live/llm_provider_settings_live.ex:340
 #: lib/atlas_web/live/people_live.ex:30
 #: lib/atlas_web/live/postal_live.ex:312
-#: lib/atlas_web/live/postal_live.ex:513
+#: lib/atlas_web/live/postal_live.ex:514
 #: lib/atlas_web/live/project_live/alerts.ex:122
 #: lib/atlas_web/live/sales_live.ex:302
 #: lib/atlas_web/live/social_performance_live.ex:113
@@ -1421,9 +1414,9 @@ msgid "Could not remove server."
 msgstr ""
 
 #: lib/atlas_web/live/account_live.ex:4466
-#: lib/atlas_web/live/admin/inference_helpers.ex:192
-#: lib/atlas_web/live/licenses_live.ex:827
-#: lib/atlas_web/live/licenses_live.ex:839
+#: lib/atlas_web/live/admin/inference_helpers.ex:188
+#: lib/atlas_web/live/licenses_live.ex:822
+#: lib/atlas_web/live/licenses_live.ex:834
 #: lib/atlas_web/live/mcp_live.ex:507
 #, elixir-autogen, elixir-format
 msgid "Expired"
@@ -1458,10 +1451,10 @@ msgstr ""
 msgid "None"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:788
+#: lib/atlas_web/live/acquisition_live.ex:1085
 #: lib/atlas_web/live/connections_live.ex:221
 #: lib/atlas_web/live/mcp_live.ex:505
-#: lib/atlas_web/live/overview_live.ex:355
+#: lib/atlas_web/live/overview_live.ex:347
 #, elixir-autogen, elixir-format
 msgid "Not connected"
 msgstr ""
@@ -1557,7 +1550,7 @@ msgstr ""
 msgid "Edit server"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:124
+#: lib/atlas_web/components/time_off_components.ex:115
 #: lib/atlas_web/live/admin/roles_live.ex:333
 #: lib/atlas_web/live/hardware_show_live.ex:252
 #: lib/atlas_web/live/mcp_live.ex:340
@@ -1890,7 +1883,7 @@ msgstr ""
 #: lib/atlas_web/live/admin/memory_live.ex:258
 #: lib/atlas_web/live/admin/memory_live.ex:361
 #: lib/atlas_web/live/automation_live.html.heex:347
-#: lib/atlas_web/live/finance_live.ex:460
+#: lib/atlas_web/live/finance_live.ex:452
 #: lib/atlas_web/live/llm_provider_settings_live.ex:343
 #: lib/atlas_web/live/notes_live.ex:215
 #: lib/atlas_web/live/notes_live.ex:236
@@ -1929,12 +1922,12 @@ msgstr ""
 msgid "Calendar navigation"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:330
+#: lib/atlas_web/components/time_off_components.ex:321
 #, elixir-autogen, elixir-format
 msgid "Cancel holiday"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:333
+#: lib/atlas_web/components/time_off_components.ex:324
 #, elixir-autogen, elixir-format
 msgid "Cancel this holiday?"
 msgstr ""
@@ -1954,7 +1947,7 @@ msgstr ""
 msgid "Could not save calendar settings. Check your permissions, location, year, and public holiday provider coverage."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:102
+#: lib/atlas_web/components/time_off_components.ex:93
 #, elixir-autogen, elixir-format
 msgid "First day away"
 msgstr ""
@@ -1964,7 +1957,7 @@ msgstr ""
 msgid "Fri"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:370
+#: lib/atlas_web/components/time_off_components.ex:361
 #: lib/atlas_web/live/time_off_live.ex:569
 #, elixir-autogen, elixir-format
 msgid "Pending holiday"
@@ -1980,7 +1973,7 @@ msgstr ""
 msgid "Holiday cancelled."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:243
+#: lib/atlas_web/components/time_off_components.ex:234
 #: lib/atlas_web/live/time_off_live.ex:295
 #, elixir-autogen, elixir-format
 msgid "Holiday name"
@@ -2007,7 +2000,7 @@ msgstr ""
 msgid "Importing…"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:105
+#: lib/atlas_web/components/time_off_components.ex:96
 #, elixir-autogen, elixir-format
 msgid "Last day away"
 msgstr ""
@@ -2037,7 +2030,7 @@ msgstr ""
 msgid "No holiday requests for this month."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:164
+#: lib/atlas_web/components/time_off_components.ex:155
 #, elixir-autogen, elixir-format
 msgid "Person"
 msgstr ""
@@ -2047,7 +2040,7 @@ msgstr ""
 msgid "Previous month"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:361
+#: lib/atlas_web/components/time_off_components.ex:352
 #: lib/atlas_web/live/time_off_live.ex:421
 #, elixir-autogen, elixir-format
 msgid "Public holiday calendar incomplete"
@@ -2074,7 +2067,7 @@ msgid "Remove this public holiday? Leave-day counts will be recalculated."
 msgstr ""
 
 #: lib/atlas_web/components/time_off_components.ex:29
-#: lib/atlas_web/components/time_off_components.ex:124
+#: lib/atlas_web/components/time_off_components.ex:115
 #, elixir-autogen, elixir-format
 msgid "Request holiday"
 msgstr ""
@@ -2141,14 +2134,14 @@ msgstr ""
 msgid "Could not review this request. It may already have been reviewed or cancelled, or your permission may have changed."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:294
+#: lib/atlas_web/components/time_off_components.ex:285
 #: lib/atlas_web/live/account_live.ex:3546
 #: lib/atlas_web/live/approvals_live.ex:175
 #, elixir-autogen, elixir-format
 msgid "Approve"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:304
+#: lib/atlas_web/components/time_off_components.ex:295
 #: lib/atlas_web/live/account_live.ex:3536
 #: lib/atlas_web/live/approvals_live.ex:166
 #: lib/atlas_web/live/automation_live.html.heex:962
@@ -2156,30 +2149,30 @@ msgstr ""
 msgid "Reject"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:308
+#: lib/atlas_web/components/time_off_components.ex:299
 #, elixir-autogen, elixir-format
 msgid "Reject this holiday request?"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:371
+#: lib/atlas_web/components/time_off_components.ex:362
 #: lib/atlas_web/live/time_off_live.ex:570
 #, elixir-autogen, elixir-format
 msgid "Approved holiday"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:372
+#: lib/atlas_web/components/time_off_components.ex:363
 #: lib/atlas_web/live/automation_live.ex:781
-#: lib/atlas_web/live/automation_live/table.ex:248
-#: lib/atlas_web/live/automation_live/table.ex:284
+#: lib/atlas_web/live/automation_live/table.ex:246
+#: lib/atlas_web/live/automation_live/table.ex:282
 #: lib/atlas_web/live/time_off_live.ex:571
 #, elixir-autogen, elixir-format
 msgid "Rejected"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:373
+#: lib/atlas_web/components/time_off_components.ex:364
 #: lib/atlas_web/live/automation_live.ex:778
-#: lib/atlas_web/live/automation_live/table.ex:249
-#: lib/atlas_web/live/automation_live/table.ex:285
+#: lib/atlas_web/live/automation_live/table.ex:247
+#: lib/atlas_web/live/automation_live/table.ex:283
 #: lib/atlas_web/live/social_publishing_live.ex:620
 #: lib/atlas_web/live/time_off_live.ex:572
 #, elixir-autogen, elixir-format
@@ -2196,8 +2189,8 @@ msgstr ""
 msgid "Choose the first and last day you will be away."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:167
-#: lib/atlas_web/components/time_off_components.ex:206
+#: lib/atlas_web/components/time_off_components.ex:158
+#: lib/atlas_web/components/time_off_components.ex:197
 #, elixir-autogen, elixir-format
 msgid "Dates"
 msgstr ""
@@ -2207,8 +2200,8 @@ msgstr ""
 msgid "Dates are inclusive. Working-day counts exclude weekends and configured public holidays."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:321
-#: lib/atlas_web/components/time_off_components.ex:341
+#: lib/atlas_web/components/time_off_components.ex:312
+#: lib/atlas_web/components/time_off_components.ex:332
 #, elixir-autogen, elixir-format
 msgid "Edit request"
 msgstr ""
@@ -2223,27 +2216,27 @@ msgstr ""
 msgid "Holiday request saved."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:200
+#: lib/atlas_web/components/time_off_components.ex:191
 #, elixir-autogen, elixir-format
 msgid "My requests"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:222
+#: lib/atlas_web/components/time_off_components.ex:213
 #, elixir-autogen, elixir-format
 msgid "No holiday requests yet"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:253
+#: lib/atlas_web/components/time_off_components.ex:244
 #, elixir-autogen, elixir-format
 msgid "No upcoming public holidays configured"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:186
+#: lib/atlas_web/components/time_off_components.ex:177
 #, elixir-autogen, elixir-format
 msgid "No upcoming time off"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:223
+#: lib/atlas_web/components/time_off_components.ex:214
 #, elixir-autogen, elixir-format
 msgid "Request a holiday to start planning your time off."
 msgstr ""
@@ -2254,17 +2247,17 @@ msgstr ""
 msgid "This holiday request cannot be changed."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:187
+#: lib/atlas_web/components/time_off_components.ex:178
 #, elixir-autogen, elixir-format
 msgid "Upcoming holiday requests will appear here."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:236
+#: lib/atlas_web/components/time_off_components.ex:227
 #, elixir-autogen, elixir-format
 msgid "Upcoming public holidays"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:158
+#: lib/atlas_web/components/time_off_components.ex:149
 #, elixir-autogen, elixir-format
 msgid "Upcoming time off"
 msgstr ""
@@ -2274,13 +2267,13 @@ msgstr ""
 msgid "View upcoming holidays"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:173
-#: lib/atlas_web/components/time_off_components.ex:212
+#: lib/atlas_web/components/time_off_components.ex:164
+#: lib/atlas_web/components/time_off_components.ex:203
 #, elixir-autogen, elixir-format
 msgid "Working days"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:238
+#: lib/atlas_web/components/time_off_components.ex:229
 #, elixir-autogen, elixir-format
 msgid "Berlin public holidays are automatically synced from Nager.Date."
 msgstr ""
@@ -2300,17 +2293,17 @@ msgstr ""
 msgid "Public holidays follow the Berlin calendar."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:255
+#: lib/atlas_web/components/time_off_components.ex:246
 #, elixir-autogen, elixir-format
 msgid "Public holidays will appear after the automatic calendar sync completes."
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:92
+#: lib/atlas_web/components/time_off_components.ex:83
 #, elixir-autogen, elixir-format
 msgid "Apply dates"
 msgstr ""
 
-#: lib/atlas_web/components/time_off_components.ex:70
+#: lib/atlas_web/components/time_off_components.ex:71
 #, elixir-autogen, elixir-format
 msgid "Choose holiday dates"
 msgstr ""
@@ -2423,12 +2416,12 @@ msgstr ""
 msgid "Continue in browser"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:922
+#: lib/atlas_web/live/finance_vendor_live.ex:914
 #, elixir-autogen, elixir-format
 msgid "%{amount} across %{count} invoices · %{share} of spend · top 5 %{concentration}"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:937
+#: lib/atlas_web/live/finance_vendor_live.ex:929
 #, elixir-autogen, elixir-format
 msgid "%{amount} across %{count} lines"
 msgstr ""
@@ -2438,7 +2431,7 @@ msgstr ""
 msgid "%{confidence} confidence"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:309
+#: lib/atlas_web/live/admin/inference_helpers.ex:305
 #, elixir-autogen, elixir-format
 msgid "%{cost} / million tokens"
 msgstr ""
@@ -2506,7 +2499,7 @@ msgid_plural "%{count} events"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/atlas_web/live/errors_live/index.ex:274
+#: lib/atlas_web/live/errors_live/index.ex:265
 #, elixir-autogen, elixir-format
 msgid "%{count} events in the selected window"
 msgstr ""
@@ -2518,7 +2511,7 @@ msgid_plural "%{count} evidence items"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:441
+#: lib/atlas_web/live/finance_vendor_live.ex:433
 #, elixir-autogen, elixir-format
 msgid "%{count} expense"
 msgid_plural "%{count} expenses"
@@ -2617,7 +2610,7 @@ msgstr ""
 msgid "%{count} tokens"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:672
+#: lib/atlas_web/live/finance_live.ex:656
 #, elixir-autogen, elixir-format
 msgid "%{count} transaction"
 msgid_plural "%{count} transactions"
@@ -2656,7 +2649,7 @@ msgstr ""
 msgid "%{hours}h"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:439
+#: lib/atlas_web/live/admin/inference_helpers.ex:435
 #, elixir-autogen, elixir-format
 msgid "%{id} (not configured)"
 msgstr ""
@@ -2692,43 +2685,43 @@ msgid "%{name} was added to outreach."
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:404
-#: lib/atlas_web/live/errors_live/index.ex:589
-#: lib/atlas_web/live/errors_live/show.ex:951
+#: lib/atlas_web/live/errors_live/index.ex:580
+#: lib/atlas_web/live/errors_live/show.ex:942
 #, elixir-autogen, elixir-format
 msgid "%{n}d ago"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:403
-#: lib/atlas_web/live/errors_live/index.ex:588
-#: lib/atlas_web/live/errors_live/show.ex:950
+#: lib/atlas_web/live/errors_live/index.ex:579
+#: lib/atlas_web/live/errors_live/show.ex:941
 #, elixir-autogen, elixir-format
 msgid "%{n}h ago"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:402
-#: lib/atlas_web/live/errors_live/index.ex:587
-#: lib/atlas_web/live/errors_live/show.ex:949
+#: lib/atlas_web/live/errors_live/index.ex:578
+#: lib/atlas_web/live/errors_live/show.ex:940
 #, elixir-autogen, elixir-format
 msgid "%{n}m ago"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:405
-#: lib/atlas_web/live/errors_live/index.ex:590
-#: lib/atlas_web/live/errors_live/show.ex:952
+#: lib/atlas_web/live/errors_live/index.ex:581
+#: lib/atlas_web/live/errors_live/show.ex:943
 #, elixir-autogen, elixir-format
 msgid "%{n}mo ago"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:401
-#: lib/atlas_web/live/errors_live/index.ex:586
-#: lib/atlas_web/live/errors_live/show.ex:948
+#: lib/atlas_web/live/errors_live/index.ex:577
+#: lib/atlas_web/live/errors_live/show.ex:939
 #, elixir-autogen, elixir-format
 msgid "%{n}s ago"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:406
-#: lib/atlas_web/live/errors_live/index.ex:591
-#: lib/atlas_web/live/errors_live/show.ex:953
+#: lib/atlas_web/live/errors_live/index.ex:582
+#: lib/atlas_web/live/errors_live/show.ex:944
 #, elixir-autogen, elixir-format
 msgid "%{n}y ago"
 msgstr ""
@@ -2748,7 +2741,7 @@ msgstr ""
 msgid "%{phase}: %{duration}, starting %{offset} after admission"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:293
+#: lib/atlas_web/live/errors_live/index.ex:284
 #, elixir-autogen, elixir-format
 msgid "%{total} total across all time"
 msgstr ""
@@ -2808,7 +2801,7 @@ msgstr ""
 msgid "5,000+ employees"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:480
+#: lib/atlas_web/live/overview_live.ex:472
 #, elixir-autogen, elixir-format
 msgid "7-day average"
 msgstr ""
@@ -2863,14 +2856,15 @@ msgid "Account nudges"
 msgstr ""
 
 #: lib/atlas_web/components/layouts/dashboard.html.heex:115
-#: lib/atlas_web/live/acquisition_live.ex:27
-#: lib/atlas_web/live/acquisition_live.ex:41
-#: lib/atlas_web/live/acquisition_live.ex:143
+#: lib/atlas_web/live/acquisition_live.ex:28
+#: lib/atlas_web/live/acquisition_live.ex:44
+#: lib/atlas_web/live/acquisition_live.ex:172
 #: lib/atlas_web/live/hardware_live.ex:405
 #, elixir-autogen, elixir-format
 msgid "Acquisition"
 msgstr ""
 
+#: lib/atlas_web/live/acquisition_live.ex:743
 #: lib/atlas_web/live/hardware_live.ex:234
 #: lib/atlas_web/live/hardware_show_live.ex:300
 #, elixir-autogen, elixir-format
@@ -2903,16 +2897,16 @@ msgstr ""
 msgid "Action context"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:593
-#: lib/atlas_web/live/acquisition_live.ex:746
-#: lib/atlas_web/live/acquisition_live/tables.ex:206
-#: lib/atlas_web/live/admin/inference_helpers.ex:190
-#: lib/atlas_web/live/admin/inference_helpers.ex:196
+#: lib/atlas_web/live/acquisition_live.ex:890
+#: lib/atlas_web/live/acquisition_live.ex:1043
+#: lib/atlas_web/live/acquisition_live/tables.ex:204
+#: lib/atlas_web/live/admin/inference_helpers.ex:186
+#: lib/atlas_web/live/admin/inference_helpers.ex:192
 #: lib/atlas_web/live/admin/memory_live.ex:645
 #: lib/atlas_web/live/admin/memory_live.ex:869
 #: lib/atlas_web/live/insurance_show_live.ex:263
-#: lib/atlas_web/live/licenses_live.ex:826
-#: lib/atlas_web/live/licenses_live.ex:839
+#: lib/atlas_web/live/licenses_live.ex:821
+#: lib/atlas_web/live/licenses_live.ex:834
 #, elixir-autogen, elixir-format
 msgid "Active"
 msgstr ""
@@ -2932,7 +2926,7 @@ msgstr ""
 msgid "Active only"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:184
+#: lib/atlas_web/live/overview_live.ex:176
 #, elixir-autogen, elixir-format
 msgid "Active users"
 msgstr ""
@@ -3102,12 +3096,12 @@ msgid "Added"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:178
-#: lib/atlas_web/live/errors_live/show.ex:540
+#: lib/atlas_web/live/errors_live/show.ex:531
 #, elixir-autogen, elixir-format
 msgid "Additional data"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:392
+#: lib/atlas_web/live/licenses_live.ex:387
 #, elixir-autogen, elixir-format
 msgid "Adjust the filters or create a customer license from this page."
 msgstr ""
@@ -3137,12 +3131,12 @@ msgstr ""
 msgid "Adjust the search or filters, or create a new subscriber."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:445
+#: lib/atlas_web/live/errors_live/index.ex:436
 #, elixir-autogen, elixir-format
 msgid "Adjust your search or filters to see more issues."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:393
+#: lib/atlas_web/live/finance_live.ex:385
 #, elixir-autogen, elixir-format
 msgid "Adjusted burn"
 msgstr ""
@@ -3158,7 +3152,7 @@ msgstr ""
 msgid "Adoption"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:265
+#: lib/atlas_web/live/errors_live/index.ex:256
 #, elixir-autogen, elixir-format
 msgid "Age"
 msgstr ""
@@ -3204,7 +3198,7 @@ msgstr ""
 msgid "All roles"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:66
+#: lib/atlas_web/components/automation_analytics.ex:60
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr ""
@@ -3220,7 +3214,7 @@ msgstr ""
 msgid "Annual premium"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:369
+#: lib/atlas_web/live/finance_live.ex:361
 #, elixir-autogen, elixir-format
 msgid "Annual revenue expected if every customer in the renewal base renews on the same commercial terms."
 msgstr ""
@@ -3240,22 +3234,22 @@ msgstr ""
 msgid "Apollo is not configured for this environment."
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:56
-#: lib/atlas_web/live/acquisition_live.ex:266
-#: lib/atlas_web/live/admin/inference_helpers.ex:87
-#: lib/atlas_web/live/errors_live/index.ex:189
-#: lib/atlas_web/live/errors_live/show.ex:288
-#: lib/atlas_web/live/finance_live.ex:161
-#: lib/atlas_web/live/finance_live.ex:580
-#: lib/atlas_web/live/finance_vendor_live.ex:139
-#: lib/atlas_web/live/overview_live.ex:159
+#: lib/atlas_web/components/automation_analytics.ex:50
+#: lib/atlas_web/live/acquisition_live.ex:306
+#: lib/atlas_web/live/admin/inference_helpers.ex:83
+#: lib/atlas_web/live/errors_live/index.ex:180
+#: lib/atlas_web/live/errors_live/show.ex:279
+#: lib/atlas_web/live/finance_live.ex:153
+#: lib/atlas_web/live/finance_live.ex:564
+#: lib/atlas_web/live/finance_vendor_live.ex:131
+#: lib/atlas_web/live/overview_live.ex:151
 #, elixir-autogen, elixir-format
 msgid "Apply"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.html.heex:826
-#: lib/atlas_web/live/automation_live/table.ex:170
-#: lib/atlas_web/live/automation_live/table.ex:233
+#: lib/atlas_web/live/automation_live/table.ex:168
+#: lib/atlas_web/live/automation_live/table.ex:231
 #: lib/atlas_web/live/social_publishing_live.ex:504
 #, elixir-autogen, elixir-format
 msgid "Approval"
@@ -3280,7 +3274,7 @@ msgid "Approve exact payload"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:780
-#: lib/atlas_web/live/automation_live/table.ex:283
+#: lib/atlas_web/live/automation_live/table.ex:281
 #: lib/atlas_web/live/gtm_live.ex:1117
 #: lib/atlas_web/live/gtm_live.ex:1124
 #, elixir-autogen, elixir-format
@@ -3427,7 +3421,7 @@ msgstr ""
 msgid "Atlas checks linked contract documents and stores any signed SLA commitments."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:153
+#: lib/atlas_web/live/admin/inference_helpers.ex:149
 #, elixir-autogen, elixir-format
 msgid "Atlas coding"
 msgstr ""
@@ -3442,7 +3436,7 @@ msgstr ""
 msgid "Atlas could not prepare a next step. Check that the language model is configured, then try again."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:157
+#: lib/atlas_web/live/admin/inference_helpers.ex:153
 #, elixir-autogen, elixir-format
 msgid "Atlas embeddings"
 msgstr ""
@@ -3452,7 +3446,7 @@ msgstr ""
 msgid "Atlas found customer evidence worth turning into an outcome or review."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:149
+#: lib/atlas_web/live/admin/inference_helpers.ex:145
 #, elixir-autogen, elixir-format
 msgid "Atlas inference"
 msgstr ""
@@ -3585,33 +3579,33 @@ msgstr ""
 msgid "Automation record not found."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:442
+#: lib/atlas_web/live/finance_live.ex:434
 #, elixir-autogen, elixir-format
 msgid "Available"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:195
+#: lib/atlas_web/live/finance_live.ex:187
 #, elixir-autogen, elixir-format
 msgid "Available cash"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:217
+#: lib/atlas_web/live/finance_live.ex:209
 #, elixir-autogen, elixir-format
 msgid "Average monthly net cash burn estimated from trailing runway-relevant credits and debits over the selected runway window. One-off transfers excluded from runway are not included."
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:189
-#: lib/atlas_web/components/automation_analytics.ex:242
+#: lib/atlas_web/components/automation_analytics.ex:183
+#: lib/atlas_web/components/automation_analytics.ex:236
 #, elixir-autogen, elixir-format
 msgid "Avg. completion time"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:198
+#: lib/atlas_web/components/automation_analytics.ex:192
 #, elixir-autogen, elixir-format
 msgid "Awaiting approval"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:245
+#: lib/atlas_web/components/automation_analytics.ex:239
 #, elixir-autogen, elixir-format
 msgid "Awaiting approval by start date"
 msgstr ""
@@ -3632,7 +3626,7 @@ msgstr ""
 msgid "Back to sessions"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:450
+#: lib/atlas_web/live/finance_live.ex:442
 #, elixir-autogen, elixir-format
 msgid "Balance"
 msgstr ""
@@ -3662,8 +3656,8 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.html.heex:114
 #: lib/atlas_web/live/automation_live.html.heex:118
 #: lib/atlas_web/live/automation_live.html.heex:608
-#: lib/atlas_web/live/automation_live/table.ex:182
-#: lib/atlas_web/live/automation_live/table.ex:273
+#: lib/atlas_web/live/automation_live/table.ex:180
+#: lib/atlas_web/live/automation_live/table.ex:271
 #, elixir-autogen, elixir-format
 msgid "Behavior type"
 msgstr ""
@@ -3691,7 +3685,7 @@ msgstr ""
 
 #: lib/atlas_web/live/admin/memory_live.ex:428
 #: lib/atlas_web/live/errors_live/event_panels.ex:96
-#: lib/atlas_web/live/errors_live/show.ex:475
+#: lib/atlas_web/live/errors_live/show.ex:466
 #, elixir-autogen, elixir-format
 msgid "Body"
 msgstr ""
@@ -3702,7 +3696,7 @@ msgid "Body in Markdown"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:132
-#: lib/atlas_web/live/errors_live/show.ex:500
+#: lib/atlas_web/live/errors_live/show.ex:491
 #, elixir-autogen, elixir-format
 msgid "Breadcrumbs"
 msgstr ""
@@ -3770,17 +3764,17 @@ msgstr ""
 msgid "By %{date}"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:215
+#: lib/atlas_web/live/overview_live.ex:207
 #, elixir-autogen, elixir-format
 msgid "CI jobs"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:220
+#: lib/atlas_web/live/overview_live.ex:212
 #, elixir-autogen, elixir-format
 msgid "CI jobs Tuist ran on hosted runners for customers within the selected range."
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:228
+#: lib/atlas_web/live/overview_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "Cache operations"
 msgstr ""
@@ -3849,9 +3843,9 @@ msgid "Cash overview"
 msgstr ""
 
 #: lib/atlas_web/live/data_center_show_live.ex:227
-#: lib/atlas_web/live/finance_live.ex:638
+#: lib/atlas_web/live/finance_live.ex:622
 #: lib/atlas_web/live/finance_live/filters.ex:65
-#: lib/atlas_web/live/finance_vendor_live.ex:657
+#: lib/atlas_web/live/finance_vendor_live.ex:649
 #: lib/atlas_web/live/hardware_live.ex:164
 #: lib/atlas_web/live/hardware_live.ex:374
 #: lib/atlas_web/live/hardware_live.ex:508
@@ -3860,7 +3854,7 @@ msgstr ""
 msgid "Category"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:280
+#: lib/atlas_web/live/finance_vendor_live.ex:272
 #, elixir-autogen, elixir-format
 msgid "Category spend"
 msgstr ""
@@ -3870,23 +3864,23 @@ msgstr ""
 msgid "Cc"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:665
+#: lib/atlas_web/live/finance_live.ex:649
 #, elixir-autogen, elixir-format
 msgid "Change the filters or run a sync to populate transaction history."
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:646
+#: lib/atlas_web/live/finance_vendor_live.ex:638
 #, elixir-autogen, elixir-format
 msgid "Change the filters or search to widen the expense list."
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:641
-#: lib/atlas_web/live/finance_vendor_live.ex:648
+#: lib/atlas_web/live/finance_vendor_live.ex:633
+#: lib/atlas_web/live/finance_vendor_live.ex:640
 #, elixir-autogen, elixir-format
 msgid "Change the period or process invoices to see line-item spend."
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:493
+#: lib/atlas_web/live/licenses_live.ex:488
 #, elixir-autogen, elixir-format
 msgid "Check out air-gapped"
 msgstr ""
@@ -3906,7 +3900,7 @@ msgstr ""
 msgid "Child Accounts"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:519
+#: lib/atlas_web/live/licenses_live.ex:514
 #, elixir-autogen, elixir-format
 msgid "Choose a later expiration date for this license."
 msgstr ""
@@ -3932,7 +3926,7 @@ msgid "Choose domain"
 msgstr ""
 
 #: lib/atlas_web/live/admin/inference_live.ex:378
-#: lib/atlas_web/live/admin/inference_profile_live.ex:521
+#: lib/atlas_web/live/admin/inference_profile_live.ex:513
 #, elixir-autogen, elixir-format
 msgid "Choose provider"
 msgstr ""
@@ -4007,7 +4001,7 @@ msgid "Closed"
 msgstr ""
 
 #: lib/atlas_web/components/layouts/account.html.heex:40
-#: lib/atlas_web/live/admin/inference_helpers.ex:170
+#: lib/atlas_web/live/admin/inference_helpers.ex:166
 #: lib/atlas_web/live/coding_settings_live.ex:104
 #, elixir-autogen, elixir-format
 msgid "Coding"
@@ -4044,7 +4038,7 @@ msgstr ""
 msgid "Commitment"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:379
+#: lib/atlas_web/live/finance_live.ex:371
 #, elixir-autogen, elixir-format
 msgid "Committed pipeline"
 msgstr ""
@@ -4066,7 +4060,7 @@ msgstr ""
 #: lib/atlas_web/live/finance_live/filters.ex:35
 #: lib/atlas_web/live/outreach_contacts_live.ex:458
 #: lib/atlas_web/live/postal_live.ex:299
-#: lib/atlas_web/live/postal_live.ex:525
+#: lib/atlas_web/live/postal_live.ex:526
 #, elixir-autogen, elixir-format
 msgid "Company"
 msgstr ""
@@ -4088,7 +4082,7 @@ msgid "Completed"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:790
-#: lib/atlas_web/live/automation_live/table.ex:226
+#: lib/atlas_web/live/automation_live/table.ex:224
 #, elixir-autogen, elixir-format
 msgid "Compute"
 msgstr ""
@@ -4201,7 +4195,7 @@ msgid "Content"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:42
-#: lib/atlas_web/live/errors_live/show.ex:428
+#: lib/atlas_web/live/errors_live/show.ex:419
 #, elixir-autogen, elixir-format
 msgid "Contexts"
 msgstr ""
@@ -4281,7 +4275,7 @@ msgstr ""
 msgid "Copy Data Source Name"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:435
+#: lib/atlas_web/live/licenses_live.ex:430
 #, elixir-autogen, elixir-format
 msgid "Copy online license key"
 msgstr ""
@@ -4323,8 +4317,8 @@ msgstr ""
 msgid "Cost overview"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:184
-#: lib/atlas_web/live/finance_vendor_live.ex:767
+#: lib/atlas_web/live/finance_vendor_live.ex:176
+#: lib/atlas_web/live/finance_vendor_live.ex:759
 #, elixir-autogen, elixir-format
 msgid "Cost structure"
 msgstr ""
@@ -4375,7 +4369,7 @@ msgstr ""
 msgid "Could not complete the suggested next step."
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:438
+#: lib/atlas_web/live/licenses_live.ex:433
 #, elixir-autogen, elixir-format
 msgid "Could not copy license key"
 msgstr ""
@@ -4546,7 +4540,7 @@ msgstr ""
 msgid "Could not update the conversation."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:393
+#: lib/atlas_web/live/errors_live/index.ex:384
 #, elixir-autogen, elixir-format
 msgid "Could not update the issue."
 msgstr ""
@@ -4572,7 +4566,7 @@ msgstr ""
 msgid "Couldn't create the webhook."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:619
+#: lib/atlas_web/live/finance_live.ex:603
 #, elixir-autogen, elixir-format
 msgid "Counterparty"
 msgstr ""
@@ -4632,7 +4626,7 @@ msgstr ""
 msgid "Create a reusable domain the team can link to projects."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:587
+#: lib/atlas_web/live/admin/inference_profile_live.ex:579
 #, elixir-autogen, elixir-format
 msgid "Create a token that can only request %{profile}."
 msgstr ""
@@ -4669,7 +4663,7 @@ msgid "Create feature"
 msgstr ""
 
 #: lib/atlas_web/live/licenses_live.ex:217
-#: lib/atlas_web/live/licenses_live.ex:342
+#: lib/atlas_web/live/licenses_live.ex:337
 #, elixir-autogen, elixir-format
 msgid "Create license"
 msgstr ""
@@ -4726,8 +4720,8 @@ msgstr ""
 msgid "Create the first role to start bundling scopes."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:585
-#: lib/atlas_web/live/admin/inference_profile_live.ex:597
+#: lib/atlas_web/live/admin/inference_profile_live.ex:577
+#: lib/atlas_web/live/admin/inference_profile_live.ex:589
 #, elixir-autogen, elixir-format
 msgid "Create token"
 msgstr ""
@@ -4760,17 +4754,17 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.ex:749
 #: lib/atlas_web/live/automation_live.html.heex:400
 #: lib/atlas_web/live/automation_live.html.heex:700
-#: lib/atlas_web/live/automation_live/table.ex:178
-#: lib/atlas_web/live/automation_live/table.ex:182
-#: lib/atlas_web/live/automation_live/table.ex:191
-#: lib/atlas_web/live/automation_live/table.ex:200
-#: lib/atlas_web/live/automation_live/table.ex:209
-#: lib/atlas_web/live/automation_live/table.ex:214
+#: lib/atlas_web/live/automation_live/table.ex:176
+#: lib/atlas_web/live/automation_live/table.ex:180
+#: lib/atlas_web/live/automation_live/table.ex:189
+#: lib/atlas_web/live/automation_live/table.ex:198
+#: lib/atlas_web/live/automation_live/table.ex:207
+#: lib/atlas_web/live/automation_live/table.ex:212
 #: lib/atlas_web/live/gtm_live.ex:494
 #: lib/atlas_web/live/gtm_live.ex:669
 #: lib/atlas_web/live/gtm_live.ex:789
 #: lib/atlas_web/live/gtm_live.ex:950
-#: lib/atlas_web/live/overview_live.ex:266
+#: lib/atlas_web/live/overview_live.ex:258
 #: lib/atlas_web/live/postal_live.ex:323
 #, elixir-autogen, elixir-format
 msgid "Created"
@@ -4809,7 +4803,7 @@ msgstr ""
 msgid "Currency (ISO 4217)"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:544
+#: lib/atlas_web/live/licenses_live.ex:539
 #, elixir-autogen, elixir-format
 msgid "Current expiration"
 msgstr ""
@@ -4829,16 +4823,16 @@ msgstr ""
 msgid "Custody intervals appear here after the asset is assigned to a person."
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:40
-#: lib/atlas_web/live/acquisition_live.ex:860
-#: lib/atlas_web/live/admin/inference_helpers.ex:275
+#: lib/atlas_web/components/automation_analytics.ex:41
+#: lib/atlas_web/live/acquisition_live.ex:1157
+#: lib/atlas_web/live/admin/inference_helpers.ex:271
 #: lib/atlas_web/live/admin/roles_live.ex:249
-#: lib/atlas_web/live/errors_live/index.ex:438
-#: lib/atlas_web/live/errors_live/show.ex:1011
+#: lib/atlas_web/live/errors_live/index.ex:429
+#: lib/atlas_web/live/errors_live/show.ex:1002
 #: lib/atlas_web/live/finance_live/charts.ex:23
 #: lib/atlas_web/live/finance_live/formatters.ex:17
-#: lib/atlas_web/live/finance_vendor_live.ex:787
-#: lib/atlas_web/live/overview_live.ex:561
+#: lib/atlas_web/live/finance_vendor_live.ex:779
+#: lib/atlas_web/live/overview_live.ex:553
 #, elixir-autogen, elixir-format
 msgid "Custom"
 msgstr ""
@@ -4858,12 +4852,12 @@ msgstr ""
 msgid "Customer Outcomes"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:415
+#: lib/atlas_web/live/licenses_live.ex:410
 #, elixir-autogen, elixir-format
 msgid "Customer account"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:354
+#: lib/atlas_web/live/licenses_live.ex:349
 #, elixir-autogen, elixir-format
 msgid "Customer licenses"
 msgstr ""
@@ -4901,10 +4895,10 @@ msgstr ""
 msgid "Data centers"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:142
-#: lib/atlas_web/live/finance_live.ex:561
-#: lib/atlas_web/live/finance_vendor_live.ex:120
-#: lib/atlas_web/live/overview_live.ex:140
+#: lib/atlas_web/live/finance_live.ex:143
+#: lib/atlas_web/live/finance_live.ex:554
+#: lib/atlas_web/live/finance_vendor_live.ex:121
+#: lib/atlas_web/live/overview_live.ex:141
 #, elixir-autogen, elixir-format
 msgid "Date range"
 msgstr ""
@@ -4922,8 +4916,8 @@ msgstr ""
 msgid "Deal stage"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:611
-#: lib/atlas_web/live/errors_live/show.ex:985
+#: lib/atlas_web/live/errors_live/index.ex:602
+#: lib/atlas_web/live/errors_live/show.ex:976
 #, elixir-autogen, elixir-format
 msgid "Debug"
 msgstr ""
@@ -5088,17 +5082,17 @@ msgstr ""
 msgid "Delivered in chat"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:427
+#: lib/atlas_web/live/postal_live.ex:428
 #, elixir-autogen, elixir-format
 msgid "Delivery"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:587
+#: lib/atlas_web/live/postal_live.ex:588
 #, elixir-autogen, elixir-format
 msgid "Delivery address is being prepared"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:618
+#: lib/atlas_web/live/postal_live.ex:619
 #, elixir-autogen, elixir-format
 msgid "Delivery details are ready for your approval."
 msgstr ""
@@ -5148,19 +5142,19 @@ msgstr ""
 msgid "Direct"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:631
+#: lib/atlas_web/live/finance_live.ex:615
 #: lib/atlas_web/live/finance_live/filters.ex:55
 #: lib/atlas_web/live/financing_show_live.ex:451
 #, elixir-autogen, elixir-format
 msgid "Direction"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:453
+#: lib/atlas_web/live/admin/inference_profile_live.ex:445
 #, elixir-autogen, elixir-format
 msgid "Disable profile"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:184
+#: lib/atlas_web/live/admin/inference_helpers.ex:180
 #: lib/atlas_web/live/admin/inference_live.ex:489
 #: lib/atlas_web/live/admin/inference_live.ex:556
 #: lib/atlas_web/live/project_live/alerts.ex:124
@@ -5259,8 +5253,8 @@ msgstr ""
 #: lib/atlas_web/components/domain_components.ex:42
 #: lib/atlas_web/components/domain_components.ex:104
 #: lib/atlas_web/live/automation_live.html.heex:789
-#: lib/atlas_web/live/automation_live/table.ex:166
-#: lib/atlas_web/live/automation_live/table.ex:222
+#: lib/atlas_web/live/automation_live/table.ex:164
+#: lib/atlas_web/live/automation_live/table.ex:220
 #: lib/atlas_web/live/project_live/show.ex:364
 #: lib/atlas_web/live/project_live/show.ex:550
 #, elixir-autogen, elixir-format
@@ -5402,7 +5396,7 @@ msgid "Edit idea"
 msgstr ""
 
 #: lib/atlas_web/live/admin/inference_profile_live.ex:405
-#: lib/atlas_web/live/admin/inference_profile_live.ex:470
+#: lib/atlas_web/live/admin/inference_profile_live.ex:462
 #, elixir-autogen, elixir-format
 msgid "Edit profile"
 msgstr ""
@@ -5434,8 +5428,8 @@ msgid "Editor"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.html.heex:797
-#: lib/atlas_web/live/automation_live/table.ex:167
-#: lib/atlas_web/live/automation_live/table.ex:223
+#: lib/atlas_web/live/automation_live/table.ex:165
+#: lib/atlas_web/live/automation_live/table.ex:221
 #, elixir-autogen, elixir-format
 msgid "Effect"
 msgstr ""
@@ -5456,7 +5450,7 @@ msgstr ""
 msgid "Elapsed intervals include queueing and approval waits. Worker time excludes approval waiting. Missing historical timings are not estimated."
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:192
+#: lib/atlas_web/components/automation_analytics.ex:186
 #, elixir-autogen, elixir-format
 msgid "Elapsed time from admission to completion, including queueing, retries, and approval waits. Only finished executions with valid timestamps are included."
 msgstr ""
@@ -5501,7 +5495,7 @@ msgstr ""
 msgid "Embedding"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:171
+#: lib/atlas_web/live/admin/inference_helpers.ex:167
 #, elixir-autogen, elixir-format
 msgid "Embeddings"
 msgstr ""
@@ -5512,16 +5506,16 @@ msgstr ""
 msgid "Enable"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:454
+#: lib/atlas_web/live/admin/inference_profile_live.ex:446
 #, elixir-autogen, elixir-format
 msgid "Enable profile"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:182
+#: lib/atlas_web/live/admin/inference_helpers.ex:178
 #: lib/atlas_web/live/admin/inference_live.ex:487
 #: lib/atlas_web/live/admin/inference_live.ex:555
 #: lib/atlas_web/live/automation_live.html.heex:652
-#: lib/atlas_web/live/automation_live/table.ex:295
+#: lib/atlas_web/live/automation_live/table.ex:293
 #: lib/atlas_web/live/project_live/alerts.ex:124
 #, elixir-autogen, elixir-format
 msgid "Enabled"
@@ -5531,7 +5525,7 @@ msgstr ""
 #: lib/atlas_web/live/admin/inference_providers_live.ex:183
 #: lib/atlas_web/live/automation_live.ex:746
 #: lib/atlas_web/live/automation_live.html.heex:679
-#: lib/atlas_web/live/automation_live/table.ex:199
+#: lib/atlas_web/live/automation_live/table.ex:197
 #, elixir-autogen, elixir-format
 msgid "Endpoint"
 msgstr ""
@@ -5582,20 +5576,20 @@ msgstr ""
 msgid "Enter your email so we can get back to you."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:742
-#: lib/atlas_web/live/acquisition_live/tables.ex:203
-#: lib/atlas_web/live/errors_live/show.ex:1063
+#: lib/atlas_web/live/acquisition_live.ex:1039
+#: lib/atlas_web/live/acquisition_live/tables.ex:201
+#: lib/atlas_web/live/errors_live/show.ex:1054
 #, elixir-autogen, elixir-format
 msgid "Enterprise"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:233
+#: lib/atlas_web/live/errors_live/index.ex:224
 #, elixir-autogen, elixir-format
 msgid "Enterprise impact"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:539
-#: lib/atlas_web/live/errors_live/show.ex:642
+#: lib/atlas_web/live/errors_live/index.ex:530
+#: lib/atlas_web/live/errors_live/show.ex:633
 #, elixir-autogen, elixir-format
 msgid "Environment"
 msgstr ""
@@ -5603,8 +5597,8 @@ msgstr ""
 #: lib/atlas_web/components/agent_session_components.ex:122
 #: lib/atlas_web/components/agent_session_components.ex:239
 #: lib/atlas_web/components/agent_session_components.ex:582
-#: lib/atlas_web/live/errors_live/index.ex:608
-#: lib/atlas_web/live/errors_live/show.ex:982
+#: lib/atlas_web/live/errors_live/index.ex:599
+#: lib/atlas_web/live/errors_live/show.ex:973
 #, elixir-autogen, elixir-format
 msgid "Error"
 msgstr ""
@@ -5634,12 +5628,12 @@ msgstr ""
 msgid "Estimated cost"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:179
+#: lib/atlas_web/live/finance_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Estimated months of runway calculated from synced bank cash divided by smoothed monthly net burn. This is a backward-looking cash movement metric."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:418
+#: lib/atlas_web/live/finance_live.ex:410
 #, elixir-autogen, elixir-format
 msgid "Estimated runway using trailing monthly expenses adjusted by the monthly renewal revenue currently modeled in Atlas. The sublabel adds the committed EOY pipeline as a one-off cash inflow."
 msgstr ""
@@ -5684,20 +5678,20 @@ msgstr ""
 msgid "Event not found."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:289
+#: lib/atlas_web/live/errors_live/index.ex:280
 #: lib/atlas_web/live/errors_live/show.ex:183
-#: lib/atlas_web/live/errors_live/show.ex:306
+#: lib/atlas_web/live/errors_live/show.ex:297
 #: lib/atlas_web/live/hardware_show_live.ex:383
 #, elixir-autogen, elixir-format
 msgid "Events"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/show.ex:652
+#: lib/atlas_web/live/errors_live/show.ex:643
 #, elixir-autogen, elixir-format
 msgid "Events for this issue will appear here."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/show.ex:316
+#: lib/atlas_web/live/errors_live/show.ex:307
 #, elixir-autogen, elixir-format
 msgid "Events per bucket from %{from} to %{to}. Buckets scale automatically to the window."
 msgstr ""
@@ -5754,7 +5748,7 @@ msgstr ""
 msgid "Execution %{id}"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:82
+#: lib/atlas_web/components/automation_analytics.ex:76
 #, elixir-autogen, elixir-format
 msgid "Execution metrics could not be loaded. Your workflows and execution history are still available."
 msgstr ""
@@ -5764,20 +5758,20 @@ msgstr ""
 msgid "Execution trace"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:171
-#: lib/atlas_web/components/automation_analytics.ex:236
+#: lib/atlas_web/components/automation_analytics.ex:165
+#: lib/atlas_web/components/automation_analytics.ex:230
 #: lib/atlas_web/components/layouts/dashboard.html.heex:296
 #: lib/atlas_web/live/automation_live.ex:721
 #, elixir-autogen, elixir-format
 msgid "Executions"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:174
+#: lib/atlas_web/components/automation_analytics.ex:168
 #, elixir-autogen, elixir-format
 msgid "Executions started in the selected period, across all workflow versions. Retries of the same execution are not counted again."
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:201
+#: lib/atlas_web/components/automation_analytics.ex:195
 #, elixir-autogen, elixir-format
 msgid "Executions started in this period that are currently waiting for approval. The chart groups these by start date, not historical approval backlog."
 msgstr ""
@@ -5803,14 +5797,14 @@ msgstr ""
 msgid "Expenditure"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:348
-#: lib/atlas_web/live/finance_vendor_live.ex:292
+#: lib/atlas_web/live/finance_live.ex:340
+#: lib/atlas_web/live/finance_vendor_live.ex:284
 #, elixir-autogen, elixir-format
 msgid "Expenses"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:311
-#: lib/atlas_web/live/licenses_live.ex:454
+#: lib/atlas_web/live/licenses_live.ex:306
+#: lib/atlas_web/live/licenses_live.ex:449
 #, elixir-autogen, elixir-format
 msgid "Expiration date"
 msgstr ""
@@ -5821,7 +5815,7 @@ msgstr ""
 msgid "Expires"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:625
+#: lib/atlas_web/live/admin/inference_profile_live.ex:617
 #, elixir-autogen, elixir-format
 msgid "Expires at"
 msgstr ""
@@ -5841,19 +5835,19 @@ msgstr ""
 msgid "Expose a stable model name that Atlas can retarget later without changing repositories."
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:484
+#: lib/atlas_web/live/licenses_live.ex:479
 #, elixir-autogen, elixir-format
 msgid "Extend"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:518
-#: lib/atlas_web/live/licenses_live.ex:577
+#: lib/atlas_web/live/licenses_live.ex:513
+#: lib/atlas_web/live/licenses_live.ex:572
 #, elixir-autogen, elixir-format
 msgid "Extend license"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event.ex:110
-#: lib/atlas_web/live/errors_live/show.ex:373
+#: lib/atlas_web/live/errors_live/show.ex:364
 #, elixir-autogen, elixir-format
 msgid "External frame"
 msgstr ""
@@ -5915,8 +5909,8 @@ msgstr ""
 msgid "Failed to update profile."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:607
-#: lib/atlas_web/live/errors_live/show.ex:981
+#: lib/atlas_web/live/errors_live/index.ex:598
+#: lib/atlas_web/live/errors_live/show.ex:972
 #, elixir-autogen, elixir-format
 msgid "Fatal"
 msgstr ""
@@ -5959,10 +5953,10 @@ msgstr ""
 msgid "Fee %{amount}"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live/tables.ex:135
+#: lib/atlas_web/live/acquisition_live/tables.ex:133
 #: lib/atlas_web/live/admin/inference_live.ex:199
 #: lib/atlas_web/live/admin/memory_live.ex:189
-#: lib/atlas_web/live/automation_live/table.ex:152
+#: lib/atlas_web/live/automation_live/table.ex:150
 #: lib/atlas_web/live/errors_live/index.ex:163
 #, elixir-autogen, elixir-format
 msgid "Filter"
@@ -6058,12 +6052,12 @@ msgstr ""
 msgid "Form details"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:525
+#: lib/atlas_web/live/finance_live.ex:517
 #, elixir-autogen, elixir-format
 msgid "Forward invoices or run the Qonto backfill to populate cost breakdowns."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/show.ex:1065
+#: lib/atlas_web/live/errors_live/show.ex:1056
 #, elixir-autogen, elixir-format
 msgid "Free"
 msgstr ""
@@ -6198,7 +6192,7 @@ msgid "Has subscribers"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:108
-#: lib/atlas_web/live/errors_live/show.ex:486
+#: lib/atlas_web/live/errors_live/show.ex:477
 #, elixir-autogen, elixir-format
 msgid "Headers"
 msgstr ""
@@ -6239,7 +6233,7 @@ msgstr ""
 msgid "How should we address you?"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:448
+#: lib/atlas_web/live/postal_live.ex:449
 #, elixir-autogen, elixir-format
 msgid "I approve this delivery"
 msgstr ""
@@ -6272,8 +6266,8 @@ msgstr ""
 msgid "Ignore"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:599
-#: lib/atlas_web/live/errors_live/show.ex:973
+#: lib/atlas_web/live/errors_live/index.ex:590
+#: lib/atlas_web/live/errors_live/show.ex:964
 #, elixir-autogen, elixir-format
 msgid "Ignored"
 msgstr ""
@@ -6310,7 +6304,7 @@ msgid "In progress"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event.ex:109
-#: lib/atlas_web/live/errors_live/show.ex:372
+#: lib/atlas_web/live/errors_live/show.ex:363
 #, elixir-autogen, elixir-format
 msgid "In-app frame"
 msgstr ""
@@ -6343,12 +6337,12 @@ msgstr ""
 msgid "Includes %{contacts} from active %{lifecycle} accounts %{deployment}."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:340
+#: lib/atlas_web/live/finance_live.ex:332
 #, elixir-autogen, elixir-format
 msgid "Income"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:233
+#: lib/atlas_web/live/finance_live.ex:225
 #, elixir-autogen, elixir-format
 msgid "Income this month"
 msgstr ""
@@ -6364,13 +6358,13 @@ msgid "Incorporation date"
 msgstr ""
 
 #: lib/atlas_web/components/layouts/dashboard.html.heex:390
-#: lib/atlas_web/live/admin/inference_helpers.ex:169
+#: lib/atlas_web/live/admin/inference_helpers.ex:165
 #, elixir-autogen, elixir-format
 msgid "Inference"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:610
-#: lib/atlas_web/live/errors_live/show.ex:984
+#: lib/atlas_web/live/errors_live/index.ex:601
+#: lib/atlas_web/live/errors_live/show.ex:975
 #, elixir-autogen, elixir-format
 msgid "Info"
 msgstr ""
@@ -6390,7 +6384,7 @@ msgstr ""
 msgid "Inline email attachment"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:317
+#: lib/atlas_web/live/admin/inference_helpers.ex:313
 #, elixir-autogen, elixir-format
 msgid "Input"
 msgstr ""
@@ -6411,7 +6405,7 @@ msgid "Input cost"
 msgstr ""
 
 #: lib/atlas_web/live/admin/inference_live.ex:394
-#: lib/atlas_web/live/admin/inference_profile_live.ex:537
+#: lib/atlas_web/live/admin/inference_profile_live.ex:529
 #, elixir-autogen, elixir-format
 msgid "Input cost per million tokens"
 msgstr ""
@@ -6487,8 +6481,8 @@ msgstr ""
 msgid "Internal note"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:154
-#: lib/atlas_web/live/finance_vendor_live.ex:228
+#: lib/atlas_web/live/finance_vendor_live.ex:146
+#: lib/atlas_web/live/finance_vendor_live.ex:220
 #, elixir-autogen, elixir-format
 msgid "Invoice spend"
 msgstr ""
@@ -6498,7 +6492,7 @@ msgstr ""
 msgid "Invoice-level spend, cost categories, and vendor concentration for understanding the operating cost structure behind bank transactions."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:223
+#: lib/atlas_web/live/errors_live/index.ex:214
 #, elixir-autogen, elixir-format
 msgid "Issue"
 msgstr ""
@@ -6574,38 +6568,38 @@ msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:731
 #: lib/atlas_web/live/automation_live.html.heex:599
-#: lib/atlas_web/live/automation_live/table.ex:177
-#: lib/atlas_web/live/automation_live/table.ex:265
+#: lib/atlas_web/live/automation_live/table.ex:175
+#: lib/atlas_web/live/automation_live/table.ex:263
 #, elixir-autogen, elixir-format
 msgid "Language"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:37
 #: lib/atlas_web/components/automation_analytics.ex:38
 #: lib/atlas_web/components/automation_analytics.ex:39
+#: lib/atlas_web/components/automation_analytics.ex:40
 #, elixir-autogen, elixir-format
 msgid "Last %{days} days"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:419
-#: lib/atlas_web/live/errors_live/show.ex:992
+#: lib/atlas_web/live/errors_live/index.ex:410
+#: lib/atlas_web/live/errors_live/show.ex:983
 #, elixir-autogen, elixir-format
 msgid "Last 1 hour"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:272
-#: lib/atlas_web/live/errors_live/index.ex:435
-#: lib/atlas_web/live/errors_live/show.ex:1008
+#: lib/atlas_web/live/admin/inference_helpers.ex:268
+#: lib/atlas_web/live/errors_live/index.ex:426
+#: lib/atlas_web/live/errors_live/show.ex:999
 #: lib/atlas_web/live/finance_live/charts.ex:22
 #: lib/atlas_web/live/finance_live/formatters.ex:16
-#: lib/atlas_web/live/finance_vendor_live.ex:786
+#: lib/atlas_web/live/finance_vendor_live.ex:778
 #, elixir-autogen, elixir-format
 msgid "Last 12 months"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:257
-#: lib/atlas_web/live/errors_live/index.ex:424
-#: lib/atlas_web/live/errors_live/show.ex:997
+#: lib/atlas_web/live/admin/inference_helpers.ex:253
+#: lib/atlas_web/live/errors_live/index.ex:415
+#: lib/atlas_web/live/errors_live/show.ex:988
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr ""
@@ -6615,13 +6609,13 @@ msgstr ""
 msgid "Last 3 months"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:267
-#: lib/atlas_web/live/admin/inference_helpers.ex:281
-#: lib/atlas_web/live/errors_live/index.ex:430
-#: lib/atlas_web/live/errors_live/show.ex:1003
+#: lib/atlas_web/live/admin/inference_helpers.ex:263
+#: lib/atlas_web/live/admin/inference_helpers.ex:277
+#: lib/atlas_web/live/errors_live/index.ex:421
+#: lib/atlas_web/live/errors_live/show.ex:994
 #: lib/atlas_web/live/finance_live/charts.ex:19
 #: lib/atlas_web/live/finance_live/formatters.ex:14
-#: lib/atlas_web/live/finance_vendor_live.ex:784
+#: lib/atlas_web/live/finance_vendor_live.ex:776
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr ""
@@ -6631,16 +6625,16 @@ msgstr ""
 msgid "Last 6 months"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:262
-#: lib/atlas_web/live/errors_live/index.ex:427
-#: lib/atlas_web/live/errors_live/show.ex:1000
+#: lib/atlas_web/live/admin/inference_helpers.ex:258
+#: lib/atlas_web/live/errors_live/index.ex:418
+#: lib/atlas_web/live/errors_live/show.ex:991
 #: lib/atlas_web/live/finance_live/formatters.ex:13
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
 msgstr ""
 
 #: lib/atlas_web/live/finance_live/formatters.ex:15
-#: lib/atlas_web/live/finance_vendor_live.ex:785
+#: lib/atlas_web/live/finance_vendor_live.ex:777
 #, elixir-autogen, elixir-format
 msgid "Last 90 days"
 msgstr ""
@@ -6676,7 +6670,7 @@ msgstr ""
 msgid "Last recalled"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:260
+#: lib/atlas_web/live/errors_live/index.ex:251
 #: lib/atlas_web/live/errors_live/show.ex:199
 #, elixir-autogen, elixir-format
 msgid "Last seen"
@@ -6729,7 +6723,7 @@ msgstr ""
 msgid "Letter"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:616
+#: lib/atlas_web/live/postal_live.ex:617
 #, elixir-autogen, elixir-format
 msgid "Letter action"
 msgstr ""
@@ -6751,7 +6745,7 @@ msgstr ""
 
 #: lib/atlas_web/components/automation_execution.ex:144
 #: lib/atlas_web/live/errors_live/show.ex:173
-#: lib/atlas_web/live/errors_live/show.ex:635
+#: lib/atlas_web/live/errors_live/show.ex:626
 #, elixir-autogen, elixir-format
 msgid "Level"
 msgstr ""
@@ -6772,7 +6766,7 @@ msgstr ""
 msgid "License extended."
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:437
+#: lib/atlas_web/live/licenses_live.ex:432
 #, elixir-autogen, elixir-format
 msgid "License key copied"
 msgstr ""
@@ -6834,8 +6828,8 @@ msgstr ""
 msgid "Linked todos"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:604
-#: lib/atlas_web/live/finance_vendor_live.ex:625
+#: lib/atlas_web/live/finance_vendor_live.ex:596
+#: lib/atlas_web/live/finance_vendor_live.ex:617
 #, elixir-autogen, elixir-format
 msgid "Linked transaction"
 msgstr ""
@@ -6909,7 +6903,7 @@ msgid "Managed in Atlas"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:791
-#: lib/atlas_web/live/automation_live/table.ex:252
+#: lib/atlas_web/live/automation_live/table.ex:250
 #: lib/atlas_web/live/gtm_email_live.ex:1500
 #: lib/atlas_web/live/outreach_contacts_live.ex:1449
 #, elixir-autogen, elixir-format
@@ -6948,12 +6942,12 @@ msgstr ""
 msgid "Mark as done"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:308
+#: lib/atlas_web/live/errors_live/index.ex:299
 #, elixir-autogen, elixir-format
 msgid "Mark as resolved"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:319
+#: lib/atlas_web/live/errors_live/index.ex:310
 #, elixir-autogen, elixir-format
 msgid "Mark as unresolved"
 msgstr ""
@@ -7078,7 +7072,7 @@ msgstr ""
 
 #: lib/atlas_web/live/email_mailbox_live.ex:393
 #: lib/atlas_web/live/errors_live/event.ex:132
-#: lib/atlas_web/live/errors_live/show.ex:395
+#: lib/atlas_web/live/errors_live/show.ex:386
 #: lib/atlas_web/live/support_chat_live.ex:254
 #, elixir-autogen, elixir-format
 msgid "Message"
@@ -7138,17 +7132,17 @@ msgid "Model"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:199
-#: lib/atlas_web/live/errors_live/show.ex:555
+#: lib/atlas_web/live/errors_live/show.ex:546
 #, elixir-autogen, elixir-format
 msgid "Modules"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:214
+#: lib/atlas_web/live/finance_live.ex:206
 #, elixir-autogen, elixir-format
 msgid "Monthly burn"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:479
+#: lib/atlas_web/live/licenses_live.ex:474
 #, elixir-autogen, elixir-format
 msgid "More actions for %{customer}"
 msgstr ""
@@ -7201,20 +7195,20 @@ msgstr ""
 msgid "Never broadcast"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:198
+#: lib/atlas_web/live/admin/inference_helpers.ex:194
 #, elixir-autogen, elixir-format
 msgid "Never expires"
 msgstr ""
 
 #: lib/atlas_web/components/domain_components.ex:250
-#: lib/atlas_web/live/admin/inference_helpers.ex:201
+#: lib/atlas_web/live/admin/inference_helpers.ex:197
 #: lib/atlas_web/live/admin/inference_live.ex:499
 #: lib/atlas_web/live/project_live/show.ex:287
 #, elixir-autogen, elixir-format
 msgid "Never used"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:273
+#: lib/atlas_web/live/overview_live.ex:265
 #, elixir-autogen, elixir-format
 msgid "New Tuist organizations will show up here as they are created."
 msgstr ""
@@ -7245,7 +7239,7 @@ msgstr ""
 msgid "New events appear as this execution progresses. Older executions may not have an event log."
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:554
+#: lib/atlas_web/live/licenses_live.ex:549
 #, elixir-autogen, elixir-format
 msgid "New expiration date"
 msgstr ""
@@ -7328,14 +7322,14 @@ msgstr ""
 #: lib/atlas_web/components/pagination_components.ex:39
 #: lib/atlas_web/live/admin/inference_live.ex:294
 #: lib/atlas_web/live/automation_live.html.heex:755
-#: lib/atlas_web/live/errors_live/index.ex:347
+#: lib/atlas_web/live/errors_live/index.ex:338
 #, elixir-autogen, elixir-format
 msgid "Next"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:741
 #: lib/atlas_web/live/automation_live.html.heex:669
-#: lib/atlas_web/live/automation_live/table.ex:190
+#: lib/atlas_web/live/automation_live/table.ex:188
 #, elixir-autogen, elixir-format
 msgid "Next run"
 msgstr ""
@@ -7366,7 +7360,7 @@ msgstr ""
 msgid "No account has shown interest yet. Add context from an account timeline event when evidence arrives."
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:295
+#: lib/atlas_web/live/licenses_live.ex:290
 #, elixir-autogen, elixir-format
 msgid "No accounts match your filter."
 msgstr ""
@@ -7386,7 +7380,7 @@ msgstr ""
 msgid "No actor"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:414
+#: lib/atlas_web/live/finance_live.ex:406
 #, elixir-autogen, elixir-format
 msgid "No adjusted net burn"
 msgstr ""
@@ -7436,17 +7430,17 @@ msgstr ""
 msgid "No candidates to review"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:627
+#: lib/atlas_web/live/finance_vendor_live.ex:619
 #, elixir-autogen, elixir-format
 msgid "No categorized lines"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:189
+#: lib/atlas_web/live/finance_vendor_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "No categorized spend"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:771
+#: lib/atlas_web/live/finance_vendor_live.ex:763
 #, elixir-autogen, elixir-format
 msgid "No categorized spend in this period."
 msgstr ""
@@ -7476,8 +7470,8 @@ msgstr ""
 msgid "No data centers yet"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:106
-#: lib/atlas_web/components/automation_analytics.ex:141
+#: lib/atlas_web/components/automation_analytics.ex:100
+#: lib/atlas_web/components/automation_analytics.ex:135
 #: lib/atlas_web/live/social_performance_live.ex:258
 #, elixir-autogen, elixir-format
 msgid "No data yet"
@@ -7542,7 +7536,7 @@ msgstr ""
 msgid "No evaluations yet"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/show.ex:323
+#: lib/atlas_web/live/errors_live/show.ex:314
 #, elixir-autogen, elixir-format
 msgid "No events in the selected range."
 msgstr ""
@@ -7552,18 +7546,18 @@ msgstr ""
 msgid "No events yet"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:630
-#: lib/atlas_web/live/finance_vendor_live.ex:636
+#: lib/atlas_web/live/finance_vendor_live.ex:622
+#: lib/atlas_web/live/finance_vendor_live.ex:628
 #, elixir-autogen, elixir-format
 msgid "No expenses in this period"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:523
+#: lib/atlas_web/live/finance_live.ex:515
 #, elixir-autogen, elixir-format
 msgid "No extracted invoices"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:418
+#: lib/atlas_web/live/finance_vendor_live.ex:410
 #, elixir-autogen, elixir-format
 msgid "No extracted line items"
 msgstr ""
@@ -7579,7 +7573,7 @@ msgstr ""
 msgid "No extracted page text yet."
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:159
+#: lib/atlas_web/live/finance_vendor_live.ex:151
 #, elixir-autogen, elixir-format
 msgid "No extracted spend"
 msgstr ""
@@ -7604,13 +7598,13 @@ msgstr ""
 msgid "No follow-ups yet"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:439
-#: lib/atlas_web/live/overview_live.ex:446
+#: lib/atlas_web/live/overview_live.ex:431
+#: lib/atlas_web/live/overview_live.ex:438
 #, elixir-autogen, elixir-format
 msgid "No history available for this metric yet."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:245
+#: lib/atlas_web/live/finance_live.ex:237
 #, elixir-autogen, elixir-format
 msgid "No income yet"
 msgstr ""
@@ -7630,17 +7624,17 @@ msgstr ""
 msgid "No inference providers"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:365
+#: lib/atlas_web/live/finance_vendor_live.ex:357
 #, elixir-autogen, elixir-format
 msgid "No invoice number"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:330
+#: lib/atlas_web/live/errors_live/index.ex:321
 #, elixir-autogen, elixir-format
 msgid "No issues found"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:609
+#: lib/atlas_web/live/postal_live.ex:610
 #, elixir-autogen, elixir-format
 msgid "No letters"
 msgstr ""
@@ -7650,7 +7644,7 @@ msgstr ""
 msgid "No linked assets"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:253
+#: lib/atlas_web/live/errors_live/index.ex:244
 #, elixir-autogen, elixir-format
 msgid "No location"
 msgstr ""
@@ -7691,17 +7685,17 @@ msgstr ""
 msgid "No matching executions"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:634
+#: lib/atlas_web/live/finance_vendor_live.ex:626
 #, elixir-autogen, elixir-format
 msgid "No matching expenses"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:610
+#: lib/atlas_web/live/postal_live.ex:611
 #, elixir-autogen, elixir-format
 msgid "No matching letters"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:390
+#: lib/atlas_web/live/licenses_live.ex:385
 #, elixir-autogen, elixir-format
 msgid "No matching licenses"
 msgstr ""
@@ -7716,7 +7710,7 @@ msgstr ""
 msgid "No matching subscribers"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:663
+#: lib/atlas_web/live/finance_live.ex:647
 #, elixir-autogen, elixir-format
 msgid "No matching transactions"
 msgstr ""
@@ -7771,7 +7765,7 @@ msgstr ""
 msgid "No open tasks"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:272
+#: lib/atlas_web/live/overview_live.ex:264
 #, elixir-autogen, elixir-format
 msgid "No organizations yet"
 msgstr ""
@@ -7813,13 +7807,13 @@ msgid "No projects yet"
 msgstr ""
 
 #: lib/atlas_web/live/admin/inference_live.ex:377
-#: lib/atlas_web/live/admin/inference_profile_live.ex:520
+#: lib/atlas_web/live/admin/inference_profile_live.ex:512
 #, elixir-autogen, elixir-format
 msgid "No providers available"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/show.ex:651
-#: lib/atlas_web/live/errors_live/show.ex:661
+#: lib/atlas_web/live/errors_live/show.ex:642
+#: lib/atlas_web/live/errors_live/show.ex:652
 #, elixir-autogen, elixir-format
 msgid "No recent events"
 msgstr ""
@@ -7834,12 +7828,12 @@ msgstr ""
 msgid "No records yet."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:375
+#: lib/atlas_web/live/finance_live.ex:367
 #, elixir-autogen, elixir-format
 msgid "No renewal base"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:389
+#: lib/atlas_web/live/finance_live.ex:381
 #, elixir-autogen, elixir-format
 msgid "No renewals before EOY"
 msgstr ""
@@ -7894,8 +7888,8 @@ msgstr ""
 msgid "No subscribers"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:207
-#: lib/atlas_web/live/finance_live.ex:466
+#: lib/atlas_web/live/finance_live.ex:199
+#: lib/atlas_web/live/finance_live.ex:458
 #, elixir-autogen, elixir-format
 msgid "No synced accounts"
 msgstr ""
@@ -7921,7 +7915,7 @@ msgstr ""
 msgid "No tokens"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:177
+#: lib/atlas_web/live/finance_live.ex:169
 #, elixir-autogen, elixir-format
 msgid "No trailing net burn"
 msgstr ""
@@ -7942,12 +7936,12 @@ msgstr ""
 msgid "No users yet"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:770
+#: lib/atlas_web/live/finance_vendor_live.ex:762
 #, elixir-autogen, elixir-format
 msgid "No vendor spend in this period."
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:177
+#: lib/atlas_web/live/finance_vendor_live.ex:169
 #, elixir-autogen, elixir-format
 msgid "No vendors yet"
 msgstr ""
@@ -7968,12 +7962,12 @@ msgid "Not an account"
 msgstr ""
 
 #: lib/atlas_web/live/outreach_contacts_live.ex:888
-#: lib/atlas_web/live/postal_live.ex:634
+#: lib/atlas_web/live/postal_live.ex:635
 #, elixir-autogen, elixir-format
 msgid "Not available"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:306
+#: lib/atlas_web/live/admin/inference_helpers.ex:302
 #: lib/atlas_web/live/admin/inference_providers_live.ex:111
 #: lib/atlas_web/live/admin/inference_providers_live.ex:115
 #: lib/atlas_web/live/admin/inference_providers_live.ex:260
@@ -7986,18 +7980,18 @@ msgstr ""
 msgid "Not contacted"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:188
-#: lib/atlas_web/live/finance_live.ex:424
+#: lib/atlas_web/live/finance_live.ex:180
+#: lib/atlas_web/live/finance_live.ex:416
 #, elixir-autogen, elixir-format
 msgid "Not enough data"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:254
+#: lib/atlas_web/live/finance_live.ex:246
 #, elixir-autogen, elixir-format
 msgid "Not enough history yet to chart this metric."
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:772
+#: lib/atlas_web/live/finance_vendor_live.ex:764
 #, elixir-autogen, elixir-format
 msgid "Not enough invoice history yet to chart vendor spend."
 msgstr ""
@@ -8013,7 +8007,7 @@ msgstr ""
 msgid "Not interested"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:383
+#: lib/atlas_web/live/finance_vendor_live.ex:375
 #, elixir-autogen, elixir-format
 msgid "Not linked"
 msgstr ""
@@ -8021,7 +8015,7 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.html.heex:26
 #: lib/atlas_web/live/automation_live.html.heex:343
 #: lib/atlas_web/live/automation_live.html.heex:590
-#: lib/atlas_web/live/automation_live/table.ex:263
+#: lib/atlas_web/live/automation_live/table.ex:261
 #, elixir-autogen, elixir-format
 msgid "Not published"
 msgstr ""
@@ -8034,7 +8028,7 @@ msgstr ""
 msgid "Not recorded"
 msgstr ""
 
-#: lib/atlas_web/live/automation_live/table.ex:235
+#: lib/atlas_web/live/automation_live/table.ex:233
 #, elixir-autogen, elixir-format
 msgid "Not required"
 msgstr ""
@@ -8059,7 +8053,7 @@ msgstr ""
 msgid "Not used"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:177
+#: lib/atlas_web/live/admin/inference_helpers.ex:173
 #, elixir-autogen, elixir-format
 msgid "Not used by Atlas"
 msgstr ""
@@ -8187,7 +8181,7 @@ msgstr ""
 msgid "One contact uses the alphabetically first email for each account."
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:420
+#: lib/atlas_web/live/licenses_live.ex:415
 #, elixir-autogen, elixir-format
 msgid "Online license key"
 msgstr ""
@@ -8221,7 +8215,7 @@ msgid "Open LinkedIn"
 msgstr ""
 
 #: lib/atlas_web/live/document_live.ex:57
-#: lib/atlas_web/live/postal_live.ex:646
+#: lib/atlas_web/live/postal_live.ex:647
 #, elixir-autogen, elixir-format
 msgid "Open document"
 msgstr ""
@@ -8263,7 +8257,7 @@ msgstr ""
 msgid "Open tasks"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:481
+#: lib/atlas_web/live/finance_live.ex:473
 #, elixir-autogen, elixir-format
 msgid "Open vendor costs"
 msgstr ""
@@ -8299,7 +8293,7 @@ msgstr ""
 msgid "Optional. Explain when to assign this role."
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:263
+#: lib/atlas_web/live/overview_live.ex:255
 #, elixir-autogen, elixir-format
 msgid "Organization"
 msgstr ""
@@ -8309,7 +8303,7 @@ msgstr ""
 msgid "Organization members will populate this list."
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:197
+#: lib/atlas_web/live/overview_live.ex:189
 #: lib/atlas_web/live/support_live.ex:866
 #, elixir-autogen, elixir-format
 msgid "Organizations"
@@ -8388,7 +8382,7 @@ msgstr ""
 msgid "Outgoing"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:323
+#: lib/atlas_web/live/admin/inference_helpers.ex:319
 #, elixir-autogen, elixir-format
 msgid "Output"
 msgstr ""
@@ -8399,7 +8393,7 @@ msgid "Output cost"
 msgstr ""
 
 #: lib/atlas_web/live/admin/inference_live.ex:403
-#: lib/atlas_web/live/admin/inference_profile_live.ex:545
+#: lib/atlas_web/live/admin/inference_profile_live.ex:537
 #, elixir-autogen, elixir-format
 msgid "Output cost per million tokens"
 msgstr ""
@@ -8438,7 +8432,7 @@ msgid "POC end date"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:254
-#: lib/atlas_web/live/errors_live/show.ex:600
+#: lib/atlas_web/live/errors_live/show.ex:591
 #, elixir-autogen, elixir-format
 msgid "Packages"
 msgstr ""
@@ -8511,7 +8505,7 @@ msgid "Pause"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.html.heex:652
-#: lib/atlas_web/live/automation_live/table.ex:296
+#: lib/atlas_web/live/automation_live/table.ex:294
 #, elixir-autogen, elixir-format
 msgid "Paused"
 msgstr ""
@@ -8536,7 +8530,7 @@ msgstr ""
 #: lib/atlas_web/live/admin/memory_live.ex:874
 #: lib/atlas_web/live/approvals_live.ex:120
 #: lib/atlas_web/live/automation_live.ex:779
-#: lib/atlas_web/live/automation_live/table.ex:282
+#: lib/atlas_web/live/automation_live/table.ex:280
 #: lib/atlas_web/live/documents_live.ex:391
 #: lib/atlas_web/live/gtm_email_live.ex:1547
 #: lib/atlas_web/live/gtm_email_live.ex:1556
@@ -8550,8 +8544,8 @@ msgid "People a broadcast would reach today."
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.html.heex:813
-#: lib/atlas_web/live/automation_live/table.ex:169
-#: lib/atlas_web/live/automation_live/table.ex:230
+#: lib/atlas_web/live/automation_live/table.ex:167
+#: lib/atlas_web/live/automation_live/table.ex:228
 #, elixir-autogen, elixir-format
 msgid "Permissions"
 msgstr ""
@@ -8571,7 +8565,7 @@ msgstr ""
 msgid "Placed in service"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:412
+#: lib/atlas_web/live/finance_live.ex:404
 #, elixir-autogen, elixir-format
 msgid "Plan-adjusted runway"
 msgstr ""
@@ -8695,7 +8689,7 @@ msgstr ""
 #: lib/atlas_web/components/pagination_components.ex:28
 #: lib/atlas_web/live/admin/inference_live.ex:286
 #: lib/atlas_web/live/automation_live.html.heex:746
-#: lib/atlas_web/live/errors_live/index.ex:339
+#: lib/atlas_web/live/errors_live/index.ex:330
 #, elixir-autogen, elixir-format
 msgid "Prev"
 msgstr ""
@@ -8740,9 +8734,9 @@ msgstr ""
 msgid "Private note added."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:743
-#: lib/atlas_web/live/acquisition_live/tables.ex:202
-#: lib/atlas_web/live/errors_live/show.ex:1064
+#: lib/atlas_web/live/acquisition_live.ex:1040
+#: lib/atlas_web/live/acquisition_live/tables.ex:200
+#: lib/atlas_web/live/errors_live/show.ex:1055
 #, elixir-autogen, elixir-format
 msgid "Pro"
 msgstr ""
@@ -8750,7 +8744,7 @@ msgstr ""
 #: lib/atlas_web/components/automation_execution.ex:225
 #: lib/atlas_web/live/document_live.ex:169
 #: lib/atlas_web/live/documents_live.ex:381
-#: lib/atlas_web/live/postal_live.ex:597
+#: lib/atlas_web/live/postal_live.ex:598
 #, elixir-autogen, elixir-format
 msgid "Processing"
 msgstr ""
@@ -8775,23 +8769,23 @@ msgstr ""
 msgid "Profile enabled."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:762
+#: lib/atlas_web/live/admin/inference_profile_live.ex:754
 #, elixir-autogen, elixir-format
 msgid "Profile is no longer used for Atlas coding."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:770
+#: lib/atlas_web/live/admin/inference_profile_live.ex:762
 #, elixir-autogen, elixir-format
 msgid "Profile is no longer used for Atlas embeddings."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:754
+#: lib/atlas_web/live/admin/inference_profile_live.ex:746
 #, elixir-autogen, elixir-format
 msgid "Profile is no longer used for Atlas inference."
 msgstr ""
 
 #: lib/atlas_web/live/admin/inference_live.ex:354
-#: lib/atlas_web/live/admin/inference_profile_live.ex:499
+#: lib/atlas_web/live/admin/inference_profile_live.ex:491
 #, elixir-autogen, elixir-format
 msgid "Profile name"
 msgstr ""
@@ -8801,17 +8795,17 @@ msgstr ""
 msgid "Profile updated."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:758
+#: lib/atlas_web/live/admin/inference_profile_live.ex:750
 #, elixir-autogen, elixir-format
 msgid "Profile will be used for Atlas coding."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:766
+#: lib/atlas_web/live/admin/inference_profile_live.ex:758
 #, elixir-autogen, elixir-format
 msgid "Profile will be used for Atlas embeddings."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:750
+#: lib/atlas_web/live/admin/inference_profile_live.ex:742
 #, elixir-autogen, elixir-format
 msgid "Profile will be used for Atlas inference."
 msgstr ""
@@ -8823,7 +8817,7 @@ msgstr ""
 msgid "Profiles"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:529
+#: lib/atlas_web/live/errors_live/index.ex:520
 #: lib/atlas_web/live/project_live/index.ex:71
 #, elixir-autogen, elixir-format
 msgid "Project"
@@ -8852,7 +8846,7 @@ msgstr ""
 #: lib/atlas_web/components/domain_components.ex:48
 #: lib/atlas_web/components/domain_components.ex:340
 #: lib/atlas_web/components/layouts/dashboard.html.heex:189
-#: lib/atlas_web/live/overview_live.ex:206
+#: lib/atlas_web/live/overview_live.ex:198
 #: lib/atlas_web/live/project_live/index.ex:18
 #: lib/atlas_web/live/project_live/index.ex:51
 #, elixir-autogen, elixir-format
@@ -8943,7 +8937,7 @@ msgstr ""
 
 #: lib/atlas_web/live/automation_live.html.heex:25
 #: lib/atlas_web/live/automation_live.html.heex:589
-#: lib/atlas_web/live/automation_live/table.ex:262
+#: lib/atlas_web/live/automation_live/table.ex:260
 #: lib/atlas_web/live/gtm_live.ex:1109
 #: lib/atlas_web/live/social_publishing_live.ex:618
 #, elixir-autogen, elixir-format
@@ -8982,7 +8976,7 @@ msgid "Purpose"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:92
-#: lib/atlas_web/live/errors_live/show.ex:471
+#: lib/atlas_web/live/errors_live/show.ex:462
 #, elixir-autogen, elixir-format
 msgid "Query string"
 msgstr ""
@@ -9009,7 +9003,7 @@ msgstr ""
 
 #: lib/atlas_web/live/admin/roles_live.ex:313
 #: lib/atlas_web/live/automation_live.ex:788
-#: lib/atlas_web/live/automation_live/table.ex:224
+#: lib/atlas_web/live/automation_live/table.ex:222
 #, elixir-autogen, elixir-format
 msgid "Read"
 msgstr ""
@@ -9021,7 +9015,7 @@ msgstr ""
 msgid "Ready"
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:595
+#: lib/atlas_web/live/postal_live.ex:596
 #, elixir-autogen, elixir-format
 msgid "Ready to send"
 msgstr ""
@@ -9058,18 +9052,18 @@ msgstr ""
 msgid "Received"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/show.ex:617
+#: lib/atlas_web/live/errors_live/show.ex:608
 #, elixir-autogen, elixir-format
 msgid "Recent events"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:244
+#: lib/atlas_web/live/overview_live.ex:236
 #, elixir-autogen, elixir-format
 msgid "Recent organizations"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:289
-#: lib/atlas_web/live/overview_live.ex:296
+#: lib/atlas_web/live/overview_live.ex:281
+#: lib/atlas_web/live/overview_live.ex:288
 #, elixir-autogen, elixir-format
 msgid "Recent organizations are temporarily unavailable."
 msgstr ""
@@ -9080,7 +9074,7 @@ msgid "Recent runs"
 msgstr ""
 
 #: lib/atlas_web/live/account_live.ex:1153
-#: lib/atlas_web/live/postal_live.ex:423
+#: lib/atlas_web/live/postal_live.ex:424
 #, elixir-autogen, elixir-format
 msgid "Recipient"
 msgstr ""
@@ -9226,13 +9220,13 @@ msgid "Relationship"
 msgstr ""
 
 #: lib/atlas_web/live/account_live.ex:3016
-#: lib/atlas_web/live/errors_live/show.ex:645
+#: lib/atlas_web/live/errors_live/show.ex:636
 #, elixir-autogen, elixir-format
 msgid "Release"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event.ex:86
-#: lib/atlas_web/live/errors_live/show.ex:351
+#: lib/atlas_web/live/errors_live/show.ex:342
 #, elixir-autogen, elixir-format
 msgid "Release %{release}"
 msgstr ""
@@ -9294,7 +9288,7 @@ msgstr ""
 msgid "Renewal"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:365
+#: lib/atlas_web/live/finance_live.ex:357
 #, elixir-autogen, elixir-format
 msgid "Renewal ARR"
 msgstr ""
@@ -9309,7 +9303,7 @@ msgstr ""
 msgid "Renewal date passed"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:360
+#: lib/atlas_web/live/finance_live.ex:352
 #, elixir-autogen, elixir-format
 msgid "Renewal scenario"
 msgstr ""
@@ -9329,7 +9323,7 @@ msgstr ""
 msgid "Renews tomorrow"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:318
+#: lib/atlas_web/live/errors_live/index.ex:309
 #: lib/atlas_web/live/errors_live/show.ex:146
 #: lib/atlas_web/live/support_live.ex:553
 #: lib/atlas_web/live/support_live.ex:1163
@@ -9393,7 +9387,7 @@ msgstr ""
 msgid "Repositories using this token will stop being able to use its profile."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:620
+#: lib/atlas_web/live/admin/inference_profile_live.ex:612
 #, elixir-autogen, elixir-format
 msgid "Repository automation"
 msgstr ""
@@ -9419,7 +9413,7 @@ msgid "Repository removed from project."
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:75
-#: lib/atlas_web/live/errors_live/show.ex:453
+#: lib/atlas_web/live/errors_live/show.ex:444
 #, elixir-autogen, elixir-format
 msgid "Request"
 msgstr ""
@@ -9440,7 +9434,7 @@ msgid "Requests recorded from account timeline events, grouped by the capability
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.html.heex:830
-#: lib/atlas_web/live/automation_live/table.ex:234
+#: lib/atlas_web/live/automation_live/table.ex:232
 #, elixir-autogen, elixir-format
 msgid "Required"
 msgstr ""
@@ -9460,12 +9454,12 @@ msgstr ""
 msgid "Researching public signals"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:544
+#: lib/atlas_web/live/finance_live.ex:536
 #, elixir-autogen, elixir-format
 msgid "Reset filters"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:307
+#: lib/atlas_web/live/errors_live/index.ex:298
 #: lib/atlas_web/live/errors_live/show.ex:140
 #: lib/atlas_web/live/support_live.ex:542
 #: lib/atlas_web/live/support_live.ex:1164
@@ -9474,8 +9468,8 @@ msgid "Resolve"
 msgstr ""
 
 #: lib/atlas_web/live/email_mailbox_live.ex:543
-#: lib/atlas_web/live/errors_live/index.ex:598
-#: lib/atlas_web/live/errors_live/show.ex:972
+#: lib/atlas_web/live/errors_live/index.ex:589
+#: lib/atlas_web/live/errors_live/show.ex:963
 #: lib/atlas_web/live/support_live.ex:319
 #: lib/atlas_web/live/support_live.ex:1025
 #, elixir-autogen, elixir-format
@@ -9503,7 +9497,7 @@ msgstr ""
 msgid "Result"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:87
+#: lib/atlas_web/components/automation_analytics.ex:81
 #: lib/atlas_web/live/account_live.ex:3038
 #, elixir-autogen, elixir-format
 msgid "Retry"
@@ -9562,7 +9556,7 @@ msgstr ""
 msgid "Review the exact payload before a workflow continues."
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:416
+#: lib/atlas_web/live/postal_live.ex:417
 #, elixir-autogen, elixir-format
 msgid "Review the prepared delivery details before sending this letter."
 msgstr ""
@@ -9574,8 +9568,8 @@ msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:749
 #: lib/atlas_web/live/automation_live.html.heex:691
-#: lib/atlas_web/live/automation_live/table.ex:208
-#: lib/atlas_web/live/automation_live/table.ex:288
+#: lib/atlas_web/live/automation_live/table.ex:206
+#: lib/atlas_web/live/automation_live/table.ex:286
 #, elixir-autogen, elixir-format
 msgid "Reviewer"
 msgstr ""
@@ -9618,7 +9612,7 @@ msgstr ""
 msgid "Revoke token"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_helpers.ex:186
+#: lib/atlas_web/live/admin/inference_helpers.ex:182
 #, elixir-autogen, elixir-format
 msgid "Revoked"
 msgstr ""
@@ -9689,7 +9683,7 @@ msgstr ""
 msgid "Run"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:468
+#: lib/atlas_web/live/finance_live.ex:460
 #, elixir-autogen, elixir-format
 msgid "Run a finance sync and the connected bank accounts will appear here."
 msgstr ""
@@ -9713,7 +9707,7 @@ msgstr ""
 
 #: lib/atlas_web/components/agent_session_components.ex:339
 #: lib/atlas_web/live/automation_live.ex:774
-#: lib/atlas_web/live/automation_live/table.ex:244
+#: lib/atlas_web/live/automation_live/table.ex:242
 #, elixir-autogen, elixir-format
 msgid "Running"
 msgstr ""
@@ -9728,14 +9722,14 @@ msgstr ""
 msgid "Runtime-managed and environment-backed endpoints with profile references."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:176
-#: lib/atlas_web/live/finance_live.ex:269
+#: lib/atlas_web/live/finance_live.ex:168
+#: lib/atlas_web/live/finance_live.ex:261
 #, elixir-autogen, elixir-format
 msgid "Runway"
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event_panels.ex:222
-#: lib/atlas_web/live/errors_live/show.ex:570
+#: lib/atlas_web/live/errors_live/show.ex:561
 #, elixir-autogen, elixir-format
 msgid "SDK"
 msgstr ""
@@ -9816,8 +9810,8 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.ex:740
 #: lib/atlas_web/live/automation_live.ex:792
 #: lib/atlas_web/live/automation_live.html.heex:660
-#: lib/atlas_web/live/automation_live/table.ex:189
-#: lib/atlas_web/live/automation_live/table.ex:253
+#: lib/atlas_web/live/automation_live/table.ex:187
+#: lib/atlas_web/live/automation_live/table.ex:251
 #: lib/atlas_web/live/financing_show_live.ex:410
 #, elixir-autogen, elixir-format
 msgid "Schedule"
@@ -9875,7 +9869,7 @@ msgstr ""
 msgid "Search by contact or company..."
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:375
+#: lib/atlas_web/live/licenses_live.ex:370
 #, elixir-autogen, elixir-format
 msgid "Search by customer or domain..."
 msgstr ""
@@ -9916,7 +9910,7 @@ msgstr ""
 msgid "Search company, recipient, or subject"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:603
+#: lib/atlas_web/live/finance_live.ex:587
 #, elixir-autogen, elixir-format
 msgid "Search counterparty, description, reference, account, or source"
 msgstr ""
@@ -9931,7 +9925,7 @@ msgstr ""
 msgid "Search hardware"
 msgstr ""
 
-#: lib/atlas_web/live/licenses_live.ex:376
+#: lib/atlas_web/live/licenses_live.ex:371
 #, elixir-autogen, elixir-format
 msgid "Search licenses"
 msgstr ""
@@ -9977,7 +9971,7 @@ msgstr ""
 msgid "Search tasks or accounts..."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:212
+#: lib/atlas_web/live/errors_live/index.ex:203
 #, elixir-autogen, elixir-format
 msgid "Search title or culprit..."
 msgstr ""
@@ -9987,7 +9981,7 @@ msgstr ""
 msgid "Search title, metadata, or page text"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:312
+#: lib/atlas_web/live/finance_vendor_live.ex:304
 #, elixir-autogen, elixir-format
 msgid "Search vendor, invoice, transaction, category, or line item"
 msgstr ""
@@ -10133,7 +10127,7 @@ msgstr ""
 msgid "Send"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:448
+#: lib/atlas_web/live/errors_live/index.ex:439
 #, elixir-autogen, elixir-format
 msgid "Send events to POST /api/<project_id>/envelope/ to start recording issues."
 msgstr ""
@@ -10144,8 +10138,8 @@ msgid "Send failed"
 msgstr ""
 
 #: lib/atlas_web/live/postal_live.ex:352
-#: lib/atlas_web/live/postal_live.ex:467
-#: lib/atlas_web/live/postal_live.ex:615
+#: lib/atlas_web/live/postal_live.ex:468
+#: lib/atlas_web/live/postal_live.ex:616
 #, elixir-autogen, elixir-format
 msgid "Send letter"
 msgstr ""
@@ -10187,7 +10181,7 @@ msgstr ""
 #: lib/atlas_web/live/email_mailbox_live.ex:531
 #: lib/atlas_web/live/gtm_email_live.ex:1558
 #: lib/atlas_web/live/postal_live.ex:331
-#: lib/atlas_web/live/postal_live.ex:598
+#: lib/atlas_web/live/postal_live.ex:599
 #, elixir-autogen, elixir-format
 msgid "Sent"
 msgstr ""
@@ -10256,7 +10250,7 @@ msgstr ""
 msgid "Shipped"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:873
+#: lib/atlas_web/live/finance_vendor_live.ex:865
 #, elixir-autogen, elixir-format
 msgid "Showing the top %{limit} vendors. %{count} additional vendor accounts for %{amount}."
 msgid_plural "Showing the top %{limit} vendors. %{count} additional vendors account for %{amount}."
@@ -10349,7 +10343,7 @@ msgstr ""
 msgid "Slug"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:315
+#: lib/atlas_web/live/finance_live.ex:307
 #, elixir-autogen, elixir-format
 msgid "Smoothed monthly burn"
 msgstr ""
@@ -10379,15 +10373,15 @@ msgstr ""
 msgid "Sort by:"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:390
-#: lib/atlas_web/live/acquisition_live.ex:446
-#: lib/atlas_web/live/acquisition_live.ex:690
-#: lib/atlas_web/live/acquisition_live.ex:728
-#: lib/atlas_web/live/acquisition_live/tables.ex:171
-#: lib/atlas_web/live/acquisition_live/tables.ex:189
-#: lib/atlas_web/live/acquisition_live/tables.ex:193
-#: lib/atlas_web/live/acquisition_live/tables.ex:209
-#: lib/atlas_web/live/finance_live.ex:517
+#: lib/atlas_web/live/acquisition_live.ex:431
+#: lib/atlas_web/live/acquisition_live.ex:494
+#: lib/atlas_web/live/acquisition_live.ex:987
+#: lib/atlas_web/live/acquisition_live.ex:1025
+#: lib/atlas_web/live/acquisition_live/tables.ex:169
+#: lib/atlas_web/live/acquisition_live/tables.ex:187
+#: lib/atlas_web/live/acquisition_live/tables.ex:191
+#: lib/atlas_web/live/acquisition_live/tables.ex:207
+#: lib/atlas_web/live/finance_live.ex:509
 #: lib/atlas_web/live/finance_live/filters.ex:42
 #: lib/atlas_web/live/gtm_email_live.ex:490
 #: lib/atlas_web/live/gtm_email_live.ex:659
@@ -10423,7 +10417,7 @@ msgstr ""
 msgid "Specs"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:768
+#: lib/atlas_web/live/finance_vendor_live.ex:760
 #, elixir-autogen, elixir-format
 msgid "Spend trend"
 msgstr ""
@@ -10439,7 +10433,7 @@ msgid "Stable model profile routed through Atlas."
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event.ex:94
-#: lib/atlas_web/live/errors_live/show.ex:330
+#: lib/atlas_web/live/errors_live/show.ex:321
 #, elixir-autogen, elixir-format
 msgid "Stack trace"
 msgstr ""
@@ -10562,8 +10556,8 @@ msgstr ""
 msgid "Submitted to"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:684
-#: lib/atlas_web/live/acquisition_live/tables.ex:177
+#: lib/atlas_web/live/acquisition_live.ex:981
+#: lib/atlas_web/live/acquisition_live/tables.ex:175
 #: lib/atlas_web/live/gtm_email_live.ex:567
 #: lib/atlas_web/live/gtm_email_live.ex:1548
 #, elixir-autogen, elixir-format
@@ -10612,12 +10606,12 @@ msgstr ""
 
 #: lib/atlas_web/components/agent_session_components.ex:337
 #: lib/atlas_web/live/automation_live.ex:776
-#: lib/atlas_web/live/automation_live/table.ex:246
+#: lib/atlas_web/live/automation_live/table.ex:244
 #, elixir-autogen, elixir-format
 msgid "Succeeded"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:183
+#: lib/atlas_web/components/automation_analytics.ex:177
 #, elixir-autogen, elixir-format
 msgid "Succeeded executions divided by finished executions. Failed, rejected, and cancelled executions are included; unfinished executions are excluded."
 msgstr ""
@@ -10633,8 +10627,8 @@ msgstr ""
 msgid "Success measure"
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:180
-#: lib/atlas_web/components/automation_analytics.ex:239
+#: lib/atlas_web/components/automation_analytics.ex:174
+#: lib/atlas_web/components/automation_analytics.ex:233
 #, elixir-autogen, elixir-format
 msgid "Success rate"
 msgstr ""
@@ -10656,17 +10650,17 @@ msgstr ""
 msgid "Sum insured"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:383
+#: lib/atlas_web/live/finance_live.ex:375
 #, elixir-autogen, elixir-format
 msgid "Sum of contracted-but-not-yet-collected renewals due before end of year, converted to the report currency. Excludes paused customers."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:236
+#: lib/atlas_web/live/finance_live.ex:228
 #, elixir-autogen, elixir-format
 msgid "Sum of credits booked in the current calendar month, FX-converted to the report currency. The chart breaks down income alongside expenses per calendar month."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:198
+#: lib/atlas_web/live/finance_live.ex:190
 #, elixir-autogen, elixir-format
 msgid "Sum of the latest available balances reported by every synced finance account. When a provider does not report an available balance, Atlas falls back to the account balance."
 msgstr ""
@@ -10745,7 +10739,7 @@ msgstr ""
 #: lib/atlas_web/live/document_live.ex:114
 #: lib/atlas_web/live/documents_live.ex:324
 #: lib/atlas_web/live/errors_live/event_panels.ex:21
-#: lib/atlas_web/live/errors_live/show.ex:410
+#: lib/atlas_web/live/errors_live/show.ex:401
 #: lib/atlas_web/live/moodboard_show_live.ex:382
 #, elixir-autogen, elixir-format
 msgid "Tags"
@@ -10937,7 +10931,7 @@ msgstr ""
 msgid "This chat session has expired."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/show.ex:401
+#: lib/atlas_web/live/errors_live/show.ex:392
 #, elixir-autogen, elixir-format
 msgid "This event has no stack trace. The captured log did not carry crash metadata; if you're reporting it from a Sentry-compatible client, include an exception in the event payload to enable full stack-trace rendering."
 msgstr ""
@@ -10952,7 +10946,7 @@ msgstr ""
 msgid "This is a built-in role that Atlas depends on. It cannot be deleted."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/show.ex:666
+#: lib/atlas_web/live/errors_live/show.ex:657
 #, elixir-autogen, elixir-format
 msgid "This issue has no events in the visible window. It may have aged out of the ClickHouse retention."
 msgstr ""
@@ -10999,7 +10993,7 @@ msgid "This workflow changed. Reload the page before saving a new version."
 msgstr ""
 
 #: lib/atlas_web/live/admin/audit_live.ex:141
-#: lib/atlas_web/live/errors_live/show.ex:622
+#: lib/atlas_web/live/errors_live/show.ex:613
 #, elixir-autogen, elixir-format
 msgid "Time"
 msgstr ""
@@ -11060,7 +11054,7 @@ msgstr ""
 msgid "Token created."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:619
+#: lib/atlas_web/live/admin/inference_profile_live.ex:611
 #, elixir-autogen, elixir-format
 msgid "Token name"
 msgstr ""
@@ -11091,27 +11085,27 @@ msgstr ""
 msgid "Tool result"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:292
+#: lib/atlas_web/live/finance_live.ex:284
 #, elixir-autogen, elixir-format
 msgid "Total available cash"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:156
+#: lib/atlas_web/live/finance_vendor_live.ex:148
 #, elixir-autogen, elixir-format
 msgid "Total extracted invoice spend"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:201
+#: lib/atlas_web/live/overview_live.ex:193
 #, elixir-autogen, elixir-format
 msgid "Total number of Tuist organizations."
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:210
+#: lib/atlas_web/live/overview_live.ex:202
 #, elixir-autogen, elixir-format
 msgid "Total number of Tuist projects across every account."
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:179
+#: lib/atlas_web/live/overview_live.ex:171
 #, elixir-autogen, elixir-format
 msgid "Total number of Tuist user accounts."
 msgstr ""
@@ -11131,12 +11125,12 @@ msgstr ""
 msgid "Track work for yourself or a teammate, with optional due dates."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:402
+#: lib/atlas_web/live/finance_live.ex:394
 #, elixir-autogen, elixir-format
 msgid "Trailing monthly gross expenses minus the monthly equivalent of expected renewal revenue. Atlas floors this at zero when renewals cover expenses."
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:372
+#: lib/atlas_web/live/finance_vendor_live.ex:364
 #, elixir-autogen, elixir-format
 msgid "Transaction"
 msgstr ""
@@ -11146,7 +11140,7 @@ msgstr ""
 msgid "Transactional"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:538
+#: lib/atlas_web/live/finance_live.ex:530
 #, elixir-autogen, elixir-format
 msgid "Transactions"
 msgstr ""
@@ -11156,7 +11150,7 @@ msgstr ""
 msgid "Treatment"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:270
+#: lib/atlas_web/live/errors_live/index.ex:261
 #, elixir-autogen, elixir-format
 msgid "Trend"
 msgstr ""
@@ -11164,8 +11158,8 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.ex:733
 #: lib/atlas_web/live/automation_live.html.heex:392
 #: lib/atlas_web/live/automation_live.html.heex:629
-#: lib/atlas_web/live/automation_live/table.ex:217
-#: lib/atlas_web/live/automation_live/table.ex:251
+#: lib/atlas_web/live/automation_live/table.ex:215
+#: lib/atlas_web/live/automation_live/table.ex:249
 #: lib/atlas_web/live/project_live/alerts.ex:208
 #, elixir-autogen, elixir-format
 msgid "Trigger"
@@ -11178,7 +11172,7 @@ msgstr ""
 
 #: lib/atlas_web/live/automation_live.html.heex:545
 #: lib/atlas_web/live/automation_live.html.heex:849
-#: lib/atlas_web/live/postal_live.ex:613
+#: lib/atlas_web/live/postal_live.ex:614
 #, elixir-autogen, elixir-format
 msgid "Try a different search or filter."
 msgstr ""
@@ -11221,7 +11215,7 @@ msgstr ""
 msgid "Tuist GmbH's responsible tax office is prefilled. Review it only if this request needs a different recipient."
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:282
+#: lib/atlas_web/live/overview_live.ex:274
 #, elixir-autogen, elixir-format
 msgid "Tuist server is not connected."
 msgstr ""
@@ -11233,11 +11227,11 @@ msgstr ""
 
 #: lib/atlas_web/live/admin/roles_live.ex:246
 #: lib/atlas_web/live/automation_live.html.heex:781
-#: lib/atlas_web/live/automation_live/table.ex:165
+#: lib/atlas_web/live/automation_live/table.ex:163
 #: lib/atlas_web/live/document_live.ex:70
 #: lib/atlas_web/live/documents_live.ex:302
 #: lib/atlas_web/live/documents_live.ex:557
-#: lib/atlas_web/live/finance_live.ex:439
+#: lib/atlas_web/live/finance_live.ex:431
 #: lib/atlas_web/live/financings_live.ex:180
 #: lib/atlas_web/live/financings_live.ex:352
 #: lib/atlas_web/live/hardware_show_live.ex:336
@@ -11284,9 +11278,9 @@ msgstr ""
 msgid "Unassigned"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:789
-#: lib/atlas_web/live/overview_live.ex:370
-#: lib/atlas_web/live/overview_live.ex:385
+#: lib/atlas_web/live/acquisition_live.ex:1086
+#: lib/atlas_web/live/overview_live.ex:362
+#: lib/atlas_web/live/overview_live.ex:377
 #, elixir-autogen, elixir-format
 msgid "Unavailable"
 msgstr ""
@@ -11343,8 +11337,8 @@ msgstr ""
 msgid "Unobserved interval"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:597
-#: lib/atlas_web/live/errors_live/show.ex:971
+#: lib/atlas_web/live/errors_live/index.ex:588
+#: lib/atlas_web/live/errors_live/show.ex:962
 #, elixir-autogen, elixir-format
 msgid "Unresolved"
 msgstr ""
@@ -11405,7 +11399,7 @@ msgstr ""
 msgid "Update the headline, status, or working notes."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:471
+#: lib/atlas_web/live/admin/inference_profile_live.ex:463
 #, elixir-autogen, elixir-format
 msgid "Update the upstream provider or model behind this stable profile."
 msgstr ""
@@ -11421,7 +11415,7 @@ msgstr ""
 msgid "Upload a PDF letter."
 msgstr ""
 
-#: lib/atlas_web/live/postal_live.ex:612
+#: lib/atlas_web/live/postal_live.ex:613
 #, elixir-autogen, elixir-format
 msgid "Upload a letter or prepare a tax certificate request from an account to begin."
 msgstr ""
@@ -11456,14 +11450,14 @@ msgstr ""
 
 #: lib/atlas_web/live/admin/inference_live.ex:388
 #: lib/atlas_web/live/admin/inference_profile_live.ex:317
-#: lib/atlas_web/live/admin/inference_profile_live.ex:531
+#: lib/atlas_web/live/admin/inference_profile_live.ex:523
 #, elixir-autogen, elixir-format
 msgid "Upstream model"
 msgstr ""
 
 #: lib/atlas_web/live/admin/inference_live.ex:364
 #: lib/atlas_web/live/admin/inference_profile_live.ex:313
-#: lib/atlas_web/live/admin/inference_profile_live.ex:507
+#: lib/atlas_web/live/admin/inference_profile_live.ex:499
 #, elixir-autogen, elixir-format
 msgid "Upstream provider"
 msgstr ""
@@ -11495,12 +11489,12 @@ msgstr ""
 msgid "Use attach_document_to_insurance_policy from the MCP to link the quote, policy PDF, and AVB."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:421
+#: lib/atlas_web/live/admin/inference_profile_live.ex:419
 #, elixir-autogen, elixir-format
 msgid "Use for Atlas coding"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:431
+#: lib/atlas_web/live/admin/inference_profile_live.ex:427
 #, elixir-autogen, elixir-format
 msgid "Use for Atlas embeddings"
 msgstr ""
@@ -11566,12 +11560,12 @@ msgstr ""
 #: lib/atlas_web/components/layouts/dashboard.html.heex:360
 #: lib/atlas_web/live/admin/users_live.ex:18
 #: lib/atlas_web/live/admin/users_live.ex:85
-#: lib/atlas_web/live/overview_live.ex:175
+#: lib/atlas_web/live/overview_live.ex:167
 #, elixir-autogen, elixir-format
 msgid "Users"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:189
+#: lib/atlas_web/live/overview_live.ex:181
 #, elixir-autogen, elixir-format
 msgid "Users who ran a Tuist command or Xcode build on an average day of the selected range. CI runs carry no user, so they are not counted."
 msgstr ""
@@ -11581,9 +11575,9 @@ msgstr ""
 msgid "Users who sign in to Atlas will appear here."
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:496
-#: lib/atlas_web/live/finance_vendor_live.ex:353
-#: lib/atlas_web/live/finance_vendor_live.ex:656
+#: lib/atlas_web/live/finance_live.ex:488
+#: lib/atlas_web/live/finance_vendor_live.ex:345
+#: lib/atlas_web/live/finance_vendor_live.ex:648
 #: lib/atlas_web/live/hardware_live.ex:289
 #: lib/atlas_web/live/hardware_show_live.ex:231
 #: lib/atlas_web/live/hardware_show_live.ex:288
@@ -11591,31 +11585,31 @@ msgstr ""
 msgid "Vendor"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:766
+#: lib/atlas_web/live/finance_vendor_live.ex:758
 #, elixir-autogen, elixir-format
 msgid "Vendor breakdown"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:166
+#: lib/atlas_web/live/finance_vendor_live.ex:158
 #, elixir-autogen, elixir-format
 msgid "Vendor concentration"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:476
+#: lib/atlas_web/live/finance_live.ex:468
 #, elixir-autogen, elixir-format
 msgid "Vendor invoices"
 msgstr ""
 
-#: lib/atlas_web/live/finance_vendor_live.ex:251
+#: lib/atlas_web/live/finance_vendor_live.ex:243
 #, elixir-autogen, elixir-format
 msgid "Vendor spend"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.html.heex:339
 #: lib/atlas_web/live/automation_live.html.heex:805
-#: lib/atlas_web/live/automation_live/table.ex:168
+#: lib/atlas_web/live/automation_live/table.ex:166
 #: lib/atlas_web/live/errors_live/event_panels.ex:232
-#: lib/atlas_web/live/errors_live/show.ex:581
+#: lib/atlas_web/live/errors_live/show.ex:572
 #, elixir-autogen, elixir-format
 msgid "Version"
 msgstr ""
@@ -11650,7 +11644,7 @@ msgstr ""
 msgid "View conversation"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:532
+#: lib/atlas_web/live/finance_live.ex:524
 #, elixir-autogen, elixir-format
 msgid "View vendor cost analytics"
 msgstr ""
@@ -11681,13 +11675,13 @@ msgid "Waiting"
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:775
-#: lib/atlas_web/live/automation_live/table.ex:245
+#: lib/atlas_web/live/automation_live/table.ex:243
 #, elixir-autogen, elixir-format
 msgid "Waiting for approval"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:609
-#: lib/atlas_web/live/errors_live/show.ex:983
+#: lib/atlas_web/live/errors_live/index.ex:600
+#: lib/atlas_web/live/errors_live/show.ex:974
 #, elixir-autogen, elixir-format
 msgid "Warning"
 msgstr ""
@@ -11710,7 +11704,7 @@ msgid "We could not send your message. Please try again."
 msgstr ""
 
 #: lib/atlas_web/live/automation_live.ex:793
-#: lib/atlas_web/live/automation_live/table.ex:254
+#: lib/atlas_web/live/automation_live/table.ex:252
 #: lib/atlas_web/live/project_live/alerts.ex:256
 #, elixir-autogen, elixir-format
 msgid "Webhook"
@@ -11821,12 +11815,12 @@ msgstr ""
 #: lib/atlas_web/live/automation_live.html.heex:560
 #: lib/atlas_web/live/automation_live.html.heex:638
 #: lib/atlas_web/live/automation_live.html.heex:922
-#: lib/atlas_web/live/automation_live/table.ex:187
-#: lib/atlas_web/live/automation_live/table.ex:197
-#: lib/atlas_web/live/automation_live/table.ex:206
-#: lib/atlas_web/live/automation_live/table.ex:215
-#: lib/atlas_web/live/automation_live/table.ex:287
-#: lib/atlas_web/live/automation_live/table.ex:298
+#: lib/atlas_web/live/automation_live/table.ex:185
+#: lib/atlas_web/live/automation_live/table.ex:195
+#: lib/atlas_web/live/automation_live/table.ex:204
+#: lib/atlas_web/live/automation_live/table.ex:213
+#: lib/atlas_web/live/automation_live/table.ex:285
+#: lib/atlas_web/live/automation_live/table.ex:296
 #, elixir-autogen, elixir-format
 msgid "Workflow"
 msgstr ""
@@ -11860,7 +11854,7 @@ msgstr ""
 
 #: lib/atlas_web/live/admin/roles_live.ex:316
 #: lib/atlas_web/live/automation_live.ex:789
-#: lib/atlas_web/live/automation_live/table.ex:225
+#: lib/atlas_web/live/automation_live/table.ex:223
 #, elixir-autogen, elixir-format
 msgid "Write"
 msgstr ""
@@ -11896,7 +11890,7 @@ msgstr ""
 msgid "Write a reply to the customer"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:233
+#: lib/atlas_web/live/overview_live.ex:225
 #, elixir-autogen, elixir-format
 msgid "Xcode, Bazel and Gradle cache events served within the selected range."
 msgstr ""
@@ -11907,8 +11901,8 @@ msgid "You cannot delete your own account."
 msgstr ""
 
 #: lib/atlas_web/live/errors_live/event.ex:42
-#: lib/atlas_web/live/errors_live/index.ex:452
-#: lib/atlas_web/live/errors_live/show.ex:678
+#: lib/atlas_web/live/errors_live/index.ex:443
+#: lib/atlas_web/live/errors_live/show.ex:669
 #, elixir-autogen, elixir-format
 msgid "You do not have access to errors."
 msgstr ""
@@ -11923,7 +11917,7 @@ msgstr ""
 msgid "You do not have access to that page."
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:401
+#: lib/atlas_web/live/errors_live/index.ex:392
 #, elixir-autogen, elixir-format
 msgid "You do not have permission to change this issue."
 msgstr ""
@@ -12030,7 +12024,7 @@ msgstr ""
 msgid "in last 24h"
 msgstr ""
 
-#: lib/atlas_web/live/errors_live/index.ex:585
+#: lib/atlas_web/live/errors_live/index.ex:576
 #, elixir-autogen, elixir-format
 msgid "just now"
 msgstr ""
@@ -12101,8 +12095,8 @@ msgstr ""
 msgid "security incident contacts extracted from contracts"
 msgstr ""
 
-#: lib/atlas_web/live/finance_live.ex:204
-#: lib/atlas_web/live/finance_live.ex:225
+#: lib/atlas_web/live/finance_live.ex:196
+#: lib/atlas_web/live/finance_live.ex:217
 #: lib/atlas_web/live/finance_live/formatters.ex:200
 #: lib/atlas_web/live/finance_live/formatters.ex:210
 #, elixir-autogen, elixir-format
@@ -12140,13 +12134,13 @@ msgstr ""
 msgid "vs last month · %{amount} expenses"
 msgstr ""
 
-#: lib/atlas_web/live/overview_live.ex:340
+#: lib/atlas_web/live/overview_live.ex:332
 #, elixir-autogen, elixir-format
 msgid "vs prev."
 msgstr ""
 
-#: lib/atlas_web/components/automation_analytics.ex:111
-#: lib/atlas_web/live/acquisition_live.ex:777
+#: lib/atlas_web/components/automation_analytics.ex:105
+#: lib/atlas_web/live/acquisition_live.ex:1074
 #, elixir-autogen, elixir-format
 msgid "vs previous %{days} days"
 msgstr ""
@@ -12157,23 +12151,23 @@ msgid "with self-hosted deployments"
 msgstr ""
 
 #: lib/atlas_web/components/layouts/dashboard.html.heex:50
-#: lib/atlas_web/live/admin/inference_helpers.ex:161
-#: lib/atlas_web/live/admin/inference_helpers.ex:172
+#: lib/atlas_web/live/admin/inference_helpers.ex:157
+#: lib/atlas_web/live/admin/inference_helpers.ex:168
 #, elixir-autogen, elixir-format
 msgid "Orbit"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:778
+#: lib/atlas_web/live/admin/inference_profile_live.ex:770
 #, elixir-autogen, elixir-format
 msgid "Profile is no longer used for Orbit."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:774
+#: lib/atlas_web/live/admin/inference_profile_live.ex:766
 #, elixir-autogen, elixir-format
 msgid "Profile will be used for Orbit."
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:441
+#: lib/atlas_web/live/admin/inference_profile_live.ex:435
 #, elixir-autogen, elixir-format
 msgid "Use for Orbit"
 msgstr ""
@@ -12517,7 +12511,7 @@ msgstr ""
 msgid "Search: %{query}"
 msgstr ""
 
-#: lib/atlas_web/live/admin/inference_profile_live.ex:662
+#: lib/atlas_web/live/admin/inference_profile_live.ex:654
 #, elixir-autogen, elixir-format
 msgid "%{profile} · Inference"
 msgstr ""
@@ -13009,6 +13003,7 @@ msgstr ""
 msgid "Format"
 msgstr ""
 
+#: lib/atlas_web/live/acquisition_live.ex:669
 #: lib/atlas_web/live/social_performance_live.ex:210
 #, elixir-autogen, elixir-format
 msgid "Impressions"
@@ -13429,255 +13424,244 @@ msgstr ""
 msgid "View on X"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:396
-#: lib/atlas_web/live/acquisition_live.ex:448
-#: lib/atlas_web/live/acquisition_live.ex:699
-#: lib/atlas_web/live/acquisition_live.ex:729
-#: lib/atlas_web/live/acquisition_live/tables.ex:196
-#: lib/atlas_web/live/acquisition_live/tables.ex:211
+#: lib/atlas_web/live/acquisition_live.ex:437
+#: lib/atlas_web/live/acquisition_live.ex:496
+#: lib/atlas_web/live/acquisition_live.ex:996
+#: lib/atlas_web/live/acquisition_live.ex:1026
+#: lib/atlas_web/live/acquisition_live/tables.ex:194
+#: lib/atlas_web/live/acquisition_live/tables.ex:209
 #, elixir-autogen, elixir-format
 msgid "Ad"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:497
+#: lib/atlas_web/live/acquisition_live.ex:546
 #, elixir-autogen, elixir-format
 msgid "Ads"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:235
-#: lib/atlas_web/live/acquisition_live.ex:241
+#: lib/atlas_web/live/acquisition_live.ex:283
+#: lib/atlas_web/live/acquisition_live.ex:289
 #, elixir-autogen, elixir-format
 msgid "Any"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:784
+#: lib/atlas_web/live/acquisition_live.ex:1081
 #, elixir-autogen, elixir-format
 msgid "Atlas reads the funnel from the Tuist server, which is not reachable from this environment."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:793
+#: lib/atlas_web/live/acquisition_live.ex:1090
 #, elixir-autogen, elixir-format
 msgid "Attributed signups"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:393
-#: lib/atlas_web/live/acquisition_live.ex:447
-#: lib/atlas_web/live/acquisition_live.ex:491
-#: lib/atlas_web/live/acquisition_live.ex:543
-#: lib/atlas_web/live/acquisition_live.ex:696
-#: lib/atlas_web/live/acquisition_live/tables.ex:160
-#: lib/atlas_web/live/acquisition_live/tables.ex:195
-#: lib/atlas_web/live/acquisition_live/tables.ex:210
+#: lib/atlas_web/live/acquisition_live.ex:434
+#: lib/atlas_web/live/acquisition_live.ex:495
+#: lib/atlas_web/live/acquisition_live.ex:540
+#: lib/atlas_web/live/acquisition_live.ex:599
+#: lib/atlas_web/live/acquisition_live.ex:993
+#: lib/atlas_web/live/acquisition_live/tables.ex:158
+#: lib/atlas_web/live/acquisition_live/tables.ex:193
+#: lib/atlas_web/live/acquisition_live/tables.ex:208
 #, elixir-autogen, elixir-format
 msgid "Campaign"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:791
+#: lib/atlas_web/live/acquisition_live.ex:1088
 #, elixir-autogen, elixir-format
 msgid "Campaign landings"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:206
+#: lib/atlas_web/live/acquisition_live.ex:245
 #, elixir-autogen, elixir-format
 msgid "Campaigns"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:213
+#: lib/atlas_web/live/acquisition_live.ex:44
+#: lib/atlas_web/live/acquisition_live.ex:162
+#: lib/atlas_web/live/acquisition_live.ex:256
 #, elixir-autogen, elixir-format
 msgid "Channels"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:587
-#: lib/atlas_web/live/acquisition_live/tables.ex:159
-#: lib/atlas_web/live/acquisition_live/tables.ex:170
+#: lib/atlas_web/live/acquisition_live/tables.ex:157
+#: lib/atlas_web/live/acquisition_live/tables.ex:168
 #, elixir-autogen, elixir-format
 msgid "Customer rate"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:420
-#: lib/atlas_web/live/acquisition_live.ex:451
-#: lib/atlas_web/live/acquisition_live.ex:521
-#: lib/atlas_web/live/acquisition_live.ex:546
-#: lib/atlas_web/live/acquisition_live.ex:794
-#: lib/atlas_web/live/acquisition_live/tables.ex:157
-#: lib/atlas_web/live/acquisition_live/tables.ex:168
+#: lib/atlas_web/live/acquisition_live/tables.ex:155
+#: lib/atlas_web/live/acquisition_live/tables.ex:166
 #, elixir-autogen, elixir-format
 msgid "Customers"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:822
+#: lib/atlas_web/live/acquisition_live.ex:1119
 #, elixir-autogen, elixir-format
 msgid "Direct or unknown"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:197
+#: lib/atlas_web/live/acquisition_live.ex:234
 #, elixir-autogen, elixir-format
 msgid "Effectiveness"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:162
+#: lib/atlas_web/live/acquisition_live.ex:192
 #, elixir-autogen, elixir-format
 msgid "Funnel"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:401
-#: lib/atlas_web/live/acquisition_live.ex:449
-#: lib/atlas_web/live/acquisition_live.ex:502
-#: lib/atlas_web/live/acquisition_live.ex:544
-#: lib/atlas_web/live/acquisition_live/tables.ex:156
-#: lib/atlas_web/live/acquisition_live/tables.ex:167
+#: lib/atlas_web/live/acquisition_live.ex:442
+#: lib/atlas_web/live/acquisition_live.ex:497
+#: lib/atlas_web/live/acquisition_live.ex:551
+#: lib/atlas_web/live/acquisition_live.ex:600
+#: lib/atlas_web/live/acquisition_live.ex:730
+#: lib/atlas_web/live/acquisition_live/tables.ex:154
+#: lib/atlas_web/live/acquisition_live/tables.ex:165
 #, elixir-autogen, elixir-format
 msgid "Landings"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:588
-#, elixir-autogen, elixir-format
-msgid "Landings per customer"
-msgstr ""
-
-#: lib/atlas_web/live/acquisition_live.ex:534
+#: lib/atlas_web/live/acquisition_live.ex:583
 #, elixir-autogen, elixir-format
 msgid "Links tagged with utm_campaign show up here, each with its own page."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:589
+#: lib/atlas_web/live/acquisition_live.ex:886
 #, elixir-autogen, elixir-format
 msgid "Median days to subscribe"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live/tables.ex:194
+#: lib/atlas_web/live/acquisition_live/tables.ex:192
 #, elixir-autogen, elixir-format
 msgid "Medium"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:780
+#: lib/atlas_web/live/acquisition_live.ex:1077
 #, elixir-autogen, elixir-format
 msgid "No data in this range"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:533
+#: lib/atlas_web/live/acquisition_live.ex:582
 #, elixir-autogen, elixir-format
 msgid "No matching campaigns"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:432
+#: lib/atlas_web/live/acquisition_live.ex:473
 #, elixir-autogen, elixir-format
 msgid "No matching landings or signups"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:705
+#: lib/atlas_web/live/acquisition_live.ex:1002
 #, elixir-autogen, elixir-format
 msgid "No matching paying subscriptions"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:745
-#: lib/atlas_web/live/acquisition_live/tables.ex:207
+#: lib/atlas_web/live/acquisition_live.ex:1042
+#: lib/atlas_web/live/acquisition_live/tables.ex:205
 #, elixir-autogen, elixir-format
 msgid "Past due"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:669
-#: lib/atlas_web/live/acquisition_live.ex:727
-#: lib/atlas_web/live/acquisition_live/tables.ex:180
-#: lib/atlas_web/live/acquisition_live/tables.ex:201
+#: lib/atlas_web/live/acquisition_live.ex:966
+#: lib/atlas_web/live/acquisition_live.ex:1024
+#: lib/atlas_web/live/acquisition_live/tables.ex:178
+#: lib/atlas_web/live/acquisition_live/tables.ex:199
 #, elixir-autogen, elixir-format
 msgid "Plan"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:592
+#: lib/atlas_web/live/acquisition_live.ex:889
 #, elixir-autogen, elixir-format
 msgid "Plans"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:707
+#: lib/atlas_web/live/acquisition_live.ex:1004
 #, elixir-autogen, elixir-format
 msgid "Pro and Enterprise subscriptions of the range's signups show up here with their ad."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live/tables.ex:178
+#: lib/atlas_web/live/acquisition_live.ex:813
+#: lib/atlas_web/live/acquisition_live/tables.ex:176
 #, elixir-autogen, elixir-format
 msgid "Signed up"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:666
+#: lib/atlas_web/live/acquisition_live.ex:963
 #, elixir-autogen, elixir-format
 msgid "Signed up %{date}"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:586
-#: lib/atlas_web/live/acquisition_live/tables.ex:158
-#: lib/atlas_web/live/acquisition_live/tables.ex:169
+#: lib/atlas_web/live/acquisition_live.ex:883
+#: lib/atlas_web/live/acquisition_live/tables.ex:156
+#: lib/atlas_web/live/acquisition_live/tables.ex:167
 #, elixir-autogen, elixir-format
 msgid "Signup rate"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:409
 #: lib/atlas_web/live/acquisition_live.ex:450
-#: lib/atlas_web/live/acquisition_live.ex:510
-#: lib/atlas_web/live/acquisition_live.ex:545
-#: lib/atlas_web/live/acquisition_live.ex:792
-#: lib/atlas_web/live/acquisition_live/tables.ex:155
-#: lib/atlas_web/live/acquisition_live/tables.ex:166
+#: lib/atlas_web/live/acquisition_live.ex:498
+#: lib/atlas_web/live/acquisition_live.ex:559
+#: lib/atlas_web/live/acquisition_live.ex:601
+#: lib/atlas_web/live/acquisition_live.ex:733
+#: lib/atlas_web/live/acquisition_live.ex:1089
+#: lib/atlas_web/live/acquisition_live/tables.ex:153
+#: lib/atlas_web/live/acquisition_live/tables.ex:164
 #, elixir-autogen, elixir-format
 msgid "Signups"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:813
-#, elixir-autogen, elixir-format
-msgid "Signups from the selected range whose account, or an organization they administer, now pays for Pro or Enterprise."
-msgstr ""
-
-#: lib/atlas_web/live/acquisition_live.ex:807
+#: lib/atlas_web/live/acquisition_live.ex:1104
 #, elixir-autogen, elixir-format
 msgid "Signups whose visit to the sign-up page carried a campaign, or came from another site. The first touch counts."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:236
+#: lib/atlas_web/live/acquisition_live.ex:284
 #, elixir-autogen, elixir-format
 msgid "Source:"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:213
+#: lib/atlas_web/live/acquisition_live.ex:256
 #, elixir-autogen, elixir-format
 msgid "Sources and ads"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:280
+#: lib/atlas_web/live/acquisition_live.ex:320
 #, elixir-autogen, elixir-format
 msgid "Sources: %{sources}"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:222
+#: lib/atlas_web/live/acquisition_live.ex:267
 #, elixir-autogen, elixir-format
 msgid "Subscriptions"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:786
+#: lib/atlas_web/live/acquisition_live.ex:1083
 #, elixir-autogen, elixir-format
 msgid "The Tuist server could not measure the funnel. Try again later."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:591
+#: lib/atlas_web/live/acquisition_live.ex:888
 #, elixir-autogen, elixir-format
 msgid "Top ad"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:590
+#: lib/atlas_web/live/acquisition_live.ex:887
 #, elixir-autogen, elixir-format
 msgid "Top source"
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:434
+#: lib/atlas_web/live/acquisition_live.ex:475
 #, elixir-autogen, elixir-format
 msgid "Visits from links tagged with utm_source (or ref) and signups that came from them show up here."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:797
+#: lib/atlas_web/live/acquisition_live.ex:1094
 #, elixir-autogen, elixir-format
 msgid "Visits that arrived from a link tagged with utm_source (or ref) on another site."
 msgstr ""
 
-#: lib/atlas_web/live/acquisition_live.ex:801
+#: lib/atlas_web/live/acquisition_live.ex:1098
 #, elixir-autogen, elixir-format
 msgid "People who signed up on their own in the selected range, attributed or not. Teammates joining an existing organization don't count."
 msgstr ""
@@ -13685,4 +13669,271 @@ msgstr ""
 #: lib/atlas_web/live/social_publishing_live.ex:660
 #, elixir-autogen, elixir-format
 msgid "Atlas has no verified copy of this post's media. Upload it again before approving."
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:678
+#, elixir-autogen, elixir-format
+msgid "CPC"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:675
+#, elixir-autogen, elixir-format
+msgid "CTR"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:819
+#, elixir-autogen, elixir-format
+msgid "Current subscriptions"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:666
+#, elixir-autogen, elixir-format
+msgid "Gross spend"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:806
+#, elixir-autogen, elixir-format
+msgid "Payment evidence"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:672
+#, elixir-autogen, elixir-format
+msgid "Platform clicks"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:662
+#: lib/atlas_web/live/acquisition_live.ex:726
+#, elixir-autogen, elixir-format
+msgid "Unmapped campaign"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:1110
+#, elixir-autogen, elixir-format
+msgid "Accounts of the selected range's signups, or organizations they administer, now on active/past-due Pro or Enterprise. This is subscription eligibility, not payment evidence."
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:884
+#, elixir-autogen, elixir-format
+msgid "Current paid-plan account rate"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:885
+#, elixir-autogen, elixir-format
+msgid "Landings per paid-plan account"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:461
+#: lib/atlas_web/live/acquisition_live.ex:499
+#: lib/atlas_web/live/acquisition_live.ex:570
+#: lib/atlas_web/live/acquisition_live.ex:602
+#: lib/atlas_web/live/acquisition_live.ex:1091
+#, elixir-autogen, elixir-format
+msgid "Paid-plan accounts"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:751
+#, elixir-autogen, elixir-format
+msgid "A mapped platform report and attributed signups are needed to calculate costs."
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:708
+#, elixir-autogen, elixir-format
+msgid "Acquisition costs"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:646
+#, elixir-autogen, elixir-format
+msgid "Advertising delivery"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:860
+#, elixir-autogen, elixir-format
+msgid "By first settlement date"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:859
+#, elixir-autogen, elixir-format
+msgid "By signup cohort"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:660
+#: lib/atlas_web/live/acquisition_live.ex:724
+#, elixir-autogen, elixir-format
+msgid "Campaign / ad"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:714
+#, elixir-autogen, elixir-format
+msgid "Clicks are not landing events. Costs need complete reported days and an unambiguous URL mapping; – means unavailable."
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:734
+#, elixir-autogen, elixir-format
+msgid "Cost / signup"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:864
+#, elixir-autogen, elixir-format
+msgid "Excluded from acquisition"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:874
+#, elixir-autogen, elixir-format
+msgid "Existing customer"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:863
+#, elixir-autogen, elixir-format
+msgid "Existing customers"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:737
+#: lib/atlas_web/live/acquisition_live.ex:873
+#, elixir-autogen, elixir-format
+msgid "First paid"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:792
+#, elixir-autogen, elixir-format
+msgid "First paid means a positive settled invoice, not subscription creation. Counts are lower bounds with partial payment coverage."
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:816
+#, elixir-autogen, elixir-format
+msgid "First settlement"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:859
+#, elixir-autogen, elixir-format
+msgid "First-paid accounts"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:848
+#, elixir-autogen, elixir-format
+msgid "Last refreshed · UTC"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:827
+#, elixir-autogen, elixir-format
+msgid "Missing, stale, Enterprise and offline histories are unknown, not unpaid."
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:749
+#, elixir-autogen, elixir-format
+msgid "No acquisition costs available"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:825
+#, elixir-autogen, elixir-format
+msgid "No payment evidence for this selection"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:697
+#, elixir-autogen, elixir-format
+msgid "No platform report"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:875
+#, elixir-autogen, elixir-format
+msgid "Not paid"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:860
+#, elixir-autogen, elixir-format
+msgid "Paid in period"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:767
+#, elixir-autogen, elixir-format
+msgid "Paid upgrades"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:852
+#, elixir-autogen, elixir-format
+msgid "Partial days · costs unavailable"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:871
+#, elixir-autogen, elixir-format
+msgid "Partial payment coverage"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:870
+#, elixir-autogen, elixir-format
+msgid "Payment coverage complete"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:872
+#, elixir-autogen, elixir-format
+msgid "Payment coverage unavailable"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:862
+#, elixir-autogen, elixir-format
+msgid "Payment evidence unavailable"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:839
+#, elixir-autogen, elixir-format
+msgid "Platform / account"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:846
+#, elixir-autogen, elixir-format
+msgid "Platform ad IDs"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:845
+#, elixir-autogen, elixir-format
+msgid "Platform campaign IDs"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:650
+#, elixir-autogen, elixir-format
+msgid "Provisional · UTC"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:849
+#, elixir-autogen, elixir-format
+msgid "Reporting coverage"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:851
+#, elixir-autogen, elixir-format
+msgid "Selected days reported"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:658
+#, elixir-autogen, elixir-format
+msgid "Show reporting details and attribution limits"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:699
+#, elixir-autogen, elixir-format
+msgid "Spend and clicks are unavailable, not zero. Reports are collected through the read-only Ads API."
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:840
+#, elixir-autogen, elixir-format
+msgid "URL mapping"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:847
+#, elixir-autogen, elixir-format
+msgid "UTC period · end exclusive"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:861
+#, elixir-autogen, elixir-format
+msgid "Unknown history"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:843
+#, elixir-autogen, elixir-format
+msgid "Unmapped"
+msgstr ""
+
+#: lib/atlas_web/live/acquisition_live.ex:150
+#, elixir-autogen, elixir-format
+msgid "Acquisition pages"
 msgstr ""

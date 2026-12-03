@@ -1035,6 +1035,12 @@ page's campaign parameters along links within the site.
   provider identity, and then expire. The row lives as long as the user and
   cascades on user deletion. Export with `SELECT source, medium, campaign,
   content, term, inserted_at FROM signup_attributions WHERE user_id = $1`.
+- Atlas payment evidence: Atlas joins attributed account owners to the exact
+  `accounts.customer_id` and keeps a minimal read-only Stripe invoice-history
+  snapshot in `acquisition_paid_histories`. Include this account-linked copy
+  in export/erasure using [Atlas's data inventory](../atlas/data-export.md#social-post-performance).
+  The six-hourly successful source refresh prunes snapshots with no remaining
+  attributed owner. This adds no Tuist table or advertising-platform conversion upload.
 - Campaign landings (`marketing_landings`, ClickHouse): one row per visit that
   arrived on a marketing or documentation page from a campaign link on another
   site or app (no `Referer` from this site), holding the campaign fields, the

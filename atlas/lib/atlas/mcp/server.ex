@@ -141,6 +141,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.GenerateOutreachNextStep
   alias Atlas.MCP.Tools.GetAccount
   alias Atlas.MCP.Tools.GetAccountFeatureUsage
+  alias Atlas.MCP.Tools.GetAcquisitionCollectionStatus
   alias Atlas.MCP.Tools.GetAsset
   alias Atlas.MCP.Tools.GetAssetBookValue
   alias Atlas.MCP.Tools.GetAuditActivity
@@ -345,6 +346,7 @@ defmodule Atlas.MCP.Server do
   alias Atlas.MCP.Tools.SetPOCContext
   alias Atlas.MCP.Tools.StartChatGPTProviderLogin
   alias Atlas.MCP.Tools.SuggestMoodboardResource
+  alias Atlas.MCP.Tools.SyncAcquisitionData
   alias Atlas.MCP.Tools.SyncPublicHolidays
   alias Atlas.MCP.Tools.SyncSocialPosts
   alias Atlas.MCP.Tools.TerminateFinancing
@@ -575,6 +577,7 @@ defmodule Atlas.MCP.Server do
     TerminateFinancing
   ]
   @admin_write_tools [
+    SyncAcquisitionData,
     CreateMCPServer,
     DeleteMCPServer,
     CreateTimeOffLocation,
@@ -585,6 +588,7 @@ defmodule Atlas.MCP.Server do
     SyncPublicHolidays
   ]
   @admin_tools [
+    SyncAcquisitionData,
     CreateTimeOffLocation,
     AssignTimeOffLocation,
     AddPublicHoliday,
@@ -665,6 +669,8 @@ defmodule Atlas.MCP.Server do
                     Automation.signal_operation?(operation.operation),
                     do: operation.tool
   @static_tools [
+    GetAcquisitionCollectionStatus,
+    SyncAcquisitionData,
     GetMCPConnectionStatus,
     GetMyProfile,
     UpdateMyProfile,

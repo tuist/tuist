@@ -17,6 +17,9 @@ defmodule Atlas.GTM.AdSpendTest do
     Map.merge(
       %{
         "readable_time" => day,
+        "timezone" => "Etc/UTC",
+        "start_time" => day |> Date.from_iso8601!() |> DateTime.new!(~T[00:00:00]) |> DateTime.to_unix(),
+        "end_time" => day |> Date.from_iso8601!() |> Date.add(1) |> DateTime.new!(~T[00:00:00]) |> DateTime.to_unix(),
         "campaign_id" => "cmpn_1",
         "campaign_name" => ctx.campaign,
         "ad_id" => ctx.ad,
@@ -30,18 +33,20 @@ defmodule Atlas.GTM.AdSpendTest do
   end
 
   defp stub_api(pages) do
-    {:ok, agent} = Agent.start_link(fn -> pages end)
+    agent = start_supervised!({Agent, fn -> pages end}, id: make_ref())
 
     stub(Req, :request, fn opts ->
       assert opts[:auth] == {:bearer, "ads-key"}
 
       case opts[:url] do
         "https://api.ads.openai.com/v1/ad_account" ->
-          {:ok, %Req.Response{status: 200, body: %{"currency_code" => "EUR"}}}
+          {:ok, %Req.Response{status: 200, body: %{"id" => "adacct_test", "currency_code" => "EUR"}}}
 
         "https://api.ads.openai.com/v1/ad_account/insights" ->
           assert {:aggregation_level, "ad"} in opts[:params]
           assert {:"fields[]", "ad.spend"} in opts[:params]
+          assert length(Keyword.get_values(opts[:params], :after)) <= 1
+          assert JSON.decode!(opts[:params][:"time_ranges[]"])["timezone"] == "Etc/UTC"
           [page | rest] = Agent.get(agent, & &1)
           Agent.update(agent, fn _ -> rest end)
           {:ok, %Req.Response{status: 200, body: page}}
@@ -52,6 +57,7 @@ defmodule Atlas.GTM.AdSpendTest do
   test "stores ad-level daily spend across pages and replaces days that settle later", ctx do
     stub_api([
       %{"data" => [row(ctx, "2026-12-02", 41.5)], "has_more" => true, "last_id" => "c1"},
+      %{"data" => [], "has_more" => true, "last_id" => "c2"},
       %{"data" => [row(ctx, "2026-12-03", 0)], "has_more" => false}
     ])
 
@@ -65,13 +71,8 @@ defmodule Atlas.GTM.AdSpendTest do
     assert [%{day: ~D[2026-12-02], currency: "EUR"}, %{day: ~D[2026-12-03], clicks: 20}] = days
     assert Decimal.equal?(List.last(days).spend, Decimal.new("18.25"))
 
-    assert %{spend: spend, clicks: 32, currencies: ["EUR"], last_day: ~D[2026-12-03], ads: [%{ad: "runners-image"}]} =
-             AdSpend.for_campaign(ctx.campaign, {~D[2026-12-01], ~D[2026-12-03]})
-
-    assert Decimal.equal?(spend, Decimal.new("59.75"))
-    # Days outside the range are left out.
-    assert %{clicks: 12} = AdSpend.for_campaign(ctx.campaign, {~D[2026-12-02], ~D[2026-12-02]})
-    assert AdSpend.for_campaign("never-ran-#{ctx.ad}", {~D[2026-12-01], ~D[2026-12-03]}) == nil
+    assert Decimal.equal?(hd(days).spend, Decimal.new("41.5"))
+    assert Enum.all?(days, &(&1.account_id == "adacct_test" and &1.reporting_timezone == "Etc/UTC"))
   end
 
   test "does nothing without an API key" do
@@ -80,9 +81,19 @@ defmodule Atlas.GTM.AdSpendTest do
     assert {:error, :not_configured} = AdSpend.sync()
   end
 
+  test "missing metrics or pagination evidence cannot replace known spend", ctx do
+    stub_api([%{"data" => [row(ctx, "2026-12-03", 12)], "has_more" => false}])
+    assert {:ok, 1} = AdSpend.sync(~D[2026-12-03])
+    stub_api([%{"data" => [row(ctx, "2026-12-03", nil)], "has_more" => false}])
+    assert {:error, :incomplete_metrics} = AdSpend.sync(~D[2026-12-03])
+    stub_api([%{"data" => [row(ctx, "2026-12-03", 0)], "has_more" => true}])
+    assert {:error, :incomplete_pagination} = AdSpend.sync(~D[2026-12-03])
+    assert Decimal.equal?(Repo.one!(from d in AdSpendDay, where: d.ad_id == ^ctx.ad).spend, 12)
+  end
+
   test "reports an API failure without storing anything", ctx do
     stub(Req, :request, fn _ -> {:ok, %Req.Response{status: 401, body: %{}}} end)
     assert {:error, {:http, 401}} = AdSpend.sync()
-    assert AdSpend.for_campaign(ctx.campaign, {~D[2026-11-01], ~D[2026-12-31]}) == nil
+    refute Repo.exists?(from d in AdSpendDay, where: d.ad_id == ^ctx.ad)
   end
 end

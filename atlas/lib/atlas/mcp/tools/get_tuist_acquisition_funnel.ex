@@ -38,7 +38,8 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
         "campaigns",
         "effectiveness",
         "series",
-        "granularity"
+        "granularity",
+        "performance"
       ],
       "properties" => %{
         "totals" => %{"type" => "object"},
@@ -50,11 +51,11 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
         "channels" => %{"type" => "array", "items" => %{"type" => "object"}},
         "series" => %{"type" => "array", "items" => %{"type" => "object"}},
         "granularity" => %{"type" => "string", "enum" => ["day", "week", "month"]},
-        "spend" => %{"type" => ["object", "null"]}
+        "performance" => %{"type" => "object"}
       }
     }
 
-  alias Atlas.GTM.AdSpend
+  alias Atlas.GTM.AcquisitionPerformance
   alias Atlas.MCP.Tools.TuistPostgres
   alias Atlas.TuistAcquisition
 
@@ -74,10 +75,15 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
       "customer_rate, landings_per_customer, median and mean days from sign-up to subscription, plan mix, active " <>
       "dates, top source and ad), subscriptions (each paying Pro or Enterprise subscription of the " <>
       "range's signups with its account, plan, status and dates and the source, campaign and ad its signup came " <>
-      "from, to tie revenue to an ad; all of them, newest first), and a series bucketed by day, week or month. Pass campaign to evaluate one campaign, and compare it with " <>
-      "previous_totals or another range. With campaign, spend holds the ad platform's spend, impressions and clicks " <>
-      "for that campaign in the range (ChatGPT ads, synced every six hours, days in the ad account's time zone, " <>
-      "recent days still settling), per ad, with cost per landing and per signup; null when no spend was recorded. Read-only."
+      "from; subscription dates are not payment or revenue evidence), and a series bucketed by day, week or month. " <>
+      "performance separately reports ChatGPT delivery by account, currency and explicitly mapped URL channel, in UTC, " <>
+      "synced through the read-only OpenAI Ads API every six hours. It includes gross spend, impressions, platform clicks, " <>
+      "CTR/CPC, freshness, coverage and supported cost-per-signup/acquisition metrics. Clicks are not landing events. " <>
+      "performance.paid uses complete Stripe invoice-history observations keyed by Tuist Stripe customer IDs: first paid " <>
+      "means the earliest positive invoice settlement paid_at, not subscription creation. It separates signup cohorts, " <>
+      "upgrade dates, prior customers, current subscription status and unknown/offline/stale payment history. Missing " <>
+      "metrics are null, not zero; verified counts are lower bounds when coverage is partial. No revenue or payback. Read-only. " <>
+      "Use get_acquisition_collection_status for configuration/mappings and sync_acquisition_data for a permission-gated refresh or backfill."
   end
 
   def execute(_conn, args) do
@@ -85,7 +91,10 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
          {:ok, range} <- range(args),
          {:ok, funnel} <-
            TuistAcquisition.funnel(range, source: source(args), campaign: campaign(args), site: site(args)) do
-      {:ok, Map.put(serialize(funnel), "spend", spend(campaign(args), range, funnel.totals))}
+      performance =
+        AcquisitionPerformance.report(range, funnel, source: source(args), campaign: campaign(args), site: site(args))
+
+      {:ok, Map.put(serialize(funnel), "performance", json_value(performance))}
     else
       {:error, :not_configured} -> {:error, "The Tuist server is not reachable from this environment."}
       {:error, reason} when is_binary(reason) -> {:error, reason}
@@ -115,40 +124,7 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnel do
   defp campaign(%{"campaign" => campaign}) when is_binary(campaign) and campaign != "", do: campaign
   defp campaign(_args), do: nil
 
-  defp spend(nil, _range, _totals), do: nil
-
-  defp spend(campaign, range, totals) do
-    case AdSpend.for_campaign(campaign, range) do
-      nil ->
-        nil
-
-      spend ->
-        %{
-          "currencies" => spend.currencies,
-          "spend" => Decimal.to_float(spend.spend),
-          "impressions" => spend.impressions,
-          "clicks" => spend.clicks,
-          "last_day" => spend.last_day && Date.to_iso8601(spend.last_day),
-          "cost_per_landing" => cost(spend.spend, totals.landings),
-          "cost_per_signup" => cost(spend.spend, totals.attributed_signups),
-          "ads" =>
-            Enum.map(spend.ads, fn ad ->
-              %{
-                "platform" => ad.platform,
-                "ad" => ad.ad,
-                "currency" => ad.currency,
-                "spend" => Decimal.to_float(ad.spend),
-                "impressions" => ad.impressions,
-                "clicks" => ad.clicks
-              }
-            end)
-        }
-    end
-  end
-
-  defp cost(_spend, 0), do: nil
-  defp cost(spend, count), do: spend |> Decimal.div(count) |> Decimal.round(2) |> Decimal.to_float()
-
+  defp json_value(%DateTime{} = datetime), do: DateTime.to_iso8601(datetime)
   defp json_value(%Date{} = date), do: Date.to_iso8601(date)
 
   defp json_value(value) when is_map(value),
