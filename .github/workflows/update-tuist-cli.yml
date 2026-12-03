@@ -13,7 +13,10 @@ name: Update Tuist CLI
 
 on:
   schedule:
-    - cron: "0 * * * *"
+    # Daily, before the European work day: every push to the PR reruns the
+    # full macOS CI (tuist/tuist Tests, CLI, Luft), and an hourly bump chasing
+    # each main canary made this branch the largest macOS consumer outside main.
+    - cron: "0 4 * * *"
   workflow_dispatch:
 
 permissions:
