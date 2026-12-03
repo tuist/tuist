@@ -128,8 +128,8 @@ defmodule LuftServer.Threads.HostTest do
                  default_meta: "http://json-schema.org/draft-07/schema#"
                )
 
-      # ChatGPT refuses the whole request when any array schema lacks items.
-      assert arrays_without_items(tool["parameters"]) == [], tool["name"]
+      # ChatGPT refuses the whole request over one unsupported tool schema.
+      assert unportable_schemas(tool["parameters"]) == [], tool["name"]
     end
 
     for name <-
@@ -454,15 +454,22 @@ defmodule LuftServer.Threads.HostTest do
     end
   end
 
-  defp arrays_without_items(%{} = schema) do
+  # Subschemas the ChatGPT tool validator may refuse: no type, const, nested
+  # enum values or arrays without items. Walks schema positions only, so
+  # property names such as "type" are not mistaken for keywords.
+  defp unportable_schemas(%{} = schema) do
     own =
-      if schema["type"] == "array" and not Map.has_key?(schema, "items"), do: [schema], else: []
+      if (is_nil(schema["type"]) and is_nil(schema["anyOf"])) or Map.has_key?(schema, "const") or
+           Enum.any?(schema["enum"] || [], &(is_map(&1) or is_list(&1))) or
+           (schema["type"] == "array" and not is_map(schema["items"])),
+         do: [schema],
+         else: []
 
-    own ++ Enum.flat_map(Map.values(schema), &arrays_without_items/1)
+    nested =
+      Map.values(schema["properties"] || %{}) ++
+        (schema["anyOf"] || []) ++
+        Enum.filter([schema["items"], schema["additionalProperties"]], &is_map/1)
+
+    own ++ Enum.flat_map(nested, &unportable_schemas/1)
   end
-
-  defp arrays_without_items(list) when is_list(list),
-    do: Enum.flat_map(list, &arrays_without_items/1)
-
-  defp arrays_without_items(_), do: []
 end
