@@ -27,6 +27,7 @@ if config_env() == :prod do
   end
 
   public_url = System.get_env("PUBLIC_URL", "https://luft.work")
+  secret_key_base = fetch!.("SECRET_KEY_BASE")
   %URI{host: host} = URI.parse(public_url)
 
   config :luft_server, LuftServer.Repo,
@@ -39,9 +40,11 @@ if config_env() == :prod do
       ip: {0, 0, 0, 0, 0, 0, 0, 0},
       port: String.to_integer(System.get_env("PORT") || "8080")
     ],
-    secret_key_base: fetch!.("SECRET_KEY_BASE")
+    secret_key_base: secret_key_base
 
   config :luft_server,
+    # `LuftServer.Secrets`: the same value, read by the domain without the endpoint.
+    secret_key_base: secret_key_base,
     tuist_issuer: System.get_env("TUIST_URL", "https://tuist.dev"),
     public_url: public_url,
     oauth_client_id: fetch!.("LUFT_SERVER_OAUTH_CLIENT_ID"),

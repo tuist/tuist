@@ -75,9 +75,7 @@ defmodule LuftServer.Agents.SessionStore do
   defp decrypt(_), do: raise(ArgumentError, "invalid agent session ciphertext")
 
   defp key do
-    secret = Application.fetch_env!(:luft_server, LuftServerWeb.Endpoint)[:secret_key_base]
-
-    KeyGenerator.generate(secret, "luft agent session journals v1",
+    KeyGenerator.generate(LuftServer.Secrets.key_base(), "luft agent session journals v1",
       length: 32,
       cache: Plug.Crypto.Keys
     )

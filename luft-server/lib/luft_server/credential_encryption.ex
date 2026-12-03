@@ -29,10 +29,6 @@ defmodule LuftServer.CredentialEncryption do
 
   defp secrets do
     Application.get_env(:luft_server, :credential_encryption_keys, []) ++
-      [
-        :luft_server
-        |> Application.fetch_env!(LuftServerWeb.Endpoint)
-        |> Keyword.fetch!(:secret_key_base)
-      ]
+      [LuftServer.Secrets.key_base()]
   end
 end

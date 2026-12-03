@@ -10,9 +10,13 @@ config :luft_server, LuftServer.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2
 
+secret_key_base = "test_secret_key_base_only_for_tests____________________________________"
+
+config :luft_server, secret_key_base: secret_key_base
+
 config :luft_server, LuftServerWeb.Endpoint,
   http: [ip: {127, 0, 0, 1}, port: 4201],
-  secret_key_base: "test_secret_key_base_only_for_tests____________________________________",
+  secret_key_base: secret_key_base,
   server: false
 
 config :luft_server,

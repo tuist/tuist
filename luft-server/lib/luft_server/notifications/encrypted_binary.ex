@@ -17,9 +17,5 @@ defmodule LuftServer.Notifications.EncryptedBinary do
 
   def load(_), do: :error
 
-  defp secret,
-    do:
-      :luft_server
-      |> Application.fetch_env!(LuftServerWeb.Endpoint)
-      |> Keyword.fetch!(:secret_key_base)
+  defp secret, do: LuftServer.Secrets.key_base()
 end

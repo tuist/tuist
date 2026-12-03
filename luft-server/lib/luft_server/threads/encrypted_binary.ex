@@ -30,9 +30,5 @@ defmodule LuftServer.Threads.EncryptedBinary do
 
   def load(_value), do: :error
 
-  defp secret do
-    :luft_server
-    |> Application.fetch_env!(LuftServerWeb.Endpoint)
-    |> Keyword.fetch!(:secret_key_base)
-  end
+  defp secret, do: LuftServer.Secrets.key_base()
 end
