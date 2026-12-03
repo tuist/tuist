@@ -19,6 +19,7 @@ enum SandboxCommandError: LocalizedError, Equatable {
     case notMacOS
     case noBootedSimulator(String?)
     case portsUnsupported
+    case prebuildFailed(String, String?)
 
     var errorDescription: String? {
         switch self {
@@ -44,6 +45,9 @@ enum SandboxCommandError: LocalizedError, Equatable {
             return "\(device.map { "The simulator \($0) is not booted" } ?? "No simulator is booted") in the sandbox. "
                 + "Boot it with `tuist sandbox exec <id> -- \(boot)` (`xcrun simctl list devices available` lists them), "
                 + "or pass --screen to capture the whole screen."
+        case let .prebuildFailed(id, error):
+            return "Prebuild \(id) failed\(error.map { ": \($0)" } ?? ".") "
+                + "`tuist sandbox prebuilds show \(id)` prints its output."
         }
     }
 }
@@ -55,7 +59,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
     private let serverEnvironmentService: ServerEnvironmentServicing
     private let fullHandleService: FullHandleServicing
     private let sandboxesService: SandboxesServicing
-    private let repositorySnapshotsService: RepositorySnapshotsServicing
+    private let prebuildsService: PrebuildsServicing
     private let commandRunner: CommandRunning
     private let serverAuthenticationController: ServerAuthenticationControlling
     private let now: @Sendable () -> Date
@@ -67,7 +71,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         serverEnvironmentService: ServerEnvironmentServicing = ServerEnvironmentService(),
         fullHandleService: FullHandleServicing = FullHandleService(),
         sandboxesService: SandboxesServicing = SandboxesService(),
-        repositorySnapshotsService: RepositorySnapshotsServicing = RepositorySnapshotsService(),
+        prebuildsService: PrebuildsServicing = PrebuildsService(),
         commandRunner: CommandRunning = CommandRunner(),
         serverAuthenticationController: ServerAuthenticationControlling = ServerAuthenticationController(),
         now: @escaping @Sendable () -> Date = { Date() },
@@ -78,7 +82,7 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         self.serverEnvironmentService = serverEnvironmentService
         self.fullHandleService = fullHandleService
         self.sandboxesService = sandboxesService
-        self.repositorySnapshotsService = repositorySnapshotsService
+        self.prebuildsService = prebuildsService
         self.commandRunner = commandRunner
         self.serverAuthenticationController = serverAuthenticationController
         self.now = now
@@ -609,29 +613,87 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         let deleted: Bool
     }
 
-    func createSnapshotBuild(
+    func createPrebuild(
         options: SandboxOptions.Values,
         repository: String,
-        platform: ServerSnapshotBuildPlatform?,
-        xcodeVersion: String?
+        platform: ServerPrebuildPlatform?,
+        xcodeVersion: String?,
+        wait: Bool = false
     ) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
-        let build = try await repositorySnapshotsService.createRepositorySnapshotBuild(
+        let build = try await prebuildsService.createPrebuild(
             accountHandle: accountHandle,
             serverURL: serverURL,
             repository: repository,
             platform: platform,
             xcodeVersion: xcodeVersion
         )
-        try output(build, options: options) { build in
-            "Started snapshot build \(build.id) for \(repository). Follow it with `tuist sandbox snapshot-builds show \(build.id)`."
+        guard wait else {
+            try output(build, options: options) { build in
+                "Started prebuild \(build.id) for \(repository). Follow it with `tuist sandbox prebuilds show \(build.id)`."
+            }
+            return
+        }
+        if !options.json {
+            Noora.current.passthrough("Started prebuild \(build.id) for \(repository). Waiting for it to finish...\n")
+        }
+        let finished = try await followPrebuild(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            buildID: build.id,
+            options: options
+        )
+        if options.json { try Noora.current.json(finished) }
+        guard finished.state == "ready" else {
+            throw SandboxCommandError.prebuildFailed(finished.id, finished.error_message ?? finished.state)
+        }
+        if !options.json {
+            let snapshot = finished.snapshot_id.map { " (snapshot \($0))" } ?? ""
+            Noora.current.passthrough("Prebuild \(finished.id) is ready\(snapshot).\n")
         }
     }
 
-    func listSnapshotBuilds(options: SandboxOptions.Values, page: Int, pageSize: Int) async throws {
+    /// Polls a build until it leaves `building`, printing the setup script's output as the server records it, so a CI
+    /// job shows the prebuild's log and fails with it. The server keeps each stream's last MiB, so once that window
+    /// moves, printing resumes after the last text already printed.
+    private func followPrebuild(
+        accountHandle: String,
+        serverURL: URL,
+        buildID: String,
+        options: SandboxOptions.Values
+    ) async throws -> ServerPrebuildDetails {
+        var printed: [String: String] = [:]
+        while true {
+            let build = try await prebuildsService.getPrebuild(
+                accountHandle: accountHandle,
+                serverURL: serverURL,
+                buildID: buildID
+            )
+            if !options.json {
+                for (name, log) in [("stdout", build.stdout), ("stderr", build.stderr)] {
+                    guard let log, !log.isEmpty else { continue }
+                    let new = Self.unprinted(log, after: printed[name, default: ""])
+                    if !new.isEmpty { Noora.current.passthrough("\(new)") }
+                    printed[name] = log
+                }
+            }
+            if build.state != "building" { return build }
+            try await sleep(10)
+        }
+    }
+
+    /// The part of `log` after what `previous` already showed.
+    static func unprinted(_ log: String, after previous: String) -> String {
+        if log.hasPrefix(previous) { return String(log.dropFirst(previous.count)) }
+        let tail = String(previous.suffix(4096))
+        if !tail.isEmpty, let range = log.range(of: tail, options: .backwards) { return String(log[range.upperBound...]) }
+        return log
+    }
+
+    func listPrebuilds(options: SandboxOptions.Values, page: Int, pageSize: Int) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
         let load = { (page: Int) in
-            try await repositorySnapshotsService.listRepositorySnapshotBuilds(
+            try await prebuildsService.listPrebuilds(
                 accountHandle: accountHandle,
                 serverURL: serverURL,
                 page: page,
@@ -643,8 +705,8 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             try Noora.current.json(response)
             return
         }
-        guard !response.builds.isEmpty else {
-            Noora.current.passthrough("No snapshot builds found on page \(page).\n")
+        guard !response.prebuilds.isEmpty else {
+            Noora.current.passthrough("No prebuilds found on page \(page).\n")
             return
         }
         try await Noora.current.paginatedTable(
@@ -653,15 +715,15 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
             totalPages: response.pagination_metadata.total_pages,
             startPage: page - 1,
             loadPage: { pageIndex in
-                let builds = pageIndex == page - 1 ? response.builds : try await load(pageIndex + 1).builds
+                let builds = pageIndex == page - 1 ? response.prebuilds : try await load(pageIndex + 1).prebuilds
                 return builds.map(SandboxOutput.buildRow)
             }
         )
     }
 
-    func showSnapshotBuild(options: SandboxOptions.Values, buildID: String) async throws {
+    func showPrebuild(options: SandboxOptions.Values, buildID: String) async throws {
         let (accountHandle, serverURL) = try await resolve(options)
-        let build = try await repositorySnapshotsService.getRepositorySnapshotBuild(
+        let build = try await prebuildsService.getPrebuild(
             accountHandle: accountHandle,
             serverURL: serverURL,
             buildID: buildID

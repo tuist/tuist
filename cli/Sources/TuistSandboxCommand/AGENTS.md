@@ -37,8 +37,8 @@
   send it. `status` and `bucket` are open strings: never switch on them exhaustively.
 - Test through the generated Xcode workspace and Swift Testing, not SwiftPM.
 - There is no `setup` command: a repository's ready-Mac setup is committed to
-  its `tuist.toml` (`[sandbox.macos]`), which the server reads. `snapshot-builds`
-  goes through `RepositorySnapshotsService` and mirrors the MCP snapshot build
+  its `tuist.toml` (`[sandbox.macos]`), which the server reads. `prebuilds`
+  goes through `PrebuildsService` and mirrors the MCP prebuild
   tools. `create --repository` implies macOS like `--xcode`;
   `tuist_mac_start` passes the worktree's github.com `origin` and drops the flag
   for CLIs that predate it.

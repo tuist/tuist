@@ -3,23 +3,23 @@ import Foundation
 import TuistNooraExtension
 import TuistServer
 
-/// The builds that prepare a repository's ready snapshots, with their setup script's output.
-public struct SandboxSnapshotBuildsCommand: AsyncParsableCommand {
+/// The prebuilds that prepare a repository's ready Macs, with their prebuild script's output.
+public struct SandboxPrebuildsCommand: AsyncParsableCommand {
     public init() {}
 
     public static let configuration = CommandConfiguration(
-        commandName: "snapshot-builds",
-        abstract: "Start and follow the builds of repositories' ready snapshots.",
+        commandName: "prebuilds",
+        abstract: "Start and follow prebuilds, the snapshots repositories' Macs boot from.",
         subcommands: [
-            SandboxSnapshotBuildsListCommand.self,
-            SandboxSnapshotBuildsShowCommand.self,
-            SandboxSnapshotBuildsCreateCommand.self,
+            SandboxPrebuildsListCommand.self,
+            SandboxPrebuildsShowCommand.self,
+            SandboxPrebuildsCreateCommand.self,
         ]
     )
 }
 
-struct SandboxSnapshotBuildsListCommand: AsyncParsableCommand, NooraReadyCommand {
-    static let configuration = CommandConfiguration(commandName: "list", abstract: "List snapshot builds, newest first.")
+struct SandboxPrebuildsListCommand: AsyncParsableCommand, NooraReadyCommand {
+    static let configuration = CommandConfiguration(commandName: "list", abstract: "List prebuilds, newest first.")
 
     @OptionGroup var options: SandboxOptions
 
@@ -38,17 +38,17 @@ struct SandboxSnapshotBuildsListCommand: AsyncParsableCommand, NooraReadyCommand
     }
 
     func run() async throws {
-        try await SandboxCommandService().listSnapshotBuilds(options: options.values, page: page, pageSize: pageSize)
+        try await SandboxCommandService().listPrebuilds(options: options.values, page: page, pageSize: pageSize)
     }
 }
 
-struct SandboxSnapshotBuildsShowCommand: AsyncParsableCommand, NooraReadyCommand {
+struct SandboxPrebuildsShowCommand: AsyncParsableCommand, NooraReadyCommand {
     static let configuration = CommandConfiguration(
         commandName: "show",
-        abstract: "Show a snapshot build with its setup script's output."
+        abstract: "Show a prebuild with its script's output."
     )
 
-    @Argument(help: "Snapshot build UUID.")
+    @Argument(help: "Prebuild UUID.")
     var buildID: String
 
     @OptionGroup var options: SandboxOptions
@@ -56,21 +56,22 @@ struct SandboxSnapshotBuildsShowCommand: AsyncParsableCommand, NooraReadyCommand
     var jsonThroughNoora: Bool { true }
 
     func validate() throws {
-        guard UUID(uuidString: buildID) != nil else { throw ValidationError("Build ID must be a UUID.") }
+        guard UUID(uuidString: buildID) != nil else { throw ValidationError("Prebuild ID must be a UUID.") }
     }
 
     func run() async throws {
-        try await SandboxCommandService().showSnapshotBuild(options: options.values, buildID: buildID)
+        try await SandboxCommandService().showPrebuild(options: options.values, buildID: buildID)
     }
 }
 
-struct SandboxSnapshotBuildsCreateCommand: AsyncParsableCommand, NooraReadyCommand {
+struct SandboxPrebuildsCreateCommand: AsyncParsableCommand, NooraReadyCommand {
     static let configuration = CommandConfiguration(
         commandName: "create",
-        abstract: "Build a repository's snapshot now, such as from a nightly CI job.",
+        abstract: "Start a repository's prebuild now, such as from a CI job on the default branch.",
         discussion: """
-        Runs even when the snapshot is new or a build failed in the last hour, and fails with \
-        snapshot_build_in_progress while a build of the same snapshot runs.
+        Runs even when the latest prebuild is new or one failed in the last hour, and fails with \
+        prebuild_in_progress while a prebuild for the same script and image runs. With --wait, prints the \
+        prebuild script's output and exits non-zero when the prebuild fails.
         """
     )
 
@@ -79,31 +80,35 @@ struct SandboxSnapshotBuildsCreateCommand: AsyncParsableCommand, NooraReadyComma
 
     @Option(
         name: .long,
-        help: "macos (default) builds the repository setup's Mac snapshot; linux the Claude Code environment's Linux one."
+        help: "macos (default) runs the repository's Mac prebuild; linux the Claude Code environment's Linux one."
     )
     var platform: SandboxCreateCommand.Platform?
 
-    @Option(name: .long, help: "macOS: the exact Xcode version whose snapshot to build. Defaults to the server's default Xcode.")
+    @Option(name: .long, help: "macOS: the exact Xcode version to prebuild for. Defaults to the server's default Xcode.")
     var xcode: String?
+
+    @Flag(name: .long, help: "Wait for the prebuild to finish, printing its output, and fail when it fails.")
+    var wait = false
 
     var jsonThroughNoora: Bool { true }
 
-    var serverPlatform: ServerSnapshotBuildPlatform? {
+    var serverPlatform: ServerPrebuildPlatform? {
         platform.map { $0 == .linux ? .linux : .darwin }
     }
 
     func validate() throws {
         if xcode != nil, platform == .linux {
-            throw ValidationError("--xcode picks a macOS snapshot's Xcode; drop --platform linux.")
+            throw ValidationError("--xcode picks a macOS prebuild's Xcode; drop --platform linux.")
         }
     }
 
     func run() async throws {
-        try await SandboxCommandService().createSnapshotBuild(
+        try await SandboxCommandService().createPrebuild(
             options: options.values,
             repository: repository.repository,
             platform: serverPlatform,
-            xcodeVersion: xcode
+            xcodeVersion: xcode,
+            wait: wait
         )
     }
 }

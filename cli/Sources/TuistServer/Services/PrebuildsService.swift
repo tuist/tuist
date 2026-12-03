@@ -2,48 +2,48 @@ import Foundation
 import Mockable
 import OpenAPIRuntime
 
-public typealias ServerRepositorySnapshotBuild = Components.Schemas.RepositorySnapshotBuild
-public typealias ServerRepositorySnapshotBuildDetails = Components.Schemas.RepositorySnapshotBuildDetails
-public typealias RepositorySnapshotBuildsPage = Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload
-public typealias ServerSnapshotBuildPlatform = Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload.platformPayload
+public typealias ServerPrebuild = Components.Schemas.Prebuild
+public typealias ServerPrebuildDetails = Components.Schemas.PrebuildDetails
+public typealias PrebuildsPage = Operations.listPrebuilds.Output.Ok.Body.jsonPayload
+public typealias ServerPrebuildPlatform = Operations.createPrebuild.Input.Body.jsonPayload.platformPayload
 
-/// The snapshot builds that prepare a repository's sandboxes (`/api/accounts/:account_handle/sandboxes/snapshot-builds`),
+/// The prebuilds that prepare a repository's sandboxes (`/api/accounts/:account_handle/sandboxes/prebuilds`),
 /// which run the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names. Errors are the sandbox
 /// API's, `SandboxesServiceError`.
 @Mockable
-public protocol RepositorySnapshotsServicing: Sendable {
-    func createRepositorySnapshotBuild(
+public protocol PrebuildsServicing: Sendable {
+    func createPrebuild(
         accountHandle: String,
         serverURL: URL,
         repository: String,
-        platform: ServerSnapshotBuildPlatform?,
+        platform: ServerPrebuildPlatform?,
         xcodeVersion: String?
-    ) async throws -> ServerRepositorySnapshotBuild
-    func listRepositorySnapshotBuilds(
+    ) async throws -> ServerPrebuild
+    func listPrebuilds(
         accountHandle: String,
         serverURL: URL,
         page: Int,
         pageSize: Int
-    ) async throws -> RepositorySnapshotBuildsPage
-    func getRepositorySnapshotBuild(
+    ) async throws -> PrebuildsPage
+    func getPrebuild(
         accountHandle: String,
         serverURL: URL,
         buildID: String
-    ) async throws -> ServerRepositorySnapshotBuildDetails
+    ) async throws -> ServerPrebuildDetails
 }
 
-public struct RepositorySnapshotsService: RepositorySnapshotsServicing {
+public struct PrebuildsService: PrebuildsServicing {
     public init() {}
 
-    public func createRepositorySnapshotBuild(
+    public func createPrebuild(
         accountHandle: String,
         serverURL: URL,
         repository: String,
-        platform: ServerSnapshotBuildPlatform?,
+        platform: ServerPrebuildPlatform?,
         xcodeVersion: String?
-    ) async throws -> ServerRepositorySnapshotBuild {
+    ) async throws -> ServerPrebuild {
         let response = try await SandboxesServiceError.send {
-            try await Client.authenticated(serverURL: serverURL).createRepositorySnapshotBuild(.init(
+            try await Client.authenticated(serverURL: serverURL).createPrebuild(.init(
                 path: .init(account_handle: accountHandle),
                 body: .json(.init(platform: platform, repository: repository, xcode_version: xcodeVersion))
             ))
@@ -59,14 +59,14 @@ public struct RepositorySnapshotsService: RepositorySnapshotsServicing {
         }
     }
 
-    public func listRepositorySnapshotBuilds(
+    public func listPrebuilds(
         accountHandle: String,
         serverURL: URL,
         page: Int,
         pageSize: Int
-    ) async throws -> RepositorySnapshotBuildsPage {
+    ) async throws -> PrebuildsPage {
         let response = try await SandboxesServiceError.send {
-            try await Client.authenticated(serverURL: serverURL).listRepositorySnapshotBuilds(.init(
+            try await Client.authenticated(serverURL: serverURL).listPrebuilds(.init(
                 path: .init(account_handle: accountHandle),
                 query: .init(page: page, page_size: pageSize)
             ))
@@ -80,14 +80,14 @@ public struct RepositorySnapshotsService: RepositorySnapshotsServicing {
         }
     }
 
-    public func getRepositorySnapshotBuild(
+    public func getPrebuild(
         accountHandle: String,
         serverURL: URL,
         buildID: String
-    ) async throws -> ServerRepositorySnapshotBuildDetails {
+    ) async throws -> ServerPrebuildDetails {
         let response = try await SandboxesServiceError.send {
-            try await Client.authenticated(serverURL: serverURL).getRepositorySnapshotBuild(.init(
-                path: .init(account_handle: accountHandle, build_id: buildID)
+            try await Client.authenticated(serverURL: serverURL).getPrebuild(.init(
+                path: .init(account_handle: accountHandle, prebuild_id: buildID)
             ))
         }
         switch response {

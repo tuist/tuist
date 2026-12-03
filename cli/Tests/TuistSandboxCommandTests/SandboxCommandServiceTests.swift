@@ -1,6 +1,7 @@
 import ArgumentParser
 import Foundation
 import Mockable
+import Synchronization
 import Testing
 import TuistConfig
 import TuistConfigLoader
@@ -18,7 +19,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     """
 
     private let sandboxesService = MockSandboxesServicing()
-    private let repositorySnapshotsService = MockRepositorySnapshotsServicing()
+    private let prebuildsService = MockPrebuildsServicing()
 
     private func subject(
         fullHandle: String? = "resolved-account/project",
@@ -34,7 +35,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
                 configLoader: configLoader,
                 serverEnvironmentService: serverEnvironmentService,
                 sandboxesService: sandboxesService,
-                repositorySnapshotsService: repositorySnapshotsService
+                prebuildsService: prebuildsService
             )
         }
         return SandboxCommandService(
@@ -420,7 +421,7 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)
-    func buildsARepositorysSnapshotOnDemandAndShowsItsOutput() async throws {
+    func startsARepositorysPrebuildOnDemandAndShowsItsOutput() async throws {
         let buildID = "0b6f1e5c-55a8-4b3e-9a51-8a9d2a1c3f00"
         let build = """
         {"id":"\(buildID)","account_id":1,"repository":"acme/app","platform":"darwin","state":"failed","vcpus":8,
@@ -432,34 +433,83 @@ struct SandboxCommandServiceTests { // swiftlint:disable:this type_body_length
             of: "\"logs_truncated\":false",
             with: "\"logs_truncated\":false,\"stdout\":\"Resolving packages\\\\n\",\"stderr\":\"error: no such scheme\\\\n\""
         )
-        given(repositorySnapshotsService).createRepositorySnapshotBuild(
+        given(prebuildsService).createPrebuild(
             accountHandle: .value("resolved-account"),
             serverURL: .value(Self.serverURL),
             repository: .value("acme/app"),
             platform: .value(.darwin),
             xcodeVersion: .value("27.2")
         ).willReturn(try Self.decode(build))
-        given(repositorySnapshotsService).getRepositorySnapshotBuild(
+        given(prebuildsService).getPrebuild(
             accountHandle: .value("resolved-account"),
             serverURL: .value(Self.serverURL),
             buildID: .value(buildID)
         ).willReturn(try Self.decode(details))
 
-        let command = try SandboxSnapshotBuildsCreateCommand.parse(["acme/app", "--platform", "macos", "--xcode", "27.2"])
-        try await subject().createSnapshotBuild(
+        let command = try SandboxPrebuildsCreateCommand.parse(["acme/app", "--platform", "macos", "--xcode", "27.2"])
+        try await subject().createPrebuild(
             options: Self.values(),
             repository: command.repository.repository,
             platform: command.serverPlatform,
             xcodeVersion: command.xcode
         )
-        try await subject().showSnapshotBuild(options: Self.values(), buildID: buildID)
+        try await subject().showPrebuild(options: Self.values(), buildID: buildID)
 
-        #expect(ui().contains("Started snapshot build \(buildID) for acme/app"))
+        #expect(ui().contains("Started prebuild \(buildID) for acme/app"))
         #expect(ui().contains("Error: The setup script exited with 65."))
         #expect(ui().contains("error: no such scheme"))
         #expect(throws: (any Error).self) {
-            try SandboxSnapshotBuildsCreateCommand.parse(["acme/app", "--platform", "linux", "--xcode", "27.2"])
+            try SandboxPrebuildsCreateCommand.parse(["acme/app", "--platform", "linux", "--xcode", "27.2"])
         }
+    }
+
+    @Test(.withMockedEnvironment(), .withMockedNoora)
+    func waitsForAPrebuildPrintingItsOutputOnceAndFailsWhenItFails() async throws {
+        let buildID = "0b6f1e5c-55a8-4b3e-9a51-8a9d2a1c3f01"
+        func build(state: String, stdout: String?) -> String {
+            let stdout = stdout.map { "\"stdout\":\"\($0)\"," } ?? ""
+            return """
+            {"id":"\(buildID)","account_id":1,"repository":"acme/app","platform":"darwin","state":"\(state)","vcpus":8,
+             "error_message":\(state == "failed" ? "\"The setup script exited with 65.\"" : "null"),
+             "logs_available":true,"logs_complete":\(state != "building"),"logs_truncated":false,
+             \(stdout)"inserted_at":"2026-12-01T10:00:00Z","updated_at":"2026-12-01T10:05:00Z"}
+            """
+        }
+        given(prebuildsService).createPrebuild(
+            accountHandle: .any, serverURL: .any, repository: .value("acme/app"), platform: .any, xcodeVersion: .any
+        ).willReturn(try Self.decode(build(state: "building", stdout: nil)))
+        let polls: [ServerPrebuildDetails] = [
+            try Self.decode(build(state: "building", stdout: "step one\\n")),
+            try Self.decode(build(state: "failed", stdout: "step one\\nstep two\\n")),
+        ]
+        let poll = Mutex(0)
+        given(prebuildsService).getPrebuild(
+            accountHandle: .any, serverURL: .any, buildID: .value(buildID)
+        ).willProduce { _, _, _ in
+            polls[poll.withLock { index in
+                defer { index += 1 }
+                return min(index, polls.count - 1)
+            }]
+        }
+
+        let command = try SandboxPrebuildsCreateCommand.parse(["acme/app", "--wait"])
+        #expect(command.wait)
+        await #expect(throws: SandboxCommandError.prebuildFailed(buildID, "The setup script exited with 65.")) {
+            try await subject().createPrebuild(
+                options: Self.values(),
+                repository: "acme/app",
+                platform: nil,
+                xcodeVersion: nil,
+                wait: command.wait
+            )
+        }
+
+        // Each line once, though both polls returned "step one".
+        #expect(ui().components(separatedBy: "step one").count == 2)
+        #expect(ui().contains("step two"))
+        // Once the server's last-MiB window moves past the start, printing resumes after the last printed text.
+        let printed = String(repeating: "x", count: 10) + String(repeating: "a", count: 5000) + "b"
+        #expect(SandboxCommandService.unprinted(String(repeating: "a", count: 5000) + "bc", after: printed) == "c")
     }
 
     @Test(.withMockedEnvironment(), .withMockedNoora)

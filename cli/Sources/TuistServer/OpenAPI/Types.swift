@@ -304,6 +304,18 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/bundles`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/bundles/post(createBundle)`.
     func createBundle(_ input: Operations.createBundle.Input) async throws -> Operations.createBundle.Output
+    /// List the account's prebuilds (30-day history). Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)`.
+    func listPrebuilds(_ input: Operations.listPrebuilds.Input) async throws -> Operations.listPrebuilds.Output
+    /// Start a repository's prebuild now.
+    ///
+    /// Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/prebuilds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)`.
+    func createPrebuild(_ input: Operations.createPrebuild.Input) async throws -> Operations.createPrebuild.Output
     /// Start a multipart upload for a build archive.
     ///
     /// Initiates a multipart upload for a build archive (zip containing the xcactivitylog, CAS metadata, and machine metrics) to be processed server-side.
@@ -325,6 +337,11 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /api/organizations/{organization_name}/invitations`.
     /// - Remark: Generated from `#/paths//api/organizations/{organization_name}/invitations/delete(cancelInvitation)`.
     func cancelInvitation(_ input: Operations.cancelInvitation.Input) async throws -> Operations.cancelInvitation.Output
+    /// Get a prebuild and its retained script output. Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)`.
+    func getPrebuild(_ input: Operations.getPrebuild.Input) async throws -> Operations.getPrebuild.Output
     /// Get fixed Pulse aggregate widgets, independent of table filters.
     ///
     /// - Remark: HTTP `GET /api/accounts/{account_handle}/pulse/{signal}/analytics`.
@@ -783,18 +800,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/remote-execution/activity`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/remote-execution/activity/get(getRemoteExecutionActivity)`.
     func getRemoteExecutionActivity(_ input: Operations.getRemoteExecutionActivity.Input) async throws -> Operations.getRemoteExecutionActivity.Output
-    /// List repository snapshot setup builds (30-day history). Requires account administration.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)`.
-    func listRepositorySnapshotBuilds(_ input: Operations.listRepositorySnapshotBuilds.Input) async throws -> Operations.listRepositorySnapshotBuilds.Output
-    /// Build a repository's snapshot now.
-    ///
-    /// Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)`.
-    func createRepositorySnapshotBuild(_ input: Operations.createRepositorySnapshotBuild.Input) async throws -> Operations.createRepositorySnapshotBuild.Output
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -1155,11 +1160,6 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/notification-alerts`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/notification-alerts/get(listProjectNotificationAlerts)`.
     func listProjectNotificationAlerts(_ input: Operations.listProjectNotificationAlerts.Input) async throws -> Operations.listProjectNotificationAlerts.Output
-    /// Get a repository snapshot build and retained setup output. Requires account administration.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)`.
-    func getRepositorySnapshotBuild(_ input: Operations.getRepositorySnapshotBuild.Input) async throws -> Operations.getRepositorySnapshotBuild.Output
     /// Get a Cargo build with compiler diagnostics and decoded cache measurements.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/cargo/builds/{build_id}`.
@@ -2532,6 +2532,38 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// List the account's prebuilds (30-day history). Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)`.
+    public func listPrebuilds(
+        path: Operations.listPrebuilds.Input.Path,
+        query: Operations.listPrebuilds.Input.Query = .init(),
+        headers: Operations.listPrebuilds.Input.Headers = .init()
+    ) async throws -> Operations.listPrebuilds.Output {
+        try await listPrebuilds(Operations.listPrebuilds.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Start a repository's prebuild now.
+    ///
+    /// Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/prebuilds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)`.
+    public func createPrebuild(
+        path: Operations.createPrebuild.Input.Path,
+        headers: Operations.createPrebuild.Input.Headers = .init(),
+        body: Operations.createPrebuild.Input.Body? = nil
+    ) async throws -> Operations.createPrebuild.Output {
+        try await createPrebuild(Operations.createPrebuild.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
     /// Start a multipart upload for a build archive.
     ///
     /// Initiates a multipart upload for a build archive (zip containing the xcactivitylog, CAS metadata, and machine metrics) to be processed server-side.
@@ -2581,6 +2613,19 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Get a prebuild and its retained script output. Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)`.
+    public func getPrebuild(
+        path: Operations.getPrebuild.Input.Path,
+        headers: Operations.getPrebuild.Input.Headers = .init()
+    ) async throws -> Operations.getPrebuild.Output {
+        try await getPrebuild(Operations.getPrebuild.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Get fixed Pulse aggregate widgets, independent of table filters.
@@ -3707,38 +3752,6 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// List repository snapshot setup builds (30-day history). Requires account administration.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)`.
-    public func listRepositorySnapshotBuilds(
-        path: Operations.listRepositorySnapshotBuilds.Input.Path,
-        query: Operations.listRepositorySnapshotBuilds.Input.Query = .init(),
-        headers: Operations.listRepositorySnapshotBuilds.Input.Headers = .init()
-    ) async throws -> Operations.listRepositorySnapshotBuilds.Output {
-        try await listRepositorySnapshotBuilds(Operations.listRepositorySnapshotBuilds.Input(
-            path: path,
-            query: query,
-            headers: headers
-        ))
-    }
-    /// Build a repository's snapshot now.
-    ///
-    /// Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)`.
-    public func createRepositorySnapshotBuild(
-        path: Operations.createRepositorySnapshotBuild.Input.Path,
-        headers: Operations.createRepositorySnapshotBuild.Input.Headers = .init(),
-        body: Operations.createRepositorySnapshotBuild.Input.Body? = nil
-    ) async throws -> Operations.createRepositorySnapshotBuild.Output {
-        try await createRepositorySnapshotBuild(Operations.createRepositorySnapshotBuild.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -4603,19 +4616,6 @@ extension APIProtocol {
         headers: Operations.listProjectNotificationAlerts.Input.Headers = .init()
     ) async throws -> Operations.listProjectNotificationAlerts.Output {
         try await listProjectNotificationAlerts(Operations.listProjectNotificationAlerts.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Get a repository snapshot build and retained setup output. Requires account administration.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)`.
-    public func getRepositorySnapshotBuild(
-        path: Operations.getRepositorySnapshotBuild.Input.Path,
-        headers: Operations.getRepositorySnapshotBuild.Input.Headers = .init()
-    ) async throws -> Operations.getRepositorySnapshotBuild.Output {
-        try await getRepositorySnapshotBuild(Operations.getRepositorySnapshotBuild.Input(
             path: path,
             headers: headers
         ))
@@ -8462,68 +8462,6 @@ public enum Components {
                 case hash
             }
         }
-        /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild`.
-        public struct CreateRepositorySnapshotBuild: Codable, Hashable, Sendable {
-            /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild/platform`.
-            @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case darwin = "darwin"
-                case linux = "linux"
-            }
-            /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild/platform`.
-            public var platform: Components.Schemas.CreateRepositorySnapshotBuild.platformPayload?
-            /// The github.com repository (`owner/name`), connected to one of the account's projects.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild/repository`.
-            public var repository: Swift.String
-            /// `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
-            ///
-            /// - Remark: Generated from `#/components/schemas/CreateRepositorySnapshotBuild/xcode_version`.
-            public var xcode_version: Swift.String?
-            /// Creates a new `CreateRepositorySnapshotBuild`.
-            ///
-            /// - Parameters:
-            ///   - platform: `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
-            ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
-            ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
-            public init(
-                platform: Components.Schemas.CreateRepositorySnapshotBuild.platformPayload? = nil,
-                repository: Swift.String,
-                xcode_version: Swift.String? = nil
-            ) {
-                self.platform = platform
-                self.repository = repository
-                self.xcode_version = xcode_version
-            }
-            public enum CodingKeys: String, CodingKey {
-                case platform
-                case repository
-                case xcode_version
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.platform = try container.decodeIfPresent(
-                    Components.Schemas.CreateRepositorySnapshotBuild.platformPayload.self,
-                    forKey: .platform
-                )
-                self.repository = try container.decode(
-                    Swift.String.self,
-                    forKey: .repository
-                )
-                self.xcode_version = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .xcode_version
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "platform",
-                    "repository",
-                    "xcode_version"
-                ])
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/RunnerVolumeAnalytics`.
         public struct RunnerVolumeAnalytics: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RunnerVolumeAnalytics/activity`.
@@ -11194,6 +11132,266 @@ public enum Components {
                 case inserted_at
                 case snapshot
                 case source
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PrebuildDetails`.
+        public struct PrebuildDetails: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/account_id`.
+            public var account_id: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/agent_environment_id`.
+            public var agent_environment_id: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/environment_name`.
+            public var environment_name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/error_message`.
+            public var error_message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/finished_at`.
+            public var finished_at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/inserted_at`.
+            public var inserted_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/logs_available`.
+            public var logs_available: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/logs_complete`.
+            public var logs_complete: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/logs_truncated`.
+            public var logs_truncated: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/platform`.
+            public var platform: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/repository`.
+            public var repository: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/setup_sha256`.
+            public var setup_sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/snapshot_id`.
+            public var snapshot_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/started_at`.
+            public var started_at: Foundation.Date?
+            /// building, ready, failed or cancelled
+            ///
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/state`.
+            public var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/stderr`.
+            public var stderr: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/stdout`.
+            public var stdout: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/template`.
+            public var template: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/template_tag`.
+            public var template_tag: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/updated_at`.
+            public var updated_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/PrebuildDetails/vcpus`.
+            public var vcpus: Swift.Int
+            /// Creates a new `PrebuildDetails`.
+            ///
+            /// - Parameters:
+            ///   - account_id:
+            ///   - agent_environment_id:
+            ///   - environment_name:
+            ///   - error_message:
+            ///   - finished_at:
+            ///   - id:
+            ///   - inserted_at:
+            ///   - logs_available:
+            ///   - logs_complete:
+            ///   - logs_truncated:
+            ///   - platform:
+            ///   - repository:
+            ///   - setup_sha256:
+            ///   - snapshot_id:
+            ///   - started_at:
+            ///   - state: building, ready, failed or cancelled
+            ///   - stderr:
+            ///   - stdout:
+            ///   - template:
+            ///   - template_tag:
+            ///   - updated_at:
+            ///   - vcpus:
+            public init(
+                account_id: Swift.Int,
+                agent_environment_id: Swift.Int? = nil,
+                environment_name: Swift.String? = nil,
+                error_message: Swift.String? = nil,
+                finished_at: Foundation.Date? = nil,
+                id: Swift.String,
+                inserted_at: Foundation.Date,
+                logs_available: Swift.Bool,
+                logs_complete: Swift.Bool,
+                logs_truncated: Swift.Bool,
+                platform: Swift.String? = nil,
+                repository: Swift.String? = nil,
+                setup_sha256: Swift.String? = nil,
+                snapshot_id: Swift.String? = nil,
+                started_at: Foundation.Date? = nil,
+                state: Swift.String,
+                stderr: Swift.String? = nil,
+                stdout: Swift.String? = nil,
+                template: Swift.String? = nil,
+                template_tag: Swift.String? = nil,
+                updated_at: Foundation.Date,
+                vcpus: Swift.Int
+            ) {
+                self.account_id = account_id
+                self.agent_environment_id = agent_environment_id
+                self.environment_name = environment_name
+                self.error_message = error_message
+                self.finished_at = finished_at
+                self.id = id
+                self.inserted_at = inserted_at
+                self.logs_available = logs_available
+                self.logs_complete = logs_complete
+                self.logs_truncated = logs_truncated
+                self.platform = platform
+                self.repository = repository
+                self.setup_sha256 = setup_sha256
+                self.snapshot_id = snapshot_id
+                self.started_at = started_at
+                self.state = state
+                self.stderr = stderr
+                self.stdout = stdout
+                self.template = template
+                self.template_tag = template_tag
+                self.updated_at = updated_at
+                self.vcpus = vcpus
+            }
+            public enum CodingKeys: String, CodingKey {
+                case account_id
+                case agent_environment_id
+                case environment_name
+                case error_message
+                case finished_at
+                case id
+                case inserted_at
+                case logs_available
+                case logs_complete
+                case logs_truncated
+                case platform
+                case repository
+                case setup_sha256
+                case snapshot_id
+                case started_at
+                case state
+                case stderr
+                case stdout
+                case template
+                case template_tag
+                case updated_at
+                case vcpus
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.account_id = try container.decode(
+                    Swift.Int.self,
+                    forKey: .account_id
+                )
+                self.agent_environment_id = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .agent_environment_id
+                )
+                self.environment_name = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .environment_name
+                )
+                self.error_message = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .error_message
+                )
+                self.finished_at = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .finished_at
+                )
+                self.id = try container.decode(
+                    Swift.String.self,
+                    forKey: .id
+                )
+                self.inserted_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .inserted_at
+                )
+                self.logs_available = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_available
+                )
+                self.logs_complete = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_complete
+                )
+                self.logs_truncated = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_truncated
+                )
+                self.platform = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .platform
+                )
+                self.repository = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .repository
+                )
+                self.setup_sha256 = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .setup_sha256
+                )
+                self.snapshot_id = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .snapshot_id
+                )
+                self.started_at = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .started_at
+                )
+                self.state = try container.decode(
+                    Swift.String.self,
+                    forKey: .state
+                )
+                self.stderr = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .stderr
+                )
+                self.stdout = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .stdout
+                )
+                self.template = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .template
+                )
+                self.template_tag = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .template_tag
+                )
+                self.updated_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .updated_at
+                )
+                self.vcpus = try container.decode(
+                    Swift.Int.self,
+                    forKey: .vcpus
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "account_id",
+                    "agent_environment_id",
+                    "environment_name",
+                    "error_message",
+                    "finished_at",
+                    "id",
+                    "inserted_at",
+                    "logs_available",
+                    "logs_complete",
+                    "logs_truncated",
+                    "platform",
+                    "repository",
+                    "setup_sha256",
+                    "snapshot_id",
+                    "started_at",
+                    "state",
+                    "stderr",
+                    "stdout",
+                    "template",
+                    "template_tag",
+                    "updated_at",
+                    "vcpus"
+                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/TestCaseRunAttachmentParams`.
@@ -21926,6 +22124,68 @@ public enum Components {
                 case target
             }
         }
+        /// - Remark: Generated from `#/components/schemas/CreatePrebuild`.
+        public struct CreatePrebuild: Codable, Hashable, Sendable {
+            /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePrebuild/platform`.
+            @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case darwin = "darwin"
+                case linux = "linux"
+            }
+            /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePrebuild/platform`.
+            public var platform: Components.Schemas.CreatePrebuild.platformPayload?
+            /// The github.com repository (`owner/name`), connected to one of the account's projects.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePrebuild/repository`.
+            public var repository: Swift.String
+            /// `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+            ///
+            /// - Remark: Generated from `#/components/schemas/CreatePrebuild/xcode_version`.
+            public var xcode_version: Swift.String?
+            /// Creates a new `CreatePrebuild`.
+            ///
+            /// - Parameters:
+            ///   - platform: `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+            ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
+            ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+            public init(
+                platform: Components.Schemas.CreatePrebuild.platformPayload? = nil,
+                repository: Swift.String,
+                xcode_version: Swift.String? = nil
+            ) {
+                self.platform = platform
+                self.repository = repository
+                self.xcode_version = xcode_version
+            }
+            public enum CodingKeys: String, CodingKey {
+                case platform
+                case repository
+                case xcode_version
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.platform = try container.decodeIfPresent(
+                    Components.Schemas.CreatePrebuild.platformPayload.self,
+                    forKey: .platform
+                )
+                self.repository = try container.decode(
+                    Swift.String.self,
+                    forKey: .repository
+                )
+                self.xcode_version = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .xcode_version
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "platform",
+                    "repository",
+                    "xcode_version"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/SandboxAnalyticsSessionDurationPoint`.
         public struct SandboxAnalyticsSessionDurationPoint: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxAnalyticsSessionDurationPoint/at`.
@@ -26480,266 +26740,6 @@ public enum Components {
                 case status
             }
         }
-        /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails`.
-        public struct RepositorySnapshotBuildDetails: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/account_id`.
-            public var account_id: Swift.Int
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/agent_environment_id`.
-            public var agent_environment_id: Swift.Int?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/environment_name`.
-            public var environment_name: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/error_message`.
-            public var error_message: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/finished_at`.
-            public var finished_at: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/id`.
-            public var id: Swift.String
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/inserted_at`.
-            public var inserted_at: Foundation.Date
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/logs_available`.
-            public var logs_available: Swift.Bool
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/logs_complete`.
-            public var logs_complete: Swift.Bool
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/logs_truncated`.
-            public var logs_truncated: Swift.Bool
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/platform`.
-            public var platform: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/repository`.
-            public var repository: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/setup_sha256`.
-            public var setup_sha256: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/snapshot_id`.
-            public var snapshot_id: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/started_at`.
-            public var started_at: Foundation.Date?
-            /// building, ready, failed or cancelled
-            ///
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/state`.
-            public var state: Swift.String
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/stderr`.
-            public var stderr: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/stdout`.
-            public var stdout: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/template`.
-            public var template: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/template_tag`.
-            public var template_tag: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/updated_at`.
-            public var updated_at: Foundation.Date
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuildDetails/vcpus`.
-            public var vcpus: Swift.Int
-            /// Creates a new `RepositorySnapshotBuildDetails`.
-            ///
-            /// - Parameters:
-            ///   - account_id:
-            ///   - agent_environment_id:
-            ///   - environment_name:
-            ///   - error_message:
-            ///   - finished_at:
-            ///   - id:
-            ///   - inserted_at:
-            ///   - logs_available:
-            ///   - logs_complete:
-            ///   - logs_truncated:
-            ///   - platform:
-            ///   - repository:
-            ///   - setup_sha256:
-            ///   - snapshot_id:
-            ///   - started_at:
-            ///   - state: building, ready, failed or cancelled
-            ///   - stderr:
-            ///   - stdout:
-            ///   - template:
-            ///   - template_tag:
-            ///   - updated_at:
-            ///   - vcpus:
-            public init(
-                account_id: Swift.Int,
-                agent_environment_id: Swift.Int? = nil,
-                environment_name: Swift.String? = nil,
-                error_message: Swift.String? = nil,
-                finished_at: Foundation.Date? = nil,
-                id: Swift.String,
-                inserted_at: Foundation.Date,
-                logs_available: Swift.Bool,
-                logs_complete: Swift.Bool,
-                logs_truncated: Swift.Bool,
-                platform: Swift.String? = nil,
-                repository: Swift.String? = nil,
-                setup_sha256: Swift.String? = nil,
-                snapshot_id: Swift.String? = nil,
-                started_at: Foundation.Date? = nil,
-                state: Swift.String,
-                stderr: Swift.String? = nil,
-                stdout: Swift.String? = nil,
-                template: Swift.String? = nil,
-                template_tag: Swift.String? = nil,
-                updated_at: Foundation.Date,
-                vcpus: Swift.Int
-            ) {
-                self.account_id = account_id
-                self.agent_environment_id = agent_environment_id
-                self.environment_name = environment_name
-                self.error_message = error_message
-                self.finished_at = finished_at
-                self.id = id
-                self.inserted_at = inserted_at
-                self.logs_available = logs_available
-                self.logs_complete = logs_complete
-                self.logs_truncated = logs_truncated
-                self.platform = platform
-                self.repository = repository
-                self.setup_sha256 = setup_sha256
-                self.snapshot_id = snapshot_id
-                self.started_at = started_at
-                self.state = state
-                self.stderr = stderr
-                self.stdout = stdout
-                self.template = template
-                self.template_tag = template_tag
-                self.updated_at = updated_at
-                self.vcpus = vcpus
-            }
-            public enum CodingKeys: String, CodingKey {
-                case account_id
-                case agent_environment_id
-                case environment_name
-                case error_message
-                case finished_at
-                case id
-                case inserted_at
-                case logs_available
-                case logs_complete
-                case logs_truncated
-                case platform
-                case repository
-                case setup_sha256
-                case snapshot_id
-                case started_at
-                case state
-                case stderr
-                case stdout
-                case template
-                case template_tag
-                case updated_at
-                case vcpus
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.account_id = try container.decode(
-                    Swift.Int.self,
-                    forKey: .account_id
-                )
-                self.agent_environment_id = try container.decodeIfPresent(
-                    Swift.Int.self,
-                    forKey: .agent_environment_id
-                )
-                self.environment_name = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .environment_name
-                )
-                self.error_message = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .error_message
-                )
-                self.finished_at = try container.decodeIfPresent(
-                    Foundation.Date.self,
-                    forKey: .finished_at
-                )
-                self.id = try container.decode(
-                    Swift.String.self,
-                    forKey: .id
-                )
-                self.inserted_at = try container.decode(
-                    Foundation.Date.self,
-                    forKey: .inserted_at
-                )
-                self.logs_available = try container.decode(
-                    Swift.Bool.self,
-                    forKey: .logs_available
-                )
-                self.logs_complete = try container.decode(
-                    Swift.Bool.self,
-                    forKey: .logs_complete
-                )
-                self.logs_truncated = try container.decode(
-                    Swift.Bool.self,
-                    forKey: .logs_truncated
-                )
-                self.platform = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .platform
-                )
-                self.repository = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .repository
-                )
-                self.setup_sha256 = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .setup_sha256
-                )
-                self.snapshot_id = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .snapshot_id
-                )
-                self.started_at = try container.decodeIfPresent(
-                    Foundation.Date.self,
-                    forKey: .started_at
-                )
-                self.state = try container.decode(
-                    Swift.String.self,
-                    forKey: .state
-                )
-                self.stderr = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .stderr
-                )
-                self.stdout = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .stdout
-                )
-                self.template = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .template
-                )
-                self.template_tag = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .template_tag
-                )
-                self.updated_at = try container.decode(
-                    Foundation.Date.self,
-                    forKey: .updated_at
-                )
-                self.vcpus = try container.decode(
-                    Swift.Int.self,
-                    forKey: .vcpus
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "account_id",
-                    "agent_environment_id",
-                    "environment_name",
-                    "error_message",
-                    "finished_at",
-                    "id",
-                    "inserted_at",
-                    "logs_available",
-                    "logs_complete",
-                    "logs_truncated",
-                    "platform",
-                    "repository",
-                    "setup_sha256",
-                    "snapshot_id",
-                    "started_at",
-                    "state",
-                    "stderr",
-                    "stdout",
-                    "template",
-                    "template_tag",
-                    "updated_at",
-                    "vcpus"
-                ])
-            }
-        }
         /// Parameters to upload a single crash report.
         ///
         /// - Remark: Generated from `#/components/schemas/CrashReportParams`.
@@ -27649,366 +27649,6 @@ public enum Components {
                 case platform
                 case scope
                 case xcode
-            }
-        }
-        /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds`.
-        public struct RepositorySnapshotBuilds: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload`.
-            public struct buildsPayloadPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/account_id`.
-                public var account_id: Swift.Int
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/agent_environment_id`.
-                public var agent_environment_id: Swift.Int?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/environment_name`.
-                public var environment_name: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/error_message`.
-                public var error_message: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/finished_at`.
-                public var finished_at: Foundation.Date?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/id`.
-                public var id: Swift.String
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/inserted_at`.
-                public var inserted_at: Foundation.Date
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/logs_available`.
-                public var logs_available: Swift.Bool
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/logs_complete`.
-                public var logs_complete: Swift.Bool
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/logs_truncated`.
-                public var logs_truncated: Swift.Bool
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/platform`.
-                public var platform: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/repository`.
-                public var repository: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/setup_sha256`.
-                public var setup_sha256: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/snapshot_id`.
-                public var snapshot_id: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/started_at`.
-                public var started_at: Foundation.Date?
-                /// building, ready, failed or cancelled
-                ///
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/state`.
-                public var state: Swift.String
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/template`.
-                public var template: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/template_tag`.
-                public var template_tag: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/updated_at`.
-                public var updated_at: Foundation.Date
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/buildsPayload/vcpus`.
-                public var vcpus: Swift.Int
-                /// Creates a new `buildsPayloadPayload`.
-                ///
-                /// - Parameters:
-                ///   - account_id:
-                ///   - agent_environment_id:
-                ///   - environment_name:
-                ///   - error_message:
-                ///   - finished_at:
-                ///   - id:
-                ///   - inserted_at:
-                ///   - logs_available:
-                ///   - logs_complete:
-                ///   - logs_truncated:
-                ///   - platform:
-                ///   - repository:
-                ///   - setup_sha256:
-                ///   - snapshot_id:
-                ///   - started_at:
-                ///   - state: building, ready, failed or cancelled
-                ///   - template:
-                ///   - template_tag:
-                ///   - updated_at:
-                ///   - vcpus:
-                public init(
-                    account_id: Swift.Int,
-                    agent_environment_id: Swift.Int? = nil,
-                    environment_name: Swift.String? = nil,
-                    error_message: Swift.String? = nil,
-                    finished_at: Foundation.Date? = nil,
-                    id: Swift.String,
-                    inserted_at: Foundation.Date,
-                    logs_available: Swift.Bool,
-                    logs_complete: Swift.Bool,
-                    logs_truncated: Swift.Bool,
-                    platform: Swift.String? = nil,
-                    repository: Swift.String? = nil,
-                    setup_sha256: Swift.String? = nil,
-                    snapshot_id: Swift.String? = nil,
-                    started_at: Foundation.Date? = nil,
-                    state: Swift.String,
-                    template: Swift.String? = nil,
-                    template_tag: Swift.String? = nil,
-                    updated_at: Foundation.Date,
-                    vcpus: Swift.Int
-                ) {
-                    self.account_id = account_id
-                    self.agent_environment_id = agent_environment_id
-                    self.environment_name = environment_name
-                    self.error_message = error_message
-                    self.finished_at = finished_at
-                    self.id = id
-                    self.inserted_at = inserted_at
-                    self.logs_available = logs_available
-                    self.logs_complete = logs_complete
-                    self.logs_truncated = logs_truncated
-                    self.platform = platform
-                    self.repository = repository
-                    self.setup_sha256 = setup_sha256
-                    self.snapshot_id = snapshot_id
-                    self.started_at = started_at
-                    self.state = state
-                    self.template = template
-                    self.template_tag = template_tag
-                    self.updated_at = updated_at
-                    self.vcpus = vcpus
-                }
-                public enum CodingKeys: String, CodingKey {
-                    case account_id
-                    case agent_environment_id
-                    case environment_name
-                    case error_message
-                    case finished_at
-                    case id
-                    case inserted_at
-                    case logs_available
-                    case logs_complete
-                    case logs_truncated
-                    case platform
-                    case repository
-                    case setup_sha256
-                    case snapshot_id
-                    case started_at
-                    case state
-                    case template
-                    case template_tag
-                    case updated_at
-                    case vcpus
-                }
-                public init(from decoder: any Decoder) throws {
-                    let container = try decoder.container(keyedBy: CodingKeys.self)
-                    self.account_id = try container.decode(
-                        Swift.Int.self,
-                        forKey: .account_id
-                    )
-                    self.agent_environment_id = try container.decodeIfPresent(
-                        Swift.Int.self,
-                        forKey: .agent_environment_id
-                    )
-                    self.environment_name = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .environment_name
-                    )
-                    self.error_message = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .error_message
-                    )
-                    self.finished_at = try container.decodeIfPresent(
-                        Foundation.Date.self,
-                        forKey: .finished_at
-                    )
-                    self.id = try container.decode(
-                        Swift.String.self,
-                        forKey: .id
-                    )
-                    self.inserted_at = try container.decode(
-                        Foundation.Date.self,
-                        forKey: .inserted_at
-                    )
-                    self.logs_available = try container.decode(
-                        Swift.Bool.self,
-                        forKey: .logs_available
-                    )
-                    self.logs_complete = try container.decode(
-                        Swift.Bool.self,
-                        forKey: .logs_complete
-                    )
-                    self.logs_truncated = try container.decode(
-                        Swift.Bool.self,
-                        forKey: .logs_truncated
-                    )
-                    self.platform = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .platform
-                    )
-                    self.repository = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .repository
-                    )
-                    self.setup_sha256 = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .setup_sha256
-                    )
-                    self.snapshot_id = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .snapshot_id
-                    )
-                    self.started_at = try container.decodeIfPresent(
-                        Foundation.Date.self,
-                        forKey: .started_at
-                    )
-                    self.state = try container.decode(
-                        Swift.String.self,
-                        forKey: .state
-                    )
-                    self.template = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .template
-                    )
-                    self.template_tag = try container.decodeIfPresent(
-                        Swift.String.self,
-                        forKey: .template_tag
-                    )
-                    self.updated_at = try container.decode(
-                        Foundation.Date.self,
-                        forKey: .updated_at
-                    )
-                    self.vcpus = try container.decode(
-                        Swift.Int.self,
-                        forKey: .vcpus
-                    )
-                    try decoder.ensureNoAdditionalProperties(knownKeys: [
-                        "account_id",
-                        "agent_environment_id",
-                        "environment_name",
-                        "error_message",
-                        "finished_at",
-                        "id",
-                        "inserted_at",
-                        "logs_available",
-                        "logs_complete",
-                        "logs_truncated",
-                        "platform",
-                        "repository",
-                        "setup_sha256",
-                        "snapshot_id",
-                        "started_at",
-                        "state",
-                        "template",
-                        "template_tag",
-                        "updated_at",
-                        "vcpus"
-                    ])
-                }
-            }
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/builds`.
-            public typealias buildsPayload = [Components.Schemas.RepositorySnapshotBuilds.buildsPayloadPayload]
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/builds`.
-            public var builds: Components.Schemas.RepositorySnapshotBuilds.buildsPayload
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata`.
-            public struct pagination_metadataPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/current_page`.
-                public var current_page: Swift.Int
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/has_next_page`.
-                public var has_next_page: Swift.Bool
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/has_previous_page`.
-                public var has_previous_page: Swift.Bool
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/page_size`.
-                public var page_size: Swift.Int
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/total_count`.
-                public var total_count: Swift.Int
-                /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata/total_pages`.
-                public var total_pages: Swift.Int
-                /// Creates a new `pagination_metadataPayload`.
-                ///
-                /// - Parameters:
-                ///   - current_page:
-                ///   - has_next_page:
-                ///   - has_previous_page:
-                ///   - page_size:
-                ///   - total_count:
-                ///   - total_pages:
-                public init(
-                    current_page: Swift.Int,
-                    has_next_page: Swift.Bool,
-                    has_previous_page: Swift.Bool,
-                    page_size: Swift.Int,
-                    total_count: Swift.Int,
-                    total_pages: Swift.Int
-                ) {
-                    self.current_page = current_page
-                    self.has_next_page = has_next_page
-                    self.has_previous_page = has_previous_page
-                    self.page_size = page_size
-                    self.total_count = total_count
-                    self.total_pages = total_pages
-                }
-                public enum CodingKeys: String, CodingKey {
-                    case current_page
-                    case has_next_page
-                    case has_previous_page
-                    case page_size
-                    case total_count
-                    case total_pages
-                }
-                public init(from decoder: any Decoder) throws {
-                    let container = try decoder.container(keyedBy: CodingKeys.self)
-                    self.current_page = try container.decode(
-                        Swift.Int.self,
-                        forKey: .current_page
-                    )
-                    self.has_next_page = try container.decode(
-                        Swift.Bool.self,
-                        forKey: .has_next_page
-                    )
-                    self.has_previous_page = try container.decode(
-                        Swift.Bool.self,
-                        forKey: .has_previous_page
-                    )
-                    self.page_size = try container.decode(
-                        Swift.Int.self,
-                        forKey: .page_size
-                    )
-                    self.total_count = try container.decode(
-                        Swift.Int.self,
-                        forKey: .total_count
-                    )
-                    self.total_pages = try container.decode(
-                        Swift.Int.self,
-                        forKey: .total_pages
-                    )
-                    try decoder.ensureNoAdditionalProperties(knownKeys: [
-                        "current_page",
-                        "has_next_page",
-                        "has_previous_page",
-                        "page_size",
-                        "total_count",
-                        "total_pages"
-                    ])
-                }
-            }
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuilds/pagination_metadata`.
-            public var pagination_metadata: Components.Schemas.RepositorySnapshotBuilds.pagination_metadataPayload
-            /// Creates a new `RepositorySnapshotBuilds`.
-            ///
-            /// - Parameters:
-            ///   - builds:
-            ///   - pagination_metadata:
-            public init(
-                builds: Components.Schemas.RepositorySnapshotBuilds.buildsPayload,
-                pagination_metadata: Components.Schemas.RepositorySnapshotBuilds.pagination_metadataPayload
-            ) {
-                self.builds = builds
-                self.pagination_metadata = pagination_metadata
-            }
-            public enum CodingKeys: String, CodingKey {
-                case builds
-                case pagination_metadata
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.builds = try container.decode(
-                    Components.Schemas.RepositorySnapshotBuilds.buildsPayload.self,
-                    forKey: .builds
-                )
-                self.pagination_metadata = try container.decode(
-                    Components.Schemas.RepositorySnapshotBuilds.pagination_metadataPayload.self,
-                    forKey: .pagination_metadata
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "builds",
-                    "pagination_metadata"
-                ])
             }
         }
         /// - Remark: Generated from `#/components/schemas/UpdateNotificationRule`.
@@ -33018,6 +32658,244 @@ public enum Components {
                     "p50_ms",
                     "p90_ms",
                     "p99_ms"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Prebuild`.
+        public struct Prebuild: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Prebuild/account_id`.
+            public var account_id: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/Prebuild/agent_environment_id`.
+            public var agent_environment_id: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/environment_name`.
+            public var environment_name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/error_message`.
+            public var error_message: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/finished_at`.
+            public var finished_at: Foundation.Date?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/Prebuild/inserted_at`.
+            public var inserted_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/Prebuild/logs_available`.
+            public var logs_available: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/Prebuild/logs_complete`.
+            public var logs_complete: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/Prebuild/logs_truncated`.
+            public var logs_truncated: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/Prebuild/platform`.
+            public var platform: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/repository`.
+            public var repository: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/setup_sha256`.
+            public var setup_sha256: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/snapshot_id`.
+            public var snapshot_id: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/started_at`.
+            public var started_at: Foundation.Date?
+            /// building, ready, failed or cancelled
+            ///
+            /// - Remark: Generated from `#/components/schemas/Prebuild/state`.
+            public var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/Prebuild/template`.
+            public var template: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/template_tag`.
+            public var template_tag: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/Prebuild/updated_at`.
+            public var updated_at: Foundation.Date
+            /// - Remark: Generated from `#/components/schemas/Prebuild/vcpus`.
+            public var vcpus: Swift.Int
+            /// Creates a new `Prebuild`.
+            ///
+            /// - Parameters:
+            ///   - account_id:
+            ///   - agent_environment_id:
+            ///   - environment_name:
+            ///   - error_message:
+            ///   - finished_at:
+            ///   - id:
+            ///   - inserted_at:
+            ///   - logs_available:
+            ///   - logs_complete:
+            ///   - logs_truncated:
+            ///   - platform:
+            ///   - repository:
+            ///   - setup_sha256:
+            ///   - snapshot_id:
+            ///   - started_at:
+            ///   - state: building, ready, failed or cancelled
+            ///   - template:
+            ///   - template_tag:
+            ///   - updated_at:
+            ///   - vcpus:
+            public init(
+                account_id: Swift.Int,
+                agent_environment_id: Swift.Int? = nil,
+                environment_name: Swift.String? = nil,
+                error_message: Swift.String? = nil,
+                finished_at: Foundation.Date? = nil,
+                id: Swift.String,
+                inserted_at: Foundation.Date,
+                logs_available: Swift.Bool,
+                logs_complete: Swift.Bool,
+                logs_truncated: Swift.Bool,
+                platform: Swift.String? = nil,
+                repository: Swift.String? = nil,
+                setup_sha256: Swift.String? = nil,
+                snapshot_id: Swift.String? = nil,
+                started_at: Foundation.Date? = nil,
+                state: Swift.String,
+                template: Swift.String? = nil,
+                template_tag: Swift.String? = nil,
+                updated_at: Foundation.Date,
+                vcpus: Swift.Int
+            ) {
+                self.account_id = account_id
+                self.agent_environment_id = agent_environment_id
+                self.environment_name = environment_name
+                self.error_message = error_message
+                self.finished_at = finished_at
+                self.id = id
+                self.inserted_at = inserted_at
+                self.logs_available = logs_available
+                self.logs_complete = logs_complete
+                self.logs_truncated = logs_truncated
+                self.platform = platform
+                self.repository = repository
+                self.setup_sha256 = setup_sha256
+                self.snapshot_id = snapshot_id
+                self.started_at = started_at
+                self.state = state
+                self.template = template
+                self.template_tag = template_tag
+                self.updated_at = updated_at
+                self.vcpus = vcpus
+            }
+            public enum CodingKeys: String, CodingKey {
+                case account_id
+                case agent_environment_id
+                case environment_name
+                case error_message
+                case finished_at
+                case id
+                case inserted_at
+                case logs_available
+                case logs_complete
+                case logs_truncated
+                case platform
+                case repository
+                case setup_sha256
+                case snapshot_id
+                case started_at
+                case state
+                case template
+                case template_tag
+                case updated_at
+                case vcpus
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.account_id = try container.decode(
+                    Swift.Int.self,
+                    forKey: .account_id
+                )
+                self.agent_environment_id = try container.decodeIfPresent(
+                    Swift.Int.self,
+                    forKey: .agent_environment_id
+                )
+                self.environment_name = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .environment_name
+                )
+                self.error_message = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .error_message
+                )
+                self.finished_at = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .finished_at
+                )
+                self.id = try container.decode(
+                    Swift.String.self,
+                    forKey: .id
+                )
+                self.inserted_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .inserted_at
+                )
+                self.logs_available = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_available
+                )
+                self.logs_complete = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_complete
+                )
+                self.logs_truncated = try container.decode(
+                    Swift.Bool.self,
+                    forKey: .logs_truncated
+                )
+                self.platform = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .platform
+                )
+                self.repository = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .repository
+                )
+                self.setup_sha256 = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .setup_sha256
+                )
+                self.snapshot_id = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .snapshot_id
+                )
+                self.started_at = try container.decodeIfPresent(
+                    Foundation.Date.self,
+                    forKey: .started_at
+                )
+                self.state = try container.decode(
+                    Swift.String.self,
+                    forKey: .state
+                )
+                self.template = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .template
+                )
+                self.template_tag = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .template_tag
+                )
+                self.updated_at = try container.decode(
+                    Foundation.Date.self,
+                    forKey: .updated_at
+                )
+                self.vcpus = try container.decode(
+                    Swift.Int.self,
+                    forKey: .vcpus
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "account_id",
+                    "agent_environment_id",
+                    "environment_name",
+                    "error_message",
+                    "finished_at",
+                    "id",
+                    "inserted_at",
+                    "logs_available",
+                    "logs_complete",
+                    "logs_truncated",
+                    "platform",
+                    "repository",
+                    "setup_sha256",
+                    "snapshot_id",
+                    "started_at",
+                    "state",
+                    "template",
+                    "template_tag",
+                    "updated_at",
+                    "vcpus"
                 ])
             }
         }
@@ -39401,244 +39279,6 @@ public enum Components {
             case in_progress = "in_progress"
             case not_measured = "not_measured"
         }
-        /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild`.
-        public struct RepositorySnapshotBuild: Codable, Hashable, Sendable {
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/account_id`.
-            public var account_id: Swift.Int
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/agent_environment_id`.
-            public var agent_environment_id: Swift.Int?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/environment_name`.
-            public var environment_name: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/error_message`.
-            public var error_message: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/finished_at`.
-            public var finished_at: Foundation.Date?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/id`.
-            public var id: Swift.String
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/inserted_at`.
-            public var inserted_at: Foundation.Date
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/logs_available`.
-            public var logs_available: Swift.Bool
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/logs_complete`.
-            public var logs_complete: Swift.Bool
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/logs_truncated`.
-            public var logs_truncated: Swift.Bool
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/platform`.
-            public var platform: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/repository`.
-            public var repository: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/setup_sha256`.
-            public var setup_sha256: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/snapshot_id`.
-            public var snapshot_id: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/started_at`.
-            public var started_at: Foundation.Date?
-            /// building, ready, failed or cancelled
-            ///
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/state`.
-            public var state: Swift.String
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/template`.
-            public var template: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/template_tag`.
-            public var template_tag: Swift.String?
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/updated_at`.
-            public var updated_at: Foundation.Date
-            /// - Remark: Generated from `#/components/schemas/RepositorySnapshotBuild/vcpus`.
-            public var vcpus: Swift.Int
-            /// Creates a new `RepositorySnapshotBuild`.
-            ///
-            /// - Parameters:
-            ///   - account_id:
-            ///   - agent_environment_id:
-            ///   - environment_name:
-            ///   - error_message:
-            ///   - finished_at:
-            ///   - id:
-            ///   - inserted_at:
-            ///   - logs_available:
-            ///   - logs_complete:
-            ///   - logs_truncated:
-            ///   - platform:
-            ///   - repository:
-            ///   - setup_sha256:
-            ///   - snapshot_id:
-            ///   - started_at:
-            ///   - state: building, ready, failed or cancelled
-            ///   - template:
-            ///   - template_tag:
-            ///   - updated_at:
-            ///   - vcpus:
-            public init(
-                account_id: Swift.Int,
-                agent_environment_id: Swift.Int? = nil,
-                environment_name: Swift.String? = nil,
-                error_message: Swift.String? = nil,
-                finished_at: Foundation.Date? = nil,
-                id: Swift.String,
-                inserted_at: Foundation.Date,
-                logs_available: Swift.Bool,
-                logs_complete: Swift.Bool,
-                logs_truncated: Swift.Bool,
-                platform: Swift.String? = nil,
-                repository: Swift.String? = nil,
-                setup_sha256: Swift.String? = nil,
-                snapshot_id: Swift.String? = nil,
-                started_at: Foundation.Date? = nil,
-                state: Swift.String,
-                template: Swift.String? = nil,
-                template_tag: Swift.String? = nil,
-                updated_at: Foundation.Date,
-                vcpus: Swift.Int
-            ) {
-                self.account_id = account_id
-                self.agent_environment_id = agent_environment_id
-                self.environment_name = environment_name
-                self.error_message = error_message
-                self.finished_at = finished_at
-                self.id = id
-                self.inserted_at = inserted_at
-                self.logs_available = logs_available
-                self.logs_complete = logs_complete
-                self.logs_truncated = logs_truncated
-                self.platform = platform
-                self.repository = repository
-                self.setup_sha256 = setup_sha256
-                self.snapshot_id = snapshot_id
-                self.started_at = started_at
-                self.state = state
-                self.template = template
-                self.template_tag = template_tag
-                self.updated_at = updated_at
-                self.vcpus = vcpus
-            }
-            public enum CodingKeys: String, CodingKey {
-                case account_id
-                case agent_environment_id
-                case environment_name
-                case error_message
-                case finished_at
-                case id
-                case inserted_at
-                case logs_available
-                case logs_complete
-                case logs_truncated
-                case platform
-                case repository
-                case setup_sha256
-                case snapshot_id
-                case started_at
-                case state
-                case template
-                case template_tag
-                case updated_at
-                case vcpus
-            }
-            public init(from decoder: any Decoder) throws {
-                let container = try decoder.container(keyedBy: CodingKeys.self)
-                self.account_id = try container.decode(
-                    Swift.Int.self,
-                    forKey: .account_id
-                )
-                self.agent_environment_id = try container.decodeIfPresent(
-                    Swift.Int.self,
-                    forKey: .agent_environment_id
-                )
-                self.environment_name = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .environment_name
-                )
-                self.error_message = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .error_message
-                )
-                self.finished_at = try container.decodeIfPresent(
-                    Foundation.Date.self,
-                    forKey: .finished_at
-                )
-                self.id = try container.decode(
-                    Swift.String.self,
-                    forKey: .id
-                )
-                self.inserted_at = try container.decode(
-                    Foundation.Date.self,
-                    forKey: .inserted_at
-                )
-                self.logs_available = try container.decode(
-                    Swift.Bool.self,
-                    forKey: .logs_available
-                )
-                self.logs_complete = try container.decode(
-                    Swift.Bool.self,
-                    forKey: .logs_complete
-                )
-                self.logs_truncated = try container.decode(
-                    Swift.Bool.self,
-                    forKey: .logs_truncated
-                )
-                self.platform = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .platform
-                )
-                self.repository = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .repository
-                )
-                self.setup_sha256 = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .setup_sha256
-                )
-                self.snapshot_id = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .snapshot_id
-                )
-                self.started_at = try container.decodeIfPresent(
-                    Foundation.Date.self,
-                    forKey: .started_at
-                )
-                self.state = try container.decode(
-                    Swift.String.self,
-                    forKey: .state
-                )
-                self.template = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .template
-                )
-                self.template_tag = try container.decodeIfPresent(
-                    Swift.String.self,
-                    forKey: .template_tag
-                )
-                self.updated_at = try container.decode(
-                    Foundation.Date.self,
-                    forKey: .updated_at
-                )
-                self.vcpus = try container.decode(
-                    Swift.Int.self,
-                    forKey: .vcpus
-                )
-                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                    "account_id",
-                    "agent_environment_id",
-                    "environment_name",
-                    "error_message",
-                    "finished_at",
-                    "id",
-                    "inserted_at",
-                    "logs_available",
-                    "logs_complete",
-                    "logs_truncated",
-                    "platform",
-                    "repository",
-                    "setup_sha256",
-                    "snapshot_id",
-                    "started_at",
-                    "state",
-                    "template",
-                    "template_tag",
-                    "updated_at",
-                    "vcpus"
-                ])
-            }
-        }
         /// - Remark: Generated from `#/components/schemas/SandboxResourceLimits`.
         public struct SandboxResourceLimits: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SandboxResourceLimits/memory_gb`.
@@ -40253,6 +39893,366 @@ public enum Components {
         ///
         /// - Remark: Generated from `#/components/schemas/BuildFilesIndexPage`.
         public typealias BuildFilesIndexPage = Swift.Int
+        /// - Remark: Generated from `#/components/schemas/Prebuilds`.
+        public struct Prebuilds: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata`.
+            public struct pagination_metadataPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata/current_page`.
+                public var current_page: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata/has_next_page`.
+                public var has_next_page: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata/has_previous_page`.
+                public var has_previous_page: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata/page_size`.
+                public var page_size: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata/total_count`.
+                public var total_count: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata/total_pages`.
+                public var total_pages: Swift.Int
+                /// Creates a new `pagination_metadataPayload`.
+                ///
+                /// - Parameters:
+                ///   - current_page:
+                ///   - has_next_page:
+                ///   - has_previous_page:
+                ///   - page_size:
+                ///   - total_count:
+                ///   - total_pages:
+                public init(
+                    current_page: Swift.Int,
+                    has_next_page: Swift.Bool,
+                    has_previous_page: Swift.Bool,
+                    page_size: Swift.Int,
+                    total_count: Swift.Int,
+                    total_pages: Swift.Int
+                ) {
+                    self.current_page = current_page
+                    self.has_next_page = has_next_page
+                    self.has_previous_page = has_previous_page
+                    self.page_size = page_size
+                    self.total_count = total_count
+                    self.total_pages = total_pages
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case current_page
+                    case has_next_page
+                    case has_previous_page
+                    case page_size
+                    case total_count
+                    case total_pages
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.current_page = try container.decode(
+                        Swift.Int.self,
+                        forKey: .current_page
+                    )
+                    self.has_next_page = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .has_next_page
+                    )
+                    self.has_previous_page = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .has_previous_page
+                    )
+                    self.page_size = try container.decode(
+                        Swift.Int.self,
+                        forKey: .page_size
+                    )
+                    self.total_count = try container.decode(
+                        Swift.Int.self,
+                        forKey: .total_count
+                    )
+                    self.total_pages = try container.decode(
+                        Swift.Int.self,
+                        forKey: .total_pages
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "current_page",
+                        "has_next_page",
+                        "has_previous_page",
+                        "page_size",
+                        "total_count",
+                        "total_pages"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/Prebuilds/pagination_metadata`.
+            public var pagination_metadata: Components.Schemas.Prebuilds.pagination_metadataPayload
+            /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload`.
+            public struct prebuildsPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/account_id`.
+                public var account_id: Swift.Int
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/agent_environment_id`.
+                public var agent_environment_id: Swift.Int?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/environment_name`.
+                public var environment_name: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/error_message`.
+                public var error_message: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/finished_at`.
+                public var finished_at: Foundation.Date?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/id`.
+                public var id: Swift.String
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/inserted_at`.
+                public var inserted_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/logs_available`.
+                public var logs_available: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/logs_complete`.
+                public var logs_complete: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/logs_truncated`.
+                public var logs_truncated: Swift.Bool
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/platform`.
+                public var platform: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/repository`.
+                public var repository: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/setup_sha256`.
+                public var setup_sha256: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/snapshot_id`.
+                public var snapshot_id: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/started_at`.
+                public var started_at: Foundation.Date?
+                /// building, ready, failed or cancelled
+                ///
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/state`.
+                public var state: Swift.String
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/template`.
+                public var template: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/template_tag`.
+                public var template_tag: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/updated_at`.
+                public var updated_at: Foundation.Date
+                /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuildsPayload/vcpus`.
+                public var vcpus: Swift.Int
+                /// Creates a new `prebuildsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - account_id:
+                ///   - agent_environment_id:
+                ///   - environment_name:
+                ///   - error_message:
+                ///   - finished_at:
+                ///   - id:
+                ///   - inserted_at:
+                ///   - logs_available:
+                ///   - logs_complete:
+                ///   - logs_truncated:
+                ///   - platform:
+                ///   - repository:
+                ///   - setup_sha256:
+                ///   - snapshot_id:
+                ///   - started_at:
+                ///   - state: building, ready, failed or cancelled
+                ///   - template:
+                ///   - template_tag:
+                ///   - updated_at:
+                ///   - vcpus:
+                public init(
+                    account_id: Swift.Int,
+                    agent_environment_id: Swift.Int? = nil,
+                    environment_name: Swift.String? = nil,
+                    error_message: Swift.String? = nil,
+                    finished_at: Foundation.Date? = nil,
+                    id: Swift.String,
+                    inserted_at: Foundation.Date,
+                    logs_available: Swift.Bool,
+                    logs_complete: Swift.Bool,
+                    logs_truncated: Swift.Bool,
+                    platform: Swift.String? = nil,
+                    repository: Swift.String? = nil,
+                    setup_sha256: Swift.String? = nil,
+                    snapshot_id: Swift.String? = nil,
+                    started_at: Foundation.Date? = nil,
+                    state: Swift.String,
+                    template: Swift.String? = nil,
+                    template_tag: Swift.String? = nil,
+                    updated_at: Foundation.Date,
+                    vcpus: Swift.Int
+                ) {
+                    self.account_id = account_id
+                    self.agent_environment_id = agent_environment_id
+                    self.environment_name = environment_name
+                    self.error_message = error_message
+                    self.finished_at = finished_at
+                    self.id = id
+                    self.inserted_at = inserted_at
+                    self.logs_available = logs_available
+                    self.logs_complete = logs_complete
+                    self.logs_truncated = logs_truncated
+                    self.platform = platform
+                    self.repository = repository
+                    self.setup_sha256 = setup_sha256
+                    self.snapshot_id = snapshot_id
+                    self.started_at = started_at
+                    self.state = state
+                    self.template = template
+                    self.template_tag = template_tag
+                    self.updated_at = updated_at
+                    self.vcpus = vcpus
+                }
+                public enum CodingKeys: String, CodingKey {
+                    case account_id
+                    case agent_environment_id
+                    case environment_name
+                    case error_message
+                    case finished_at
+                    case id
+                    case inserted_at
+                    case logs_available
+                    case logs_complete
+                    case logs_truncated
+                    case platform
+                    case repository
+                    case setup_sha256
+                    case snapshot_id
+                    case started_at
+                    case state
+                    case template
+                    case template_tag
+                    case updated_at
+                    case vcpus
+                }
+                public init(from decoder: any Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    self.account_id = try container.decode(
+                        Swift.Int.self,
+                        forKey: .account_id
+                    )
+                    self.agent_environment_id = try container.decodeIfPresent(
+                        Swift.Int.self,
+                        forKey: .agent_environment_id
+                    )
+                    self.environment_name = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .environment_name
+                    )
+                    self.error_message = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .error_message
+                    )
+                    self.finished_at = try container.decodeIfPresent(
+                        Foundation.Date.self,
+                        forKey: .finished_at
+                    )
+                    self.id = try container.decode(
+                        Swift.String.self,
+                        forKey: .id
+                    )
+                    self.inserted_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .inserted_at
+                    )
+                    self.logs_available = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .logs_available
+                    )
+                    self.logs_complete = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .logs_complete
+                    )
+                    self.logs_truncated = try container.decode(
+                        Swift.Bool.self,
+                        forKey: .logs_truncated
+                    )
+                    self.platform = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .platform
+                    )
+                    self.repository = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .repository
+                    )
+                    self.setup_sha256 = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .setup_sha256
+                    )
+                    self.snapshot_id = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .snapshot_id
+                    )
+                    self.started_at = try container.decodeIfPresent(
+                        Foundation.Date.self,
+                        forKey: .started_at
+                    )
+                    self.state = try container.decode(
+                        Swift.String.self,
+                        forKey: .state
+                    )
+                    self.template = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .template
+                    )
+                    self.template_tag = try container.decodeIfPresent(
+                        Swift.String.self,
+                        forKey: .template_tag
+                    )
+                    self.updated_at = try container.decode(
+                        Foundation.Date.self,
+                        forKey: .updated_at
+                    )
+                    self.vcpus = try container.decode(
+                        Swift.Int.self,
+                        forKey: .vcpus
+                    )
+                    try decoder.ensureNoAdditionalProperties(knownKeys: [
+                        "account_id",
+                        "agent_environment_id",
+                        "environment_name",
+                        "error_message",
+                        "finished_at",
+                        "id",
+                        "inserted_at",
+                        "logs_available",
+                        "logs_complete",
+                        "logs_truncated",
+                        "platform",
+                        "repository",
+                        "setup_sha256",
+                        "snapshot_id",
+                        "started_at",
+                        "state",
+                        "template",
+                        "template_tag",
+                        "updated_at",
+                        "vcpus"
+                    ])
+                }
+            }
+            /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuilds`.
+            public typealias prebuildsPayload = [Components.Schemas.Prebuilds.prebuildsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/Prebuilds/prebuilds`.
+            public var prebuilds: Components.Schemas.Prebuilds.prebuildsPayload
+            /// Creates a new `Prebuilds`.
+            ///
+            /// - Parameters:
+            ///   - pagination_metadata:
+            ///   - prebuilds:
+            public init(
+                pagination_metadata: Components.Schemas.Prebuilds.pagination_metadataPayload,
+                prebuilds: Components.Schemas.Prebuilds.prebuildsPayload
+            ) {
+                self.pagination_metadata = pagination_metadata
+                self.prebuilds = prebuilds
+            }
+            public enum CodingKeys: String, CodingKey {
+                case pagination_metadata
+                case prebuilds
+            }
+            public init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.pagination_metadata = try container.decode(
+                    Components.Schemas.Prebuilds.pagination_metadataPayload.self,
+                    forKey: .pagination_metadata
+                )
+                self.prebuilds = try container.decode(
+                    Components.Schemas.Prebuilds.prebuildsPayload.self,
+                    forKey: .prebuilds
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "pagination_metadata",
+                    "prebuilds"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RunnerCatalog`.
         public struct RunnerCatalog: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RunnerCatalog/macos_os_versionsPayload`.
@@ -66544,6 +66544,1432 @@ public enum Operations {
             }
         }
     }
+    /// List the account's prebuilds (30-day history). Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)`.
+    public enum listPrebuilds {
+        public static let id: Swift.String = "listPrebuilds"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.listPrebuilds.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/query`.
+            public struct Query: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/query/page`.
+                public var page: Swift.Int?
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/query/page_size`.
+                public var page_size: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - page:
+                ///   - page_size:
+                public init(
+                    page: Swift.Int? = nil,
+                    page_size: Swift.Int? = nil
+                ) {
+                    self.page = page
+                    self.page_size = page_size
+                }
+            }
+            public var query: Operations.listPrebuilds.Input.Query
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listPrebuilds.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listPrebuilds.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listPrebuilds.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.listPrebuilds.Input.Path,
+                query: Operations.listPrebuilds.Input.Query = .init(),
+                headers: Operations.listPrebuilds.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/pagination_metadata`.
+                        public struct pagination_metadataPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/pagination_metadata/current_page`.
+                            public var current_page: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/pagination_metadata/has_next_page`.
+                            public var has_next_page: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/pagination_metadata/has_previous_page`.
+                            public var has_previous_page: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/pagination_metadata/page_size`.
+                            public var page_size: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/pagination_metadata/total_count`.
+                            public var total_count: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/pagination_metadata/total_pages`.
+                            public var total_pages: Swift.Int
+                            /// Creates a new `pagination_metadataPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - current_page:
+                            ///   - has_next_page:
+                            ///   - has_previous_page:
+                            ///   - page_size:
+                            ///   - total_count:
+                            ///   - total_pages:
+                            public init(
+                                current_page: Swift.Int,
+                                has_next_page: Swift.Bool,
+                                has_previous_page: Swift.Bool,
+                                page_size: Swift.Int,
+                                total_count: Swift.Int,
+                                total_pages: Swift.Int
+                            ) {
+                                self.current_page = current_page
+                                self.has_next_page = has_next_page
+                                self.has_previous_page = has_previous_page
+                                self.page_size = page_size
+                                self.total_count = total_count
+                                self.total_pages = total_pages
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case current_page
+                                case has_next_page
+                                case has_previous_page
+                                case page_size
+                                case total_count
+                                case total_pages
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.current_page = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .current_page
+                                )
+                                self.has_next_page = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .has_next_page
+                                )
+                                self.has_previous_page = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .has_previous_page
+                                )
+                                self.page_size = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .page_size
+                                )
+                                self.total_count = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .total_count
+                                )
+                                self.total_pages = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .total_pages
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "current_page",
+                                    "has_next_page",
+                                    "has_previous_page",
+                                    "page_size",
+                                    "total_count",
+                                    "total_pages"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/pagination_metadata`.
+                        public var pagination_metadata: Operations.listPrebuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload`.
+                        public struct prebuildsPayloadPayload: Codable, Hashable, Sendable {
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/account_id`.
+                            public var account_id: Swift.Int
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/agent_environment_id`.
+                            public var agent_environment_id: Swift.Int?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/environment_name`.
+                            public var environment_name: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/error_message`.
+                            public var error_message: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/finished_at`.
+                            public var finished_at: Foundation.Date?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/id`.
+                            public var id: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/inserted_at`.
+                            public var inserted_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/logs_available`.
+                            public var logs_available: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/logs_complete`.
+                            public var logs_complete: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/logs_truncated`.
+                            public var logs_truncated: Swift.Bool
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/platform`.
+                            public var platform: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/repository`.
+                            public var repository: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/setup_sha256`.
+                            public var setup_sha256: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/snapshot_id`.
+                            public var snapshot_id: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/started_at`.
+                            public var started_at: Foundation.Date?
+                            /// building, ready, failed or cancelled
+                            ///
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/state`.
+                            public var state: Swift.String
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/template`.
+                            public var template: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/template_tag`.
+                            public var template_tag: Swift.String?
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/updated_at`.
+                            public var updated_at: Foundation.Date
+                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuildsPayload/vcpus`.
+                            public var vcpus: Swift.Int
+                            /// Creates a new `prebuildsPayloadPayload`.
+                            ///
+                            /// - Parameters:
+                            ///   - account_id:
+                            ///   - agent_environment_id:
+                            ///   - environment_name:
+                            ///   - error_message:
+                            ///   - finished_at:
+                            ///   - id:
+                            ///   - inserted_at:
+                            ///   - logs_available:
+                            ///   - logs_complete:
+                            ///   - logs_truncated:
+                            ///   - platform:
+                            ///   - repository:
+                            ///   - setup_sha256:
+                            ///   - snapshot_id:
+                            ///   - started_at:
+                            ///   - state: building, ready, failed or cancelled
+                            ///   - template:
+                            ///   - template_tag:
+                            ///   - updated_at:
+                            ///   - vcpus:
+                            public init(
+                                account_id: Swift.Int,
+                                agent_environment_id: Swift.Int? = nil,
+                                environment_name: Swift.String? = nil,
+                                error_message: Swift.String? = nil,
+                                finished_at: Foundation.Date? = nil,
+                                id: Swift.String,
+                                inserted_at: Foundation.Date,
+                                logs_available: Swift.Bool,
+                                logs_complete: Swift.Bool,
+                                logs_truncated: Swift.Bool,
+                                platform: Swift.String? = nil,
+                                repository: Swift.String? = nil,
+                                setup_sha256: Swift.String? = nil,
+                                snapshot_id: Swift.String? = nil,
+                                started_at: Foundation.Date? = nil,
+                                state: Swift.String,
+                                template: Swift.String? = nil,
+                                template_tag: Swift.String? = nil,
+                                updated_at: Foundation.Date,
+                                vcpus: Swift.Int
+                            ) {
+                                self.account_id = account_id
+                                self.agent_environment_id = agent_environment_id
+                                self.environment_name = environment_name
+                                self.error_message = error_message
+                                self.finished_at = finished_at
+                                self.id = id
+                                self.inserted_at = inserted_at
+                                self.logs_available = logs_available
+                                self.logs_complete = logs_complete
+                                self.logs_truncated = logs_truncated
+                                self.platform = platform
+                                self.repository = repository
+                                self.setup_sha256 = setup_sha256
+                                self.snapshot_id = snapshot_id
+                                self.started_at = started_at
+                                self.state = state
+                                self.template = template
+                                self.template_tag = template_tag
+                                self.updated_at = updated_at
+                                self.vcpus = vcpus
+                            }
+                            public enum CodingKeys: String, CodingKey {
+                                case account_id
+                                case agent_environment_id
+                                case environment_name
+                                case error_message
+                                case finished_at
+                                case id
+                                case inserted_at
+                                case logs_available
+                                case logs_complete
+                                case logs_truncated
+                                case platform
+                                case repository
+                                case setup_sha256
+                                case snapshot_id
+                                case started_at
+                                case state
+                                case template
+                                case template_tag
+                                case updated_at
+                                case vcpus
+                            }
+                            public init(from decoder: any Decoder) throws {
+                                let container = try decoder.container(keyedBy: CodingKeys.self)
+                                self.account_id = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .account_id
+                                )
+                                self.agent_environment_id = try container.decodeIfPresent(
+                                    Swift.Int.self,
+                                    forKey: .agent_environment_id
+                                )
+                                self.environment_name = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .environment_name
+                                )
+                                self.error_message = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .error_message
+                                )
+                                self.finished_at = try container.decodeIfPresent(
+                                    Foundation.Date.self,
+                                    forKey: .finished_at
+                                )
+                                self.id = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .id
+                                )
+                                self.inserted_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .inserted_at
+                                )
+                                self.logs_available = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .logs_available
+                                )
+                                self.logs_complete = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .logs_complete
+                                )
+                                self.logs_truncated = try container.decode(
+                                    Swift.Bool.self,
+                                    forKey: .logs_truncated
+                                )
+                                self.platform = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .platform
+                                )
+                                self.repository = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .repository
+                                )
+                                self.setup_sha256 = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .setup_sha256
+                                )
+                                self.snapshot_id = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .snapshot_id
+                                )
+                                self.started_at = try container.decodeIfPresent(
+                                    Foundation.Date.self,
+                                    forKey: .started_at
+                                )
+                                self.state = try container.decode(
+                                    Swift.String.self,
+                                    forKey: .state
+                                )
+                                self.template = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .template
+                                )
+                                self.template_tag = try container.decodeIfPresent(
+                                    Swift.String.self,
+                                    forKey: .template_tag
+                                )
+                                self.updated_at = try container.decode(
+                                    Foundation.Date.self,
+                                    forKey: .updated_at
+                                )
+                                self.vcpus = try container.decode(
+                                    Swift.Int.self,
+                                    forKey: .vcpus
+                                )
+                                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                    "account_id",
+                                    "agent_environment_id",
+                                    "environment_name",
+                                    "error_message",
+                                    "finished_at",
+                                    "id",
+                                    "inserted_at",
+                                    "logs_available",
+                                    "logs_complete",
+                                    "logs_truncated",
+                                    "platform",
+                                    "repository",
+                                    "setup_sha256",
+                                    "snapshot_id",
+                                    "started_at",
+                                    "state",
+                                    "template",
+                                    "template_tag",
+                                    "updated_at",
+                                    "vcpus"
+                                ])
+                            }
+                        }
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuilds`.
+                        public typealias prebuildsPayload = [Operations.listPrebuilds.Output.Ok.Body.jsonPayload.prebuildsPayloadPayload]
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/json/prebuilds`.
+                        public var prebuilds: Operations.listPrebuilds.Output.Ok.Body.jsonPayload.prebuildsPayload
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - pagination_metadata:
+                        ///   - prebuilds:
+                        public init(
+                            pagination_metadata: Operations.listPrebuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload,
+                            prebuilds: Operations.listPrebuilds.Output.Ok.Body.jsonPayload.prebuildsPayload
+                        ) {
+                            self.pagination_metadata = pagination_metadata
+                            self.prebuilds = prebuilds
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case pagination_metadata
+                            case prebuilds
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.pagination_metadata = try container.decode(
+                                Operations.listPrebuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload.self,
+                                forKey: .pagination_metadata
+                            )
+                            self.prebuilds = try container.decode(
+                                Operations.listPrebuilds.Output.Ok.Body.jsonPayload.prebuildsPayload.self,
+                                forKey: .prebuilds
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "pagination_metadata",
+                                "prebuilds"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/200/content/application\/json`.
+                    case json(Operations.listPrebuilds.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.listPrebuilds.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listPrebuilds.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listPrebuilds.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Prebuilds
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listPrebuilds.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listPrebuilds.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listPrebuilds.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listPrebuilds.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid pagination
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.listPrebuilds.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.listPrebuilds.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listPrebuilds.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listPrebuilds.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.listPrebuilds.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.listPrebuilds.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.listPrebuilds.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listPrebuilds.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.listPrebuilds.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.listPrebuilds.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/get(listPrebuilds)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.listPrebuilds.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.listPrebuilds.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Start a repository's prebuild now.
+    ///
+    /// Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
+    ///
+    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/prebuilds`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)`.
+    public enum createPrebuild {
+        public static let id: Swift.String = "createPrebuild"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/path/account_handle`.
+                public var account_handle: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                public init(account_handle: Swift.String) {
+                    self.account_handle = account_handle
+                }
+            }
+            public var path: Operations.createPrebuild.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createPrebuild.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createPrebuild.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createPrebuild.Input.Headers
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json`.
+                public struct jsonPayload: Codable, Hashable, Sendable {
+                    /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/platform`.
+                    @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                        case darwin = "darwin"
+                        case linux = "linux"
+                    }
+                    /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/platform`.
+                    public var platform: Operations.createPrebuild.Input.Body.jsonPayload.platformPayload?
+                    /// The github.com repository (`owner/name`), connected to one of the account's projects.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/repository`.
+                    public var repository: Swift.String
+                    /// `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/json/xcode_version`.
+                    public var xcode_version: Swift.String?
+                    /// Creates a new `jsonPayload`.
+                    ///
+                    /// - Parameters:
+                    ///   - platform: `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
+                    ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
+                    ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
+                    public init(
+                        platform: Operations.createPrebuild.Input.Body.jsonPayload.platformPayload? = nil,
+                        repository: Swift.String,
+                        xcode_version: Swift.String? = nil
+                    ) {
+                        self.platform = platform
+                        self.repository = repository
+                        self.xcode_version = xcode_version
+                    }
+                    public enum CodingKeys: String, CodingKey {
+                        case platform
+                        case repository
+                        case xcode_version
+                    }
+                    public init(from decoder: any Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        self.platform = try container.decodeIfPresent(
+                            Operations.createPrebuild.Input.Body.jsonPayload.platformPayload.self,
+                            forKey: .platform
+                        )
+                        self.repository = try container.decode(
+                            Swift.String.self,
+                            forKey: .repository
+                        )
+                        self.xcode_version = try container.decodeIfPresent(
+                            Swift.String.self,
+                            forKey: .xcode_version
+                        )
+                        try decoder.ensureNoAdditionalProperties(knownKeys: [
+                            "platform",
+                            "repository",
+                            "xcode_version"
+                        ])
+                    }
+                }
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/requestBody/content/application\/json`.
+                case json(Operations.createPrebuild.Input.Body.jsonPayload)
+            }
+            public var body: Operations.createPrebuild.Input.Body?
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.createPrebuild.Input.Path,
+                headers: Operations.createPrebuild.Input.Headers = .init(),
+                body: Operations.createPrebuild.Input.Body? = nil
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Created: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/account_id`.
+                        public var account_id: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/agent_environment_id`.
+                        public var agent_environment_id: Swift.Int?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/environment_name`.
+                        public var environment_name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/error_message`.
+                        public var error_message: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/finished_at`.
+                        public var finished_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/logs_available`.
+                        public var logs_available: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/logs_complete`.
+                        public var logs_complete: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/logs_truncated`.
+                        public var logs_truncated: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/platform`.
+                        public var platform: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/repository`.
+                        public var repository: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/setup_sha256`.
+                        public var setup_sha256: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/snapshot_id`.
+                        public var snapshot_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/started_at`.
+                        public var started_at: Foundation.Date?
+                        /// building, ready, failed or cancelled
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/state`.
+                        public var state: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/template`.
+                        public var template: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/template_tag`.
+                        public var template_tag: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/json/vcpus`.
+                        public var vcpus: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - account_id:
+                        ///   - agent_environment_id:
+                        ///   - environment_name:
+                        ///   - error_message:
+                        ///   - finished_at:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - logs_available:
+                        ///   - logs_complete:
+                        ///   - logs_truncated:
+                        ///   - platform:
+                        ///   - repository:
+                        ///   - setup_sha256:
+                        ///   - snapshot_id:
+                        ///   - started_at:
+                        ///   - state: building, ready, failed or cancelled
+                        ///   - template:
+                        ///   - template_tag:
+                        ///   - updated_at:
+                        ///   - vcpus:
+                        public init(
+                            account_id: Swift.Int,
+                            agent_environment_id: Swift.Int? = nil,
+                            environment_name: Swift.String? = nil,
+                            error_message: Swift.String? = nil,
+                            finished_at: Foundation.Date? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            logs_available: Swift.Bool,
+                            logs_complete: Swift.Bool,
+                            logs_truncated: Swift.Bool,
+                            platform: Swift.String? = nil,
+                            repository: Swift.String? = nil,
+                            setup_sha256: Swift.String? = nil,
+                            snapshot_id: Swift.String? = nil,
+                            started_at: Foundation.Date? = nil,
+                            state: Swift.String,
+                            template: Swift.String? = nil,
+                            template_tag: Swift.String? = nil,
+                            updated_at: Foundation.Date,
+                            vcpus: Swift.Int
+                        ) {
+                            self.account_id = account_id
+                            self.agent_environment_id = agent_environment_id
+                            self.environment_name = environment_name
+                            self.error_message = error_message
+                            self.finished_at = finished_at
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.logs_available = logs_available
+                            self.logs_complete = logs_complete
+                            self.logs_truncated = logs_truncated
+                            self.platform = platform
+                            self.repository = repository
+                            self.setup_sha256 = setup_sha256
+                            self.snapshot_id = snapshot_id
+                            self.started_at = started_at
+                            self.state = state
+                            self.template = template
+                            self.template_tag = template_tag
+                            self.updated_at = updated_at
+                            self.vcpus = vcpus
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case account_id
+                            case agent_environment_id
+                            case environment_name
+                            case error_message
+                            case finished_at
+                            case id
+                            case inserted_at
+                            case logs_available
+                            case logs_complete
+                            case logs_truncated
+                            case platform
+                            case repository
+                            case setup_sha256
+                            case snapshot_id
+                            case started_at
+                            case state
+                            case template
+                            case template_tag
+                            case updated_at
+                            case vcpus
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.account_id = try container.decode(
+                                Swift.Int.self,
+                                forKey: .account_id
+                            )
+                            self.agent_environment_id = try container.decodeIfPresent(
+                                Swift.Int.self,
+                                forKey: .agent_environment_id
+                            )
+                            self.environment_name = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .environment_name
+                            )
+                            self.error_message = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .error_message
+                            )
+                            self.finished_at = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .finished_at
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.inserted_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .inserted_at
+                            )
+                            self.logs_available = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_available
+                            )
+                            self.logs_complete = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_complete
+                            )
+                            self.logs_truncated = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_truncated
+                            )
+                            self.platform = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .platform
+                            )
+                            self.repository = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .repository
+                            )
+                            self.setup_sha256 = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .setup_sha256
+                            )
+                            self.snapshot_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .snapshot_id
+                            )
+                            self.started_at = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .started_at
+                            )
+                            self.state = try container.decode(
+                                Swift.String.self,
+                                forKey: .state
+                            )
+                            self.template = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .template
+                            )
+                            self.template_tag = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .template_tag
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            self.vcpus = try container.decode(
+                                Swift.Int.self,
+                                forKey: .vcpus
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "account_id",
+                                "agent_environment_id",
+                                "environment_name",
+                                "error_message",
+                                "finished_at",
+                                "id",
+                                "inserted_at",
+                                "logs_available",
+                                "logs_complete",
+                                "logs_truncated",
+                                "platform",
+                                "repository",
+                                "setup_sha256",
+                                "snapshot_id",
+                                "started_at",
+                                "state",
+                                "template",
+                                "template_tag",
+                                "updated_at",
+                                "vcpus"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/201/content/application\/json`.
+                    case json(Operations.createPrebuild.Output.Created.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createPrebuild.Output.Created.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createPrebuild.Output.Created.Body
+                /// Creates a new `Created`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createPrebuild.Output.Created.Body) {
+                    self.body = body
+                }
+            }
+            /// Prebuild
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)/responses/201`.
+            ///
+            /// HTTP response code: `201 created`.
+            case created(Operations.createPrebuild.Output.Created)
+            /// The associated value of the enum case if `self` is `.created`.
+            ///
+            /// - Throws: An error if `self` is not `.created`.
+            /// - SeeAlso: `.created`.
+            public var created: Operations.createPrebuild.Output.Created {
+                get throws {
+                    switch self {
+                    case let .created(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "created",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createPrebuild.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createPrebuild.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// Invalid params
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createPrebuild.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createPrebuild.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createPrebuild.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createPrebuild.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createPrebuild.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createPrebuild.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Conflict: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/409/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/409/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createPrebuild.Output.Conflict.Body
+                /// Creates a new `Conflict`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createPrebuild.Output.Conflict.Body) {
+                    self.body = body
+                }
+            }
+            /// A prebuild of the same snapshot is running
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)/responses/409`.
+            ///
+            /// HTTP response code: `409 conflict`.
+            case conflict(Operations.createPrebuild.Output.Conflict)
+            /// The associated value of the enum case if `self` is `.conflict`.
+            ///
+            /// - Throws: An error if `self` is not `.conflict`.
+            /// - SeeAlso: `.conflict`.
+            public var conflict: Operations.createPrebuild.Output.Conflict {
+                get throws {
+                    switch self {
+                    case let .conflict(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "conflict",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createPrebuild.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createPrebuild.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Nothing prepares the repository's sandboxes
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createPrebuild.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createPrebuild.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.createPrebuild.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/POST/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createPrebuild.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.createPrebuild.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.createPrebuild.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/post(createPrebuild)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.createPrebuild.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.createPrebuild.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Start a multipart upload for a build archive.
     ///
     /// Initiates a multipart upload for a build archive (zip containing the xcactivitylog, CAS metadata, and machine metrics) to be processed server-side.
@@ -67637,6 +69063,588 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get a prebuild and its retained script output. Requires account administration.
+    ///
+    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}`.
+    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)`.
+    public enum getPrebuild {
+        public static let id: Swift.String = "getPrebuild"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/path/account_handle`.
+                public var account_handle: Swift.String
+                ///
+                ///
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/path/prebuild_id`.
+                public var prebuild_id: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - account_handle:
+                ///   - prebuild_id:
+                public init(
+                    account_handle: Swift.String,
+                    prebuild_id: Swift.String
+                ) {
+                    self.account_handle = account_handle
+                    self.prebuild_id = prebuild_id
+                }
+            }
+            public var path: Operations.getPrebuild.Input.Path
+            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getPrebuild.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getPrebuild.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getPrebuild.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getPrebuild.Input.Path,
+                headers: Operations.getPrebuild.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/account_id`.
+                        public var account_id: Swift.Int
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/agent_environment_id`.
+                        public var agent_environment_id: Swift.Int?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/environment_name`.
+                        public var environment_name: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/error_message`.
+                        public var error_message: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/finished_at`.
+                        public var finished_at: Foundation.Date?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/id`.
+                        public var id: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/inserted_at`.
+                        public var inserted_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/logs_available`.
+                        public var logs_available: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/logs_complete`.
+                        public var logs_complete: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/logs_truncated`.
+                        public var logs_truncated: Swift.Bool
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/platform`.
+                        public var platform: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/repository`.
+                        public var repository: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/setup_sha256`.
+                        public var setup_sha256: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/snapshot_id`.
+                        public var snapshot_id: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/started_at`.
+                        public var started_at: Foundation.Date?
+                        /// building, ready, failed or cancelled
+                        ///
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/state`.
+                        public var state: Swift.String
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/stderr`.
+                        public var stderr: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/stdout`.
+                        public var stdout: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/template`.
+                        public var template: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/template_tag`.
+                        public var template_tag: Swift.String?
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/updated_at`.
+                        public var updated_at: Foundation.Date
+                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/json/vcpus`.
+                        public var vcpus: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - account_id:
+                        ///   - agent_environment_id:
+                        ///   - environment_name:
+                        ///   - error_message:
+                        ///   - finished_at:
+                        ///   - id:
+                        ///   - inserted_at:
+                        ///   - logs_available:
+                        ///   - logs_complete:
+                        ///   - logs_truncated:
+                        ///   - platform:
+                        ///   - repository:
+                        ///   - setup_sha256:
+                        ///   - snapshot_id:
+                        ///   - started_at:
+                        ///   - state: building, ready, failed or cancelled
+                        ///   - stderr:
+                        ///   - stdout:
+                        ///   - template:
+                        ///   - template_tag:
+                        ///   - updated_at:
+                        ///   - vcpus:
+                        public init(
+                            account_id: Swift.Int,
+                            agent_environment_id: Swift.Int? = nil,
+                            environment_name: Swift.String? = nil,
+                            error_message: Swift.String? = nil,
+                            finished_at: Foundation.Date? = nil,
+                            id: Swift.String,
+                            inserted_at: Foundation.Date,
+                            logs_available: Swift.Bool,
+                            logs_complete: Swift.Bool,
+                            logs_truncated: Swift.Bool,
+                            platform: Swift.String? = nil,
+                            repository: Swift.String? = nil,
+                            setup_sha256: Swift.String? = nil,
+                            snapshot_id: Swift.String? = nil,
+                            started_at: Foundation.Date? = nil,
+                            state: Swift.String,
+                            stderr: Swift.String? = nil,
+                            stdout: Swift.String? = nil,
+                            template: Swift.String? = nil,
+                            template_tag: Swift.String? = nil,
+                            updated_at: Foundation.Date,
+                            vcpus: Swift.Int
+                        ) {
+                            self.account_id = account_id
+                            self.agent_environment_id = agent_environment_id
+                            self.environment_name = environment_name
+                            self.error_message = error_message
+                            self.finished_at = finished_at
+                            self.id = id
+                            self.inserted_at = inserted_at
+                            self.logs_available = logs_available
+                            self.logs_complete = logs_complete
+                            self.logs_truncated = logs_truncated
+                            self.platform = platform
+                            self.repository = repository
+                            self.setup_sha256 = setup_sha256
+                            self.snapshot_id = snapshot_id
+                            self.started_at = started_at
+                            self.state = state
+                            self.stderr = stderr
+                            self.stdout = stdout
+                            self.template = template
+                            self.template_tag = template_tag
+                            self.updated_at = updated_at
+                            self.vcpus = vcpus
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case account_id
+                            case agent_environment_id
+                            case environment_name
+                            case error_message
+                            case finished_at
+                            case id
+                            case inserted_at
+                            case logs_available
+                            case logs_complete
+                            case logs_truncated
+                            case platform
+                            case repository
+                            case setup_sha256
+                            case snapshot_id
+                            case started_at
+                            case state
+                            case stderr
+                            case stdout
+                            case template
+                            case template_tag
+                            case updated_at
+                            case vcpus
+                        }
+                        public init(from decoder: any Decoder) throws {
+                            let container = try decoder.container(keyedBy: CodingKeys.self)
+                            self.account_id = try container.decode(
+                                Swift.Int.self,
+                                forKey: .account_id
+                            )
+                            self.agent_environment_id = try container.decodeIfPresent(
+                                Swift.Int.self,
+                                forKey: .agent_environment_id
+                            )
+                            self.environment_name = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .environment_name
+                            )
+                            self.error_message = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .error_message
+                            )
+                            self.finished_at = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .finished_at
+                            )
+                            self.id = try container.decode(
+                                Swift.String.self,
+                                forKey: .id
+                            )
+                            self.inserted_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .inserted_at
+                            )
+                            self.logs_available = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_available
+                            )
+                            self.logs_complete = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_complete
+                            )
+                            self.logs_truncated = try container.decode(
+                                Swift.Bool.self,
+                                forKey: .logs_truncated
+                            )
+                            self.platform = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .platform
+                            )
+                            self.repository = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .repository
+                            )
+                            self.setup_sha256 = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .setup_sha256
+                            )
+                            self.snapshot_id = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .snapshot_id
+                            )
+                            self.started_at = try container.decodeIfPresent(
+                                Foundation.Date.self,
+                                forKey: .started_at
+                            )
+                            self.state = try container.decode(
+                                Swift.String.self,
+                                forKey: .state
+                            )
+                            self.stderr = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .stderr
+                            )
+                            self.stdout = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .stdout
+                            )
+                            self.template = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .template
+                            )
+                            self.template_tag = try container.decodeIfPresent(
+                                Swift.String.self,
+                                forKey: .template_tag
+                            )
+                            self.updated_at = try container.decode(
+                                Foundation.Date.self,
+                                forKey: .updated_at
+                            )
+                            self.vcpus = try container.decode(
+                                Swift.Int.self,
+                                forKey: .vcpus
+                            )
+                            try decoder.ensureNoAdditionalProperties(knownKeys: [
+                                "account_id",
+                                "agent_environment_id",
+                                "environment_name",
+                                "error_message",
+                                "finished_at",
+                                "id",
+                                "inserted_at",
+                                "logs_available",
+                                "logs_complete",
+                                "logs_truncated",
+                                "platform",
+                                "repository",
+                                "setup_sha256",
+                                "snapshot_id",
+                                "started_at",
+                                "state",
+                                "stderr",
+                                "stdout",
+                                "template",
+                                "template_tag",
+                                "updated_at",
+                                "vcpus"
+                            ])
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/200/content/application\/json`.
+                    case json(Operations.getPrebuild.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.getPrebuild.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getPrebuild.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getPrebuild.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Prebuild
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getPrebuild.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getPrebuild.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/403/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getPrebuild.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getPrebuild.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// Forbidden
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.getPrebuild.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.getPrebuild.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/404/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getPrebuild.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getPrebuild.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// Prebuild not found
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.getPrebuild.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.getPrebuild.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct TooManyRequests: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/429/headers`.
+                public struct Headers: Sendable, Hashable {
+                    /// Whole seconds to wait before retrying.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/429/headers/retry-after`.
+                    public var retry_hyphen_after: Swift.String?
+                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    ///
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/429/headers/x-tuist-throttle-reason`.
+                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
+                    /// Creates a new `Headers`.
+                    ///
+                    /// - Parameters:
+                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
+                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
+                    public init(
+                        retry_hyphen_after: Swift.String? = nil,
+                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
+                    ) {
+                        self.retry_hyphen_after = retry_hyphen_after
+                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
+                    }
+                }
+                /// Received HTTP response headers
+                public var headers: Operations.getPrebuild.Output.TooManyRequests.Headers
+                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/429/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/GET/responses/429/content/application\/json`.
+                    case json(Components.Schemas.SandboxError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.SandboxError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getPrebuild.Output.TooManyRequests.Body
+                /// Creates a new `TooManyRequests`.
+                ///
+                /// - Parameters:
+                ///   - headers: Received HTTP response headers
+                ///   - body: Received HTTP response body
+                public init(
+                    headers: Operations.getPrebuild.Output.TooManyRequests.Headers = .init(),
+                    body: Operations.getPrebuild.Output.TooManyRequests.Body
+                ) {
+                    self.headers = headers
+                    self.body = body
+                }
+            }
+            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
+            ///
+            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/prebuilds/{prebuild_id}/get(getPrebuild)/responses/429`.
+            ///
+            /// HTTP response code: `429 tooManyRequests`.
+            case tooManyRequests(Operations.getPrebuild.Output.TooManyRequests)
+            /// The associated value of the enum case if `self` is `.tooManyRequests`.
+            ///
+            /// - Throws: An error if `self` is not `.tooManyRequests`.
+            /// - SeeAlso: `.tooManyRequests`.
+            public var tooManyRequests: Operations.getPrebuild.Output.TooManyRequests {
+                get throws {
+                    switch self {
+                    case let .tooManyRequests(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "tooManyRequests",
                             response: self
                         )
                     }
@@ -109791,1432 +111799,6 @@ public enum Operations {
             }
         }
     }
-    /// List repository snapshot setup builds (30-day history). Requires account administration.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)`.
-    public enum listRepositorySnapshotBuilds {
-        public static let id: Swift.String = "listRepositorySnapshotBuilds"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/path`.
-            public struct Path: Sendable, Hashable {
-                ///
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/path/account_handle`.
-                public var account_handle: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle:
-                public init(account_handle: Swift.String) {
-                    self.account_handle = account_handle
-                }
-            }
-            public var path: Operations.listRepositorySnapshotBuilds.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/query`.
-            public struct Query: Sendable, Hashable {
-                ///
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/query/page`.
-                public var page: Swift.Int?
-                ///
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/query/page_size`.
-                public var page_size: Swift.Int?
-                /// Creates a new `Query`.
-                ///
-                /// - Parameters:
-                ///   - page:
-                ///   - page_size:
-                public init(
-                    page: Swift.Int? = nil,
-                    page_size: Swift.Int? = nil
-                ) {
-                    self.page = page
-                    self.page_size = page_size
-                }
-            }
-            public var query: Operations.listRepositorySnapshotBuilds.Input.Query
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRepositorySnapshotBuilds.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listRepositorySnapshotBuilds.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.listRepositorySnapshotBuilds.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - query:
-            ///   - headers:
-            public init(
-                path: Operations.listRepositorySnapshotBuilds.Input.Path,
-                query: Operations.listRepositorySnapshotBuilds.Input.Query = .init(),
-                headers: Operations.listRepositorySnapshotBuilds.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.query = query
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload`.
-                        public struct buildsPayloadPayload: Codable, Hashable, Sendable {
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/account_id`.
-                            public var account_id: Swift.Int
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/agent_environment_id`.
-                            public var agent_environment_id: Swift.Int?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/environment_name`.
-                            public var environment_name: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/error_message`.
-                            public var error_message: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/finished_at`.
-                            public var finished_at: Foundation.Date?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/id`.
-                            public var id: Swift.String
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/inserted_at`.
-                            public var inserted_at: Foundation.Date
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/logs_available`.
-                            public var logs_available: Swift.Bool
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/logs_complete`.
-                            public var logs_complete: Swift.Bool
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/logs_truncated`.
-                            public var logs_truncated: Swift.Bool
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/platform`.
-                            public var platform: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/repository`.
-                            public var repository: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/setup_sha256`.
-                            public var setup_sha256: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/snapshot_id`.
-                            public var snapshot_id: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/started_at`.
-                            public var started_at: Foundation.Date?
-                            /// building, ready, failed or cancelled
-                            ///
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/state`.
-                            public var state: Swift.String
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/template`.
-                            public var template: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/template_tag`.
-                            public var template_tag: Swift.String?
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/updated_at`.
-                            public var updated_at: Foundation.Date
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/buildsPayload/vcpus`.
-                            public var vcpus: Swift.Int
-                            /// Creates a new `buildsPayloadPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - account_id:
-                            ///   - agent_environment_id:
-                            ///   - environment_name:
-                            ///   - error_message:
-                            ///   - finished_at:
-                            ///   - id:
-                            ///   - inserted_at:
-                            ///   - logs_available:
-                            ///   - logs_complete:
-                            ///   - logs_truncated:
-                            ///   - platform:
-                            ///   - repository:
-                            ///   - setup_sha256:
-                            ///   - snapshot_id:
-                            ///   - started_at:
-                            ///   - state: building, ready, failed or cancelled
-                            ///   - template:
-                            ///   - template_tag:
-                            ///   - updated_at:
-                            ///   - vcpus:
-                            public init(
-                                account_id: Swift.Int,
-                                agent_environment_id: Swift.Int? = nil,
-                                environment_name: Swift.String? = nil,
-                                error_message: Swift.String? = nil,
-                                finished_at: Foundation.Date? = nil,
-                                id: Swift.String,
-                                inserted_at: Foundation.Date,
-                                logs_available: Swift.Bool,
-                                logs_complete: Swift.Bool,
-                                logs_truncated: Swift.Bool,
-                                platform: Swift.String? = nil,
-                                repository: Swift.String? = nil,
-                                setup_sha256: Swift.String? = nil,
-                                snapshot_id: Swift.String? = nil,
-                                started_at: Foundation.Date? = nil,
-                                state: Swift.String,
-                                template: Swift.String? = nil,
-                                template_tag: Swift.String? = nil,
-                                updated_at: Foundation.Date,
-                                vcpus: Swift.Int
-                            ) {
-                                self.account_id = account_id
-                                self.agent_environment_id = agent_environment_id
-                                self.environment_name = environment_name
-                                self.error_message = error_message
-                                self.finished_at = finished_at
-                                self.id = id
-                                self.inserted_at = inserted_at
-                                self.logs_available = logs_available
-                                self.logs_complete = logs_complete
-                                self.logs_truncated = logs_truncated
-                                self.platform = platform
-                                self.repository = repository
-                                self.setup_sha256 = setup_sha256
-                                self.snapshot_id = snapshot_id
-                                self.started_at = started_at
-                                self.state = state
-                                self.template = template
-                                self.template_tag = template_tag
-                                self.updated_at = updated_at
-                                self.vcpus = vcpus
-                            }
-                            public enum CodingKeys: String, CodingKey {
-                                case account_id
-                                case agent_environment_id
-                                case environment_name
-                                case error_message
-                                case finished_at
-                                case id
-                                case inserted_at
-                                case logs_available
-                                case logs_complete
-                                case logs_truncated
-                                case platform
-                                case repository
-                                case setup_sha256
-                                case snapshot_id
-                                case started_at
-                                case state
-                                case template
-                                case template_tag
-                                case updated_at
-                                case vcpus
-                            }
-                            public init(from decoder: any Decoder) throws {
-                                let container = try decoder.container(keyedBy: CodingKeys.self)
-                                self.account_id = try container.decode(
-                                    Swift.Int.self,
-                                    forKey: .account_id
-                                )
-                                self.agent_environment_id = try container.decodeIfPresent(
-                                    Swift.Int.self,
-                                    forKey: .agent_environment_id
-                                )
-                                self.environment_name = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .environment_name
-                                )
-                                self.error_message = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .error_message
-                                )
-                                self.finished_at = try container.decodeIfPresent(
-                                    Foundation.Date.self,
-                                    forKey: .finished_at
-                                )
-                                self.id = try container.decode(
-                                    Swift.String.self,
-                                    forKey: .id
-                                )
-                                self.inserted_at = try container.decode(
-                                    Foundation.Date.self,
-                                    forKey: .inserted_at
-                                )
-                                self.logs_available = try container.decode(
-                                    Swift.Bool.self,
-                                    forKey: .logs_available
-                                )
-                                self.logs_complete = try container.decode(
-                                    Swift.Bool.self,
-                                    forKey: .logs_complete
-                                )
-                                self.logs_truncated = try container.decode(
-                                    Swift.Bool.self,
-                                    forKey: .logs_truncated
-                                )
-                                self.platform = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .platform
-                                )
-                                self.repository = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .repository
-                                )
-                                self.setup_sha256 = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .setup_sha256
-                                )
-                                self.snapshot_id = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .snapshot_id
-                                )
-                                self.started_at = try container.decodeIfPresent(
-                                    Foundation.Date.self,
-                                    forKey: .started_at
-                                )
-                                self.state = try container.decode(
-                                    Swift.String.self,
-                                    forKey: .state
-                                )
-                                self.template = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .template
-                                )
-                                self.template_tag = try container.decodeIfPresent(
-                                    Swift.String.self,
-                                    forKey: .template_tag
-                                )
-                                self.updated_at = try container.decode(
-                                    Foundation.Date.self,
-                                    forKey: .updated_at
-                                )
-                                self.vcpus = try container.decode(
-                                    Swift.Int.self,
-                                    forKey: .vcpus
-                                )
-                                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                    "account_id",
-                                    "agent_environment_id",
-                                    "environment_name",
-                                    "error_message",
-                                    "finished_at",
-                                    "id",
-                                    "inserted_at",
-                                    "logs_available",
-                                    "logs_complete",
-                                    "logs_truncated",
-                                    "platform",
-                                    "repository",
-                                    "setup_sha256",
-                                    "snapshot_id",
-                                    "started_at",
-                                    "state",
-                                    "template",
-                                    "template_tag",
-                                    "updated_at",
-                                    "vcpus"
-                                ])
-                            }
-                        }
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/builds`.
-                        public typealias buildsPayload = [Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.buildsPayloadPayload]
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/builds`.
-                        public var builds: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.buildsPayload
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata`.
-                        public struct pagination_metadataPayload: Codable, Hashable, Sendable {
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/current_page`.
-                            public var current_page: Swift.Int
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/has_next_page`.
-                            public var has_next_page: Swift.Bool
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/has_previous_page`.
-                            public var has_previous_page: Swift.Bool
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/page_size`.
-                            public var page_size: Swift.Int
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/total_count`.
-                            public var total_count: Swift.Int
-                            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata/total_pages`.
-                            public var total_pages: Swift.Int
-                            /// Creates a new `pagination_metadataPayload`.
-                            ///
-                            /// - Parameters:
-                            ///   - current_page:
-                            ///   - has_next_page:
-                            ///   - has_previous_page:
-                            ///   - page_size:
-                            ///   - total_count:
-                            ///   - total_pages:
-                            public init(
-                                current_page: Swift.Int,
-                                has_next_page: Swift.Bool,
-                                has_previous_page: Swift.Bool,
-                                page_size: Swift.Int,
-                                total_count: Swift.Int,
-                                total_pages: Swift.Int
-                            ) {
-                                self.current_page = current_page
-                                self.has_next_page = has_next_page
-                                self.has_previous_page = has_previous_page
-                                self.page_size = page_size
-                                self.total_count = total_count
-                                self.total_pages = total_pages
-                            }
-                            public enum CodingKeys: String, CodingKey {
-                                case current_page
-                                case has_next_page
-                                case has_previous_page
-                                case page_size
-                                case total_count
-                                case total_pages
-                            }
-                            public init(from decoder: any Decoder) throws {
-                                let container = try decoder.container(keyedBy: CodingKeys.self)
-                                self.current_page = try container.decode(
-                                    Swift.Int.self,
-                                    forKey: .current_page
-                                )
-                                self.has_next_page = try container.decode(
-                                    Swift.Bool.self,
-                                    forKey: .has_next_page
-                                )
-                                self.has_previous_page = try container.decode(
-                                    Swift.Bool.self,
-                                    forKey: .has_previous_page
-                                )
-                                self.page_size = try container.decode(
-                                    Swift.Int.self,
-                                    forKey: .page_size
-                                )
-                                self.total_count = try container.decode(
-                                    Swift.Int.self,
-                                    forKey: .total_count
-                                )
-                                self.total_pages = try container.decode(
-                                    Swift.Int.self,
-                                    forKey: .total_pages
-                                )
-                                try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                    "current_page",
-                                    "has_next_page",
-                                    "has_previous_page",
-                                    "page_size",
-                                    "total_count",
-                                    "total_pages"
-                                ])
-                            }
-                        }
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/json/pagination_metadata`.
-                        public var pagination_metadata: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - builds:
-                        ///   - pagination_metadata:
-                        public init(
-                            builds: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.buildsPayload,
-                            pagination_metadata: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload
-                        ) {
-                            self.builds = builds
-                            self.pagination_metadata = pagination_metadata
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case builds
-                            case pagination_metadata
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.builds = try container.decode(
-                                Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.buildsPayload.self,
-                                forKey: .builds
-                            )
-                            self.pagination_metadata = try container.decode(
-                                Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload.pagination_metadataPayload.self,
-                                forKey: .pagination_metadata
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "builds",
-                                "pagination_metadata"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/200/content/application\/json`.
-                    case json(Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.listRepositorySnapshotBuilds.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listRepositorySnapshotBuilds.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listRepositorySnapshotBuilds.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Builds
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.listRepositorySnapshotBuilds.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.listRepositorySnapshotBuilds.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listRepositorySnapshotBuilds.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listRepositorySnapshotBuilds.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid pagination
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.listRepositorySnapshotBuilds.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.listRepositorySnapshotBuilds.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listRepositorySnapshotBuilds.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.listRepositorySnapshotBuilds.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.listRepositorySnapshotBuilds.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.listRepositorySnapshotBuilds.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/GET/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/get(listRepositorySnapshotBuilds)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.listRepositorySnapshotBuilds.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.listRepositorySnapshotBuilds.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Build a repository's snapshot now.
-    ///
-    /// Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.
-    ///
-    /// - Remark: HTTP `POST /api/accounts/{account_handle}/sandboxes/snapshot-builds`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)`.
-    public enum createRepositorySnapshotBuild {
-        public static let id: Swift.String = "createRepositorySnapshotBuild"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/path`.
-            public struct Path: Sendable, Hashable {
-                ///
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/path/account_handle`.
-                public var account_handle: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle:
-                public init(account_handle: Swift.String) {
-                    self.account_handle = account_handle
-                }
-            }
-            public var path: Operations.createRepositorySnapshotBuild.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRepositorySnapshotBuild.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRepositorySnapshotBuild.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.createRepositorySnapshotBuild.Input.Headers
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody`.
-            @frozen public enum Body: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json`.
-                public struct jsonPayload: Codable, Hashable, Sendable {
-                    /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json/platform`.
-                    @frozen public enum platformPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                        case darwin = "darwin"
-                        case linux = "linux"
-                    }
-                    /// `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json/platform`.
-                    public var platform: Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload.platformPayload?
-                    /// The github.com repository (`owner/name`), connected to one of the account's projects.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json/repository`.
-                    public var repository: Swift.String
-                    /// `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/json/xcode_version`.
-                    public var xcode_version: Swift.String?
-                    /// Creates a new `jsonPayload`.
-                    ///
-                    /// - Parameters:
-                    ///   - platform: `darwin` (default) builds the Mac snapshot with the `[sandbox.macos] prebuild` script the repository's `tuist.toml` names; `linux` the Linux snapshot with the setup script of the account's Linux Claude Code environment.
-                    ///   - repository: The github.com repository (`owner/name`), connected to one of the account's projects.
-                    ///   - xcode_version: `darwin` only: the Xcode whose snapshot to build. Omitted, the default Xcode.
-                    public init(
-                        platform: Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload.platformPayload? = nil,
-                        repository: Swift.String,
-                        xcode_version: Swift.String? = nil
-                    ) {
-                        self.platform = platform
-                        self.repository = repository
-                        self.xcode_version = xcode_version
-                    }
-                    public enum CodingKeys: String, CodingKey {
-                        case platform
-                        case repository
-                        case xcode_version
-                    }
-                    public init(from decoder: any Decoder) throws {
-                        let container = try decoder.container(keyedBy: CodingKeys.self)
-                        self.platform = try container.decodeIfPresent(
-                            Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload.platformPayload.self,
-                            forKey: .platform
-                        )
-                        self.repository = try container.decode(
-                            Swift.String.self,
-                            forKey: .repository
-                        )
-                        self.xcode_version = try container.decodeIfPresent(
-                            Swift.String.self,
-                            forKey: .xcode_version
-                        )
-                        try decoder.ensureNoAdditionalProperties(knownKeys: [
-                            "platform",
-                            "repository",
-                            "xcode_version"
-                        ])
-                    }
-                }
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/requestBody/content/application\/json`.
-                case json(Operations.createRepositorySnapshotBuild.Input.Body.jsonPayload)
-            }
-            public var body: Operations.createRepositorySnapshotBuild.Input.Body?
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            ///   - body:
-            public init(
-                path: Operations.createRepositorySnapshotBuild.Input.Path,
-                headers: Operations.createRepositorySnapshotBuild.Input.Headers = .init(),
-                body: Operations.createRepositorySnapshotBuild.Input.Body? = nil
-            ) {
-                self.path = path
-                self.headers = headers
-                self.body = body
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Created: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/account_id`.
-                        public var account_id: Swift.Int
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/agent_environment_id`.
-                        public var agent_environment_id: Swift.Int?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/environment_name`.
-                        public var environment_name: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/error_message`.
-                        public var error_message: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/finished_at`.
-                        public var finished_at: Foundation.Date?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/id`.
-                        public var id: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/inserted_at`.
-                        public var inserted_at: Foundation.Date
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/logs_available`.
-                        public var logs_available: Swift.Bool
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/logs_complete`.
-                        public var logs_complete: Swift.Bool
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/logs_truncated`.
-                        public var logs_truncated: Swift.Bool
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/platform`.
-                        public var platform: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/repository`.
-                        public var repository: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/setup_sha256`.
-                        public var setup_sha256: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/snapshot_id`.
-                        public var snapshot_id: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/started_at`.
-                        public var started_at: Foundation.Date?
-                        /// building, ready, failed or cancelled
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/state`.
-                        public var state: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/template`.
-                        public var template: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/template_tag`.
-                        public var template_tag: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/updated_at`.
-                        public var updated_at: Foundation.Date
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/json/vcpus`.
-                        public var vcpus: Swift.Int
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - account_id:
-                        ///   - agent_environment_id:
-                        ///   - environment_name:
-                        ///   - error_message:
-                        ///   - finished_at:
-                        ///   - id:
-                        ///   - inserted_at:
-                        ///   - logs_available:
-                        ///   - logs_complete:
-                        ///   - logs_truncated:
-                        ///   - platform:
-                        ///   - repository:
-                        ///   - setup_sha256:
-                        ///   - snapshot_id:
-                        ///   - started_at:
-                        ///   - state: building, ready, failed or cancelled
-                        ///   - template:
-                        ///   - template_tag:
-                        ///   - updated_at:
-                        ///   - vcpus:
-                        public init(
-                            account_id: Swift.Int,
-                            agent_environment_id: Swift.Int? = nil,
-                            environment_name: Swift.String? = nil,
-                            error_message: Swift.String? = nil,
-                            finished_at: Foundation.Date? = nil,
-                            id: Swift.String,
-                            inserted_at: Foundation.Date,
-                            logs_available: Swift.Bool,
-                            logs_complete: Swift.Bool,
-                            logs_truncated: Swift.Bool,
-                            platform: Swift.String? = nil,
-                            repository: Swift.String? = nil,
-                            setup_sha256: Swift.String? = nil,
-                            snapshot_id: Swift.String? = nil,
-                            started_at: Foundation.Date? = nil,
-                            state: Swift.String,
-                            template: Swift.String? = nil,
-                            template_tag: Swift.String? = nil,
-                            updated_at: Foundation.Date,
-                            vcpus: Swift.Int
-                        ) {
-                            self.account_id = account_id
-                            self.agent_environment_id = agent_environment_id
-                            self.environment_name = environment_name
-                            self.error_message = error_message
-                            self.finished_at = finished_at
-                            self.id = id
-                            self.inserted_at = inserted_at
-                            self.logs_available = logs_available
-                            self.logs_complete = logs_complete
-                            self.logs_truncated = logs_truncated
-                            self.platform = platform
-                            self.repository = repository
-                            self.setup_sha256 = setup_sha256
-                            self.snapshot_id = snapshot_id
-                            self.started_at = started_at
-                            self.state = state
-                            self.template = template
-                            self.template_tag = template_tag
-                            self.updated_at = updated_at
-                            self.vcpus = vcpus
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case account_id
-                            case agent_environment_id
-                            case environment_name
-                            case error_message
-                            case finished_at
-                            case id
-                            case inserted_at
-                            case logs_available
-                            case logs_complete
-                            case logs_truncated
-                            case platform
-                            case repository
-                            case setup_sha256
-                            case snapshot_id
-                            case started_at
-                            case state
-                            case template
-                            case template_tag
-                            case updated_at
-                            case vcpus
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.account_id = try container.decode(
-                                Swift.Int.self,
-                                forKey: .account_id
-                            )
-                            self.agent_environment_id = try container.decodeIfPresent(
-                                Swift.Int.self,
-                                forKey: .agent_environment_id
-                            )
-                            self.environment_name = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .environment_name
-                            )
-                            self.error_message = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .error_message
-                            )
-                            self.finished_at = try container.decodeIfPresent(
-                                Foundation.Date.self,
-                                forKey: .finished_at
-                            )
-                            self.id = try container.decode(
-                                Swift.String.self,
-                                forKey: .id
-                            )
-                            self.inserted_at = try container.decode(
-                                Foundation.Date.self,
-                                forKey: .inserted_at
-                            )
-                            self.logs_available = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .logs_available
-                            )
-                            self.logs_complete = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .logs_complete
-                            )
-                            self.logs_truncated = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .logs_truncated
-                            )
-                            self.platform = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .platform
-                            )
-                            self.repository = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .repository
-                            )
-                            self.setup_sha256 = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .setup_sha256
-                            )
-                            self.snapshot_id = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .snapshot_id
-                            )
-                            self.started_at = try container.decodeIfPresent(
-                                Foundation.Date.self,
-                                forKey: .started_at
-                            )
-                            self.state = try container.decode(
-                                Swift.String.self,
-                                forKey: .state
-                            )
-                            self.template = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .template
-                            )
-                            self.template_tag = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .template_tag
-                            )
-                            self.updated_at = try container.decode(
-                                Foundation.Date.self,
-                                forKey: .updated_at
-                            )
-                            self.vcpus = try container.decode(
-                                Swift.Int.self,
-                                forKey: .vcpus
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "account_id",
-                                "agent_environment_id",
-                                "environment_name",
-                                "error_message",
-                                "finished_at",
-                                "id",
-                                "inserted_at",
-                                "logs_available",
-                                "logs_complete",
-                                "logs_truncated",
-                                "platform",
-                                "repository",
-                                "setup_sha256",
-                                "snapshot_id",
-                                "started_at",
-                                "state",
-                                "template",
-                                "template_tag",
-                                "updated_at",
-                                "vcpus"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/201/content/application\/json`.
-                    case json(Operations.createRepositorySnapshotBuild.Output.Created.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.createRepositorySnapshotBuild.Output.Created.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRepositorySnapshotBuild.Output.Created.Body
-                /// Creates a new `Created`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRepositorySnapshotBuild.Output.Created.Body) {
-                    self.body = body
-                }
-            }
-            /// Build
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/201`.
-            ///
-            /// HTTP response code: `201 created`.
-            case created(Operations.createRepositorySnapshotBuild.Output.Created)
-            /// The associated value of the enum case if `self` is `.created`.
-            ///
-            /// - Throws: An error if `self` is not `.created`.
-            /// - SeeAlso: `.created`.
-            public var created: Operations.createRepositorySnapshotBuild.Output.Created {
-                get throws {
-                    switch self {
-                    case let .created(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "created",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct BadRequest: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/400/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/400/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRepositorySnapshotBuild.Output.BadRequest.Body
-                /// Creates a new `BadRequest`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRepositorySnapshotBuild.Output.BadRequest.Body) {
-                    self.body = body
-                }
-            }
-            /// Invalid params
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/400`.
-            ///
-            /// HTTP response code: `400 badRequest`.
-            case badRequest(Operations.createRepositorySnapshotBuild.Output.BadRequest)
-            /// The associated value of the enum case if `self` is `.badRequest`.
-            ///
-            /// - Throws: An error if `self` is not `.badRequest`.
-            /// - SeeAlso: `.badRequest`.
-            public var badRequest: Operations.createRepositorySnapshotBuild.Output.BadRequest {
-                get throws {
-                    switch self {
-                    case let .badRequest(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "badRequest",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRepositorySnapshotBuild.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRepositorySnapshotBuild.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.createRepositorySnapshotBuild.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.createRepositorySnapshotBuild.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Conflict: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/409/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/409/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRepositorySnapshotBuild.Output.Conflict.Body
-                /// Creates a new `Conflict`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRepositorySnapshotBuild.Output.Conflict.Body) {
-                    self.body = body
-                }
-            }
-            /// A build of the same snapshot is running
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/409`.
-            ///
-            /// HTTP response code: `409 conflict`.
-            case conflict(Operations.createRepositorySnapshotBuild.Output.Conflict)
-            /// The associated value of the enum case if `self` is `.conflict`.
-            ///
-            /// - Throws: An error if `self` is not `.conflict`.
-            /// - SeeAlso: `.conflict`.
-            public var conflict: Operations.createRepositorySnapshotBuild.Output.Conflict {
-                get throws {
-                    switch self {
-                    case let .conflict(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "conflict",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct UnprocessableContent: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/422/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/422/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRepositorySnapshotBuild.Output.UnprocessableContent.Body
-                /// Creates a new `UnprocessableContent`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.createRepositorySnapshotBuild.Output.UnprocessableContent.Body) {
-                    self.body = body
-                }
-            }
-            /// Nothing prepares the repository's sandboxes
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/422`.
-            ///
-            /// HTTP response code: `422 unprocessableContent`.
-            case unprocessableContent(Operations.createRepositorySnapshotBuild.Output.UnprocessableContent)
-            /// The associated value of the enum case if `self` is `.unprocessableContent`.
-            ///
-            /// - Throws: An error if `self` is not `.unprocessableContent`.
-            /// - SeeAlso: `.unprocessableContent`.
-            public var unprocessableContent: Operations.createRepositorySnapshotBuild.Output.UnprocessableContent {
-                get throws {
-                    switch self {
-                    case let .unprocessableContent(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "unprocessableContent",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.createRepositorySnapshotBuild.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/POST/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.createRepositorySnapshotBuild.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.createRepositorySnapshotBuild.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.createRepositorySnapshotBuild.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/post(createRepositorySnapshotBuild)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.createRepositorySnapshotBuild.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.createRepositorySnapshotBuild.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
     /// Time-bucketed build duration percentiles for a project.
     ///
     /// - Remark: HTTP `GET /api/projects/{account_handle}/{project_handle}/builds/metrics/duration`.
@@ -139866,588 +140448,6 @@ public enum Operations {
             /// - Throws: An error if `self` is not `.tooManyRequests`.
             /// - SeeAlso: `.tooManyRequests`.
             public var tooManyRequests: Operations.listProjectNotificationAlerts.Output.TooManyRequests {
-                get throws {
-                    switch self {
-                    case let .tooManyRequests(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "tooManyRequests",
-                            response: self
-                        )
-                    }
-                }
-            }
-            /// Undocumented response.
-            ///
-            /// A response with a code that is not documented in the OpenAPI document.
-            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
-        }
-        @frozen public enum AcceptableContentType: AcceptableProtocol {
-            case json
-            case other(Swift.String)
-            public init?(rawValue: Swift.String) {
-                switch rawValue.lowercased() {
-                case "application/json":
-                    self = .json
-                default:
-                    self = .other(rawValue)
-                }
-            }
-            public var rawValue: Swift.String {
-                switch self {
-                case let .other(string):
-                    return string
-                case .json:
-                    return "application/json"
-                }
-            }
-            public static var allCases: [Self] {
-                [
-                    .json
-                ]
-            }
-        }
-    }
-    /// Get a repository snapshot build and retained setup output. Requires account administration.
-    ///
-    /// - Remark: HTTP `GET /api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}`.
-    /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)`.
-    public enum getRepositorySnapshotBuild {
-        public static let id: Swift.String = "getRepositorySnapshotBuild"
-        public struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/path`.
-            public struct Path: Sendable, Hashable {
-                ///
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/path/account_handle`.
-                public var account_handle: Swift.String
-                ///
-                ///
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/path/build_id`.
-                public var build_id: Swift.String
-                /// Creates a new `Path`.
-                ///
-                /// - Parameters:
-                ///   - account_handle:
-                ///   - build_id:
-                public init(
-                    account_handle: Swift.String,
-                    build_id: Swift.String
-                ) {
-                    self.account_handle = account_handle
-                    self.build_id = build_id
-                }
-            }
-            public var path: Operations.getRepositorySnapshotBuild.Input.Path
-            /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/header`.
-            public struct Headers: Sendable, Hashable {
-                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getRepositorySnapshotBuild.AcceptableContentType>]
-                /// Creates a new `Headers`.
-                ///
-                /// - Parameters:
-                ///   - accept:
-                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getRepositorySnapshotBuild.AcceptableContentType>] = .defaultValues()) {
-                    self.accept = accept
-                }
-            }
-            public var headers: Operations.getRepositorySnapshotBuild.Input.Headers
-            /// Creates a new `Input`.
-            ///
-            /// - Parameters:
-            ///   - path:
-            ///   - headers:
-            public init(
-                path: Operations.getRepositorySnapshotBuild.Input.Path,
-                headers: Operations.getRepositorySnapshotBuild.Input.Headers = .init()
-            ) {
-                self.path = path
-                self.headers = headers
-            }
-        }
-        @frozen public enum Output: Sendable, Hashable {
-            public struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json`.
-                    public struct jsonPayload: Codable, Hashable, Sendable {
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/account_id`.
-                        public var account_id: Swift.Int
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/agent_environment_id`.
-                        public var agent_environment_id: Swift.Int?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/environment_name`.
-                        public var environment_name: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/error_message`.
-                        public var error_message: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/finished_at`.
-                        public var finished_at: Foundation.Date?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/id`.
-                        public var id: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/inserted_at`.
-                        public var inserted_at: Foundation.Date
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/logs_available`.
-                        public var logs_available: Swift.Bool
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/logs_complete`.
-                        public var logs_complete: Swift.Bool
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/logs_truncated`.
-                        public var logs_truncated: Swift.Bool
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/platform`.
-                        public var platform: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/repository`.
-                        public var repository: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/setup_sha256`.
-                        public var setup_sha256: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/snapshot_id`.
-                        public var snapshot_id: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/started_at`.
-                        public var started_at: Foundation.Date?
-                        /// building, ready, failed or cancelled
-                        ///
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/state`.
-                        public var state: Swift.String
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/stderr`.
-                        public var stderr: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/stdout`.
-                        public var stdout: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/template`.
-                        public var template: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/template_tag`.
-                        public var template_tag: Swift.String?
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/updated_at`.
-                        public var updated_at: Foundation.Date
-                        /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/json/vcpus`.
-                        public var vcpus: Swift.Int
-                        /// Creates a new `jsonPayload`.
-                        ///
-                        /// - Parameters:
-                        ///   - account_id:
-                        ///   - agent_environment_id:
-                        ///   - environment_name:
-                        ///   - error_message:
-                        ///   - finished_at:
-                        ///   - id:
-                        ///   - inserted_at:
-                        ///   - logs_available:
-                        ///   - logs_complete:
-                        ///   - logs_truncated:
-                        ///   - platform:
-                        ///   - repository:
-                        ///   - setup_sha256:
-                        ///   - snapshot_id:
-                        ///   - started_at:
-                        ///   - state: building, ready, failed or cancelled
-                        ///   - stderr:
-                        ///   - stdout:
-                        ///   - template:
-                        ///   - template_tag:
-                        ///   - updated_at:
-                        ///   - vcpus:
-                        public init(
-                            account_id: Swift.Int,
-                            agent_environment_id: Swift.Int? = nil,
-                            environment_name: Swift.String? = nil,
-                            error_message: Swift.String? = nil,
-                            finished_at: Foundation.Date? = nil,
-                            id: Swift.String,
-                            inserted_at: Foundation.Date,
-                            logs_available: Swift.Bool,
-                            logs_complete: Swift.Bool,
-                            logs_truncated: Swift.Bool,
-                            platform: Swift.String? = nil,
-                            repository: Swift.String? = nil,
-                            setup_sha256: Swift.String? = nil,
-                            snapshot_id: Swift.String? = nil,
-                            started_at: Foundation.Date? = nil,
-                            state: Swift.String,
-                            stderr: Swift.String? = nil,
-                            stdout: Swift.String? = nil,
-                            template: Swift.String? = nil,
-                            template_tag: Swift.String? = nil,
-                            updated_at: Foundation.Date,
-                            vcpus: Swift.Int
-                        ) {
-                            self.account_id = account_id
-                            self.agent_environment_id = agent_environment_id
-                            self.environment_name = environment_name
-                            self.error_message = error_message
-                            self.finished_at = finished_at
-                            self.id = id
-                            self.inserted_at = inserted_at
-                            self.logs_available = logs_available
-                            self.logs_complete = logs_complete
-                            self.logs_truncated = logs_truncated
-                            self.platform = platform
-                            self.repository = repository
-                            self.setup_sha256 = setup_sha256
-                            self.snapshot_id = snapshot_id
-                            self.started_at = started_at
-                            self.state = state
-                            self.stderr = stderr
-                            self.stdout = stdout
-                            self.template = template
-                            self.template_tag = template_tag
-                            self.updated_at = updated_at
-                            self.vcpus = vcpus
-                        }
-                        public enum CodingKeys: String, CodingKey {
-                            case account_id
-                            case agent_environment_id
-                            case environment_name
-                            case error_message
-                            case finished_at
-                            case id
-                            case inserted_at
-                            case logs_available
-                            case logs_complete
-                            case logs_truncated
-                            case platform
-                            case repository
-                            case setup_sha256
-                            case snapshot_id
-                            case started_at
-                            case state
-                            case stderr
-                            case stdout
-                            case template
-                            case template_tag
-                            case updated_at
-                            case vcpus
-                        }
-                        public init(from decoder: any Decoder) throws {
-                            let container = try decoder.container(keyedBy: CodingKeys.self)
-                            self.account_id = try container.decode(
-                                Swift.Int.self,
-                                forKey: .account_id
-                            )
-                            self.agent_environment_id = try container.decodeIfPresent(
-                                Swift.Int.self,
-                                forKey: .agent_environment_id
-                            )
-                            self.environment_name = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .environment_name
-                            )
-                            self.error_message = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .error_message
-                            )
-                            self.finished_at = try container.decodeIfPresent(
-                                Foundation.Date.self,
-                                forKey: .finished_at
-                            )
-                            self.id = try container.decode(
-                                Swift.String.self,
-                                forKey: .id
-                            )
-                            self.inserted_at = try container.decode(
-                                Foundation.Date.self,
-                                forKey: .inserted_at
-                            )
-                            self.logs_available = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .logs_available
-                            )
-                            self.logs_complete = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .logs_complete
-                            )
-                            self.logs_truncated = try container.decode(
-                                Swift.Bool.self,
-                                forKey: .logs_truncated
-                            )
-                            self.platform = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .platform
-                            )
-                            self.repository = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .repository
-                            )
-                            self.setup_sha256 = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .setup_sha256
-                            )
-                            self.snapshot_id = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .snapshot_id
-                            )
-                            self.started_at = try container.decodeIfPresent(
-                                Foundation.Date.self,
-                                forKey: .started_at
-                            )
-                            self.state = try container.decode(
-                                Swift.String.self,
-                                forKey: .state
-                            )
-                            self.stderr = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .stderr
-                            )
-                            self.stdout = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .stdout
-                            )
-                            self.template = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .template
-                            )
-                            self.template_tag = try container.decodeIfPresent(
-                                Swift.String.self,
-                                forKey: .template_tag
-                            )
-                            self.updated_at = try container.decode(
-                                Foundation.Date.self,
-                                forKey: .updated_at
-                            )
-                            self.vcpus = try container.decode(
-                                Swift.Int.self,
-                                forKey: .vcpus
-                            )
-                            try decoder.ensureNoAdditionalProperties(knownKeys: [
-                                "account_id",
-                                "agent_environment_id",
-                                "environment_name",
-                                "error_message",
-                                "finished_at",
-                                "id",
-                                "inserted_at",
-                                "logs_available",
-                                "logs_complete",
-                                "logs_truncated",
-                                "platform",
-                                "repository",
-                                "setup_sha256",
-                                "snapshot_id",
-                                "started_at",
-                                "state",
-                                "stderr",
-                                "stdout",
-                                "template",
-                                "template_tag",
-                                "updated_at",
-                                "vcpus"
-                            ])
-                        }
-                    }
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/200/content/application\/json`.
-                    case json(Operations.getRepositorySnapshotBuild.Output.Ok.Body.jsonPayload)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Operations.getRepositorySnapshotBuild.Output.Ok.Body.jsonPayload {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getRepositorySnapshotBuild.Output.Ok.Body
-                /// Creates a new `Ok`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getRepositorySnapshotBuild.Output.Ok.Body) {
-                    self.body = body
-                }
-            }
-            /// Build
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)/responses/200`.
-            ///
-            /// HTTP response code: `200 ok`.
-            case ok(Operations.getRepositorySnapshotBuild.Output.Ok)
-            /// The associated value of the enum case if `self` is `.ok`.
-            ///
-            /// - Throws: An error if `self` is not `.ok`.
-            /// - SeeAlso: `.ok`.
-            public var ok: Operations.getRepositorySnapshotBuild.Output.Ok {
-                get throws {
-                    switch self {
-                    case let .ok(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "ok",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct Forbidden: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/403/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/403/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getRepositorySnapshotBuild.Output.Forbidden.Body
-                /// Creates a new `Forbidden`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getRepositorySnapshotBuild.Output.Forbidden.Body) {
-                    self.body = body
-                }
-            }
-            /// Forbidden
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)/responses/403`.
-            ///
-            /// HTTP response code: `403 forbidden`.
-            case forbidden(Operations.getRepositorySnapshotBuild.Output.Forbidden)
-            /// The associated value of the enum case if `self` is `.forbidden`.
-            ///
-            /// - Throws: An error if `self` is not `.forbidden`.
-            /// - SeeAlso: `.forbidden`.
-            public var forbidden: Operations.getRepositorySnapshotBuild.Output.Forbidden {
-                get throws {
-                    switch self {
-                    case let .forbidden(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "forbidden",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct NotFound: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/404/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/404/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getRepositorySnapshotBuild.Output.NotFound.Body
-                /// Creates a new `NotFound`.
-                ///
-                /// - Parameters:
-                ///   - body: Received HTTP response body
-                public init(body: Operations.getRepositorySnapshotBuild.Output.NotFound.Body) {
-                    self.body = body
-                }
-            }
-            /// Build not found
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)/responses/404`.
-            ///
-            /// HTTP response code: `404 notFound`.
-            case notFound(Operations.getRepositorySnapshotBuild.Output.NotFound)
-            /// The associated value of the enum case if `self` is `.notFound`.
-            ///
-            /// - Throws: An error if `self` is not `.notFound`.
-            /// - SeeAlso: `.notFound`.
-            public var notFound: Operations.getRepositorySnapshotBuild.Output.NotFound {
-                get throws {
-                    switch self {
-                    case let .notFound(response):
-                        return response
-                    default:
-                        try throwUnexpectedResponseStatus(
-                            expectedStatus: "notFound",
-                            response: self
-                        )
-                    }
-                }
-            }
-            public struct TooManyRequests: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/headers`.
-                public struct Headers: Sendable, Hashable {
-                    /// Whole seconds to wait before retrying.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/headers/retry-after`.
-                    public var retry_hyphen_after: Swift.String?
-                    /// Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    ///
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/headers/x-tuist-throttle-reason`.
-                    public var x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String?
-                    /// Creates a new `Headers`.
-                    ///
-                    /// - Parameters:
-                    ///   - retry_hyphen_after: Whole seconds to wait before retrying.
-                    ///   - x_hyphen_tuist_hyphen_throttle_hyphen_reason: Set to `authorization` when the throttling is a response to the volume of unauthorized requests. Waiting out `retry-after` reaches the same denial.
-                    public init(
-                        retry_hyphen_after: Swift.String? = nil,
-                        x_hyphen_tuist_hyphen_throttle_hyphen_reason: Swift.String? = nil
-                    ) {
-                        self.retry_hyphen_after = retry_hyphen_after
-                        self.x_hyphen_tuist_hyphen_throttle_hyphen_reason = x_hyphen_tuist_hyphen_throttle_hyphen_reason
-                    }
-                }
-                /// Received HTTP response headers
-                public var headers: Operations.getRepositorySnapshotBuild.Output.TooManyRequests.Headers
-                /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/content`.
-                @frozen public enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/GET/responses/429/content/application\/json`.
-                    case json(Components.Schemas.SandboxError)
-                    /// The associated value of the enum case if `self` is `.json`.
-                    ///
-                    /// - Throws: An error if `self` is not `.json`.
-                    /// - SeeAlso: `.json`.
-                    public var json: Components.Schemas.SandboxError {
-                        get throws {
-                            switch self {
-                            case let .json(body):
-                                return body
-                            }
-                        }
-                    }
-                }
-                /// Received HTTP response body
-                public var body: Operations.getRepositorySnapshotBuild.Output.TooManyRequests.Body
-                /// Creates a new `TooManyRequests`.
-                ///
-                /// - Parameters:
-                ///   - headers: Received HTTP response headers
-                ///   - body: Received HTTP response body
-                public init(
-                    headers: Operations.getRepositorySnapshotBuild.Output.TooManyRequests.Headers = .init(),
-                    body: Operations.getRepositorySnapshotBuild.Output.TooManyRequests.Body
-                ) {
-                    self.headers = headers
-                    self.body = body
-                }
-            }
-            /// The account's sandbox CPU or memory limit (`account_limit`), its create rate (`rate_limited`, with `retry-after`), or too many unauthorized requests.
-            ///
-            /// - Remark: Generated from `#/paths//api/accounts/{account_handle}/sandboxes/snapshot-builds/{build_id}/get(getRepositorySnapshotBuild)/responses/429`.
-            ///
-            /// HTTP response code: `429 tooManyRequests`.
-            case tooManyRequests(Operations.getRepositorySnapshotBuild.Output.TooManyRequests)
-            /// The associated value of the enum case if `self` is `.tooManyRequests`.
-            ///
-            /// - Throws: An error if `self` is not `.tooManyRequests`.
-            /// - SeeAlso: `.tooManyRequests`.
-            public var tooManyRequests: Operations.getRepositorySnapshotBuild.Output.TooManyRequests {
                 get throws {
                     switch self {
                     case let .tooManyRequests(response):
