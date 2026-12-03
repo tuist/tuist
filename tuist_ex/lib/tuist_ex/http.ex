@@ -10,6 +10,11 @@ defmodule TuistEx.HTTP do
     defstruct [:path]
   end
 
+  @doc """
+  Sends a request with a JSON body. Options: `:timeout`, `:connect_timeout`
+  and `:deflate`, which sends the body raw-DEFLATE compressed
+  (`Content-Encoding: deflate`), as a body holding a `JSONFile` always is.
+  """
   def request(method, url, body \\ nil, headers \\ [], timeouts \\ []) do
     start()
 
@@ -23,7 +28,9 @@ defmodule TuistEx.HTTP do
 
     request =
       if body do
-        {encoding, encoded} = encode(body)
+        {encoding, encoded} =
+          if Keyword.get(timeouts, :deflate, false), do: deflate_json(body), else: encode(body)
+
         {String.to_charlist(url), encoding ++ headers, ~c"application/json", encoded}
       else
         {String.to_charlist(url), headers}
@@ -62,6 +69,19 @@ defmodule TuistEx.HTTP do
   end
 
   defp encode(body), do: {[], JSON.encode!(body)}
+
+  defp deflate_json(body) do
+    z = :zlib.open()
+
+    try do
+      :ok = :zlib.deflateInit(z, :default, :deflated, -15, 8, :default)
+
+      {[{~c"content-encoding", ~c"deflate"}],
+       IO.iodata_to_binary(:zlib.deflate(z, JSON.encode!(body), :finish))}
+    after
+      :zlib.close(z)
+    end
+  end
 
   defp deflate(rest, files) do
     z = :zlib.open()

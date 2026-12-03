@@ -130,6 +130,10 @@ defmodule TuistEx.Analytics.GitHistoryTest do
         send(test_pid, {:commits, body})
         {:ok, %{}}
 
+      # A server that predates commit file uploads.
+      :post, "/tests/git-history/files/missing", _, _ ->
+        {:error, {:http, 404, %{}}}
+
       :post, "/tests/git-history/listings/missing", %{shas: [^head]}, _ ->
         {:ok, %{"missing" => [head]}}
 
@@ -167,7 +171,10 @@ defmodule TuistEx.Analytics.GitHistoryTest do
                      }}
   end
 
-  test "never uploads the listing of a dirty checkout", %{repo: repo, head: head} do
+  test "never uploads the listing of a dirty checkout to a server without commit file uploads", %{
+    repo: repo,
+    head: head
+  } do
     stub_settings()
     File.write!(Path.join(repo, "untracked.ex"), "u\n")
     refute GitHistory.payload(GitHistory.collect(repo, [], environment(head), true)).git_dirty
@@ -183,12 +190,260 @@ defmodule TuistEx.Analytics.GitHistoryTest do
       :post, "/tests/git-history/commits", _, _ ->
         {:ok, %{}}
 
+      :post, "/tests/git-history/files/missing", _, _ ->
+        {:error, {:http, 404, %{}}}
+
       :post, "/tests/git-history/listings" <> _, _, _ ->
         flunk("a dirty checkout's listing was uploaded")
     end)
 
     assert GitHistory.publish(collected, []) == []
     assert GitHistory.upload_listing(collected, []) == []
+  end
+
+  describe "sync/2" do
+    test "sends the missing commits and the commit's files in one missing request and one upload",
+         %{repo: repo, base: base, head: head} do
+      stub_settings()
+      collected = GitHistory.collect(repo, [], environment(head), true)
+      test_pid = self()
+
+      stub(HTTP, :project_request, fn
+        :post, "/tests/git-history/missing", body, options ->
+          send(test_pid, {:missing, body, options[:deflate]})
+
+          {:ok,
+           %{
+             "missing_commits" => [base, head],
+             "missing_files" => [
+               %{
+                 "sha" => head,
+                 "bases" => [base],
+                 "storage_key" => "k",
+                 "upload_url" => "https://storage.test/k"
+               }
+             ]
+           }}
+
+        :post, "/tests/git-history", body, options ->
+          send(test_pid, {:upload, Map.put(body, :deflated, options[:deflate])})
+          {:ok, %{"files_status" => "written"}}
+
+        :post, path, _, _ ->
+          flunk("requested #{path}")
+      end)
+
+      stub(TuistEx.HTTP, :put_binary, fn "https://storage.test/k", compressed ->
+        send(test_pid, {:put, :zlib.unzip(compressed)})
+        {:ok, "etag"}
+      end)
+
+      assert GitHistory.sync(collected, []) == {[], head}
+      assert_received {:missing, %{files_sha: ^head, parent_shas: [^base], shas: shas}, true}
+      assert head in shas
+
+      # Every missing commit in the one upload, whatever `upload_batch_size` says.
+      assert_received {:upload,
+                       %{
+                         commits: [%{sha: ^base}, %{sha: ^head}],
+                         branch_heads: [_ | _],
+                         files: %{sha: ^head, storage_key: "k", base_sha: ^base},
+                         deflated: true
+                       }}
+
+      assert_received {:put, diff}
+      assert diff =~ "a.ex"
+
+      # The report then asks nothing about the files.
+      assert GitHistory.upload_listing(Map.put(collected, :files_stored, head), []) == []
+    end
+
+    test "sends nothing when the settings can't be read", %{repo: repo, head: head} do
+      stub(HTTP, :project_request, fn
+        :get, "/tests/git-history/settings", nil, _ -> {:error, :timeout}
+        :post, path, _, _ -> flunk("requested #{path}")
+      end)
+
+      collected = GitHistory.collect(repo, [], environment(head), true)
+      assert {[problem], nil} = GitHistory.sync(collected, [])
+      assert problem =~ "settings"
+    end
+
+    test "neither sends nor relies on files the server is still writing", %{
+      repo: repo,
+      head: head
+    } do
+      stub_settings()
+      collected = GitHistory.collect(repo, [], environment(head), true)
+      test_pid = self()
+
+      stub(HTTP, :project_request, fn
+        :post, "/tests/git-history/missing", _, _ ->
+          {:ok, %{"missing_commits" => [], "missing_files" => [], "pending_files" => [head]}}
+
+        :post, "/tests/git-history", body, _ ->
+          send(test_pid, {:upload, body})
+          {:ok, %{}}
+
+        :post, "/tests/git-history/files/missing", _, _ ->
+          {:ok, %{"missing" => [], "pending" => [head]}}
+      end)
+
+      assert GitHistory.sync(collected, []) == {[], nil}
+      assert_received {:upload, upload}
+      refute Map.has_key?(upload, :files)
+
+      assert GitHistory.upload_files(repo, head, "https://github.com/tuist/app", []) == :queued
+    end
+
+    test "sends no files the server has", %{repo: repo, head: head} do
+      stub_settings()
+      collected = GitHistory.collect(repo, [], environment(head), true)
+      test_pid = self()
+
+      stub(HTTP, :project_request, fn
+        :post, "/tests/git-history/missing", _, _ ->
+          {:ok, %{"missing_commits" => [], "missing_files" => []}}
+
+        :post, "/tests/git-history", body, _ ->
+          send(test_pid, {:upload, body})
+          {:ok, %{}}
+      end)
+
+      assert GitHistory.sync(collected, []) == {[], head}
+      assert_received {:upload, upload}
+      refute Map.has_key?(upload, :files)
+    end
+
+    test "publishes as before against a server without the combined endpoints", %{
+      repo: repo,
+      head: head
+    } do
+      stub_settings()
+      collected = GitHistory.collect(repo, [], environment(head), true)
+      test_pid = self()
+
+      stub(HTTP, :project_request, fn
+        :post, "/tests/git-history/missing", _, _ ->
+          {:error, {:http, 404, %{}}}
+
+        :post, "/tests/git-history/commits/missing", _, _ ->
+          {:ok, %{"missing" => [head]}}
+
+        :post, "/tests/git-history/commits", body, _ ->
+          send(test_pid, {:commits, body})
+          {:ok, %{}}
+      end)
+
+      assert GitHistory.sync(collected, []) == {[], nil}
+      assert_received {:commits, %{commits: [%{sha: ^head}]}}
+    end
+
+    test "only publishes the commits without coverage", %{repo: repo, head: head} do
+      stub_settings()
+      collected = GitHistory.collect(repo, [], environment(head), false)
+
+      stub(HTTP, :project_request, fn
+        :post, "/tests/git-history/commits/missing", _, _ -> {:ok, %{"missing" => []}}
+        :post, "/tests/git-history/commits", _, _ -> {:ok, %{}}
+        :post, path, _, _ -> flunk("requested #{path}")
+      end)
+
+      assert GitHistory.sync(collected, []) == {[], nil}
+    end
+  end
+
+  test "asks nothing about the files selection already stored for the commit", %{
+    repo: repo,
+    head: head
+  } do
+    stub_settings()
+
+    collected =
+      repo |> GitHistory.collect([], environment(head), true) |> Map.put(:files_stored, head)
+
+    stub(HTTP, :project_request, fn :post, path, _, _ -> flunk("requested #{path}") end)
+
+    assert GitHistory.upload_listing(collected, []) == []
+  end
+
+  test "uploads the commit's files once, as a diff from the base the server offers, dirty checkout or not",
+       %{repo: repo, base: base, head: head} do
+    stub_settings()
+    File.write!(Path.join(repo, "a.ex"), "dirty\n")
+    collected = GitHistory.collect(repo, [], environment(head), true)
+    test_pid = self()
+
+    stub(HTTP, :project_request, fn
+      :post, "/tests/git-history/files/missing", %{shas: [^head]}, _ ->
+        {:ok,
+         %{
+           "missing" => [
+             %{
+               "sha" => head,
+               "bases" => [String.duplicate("f", 40), base],
+               "storage_key" => "k",
+               "upload_url" => "https://storage.test/k"
+             }
+           ]
+         }}
+
+      :post, "/tests/git-history/files", body, _ ->
+        send(test_pid, {:files, body})
+        {:ok, %{"status" => "written"}}
+
+      :post, "/tests/git-history/listings" <> _, _, _ ->
+        flunk("the listing was uploaded")
+    end)
+
+    stub(TuistEx.HTTP, :put_binary, fn "https://storage.test/k", compressed ->
+      send(test_pid, {:put, :zlib.unzip(compressed)})
+      {:ok, "etag"}
+    end)
+
+    assert GitHistory.upload_listing(collected, []) == []
+    assert_received {:files, %{sha: ^head, storage_key: "k", base_sha: ^base}}
+    assert_received {:put, diff}
+    assert [":100644 100644 " <> _, "a.ex"] = String.split(diff, <<0>>, trim: true)
+  end
+
+  test "uploads the tree when the server finds the diff no longer applies", %{
+    repo: repo,
+    base: base,
+    head: head
+  } do
+    stub_settings()
+    collected = GitHistory.collect(repo, [], environment(head), true)
+    test_pid = self()
+
+    stub(HTTP, :project_request, fn
+      :post, "/tests/git-history/files/missing", _, _ ->
+        {:ok,
+         %{
+           "missing" => [
+             %{"sha" => head, "bases" => [base], "storage_key" => "k", "upload_url" => "u"}
+           ]
+         }}
+
+      :post, "/tests/git-history/files", %{base_sha: _}, _ ->
+        {:ok, %{"status" => "rejected"}}
+
+      :post, "/tests/git-history/files", body, _ ->
+        send(test_pid, {:tree, body})
+        {:ok, %{"status" => "written"}}
+    end)
+
+    stub(TuistEx.HTTP, :put_binary, fn _url, compressed ->
+      send(test_pid, {:put, :zlib.unzip(compressed)})
+      {:ok, "etag"}
+    end)
+
+    assert GitHistory.upload_listing(collected, []) == []
+    assert_received {:tree, %{sha: ^head}}
+    assert_received {:put, _diff}
+    assert_received {:put, tree}
+    assert [entry] = String.split(tree, <<0>>, trim: true)
+    assert entry =~ ~r/^100644 blob [0-9a-f]{40}\ta\.ex$/
   end
 
   test "uploads no listing without coverage", %{repo: repo, base: base, head: head} do

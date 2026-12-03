@@ -185,8 +185,20 @@ developer's own clone must not become.
 (the run's, and the base branch's when it differs, listed or not: it is how
 the default branch's head advances between its own runs) before the runs are
 submitted, since ingestion reads which commits the default branch reached;
-`GitHistory.upload_listing/2` sends a clean checkout's file listing after
-them, only with `--cover`. Git's standard error is discarded and nothing here ever fails a run.
+With `--cover`, `GitHistory.sync/2` sends the commits, branch heads and the
+checked-out commit's files together (`…/git-history/missing`, a PUT, then
+`…/git-history`, each one deflated JSON request) and remembers `files_stored`, so neither selection nor the
+report asks again, and, once a sync went through, that it did, so the report doesn't send it again; against a server without those endpoints it is `publish/2`.
+`GitHistory.upload_listing/2` sends the checked-out commit's files after
+them when that didn't store them: once per commit, through `GitHistory.upload_files/5`
+(`files/missing`, then a deflated `git diff --raw -z` against the server-offered
+base that changes the fewest paths, or `git ls-tree -r -z` without one, PUT to
+the signed URL, then `files`), falling back to the batched JSON listing of a
+clean checkout only when the server answers 404. Coverage-based selection
+uploads them before deciding and lets the server resolve the baseline and diff
+(`resolve_baseline`) when they're stored (not `pending`, which the server is still
+writing); otherwise, or when the server answers 409 `diff_required` with the baseline
+it resolved, it sends its own diff (asking for the baseline only when it has none). Git's standard error is discarded and nothing here ever fails a run.
 Server ingestion and
 dashboard presentation belong in `server/`.
 
