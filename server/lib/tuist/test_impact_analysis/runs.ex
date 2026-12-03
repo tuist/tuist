@@ -58,11 +58,24 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   @doc """
   Decides and records an impact run for the runs request's `params` (the
   `CreateTestImpactRunParams` fields, atom keys). Returns `{:ok, %{run:,
-  skipped_tests:}}`, `skipped_tests` being nil on a fallback.
+  skipped_tests:}}`, `skipped_tests` being nil on a fallback, or, when the
+  server was to diff the stored files (`resolve_baseline`) and can't, either
+  commit's files not being stored, `{:diff_required, baseline_sha}`: nothing
+  is recorded and the client sends its own diff from that baseline.
   """
   def create(%Project{} = project, params) do
     commit_sha = Map.get(params, :commit_sha) || params.head_sha
+    params = server_diff(project, params, commit_sha)
     {decided, skipped} = split_modules(params)
+
+    if decided != [] and Map.get(params, :server_diff) == :unavailable do
+      {:diff_required, params.baseline_sha}
+    else
+      create_run(project, params, commit_sha, decided, skipped)
+    end
+  end
+
+  defp create_run(project, params, commit_sha, decided, skipped) do
     params = Map.merge(params, %{decided_modules: decided, skipped_modules: skipped})
     attrs = Map.put(run_attrs(project, params, commit_sha), :id, UUIDv7.generate())
 
@@ -85,6 +98,46 @@ defmodule Tuist.TestImpactAnalysis.Runs do
         record_selection(project, Map.put(attrs, :skipped_modules, skipped_modules), baseline, decisions)
     end
   end
+
+  # A client that asks the server to resolve the baseline (`resolve_baseline`)
+  # sends no diff: the server takes it from both commits' stored files
+  # (`Tuist.GitHistory.changed_files/4`), whole, once the walk found the
+  # baseline. Without the checkout's files the run records
+  # `diff_unavailable`. A dirty checkout keeps the uncommitted changes its
+  # client sent, which is all a dirty run keeps.
+  defp server_diff(project, params, commit_sha) do
+    if Map.get(params, :resolve_baseline) == true and is_nil(Map.get(params, :baseline_sha)) do
+      case Baselines.resolve(project, scope(params, commit_sha)) do
+        {:ok, baseline} ->
+          params = Map.put(params, :baseline_sha, baseline.sha)
+
+          if Map.get(params, :dirty), do: params, else: put_server_diff(params, baseline, commit_sha)
+
+        {:error, reason} ->
+          Map.put(params, :fallback_reason, reason)
+      end
+    else
+      params
+    end
+  end
+
+  defp put_server_diff(params, baseline, commit_sha) do
+    case GitHistory.changed_files(baseline.repository_id, baseline.sha, commit_sha) do
+      :unknown ->
+        params |> Map.put(:changed_files, nil) |> Map.put(:server_diff, :unavailable)
+
+      files ->
+        changed_files = Enum.map(files, &server_diff_entry/1)
+
+        params
+        |> Map.merge(%{changed_files: changed_files, changed_files_count: length(changed_files)})
+        |> Map.put(:server_diff, true)
+    end
+  end
+
+  defp server_diff_entry(%{path: path, from: nil, to: to}), do: %{path: path, status: "A", blob: to, affected_modules: []}
+  defp server_diff_entry(%{path: path, to: nil}), do: %{path: path, status: "D", blob: nil, affected_modules: []}
+  defp server_diff_entry(%{path: path, to: to}), do: %{path: path, status: "M", blob: to, affected_modules: []}
 
   defp split_modules(params) do
     {skipped, decided} = params |> Map.get(:modules, []) |> Enum.split_with(&Map.get(&1, :skipped, false))
@@ -197,7 +250,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
   defp select(project, params, commit_sha, baseline_sha) do
     with {:ok, changed_files, changed_files_count} <- changed_files(project, params, commit_sha, baseline_sha),
-         :ok <- within_diff_limit(changed_files_count),
+         :ok <- within_diff_limit(changed_files_count, Map.get(params, :server_diff) == true),
          {:ok, baseline} <- resolve(project, scope(params, commit_sha), baseline_sha) do
       write_file_changes(project, baseline.repository_id, commit_sha, baseline_sha, changed_files, changed_files_count)
 
@@ -261,6 +314,9 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
   # The client sends the diff only when the baseline request said it isn't
   # stored.
+  defp changed_files(_project, %{server_diff: :unavailable}, _commit_sha, _baseline_sha),
+    do: {:diff_fallback, :diff_unavailable}
+
   defp changed_files(project, params, commit_sha, baseline_sha) do
     case Map.get(params, :changed_files) do
       nil ->
@@ -291,8 +347,10 @@ defmodule Tuist.TestImpactAnalysis.Runs do
     end
   end
 
-  defp within_diff_limit(count) when count > @changed_files_limit, do: {:diff_fallback, :diff_too_large}
-  defp within_diff_limit(_count), do: :ok
+  # Only a client's inline diff is capped: released clients send at most the
+  # first 5,000 files. The server's own diff is stored and decided whole.
+  defp within_diff_limit(count, false) when count > @changed_files_limit, do: {:diff_fallback, :diff_too_large}
+  defp within_diff_limit(_count, _server_diff?), do: :ok
 
   @doc """
   Writes the file changes of those of `shas` that have a stored diff from

@@ -20,8 +20,9 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   @doc """
   Stores the diff between a baseline and the checked-out commit. `changed_files`
   are maps with `path`, `status`, `blob` (absent for deleted files) and
-  `affected_modules`. Only the first 5,000 are kept; `changed_files_count`,
-  which defaults to how many were given, keeps the diff's total size.
+  `affected_modules`, all of them: released clients send at most the first
+  5,000 of a larger diff, and `changed_files_count`, which defaults to how
+  many were given, keeps its total size.
   """
   def put_diff(%{project_id: project_id, commit_sha: commit_sha, baseline_sha: baseline_sha} = attrs) do
     changed_files = Map.get(attrs, :changed_files, [])
@@ -32,9 +33,7 @@ defmodule Tuist.TestImpactAnalysis.Storage do
         commit_sha: commit_sha,
         baseline_sha: baseline_sha,
         changed_files:
-          changed_files
-          |> Enum.take(@changed_files_limit)
-          |> Enum.map(&{&1.path, &1.status, Map.get(&1, :blob) || "", Map.get(&1, :affected_modules) || []}),
+          Enum.map(changed_files, &{&1.path, &1.status, Map.get(&1, :blob) || "", Map.get(&1, :affected_modules) || []}),
         changed_files_count: Map.get(attrs, :changed_files_count) || length(changed_files),
         inserted_at: NaiveDateTime.utc_now()
       }

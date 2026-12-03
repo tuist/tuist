@@ -39,7 +39,7 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
       assert Storage.get_diff(project.id, "merge", "other") == {:error, :not_found}
     end
 
-    test "keeps the first 5,000 files and the diff's total size", %{project: project} do
+    test "keeps every file and the diff's total size", %{project: project} do
       files = for index <- 1..5_001, do: %{path: "File#{index}.swift", status: "A", blob: "b#{index}"}
 
       :ok =
@@ -52,7 +52,7 @@ defmodule Tuist.TestImpactAnalysis.StorageTest do
         })
 
       assert {:ok, diff} = Storage.get_diff(project.id, "head", "base")
-      assert length(diff.changed_files) == 5_000
+      assert length(diff.changed_files) == 5_001
       assert diff.changed_files_count == 7_000
     end
   end

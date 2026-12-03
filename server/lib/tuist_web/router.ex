@@ -1236,6 +1236,10 @@ defmodule TuistWeb.Router do
             post "/commits", GitHistoryController, :upload_commits
             post "/listings/missing", GitHistoryController, :missing_listings
             post "/listings", GitHistoryController, :upload_listing
+            post "/files/missing", GitHistoryController, :missing_files
+            post "/files", GitHistoryController, :upload_files
+            post "/missing", GitHistoryController, :missing
+            post "/", GitHistoryController, :upload
           end
 
           scope "/shards" do

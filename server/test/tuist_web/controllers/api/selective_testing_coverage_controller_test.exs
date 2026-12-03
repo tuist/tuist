@@ -260,6 +260,39 @@ defmodule TuistWeb.API.SelectiveTestingCoverageControllerTest do
       assert {:ok, %{outcome: "fallback", baseline_sha: nil}} = Storage.get_run(project.id, id)
     end
 
+    test "asks for the client's diff when it can't diff the stored files itself", %{
+      conn: conn,
+      user: user,
+      project: project
+    } do
+      stub(FeatureFlags, :test_impact_analysis_enabled?, fn _account, _project -> true end)
+
+      repository_id =
+        CoverageFixtures.seed_history(user.account, [
+          CoverageFixtures.commit("base", [], 0),
+          CoverageFixtures.commit("head", ["base"], 1)
+        ])
+
+      TestSelectionFixtures.snapshot_fixture(project_id: project.id, repository_id: repository_id, commit_sha: "base")
+
+      response =
+        conn
+        |> post(
+          ~p"/api/projects/#{user.account.name}/#{project.name}/tests/selective-testing/coverage/runs",
+          %{
+            @run_params
+            | head_sha: "head",
+              commit_sha: "head"
+          }
+          |> Map.drop([:baseline_sha, :changed_files, :changed_files_count, :parent_shas])
+          |> Map.put(:resolve_baseline, true)
+        )
+        |> json_response(:conflict)
+
+      assert response == %{"reason" => "diff_required", "baseline_sha" => "base"}
+      assert_schema(response, "TestImpactDiffRequired", Spec.spec())
+    end
+
     test "records a selection against the baseline with its counts and skip list", %{
       conn: conn,
       user: user,

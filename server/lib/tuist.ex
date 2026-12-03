@@ -271,6 +271,7 @@ defmodule Tuist do
       GitHistory.CommitListing,
       GitHistory.CommitParent,
       GitHistory.Repository,
+      GitHistory.Upload,
       VCS.GitHubAppInstallation,
       Origin,
       Origin.Client,
