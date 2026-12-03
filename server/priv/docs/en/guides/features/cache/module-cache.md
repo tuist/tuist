@@ -34,7 +34,7 @@ tuist cache
 
 The command re-uses binaries to speed up the process.
 
-If a binary fails to upload, the command still uploads the rest, then exits with a non-zero status and lists the targets that weren't uploaded. Binaries in a machine's local cache count as cached, so to upload them again from the same machine, run `tuist clean binaries` before warming. Pass `--no-upload` to only store binaries in the local cache.
+If a binary fails to upload, the command still uploads the rest, then exits with a non-zero status and lists the targets that weren't uploaded. Run `tuist cache` again to retry: it checks the binaries it finds in the local cache and uploads the ones the remote cache doesn't have, so you don't need to clean the local cache first. Pass `--no-upload` to only store binaries in the local cache.
 
 ### Destination selection {#destination-selection}
 
