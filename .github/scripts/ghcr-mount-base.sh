@@ -95,7 +95,10 @@ done
 echo "Mounted ${mounted} blobs of ${base} into ${target} in $(($(date +%s) - start))s; ${present} were there already."
 
 [ -n "$tag" ] || exit 0
-media_type="$(grep -oE '"mediaType" *: *"[^"]*manifest[^"]*"' "$manifest_file" | head -n1 | sed -E 's/.*"([^"]*)"$/\1/')"
+# Tart writes JSON with escaped slashes ("application\/vnd.oci…"), and GHCR
+# answers 400 to a Content-Type that keeps the backslash.
+media_type="$(grep -oE '"mediaType" *: *"[^"]*manifest[^"]*"' "$manifest_file" | head -n1 |
+  sed -E 's/.*"([^"]*)"$/\1/; s#\\/#/#g')"
 code="$(curl "${curl_args[@]}" -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer ${token}" \
   -H "Content-Type: ${media_type:-application/vnd.oci.image.manifest.v1+json}" --data-binary "@${manifest_file}" \
   "https://ghcr.io/v2/${target}/manifests/${tag}")"

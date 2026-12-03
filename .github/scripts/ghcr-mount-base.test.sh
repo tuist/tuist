@@ -27,7 +27,7 @@ case "$*" in
     echo -n "$PUT_CODE" ;;
   *'/manifests/'*)
     [[ "$*" == *'/v2/tuist/macos-tahoe-xcode/manifests/'* ]] || exit 22
-    printf '{\n  "config": {"digest": "%s"},\n  "layers": [\n    {"digest": "%s"},\n    {"digest":"%s"}\n  ]\n}\n' "$a" "$b" "$c" ;;
+    printf '{\n  "config": {"digest": "%s"},\n  "layers": [\n    {"digest": "%s"},\n    {"digest":"%s"}\n  ],\n  "mediaType": "application\\/vnd.oci.image.manifest.v1+json"\n}\n' "$a" "$b" "$c" ;;
   *'--head'*)
     if [[ "$*" == *"/blobs/$a"* ]]; then echo -n 200; else echo -n 404; fi ;;
   *'-X POST'*)
@@ -73,7 +73,9 @@ if grep -q -- '-X PUT' "$CURL_LOG"; then echo 'Tagged without a tag argument' >&
 base="ghcr.io/tuist/macos-tahoe-xcode@$a"
 TOKEN_OK=1 MOUNT_CODE=201 PUT_CODE=201 run base-bundle-26
 grep -q -- '-X PUT .*https://ghcr.io/v2/tuist/tuist-runner/manifests/base-bundle-26' "$CURL_LOG"
-printf '{\n  "config": {"digest": "%s"},\n  "layers": [\n    {"digest": "%s"},\n    {"digest":"%s"}\n  ]\n}\n' "$a" "$b" "$c" | cmp - "$PUT_BODY"
+printf '{\n  "config": {"digest": "%s"},\n  "layers": [\n    {"digest": "%s"},\n    {"digest":"%s"}\n  ],\n  "mediaType": "application\\/vnd.oci.image.manifest.v1+json"\n}\n' "$a" "$b" "$c" | cmp - "$PUT_BODY"
+# Tart escapes the slashes of its JSON; the header must not carry the backslash.
+grep -q 'Content-Type: application/vnd.oci.image.manifest.v1+json ' "$CURL_LOG"
 grep -q 'Tagged .* as tuist/tuist-runner:base-bundle-26' "$work/out"
 
 # A refused tag is a warning, not a failure.
