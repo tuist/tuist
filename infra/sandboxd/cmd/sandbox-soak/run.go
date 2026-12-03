@@ -74,7 +74,7 @@ func parseConfig(args []string) (config, error) {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	fs.StringVar(&c.admin, "admin", "", "admin API base URL, e.g. http://<pod ip>:9471")
 	fs.StringVar(&c.metrics, "metrics", "", "the daemon's metrics URL, e.g. http://<pod ip>:9470/metrics, to wait for restores to finish loading")
-	fs.StringVar(&c.prefix, "prefix", "", "sandbox id prefix; ids are <prefix>-<n>")
+	fs.StringVar(&c.prefix, "prefix", "", "run name; sandbox ids are s<n>-<prefix>")
 	fs.IntVar(&c.sandboxes, "sandboxes", 4, "sandboxes run at once")
 	fs.DurationVar(&c.duration, "duration", 6*time.Hour, "how long to keep starting rounds")
 	fs.StringVar(&c.template, "template", "default", "template")
@@ -111,15 +111,25 @@ func parseConfig(args []string) (config, error) {
 	if c.burstMB == 0 {
 		c.burstMB = max(256, c.memoryMB-c.bufferMB-768)
 	}
+	// The daemon names a sandbox's network namespace after the first 12
+	// characters of its id, so those must differ.
+	netns := map[string]bool{}
 	for i := range c.sandboxes {
-		if err := checkID(sandboxID(c.prefix, i)); err != nil {
+		id := sandboxID(c.prefix, i)
+		if err := checkID(id); err != nil {
 			return c, err
 		}
+		if netns[id[:min(12, len(id))]] {
+			return c, fmt.Errorf("sandbox id %q shares its first 12 characters with another; the daemon names network namespaces after them", id)
+		}
+		netns[id[:min(12, len(id))]] = true
 	}
 	return c, nil
 }
 
-func sandboxID(prefix string, i int) string { return fmt.Sprintf("%s-%d", prefix, i) }
+// sandboxID puts the index first: the daemon tells sandboxes' network
+// namespaces apart by the first 12 characters of their ids.
+func sandboxID(prefix string, i int) string { return fmt.Sprintf("s%d-%s", i, prefix) }
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 

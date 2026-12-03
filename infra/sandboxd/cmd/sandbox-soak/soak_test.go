@@ -109,3 +109,20 @@ func TestCheckIDRefusesWhatTheServerWouldDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestSandboxIDsGetTheirOwnNetworkNamespaces(t *testing.T) {
+	c, err := parseConfig([]string{"-admin", "http://a", "-metrics", "http://m", "-prefix", "soak-202612031744",
+		"-store-dir", "/s", "-control-dir", "/c", "-sandboxes", "12"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The daemon's netns name keeps 12 characters of the id.
+	seen := map[string]string{}
+	for i := range c.sandboxes {
+		id := sandboxID(c.prefix, i)
+		if other, ok := seen[id[:12]]; ok {
+			t.Fatalf("%q and %q share a network namespace", other, id)
+		}
+		seen[id[:12]] = id
+	}
+}

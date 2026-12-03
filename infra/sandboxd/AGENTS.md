@@ -955,8 +955,9 @@ latency percentiles, the VMA peaks), kept in the evidence directory with
 the daemon's log. The server has no rows for admin sandboxes and shrinks
 the carve-out to its floor, so raise `sandboxes.memoryGiB` to
 `SOAK_MEMORY_GIB` (32) for the soak window; the script refuses to start
-below it. Soak ids (`soak-<UTC minute>-<n>`) never have a UUID's length,
-which the server would delete as its own.
+below it. Soak ids (`s<n>-soak-<UTC minute>`) differ in their first 12
+characters, which name the network namespace, and never have a UUID's
+length, which the server would delete as its own.
 
 ### Admin API
 

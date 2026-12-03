@@ -154,8 +154,8 @@ handover() {
     return
   fi
   logs=$(k logs "$pod" -c sandboxd --since=10m 2>/dev/null || true)
-  attached=$(jq -Rr --arg p "$run-" 'fromjson? | select(.msg == "sandbox re-attached" and (.sandbox // "" | startswith($p))) | .sandbox' <<< "$logs" | wc -l)
-  lost=$(jq -Rr --arg p "$run-" 'fromjson? | select((.msg | test("handed-over|re-attaching")) and (.sandbox // "" | startswith($p))) | .sandbox' <<< "$logs" | wc -l)
+  attached=$(jq -Rr --arg p "-$run" 'fromjson? | select(.msg == "sandbox re-attached" and (.sandbox // "" | endswith($p))) | .sandbox' <<< "$logs" | wc -l)
+  lost=$(jq -Rr --arg p "-$run" 'fromjson? | select((.msg | test("handed-over|re-attaching")) and (.sandbox // "" | endswith($p))) | .sandbox' <<< "$logs" | wc -l)
   jq -cn --argjson a "$attached" --argjson l "$lost" --argjson s $((SECONDS - started_at)) --arg i "$image" \
     '{ok: true, reattached: $a, lost: $l, seconds: $s, image: $i}'
 }
