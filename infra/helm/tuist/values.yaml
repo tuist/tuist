@@ -2361,7 +2361,7 @@ rackLinuxFleet:
   #     address: 10.10.0.11      # its address on the machines segment
   #     publicAddress: 149.6.170.31   # the site's WAN address: the host joins the
   #                              # cluster's Cilium network, and the edges forward
-  #                              # its cluster ports there (8472/udp, 4240/tcp,
+  #                              # its cluster ports there (8472/udp, 51871/udp, 4240/tcp,
   #                              # 10250/tcp) from the cluster's nodes only. One
   #                              # host per address; needs `address`, not an edge.
   #     reinstallGeneration: 1   # raise it to reinstall the host

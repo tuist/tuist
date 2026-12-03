@@ -2144,7 +2144,7 @@ configuration carrying the dummy (`clusterAddressApplied`: the agent's, or the
 SSH converge's, applied hash equals the published one). Cilium binds its health
 responder to the node IP once at start and never retries, so a Cilium that
 starts before the address exists answers no node probe until it restarts. Every edge of the host's site renders
-`tuist_cluster_forwards`: DNAT of 8472/udp, 4240/tcp and 10250/tcp on each
+`tuist_cluster_forwards`: DNAT of 8472/udp, 51871/udp (Cilium's WireGuard), 4240/tcp and 10250/tcp on each
 cluster-network host's public address to its address, from the set `nodes`.
 `RackNodeConfig.clusterNodeSets` asks the node agent to keep that set equal to
 the Cilium nodes' IPv4 InternalIPs and ExternalIPs (`racknode.ClusterNodeAddresses`): a Hetzner Cloud node, the control plane included, has only an ExternalIP. The

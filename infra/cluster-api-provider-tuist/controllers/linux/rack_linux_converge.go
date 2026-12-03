@@ -322,10 +322,12 @@ const (
 	rackClusterForwardsSet   = "nodes"
 
 	// The ports every Cilium node is reached on at its InternalIP: the
-	// VXLAN tunnel, Cilium's node health probe and the kubelet.
-	ciliumTunnelPort = 8472
-	ciliumHealthPort = 4240
-	kubeletPort      = 10250
+	// VXLAN tunnel, WireGuard (transparent encryption, once the env's Cilium
+	// values turn it on), Cilium's node health probe and the kubelet.
+	ciliumTunnelPort    = 8472
+	ciliumWireGuardPort = 51871
+	ciliumHealthPort    = 4240
+	kubeletPort         = 10250
 )
 
 // rackClusterAddressNetdev is the dummy interface a cluster-network host holds
@@ -376,7 +378,9 @@ table ip tuist_cluster_health {
 // node agent keeps the set equal to their addresses (ClusterNodeSets), so the
 // set is declared, never flushed, and only the chain is rewritten. Cilium
 // decapsulates a VXLAN packet from any source, so the tunnel must not be open
-// to the internet. The WAN filter lets what this translates through
+// to the internet. WireGuard's port is forwarded with it: once both ends of a
+// pair publish keys, Cilium sends their pod traffic only over 51871/udp, so a
+// host behind an edge without the forward loses it. The WAN filter lets what this translates through
 // (infra/rack-switch-fleet, `ct status dnat`).
 func rackClusterForwardsRules(forwards []infrav1.RackLinuxHostClusterNetwork) string {
 	var b strings.Builder
@@ -386,7 +390,7 @@ func rackClusterForwardsRules(forwards []infrav1.RackLinuxHostClusterNetwork) st
 	fmt.Fprintf(&b, "flush chain ip %s prerouting\n", rackClusterForwardsTable)
 	for _, f := range forwards {
 		match := fmt.Sprintf(`add rule ip %s prerouting iifname "wan0" ip daddr %s ip saddr @%s`, rackClusterForwardsTable, f.PublicAddress, rackClusterForwardsSet)
-		fmt.Fprintf(&b, "%s udp dport %d dnat to %s\n", match, ciliumTunnelPort, f.Address)
+		fmt.Fprintf(&b, "%s udp dport { %d, %d } dnat to %s\n", match, ciliumTunnelPort, ciliumWireGuardPort, f.Address)
 		fmt.Fprintf(&b, "%s tcp dport { %d, %d } dnat to %s\n", match, ciliumHealthPort, kubeletPort, f.Address)
 	}
 	return b.String()
