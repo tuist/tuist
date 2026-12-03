@@ -197,6 +197,21 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     refute home =~ "Tuist does not provide remote build caching"
     assert cache =~ "/guides/features/cache"
     assert cache =~ "different prerequisites"
+
+    for markdown <- [home, cache, MarketingMarkdown.get("/build-systems/elixir")] do
+      assert markdown =~ "https://tuist.dev/mcp"
+
+      for tool <- ~w(list_accounts create_organization list_projects create_project get_project) do
+        assert markdown =~ "`#{tool}`"
+      end
+
+      refute markdown =~ "agentic-coding/onboarding"
+    end
+
+    mix = MarketingMarkdown.get("/build-systems/elixir")
+    assert mix =~ "`list_mix_builds`"
+    assert mix =~ "`list_test_runs`"
+    refute mix =~ "\nmix tuist.login\n"
   end
 
   test "build-system guides distinguish native capabilities, Tuist infrastructure, and availability" do

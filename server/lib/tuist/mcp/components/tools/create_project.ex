@@ -20,7 +20,7 @@ defmodule Tuist.MCP.Components.Tools.CreateProject do
         },
         "build_system" => %{
           "type" => "string",
-          "enum" => ["xcode", "gradle", "bazel", "once", "mix"],
+          "enum" => ["xcode", "gradle", "bazel", "once", "mix", "cargo"],
           "description" => "The project's build system. Defaults to xcode."
         }
       },

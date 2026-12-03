@@ -40,7 +40,9 @@ The rename does not change Tuist's compatibility endpoints: live reporting still
 
 ## Connect the project {#connect-the-project}
 
-From your repository root, run:
+For an agent-driven setup, follow <.localized_link href="/guides/get-started#account-and-project">MCP account and project creation</.localized_link> with `build_system: "once"` (Struo's compatibility value), then use the manual provider binding below. Supply an authorized `TUIST_TOKEN` or Struo's supported headless OIDC authentication. MCP authentication does not sign in Struo; no browser or Tuist CLI is needed when build credentials are already available.
+
+For interactive setup instead, run from your repository root:
 
 ```bash
 struo connect --provider tuist --create
@@ -61,7 +63,7 @@ project = "app"
 provider = "tuist"
 ```
 
-Replace `acme` and `app` with your account and project handles, then authenticate:
+Replace `acme` and `app` with your account and project handles. With authorized build credentials supplied, run your commands directly; otherwise authenticate interactively:
 
 ```bash
 struo auth login --provider tuist

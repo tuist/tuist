@@ -17,7 +17,7 @@ Choose the first step that fits your team's bottleneck. Neither path requires re
 
 Use [Build Insights](/en/docs-markdown/guides/features/build-insights) and [Test Insights](/en/docs-markdown/guides/features/test-insights) to investigate unnecessary work alongside either path. These tools inform project changes; they do not automatically optimize it. Compare [total workflow costs](/marketing-markdown/solutions/ci-costs), including execution and Tuist's own charges, rather than assuming a faster job means a smaller bill.
 
-For a team-level evaluation of migration, capacity, security, or commercial fit, [book a call](https://cal.tuist.dev/team/tuist/tuist). A call is optional; both adoption paths remain self-serve.
+For a team-level evaluation of migration, capacity, security, or commercial fit, [talk to us](https://cal.tuist.dev/team/tuist/tuist). A call is optional; both adoption paths remain self-serve.
 
 ## Sandboxes for coding agents
 
@@ -107,12 +107,15 @@ Check the linked guides for version requirements. Previews support mobile apps, 
 
 ## How to get started
 
-For direct compute adoption, start with the [Runners guide](/en/docs-markdown/guides/features/runners) and move one CI job. For caching and native reporting on existing machines:
+Agents can start through Tuist's [MCP endpoint](https://tuist.dev/mcp), without installing the Tuist CLI for account or project creation:
 
-1. Pick the path matching how the project is built today in [Get started](/en/docs-markdown/guides/get-started): Gradle, Bazel, Cargo, Mix/Elixir, Xcode project, generated Xcode project, or canary Struo.
-2. [Install the Tuist CLI](/en/docs-markdown/guides/install-tuist). Elixir projects need only the `tuist_ex` Hex package; Gradle projects also apply the Tuist Gradle plugin.
-3. Create an [account and project](/en/docs-markdown/guides/server/accounts-and-projects) and connect it, usually with `tuist init`.
-4. Enable one capability for the current bottleneck, then measure a representative workload before and after.
+1. Authenticate as the user through the [MCP connection flow](/en/docs-markdown/guides/features/agentic-coding/mcp#configuration); supported headless claims still require user consent and organizational authorization.
+2. Call `list_accounts` and choose the intended account with `can_create_projects: true`. If a new team account is needed, `create_organization` creates it with the agreed `handle`. This does not register a new user.
+3. Call `list_projects`, reuse the intended project, or call `create_project` with `account_handle`, `project_handle` and an explicit `build_system`: `xcode`, `gradle`, `bazel`, `mix`, `cargo`, or `once` (Struo). Read it back with `get_project`.
+4. Follow the matching [native setup](/en/docs-markdown/guides/get-started), edit the repository, and run its build tools. Mix uses only the Hex package; integrations that use the Tuist CLI still need it. MCP access does not authenticate local builds: supply an authorized workload identity or scoped build token separately.
+5. Verify the resulting build and test reports through MCP. For Mix, use `list_mix_builds`, `get_mix_build` and `list_test_runs` for the selected account/project. A passing local command alone does not prove report delivery.
+
+For direct compute adoption, start with the [Runners guide](/marketing-markdown/runners) and move one CI job after provider authorization. For caching and native reporting on existing machines, [Get started](/en/docs-markdown/guides/get-started) covers Gradle, Bazel, Cargo, Mix/Elixir, Xcode, generated Xcode projects, and canary Struo. Enable one capability for the current bottleneck and compare a representative workload before and after.
 
 [Customer stories](/marketing-markdown/customers) report teams' own before-and-after figures and how long they have used Tuist; pick one with a comparable toolchain and bottleneck rather than projecting its numbers onto a different project.
 

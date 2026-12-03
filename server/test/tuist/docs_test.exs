@@ -27,6 +27,55 @@ defmodule Tuist.DocsTest do
       refute page.markdown =~ "<.localized_link"
     end
 
+    test "existing setup pages expose MCP provisioning and distinguish local build authentication" do
+      starting = Docs.get_page("/en/guides/get-started").markdown
+
+      for tool <- ~w(list_accounts create_organization list_projects create_project get_project connect_amp_workspace) do
+        assert starting =~ "`#{tool}`"
+      end
+
+      assert starting =~ "can_create_projects: true"
+      assert starting =~ "all current and future Tuist projects"
+      assert starting =~ "An MCP credential does not sign in local build tools"
+
+      for slug <- ["get-started/elixir-project", "install-hex-package"] do
+        markdown = Docs.get_page("/en/guides/" <> slug).markdown
+        assert markdown =~ ~s({:tuist_ex, "~> 1.1", runtime: false})
+        assert markdown =~ ~s(build_system: "mix")
+        assert markdown =~ "`create_project`"
+        refute markdown =~ "agentic-coding/onboarding"
+        refute markdown =~ ~s({:tuist_ex, "~> 0.)
+      end
+
+      mix_setup = Docs.get_page("/en/guides/get-started/elixir-project").markdown
+      assert mix_setup =~ "`list_mix_builds`"
+      assert mix_setup =~ "`get_mix_build`"
+      assert mix_setup =~ "`list_test_runs`"
+      assert mix_setup =~ "successful `mix test` proves the tests passed, not that Tuist accepted"
+
+      for {slug, build_system} <- [
+            {"existing-xcode-project", "xcode"},
+            {"generated-xcode-project", "xcode"},
+            {"gradle-project", "gradle"},
+            {"bazel-project", "bazel"},
+            {"rust-project", "cargo"},
+            {"struo-project", "once"}
+          ] do
+        markdown = Docs.get_page("/en/guides/get-started/" <> slug).markdown
+        assert markdown =~ ~s(build_system: "#{build_system}")
+        assert markdown =~ "/en/docs/guides/get-started#account-and-project"
+        assert markdown =~ "TUIST_TOKEN"
+      end
+
+      gradle = Docs.get_page("/en/guides/get-started/gradle-project").markdown
+      assert gradle =~ "neither browser login nor the Tuist CLI"
+      bazel = Docs.get_page("/en/guides/get-started/bazel-project").markdown
+      assert bazel =~ "Tuist CLI is still needed for setup and its credential helper"
+      generated = Docs.get_page("/en/guides/get-started/generated-xcode-project").markdown
+      assert generated =~ "--platform ios --no-server"
+      assert generated =~ "CLI scaffolding choice, not an MCP build-system value"
+    end
+
     @tag :tmp_dir
     test "exported component links preserve explicit locales, external URLs and code", %{tmp_dir: tmp_dir} do
       source_path = Path.join(tmp_dir, "links.md")
