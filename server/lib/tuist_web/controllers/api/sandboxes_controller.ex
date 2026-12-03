@@ -33,6 +33,7 @@ defmodule TuistWeb.API.SandboxesController do
     :show,
     :exec,
     :connect_port,
+    :listen_port,
     :start_command,
     :index_commands,
     :show_command,
@@ -52,6 +53,7 @@ defmodule TuistWeb.API.SandboxesController do
   @guest_actions [
     :exec,
     :connect_port,
+    :listen_port,
     :start_command,
     :index_commands,
     :show_command,
@@ -683,6 +685,13 @@ defmodule TuistWeb.API.SandboxesController do
             type: %Schema{type: :integer, minimum: 1, maximum: 65_535},
             required: true,
             description: "The guest port."
+          ],
+          connection: [
+            in: :query,
+            type: :string,
+            required: false,
+            description:
+              "A connection a reverse forward announced (`GET .../ports/:port/listen`): carries that connection a guest process made instead of dialing the port. Each is claimed once."
           ]
         ],
     responses:
@@ -699,10 +708,60 @@ defmodule TuistWeb.API.SandboxesController do
         %{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, port: port}} = conn,
         _params
       ) do
+    connection = conn.query_params["connection"]
+
     with_sandbox(conn, account, sandbox_id, fn sandbox ->
-      case Sandboxes.open_port(sandbox, port) do
+      opened =
+        if connection,
+          do: Sandboxes.open_reverse_port(sandbox, port, connection),
+          else: Sandboxes.open_port(sandbox, port)
+
+      case opened do
         {:ok, relay} ->
-          log_guest_command(conn, sandbox, "port #{port} forward")
+          if is_nil(connection), do: log_guest_command(conn, sandbox, "port #{port} forward")
+
+          conn
+          |> WebSockAdapter.upgrade(TuistWeb.SandboxPortWebSock, %{sandbox: sandbox, port: port, relay: relay},
+            timeout: to_timeout(minute: 65)
+          )
+          |> halt()
+
+        {:error, reason} ->
+          sandbox_error(conn, reason)
+      end
+    end)
+  end
+
+  operation(:listen_port,
+    summary: "Forward connections from a port in a sandbox back to the caller.",
+    description:
+      ~s|A reverse forward, like `ssh -R`: listens on the port on the sandbox's own loopback (`127.0.0.1` and `::1`), resuming the sandbox first, and upgrades to a WebSocket whose binary frames carry newline-delimited JSON: `{"type":"listening"}` once, then `{"type":"connection","id":…}` for each connection a process in the sandbox makes, or `{"type":"error","error":…}` when the port cannot be listened on. Claim each connection within about 50 seconds by opening `GET .../ports/:port/connect?connection=<id>` and connect it wherever you choose; the sandbox never reaches anything itself. Closing this WebSocket stops listening. It keeps the sandbox from pausing for idleness for at most one hour. Only macOS sandboxes forward ports today; others answer `ports_unsupported`.|,
+    operation_id: "listenSandboxPort",
+    parameters:
+      @sandbox_parameters ++
+        [
+          port: [
+            in: :path,
+            type: %Schema{type: :integer, minimum: 1, maximum: 65_535},
+            required: true,
+            description: "The guest port to listen on."
+          ]
+        ],
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        switching_protocols: "The WebSocket carrying the reverse forward's announcements",
+        bad_request: {"The sandbox forwards no ports (`ports_unsupported`)", "application/json", Error},
+        not_found: {"The sandbox was not found", "application/json", Error}
+      })
+  )
+
+  def listen_port(%{assigns: %{selected_account: account}, params: %{sandbox_id: sandbox_id, port: port}} = conn, _params) do
+    with_sandbox(conn, account, sandbox_id, fn sandbox ->
+      case Sandboxes.open_reverse_port(sandbox, port) do
+        {:ok, relay} ->
+          log_guest_command(conn, sandbox, "port #{port} reverse forward")
 
           conn
           |> WebSockAdapter.upgrade(TuistWeb.SandboxPortWebSock, %{sandbox: sandbox, port: port, relay: relay},

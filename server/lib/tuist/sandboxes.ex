@@ -2179,34 +2179,69 @@ defmodule Tuist.Sandboxes do
   (`infra/tart-kubelet/macos-sandboxes.md`). Linux sandboxes answer
   `:ports_unsupported`.
   """
-  def open_port(%Sandbox{platform: :darwin} = sandbox, port) when is_integer(port) and port in 1..65_535 do
+  def open_port(%Sandbox{platform: :darwin} = sandbox, port) when is_integer(port) and port in 1..65_535,
+    do: admit_port(sandbox, "open_port", %{port: port})
+
+  def open_port(%Sandbox{platform: :darwin}, _port), do: {:error, :invalid_port}
+  def open_port(%Sandbox{}, _port), do: {:error, :ports_unsupported}
+
+  @doc """
+  Admits a reverse forward on `port` of a macOS sandbox's guest loopback
+  (`tuist sandbox port-forward -R`), like `open_port/2`. Without a
+  `connection` the ticket opens the guest listener, and the relay connection
+  then carries newline-delimited JSON: `{"type":"listening"}`, then
+  `{"type":"connection","id":…}` for each connection a guest process made.
+  With one, the ticket carries that connection's bytes; a connection is
+  claimed once, within about 50 s of its announcement, else
+  `:connection_gone`. The caller's machine decides where each connection
+  goes: the guest never dials out for it.
+  """
+  def open_reverse_port(sandbox, port, connection \\ nil)
+
+  def open_reverse_port(%Sandbox{platform: :darwin} = sandbox, port, connection)
+      when is_integer(port) and port in 1..65_535 do
+    cond do
+      is_nil(connection) ->
+        admit_port(sandbox, "open_reverse_port", %{port: port})
+
+      is_binary(connection) and connection =~ ~r/\A[0-9a-f]{32}\z/ ->
+        admit_port(sandbox, "open_reverse_port", %{port: port, connection_id: connection})
+
+      true ->
+        {:error, :connection_gone}
+    end
+  end
+
+  def open_reverse_port(%Sandbox{platform: :darwin}, _port, _connection), do: {:error, :invalid_port}
+  def open_reverse_port(%Sandbox{}, _port, _connection), do: {:error, :ports_unsupported}
+
+  defp admit_port(sandbox, op, args) do
     ticket = 32 |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
     expires_at = DateTime.add(now(), @port_ticket_ttl_seconds, :second)
 
-    args = %{
-      sandbox_id: sandbox.id,
-      port: port,
-      ticket_sha256: :sha256 |> :crypto.hash(ticket) |> Base.encode16(case: :lower),
-      expires_at_ms: DateTime.to_unix(expires_at, :millisecond)
-    }
+    args =
+      Map.merge(args, %{
+        sandbox_id: sandbox.id,
+        ticket_sha256: :sha256 |> :crypto.hash(ticket) |> Base.encode16(case: :lower),
+        expires_at_ms: DateTime.to_unix(expires_at, :millisecond)
+      })
 
     with {:ok, %Sandbox{node_name: node_name} = running} when is_binary(node_name) <- ensure_exec_capacity(sandbox),
          {:ok, %{"relay_host" => host, "relay_port" => relay_port}} when is_binary(host) and host != "" <-
-           node_call(running, "open_port", args, []) do
+           node_call(running, op, args, []) do
       record_activity(running)
       {:ok, %{relay_host: host, relay_port: relay_port, ticket: ticket, expires_at: expires_at}}
     else
       {:ok, %Sandbox{}} -> {:error, :no_node}
       {:ok, _answer} -> {:error, :ports_unsupported}
-      # Hosts that predate port forwarding, or run without a port relay.
+      # Hosts that predate port forwarding (or reverse forwards), or run
+      # without a port relay.
       {:error, "unsupported macOS sandbox operation" <> _} -> {:error, :ports_unsupported}
       {:error, "port forwarding is not enabled" <> _} -> {:error, :ports_unsupported}
+      {:error, "the connection is gone" <> _} -> {:error, :connection_gone}
       {:error, reason} -> {:error, reason}
     end
   end
-
-  def open_port(%Sandbox{platform: :darwin}, _port), do: {:error, :invalid_port}
-  def open_port(%Sandbox{}, _port), do: {:error, :ports_unsupported}
 
   @doc "Restarts the idle clock after a forwarded connection ends."
   def port_closed(%Sandbox{} = sandbox), do: record_activity(sandbox)

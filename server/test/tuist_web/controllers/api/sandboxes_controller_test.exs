@@ -1680,6 +1680,65 @@ defmodule TuistWeb.API.SandboxesControllerTest do
                |> json_response(:bad_request)
     end
 
+    test "a reverse forward opens the guest listener, then claims each announced connection", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+      test = self()
+      connection = String.duplicate("ab", 16)
+
+      expect(Nodes, :call, 2, fn "node-a", "open_reverse_port", args, _opts ->
+        send(test, {:open_reverse_port, args})
+        {:ok, %{"relay_host" => "10.0.0.5", "relay_port" => 7800}}
+      end)
+
+      listen = conn |> websocket() |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/listen")
+      assert listen.state == :upgraded
+      assert_received {:open_reverse_port, %{sandbox_id: id, port: 8443, ticket_sha256: hash} = args}
+      assert id == sandbox.id
+      assert hash =~ ~r/^[0-9a-f]{64}$/
+      refute Map.has_key?(args, :connection_id)
+
+      claim =
+        conn
+        |> websocket()
+        |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/connect?connection=#{connection}")
+
+      assert claim.state == :upgraded
+      assert_received {:open_reverse_port, %{port: 8443, connection_id: ^connection}}
+    end
+
+    test "a reverse connection id that is not one the host hands out is gone without asking the host", %{
+      conn: conn,
+      account: account
+    } do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      reject(&Nodes.call/4)
+
+      assert %{"code" => "connection_gone"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/connect?connection=../x")
+               |> json_response(:not_found)
+    end
+
+    test "a host that predates reverse forwards forwards no reverse ports", %{conn: conn, account: account} do
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
+      stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
+
+      expect(Nodes, :call, fn "node-a", "open_reverse_port", _args, _opts ->
+        {:error, "unsupported macOS sandbox operation \"open_reverse_port\""}
+      end)
+
+      assert %{"code" => "ports_unsupported"} =
+               conn
+               |> websocket()
+               |> get(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/ports/8443/listen")
+               |> json_response(:bad_request)
+    end
+
     test "a host without a port relay forwards no ports", %{conn: conn, account: account} do
       sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", platform: :darwin)
       stub(Capacity, :admit_turn, fn _sandbox, fun -> fun.() end)
