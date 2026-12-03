@@ -71,10 +71,16 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
   """
 
   @doc """
-  The shell code a command on `sandbox` runs before its own: waits for the
-  Mac's setup command, then runs `boot` once per guest boot.
+  The shell code a command on `sandbox` runs before its own: links the Metal
+  toolchain where Xcode finds it at the same path on every boot
+  (`ClaudeCodeSnapshots.link_metal_toolchain_script/0`), waits for the Mac's
+  setup command, then runs `boot` once per guest boot.
   """
   def wait_script(%Sandbox{id: id}) do
+    ClaudeCodeSnapshots.link_metal_toolchain_script() <> wait_setup_script(id)
+  end
+
+  defp wait_setup_script(id) do
     """
     __tuist_sandbox_setup() {
       local d="$HOME/.cache/tuist/commands/#{id}" dir="$HOME/.tuist-sandbox" pid tail code booted holder i=0
@@ -153,7 +159,7 @@ defmodule Tuist.Sandboxes.RepositoryBoot do
       command: "/bin/bash",
       args: [
         "-c",
-        @setup_script <> record,
+        ClaudeCodeSnapshots.link_metal_toolchain_script() <> @setup_script <> record,
         "setup",
         Path.join(Sandboxes.workspace(sandbox), repository |> String.split("/") |> List.last()),
         url,

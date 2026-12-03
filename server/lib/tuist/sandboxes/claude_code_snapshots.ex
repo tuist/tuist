@@ -152,6 +152,34 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
   git rev-parse HEAD > "$state/commit"
   """
 
+  # macOS mounts Apple's Metal toolchain at a path that changes on every boot
+  # (`.../cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-<version>.<random>`),
+  # and Xcode puts it in the commands of every target, so the first build after
+  # a boot relinked macros and recompiled every module that uses them: 491
+  # compiles of the Tuist app on each Mac booted from its snapshot (measured,
+  # 2026-12). Xcode registers the first toolchain with an identifier it finds
+  # and searches `~/Library/Developer/Toolchains` before the mount, so a link
+  # there, refreshed once per boot before anything builds, gives every boot the
+  # same commands. Xcode then warns that the mount's copy is already registered.
+  @link_metal_toolchain """
+  __tuist_link_metal_toolchain() {
+    local link="$HOME/Library/Developer/Toolchains/Metal.xctoolchain" marker="$HOME/.tuist-sandbox/metal-toolchain-boot" booted mount
+    [ ! -d "$link" ] || return 0
+    booted=$(sysctl -n kern.boottime 2> /dev/null | sed -E 's/^[{] sec = ([0-9]+),.*/\\1/')
+    [ "$(cat "$marker" 2> /dev/null)" != "$booted" ] || return 0
+    mount=$(xcodebuild -showComponent metalToolchain -json 2> /dev/null | plutil -extract toolchainSearchPath raw -o - - 2> /dev/null) || mount=
+    if [ -n "$mount" ] && [ -d "$mount/Metal.xctoolchain" ]; then
+      mkdir -p "${link%/*}" && ln -sfn "$mount/Metal.xctoolchain" "$link" || true
+    fi
+    mkdir -p "${marker%/*}" && printf '%s' "$booted" > "$marker" || true
+  }
+  __tuist_link_metal_toolchain
+  unset -f __tuist_link_metal_toolchain
+  """
+
+  @doc false
+  def link_metal_toolchain_script, do: @link_metal_toolchain
+
   # A Mac build ends by recording the clone as `tuist sandbox sync` would
   # (`SandboxSync` in the CLI): the manifest of the commit's files, named by
   # its Git hash, and their paths, under the clone's resolved path. The
@@ -207,6 +235,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
                            unset GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_TERMINAL_PROMPT
                            export TUIST_GENERATE_CACHE_PROFILE=none
                            cd "$path"
+                           #{@link_metal_toolchain}
                            devices() { xcrun simctl list devices 2>/dev/null | grep -oE '[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}' | sort -u || true; }
                            image_devices=$(devices)
                            /bin/bash -c 'exec > >(tee "$HOME/.claude-code-setup.log") 2>&1; exec /bin/bash -c "$1" setup' sh "$script"

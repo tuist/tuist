@@ -648,7 +648,13 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   exists: a Mac whose clone failed runs it after the client's first sync,
   instead of spending the boot's run on a missing directory (production,
   2026-12-02). Pauses keep memory, so only
-  cold boots (archive restores) run `boot` again.
+  cold boots (archive restores) run `boot` again. Before anything else, the
+  builder's script, the setup command and `wait_script/1` point
+  `~/Library/Developer/Toolchains/Metal.xctoolchain` at this boot's Metal
+  toolchain mount once per boot
+  (`ClaudeCodeSnapshots.link_metal_toolchain_script/0`): its path changes on
+  every boot, and Xcode builds from the mount relinked macros and recompiled
+  their dependents on every Mac booted from a snapshot.
 - `Tuist.Sandboxes.Archives`: the archive tier of paused Amp Orbs,
   Claude Code sessions' sandboxes, legacy Tuist threads' sandboxes (provider
   environment `threads/<id>`, retained for offline conversation export)
