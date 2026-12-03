@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Puts the sandbox data directory on an encrypted filesystem: XFS with reflinks
 # (template and snapshot clones need them) on LUKS2 aes-xts on a loop device
-# over a preallocated file beside the directory. Run it as root in the host's
+# over a sparse file beside the directory. Run it as root in the host's
 # mount namespace before sandboxd starts, on every boot: the key is never
 # written to the node, so nothing else reopens the volume after a reboot.
 #
@@ -16,7 +16,7 @@ size_gb=${2:-0}
 name=${3:-tuist-sandboxes}
 [[ $EUID == 0 ]] || { echo 'Run as root on the sandbox host.' >&2; exit 1; }
 [[ "$root" =~ ^/[a-zA-Z0-9/_-]+$ && "$root" != / && "$size_gb" =~ ^[0-9]+$ && "$name" =~ ^[a-z0-9-]+$ ]] || exit 2
-for tool in base64 cryptsetup df fallocate find findmnt flock losetup mkfs.xfs mount realpath sync; do command -v "$tool" >/dev/null; done
+for tool in base64 cryptsetup df find findmnt flock losetup mkfs.xfs mount realpath sync truncate; do command -v "$tool" >/dev/null; done
 [[ "$(realpath -m "$root")" == "$root" ]] || { echo 'Sandbox path must be canonical, without symlinks.' >&2; exit 1; }
 
 IFS= read -r key_b64 || true
@@ -61,17 +61,21 @@ if [[ ! -f "$image" ]]; then
     rm -f "$image.new"
   }
   trap cleanup EXIT
-  # Fully reserved, so the encrypted volume can never run the host out of space.
-  # Whole MiB: LUKS2 with 4096-byte sectors refuses a device that is not a
-  # multiple of them, which most decimal GB sizes are not (70 GB is not).
-  fallocate -l "$((size_gb * 1000000000 / 1048576 * 1048576))" "$image.new"
+  # Sparse: the host's /data counts only the blocks sandboxes hold, and
+  # discards (below) hand deleted ones back. A preallocated file counted all of
+  # it, which put staging's runner under the cache agent's disk guard
+  # (2026-12-02) and took the node out of CI and sandbox placement. The server's
+  # disk budget caps what sandboxes write; the check above leaves the host room
+  # for all of it. Whole MiB: LUKS2 with 4096-byte sectors refuses a device that
+  # is not a multiple of them, which most decimal GB sizes are not (70 GB is not).
+  truncate -s "$((size_gb * 1000000000 / 1048576 * 1048576))" "$image.new"
   chmod 600 "$image.new"
   new_loop=$(losetup --find --show --direct-io=on "$image.new")
   # The key is already uniformly random, so PBKDF2 at 1000 iterations, as Kura's volumes.
   key | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
     --cipher aes-xts-plain64 --key-size 512 --sector-size 4096 --key-file - "$new_loop"
   key | cryptsetup open --key-file - "$new_loop" "$name-new"
-  mkfs.xfs -q -m reflink=1 "/dev/mapper/$name-new"
+  mkfs.xfs -q -K -m reflink=1 "/dev/mapper/$name-new"
   cryptsetup close "$name-new"
   losetup -d "$new_loop"
   new_loop=""
@@ -83,11 +87,13 @@ fi
 loop=$(backing_loop)
 [[ -n "$loop" ]] || loop=$(losetup --find --show --direct-io=on "$image")
 cryptsetup isLuks "$loop" || { echo 'Backing file is not a LUKS volume; refusing to touch it.' >&2; exit 1; }
+# Discards pass through dm-crypt and the loop device, which punches them out of
+# the backing file. They reveal which blocks are free, never their contents.
 if [[ -z "$(mapped_device)" ]]; then
-  key | cryptsetup open --key-file - "$loop" "$name" ||
+  key | cryptsetup open --allow-discards --key-file - "$loop" "$name" ||
     { echo 'The key does not open this volume.' >&2; exit 1; }
 fi
 [[ "$(mapped_device)" == "$loop" ]] || { echo "Mapping $name is not backed by this volume." >&2; exit 1; }
-mount -t xfs -o nodev,nosuid,noatime "$mapper" "$root"
+mount -t xfs -o nodev,nosuid,noatime,discard "$mapper" "$root"
 findmnt --mountpoint "$root" --types xfs >/dev/null
 printf 'Encrypted sandbox filesystem ready at %s\n' "$root"

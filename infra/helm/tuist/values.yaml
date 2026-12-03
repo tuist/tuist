@@ -3060,7 +3060,7 @@ sandboxes:
   # that free-space floor.
   diskGiB: 200
   # Encrypts the node's /data/sandboxes at rest (guest disks, memory images,
-  # command output): a LUKS2 volume in a preallocated /data/sandboxes.img,
+  # command output): a LUKS2 volume in a sparse /data/sandboxes.img (discards return freed blocks),
   # opened by the daemon Pod's first init container with a per-node key the
   # server releases (POST /_internal/sandboxes/node-key, Tuist.Sandboxes.NodeKeys)
   # and never written to the node. Off by default. Turning it on needs every

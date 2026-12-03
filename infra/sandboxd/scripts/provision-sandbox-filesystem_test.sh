@@ -17,7 +17,7 @@ name=${0##*/}
 printf '%s\n' "$name $*" >> "$PROVISION_TEST_ROOT/calls"
 case "$name" in
   df) printf 'Avail\n%s\n' "${PROVISION_TEST_AVAILABLE:-500000000000}" ;;
-  fallocate) : > "${@: -1}" ;;
+  truncate) : > "${@: -1}" ;;
   mkfs.xfs) touch "$s/formatted" ;;
   losetup)
     case "$1" in
@@ -29,7 +29,7 @@ case "$name" in
     case "$1" in
       luksFormat) cat > "$s/luks-key"; [[ ! -f "$s/loop-file" ]] || printf 'LUKS\n' > "$(cat "$s/loop-file")" ;;
       isLuks) [[ "$(head -c 4 "$(cat "$s/loop-file")" 2>/dev/null)" == LUKS ]] ;;
-      open) cat > "$s/open-key"; cmp -s "$s/open-key" "$s/luks-key" || exit 2; echo "$4" > "$s/mapped-$5" ;;
+      open) cat > "$s/open-key"; cmp -s "$s/open-key" "$s/luks-key" || exit 2; echo "${@: -2:1}" > "$s/mapped-${@: -1}" ;;
       close) rm -f "$s/mapped-$2" ;;
       status) [[ -f "$s/mapped-$2" ]] || exit 4; echo "  device:  $(cat "$s/mapped-$2")" ;;
     esac ;;
@@ -40,7 +40,7 @@ case "$name" in
 esac
 SH
 chmod +x "$scratch/bin/tool"
-for tool in df fallocate mkfs.xfs losetup cryptsetup mount findmnt; do ln -s tool "$scratch/bin/$tool"; done
+for tool in df truncate mkfs.xfs losetup cryptsetup mount findmnt; do ln -s tool "$scratch/bin/$tool"; done
 export PATH="$scratch/bin:$PATH"
 
 root="$scratch/sandboxes"
@@ -66,9 +66,13 @@ run "$key" || { cat "$scratch/output"; exit 1; }
 [[ -f "$root.img" && ! -e "$root.img.new" && $(stat -c %a "$root.img") == 600 ]]
 [[ $(grep -c '^cryptsetup luksFormat ' "$scratch/calls") == 1 && $(grep -c '^mkfs.xfs ' "$scratch/calls") == 1 ]]
 grep -q '^cryptsetup luksFormat .*--cipher aes-xts-plain64 --key-size 512' "$scratch/calls"
-grep -q '^mkfs.xfs -q -m reflink=1 /dev/mapper/tuist-sandboxes-new$' "$scratch/calls"
+grep -q '^mkfs.xfs -q -K -m reflink=1 /dev/mapper/tuist-sandboxes-new$' "$scratch/calls"
+# Sparse, never preallocated, and discards reach it so deleted sandboxes free host space.
+grep -q "^truncate -s [0-9]* $root.img.new\$" "$scratch/calls"
+! grep -q '^fallocate ' "$scratch/calls"
+grep -q "^cryptsetup open --allow-discards --key-file - /dev/loop7 tuist-sandboxes\$" "$scratch/calls"
 grep -q '^losetup --find --show --direct-io=on ' "$scratch/calls"
-grep -q "^mount -t xfs -o nodev,nosuid,noatime /dev/mapper/tuist-sandboxes $root\$" "$scratch/calls"
+grep -q "^mount -t xfs -o nodev,nosuid,noatime,discard /dev/mapper/tuist-sandboxes $root\$" "$scratch/calls"
 # The key reached cryptsetup on stdin as 32 raw bytes, never in argv.
 [[ $(stat -c %s "$scratch/state/luks-key") == 32 ]]
 cmp -s "$scratch/state/luks-key" <(printf '%s' "$key" | base64 -d)

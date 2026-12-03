@@ -976,8 +976,8 @@ sandboxes:
       # Carries the data-key init container's binary and tools.
       tag: sha-0095bbee039e
   # Qualifying sandbox encryption at rest on the one runners-linux node. The
-  # volume is fully reserved on /data, which remote execution shares, so it
-  # stays small: 72 GB, with diskGiB below it, leaves the host about 60 GB.
+  # volume is a sparse file on /data, which remote execution and CI share, so
+  # /data counts only what sandboxes hold, up to diskGiB.
   encryptedData:
     enabled: true
     sizeGB: 72
