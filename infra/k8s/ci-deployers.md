@@ -101,17 +101,48 @@ What this change does not remove, so nobody relies on it doing so:
   `server-deployment.yml` (cluster-admin) for staging with their own chart,
   so they get staging cluster-admin, including staging's ESO token. Setting
   `githubActionsOIDCRequireMain` on staging would not change that: a main
-  run that deploys a branch commit still runs that commit's chart. The
-  control has to be the `server-k8s-staging` environment's required
-  reviewers, which it did not have on 2026-12-02 (no protection rules at
-  all), so until a person sets them anyone with push access gets staging
-  cluster-admin. Staging's vault must hold nothing that reaches canary or
-  production.
+  run that deploys a branch commit still runs that commit's chart. Until
+  commit 3 lands, the same holds for the `OP_SERVICE_ACCOUNT_TOKEN` the
+  `server-k8s-staging` environment gives every job that names it. So
+  "who can push" must equal "who may administer staging". Two controls
+  can enforce that:
+  - **Push access limited to staff** (the control since 2026-12-02): only
+    the team's own accounts hold write, maintain or admin, and outside
+    collaborators hold triage at most, so `server-k8s-staging` has no
+    reviewers. Check it after adding anyone, and before giving anyone
+    outside the team write (it must print only staff):
+    `gh api --paginate 'repos/tuist/tuist/collaborators?affiliation=all' --jq '.[] | select(.permissions.push) | .login'`.
+    GitHub Apps installed with `actions: write` or `workflows: write` can
+    dispatch too, and `server-k8s-canary` has no reviewers, so such an app
+    also reaches canary. On 2026-12-03 those apps were cursor, claude,
+    amp-for-github, renovate, slack, tuist-automation, tuist-engops and
+    tuist-staging, all trusted with every environment; avrea-organizations
+    and glossia were uninstalled, and tuist-dev lost its actions,
+    administration and organization self-hosted runner write. An app that
+    can register org runners can serve a job's `runs-on` label and take
+    its OIDC token, so treat that permission like `actions: write`.
+    Review the installations at the same time
+    (`gh api --paginate orgs/tuist/installations`, which needs an org
+    admin).
+  - **Required reviewers on `server-k8s-staging`**, the fallback whenever
+    someone outside the team needs write. They were the stopgap for a few
+    hours on 2026-12-02, while 30 outside collaborators held write, until
+    those were moved to triage and the rule was deleted. GitHub asks for an
+    approval per job that enters the environment, so each server deploy
+    took two clicks: one for the chart jobs and one for the deploy job.
+
+  Staging's vault must hold nothing that reaches canary or production.
+  The same push access also reaches every repository secret, and pushing
+  to main starts a production deploy (`server-production-deployment.yml`).
+  The `main` ruleset requires no pull request (it blocks deletion and
+  force-push), so unless classic branch protection does, limiting push
+  access is what protects canary and production too.
 - **GitHub environment rules.** The API server checks the environment name,
   not its protection rules. Required reviewers and branch policies on
   `server-k8s-*`, `eso-token-*` and `production` are what stop a job before
   it gets a token; verify them after any change (`gh api
-  repos/tuist/tuist/environments/<name>`). On 2026-12-02 `server-k8s-staging`,
+  repos/tuist/tuist/environments/<name>`). On 2026-12-02 (before the
+  staging reviewers above) `server-k8s-staging`,
   `server-k8s-canary` and `production` had no rules, `server-k8s-production`
   had a protected-branches policy but no reviewers, and no `eso-token-*`
   environment existed.
