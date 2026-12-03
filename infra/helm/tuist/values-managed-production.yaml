@@ -2566,6 +2566,13 @@ sandboxes:
   # ceilings, not eight (evictions on 2026-11-30). The server also keeps that
   # 15% free at placement (Tuist.Sandboxes.Capacity).
   diskGiB: 240
+  # Only nodes labeled tuist.dev/sandbox-data-encryption=true create the
+  # LUKS volume; drain each one first (infra/sandboxd runbook). Sparse, so
+  # sizeGB caps it rather than reserving it.
+  encryptedData:
+    enabled: true
+    sizeGB: 320
+    nodeLabel: tuist.dev/sandbox-data-encryption
   checkoutWorkspacesGiB: 20
   # Session cache drives, granted only to accounts with the
   # `sandbox_runner_cache` flag. No template placeholder yet, so only
