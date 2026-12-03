@@ -85,7 +85,8 @@ type RackLinuxMachineReconciler struct {
 	APIServerURL string
 
 	// KubernetesMinor is the minor the kubelet configuration is rendered for;
-	// a control plane on another minor holds converges.
+	// a control plane on another minor holds converges of kubelets on a third
+	// minor (see convergeOptions).
 	KubernetesMinor string
 
 	// ControlPlaneVersion returns the API server's gitVersion.
@@ -372,10 +373,19 @@ func (r *RackLinuxMachineReconciler) convergeOptions(ctx context.Context, host *
 	}
 	// Only a running kubelet waits for the operator's minor: moving it to the
 	// control plane's is an upgrade. A host with no Node yet joins at the
-	// control plane's version, like the cluster's other fresh joins.
-	if minor != r.KubernetesMinor && node != nil && nodeKubeletMinor(node) != minor {
-		return rackConvergeOptions{}, fmt.Sprintf("the control plane runs %s, and this operator renders kubelet configuration for %s; roll the operator for %s first",
-			cpVersion, r.KubernetesMinor, minor), nil
+	// control plane's version, like the cluster's other fresh joins. A kubelet
+	// already on the operator's minor stays at its own version and keeps
+	// converging the rest of its configuration (within the kubelet's version
+	// skew); only one on a third minor holds.
+	if minor != r.KubernetesMinor && node != nil {
+		switch nodeKubelet, nodeMinor, _ := parseControlPlaneVersion(node.Status.NodeInfo.KubeletVersion); nodeMinor {
+		case minor:
+		case r.KubernetesMinor:
+			kubeletVersion, minor = nodeKubelet, nodeMinor
+		default:
+			return rackConvergeOptions{}, fmt.Sprintf("the control plane runs %s, and this operator renders kubelet configuration for %s; roll the operator for %s first",
+				cpVersion, r.KubernetesMinor, minor), nil
+		}
 	}
 	clusterDNS := discoverClusterDNS(ctx, r.APIReader)
 	if clusterDNS == "" {
@@ -451,12 +461,6 @@ func discoverKubernetesService(ctx context.Context, reader client.Reader) string
 		return ""
 	}
 	return svc.Spec.ClusterIP
-}
-
-// nodeKubeletMinor is the minor the Node's kubelet reports, such as "v1.34".
-func nodeKubeletMinor(node *corev1.Node) string {
-	_, minor, _ := parseControlPlaneVersion(node.Status.NodeInfo.KubeletVersion)
-	return minor
 }
 
 func parseControlPlaneVersion(v string) (kubelet, minor string, ok bool) {

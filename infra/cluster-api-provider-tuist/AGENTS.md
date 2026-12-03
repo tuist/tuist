@@ -1989,8 +1989,11 @@ minutes, without an error), the operator leaves the node to it; a new
 configuration it has not applied three minutes after publishing, or no live
 agent, is applied over SSH, and without an agent every hour too. The two
 never overlap on a host (`flock` on `/run/tuist-rack-node.lock`). A control
-plane on a minor other than the operator's `KubernetesMinor` holds converges
-(`ConvergeHeld`) until the operator renders for it. Before any converge over
+plane on a minor other than the operator's `KubernetesMinor` never upgrades a
+running kubelet: one already on the control plane's minor follows it, one on
+the operator's minor keeps its own version and still converges everything
+else, and only one on a third minor holds (`ConvergeHeld`) until the operator
+renders for it. Before any converge over
 SSH it refuses while `kube-system/cilium` would schedule onto a node carrying
 `cilium.io/no-schedule=true`.
 
