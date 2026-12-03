@@ -965,6 +965,9 @@ sandboxes:
   # Short so canary exercises archive and restore through the in-rack store
   # within an hour of a pause.
   archiveAfterHours: 1
+  # Upload a paused Orb's archive after 15 idle minutes and keep its jail as
+  # a cache that disk pressure, CI or a placement drops instead of uploading.
+  archiveCacheAfterMinutes: 15
   networkPolicy:
     # Amp Orb archives go to the in-rack shard-storage release.
     archiveStoreEgress: true
