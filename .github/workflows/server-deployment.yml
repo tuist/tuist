@@ -1278,7 +1278,13 @@ jobs:
         # predating the gate has none.
         # Canary qualifies the release, as for Linux: it waits for staging,
         # never accepts the announcement's age, and fails closed, so runners
-        # acceptance runs on the images production will move to.
+        # acceptance runs on the images production will move to. It waits
+        # until 90 minutes after each image's announcement, not 30 minutes
+        # from its own start: on 2026-12-03 a rack host needed over an hour
+        # to pull runner-image 0.80.0's rebuilt bundles, and four cascade
+        # runs failed here meanwhile. A line a newer release announced
+        # another image for keeps its image (the gate holds it), and the
+        # deploy that carries the newer release qualifies that one.
         id: macos-images
         if: env.RUNNER_IMAGE_DIGESTS != ''
         env:
@@ -1287,22 +1293,32 @@ jobs:
           set -euo pipefail
           gate=.github/scripts/runner-image-staging-gate.sh
           stacked="${RUNNER_IMAGE_STACKED_DIGESTS:-"{}"}"
-          echo "macos_runner_images=$(jq -cn --argjson a "$RUNNER_IMAGE_DIGESTS" --argjson b "$stacked" \
-            '[$a, $b | .[] | "ghcr.io/tuist/tuist-runner@" + .] | unique')" >> "$GITHUB_OUTPUT"
+          # The images runners acceptance accepts: on canary, the ones the
+          # gate let it move to, elsewhere the release's.
+          images() {
+            echo "macos_runner_images=$(jq -cn --argjson a "$1" --argjson b "$2" \
+              '[$a, $b | .[] | "ghcr.io/tuist/tuist-runner@" + .] | unique')" >> "$GITHUB_OUTPUT"
+          }
+          if [ "$TARGET_ENVIRONMENT" != canary ] || [ ! -x "$gate" ]; then
+            images "$RUNNER_IMAGE_DIGESTS" "$stacked"
+          fi
           [ -x "$gate" ] || exit 0
           if [ "$TARGET_ENVIRONMENT" = canary ]; then
-            want="$(jq -cn --argjson digests "$RUNNER_IMAGE_DIGESTS" --argjson stacked "$stacked" '{digests: $digests, stacked: $stacked}')"
-            deadline=$((SECONDS + 1800))
-            until gated="$(RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS=31536000 "$gate" "$RUNNER_IMAGE_DIGESTS" "$stacked")" && [ "$gated" = "$want" ]; do
-              if [ "$SECONDS" -ge "$deadline" ]; then
-                echo "::error::Canary's macOS hosts have not staged the release's runner images within 30 minutes; refusing to qualify old images."
+            # A gate that cannot read the cluster gets 30 minutes.
+            give_up=$((SECONDS + 1800))
+            while :; do
+              if gated="$(RUNNER_IMAGE_STAGING_TIMEOUT_SECONDS=31536000 "$gate" "$RUNNER_IMAGE_DIGESTS" "$stacked")"; then
+                [ "$(jq '.staging | length' <<< "$gated")" -eq 0 ] && break
+                give_up=$((SECONDS + $(jq '[.staging[]] | max' <<< "$gated") + 5400 - $(date -u +%s)))
+              fi
+              if [ "$SECONDS" -ge "$give_up" ]; then
+                echo "::error::Canary's macOS hosts have not staged the release's runner images within 90 minutes of their announcement; refusing to qualify old images."
                 exit 1
               fi
               sleep 30
             done
-            exit 0
-          fi
-          if ! gated="$("$gate" "$RUNNER_IMAGE_DIGESTS" "$stacked")"; then
+            images "$(jq -c .digests <<< "$gated")" "$(jq -c .stacked <<< "$gated")"
+          elif ! gated="$("$gate" "$RUNNER_IMAGE_DIGESTS" "$stacked")"; then
             echo "::warning::Could not check which runner images the hosts have staged; moving the pools to the release's images."
             exit 0
           fi

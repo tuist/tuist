@@ -83,8 +83,9 @@ hosts() {
 expect() {
   local actual
   : > "$scratch/writes.log"
-  actual="$(PATH="$scratch:$PATH" NOW=$((announced_epoch + ${4:-600})) bash "$SCRIPT" \
-    "{\"26.6\": \"$new\"}" "{\"26.6\": \"$new_stacked\"}" 2>/dev/null)"
+  PATH="$scratch:$PATH" NOW=$((announced_epoch + ${4:-600})) bash "$SCRIPT" \
+    "{\"26.6\": \"$new\"}" "{\"26.6\": \"$new_stacked\"}" > "$scratch/gated.json" 2>/dev/null
+  actual="$(jq -c '{digests, stacked}' "$scratch/gated.json")"
   local want
   want="$(jq -cn --arg d "$1" --arg s "$2" '{digests: {"26.6": $d}, stacked: {"26.6": $s}}')"
   if [ "$actual" != "$want" ]; then
@@ -171,6 +172,46 @@ announce wait "$announced_at" "" "$old_stacked"
 expect "$new" "$old_stacked" "an announcement naming another stacked digest" 7200
 expect_write patch tuist-runners "26.6.stacked" "$repo@$new_stacked" "$((announced_epoch + 7200))"
 
+# A newer release announced another image for the line (2026-12-03: canary
+# deploys from before 0.81.0 announced 0.80.0's bundles over it every minute):
+# the gate holds the line without announcing, and does not report it as
+# staging, so canary does not wait for it. Versions compare as versions.
+announce wait "$announced_at" "" "$old_stacked"
+jq '.items[0].metadata.annotations["tuist.dev/runner-image-release"] = "0.10.0"' \
+  "$scratch/announcements.json" > "$scratch/released.json"
+mv "$scratch/released.json" "$scratch/announcements.json"
+RUNNER_IMAGE_SEMVER=0.9.0 expect "$new" "$old_stacked" "a line a newer release announced another image for" 7200
+expect_no_writes "a line a newer release announced another image for"
+if jq -e '.staging | has("26.6.stacked")' "$scratch/gated.json" >/dev/null; then
+  echo "Expected a superseded line not to be reported as staging, got $(cat "$scratch/gated.json")." >&2
+  exit 1
+fi
+RUNNER_IMAGE_SEMVER=0.10.1 expect "$new" "$old_stacked" "a deploy of a release newer than the announcement's" 7200
+expect_write patch tuist-runners "26.6.stacked" "$repo@$new_stacked" "$((announced_epoch + 7200))"
+RUNNER_IMAGE_SEMVER=0.10.0 expect "$new" "$old_stacked" "a deploy of the release that announced" 7200
+expect_write patch tuist-runners "26.6.stacked" "$repo@$new_stacked" "$((announced_epoch + 7200))"
+
+# `staging` names each line held while its hosts stage it, with the time its
+# image was announced, so canary can wait from then.
+announce wait "$announced_at" "{\"26.6.stacked\": \"2026-10-22T12:50:00Z\"}"
+hosts "b03:True:false:$repo@$old" "b05:True:false:$repo@$old_stacked"
+expect "$old" "$old_stacked" "hosts staging both lines"
+want_staging="{\"26.6.standalone\":$announced_epoch,\"26.6.stacked\":$((announced_epoch + 3000))}"
+if [ "$(jq -cS .staging "$scratch/gated.json")" != "$(jq -cS . <<< "$want_staging")" ]; then
+  echo "Expected staging $want_staging, got $(cat "$scratch/gated.json")." >&2
+  exit 1
+fi
+hosts "b03:True:false:$repo@$old" "b05:True:false:$repo@$old_stacked,$repo@$new_stacked"
+expect "$old" "$new_stacked" "hosts staging only the standalone line"
+if [ "$(jq -c '.staging | keys' "$scratch/gated.json")" != '["26.6.standalone"]' ]; then
+  echo "Expected only 26.6.standalone staging, got $(cat "$scratch/gated.json")." >&2
+  exit 1
+fi
+hosts "b01:True:false:$repo@$old,$repo@$new" "b02:True:false:$repo@$old,$repo@$new" \
+  "b03:True:false:$repo@$old,$repo@$new" "b04:True:false:$repo@$old" \
+  "b05:True:false:$repo@$old_stacked,$repo@$new_stacked" "b06:True:false:$repo@$old_stacked,$repo@$new_stacked" \
+  "b07:True:false:$repo@$old_stacked,$repo@$new_stacked" "b08:True:false:$repo@$old_stacked"
+
 announce skip "$announced_at"
 expect "$new" "$new_stacked" "a release that skips staging"
 
@@ -225,7 +266,7 @@ budget_hosts() {
 expect_budget() {
   local actual want
   actual="$(PATH="$scratch:$PATH" NOW=$((announced_epoch + 600)) bash "$SCRIPT" \
-    '{}' "{\"26.6\": \"$new_stacked\", \"bundle-27\": \"$bundle_new\"}" 2>/dev/null)"
+    '{}' "{\"26.6\": \"$new_stacked\", \"bundle-27\": \"$bundle_new\"}" 2>/dev/null | jq -c '{digests, stacked}')"
   want="$(jq -cn --arg s "$1" --arg b "$2" '{digests: {}, stacked: {"26.6": $s, "bundle-27": $b}}')"
   if [ "$actual" != "$want" ]; then
     echo "Expected $want for $3, got $actual." >&2

@@ -723,7 +723,7 @@ jobs:
               echo "::warning::Could not check which runner images the hosts have staged; deploying."
               exit 0
             fi
-            if [ "$gated" = "$want" ]; then
+            if [ "$(jq -c '{digests, stacked}' <<< "$gated")" = "$want" ]; then
               echo "The hosts serving every pool hold its new image."
               exit 0
             fi
