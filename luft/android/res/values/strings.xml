@@ -219,4 +219,6 @@
     <string name="home_mention">You were mentioned</string>
     <string name="home_participation">You participated</string>
     <string name="home_carry_forward">Carried forward</string>
+    <string name="jump_to_latest">Jump to latest</string>
+    <string name="jump_to_latest_new">Jump to latest, new activity</string>
 </resources>

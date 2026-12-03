@@ -22,6 +22,7 @@ use super::{
 };
 use crate::components::{Button, Variant, composer, message};
 use crate::input::{Submitted, TextInput};
+use crate::keyboard::KeyboardControl;
 use crate::theme::Theme;
 
 /// Sends the core's thread and lounge requests with the desktop session's token.
@@ -109,6 +110,10 @@ pub struct ThreadsPanel {
     prompt: Entity<TextInput>,
     reply: Entity<TextInput>,
     scroll: ScrollHandle,
+    /// A scroll to the bottom was requested and lands at the next prepaint.
+    jumping: bool,
+    /// Messages or work arrived while the reader was away from the bottom.
+    new_activity: bool,
     suggestions_scroll: ScrollHandle,
     task: Option<Task<()>>,
     follow: Option<Task<()>>,
@@ -160,6 +165,8 @@ impl ThreadsPanel {
             prompt,
             reply,
             scroll: ScrollHandle::new(),
+            jumping: false,
+            new_activity: false,
             suggestions_scroll: ScrollHandle::new(),
             task: None,
             follow: None,
@@ -506,18 +513,46 @@ impl ThreadsPanel {
                         self.navigate(Destination::Conversation("threads", id.clone()), cx);
                     }
                 }
-                let grew = self.open.as_ref().is_none_or(|open| {
-                    open["id"] != data["id"] || open["messages"] != data["messages"]
+                // Follow the latest only for a reader already there, so reading
+                // history is never yanked down; a new thread and one's own reply
+                // always show their end.
+                let opened = self
+                    .open
+                    .as_ref()
+                    .is_none_or(|open| open["id"] != data["id"]);
+                let changed = self.open.as_ref().is_none_or(|open| {
+                    open["messages"] != data["messages"] || open["working"] != data["working"]
                 });
                 self.open = Some(data);
-                if grew {
-                    self.scroll.scroll_to_bottom();
+                if opened || operation == "send_message" || self.at_bottom() {
+                    self.scroll_to_bottom();
+                } else if changed {
+                    self.new_activity = true;
                 }
                 if let (true, Some(id)) = (working, id) {
                     self.follow(id, cx);
                 }
             }
         }
+    }
+
+    /// Whether the end of the list shows, within a few pixels. The offset grows
+    /// negative as the list scrolls down, to at most `max_offset`.
+    fn at_bottom(&self) -> bool {
+        self.jumping || self.scroll.max_offset().y + self.scroll.offset().y <= px(4.)
+    }
+
+    fn scroll_to_bottom(&mut self) {
+        self.scroll.scroll_to_bottom();
+        self.jumping = true;
+        self.new_activity = false;
+    }
+
+    /// The jump button disappears once the end shows, so focus moves on to the reply.
+    fn jump_to_latest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.scroll_to_bottom();
+        window.focus(&self.reply.focus_handle(cx), cx);
+        cx.notify();
     }
 
     /// Rereads an open conversation while the server is answering.
@@ -754,6 +789,67 @@ impl Render for ThreadsPanel {
             );
         }
         let working = open.as_ref().is_some_and(|t| t["working"] == true);
+        // Scrolling notifies this view, so each frame sees the reader's position.
+        let at_bottom = self.at_bottom();
+        self.jumping = false;
+        if at_bottom {
+            self.new_activity = false;
+        }
+        let jump = (open.is_some() && !at_bottom).then(|| {
+            let weak = cx.weak_entity();
+            let label = if self.new_activity {
+                "Jump to latest, new activity"
+            } else {
+                "Jump to latest"
+            };
+            div()
+                .absolute()
+                .bottom_3()
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("jump-to-latest")
+                        .debug_selector(|| "jump-to-latest".into())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(32.))
+                        .rounded_full()
+                        .bg(theme.background)
+                        .border_1()
+                        .border_color(theme.border)
+                        .shadow_md()
+                        .cursor_pointer()
+                        .hover(move |button| button.bg(theme.row_hover))
+                        .keyboard_control(label, theme, None, window, cx)
+                        .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| this.jump_to_latest(window, cx));
+                        })
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.jump_to_latest(window, cx)),
+                        )
+                        .child(
+                            svg()
+                                .path("icons/arrow-down.svg")
+                                .size(px(16.))
+                                .text_color(theme.text),
+                        )
+                        .when(self.new_activity, |button| {
+                            button.child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .right_0()
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .bg(theme.accent),
+                            )
+                        }),
+                )
+        });
         let (body, header, input, send) = match &open {
             Some(thread) => (
                 self.conversation(thread, theme),
@@ -882,31 +978,37 @@ impl Render for ThreadsPanel {
             .children(header)
             .child(
                 div()
-                    .id("threads-scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
                     .child(
                         div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .w_full()
-                            .max_w(px(760.))
-                            .mx_auto()
-                            .px_6()
-                            .py_6()
-                            .when_some(self.error.clone(), |column, error| {
-                                column.child(
-                                    div()
-                                        .text_color(theme.error)
-                                        .whitespace_normal()
-                                        .child(gpui::text!(error.to_string())),
-                                )
-                            })
-                            .child(body),
-                    ),
+                            .id("threads-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_3()
+                                    .w_full()
+                                    .max_w(px(760.))
+                                    .mx_auto()
+                                    .px_6()
+                                    .py_6()
+                                    .when_some(self.error.clone(), |column, error| {
+                                        column.child(
+                                            div()
+                                                .text_color(theme.error)
+                                                .whitespace_normal()
+                                                .child(gpui::text!(error.to_string())),
+                                        )
+                                    })
+                                    .child(body),
+                            ),
+                    )
+                    .children(jump),
             )
             .when(!suggestions.is_empty(), |column| {
                 column.child(
@@ -1179,6 +1281,99 @@ mod tests {
         panel.read_with(cx, |panel, cx| {
             assert_eq!(panel.reply.read(cx).value(), "Keep this draft")
         });
+    }
+
+    fn conversation(count: usize, working: bool) -> Value {
+        let messages = (0..count)
+            .map(|index| json!({"role":"user","content":format!("Message {index}")}))
+            .collect::<Vec<_>>();
+        json!({"id":"example", "working":working, "messages":messages})
+    }
+
+    fn scrolled_up_conversation(
+        cx: &mut TestAppContext,
+    ) -> (Entity<ThreadsPanel>, &mut VisualTestContext) {
+        cx.update(|cx| {
+            crate::keyboard::init(cx);
+            crate::input::init(cx);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let accounts = Accounts::new(Directories {
+            config: directory.path().join("config"),
+            state: directory.path().join("state"),
+            data: directory.path().join("data"),
+        });
+        let session = Arc::new(
+            accounts
+                .current_session(Url::parse("https://example.test").unwrap())
+                .unwrap(),
+        );
+        let navigation = cx.new(|_| Navigation::default());
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let sync =
+                cx.new(|cx| ReadSync::new(session.clone(), None, navigation.clone(), window, cx));
+            let mut panel = ThreadsPanel::new(session, None, navigation, sync, window, cx);
+            panel.task = None;
+            panel
+        });
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_resize(size(px(440.), px(300.)));
+        panel.update(cx, |panel, cx| {
+            panel.finish("thread", Ok(conversation(30, false)), 0, cx);
+            cx.notify();
+        });
+        draw(cx);
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.scroll.max_offset().y > px(0.));
+            assert_eq!(panel.scroll.offset().y, -panel.scroll.max_offset().y);
+        });
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
+        panel.update(cx, |panel, cx| {
+            panel.scroll.set_offset(gpui::point(px(0.), px(0.)));
+            cx.notify();
+        });
+        draw(cx);
+        (panel, cx)
+    }
+
+    #[gpui::test]
+    fn updates_while_reading_history_keep_the_position_and_flag_the_jump(cx: &mut TestAppContext) {
+        let (panel, cx) = scrolled_up_conversation(cx);
+        assert!(cx.debug_bounds("jump-to-latest").is_some());
+        panel.read_with(cx, |panel, _| assert!(!panel.new_activity));
+        panel.update(cx, |panel, cx| {
+            panel.finish("thread", Ok(conversation(31, true)), 0, cx);
+            cx.notify();
+        });
+        draw(cx);
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.scroll.offset().y, px(0.));
+            assert!(panel.new_activity);
+        });
+        let jump = cx.debug_bounds("jump-to-latest").unwrap();
+        cx.simulate_click(jump.center(), gpui::Modifiers::none());
+        draw(cx);
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.scroll.offset().y, -panel.scroll.max_offset().y);
+            assert!(!panel.new_activity);
+        });
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
+    }
+
+    #[gpui::test]
+    fn sending_a_reply_scrolls_to_it_from_history(cx: &mut TestAppContext) {
+        let (panel, cx) = scrolled_up_conversation(cx);
+        panel.update(cx, |panel, cx| {
+            panel.finish("send_message", Ok(conversation(31, true)), 0, cx);
+            cx.notify();
+        });
+        draw(cx);
+        panel.read_with(cx, |panel, _| {
+            assert!(panel.scroll.offset().y < px(0.));
+            assert_eq!(panel.scroll.offset().y, -panel.scroll.max_offset().y);
+            assert!(!panel.new_activity);
+        });
+        assert!(cx.debug_bounds("jump-to-latest").is_none());
     }
 
     #[gpui::test]

@@ -20,6 +20,9 @@ enum LuftActivityStyle {
         }
     }
 
+    /// Noora's primary, the app's accent.
+    static let accent = Color(red: 0x73 / 255, green: 0x39 / 255, blue: 0xFF / 255)
+
     /// An SF Symbol the server named, or a neutral one this OS doesn't have.
     static func symbol(_ name: String) -> String {
         UIImage(systemName: name) == nil ? "circle.dashed" : name
@@ -37,7 +40,18 @@ struct LuftActivityIcon: View {
             .foregroundStyle(LuftActivityStyle.color(tint))
             .contentTransition(.symbolEffect(.replace))
             .frame(width: size, height: size)
-            .background(LuftActivityStyle.color(tint).opacity(0.22), in: Circle())
+            .accessibilityHidden(true)
+    }
+}
+
+/// Luft's stroke, the app icon's gesture, in its accent.
+struct LuftActivityMark: View {
+    var width: CGFloat = 22
+
+    var body: some View {
+        LuftStroke()
+            .stroke(LuftActivityStyle.accent, style: StrokeStyle(lineWidth: width / 11, lineCap: .round, lineJoin: .round))
+            .frame(width: width, height: width * 0.54)
             .accessibilityHidden(true)
     }
 }
@@ -65,27 +79,11 @@ struct LuftActivityProgress: View {
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: 56, alignment: .trailing)
                 .accessibilityLabel("Elapsed time")
-        } else if let progress, progress.kind == "steps", let done = progress.done {
+        } else if let progress, progress.kind == "steps", let done = progress.done, done > 0 {
             Text("\(done) \(done == 1 ? "step" : "steps")")
                 .monospacedDigit()
                 .contentTransition(.numericText(value: Double(done)))
         }
-    }
-}
-
-struct LuftActivityTrail: View {
-    let tints: [String]
-
-    var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Array(tints.enumerated()), id: \.offset) { index, tint in
-                Circle()
-                    .fill(LuftActivityStyle.color(tint))
-                    .opacity(index == tints.count - 1 ? 1 : 0.45)
-                    .frame(width: 6, height: 6)
-            }
-        }
-        .accessibilityHidden(true)
     }
 }
 
@@ -94,26 +92,29 @@ struct LuftActivityThreadRow: View {
     let stale: Bool
 
     var body: some View {
-        HStack(spacing: 10) {
-            LuftActivityIcon(symbol: thread.symbol, tint: thread.tint)
-            VStack(alignment: .leading, spacing: 1) {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(thread.headline)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.body.weight(.semibold))
                     .lineLimit(1)
                     .privacySensitive()
-                Text(thread.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .contentTransition(.interpolate)
+                HStack(spacing: 5) {
+                    Image(systemName: LuftActivityStyle.symbol(thread.symbol))
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(LuftActivityStyle.color(thread.tint))
+                        .contentTransition(.symbolEffect(.replace))
+                        .accessibilityHidden(true)
+                    Text(thread.detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .contentTransition(.interpolate)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: 4) {
-                LuftActivityProgress(progress: thread.progress, stale: stale)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                LuftActivityTrail(tints: thread.trail)
-            }
+            LuftActivityProgress(progress: thread.progress, stale: stale)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -133,18 +134,11 @@ struct LuftActivityView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "sparkles")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(LuftActivityStyle.color(state.summary.tint))
-                    .accessibilityHidden(true)
+                LuftActivityMark()
                 Text(state.summary.headline)
-                    .font(.subheadline.weight(.semibold))
-                    .contentTransition(.numericText())
-                Spacer(minLength: 4)
-                Text(state.summary.phase)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(LuftActivityStyle.color(state.summary.tint))
-                    .contentTransition(.interpolate)
+                    .foregroundStyle(.secondary)
+                    .contentTransition(.numericText())
             }
             if stale {
                 Label("Updates paused. Open Luft.", systemImage: "wifi.slash")
@@ -160,8 +154,8 @@ struct LuftActivityView: View {
                 }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 16)
     }
 
     @ViewBuilder
@@ -189,9 +183,10 @@ struct LuftActivitySnoozeLink: View {
     var body: some View {
         Link(destination: url) {
             Image(systemName: "moon.zzz")
-                .font(.system(size: size * 0.45, weight: .semibold))
+                .font(.system(size: size * 0.45, weight: .medium))
+                .foregroundStyle(.secondary)
                 .frame(width: size, height: size)
-                .background(.white.opacity(0.16), in: Circle())
+                .background(.white.opacity(0.1), in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Snooze")

@@ -84,6 +84,10 @@ const EMBEDDED: &[(&str, &[u8])] = &[
         "icons/rotate-cw.svg",
         include_bytes!("../resources/icons/rotate-cw.svg"),
     ),
+    (
+        "icons/arrow-down.svg",
+        include_bytes!("../resources/icons/arrow-down.svg"),
+    ),
 ];
 
 /// Assets embedded in the binary, so it runs without a resources directory.

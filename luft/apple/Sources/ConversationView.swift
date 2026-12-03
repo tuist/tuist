@@ -431,6 +431,10 @@ struct ConversationView: View {
     @State private var live = false
     /// Whether the end of the conversation is on screen; new messages only scroll while it is.
     @State private var atLatest = true
+    /// Sending scrolls to the person's message wherever they were reading.
+    @State private var followSent = false
+    /// Messages or work arrived while the end was off screen.
+    @State private var unseenActivity = false
     // Not observed here: only the composer redraws as dictation levels change.
     @State private var voice = VoiceInput()
     @State private var mentions = Mentions(context: "thread")
@@ -533,20 +537,38 @@ struct ConversationView: View {
                         Text(verbatim: error).font(.callout).foregroundStyle(Noora.labelDestructive)
                     }
                     Color.clear.frame(height: 1).id("latest")
-                        .onAppear { atLatest = true }
+                        .onAppear { atLatest = true; unseenActivity = false }
                         .onDisappear { atLatest = false }
                 }
                 .padding()
             }
             .scrollDismissesKeyboard(.interactively)
             .openingAtLatest()
+            .overlay(alignment: .bottom) {
+                if !atLatest, thread != nil {
+                    JumpToLatestButton(unseen: unseenActivity) {
+                        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+                    }
+                    .padding(.bottom, 8)
+                    .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.2), value: atLatest)
             .onChange(of: thread?.messages.last?.id) { previous, _ in
                 // The first messages open at the end through the scroll view's initial offset:
                 // scrolling the lazy stack before it has measured its rows left it at a stale offset.
                 if previous == nil, #available(iOS 18, macOS 15, *) { return }
-                // Someone reading earlier history, or who jumped to a prompt, stays where they are.
-                guard atLatest else { return }
+                // Someone reading earlier history, or who jumped to a prompt, stays where they are,
+                // unless they just sent a message: then they see it.
+                guard atLatest || followSent else {
+                    unseenActivity = true
+                    return
+                }
+                followSent = false
                 withAnimation(previous == nil || reduceMotion ? nil : .default) { proxy.scrollTo("latest", anchor: .bottom) }
+            }
+            .onChange(of: thread?.working) { _, working in
+                if working == true, !atLatest { unseenActivity = true }
             }
             .onChange(of: pendingJump) { _, target in
                 guard let target else { return }
@@ -953,14 +975,45 @@ struct ConversationView: View {
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else { return }
         sending = true
         defer { sending = false }
+        followSent = true
         do {
             show(try await client.conversation("send_message", ["id": id, "content": text, "attachments": attachments.map(\.payload)]))
             reply = ""
             attachments = []
             error = nil
         } catch {
+            followSent = false
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// Floats over the end of a conversation the person scrolled away from; its dot means
+/// messages or work arrived meanwhile.
+private struct JumpToLatestButton: View {
+    let unseen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "arrow.down")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Noora.labelPrimary)
+                .frame(width: 40, height: 40)
+                .interactiveGlass(in: Circle())
+                .overlay(alignment: .topTrailing) {
+                    if unseen {
+                        Circle().fill(Noora.primary)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(Noora.backgroundPrimary, lineWidth: 2))
+                            .offset(x: 1, y: -1)
+                    }
+                }
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(unseen ? Text("Jump to latest, new activity") : Text("Jump to latest"))
     }
 }
 
@@ -1355,17 +1408,10 @@ struct MessageRow: View {
                 .accessibilityElement(children: message.attachments?.isEmpty == false ? .contain : .combine)
             }
         case "assistant":
-            Text(markdown(message.content)).textSelection(.enabled).foregroundStyle(Noora.labelPrimary)
+            MarkdownText(message.content)
         default:
             Text(verbatim: message.content).font(.caption).foregroundStyle(Noora.labelSecondary)
         }
-    }
-
-    private func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(
-            markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(text)
     }
 }
 
