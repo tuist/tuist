@@ -30,23 +30,23 @@ defmodule Tuist.Sandboxes.Query do
   @capacity_wait_ms 25_000
   @creates_per_minute 10
 
-  def run(:list_snapshot_builds, account, params) do
+  def run(:list_prebuilds, account, params) do
     with {:ok, page, size} <- pagination(params) do
       {builds, count} = RepositorySnapshotBuild.list(account, page, size)
-      {:ok, %{builds: builds, pagination_metadata: metadata(page, size, count)}}
+      {:ok, %{prebuilds: builds, pagination_metadata: metadata(page, size, count)}}
     end
   end
 
-  def run(:show_snapshot_build, account, params), do: RepositorySnapshotBuild.get(account, params["build_id"])
+  def run(:show_prebuild, account, params), do: RepositorySnapshotBuild.get(account, params["prebuild_id"])
 
   # An explicit build of a repository's snapshot, such as a CI job on a cron:
   # whatever the age of its snapshot, and after a failure.
-  def run(:create_snapshot_build, account, params) do
+  def run(:create_prebuild, account, params) do
     platform = snapshot_platform(params["platform"])
 
-    case ClaudeCodeSnapshots.start_snapshot_build(account, params["repository"], platform, snapshot_xcode(params)) do
+    case ClaudeCodeSnapshots.start_prebuild(account, params["repository"], platform, snapshot_xcode(params)) do
       {:ok, build} -> RepositorySnapshotBuild.get(account, build.id, logs: false)
-      {:error, :already_building} -> {:error, :snapshot_build_in_progress}
+      {:error, :already_building} -> {:error, :prebuild_in_progress}
       {:error, _reason} = error -> error
     end
   end
@@ -311,10 +311,10 @@ defmodule Tuist.Sandboxes.Query do
       {:unprocessable_entity, "no_repository_setup",
        "Nothing prepares this repository's sandboxes on that platform: on macOS its tuist.toml at the root of the default branch names no [sandbox.macos] prebuild script (and no Claude Code environment has a macOS setup script), on Linux no Claude Code environment has a setup script, or it is not connected to one of the account's projects."}
 
-  defp describe(:snapshot_build_in_progress),
+  defp describe(:prebuild_in_progress),
     do:
-      {:conflict, "snapshot_build_in_progress",
-       "A build of this repository's snapshot is already running for that setup script and image. Follow it on the snapshot builds list."}
+      {:conflict, "prebuild_in_progress",
+       "A prebuild of this repository is already running for that script and image. Follow it on the prebuilds list."}
 
   defp describe({:unserved_xcode_version, version}),
     do:
@@ -517,7 +517,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup snapshot_build_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup prebuild_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)

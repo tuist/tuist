@@ -84,7 +84,7 @@ msgstr ""
 msgid "App:"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:333
+#: lib/tuist_web/live/project_settings_live.html.heex:369
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to delete this?"
 msgstr ""
@@ -198,9 +198,9 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.html.heex:329
 #: lib/tuist_web/live/project_notifications_live.html.heex:599
 #: lib/tuist_web/live/project_notifications_live.html.heex:928
-#: lib/tuist_web/live/project_settings_live.html.heex:146
-#: lib/tuist_web/live/project_settings_live.html.heex:297
-#: lib/tuist_web/live/project_settings_live.html.heex:369
+#: lib/tuist_web/live/project_settings_live.html.heex:182
+#: lib/tuist_web/live/project_settings_live.html.heex:333
+#: lib/tuist_web/live/project_settings_live.html.heex:405
 #, elixir-autogen, elixir-format
 msgid "Cancel"
 msgstr ""
@@ -232,23 +232,23 @@ msgstr ""
 msgid "Created %{time}"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:377
+#: lib/tuist_web/live/project_settings_live.html.heex:413
 #, elixir-autogen, elixir-format
 msgid "Delete"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:318
-#: lib/tuist_web/live/project_settings_live.html.heex:339
+#: lib/tuist_web/live/project_settings_live.html.heex:354
+#: lib/tuist_web/live/project_settings_live.html.heex:375
 #, elixir-autogen, elixir-format
 msgid "Delete project"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:351
+#: lib/tuist_web/live/project_settings_live.html.heex:387
 #, elixir-autogen, elixir-format
 msgid "Deleting the project will permanently remove all of its data"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:358
+#: lib/tuist_web/live/project_settings_live.html.heex:394
 #, elixir-autogen, elixir-format
 msgid "Enter this project's name to confirm"
 msgstr ""
@@ -435,8 +435,8 @@ msgstr ""
 msgid "Previews"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:289
-#: lib/tuist_web/live/project_settings_live.html.heex:361
+#: lib/tuist_web/live/project_settings_live.html.heex:325
+#: lib/tuist_web/live/project_settings_live.html.heex:397
 #, elixir-autogen, elixir-format
 msgid "Project name"
 msgstr ""
@@ -452,28 +452,28 @@ msgstr ""
 msgid "Recent projects"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:305
+#: lib/tuist_web/live/project_settings_live.html.heex:341
 #, elixir-autogen, elixir-format
 msgid "Rename"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:252
-#: lib/tuist_web/live/project_settings_live.html.heex:273
+#: lib/tuist_web/live/project_settings_live.html.heex:288
+#: lib/tuist_web/live/project_settings_live.html.heex:309
 #, elixir-autogen, elixir-format
 msgid "Rename project"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:267
+#: lib/tuist_web/live/project_settings_live.html.heex:303
 #, elixir-autogen, elixir-format
 msgid "Rename your project?"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:284
+#: lib/tuist_web/live/project_settings_live.html.heex:320
 #, elixir-autogen, elixir-format
 msgid "Renaming can have unexpected consequences"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:255
+#: lib/tuist_web/live/project_settings_live.html.heex:291
 #, elixir-autogen, elixir-format
 msgid "Renaming your project can have unintended side effects."
 msgstr ""
@@ -507,8 +507,8 @@ msgstr ""
 msgid "Set your previews to be public or private by default."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:30
-#: lib/tuist_web/live/project_settings_live.ex:33
+#: lib/tuist_web/live/project_settings_live.ex:32
+#: lib/tuist_web/live/project_settings_live.ex:35
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr ""
@@ -531,7 +531,7 @@ msgstr ""
 msgid "The page you are looking for doesn't exist or has been moved."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:321
+#: lib/tuist_web/live/project_settings_live.html.heex:357
 #, elixir-autogen, elixir-format
 msgid "This action cannot be undone."
 msgstr ""
@@ -562,7 +562,7 @@ msgstr ""
 #: lib/tuist_web/live/project_integrations_live.ex:13
 #: lib/tuist_web/live/project_notifications_live.ex:30
 #: lib/tuist_web/live/project_notifications_live.ex:140
-#: lib/tuist_web/live/project_settings_live.ex:18
+#: lib/tuist_web/live/project_settings_live.ex:19
 #: lib/tuist_web/live/projects_live.ex:502
 #, elixir-autogen, elixir-format
 msgid "You are not authorized to perform this action."
@@ -669,6 +669,7 @@ msgstr ""
 #: lib/tuist_web/live/project_notifications_live.ex:699
 #: lib/tuist_web/live/project_notifications_live.html.heex:265
 #: lib/tuist_web/live/project_notifications_live.html.heex:278
+#: lib/tuist_web/live/project_settings_live.ex:305
 #, elixir-autogen, elixir-format
 msgid "Daily"
 msgstr ""
@@ -688,7 +689,7 @@ msgstr ""
 #: lib/tuist_web/live/project_bundle_settings_live.html.heex:456
 #: lib/tuist_web/live/project_notifications_live.html.heex:178
 #: lib/tuist_web/live/project_notifications_live.html.heex:337
-#: lib/tuist_web/live/project_settings_live.html.heex:154
+#: lib/tuist_web/live/project_settings_live.html.heex:190
 #, elixir-autogen, elixir-format
 msgid "Save"
 msgstr ""
@@ -1598,32 +1599,32 @@ msgstr ""
 msgid "Branch is required."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:135
+#: lib/tuist_web/live/project_settings_live.html.heex:171
 #, elixir-autogen, elixir-format
 msgid "Branch name"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:100
+#: lib/tuist_web/live/project_settings_live.html.heex:136
 #, elixir-autogen, elixir-format
 msgid "Default branch"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:134
+#: lib/tuist_web/live/project_settings_live.ex:136
 #, elixir-autogen, elixir-format
 msgid "Default branch updated."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:124
+#: lib/tuist_web/live/project_settings_live.html.heex:160
 #, elixir-autogen, elixir-format
 msgid "Edit default branch"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:103
+#: lib/tuist_web/live/project_settings_live.html.heex:139
 #, elixir-autogen, elixir-format
 msgid "The branch Tuist treats as the baseline for analytics, insights, and comparisons."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:121
+#: lib/tuist_web/live/project_settings_live.ex:123
 #, elixir-autogen, elixir-format
 msgid "can't be blank"
 msgstr ""
@@ -2024,78 +2025,78 @@ msgstr ""
 msgid "The share of completed commands with a zero exit code."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:170
+#: lib/tuist_web/live/project_settings_live.html.heex:206
 #, elixir-autogen, elixir-format
 msgid "A square image that represents the project. PNG, JPEG, or WebP up to 2 MB."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:212
+#: lib/tuist_web/live/project_settings_live.html.heex:248
 #, elixir-autogen, elixir-format
 msgid "Cancel selected file"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:199
+#: lib/tuist_web/live/project_settings_live.html.heex:235
 #, elixir-autogen, elixir-format
 msgid "Choose file"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:183
+#: lib/tuist_web/live/project_settings_live.html.heex:219
 #, elixir-autogen, elixir-format
 msgid "Current project logo"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:244
+#: lib/tuist_web/live/project_settings_live.ex:263
 #, elixir-autogen, elixir-format
 msgid "Logo must be 2 MB or smaller."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:202
-#: lib/tuist_web/live/project_settings_live.ex:248
+#: lib/tuist_web/live/project_settings_live.ex:221
+#: lib/tuist_web/live/project_settings_live.ex:267
 #, elixir-autogen, elixir-format
 msgid "Logo must be a PNG, JPEG, or WebP image."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:229
+#: lib/tuist_web/live/project_settings_live.ex:248
 #, elixir-autogen, elixir-format
 msgid "Logo removed."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:193
+#: lib/tuist_web/live/project_settings_live.ex:212
 #, elixir-autogen, elixir-format
 msgid "Logo updated."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:203
+#: lib/tuist_web/live/project_settings_live.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "No file chosen"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:252
+#: lib/tuist_web/live/project_settings_live.ex:271
 #, elixir-autogen, elixir-format
 msgid "Only one logo can be uploaded at a time."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:167
+#: lib/tuist_web/live/project_settings_live.html.heex:203
 #, elixir-autogen, elixir-format
 msgid "Project logo"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:234
+#: lib/tuist_web/live/project_settings_live.html.heex:270
 #, elixir-autogen, elixir-format
 msgid "Remove"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.html.heex:236
+#: lib/tuist_web/live/project_settings_live.html.heex:272
 #, elixir-autogen, elixir-format
 msgid "Remove the current project logo?"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:218
+#: lib/tuist_web/live/project_settings_live.ex:237
 #, elixir-autogen, elixir-format
 msgid "Select a logo before uploading."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:255
+#: lib/tuist_web/live/project_settings_live.ex:274
 #, elixir-autogen, elixir-format
 msgid "The selected file couldn't be uploaded."
 msgstr ""
@@ -2106,17 +2107,17 @@ msgstr ""
 #: lib/tuist_web/live/once_run_live.ex:921
 #: lib/tuist_web/live/once_run_live.ex:1019
 #: lib/tuist_web/live/once_run_live.ex:1042
-#: lib/tuist_web/live/project_settings_live.html.heex:242
+#: lib/tuist_web/live/project_settings_live.html.heex:278
 #, elixir-autogen, elixir-format
 msgid "Upload"
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:238
+#: lib/tuist_web/live/project_settings_live.ex:257
 #, elixir-autogen, elixir-format
 msgid "We couldn't remove the logo. Please try again."
 msgstr ""
 
-#: lib/tuist_web/live/project_settings_live.ex:210
+#: lib/tuist_web/live/project_settings_live.ex:229
 #, elixir-autogen, elixir-format
 msgid "We couldn't save the logo. Please try again."
 msgstr ""
@@ -3584,4 +3585,34 @@ msgstr ""
 #: lib/tuist_web/live/project_automations_live.ex:1035
 #, elixir-autogen, elixir-format
 msgid "p99"
+msgstr ""
+
+#: lib/tuist_web/live/project_settings_live.ex:304
+#, elixir-autogen, elixir-format
+msgid "Every 6 hours"
+msgstr ""
+
+#: lib/tuist_web/live/project_settings_live.ex:303
+#, elixir-autogen, elixir-format
+msgid "Off"
+msgstr ""
+
+#: lib/tuist_web/live/project_settings_live.ex:306
+#, elixir-autogen, elixir-format
+msgid "Weekly"
+msgstr ""
+
+#: lib/tuist_web/live/project_settings_live.html.heex:107
+#, elixir-autogen, elixir-format
+msgid "How often Tuist runs a new prebuild of %{repository} on its own, once the default branch has moved. Each prebuild runs on a Mac for a few minutes and is billed as macOS sandbox minutes. A changed prebuild script always runs a new one."
+msgstr ""
+
+#: lib/tuist_web/live/project_settings_live.html.heex:116
+#, elixir-autogen, elixir-format
+msgid "Prebuild schedule"
+msgstr ""
+
+#: lib/tuist_web/live/project_settings_live.html.heex:104
+#, elixir-autogen, elixir-format
+msgid "Sandbox prebuilds"
 msgstr ""

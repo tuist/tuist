@@ -22,8 +22,6 @@ msgstr ""
 msgid "Cancel"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:92
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:162
 #: lib/tuist_web/live/sandbox_instances_live.ex:170
 #: lib/tuist_web/live/sandbox_live.html.heex:121
 #: lib/tuist_web/live/sandboxes_live.ex:876
@@ -59,7 +57,8 @@ msgstr ""
 msgid "Disk"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.ex:91
+#: lib/tuist_web/live/prebuilds_live.ex:318
+#: lib/tuist_web/live/prebuilds_live.ex:368
 #: lib/tuist_web/live/sandbox_instances_live.ex:138
 #: lib/tuist_web/live/sandboxes_live.ex:909
 #, elixir-autogen, elixir-format
@@ -152,6 +151,8 @@ msgstr ""
 msgid "Starting"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.ex:221
+#: lib/tuist_web/live/prebuilds_live.html.heex:242
 #: lib/tuist_web/live/sandbox_instances_live.ex:128
 #: lib/tuist_web/live/sandboxes_live.ex:847
 #, elixir-autogen, elixir-format
@@ -214,11 +215,13 @@ msgstr ""
 msgid "%{count} of %{limit} in use now"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:45
 #: lib/tuist_web/live/sandboxes_live.html.heex:68
 #, elixir-autogen, elixir-format
 msgid "Analytics"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:31
 #: lib/tuist_web/live/sandboxes_live.html.heex:54
 #, elixir-autogen, elixir-format
 msgid "Apply"
@@ -234,6 +237,7 @@ msgstr ""
 msgid "Concurrency"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:22
 #: lib/tuist_web/live/sandboxes_live.html.heex:45
 #, elixir-autogen, elixir-format
 msgid "Custom"
@@ -249,16 +253,19 @@ msgstr ""
 msgid "Last 12 months"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:9
 #: lib/tuist_web/live/sandboxes_live.html.heex:27
 #, elixir-autogen, elixir-format
 msgid "Last 24 hours"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:19
 #: lib/tuist_web/live/sandboxes_live.html.heex:37
 #, elixir-autogen, elixir-format
 msgid "Last 30 days"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:14
 #: lib/tuist_web/live/sandboxes_live.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Last 7 days"
@@ -380,7 +387,7 @@ msgstr ""
 msgid "p99 Time to start"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:106
+#: lib/tuist_web/live/prebuilds_live.html.heex:295
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:78
 #, elixir-autogen, elixir-format
 msgid "Next"
@@ -391,7 +398,7 @@ msgstr ""
 msgid "Page %{page} of %{total}"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:99
+#: lib/tuist_web/live/prebuilds_live.html.heex:287
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:64
 #, elixir-autogen, elixir-format
 msgid "Prev"
@@ -421,6 +428,7 @@ msgstr ""
 msgid "Every sandbox in the account."
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:210
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:32
 #, elixir-autogen, elixir-format
 msgid "Filter"
@@ -431,11 +439,13 @@ msgstr ""
 msgid "No sandboxes found"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:217
 #: lib/tuist_web/live/sandbox_instances_live.html.heex:39
 #, elixir-autogen, elixir-format
 msgid "Sort by:"
 msgstr ""
 
+#: lib/tuist_web/live/prebuilds_live.html.heex:274
 #: lib/tuist_web/live/sandboxes_live.ex:886
 #, elixir-autogen, elixir-format
 msgid "Try a different search or filter."
@@ -513,168 +523,189 @@ msgstr ""
 msgid "macOS vCPUs"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:116
-#, elixir-autogen, elixir-format
-msgid "All snapshot builds"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:136
-#, elixir-autogen, elixir-format
-msgid "Build"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.ex:92
+#: lib/tuist_web/live/prebuilds_live.ex:319
 #, elixir-autogen, elixir-format
 msgid "Building"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:179
-#, elixir-autogen, elixir-format
-msgid "Builds use ordinary sandbox compute at %{rate} USD per vCPU-hour (%{vcpus} vCPUs). Early access currently covers the charge."
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.ex:93
+#: lib/tuist_web/live/prebuilds_live.ex:320
 #, elixir-autogen, elixir-format
 msgid "Cancelled"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:89
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:175
+#: lib/tuist_web/live/prebuilds_live.ex:244
+#: lib/tuist_web/live/prebuilds_live.html.heex:254
+#: lib/tuist_web/live/prebuilds_live.html.heex:379
 #, elixir-autogen, elixir-format
 msgid "Duration"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:83
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:139
-#, elixir-autogen, elixir-format
-msgid "Environment"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:170
-#, elixir-autogen, elixir-format
-msgid "Finished"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:147
-#, elixir-autogen, elixir-format
-msgid "Image"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.ex:99
-#, elixir-autogen, elixir-format
-msgid "Not started"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:211
-#, elixir-autogen, elixir-format
-msgid "Only partial output could be collected before the builder became unavailable."
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:196
-#, elixir-autogen, elixir-format
-msgid "Output is not available yet, or the builder could not be reached."
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:202
-#, elixir-autogen, elixir-format
-msgid "Output truncated: the last 1 MiB of each stream is retained."
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:144
+#: lib/tuist_web/live/prebuilds_live.html.heex:245
+#: lib/tuist_web/live/prebuilds_live.html.heex:354
 #, elixir-autogen, elixir-format
 msgid "Platform"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.ex:90
+#: lib/tuist_web/live/prebuilds_live.ex:317
+#: lib/tuist_web/live/prebuilds_live.ex:367
 #, elixir-autogen, elixir-format
 msgid "Ready"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:47
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:126
-#, elixir-autogen, elixir-format
-msgid "Rebuild"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.ex:48
-#, elixir-autogen, elixir-format
-msgid "Rebuilding the snapshot of %{repository}."
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:32
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:80
+#: lib/tuist_web/live/prebuilds_live.ex:231
+#: lib/tuist_web/live/prebuilds_live.html.heex:239
 #, elixir-autogen, elixir-format
 msgid "Repository"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:61
-#, elixir-autogen, elixir-format
-msgid "Repository setup builds"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:5
-#, elixir-autogen, elixir-format
-msgid "Repository setup history and output, retained for 30 days."
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:16
-#, elixir-autogen, elixir-format
-msgid "Repository setups"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:157
-#, elixir-autogen, elixir-format
-msgid "Resulting snapshot"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:152
-#, elixir-autogen, elixir-format
-msgid "Script SHA-256"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:190
-#, elixir-autogen, elixir-format
-msgid "Setup output"
-msgstr ""
-
-#: lib/tuist_web/components/dashboard_navigation.ex:50
-#: lib/tuist_web/live/repository_snapshot_builds_live.ex:16
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:3
-#, elixir-autogen, elixir-format
-msgid "Snapshot builds"
-msgstr ""
-
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:165
+#: lib/tuist_web/live/prebuilds_live.ex:243
+#: lib/tuist_web/live/prebuilds_live.html.heex:262
+#: lib/tuist_web/live/prebuilds_live.html.heex:363
 #, elixir-autogen, elixir-format
 msgid "Started"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:86
+#: lib/tuist_web/live/prebuilds_live.html.heex:106
 #, elixir-autogen, elixir-format
-msgid "State"
+msgid "How long a prebuild ran, from booting the builder Mac to saving the snapshot."
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:38
+#: lib/tuist_web/live/prebuilds_live.html.heex:346
 #, elixir-autogen, elixir-format
-msgid "Built commit"
+msgid "Prebuild ID"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:22
+#: lib/tuist_web/live/prebuilds_live.html.heex:339
 #, elixir-autogen, elixir-format
-msgid "Macs created for a repository boot from its ready snapshot when the tuist.toml at the root of its default branch names a [sandbox.macos] prebuild script: the default branch cloned to ~/work/<name>, the script run there and its build products in place. Repositories appear here once a Mac is created for them."
+msgid "Prebuild details"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:67
+#: lib/tuist_web/components/dashboard_navigation.ex:50
+#: lib/tuist_web/live/prebuilds_live.ex:34
+#: lib/tuist_web/live/prebuilds_live.html.heex:52
+#: lib/tuist_web/live/prebuilds_live.html.heex:190
+#: lib/tuist_web/live/prebuilds_live.html.heex:311
 #, elixir-autogen, elixir-format
-msgid "No snapshot builds yet. A Mac created for a repository whose tuist.toml names a [sandbox.macos] prebuild script starts one when no ready snapshot exists, and so does a Claude Code session whose repository has no ready snapshot and whose environment has a setup script."
+msgid "Prebuilds"
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:42
+#: lib/tuist_web/live/prebuilds_live.html.heex:55
 #, elixir-autogen, elixir-format
-msgid "Not built yet"
+msgid "Prebuilds started in the selected window, for a first Mac, a schedule, a changed prebuild script or an explicit request. Each is billed as sandbox minutes."
 msgstr ""
 
-#: lib/tuist_web/live/repository_snapshot_builds_live.html.heex:35
+#: lib/tuist_web/live/prebuilds_live.html.heex:350
 #, elixir-autogen, elixir-format
-msgid "Prebuild"
+msgid "Script"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:102
+#, elixir-autogen, elixir-format
+msgid "Avg. prebuild duration"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:101
+#, elixir-autogen, elixir-format
+msgid "p50 prebuild duration"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:100
+#, elixir-autogen, elixir-format
+msgid "p90 prebuild duration"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:99
+#, elixir-autogen, elixir-format
+msgid "p99 prebuild duration"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:82
+#, elixir-autogen, elixir-format
+msgid "%{percentage}%"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:72
+#, elixir-autogen, elixir-format
+msgid "Prebuild success rate"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.ex:345
+#, elixir-autogen, elixir-format
+msgid "Success rate"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:75
+#, elixir-autogen, elixir-format
+msgid "The percentage of finished prebuilds that produced a snapshot. When one fails, a repository's Macs keep booting from its last ready prebuild."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:271
+#, elixir-autogen, elixir-format
+msgid "No prebuilds found"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:201
+#, elixir-autogen, elixir-format
+msgid "Search by repository..."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:276
+#, elixir-autogen, elixir-format
+msgid "Start one from CI with tuist sandbox prebuilds create --wait."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:446
+#, elixir-autogen, elixir-format
+msgid "Load earlier lines"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:326
+#, elixir-autogen, elixir-format
+msgid "Overview"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.ex:302
+#, elixir-autogen, elixir-format
+msgid "The prebuild script printed nothing."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:331
+#: lib/tuist_web/live/prebuilds_live.html.heex:388
+#, elixir-autogen, elixir-format
+msgid "Logs"
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.ex:297
+#, elixir-autogen, elixir-format
+msgid "Logs appear here once the builder Mac starts running the prebuild script."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:394
+#, elixir-autogen, elixir-format
+msgid "Logs truncated: the last 1 MiB of each stream is retained."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:449
+#, elixir-autogen, elixir-format
+msgid "No log lines match your search."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.ex:300
+#, elixir-autogen, elixir-format
+msgid "No logs were collected: the builder Mac could not be reached."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:404
+#, elixir-autogen, elixir-format
+msgid "Only partial logs could be collected before the builder Mac became unavailable."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:424
+#, elixir-autogen, elixir-format
+msgid "Search logs..."
+msgstr ""
+
+#: lib/tuist_web/live/prebuilds_live.html.heex:371
+#, elixir-autogen, elixir-format
+msgid "Finished"
 msgstr ""

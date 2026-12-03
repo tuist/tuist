@@ -20,7 +20,7 @@ defmodule Tuist.Sandboxes.Schemas do
   def statuses, do: @statuses
   def sorts, do: @sorts
 
-  def snapshot_build(logs? \\ false) do
+  def prebuild(logs? \\ false) do
     text = %Schema{type: :string, nullable: true}
     date = %Schema{type: :string, format: "date-time", nullable: true}
 
@@ -48,7 +48,7 @@ defmodule Tuist.Sandboxes.Schemas do
     }
 
     fields = if logs?, do: Map.merge(fields, %{stdout: text, stderr: text}), else: fields
-    object(if(logs?, do: "RepositorySnapshotBuildDetails", else: "RepositorySnapshotBuild"), fields)
+    object(if(logs?, do: "PrebuildDetails", else: "Prebuild"), fields)
   end
 
   def sandbox do
@@ -230,11 +230,11 @@ defmodule Tuist.Sandboxes.Schemas do
         height: integer()
       })
 
-  def response(:list_snapshot_builds),
-    do: object("RepositorySnapshotBuilds", %{builds: array(snapshot_build()), pagination_metadata: pagination()})
+  def response(:list_prebuilds),
+    do: object("Prebuilds", %{prebuilds: array(prebuild()), pagination_metadata: pagination()})
 
-  def response(:show_snapshot_build), do: snapshot_build(true)
-  def response(:create_snapshot_build), do: snapshot_build()
+  def response(:show_prebuild), do: prebuild(true)
+  def response(:create_prebuild), do: prebuild()
 
   def response(:simulators), do: object("Simulators", %{simulators: array(simulator())})
   def response(:create_simulator), do: simulator()
@@ -490,16 +490,16 @@ defmodule Tuist.Sandboxes.Schemas do
     }
   end
 
-  defp fields(:list_snapshot_builds) do
+  defp fields(:list_prebuilds) do
     %{
       page: %Schema{type: :integer, minimum: 1, maximum: 100_000},
       page_size: %Schema{type: :integer, minimum: 1, maximum: 100}
     }
   end
 
-  defp fields(:show_snapshot_build), do: %{build_id: %Schema{type: :string, format: "uuid"}}
+  defp fields(:show_prebuild), do: %{prebuild_id: %Schema{type: :string, format: "uuid"}}
 
-  defp fields(:create_snapshot_build) do
+  defp fields(:create_prebuild) do
     %{
       repository: repository_input(),
       platform: %Schema{
@@ -520,13 +520,12 @@ defmodule Tuist.Sandboxes.Schemas do
     %{sandbox_id: uuid()}
   end
 
-  defp required(action) when action in [:list, :analytics, :create, :list_snapshot_builds, :simulators],
-    do: [:account_handle]
+  defp required(action) when action in [:list, :analytics, :create, :list_prebuilds, :simulators], do: [:account_handle]
 
   defp required(:create_simulator), do: [:account_handle, :device]
   defp required(:delete_simulator), do: [:account_handle, :simulator_id]
-  defp required(:show_snapshot_build), do: [:account_handle, :build_id]
-  defp required(:create_snapshot_build), do: [:account_handle, :repository]
+  defp required(:show_prebuild), do: [:account_handle, :prebuild_id]
+  defp required(:create_prebuild), do: [:account_handle, :repository]
 
   defp required(action) when action in [:create_device, :boot_device, :delete_device],
     do: [:account_handle, :sandbox_id, :device]
@@ -541,7 +540,7 @@ defmodule Tuist.Sandboxes.Schemas do
     schema.properties
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
-      location = if key in [:account_handle, :sandbox_id, :build_id, :simulator_id], do: :path, else: :query
+      location = if key in [:account_handle, :sandbox_id, :prebuild_id, :simulator_id], do: :path, else: :query
       {key, [in: location, type: type, required: key in schema.required]}
     end)
   end

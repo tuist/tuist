@@ -386,6 +386,7 @@ defmodule Tuist do
       Sandboxes.Pricing,
       RemoteExecution.Usage,
       Sandboxes.Query,
+      Sandboxes.RepositorySetups,
       Sandboxes.RepositorySnapshotBuild,
       Sandboxes.Router,
       Sandboxes.Sandbox,

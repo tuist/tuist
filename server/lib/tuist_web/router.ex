@@ -1088,9 +1088,9 @@ defmodule TuistWeb.Router do
         post "/agent-sessions/:agent_session_id/messages", AgentSessionsController, :create_message
         get "/agent-sessions/:agent_session_id/events", AgentSessionsController, :index_events
         post "/agent-sessions/:agent_session_id/archive", AgentSessionsController, :archive
-        get "/snapshot-builds", SandboxesController, :list_snapshot_builds
-        post "/snapshot-builds", SandboxesController, :create_snapshot_build
-        get "/snapshot-builds/:build_id", SandboxesController, :show_snapshot_build
+        get "/prebuilds", SandboxesController, :list_prebuilds
+        post "/prebuilds", SandboxesController, :create_prebuild
+        get "/prebuilds/:prebuild_id", SandboxesController, :show_prebuild
         get "/analytics", SandboxesController, :analytics
         get "/simulators", SandboxesController, :index_simulators
         post "/simulators", SandboxesController, :create_simulator
@@ -2065,8 +2065,8 @@ defmodule TuistWeb.Router do
       live "/runners/volumes/:id", RunnerVolumesLive
       live "/sandboxes", SandboxesLive
       live "/sandboxes/instances", SandboxInstancesLive
-      live "/sandboxes/snapshot-builds", RepositorySnapshotBuildsLive
-      live "/sandboxes/snapshot-builds/:build_id", RepositorySnapshotBuildsLive
+      live "/sandboxes/prebuilds", PrebuildsLive
+      live "/sandboxes/prebuilds/:prebuild_id", PrebuildsLive
       live "/sandboxes/:sandbox_id", SandboxLive
       live "/members", MembersLive
       live "/webhooks", WebhooksLive

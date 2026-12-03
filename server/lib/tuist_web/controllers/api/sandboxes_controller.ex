@@ -47,7 +47,7 @@ defmodule TuistWeb.API.SandboxesController do
     :extend,
     :delete,
     :archive,
-    :create_snapshot_build,
+    :create_prebuild,
     :index_simulators,
     :create_simulator,
     :delete_simulator
@@ -505,56 +505,56 @@ defmodule TuistWeb.API.SandboxesController do
     end
   end
 
-  operation(:list_snapshot_builds,
-    summary: "List repository snapshot setup builds (30-day history). Requires account administration.",
-    operation_id: "listRepositorySnapshotBuilds",
-    parameters: SandboxSchemas.parameters(:list_snapshot_builds),
+  operation(:list_prebuilds,
+    summary: "List the account's prebuilds (30-day history). Requires account administration.",
+    operation_id: "listPrebuilds",
+    parameters: SandboxSchemas.parameters(:list_prebuilds),
     responses:
       Map.merge(@error_responses, %{
-        ok: {"Builds", "application/json", SandboxSchemas.response(:list_snapshot_builds)},
+        ok: {"Prebuilds", "application/json", SandboxSchemas.response(:list_prebuilds)},
         bad_request: {"Invalid pagination", "application/json", Error}
       })
   )
 
-  def list_snapshot_builds(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:list_snapshot_builds, account, string_keys(params)))
+  def list_prebuilds(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:list_prebuilds, account, string_keys(params)))
 
-  operation(:show_snapshot_build,
-    summary: "Get a repository snapshot build and retained setup output. Requires account administration.",
-    operation_id: "getRepositorySnapshotBuild",
-    parameters: SandboxSchemas.parameters(:show_snapshot_build),
+  operation(:show_prebuild,
+    summary: "Get a prebuild and its retained script output. Requires account administration.",
+    operation_id: "getPrebuild",
+    parameters: SandboxSchemas.parameters(:show_prebuild),
     responses:
       Map.merge(@error_responses, %{
-        ok: {"Build", "application/json", SandboxSchemas.response(:show_snapshot_build)},
-        not_found: {"Build not found", "application/json", Error}
+        ok: {"Prebuild", "application/json", SandboxSchemas.response(:show_prebuild)},
+        not_found: {"Prebuild not found", "application/json", Error}
       })
   )
 
-  def show_snapshot_build(%{assigns: %{selected_account: account}} = conn, params),
-    do: respond(conn, Query.run(:show_snapshot_build, account, string_keys(params)))
+  def show_prebuild(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:show_prebuild, account, string_keys(params)))
 
-  operation(:create_snapshot_build,
-    summary: "Build a repository's snapshot now.",
+  operation(:create_prebuild,
+    summary: "Start a repository's prebuild now.",
     description:
-      "Starts building the ready snapshot sandboxes of the repository boot from, whatever the age of the current one and after a failed build, so a CI job on a cron can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the build, which `GET .../snapshot-builds/:build_id` follows. Members and account tokens with `account:sandboxes:write` can start one.",
-    operation_id: "createRepositorySnapshotBuild",
+      "Starts a prebuild of the repository, the snapshot its sandboxes boot from, whatever the age of the current one and after a failed prebuild, so a CI job can keep it fresh. On `darwin` it runs the `[sandbox.macos] prebuild` script the `tuist.toml` at the root of the repository's default branch names, for `xcode_version`; on `linux`, the setup script of the account's Linux Claude Code environment. Answers the prebuild, which `GET .../prebuilds/:prebuild_id` follows. Members and account tokens with `account:sandboxes:write` can start one.",
+    operation_id: "createPrebuild",
     parameters: [account_handle: [in: :path, type: :string, required: true]],
     request_body:
-      {"Build params", "application/json",
-       %{SandboxSchemas.inputs(:create_snapshot_build) | title: "CreateRepositorySnapshotBuild"}
+      {"Prebuild params", "application/json",
+       %{SandboxSchemas.inputs(:create_prebuild) | title: "CreatePrebuild"}
        |> Map.update!(:properties, &Map.delete(&1, :account_handle))
        |> Map.update!(:required, &List.delete(&1, :account_handle))},
     responses:
       Map.merge(@error_responses, %{
-        created: {"Build", "application/json", SandboxSchemas.response(:create_snapshot_build)},
+        created: {"Prebuild", "application/json", SandboxSchemas.response(:create_prebuild)},
         bad_request: {"Invalid params", "application/json", Error},
-        conflict: {"A build of the same snapshot is running", "application/json", Error},
+        conflict: {"A prebuild of the same snapshot is running", "application/json", Error},
         unprocessable_entity: {"Nothing prepares the repository's sandboxes", "application/json", Error}
       })
   )
 
-  def create_snapshot_build(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
-    case Query.run(:create_snapshot_build, account, string_keys(body)) do
+  def create_prebuild(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
+    case Query.run(:create_prebuild, account, string_keys(body)) do
       {:ok, build} -> conn |> put_status(:created) |> json(build)
       error -> respond(conn, error)
     end

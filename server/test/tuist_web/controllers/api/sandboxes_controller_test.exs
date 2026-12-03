@@ -54,22 +54,22 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     Tuist.Sandboxes.RepositorySnapshotBuild.finish(build.id, "failed", stdout: "setup failed", logs_available: true)
     {:ok, _second} = DiskSnapshots.start_build(environment, "acme/web", "hash")
 
-    response = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds?page_size=1") |> json_response(:ok)
-    assert length(response["builds"]) == 1
+    response = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds?page_size=1") |> json_response(:ok)
+    assert length(response["prebuilds"]) == 1
     assert response["pagination_metadata"]["total_count"] == 2
-    refute Map.has_key?(hd(response["builds"]), "stdout")
-    detail = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds/#{build.id}") |> json_response(:ok)
+    refute Map.has_key?(hd(response["prebuilds"]), "stdout")
+    detail = conn |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds/#{build.id}") |> json_response(:ok)
     assert detail["state"] == "failed"
     assert detail["stdout"] == "setup failed"
 
     foreign_environment = agent_environment_fixture()
     {:ok, foreign} = DiskSnapshots.start_build(foreign_environment, "other/private", "hash")
-    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds/#{foreign.id}") |> json_response(:not_found)
-    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds?page_size=101") |> json_response(:bad_request)
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds/#{foreign.id}") |> json_response(:not_found)
+    conn |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds?page_size=101") |> json_response(:bad_request)
 
     account
     |> token_conn([:sandboxes_write])
-    |> get(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds")
+    |> get(~p"/api/accounts/#{account.name}/sandboxes/prebuilds")
     |> json_response(:forbidden)
   end
 
@@ -131,17 +131,17 @@ defmodule TuistWeb.API.SandboxesControllerTest do
 
     assert %{"repository" => "acme/app", "platform" => "darwin", "state" => "building"} =
              ci
-             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{repository: "acme/app"})
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{repository: "acme/app"})
              |> json_response(:created)
 
-    assert %{"code" => "snapshot_build_in_progress"} =
+    assert %{"code" => "prebuild_in_progress"} =
              ci
-             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{repository: "acme/app"})
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{repository: "acme/app"})
              |> json_response(:conflict)
 
     assert %{"code" => "no_repository_setup"} =
              ci
-             |> post(~p"/api/accounts/#{account.name}/sandboxes/snapshot-builds", %{
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/prebuilds", %{
                repository: "acme/plain",
                platform: "darwin"
              })

@@ -1,16 +1,4 @@
 <div :if={is_nil(@build)} id="prebuilds">
-  <div data-part="page-header">
-    <h1 data-part="title">{dgettext("dashboard_sandboxes", "Prebuilds")}</h1>
-    <span data-part="subtitle">
-      {dgettext(
-        "dashboard_sandboxes",
-        "A prebuild prepares the snapshot a repository's Macs boot from, by running the [sandbox.macos] prebuild script in its tuist.toml."
-      )}
-    </span>
-  </div>
-
-  <SandboxesLive.flash_alerts flash={@flash} />
-
   <div data-part="date-picker-bar">
     <.date_picker
       id="prebuilds-date-range-picker"
@@ -61,7 +49,7 @@
     <div data-part="widgets">
       <.widget
         id="widget-prebuilds"
-        title={dgettext("dashboard_sandboxes", "Builds")}
+        title={dgettext("dashboard_sandboxes", "Prebuilds")}
         legend_color="primary"
         description={
           dgettext(
@@ -69,17 +57,7 @@
             "Prebuilds started in the selected window, for a first Mac, a schedule, a changed prebuild script or an explicit request. Each is billed as sandbox minutes."
           )
         }
-        value={
-          if ready? do
-            if @analytics.result.builds.failed > 0,
-              do:
-                dgettext("dashboard_sandboxes", "%{count} (%{failed} failed)",
-                  count: @analytics.result.builds.count,
-                  failed: @analytics.result.builds.failed
-                ),
-              else: @analytics.result.builds.count
-          end
-        }
+        value={if ready?, do: @analytics.result.builds.count}
         loading={!ready?}
         selected={@analytics_selected_widget == "builds"}
         phx_click="select_widget"
@@ -89,70 +67,98 @@
         trend_label={@analytics_trend_label}
         empty={ready? && @analytics.result.builds.count == 0}
       />
-      <.percentile_dropdown_widget
-        :for={
-          {widget, key, percentile, event, title, description} <- [
-            {"build_duration", :build_duration, @build_duration_percentile,
-             "select_build_duration_percentile",
-             dgettext("dashboard_sandboxes", "Prebuild duration"),
-             dgettext(
-               "dashboard_sandboxes",
-               "How long a prebuild ran, from booting the builder Mac to saving the snapshot."
-             )},
-            {"ready_from_snapshot", :ready_from_snapshot, @from_snapshot_percentile,
-             "select_from_snapshot_percentile",
-             dgettext("dashboard_sandboxes", "Ready from prebuild"),
-             dgettext(
-               "dashboard_sandboxes",
-               "How long a Mac created for a repository took to boot from its prebuild. The boot script, which runs before its first command, isn't included."
-             )},
-            {"ready_without_snapshot", :ready_without_snapshot, @without_snapshot_percentile,
-             "select_without_snapshot_percentile",
-             dgettext("dashboard_sandboxes", "Ready without prebuild"),
-             dgettext(
-               "dashboard_sandboxes",
-               "How long a Mac created for a repository took when no prebuild was ready: booting, cloning the default branch and running the prebuild script itself."
-             )}
-          ]
+      <.widget
+        id="widget-prebuilds-success-rate"
+        title={dgettext("dashboard_sandboxes", "Prebuild success rate")}
+        legend_color="primary"
+        description={
+          dgettext(
+            "dashboard_sandboxes",
+            "The percentage of finished prebuilds that produced a snapshot. When one fails, a repository's Macs keep booting from its last ready prebuild."
+          )
         }
-        id={"widget-prebuild-#{widget}"}
-        title={"#{String.capitalize(percentile)} #{String.downcase(title)}"}
-        description={description}
+        value={
+          if ready? && @analytics.result.success_rate.value do
+            dgettext("dashboard_sandboxes", "%{percentage}%",
+              percentage: @analytics.result.success_rate.value
+            )
+          end
+        }
+        loading={!ready?}
+        selected={@analytics_selected_widget == "success_rate"}
+        phx_click="select_widget"
+        phx_value_widget="success_rate"
+        trend_value={if ready?, do: @analytics.result.success_rate.trend}
+        trend_label={@analytics_trend_label}
+        empty={ready? && is_nil(@analytics.result.success_rate.value)}
+      />
+      <.percentile_dropdown_widget
+        id="widget-prebuild-build_duration"
+        title={
+          case @build_duration_percentile do
+            "p99" -> dgettext("dashboard_sandboxes", "p99 prebuild duration")
+            "p90" -> dgettext("dashboard_sandboxes", "p90 prebuild duration")
+            "p50" -> dgettext("dashboard_sandboxes", "p50 prebuild duration")
+            _ -> dgettext("dashboard_sandboxes", "Avg. prebuild duration")
+          end
+        }
+        description={
+          dgettext(
+            "dashboard_sandboxes",
+            "How long a prebuild ran, from booting the builder Mac to saving the snapshot."
+          )
+        }
         value={
           if ready? do
             DateFormatter.format_duration_from_milliseconds(
               TuistWeb.RunnersLive.percentile_value(
-                Map.fetch!(@analytics.result, key),
-                percentile
+                @analytics.result.build_duration,
+                @build_duration_percentile
               )
             )
           end
         }
         metrics={
           if ready?,
-            do: TuistWeb.RunnersLive.percentile_metrics_for(Map.fetch!(@analytics.result, key))
+            do: TuistWeb.RunnersLive.percentile_metrics_for(@analytics.result.build_duration)
         }
-        selected_type={percentile}
-        event_name={event}
+        selected_type={@build_duration_percentile}
+        event_name="select_build_duration_percentile"
         loading={!ready?}
-        legend_color={TuistWeb.RunnersLive.legend_color_for_percentile(percentile)}
-        selected={@analytics_selected_widget == widget}
+        legend_color={
+          TuistWeb.RunnersLive.legend_color_for_percentile(@build_duration_percentile)
+        }
+        selected={@analytics_selected_widget == "build_duration"}
         phx_click="select_widget"
-        phx_value_widget={widget}
+        phx_value_widget="build_duration"
         trend_value={
           if ready? do
-            TuistWeb.RunnersLive.percentile_trend(Map.fetch!(@analytics.result, key), percentile)
+            TuistWeb.RunnersLive.percentile_trend(
+              @analytics.result.build_duration,
+              @build_duration_percentile
+            )
           end
         }
         trend_type={:inverse}
         trend_label={@analytics_trend_label}
-        empty={ready? && Map.fetch!(@analytics.result, key).count == 0}
+        empty={ready? && @analytics.result.build_duration.count == 0}
       />
     </div>
     <.card_section data-part="analytics-chart-section">
       <%= cond do %>
         <% !ready? -> %>
           <.skeleton_chart />
+        <% @analytics_selected_widget == "success_rate" -> %>
+          <.chart
+            id="prebuilds-success-rate-chart"
+            type="line"
+            extra_options={
+              TuistWeb.RunnersLive.count_chart_options(@analytics.result.dates, @analytics_preset)
+            }
+            series={success_rate_series(@analytics.result)}
+            y_axis_min={0}
+            y_axis_max={100}
+          />
         <% @analytics_selected_widget == "builds" -> %>
           <.chart
             id="prebuilds-chart"
@@ -162,11 +168,10 @@
             series={builds_series(@analytics.result)}
             y_axis_min={0}
             grid_lines
-            bar_radius={2}
           />
         <% true -> %>
           <.chart
-            id={"prebuild-#{@analytics_selected_widget}-chart"}
+            id="prebuild-build_duration-chart"
             type="line"
             extra_options={
               TuistWeb.RunnersLive.duration_chart_options(
@@ -174,11 +179,7 @@
                 @analytics_preset
               )
             }
-            series={
-              SandboxesLive.gapped_duration_series(
-                Map.fetch!(@analytics.result, String.to_existing_atom(@analytics_selected_widget))
-              )
-            }
+            series={SandboxesLive.gapped_duration_series(@analytics.result.build_duration)}
             y_axis_min={0}
           />
       <% end %>
@@ -186,100 +187,117 @@
   </.async_card>
 
   <.card
-    title={dgettext("dashboard_sandboxes", "Repositories")}
-    icon="git_branch"
-    id="repository-setups"
-  >
-    <.card_section data-part="table-section">
-      <p :if={@repositories == []} data-part="empty-message">
-        {dgettext(
-          "dashboard_sandboxes",
-          "No repository has a prebuild yet. Name a [sandbox.macos] prebuild script in the tuist.toml at the root of a connected repository's default branch; it appears here once a Mac is created for it."
-        )}
-      </p>
-      <Noora.Table.table
-        :if={@repositories != []}
-        id="repository-setups-table"
-        rows={@repositories}
-      >
-        <:col :let={setup} label={dgettext("dashboard_sandboxes", "Repository")}>
-          <.text_cell label={setup.repository} sublabel={setup.prebuild} />
-        </:col>
-        <:col :let={setup} label={dgettext("dashboard_sandboxes", "Latest prebuild")}>
-          <.text_cell
-            label={
-              if setup.commit_sha,
-                do: String.slice(setup.commit_sha, 0, 7),
-                else: dgettext("dashboard_sandboxes", "Not built yet")
-            }
-            sublabel={if setup.snapshot_at, do: relative(setup.snapshot_at)}
-          />
-        </:col>
-        <:col :let={setup} label={dgettext("dashboard_sandboxes", "Rebuild schedule")}>
-          <.link_button
-            :if={setup.project}
-            label={schedule_label(setup.rebuild_interval_hours)}
-            navigate={"/#{setup.project}/settings#sandbox-prebuilds-card-section"}
-            variant="primary"
-            size="medium"
-            underline
-          />
-          <.text_cell :if={!setup.project} label={schedule_label(setup.rebuild_interval_hours)} />
-        </:col>
-      </Noora.Table.table>
-    </.card_section>
-  </.card>
-
-  <.card
-    title={dgettext("dashboard_sandboxes", "Builds")}
-    icon="stack_2"
+    title={dgettext("dashboard_sandboxes", "Prebuilds")}
+    icon="hammer"
     id="prebuild-list"
   >
     <.card_section data-part="table-section">
-      <p :if={@builds == []} data-part="empty-message">
-        {dgettext(
-          "dashboard_sandboxes",
-          "No prebuilds in the last 30 days. Start one from CI with tuist sandbox prebuilds create --wait."
-        )}
-      </p>
-      <Noora.Table.table
-        :if={@builds != []}
+      <div data-part="table-toolbar">
+        <.form for={%{}} id="prebuilds-search-form" phx-change="search" phx-submit="search">
+          <.text_input
+            type="search"
+            id="prebuilds-search"
+            name="search"
+            placeholder={dgettext("dashboard_sandboxes", "Search by repository...")}
+            show_suffix={false}
+            data-part="search"
+            value={@search}
+            phx-debounce="200"
+          />
+        </.form>
+        <.filter_dropdown
+          id="prebuilds-filter-dropdown"
+          label={dgettext("dashboard_sandboxes", "Filter")}
+          available_filters={@available_filters}
+          active_filters={@active_filters}
+        />
+        <.dropdown
+          id="prebuilds-sort-by-dropdown"
+          label={sort_label(@sort_by)}
+          secondary_text={dgettext("dashboard_sandboxes", "Sort by:")}
+        >
+          <.menu_item
+            :for={{column, label} <- sort_options()}
+            value={column}
+            label={label}
+            patch={sort_patch(assigns, column)}
+            selected={@sort_by == column}
+          />
+        </.dropdown>
+      </div>
+      <div :if={Enum.any?(@active_filters)} data-part="active-filters">
+        <.active_filter :for={filter <- @active_filters} filter={filter} />
+      </div>
+      <.table
         id="prebuilds-table"
         rows={@builds}
+        row_key={fn build -> "prebuild-#{build.id}" end}
         row_navigate={
           fn build -> ~p"/#{@selected_account.name}/sandboxes/prebuilds/#{build.id}" end
         }
       >
         <:col :let={build} label={dgettext("dashboard_sandboxes", "Repository")}>
-          <.text_cell label={build.repository} sublabel={build.environment_name} />
+          <.text_cell label={build.repository} />
         </:col>
         <:col :let={build} label={dgettext("dashboard_sandboxes", "Status")}>
-          <.badge_cell label={state_label(build.state)} color={state_color(build.state)} />
+          <.status_badge_cell label={state_label(build.state)} status={state_status(build.state)} />
         </:col>
         <:col :let={build} label={dgettext("dashboard_sandboxes", "Platform")}>
-          <.text_cell label={platform_label(build.platform)} sublabel={build.template} />
+          <.badge_cell
+            label={platform_label(build.platform)}
+            color={platform_badge_color(build.platform)}
+            style="light-fill"
+          />
         </:col>
-        <:col :let={build} label={dgettext("dashboard_sandboxes", "Duration")}>
+        <:col
+          :let={build}
+          label={dgettext("dashboard_sandboxes", "Duration")}
+          patch={sort_patch(assigns, "duration")}
+          sort_order={@sort_by == "duration" && @sort_order}
+        >
           <.text_cell label={duration(build)} />
         </:col>
-        <:col :let={build} label={dgettext("dashboard_sandboxes", "Started")}>
+        <:col
+          :let={build}
+          label={dgettext("dashboard_sandboxes", "Started")}
+          patch={sort_patch(assigns, "started")}
+          sort_order={@sort_by == "started" && @sort_order}
+        >
           <.text_cell label={relative(build.inserted_at)} />
         </:col>
-      </Noora.Table.table>
-      <div :if={@pagination.total_pages > 1} data-part="pagination">
+        <:empty_state>
+          <.table_empty_state
+            icon="hammer"
+            title={dgettext("dashboard_sandboxes", "No prebuilds found")}
+            subtitle={
+              if @search != "" or Enum.any?(@active_filters),
+                do: dgettext("dashboard_sandboxes", "Try a different search or filter."),
+                else:
+                  dgettext(
+                    "dashboard_sandboxes",
+                    "Start one from CI with tuist sandbox prebuilds create --wait."
+                  )
+            }
+          />
+        </:empty_state>
+      </.table>
+      <div :if={@total_pages > 1} data-part="pagination">
         <.button
-          :if={@page > 1}
-          label={dgettext("dashboard_sandboxes", "Previous")}
           variant="secondary"
-          patch={~p"/#{@selected_account.name}/sandboxes/prebuilds?page=#{@page - 1}"}
-        />
-        <span data-part="page-indicator">{@page} / {@pagination.total_pages}</span>
+          label={dgettext("dashboard_sandboxes", "Prev")}
+          disabled={@page <= 1}
+          patch={page_patch(@uri, @page - 1)}
+        >
+          <:icon_left><.chevron_left /></:icon_left>
+        </.button>
         <.button
-          :if={@pagination.has_next_page}
+          variant="secondary"
           label={dgettext("dashboard_sandboxes", "Next")}
-          variant="secondary"
-          patch={~p"/#{@selected_account.name}/sandboxes/prebuilds?page=#{@page + 1}"}
-        />
+          disabled={@page >= @total_pages}
+          patch={page_patch(@uri, @page + 1)}
+        >
+          <:icon_right><.chevron_right /></:icon_right>
+        </.button>
       </div>
     </.card_section>
   </.card>
@@ -299,26 +317,25 @@
   <div data-part="header">
     <div data-part="title">
       <h1>{@build.repository}</h1>
-      <.badge
-        label={state_label(@build.state)}
-        color={state_color(@build.state)}
-        style="light-fill"
-        size="medium"
-      />
+      <.status_badge label={state_label(@build.state)} status={state_status(@build.state)} />
     </div>
   </div>
 
-  <.alert
-    :if={@build.error_message}
-    id="prebuild-error"
-    status="error"
-    type="secondary"
-    size="large"
-    title={dgettext("dashboard_sandboxes", "This prebuild failed")}
-    description={@build.error_message}
-  />
+  <.tab_menu_horizontal data-part="tabs">
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_sandboxes", "Overview")}
+      selected={@tab == "overview"}
+      patch={"?#{URLQuery.put(@uri.query, "tab", "overview")}"}
+    />
+    <.tab_menu_horizontal_item
+      label={dgettext("dashboard_sandboxes", "Logs")}
+      selected={@tab == "logs"}
+      patch={"?#{URLQuery.put(@uri.query, "tab", "logs")}"}
+    />
+  </.tab_menu_horizontal>
 
   <.card
+    :if={@tab == "overview"}
     title={dgettext("dashboard_sandboxes", "Prebuild details")}
     icon="stack_2"
     id="prebuild-details"
@@ -331,74 +348,108 @@
         </div>
         <div data-part="metadata">
           <div data-part="title">{dgettext("dashboard_sandboxes", "Script")}</div>
-          <span data-part="label">{@build.environment_name || "—"}</span>
+          <span data-part="label" data-type="code">{@build.environment_name || "—"}</span>
         </div>
         <div data-part="metadata">
           <div data-part="title">{dgettext("dashboard_sandboxes", "Platform")}</div>
-          <span data-part="label">{platform_label(@build.platform)}</span>
-        </div>
-        <div data-part="metadata">
-          <div data-part="title">{dgettext("dashboard_sandboxes", "Image")}</div>
-          <span data-part="label">{@build.template || "—"}</span>
+          <.badge
+            label={platform_label(@build.platform)}
+            color={platform_badge_color(@build.platform)}
+            style="light-fill"
+            size="medium"
+          />
         </div>
         <div data-part="metadata">
           <div data-part="title">{dgettext("dashboard_sandboxes", "Started")}</div>
-          <span data-part="label">{relative(@build.started_at)}</span>
+          <span data-part="label">
+            {if @build.started_at,
+              do: DateFormatter.format_with_timezone(@build.started_at, assigns[:user_timezone]),
+              else: "—"}
+          </span>
+        </div>
+        <div data-part="metadata">
+          <div data-part="title">{dgettext("dashboard_sandboxes", "Finished")}</div>
+          <span data-part="label">
+            {if @build.finished_at,
+              do: DateFormatter.format_with_timezone(@build.finished_at, assigns[:user_timezone]),
+              else: "—"}
+          </span>
         </div>
         <div data-part="metadata">
           <div data-part="title">{dgettext("dashboard_sandboxes", "Duration")}</div>
           <span data-part="label">{duration(@build)}</span>
-        </div>
-        <div data-part="metadata">
-          <div data-part="title">{dgettext("dashboard_sandboxes", "Snapshot")}</div>
-          <span data-part="label">{@build.snapshot_id || "—"}</span>
-        </div>
-        <div data-part="metadata">
-          <div data-part="title">{dgettext("dashboard_sandboxes", "Billing")}</div>
-          <span data-part="label">
-            {dgettext("dashboard_sandboxes", "Sandbox minutes (%{vcpus} vCPUs)",
-              vcpus: @build.vcpus
-            )}
-          </span>
         </div>
       </div>
     </.card_section>
   </.card>
 
   <.card
-    title={dgettext("dashboard_sandboxes", "Prebuild output")}
-    icon="devices_code"
+    :if={@tab == "logs"}
+    title={dgettext("dashboard_sandboxes", "Logs")}
+    icon="file_text"
     id="prebuild-output"
   >
-    <.card_section>
-      <p :if={not @build.logs_available} data-part="empty-message">
+    <.card_section data-part="logs-section">
+      <div :if={@build.logs_truncated} data-part="log-notice" role="status">
         {dgettext(
           "dashboard_sandboxes",
-          "Output is not available yet, or the builder Mac could not be reached."
+          "Logs truncated: the last 1 MiB of each stream is retained."
         )}
-      </p>
-      <p :if={@build.logs_truncated} data-part="empty-message" role="status">
-        {dgettext(
-          "dashboard_sandboxes",
-          "Output truncated: the last 1 MiB of each stream is retained."
-        )}
-      </p>
-      <p
+      </div>
+      <div
         :if={@build.state != "building" and @build.logs_available and not @build.logs_complete}
-        data-part="empty-message"
+        data-part="log-notice"
         role="status"
       >
         {dgettext(
           "dashboard_sandboxes",
-          "Only partial output could be collected before the builder Mac became unavailable."
+          "Only partial logs could be collected before the builder Mac became unavailable."
         )}
-      </p>
-      <pre :if={@build.logs_available} id="prebuild-stdout" data-part="log">{@build.stdout}</pre>
-      <pre
-        :if={@build.logs_available and (@build.stderr || "") != ""}
-        id="prebuild-stderr"
-        data-part="log"
-      >{@build.stderr}</pre>
+      </div>
+      <div :if={@output == []} data-part="log-empty">
+        {output_empty_message(@build)}
+      </div>
+      <div :if={@output != []} data-part="logs-toolbar">
+        <.form
+          for={%{}}
+          phx-change="search_output"
+          phx-submit="search_output"
+          data-part="logs-search-form"
+        >
+          <.text_input
+            type="search"
+            id="prebuild-output-search"
+            name="search"
+            value={@output_search}
+            placeholder={dgettext("dashboard_sandboxes", "Search logs...")}
+            show_suffix={false}
+            phx-debounce="300"
+            data-part="logs-search"
+          />
+        </.form>
+      </div>
+      <% visible = visible_output(@output, @output_search, @output_limit) %>
+      <div
+        :if={@output != []}
+        id="prebuild-output-viewport"
+        phx-hook="ScrollToTail"
+        data-part="log-viewport"
+        data-scroll-to-tail-active={to_string(@output_search == "")}
+        data-scroll-to-tail-item-selector="[data-part='log-line']"
+      >
+        <button
+          :if={@output_search == "" and length(visible) < length(@output)}
+          type="button"
+          phx-click="load_earlier_output"
+          data-part="load-older"
+        >
+          {dgettext("dashboard_sandboxes", "Load earlier lines")}
+        </button>
+        <div :if={visible == []} data-part="log-empty">
+          {dgettext("dashboard_sandboxes", "No log lines match your search.")}
+        </div>
+        <.output_line :for={line <- visible} line={line} />
+      </div>
     </.card_section>
   </.card>
 </div>

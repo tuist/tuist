@@ -126,13 +126,46 @@ defmodule Tuist.Sandboxes.RepositorySnapshotBuild do
     :ok
   end
 
-  def list(account, page, size) do
-    query = from(b in __MODULE__, where: b.account_id == ^account.id)
+  @doc """
+  A page of the account's prebuilds and their total. `opts`: `:search`
+  (part of the repository), `:state` and `:repository` (each `{:==, value}`
+  or `{:!=, value}`), `:sort_by` (`:started`, the default, or `:duration`,
+  unfinished ones last) and `:sort_order` (`:desc`, the default, or `:asc`).
+  """
+  def list(account, page, size, opts \\ []) do
+    query =
+      Enum.reduce(opts, from(b in __MODULE__, where: b.account_id == ^account.id), fn
+        {:search, search}, query when is_binary(search) and search != "" ->
+          from(b in query, where: ilike(b.repository, ^"%#{String.replace(search, ~r/[\\%_]/, "\\\\\\0")}%"))
+
+        {field, {:==, value}}, query when field in [:state, :repository] ->
+          from(b in query, where: field(b, ^field) == ^value)
+
+        {field, {:!=, value}}, query when field in [:state, :repository] ->
+          from(b in query, where: field(b, ^field) != ^value)
+
+        _opt, query ->
+          query
+      end)
+
+    order = if Keyword.get(opts, :sort_order) == :asc, do: :asc, else: :desc
+
+    order_by =
+      case Keyword.get(opts, :sort_by) do
+        :duration ->
+          [
+            {:"#{order}_nulls_last", dynamic([b], fragment("? - ?", b.finished_at, b.started_at))},
+            {order, dynamic([b], b.inserted_at)}
+          ]
+
+        _started ->
+          [{order, dynamic([b], b.inserted_at)}]
+      end
 
     builds =
       Repo.all(
         from(b in query,
-          order_by: [desc: b.inserted_at, desc: b.id],
+          order_by: ^(order_by ++ [{order, dynamic([b], b.id)}]),
           limit: ^size,
           offset: ^((page - 1) * size),
           select: struct(b, ^metadata_fields())
@@ -140,6 +173,18 @@ defmodule Tuist.Sandboxes.RepositorySnapshotBuild do
       )
 
     {Enum.map(builds, &serialize(&1, false)), Repo.aggregate(query, :count)}
+  end
+
+  @doc "The repositories the account has prebuilds of."
+  def repositories(account) do
+    Repo.all(
+      from(b in __MODULE__,
+        where: b.account_id == ^account.id,
+        distinct: true,
+        order_by: b.repository,
+        select: b.repository
+      )
+    )
   end
 
   def get(account, id, opts \\ []) do

@@ -4,6 +4,7 @@ defmodule TuistWeb.ProjectSettingsLive do
   use Noora
 
   alias Tuist.Authorization
+  alias Tuist.FeatureFlags
   alias Tuist.Projects
   alias Tuist.Projects.Project
   alias TuistWeb.Errors.UnauthorizedError
@@ -27,6 +28,7 @@ defmodule TuistWeb.ProjectSettingsLive do
       |> assign(rename_project_form: rename_project_form)
       |> assign(default_branch_form: default_branch_form)
       |> assign(delete_project_form: delete_project_form)
+      |> assign(sandbox_repository: sandbox_repository(socket.assigns.selected_account, selected_project))
       |> assign(:head_title, "#{dgettext("dashboard_projects", "Settings")} · #{selected_project.name} · Tuist")
       |> assign(
         OpenGraph.project_image_assigns(selected_project,
@@ -151,6 +153,23 @@ defmodule TuistWeb.ProjectSettingsLive do
   end
 
   def handle_event(
+        "update_sandbox_prebuild_schedule",
+        %{"interval" => interval},
+        %{assigns: %{selected_project: selected_project}} = socket
+      ) do
+    hours =
+      case Integer.parse(interval) do
+        {hours, ""} -> hours
+        _ -> nil
+      end
+
+    case Projects.update_project(selected_project, %{sandbox_prebuild_interval_hours: hours}) do
+      {:ok, project} -> {:noreply, assign(socket, selected_project: project)}
+      {:error, _changeset} -> {:noreply, socket}
+    end
+  end
+
+  def handle_event(
         "update_preview_access",
         %{"visibility" => visibility},
         %{assigns: %{selected_project: selected_project}} = socket
@@ -269,4 +288,20 @@ defmodule TuistWeb.ProjectSettingsLive do
       end
     end
   end
+
+  # The GitHub repository whose ready Mac snapshots the project's schedule
+  # rebuilds, when the account has sandboxes.
+  defp sandbox_repository(account, project) do
+    if FeatureFlags.sandboxes_enabled?(account) do
+      case Tuist.Repo.preload(project, :vcs_connection).vcs_connection do
+        %{provider: :github, repository_full_handle: repository} -> repository
+        _ -> nil
+      end
+    end
+  end
+
+  def sandbox_prebuild_label(nil), do: dgettext("dashboard_projects", "Off")
+  def sandbox_prebuild_label(6), do: dgettext("dashboard_projects", "Every 6 hours")
+  def sandbox_prebuild_label(24), do: dgettext("dashboard_projects", "Daily")
+  def sandbox_prebuild_label(168), do: dgettext("dashboard_projects", "Weekly")
 end

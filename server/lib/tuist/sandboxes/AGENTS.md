@@ -632,12 +632,29 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   history and `refresh_mac_snapshots/0` serve the row like a Linux
   environment's `macos_setup_script` (`mac_build?/2`). The snapshot key
   hashes the command, i.e. the path, not the script's contents: an edited
-  script is picked up by the next refresh (default branch moved) or an
-  explicit build. Members and `account:sandboxes:write` tokens start
-  explicit builds (`POST .../snapshot-builds`,
-  `ClaudeCodeSnapshots.start_snapshot_build/4`), which delete the key's
+  script is picked up by an explicit build or by `refresh_mac_snapshots/0`,
+  which compares the named file at the snapshot's commit and HEAD
+  (`RepositorySetups.prebuild_changed?/4`; unreadable GitHub skips). Age
+  rebuilds, in `request_mac_build/1` and the refresh, follow
+  `projects.sandbox_prebuild_interval_hours` of the account's
+  projects connected to the repository (shortest wins, nil means never),
+  set in project settings, not `tuist.toml`: every build is billed as macOS
+  sandbox minutes, so any committer must not be able to raise the account's
+  costs, and nothing recurs unless the account opts in (Marek, 2026-12).
+  The default branch moving alone never rebuilds a committed setup. CI
+  rebuilds go through `tuist sandbox prebuilds create --wait`; the
+  dashboard only lists builds. Linux environments' `macos_setup_script`
+  snapshots keep refreshing on every push and after six hours.
+  Members and `account:sandboxes:write` tokens start
+  explicit builds (`POST .../prebuilds`,
+  `ClaudeCodeSnapshots.start_prebuild/4`), which delete the key's
   `failed` row first, so an explicit request retries at once, and answer
-  `snapshot_build_in_progress` (409) while one runs.
+  `prebuild_in_progress` (409) while one runs.
+  Users see a `RepositorySnapshotBuild` as a **prebuild** everywhere: the
+  Sandboxes → Prebuilds page, `/sandboxes/prebuilds` API routes, the
+  `*_prebuild(s)` MCP tools and `tuist sandbox prebuilds`. "Snapshot build"
+  is the visual snapshot testing feature (`Tuist.Snapshots`), so keep it out
+  of sandbox user-facing text; the schemas and tables keep their names.
 - `Tuist.Sandboxes.RepositoryBoot`: what a Mac created for a repository with
   a committed setup runs. `Query.run(:create)` starts its setup command as
   `:repository_mac` (like `Devices.boot_in_background/1`; MCP callers hold no

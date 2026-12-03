@@ -27,8 +27,10 @@ defmodule Tuist.Sandboxes.Analytics do
   import Ecto.Query
 
   alias Tuist.ClickHouseRepo
+  alias Tuist.Repo
   alias Tuist.Sandboxes.Concurrency
   alias Tuist.Sandboxes.Events
+  alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.SandboxEvent
   alias Tuist.Sandboxes.UsageEvent
@@ -70,6 +72,83 @@ defmodule Tuist.Sandboxes.Analytics do
       time_to_start: durations.(&(&1.event == "started" and &1.boot_source != "")),
       concurrency: concurrency(clip(sessions, start_dt, end_dt), buckets)
     }
+  end
+
+  @doc """
+  What the Prebuilds page charts for the window between
+  `start_datetime` and `end_datetime`, each with its trend against the
+  window of the same length before it:
+
+    * `builds`: prebuilds started (`ready` and `failed` per bucket
+      as `ready_values` and `failed_values`), from `RepositorySnapshotBuild`.
+    * `success_rate`: the percentage of finished prebuilds that ended
+      ready, its change in percentage points, and the same per bucket.
+    * `build_duration`: how long finished builds ran, by when they finished.
+  """
+  def prebuilds(account_id, opts) when is_integer(account_id) do
+    end_dt = Keyword.get(opts, :end_datetime, DateTime.utc_now())
+    start_dt = Keyword.get(opts, :start_datetime, DateTime.add(end_dt, -30, :day))
+    prev_start_dt = DateTime.add(start_dt, -DateTime.diff(end_dt, start_dt, :second), :second)
+    buckets = buckets(start_dt, end_dt, Keyword.get(opts, :bucket) || bucket_for_window(start_dt, end_dt))
+    query_end_dt = DateTime.add(end_dt, 1, :second)
+
+    builds =
+      Repo.all(
+        from(b in RepositorySnapshotBuild,
+          where: b.account_id == ^account_id and b.inserted_at >= ^prev_start_dt and b.inserted_at < ^query_end_dt,
+          select: %{state: b.state, inserted_at: b.inserted_at, started_at: b.started_at, finished_at: b.finished_at}
+        )
+      )
+
+    {current, previous} = Enum.split_with(builds, &(DateTime.compare(&1.inserted_at, start_dt) != :lt))
+    finished = Enum.filter(builds, &(&1.started_at && &1.finished_at && &1.state in ["ready", "failed"]))
+    build_ms = &DateTime.diff(&1.finished_at, &1.started_at, :millisecond)
+
+    %{
+      dates: Enum.map(buckets, & &1.date),
+      builds: %{
+        count: length(current),
+        failed: Enum.count(current, &(&1.state == "failed")),
+        trend: trend(length(previous), length(current)),
+        ready_values: per_bucket(Enum.filter(current, &(&1.state == "ready")), buckets),
+        failed_values: per_bucket(Enum.filter(current, &(&1.state == "failed")), buckets)
+      },
+      success_rate: success_rate(current, previous, buckets),
+      build_duration:
+        duration_summary(
+          Enum.filter(finished, &within?(&1.finished_at, start_dt, query_end_dt)),
+          Enum.filter(finished, &within?(&1.finished_at, prev_start_dt, start_dt)),
+          buckets,
+          & &1.finished_at,
+          build_ms,
+          nil
+        )
+    }
+  end
+
+  # The share of finished prebuilds (ready or failed) that ended ready, in
+  # percent; nil where none finished, so the chart shows a gap, not 0%.
+  defp success_rate(current, previous, buckets) do
+    rate = fn builds ->
+      case Enum.filter(builds, &(&1.state in ["ready", "failed"])) do
+        [] -> nil
+        finished -> Float.round(Enum.count(finished, &(&1.state == "ready")) * 100 / length(finished), 1)
+      end
+    end
+
+    by_bucket = Enum.group_by(current, &bucket_index(buckets, &1.inserted_at))
+    {value, previous_value} = {rate.(current), rate.(previous)}
+
+    %{
+      value: value,
+      trend: if(value && previous_value, do: Float.round(value - previous_value, 1)),
+      values: buckets |> Enum.with_index() |> Enum.map(fn {_bucket, index} -> rate.(Map.get(by_bucket, index, [])) end)
+    }
+  end
+
+  defp per_bucket(builds, buckets) do
+    by_bucket = Enum.frequencies_by(builds, &bucket_index(buckets, &1.inserted_at))
+    buckets |> Enum.with_index() |> Enum.map(fn {_bucket, index} -> Map.get(by_bucket, index, 0) end)
   end
 
   @doc """
