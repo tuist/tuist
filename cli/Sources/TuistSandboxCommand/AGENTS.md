@@ -90,6 +90,14 @@
   announced connection is dialed to the target from this machine and claimed
   with `.../ports/:port/connect?connection=<id>`. The sandbox never picks a
   destination. A dropped listen is reopened, up to five failures in a row.
+  Each forwarded connection (both directions) asks for a resumable session
+  (`?session=new`). When the 101 names one (`x-tuist-port-session`, read after
+  a ping confirms the WebSocket opened), frames carry the host's records
+  (`SandboxForwardRecord`, specified in tart-kubelet's `sessions.go`) and a
+  dropped WebSocket, such as on a server deploy, is replaced with
+  `?session=<id>` for up to 55 s; `SandboxForwardSession` keeps the local bytes
+  the sandbox has not acknowledged so nothing is lost or repeated. Without the
+  header (an older server or host) the frames carry raw bytes as before.
 - `sync` (`SandboxSync`) mirrors the worktree's non-ignored files one way, file
   by file, like Amp's Mac satellites, to `$HOME/work/<name>` by default, where
   `<name>` comes from the `origin` remote's URL (else the directory's): a
