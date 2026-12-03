@@ -787,6 +787,24 @@ defmodule Tuist.SandboxesTest do
       assert [%{args: %{"residency_epoch" => 3}}] = all_enqueued(worker: PauseSandboxWorker)
     end
 
+    test "a report's finished work ends that residency when its worker_exited was lost, not a newer one" do
+      sandbox =
+        sandbox_fixture(state: :running, node_name: "node-a", residency_work_id: "work_2", residency_epoch: 1)
+
+      # A daemon handover stopped the worker after its server connection
+      # closed, so only the next daemon's reports say the work finished.
+      report = fn work_id ->
+        %{"sandboxes" => [%{"id" => sandbox.id, "state" => "running", "finished_work_id" => work_id}]}
+      end
+
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report.("work_1"))
+      assert %Sandbox{residency_work_id: "work_2", residency_epoch: 1} = Repo.reload!(sandbox)
+
+      assert :ok = Sandboxes.reconcile_node_report("node-a", report.("work_2"))
+      assert %Sandbox{residency_work_id: nil, residency_epoch: 2} = Repo.reload!(sandbox)
+      assert [%{args: %{"residency_epoch" => 2}}] = all_enqueued(worker: PauseSandboxWorker)
+    end
+
     test "worker_exited for an unknown sandbox is ignored" do
       assert :ok =
                Sandboxes.handle_node_event("node-a", %{"event" => "worker_exited", "sandbox_id" => Ecto.UUID.generate()})

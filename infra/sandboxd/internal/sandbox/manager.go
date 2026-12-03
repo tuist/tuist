@@ -1974,6 +1974,7 @@ func (m *Manager) StartWorker(ctx context.Context, args protocol.StartWorkerArgs
 	// start_worker commands cannot both start one.
 	run := &workerRun{started: time.Now(), done: make(chan struct{})}
 	sb.worker = run
+	sb.meta.FinishedWorkID = ""
 	fresh := sb.fresh && sb.inflight == 0
 	sb.fresh = false
 	meta := sb.meta
@@ -2010,6 +2011,9 @@ func (m *Manager) StartWorker(ctx context.Context, args protocol.StartWorkerArgs
 		sb.mu.Lock()
 		if sb.worker == run {
 			sb.worker = nil
+			// In memory only: the pause or handover after a shutdown's
+			// StopWorker saves it, and a live daemon emits the event below.
+			sb.meta.FinishedWorkID = args.WorkID
 		}
 		sb.mu.Unlock()
 		close(run.done)

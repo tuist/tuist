@@ -2985,9 +2985,13 @@ defmodule Tuist.Sandboxes do
          (sandbox.node_name == node_name and sandbox.node_uid == generation) do
       reconcile_reported(sandbox, node_name, reported)
 
-      if sandbox.platform == :darwin and is_binary(sandbox.residency_work_id) and
-           reported["finished_work_id"] == sandbox.residency_work_id do
-        end_residency(sandbox)
+      if is_binary(sandbox.residency_work_id) and reported["finished_work_id"] == sandbox.residency_work_id do
+        # sandboxd reports it for a worker whose worker_exited never went
+        # out, as one a shutdown or handover stopped after its connection
+        # closed; the work id keeps a newer residency.
+        if sandbox.platform == :darwin,
+          do: end_residency(sandbox),
+          else: end_residency(sandbox.id, sandbox.residency_work_id)
       end
     end
   end

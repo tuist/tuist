@@ -74,6 +74,12 @@ type Metadata struct {
 	// still running. Without it, or when vmm no longer holds exactly that
 	// process, a running sandbox lost its VM.
 	Handover *Handover `json:"handover,omitempty"`
+
+	// FinishedWorkID is the work item of the last worker that exited, so
+	// the server can end its residency from a hello or report when it missed
+	// the worker_exited event, as for a worker a shutdown or handover stops
+	// after the server connection closed. Cleared when a worker starts.
+	FinishedWorkID string `json:"finished_work_id,omitempty"`
 }
 
 // Handover is a process by pid and start time, which together name one
@@ -106,7 +112,7 @@ func (m Metadata) Info(workerRunning bool) protocol.SandboxInfo {
 		ID: m.ID, State: m.State, Template: m.Template, TemplateTag: m.Tag,
 		VCPUs: m.VCPUs, MemoryMB: m.MemoryMB, WorkspaceGB: m.WorkspaceGB, Hostname: m.Hostname,
 		MemoryRequestMB: m.MemoryRequestMB,
-		WorkerRunning:   workerRunning, ColdBoot: m.ColdBoot, Generation: m.Generation, CreatedAt: m.CreatedAt, Error: m.Error,
+		WorkerRunning:   workerRunning, FinishedWorkID: m.FinishedWorkID, ColdBoot: m.ColdBoot, Generation: m.Generation, CreatedAt: m.CreatedAt, Error: m.Error,
 	}
 	if m.State == protocol.StatePaused {
 		info.CPUMs = m.PausedCPUMs

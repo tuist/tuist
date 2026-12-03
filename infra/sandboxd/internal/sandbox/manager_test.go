@@ -891,7 +891,7 @@ func TestShutdownStopsWorkersAndPausesEverything(t *testing.T) {
 	h := newHarness(t)
 	h.create(t, "idle", 0)
 	h.create(t, "busy", 0)
-	if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: "busy"}); err != nil {
+	if _, err := h.m.StartWorker(context.Background(), protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-1"}); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -911,6 +911,11 @@ func TestShutdownStopsWorkersAndPausesEverything(t *testing.T) {
 	if busy.State != protocol.StatePaused || busy.WorkerRunning {
 		t.Fatalf("busy sandbox should have its worker stopped and be paused: %+v", busy)
 	}
+	// The worker_exited event has no connection left to go out on; the
+	// next daemon's hello carries the finished work instead.
+	if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, "busy")); meta.Info(false).FinishedWorkID != "work-1" {
+		t.Fatalf("the stopped worker's work must be recorded: %+v", meta)
+	}
 }
 
 // Step 2b: an in-place upgrade of the daemon leaves its VMs running, and
@@ -922,7 +927,7 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 	h.create(t, "idle", 0)
 	h.create(t, "busy", 0)
 	h.create(t, "restored", 0)
-	if _, err := h.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy"}); err != nil {
+	if _, err := h.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-1"}); err != nil {
 		t.Fatal(err)
 	}
 	// A warm restore's memory is served by this process until it is all on
@@ -971,6 +976,18 @@ func TestHandoverLeavesVMsRunningForTheNextDaemon(t *testing.T) {
 		if meta, _ := LoadMetadata(vm.RootDir(h.jailBase, id)); meta.Handover != nil {
 			t.Fatalf("%s still records a handover: %+v", id, meta)
 		}
+	}
+	// The stopped worker's worker_exited event was lost with the old
+	// connection, so the next daemon reports its work as finished until
+	// another worker starts.
+	if busy, _ := next.m.Status(ctx, "busy"); busy.FinishedWorkID != "work-1" || busy.WorkerRunning {
+		t.Fatalf("busy after the handover must report work-1 finished: %+v", busy)
+	}
+	if _, err := next.m.StartWorker(ctx, protocol.StartWorkerArgs{SandboxID: "busy", WorkID: "work-2"}); err != nil {
+		t.Fatal(err)
+	}
+	if busy, _ := next.m.Status(ctx, "busy"); busy.FinishedWorkID != "" {
+		t.Fatalf("a started worker must clear the finished work: %+v", busy)
 	}
 	res, err := next.m.Exec(ctx, protocol.ExecArgs{SandboxID: "idle", Cmd: []string{"echo", "hi"}}, nil)
 	if err != nil || res.ExitCode != 0 {

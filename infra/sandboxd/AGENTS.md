@@ -297,7 +297,11 @@ memory image until they cold boot.
   with `start_worker`; `stop_worker` sends SIGTERM and waits. The slot is free
   before the event goes out (events travel in their own queue), so the next
   turn's worker can start first, and the server ends only the residency the
-  echoed `work_id` names.
+  echoed `work_id` names. A worker that a shutdown or handover stops exits
+  after the server connection has closed, so its event is lost; the
+  sandbox's `finished_work_id` (saved in its metadata, cleared by the next
+  `start_worker`) carries that work id in the next daemon's hello and
+  reports instead.
 
 Firecracker loads a snapshot only into a fresh process, so every resume spawns
 a new jailer. The memory file the VM is mapped from must not change while it
