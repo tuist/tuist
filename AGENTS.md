@@ -19,6 +19,7 @@ nearest `AGENTS.md` before working in a subsystem. Paths below are repository-re
 | [tuist_ex/](tuist_ex/AGENTS.md) | Elixir build and test instrumentation |
 | [condukt/](condukt/AGENTS.md) | Elixir agent framework and native sandboxes |
 | [tuist_common/](tuist_common/AGENTS.md) | Shared Elixir utilities |
+| [mldsa/](mldsa/AGENTS.md) | ML-DSA-65 NIF for license signatures |
 | [atlas/](atlas/AGENTS.md) | Internal operations app |
 | [gradle/](gradle/AGENTS.md) | Gradle plugin |
 | [app/](app/AGENTS.md), [android/](android/AGENTS.md) | Companion apps |
