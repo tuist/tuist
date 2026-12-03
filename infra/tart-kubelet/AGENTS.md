@@ -126,7 +126,13 @@ workflow code runs in the guest. Never expose host credentials or masters.
   comes from ConfigMaps labelled
   `tuist.dev/upcoming-runner-images=true`, keyed `<xcode>.<variant>`, which
   the `announce` job of `runner-image-release.yml` writes into canary and
-  production as the release publishes each image. A deploy holds each pool
+  production as the release publishes each image
+  (`.github/scripts/runner-image-announce.sh`). A key the release has not
+  resolved yet keeps its current image: the GC (`expectedSet`) treats a
+  staged golden no announcement names as superseded and deletes it. Staging
+  pulls run in the background with a 3-hour deadline instead of the hour a
+  Pod's pull gets, and hold the host's single pull slot while they run. A
+  deploy holds each pool
   on its current image until every Ready, schedulable Node holding the
   current image's golden label also
   holds the new one (`.github/scripts/runner-image-staging-gate.sh`, run by

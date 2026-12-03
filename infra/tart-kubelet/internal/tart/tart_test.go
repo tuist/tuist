@@ -718,3 +718,22 @@ func TestBackgroundPullRunsUnderBackgroundPolicy(t *testing.T) {
 		t.Fatalf("calls:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// A background pull stages an image nothing but the deploy's gate waits on, at
+// half the concurrency, so it gets a longer deadline than a Pod's pull.
+func TestBackgroundPullOutlivesTheForegroundDeadline(t *testing.T) {
+	defer func(p, b time.Duration) { pullTimeout, backgroundPullTimeout = p, b }(pullTimeout, backgroundPullTimeout)
+	pullTimeout, backgroundPullTimeout = 200*time.Millisecond, 10*time.Second
+	tartBin := filepath.Join(t.TempDir(), "faketart")
+	if err := os.WriteFile(tartBin, []byte("#!/bin/sh\nsleep 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := &Client{Binary: tartBin}
+
+	if err := c.Pull(context.Background(), "ghcr.io/tuist/tuist-runner@sha256:1"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a Pod's pull must keep the foreground deadline, got %v", err)
+	}
+	if err := c.Pull(InBackground(context.Background()), "ghcr.io/tuist/tuist-runner@sha256:1"); err != nil {
+		t.Fatalf("a background pull hit the foreground deadline: %v", err)
+	}
+}
