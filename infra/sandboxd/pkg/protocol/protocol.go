@@ -598,11 +598,17 @@ type CreateResult struct {
 // TicketSHA256 is the hex SHA-256 of the ticket the caller sends as its
 // preface; the node keeps only the hash and honours it once, before
 // ExpiresAtMs (Unix milliseconds).
+//
+// Session "new" makes the connection resumable: the answer names its
+// session, and the relay connection carries framed records instead of raw
+// bytes (tart-kubelet's sessions.go). A session ID resumes that session on a
+// new relay connection, whichever op opened it.
 type OpenPortArgs struct {
 	SandboxID    string `json:"sandbox_id"`
 	Port         int    `json:"port"`
 	TicketSHA256 string `json:"ticket_sha256"`
 	ExpiresAtMs  int64  `json:"expires_at_ms"`
+	Session      string `json:"session,omitempty"`
 }
 
 // OpenReversePortArgs admits a reverse forward's listener on Port, or with
@@ -613,12 +619,16 @@ type OpenReversePortArgs struct {
 	TicketSHA256 string `json:"ticket_sha256"`
 	ExpiresAtMs  int64  `json:"expires_at_ms"`
 	ConnectionID string `json:"connection_id,omitempty"`
+	Session      string `json:"session,omitempty"`
 }
 
-// OpenPortResult is where the caller dials to present the ticket.
+// OpenPortResult is where the caller dials to present the ticket. Session
+// is set when the connection is resumable; a host that predates sessions
+// leaves it out and carries raw bytes.
 type OpenPortResult struct {
 	RelayHost string `json:"relay_host"`
 	RelayPort int    `json:"relay_port"`
+	Session   string `json:"session,omitempty"`
 }
 
 type ResumeResult struct {

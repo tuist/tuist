@@ -381,6 +381,17 @@ eviction, up to one hour) and splices it with `sbx-macos`'s `connect` op, which
 dials only `127.0.0.1` or `::1` in the guest, so a forward never reaches the
 host or another guest. Code: `internal/macosandbox/ports.go`.
 
+A forward (or a claimed reverse connection) admitted with `session: "new"` is
+resumable, so a server deploy or a proxy that drops the client's WebSocket
+loses nothing: the answer carries a `session` ID, the relay connection carries
+framed records with byte offsets and acknowledgements, and the guest connection
+outlives it. A ticket naming that session (through `open_port`, whichever op
+opened it) attaches a new relay connection within a minute, and each side sends
+again what the other did not acknowledge; a session nobody resumes in that
+minute ends. Each side holds at most 4 MiB unacknowledged. A host that predates
+sessions ignores the field and answers without one, and the client carries raw
+bytes. Code: `internal/macosandbox/sessions.go`.
+
 Deletion journals its intent, fences the process, removes the VM, environment
 share and log, then removes the reservation and fsyncs journal deletion. Interrupted
 deletes retry after restart. The existing server 14-day cleanup applies; orphan

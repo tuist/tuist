@@ -43,6 +43,10 @@ type portTicket struct {
 	// the guest listener, with one it carries that announced connection.
 	reverse    bool
 	connection string
+	// session names a resumable connection (sessions.go); fresh tickets
+	// start it, others carry it on a new relay connection.
+	session string
+	fresh   bool
 }
 
 // portConnector is a runtime that can splice a guest loopback port.
@@ -51,7 +55,25 @@ type portConnector interface {
 }
 
 func (m *Manager) OpenPort(ctx context.Context, a protocol.OpenPortArgs) (protocol.OpenPortResult, error) {
-	return m.admitPort(ctx, a.SandboxID, a.TicketSHA256, a.ExpiresAtMs, portTicket{port: a.Port})
+	t := portTicket{port: a.Port}
+	if a.Session != "" && a.Session != "new" {
+		// Resumes a session whichever op opened it.
+		s, ok := m.session(a.Session, a.SandboxID, a.Port)
+		if !ok {
+			return protocol.OpenPortResult{}, errors.New("the connection is gone")
+		}
+		t.session, t.reverse = s.id, false
+		return m.admitPort(ctx, a.SandboxID, a.TicketSHA256, a.ExpiresAtMs, t)
+	}
+	return m.admitPort(ctx, a.SandboxID, a.TicketSHA256, a.ExpiresAtMs, withNewSession(t, a.Session))
+}
+
+// withNewSession makes t start a resumable session when asked to.
+func withNewSession(t portTicket, session string) portTicket {
+	if session == "new" {
+		t.fresh = true
+	}
+	return t
 }
 
 // OpenReversePort admits a reverse forward's listener, or one connection it
@@ -60,7 +82,11 @@ func (m *Manager) OpenReversePort(ctx context.Context, a protocol.OpenReversePor
 	if a.ConnectionID != "" && !m.reverseConnectionOf(a.ConnectionID, a.SandboxID, a.Port) {
 		return protocol.OpenPortResult{}, errors.New("the connection is gone")
 	}
-	return m.admitPort(ctx, a.SandboxID, a.TicketSHA256, a.ExpiresAtMs, portTicket{port: a.Port, reverse: true, connection: a.ConnectionID})
+	t := portTicket{port: a.Port, reverse: true, connection: a.ConnectionID}
+	if a.ConnectionID != "" {
+		t = withNewSession(t, a.Session)
+	}
+	return m.admitPort(ctx, a.SandboxID, a.TicketSHA256, a.ExpiresAtMs, t)
 }
 
 func (m *Manager) admitPort(ctx context.Context, sandboxID, ticketSHA256 string, expiresAtMs int64, t portTicket) (protocol.OpenPortResult, error) {
@@ -92,10 +118,15 @@ func (m *Manager) admitPort(ctx context.Context, sandboxID, ticketSHA256 string,
 			delete(m.ports, hash)
 		}
 	}
+	if t.fresh {
+		if t.session, err = newSessionID(); err != nil {
+			return protocol.OpenPortResult{}, err
+		}
+	}
 	t.sandbox = sandboxID
 	t.expires = expires
 	m.ports[ticketSHA256] = t
-	return protocol.OpenPortResult{RelayHost: host, RelayPort: relayPort}, nil
+	return protocol.OpenPortResult{RelayHost: host, RelayPort: relayPort, Session: t.session}, nil
 }
 
 // takePortTicket redeems a ticket once.
@@ -153,27 +184,72 @@ func servePort(ctx context.Context, conn net.Conn, m *Manager) error {
 		return errors.New("unknown or expired ticket")
 	}
 	_ = conn.SetReadDeadline(time.Time{})
-	if t.reverse {
+	if t.reverse && t.connection == "" {
 		return m.serveReverse(ctx, reader, conn, t)
 	}
-	connector, ok := m.Runtime.(portConnector)
-	if !ok {
-		return errors.New("runtime cannot forward ports")
+	if t.session != "" && !t.fresh {
+		s, ok := m.session(t.session, t.sandbox, t.port)
+		if !ok {
+			return errors.New("the connection is gone")
+		}
+		s.attach(conn, reader)
+		return nil
 	}
-	ctx, cancel := context.WithTimeout(ctx, maxPortConnection)
+	// A session outlives this relay connection, so its guest connection
+	// gets its own context.
+	guestCtx, cancel := context.WithTimeout(ctx, maxPortConnection)
+	guest, done, err := m.openGuest(guestCtx, t)
+	if err != nil {
+		cancel()
+		return err
+	}
+	if t.session != "" {
+		m.startSession(guestCtx, cancel, t, guest, done).attach(conn, reader)
+		return nil
+	}
 	defer cancel()
+	defer done()
+	defer guest.Close()
+	splice(guestCtx, reader, conn, guest)
+	return nil
+}
+
+// openGuest connects t's guest port, or takes the guest connection a
+// reverse forward announced, and counts it as guest work until done.
+func (m *Manager) openGuest(ctx context.Context, t portTicket) (io.ReadWriteCloser, func(), error) {
+	var claimed reverseConnection
+	if t.reverse {
+		c, ok := m.claimReverse(t.connection)
+		if !ok || c.sandbox != t.sandbox || c.port != t.port {
+			return nil, nil, errors.New("the connection is gone")
+		}
+		claimed = c
+	}
 	r, done, err := m.startGuestWork(ctx, t.sandbox)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
-	defer done()
-	guest, err := connector.Connect(ctx, r, t.port)
+	var guest io.ReadWriteCloser
+	if t.reverse {
+		runtime, ok := m.Runtime.(reverseRuntime)
+		if !ok {
+			err = errors.New("runtime cannot forward ports")
+		} else {
+			guest, err = runtime.Take(ctx, r, t.port, claimed.guestID)
+		}
+	} else {
+		connector, ok := m.Runtime.(portConnector)
+		if !ok {
+			err = errors.New("runtime cannot forward ports")
+		} else {
+			guest, err = connector.Connect(ctx, r, t.port)
+		}
+	}
 	if err != nil {
-		return err
+		done()
+		return nil, nil, err
 	}
-	defer guest.Close()
-	splice(ctx, reader, conn, guest)
-	return nil
+	return guest, done, nil
 }
 
 type closeWriter interface{ CloseWrite() error }

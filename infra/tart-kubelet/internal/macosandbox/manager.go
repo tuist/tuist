@@ -187,6 +187,8 @@ type Manager struct {
 	// reverse holds the connections reverse forwards announced, by the
 	// random ID the host gave each, until a ticket claims them.
 	reverse map[string]reverseConnection
+	// sessions holds resumable connections by ID (sessions.go).
+	sessions map[string]*portSession
 }
 
 // cpuReading integrates sampled guest CPU use into a monotonic total, the
