@@ -45,6 +45,8 @@ on:
       - .github/scripts/cascade-order-guard*
       - .github/scripts/cascade-queue-guard*
       - .github/scripts/sandboxd-upgrade*
+      - .github/scripts/cilium-health-pairs*
+      - .github/scripts/cilium-wg-preflight*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
       - server/lib/tuist_web/draining.ex
@@ -69,6 +71,8 @@ on:
       - .github/scripts/cascade-order-guard*
       - .github/scripts/cascade-queue-guard*
       - .github/scripts/sandboxd-upgrade*
+      - .github/scripts/cilium-health-pairs*
+      - .github/scripts/cilium-wg-preflight*
       - .github/workflows/tuist-ops-deployment.yml
       - .github/workflows/server-deployment.yml
       - server/lib/tuist_web/draining.ex
@@ -362,6 +366,10 @@ jobs:
         run: bash .github/scripts/cascade-queue-guard.test.sh
       - name: In-place sandboxd upgrades hand over only to an armed daemon
         run: bash .github/scripts/sandboxd-upgrade.test.sh
+      - name: Cilium rollouts read just-started, hung and stale agents as not known to pass
+        run: bash .github/scripts/cilium-health-pairs.test.sh
+      - name: The WireGuard port preflight names every node pair that cannot exchange 51871/udp
+        run: bash .github/scripts/cilium-wg-preflight.test.sh
       # The xcresult processor chart renders the tuist chart's processor
       # templates for the tuist release it names, which the loop above cannot
       # express either.
