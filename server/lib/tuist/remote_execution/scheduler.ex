@@ -882,10 +882,13 @@ defmodule Tuist.RemoteExecution.Scheduler do
       state.blocked_on == :node -> :node_capacity
       state.blocked_on == :cap -> :account_limit
       now < state.prepare_after -> :prepare_backoff
-      preparing(state) >= @max_preparing -> :prepare_limit
+      preparing(state) >= prepare_slots(state) -> limit_cause(state)
       true -> :account_limit
     end
   end
+
+  defp limit_cause(%{short_of_room: true}), do: :node_capacity
+  defp limit_cause(_state), do: :prepare_limit
 
   defp charge_wait(op, now),
     do: %{op | waits: Map.update(op.waits, op.wait_cause, now - op.wait_mark, &(&1 + now - op.wait_mark)), wait_mark: now}
@@ -899,7 +902,7 @@ defmodule Tuist.RemoteExecution.Scheduler do
 
   defp prepare(state, [{size, reason} | wanted], demand) do
     cond do
-      preparing(state) >= @max_preparing ->
+      preparing(state) >= prepare_slots(state) ->
         state
 
       fits?(state, size) ->
@@ -942,6 +945,14 @@ defmodule Tuist.RemoteExecution.Scheduler do
     |> Enum.sort_by(fn {_size, cause} -> cause == :node_capacity end)
     |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
   end
+
+  # After a placement found no node with room, every VM deletion and tick
+  # retried up to `@max_preparing` placements, and most found none again:
+  # on 2026-12-03 a cold Kura benchmark logged 2,250 such prepares against
+  # 2,352 placed, and actions waited 4,721 s for the slots they held. Until
+  # one placement succeeds, one is tried at a time.
+  defp prepare_slots(%{short_of_room: true}), do: 1
+  defp prepare_slots(_state), do: @max_preparing
 
   defp preparing(state), do: Enum.count(Map.values(state.vms), &(&1.state == :reserving))
 

@@ -114,6 +114,16 @@ defmodule Tuist.RemoteExecutionTest do
   defp vm_rows(project),
     do: Repo.all(from(s in Sandbox, where: s.account_id == ^project.account_id and s.purpose == :remote_execution))
 
+  defp release_held do
+    receive do
+      {:placing, held} ->
+        send(held, :release)
+        release_held()
+    after
+      500 -> :ok
+    end
+  end
+
   defp eventually(fun, attempts \\ 100) do
     cond do
       fun.() ->
@@ -374,6 +384,66 @@ defmodule Tuist.RemoteExecutionTest do
     assert elem(Agent.get(placing, & &1), 1) <= 6
     assert Enum.any?(waits, &(Map.get(&1, "prepare_limit", 0) > 0))
     refute Enum.any?(waits, &Map.has_key?(&1, "account_limit"))
+  end
+
+  test "after a placement finds no room, one placement is tried at a time until one succeeds", %{project: project} do
+    {:ok, _settings} = configure(project, max_concurrency: 12)
+    test = self()
+    # {placing now, most at once, mode}
+    {:ok, placing} = Agent.start_link(fn -> {0, 0, :full} end)
+
+    stub(Capacity, :place_execution, fn _sandbox, _tag, _on_grow ->
+      mode = Agent.get_and_update(placing, fn {now, most, mode} -> {mode, {now + 1, max(most, now + 1), mode}} end)
+
+      result =
+        case mode do
+          :full ->
+            {:error, :no_capacity}
+
+          :hold ->
+            send(test, {:placing, self()})
+            receive do: (:release -> {:ok, "reserved-linux"})
+
+          :free ->
+            {:ok, "reserved-linux"}
+        end
+
+      Agent.update(placing, fn {now, most, mode} -> {now - 1, most, mode} end)
+      result
+    end)
+
+    stub_node()
+
+    ids =
+      for size <- 1..8 do
+        assert {:ok, %{done: false, id: id}} = submit(project, %{"size" => size}, wait: 50)
+        id
+      end
+
+    pid = Scheduler.whereis(project.account_id)
+    eventually(fn -> :sys.get_state(pid).short_of_room end)
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) == 0 end)
+
+    # Room frees somewhere: only one placement goes out.
+    Agent.update(placing, fn {now, _most, _mode} -> {now, now, :hold} end)
+    send(pid, {:remote_execution_room, "reserved-linux"})
+    assert_receive {:placing, probe}, 2_000
+    Process.sleep(200)
+    assert {1, 1, :hold} = Agent.get(placing, & &1)
+
+    # It found room, so the rest go out together.
+    send(probe, :release)
+    eventually(fn -> elem(Agent.get(placing, & &1), 0) > 1 end)
+    Agent.update(placing, fn {now, most, _mode} -> {now, most, :free} end)
+
+    release_held()
+
+    for id <- ids do
+      assert {:ok, op} = RemoteExecution.await(project, id, "queued", wait: 5_000)
+
+      assert {:ok, %{done: true}} =
+               if(op.done, do: {:ok, op}, else: RemoteExecution.await(project, id, "executing", wait: 5_000))
+    end
   end
 
   test "a placement that waits for a carve-out to grow is charged to node capacity", %{project: project} do
