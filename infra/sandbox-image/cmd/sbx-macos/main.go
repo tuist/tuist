@@ -32,7 +32,9 @@ type request struct {
 	Env       map[string]string `json:"env"`
 	Cwd       string            `json:"cwd"`
 	TimeoutMS int64             `json:"timeout_ms"`
-	// Port is the guest loopback port the connect op dials.
+	// Port is the guest loopback port the connect op dials, or the listen
+	// and take ops of a reverse forward listen on; take names its
+	// connection in ID.
 	Port int `json:"port"`
 }
 type response struct {
@@ -315,6 +317,10 @@ func dispatch(req request) error {
 		return nil
 	case "connect":
 		return connect(req.Port, stdinRest, os.Stdout)
+	case "listen":
+		return listenReverse(req.Port, stdinRest, os.Stdout)
+	case "take":
+		return take(req.Port, req.ID, stdinRest, os.Stdout)
 	default:
 		return errors.New("unknown operation")
 	}
@@ -350,18 +356,7 @@ func connect(port int, in io.Reader, out io.Writer) error {
 		return errors.New("nothing is listening on the port")
 	}
 	defer conn.Close()
-	if err = json.NewEncoder(out).Encode(response{Type: "connected"}); err != nil {
-		return err
-	}
-	go func() {
-		_, _ = io.Copy(conn, in)
-		// The host closed its side: let the guest service finish its reply.
-		if tcp, ok := conn.(*net.TCPConn); ok {
-			_ = tcp.CloseWrite()
-		}
-	}()
-	_, err = io.Copy(out, conn)
-	return err
+	return spliceStdio(conn, in, out)
 }
 
 // waitNetwork waits for the guest's default route. A guest restored from a

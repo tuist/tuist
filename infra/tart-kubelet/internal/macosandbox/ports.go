@@ -39,6 +39,10 @@ type portTicket struct {
 	sandbox string
 	port    int
 	expires time.Time
+	// reverse marks a reverse forward's ticket: without connection it opens
+	// the guest listener, with one it carries that announced connection.
+	reverse    bool
+	connection string
 }
 
 // portConnector is a runtime that can splice a guest loopback port.
@@ -47,20 +51,33 @@ type portConnector interface {
 }
 
 func (m *Manager) OpenPort(ctx context.Context, a protocol.OpenPortArgs) (protocol.OpenPortResult, error) {
+	return m.admitPort(ctx, a.SandboxID, a.TicketSHA256, a.ExpiresAtMs, portTicket{port: a.Port})
+}
+
+// OpenReversePort admits a reverse forward's listener, or one connection it
+// announced (reverse.go).
+func (m *Manager) OpenReversePort(ctx context.Context, a protocol.OpenReversePortArgs) (protocol.OpenPortResult, error) {
+	if a.ConnectionID != "" && !m.reverseConnectionOf(a.ConnectionID, a.SandboxID, a.Port) {
+		return protocol.OpenPortResult{}, errors.New("the connection is gone")
+	}
+	return m.admitPort(ctx, a.SandboxID, a.TicketSHA256, a.ExpiresAtMs, portTicket{port: a.Port, reverse: true, connection: a.ConnectionID})
+}
+
+func (m *Manager) admitPort(ctx context.Context, sandboxID, ticketSHA256 string, expiresAtMs int64, t portTicket) (protocol.OpenPortResult, error) {
 	host, port, err := net.SplitHostPort(m.PortRelay)
 	if err != nil {
 		return protocol.OpenPortResult{}, errors.New("port forwarding is not enabled on this host")
 	}
 	relayPort, _ := strconv.Atoi(port)
-	expires := time.UnixMilli(a.ExpiresAtMs)
-	if a.Port < 1 || a.Port > 65535 || len(a.TicketSHA256) != 64 || !time.Now().Before(expires) || time.Until(expires) > maxPortTicketLife {
+	expires := time.UnixMilli(expiresAtMs)
+	if t.port < 1 || t.port > 65535 || len(ticketSHA256) != 64 || !time.Now().Before(expires) || time.Until(expires) > maxPortTicketLife {
 		return protocol.OpenPortResult{}, errors.New("invalid port ticket")
 	}
-	if _, err = hex.DecodeString(a.TicketSHA256); err != nil {
+	if _, err = hex.DecodeString(ticketSHA256); err != nil {
 		return protocol.OpenPortResult{}, errors.New("invalid port ticket")
 	}
 	// Resume a paused sandbox now, so the connection does not wait for it.
-	_, done, err := m.startGuestWork(ctx, a.SandboxID)
+	_, done, err := m.startGuestWork(ctx, sandboxID)
 	if err != nil {
 		return protocol.OpenPortResult{}, err
 	}
@@ -70,12 +87,14 @@ func (m *Manager) OpenPort(ctx context.Context, a protocol.OpenPortArgs) (protoc
 	if m.ports == nil {
 		m.ports = map[string]portTicket{}
 	}
-	for hash, t := range m.ports {
-		if time.Now().After(t.expires) {
+	for hash, old := range m.ports {
+		if time.Now().After(old.expires) {
 			delete(m.ports, hash)
 		}
 	}
-	m.ports[a.TicketSHA256] = portTicket{sandbox: a.SandboxID, port: a.Port, expires: expires}
+	t.sandbox = sandboxID
+	t.expires = expires
+	m.ports[ticketSHA256] = t
 	return protocol.OpenPortResult{RelayHost: host, RelayPort: relayPort}, nil
 }
 
@@ -134,6 +153,9 @@ func servePort(ctx context.Context, conn net.Conn, m *Manager) error {
 		return errors.New("unknown or expired ticket")
 	}
 	_ = conn.SetReadDeadline(time.Time{})
+	if t.reverse {
+		return m.serveReverse(ctx, reader, conn, t)
+	}
 	connector, ok := m.Runtime.(portConnector)
 	if !ok {
 		return errors.New("runtime cannot forward ports")
@@ -192,7 +214,17 @@ func splice(ctx context.Context, clientReader io.Reader, client net.Conn, guest 
 // Connect runs the guest bridge's connect op and returns its stream once the
 // guest reports the port connected.
 func (t *TartRuntime) Connect(ctx context.Context, r *Record, port int) (io.ReadWriteCloser, error) {
-	data, err := json.Marshal(map[string]any{"op": "connect", "port": port})
+	stream, err := t.bridgeStream(ctx, r, map[string]any{"op": "connect", "port": port}, "connected")
+	if err != nil {
+		return nil, errors.New("nothing is listening on the guest port")
+	}
+	return stream, nil
+}
+
+// bridgeStream runs one guest bridge op that answers a first line of type
+// want and then streams, and returns that stream.
+func (t *TartRuntime) bridgeStream(ctx context.Context, r *Record, req map[string]any, want string) (*guestStream, error) {
+	data, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
 	}
@@ -224,12 +256,12 @@ func (t *TartRuntime) Connect(ctx context.Context, r *Record, port int) (io.Read
 	if err == nil {
 		err = json.Unmarshal(line, &reply)
 	}
-	if err != nil || reply.Type != "connected" {
+	if err != nil || reply.Type != want {
 		g.Close()
 		if reply.Error != "" {
-			return nil, errors.New("nothing is listening on the guest port")
+			return nil, errors.New(reply.Error)
 		}
-		return nil, errors.New("guest bridge did not connect")
+		return nil, errors.New("guest bridge did not answer")
 	}
 	g.Reader = reader
 	return g, nil

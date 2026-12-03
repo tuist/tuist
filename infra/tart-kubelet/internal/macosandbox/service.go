@@ -764,6 +764,11 @@ func (m *Manager) Dispatch(ctx context.Context, cmd protocol.Command, out func(p
 		if err = json.Unmarshal(cmd.Args, &a); err == nil {
 			data, err = m.OpenPort(ctx, a)
 		}
+	case protocol.OpOpenReversePort:
+		var a protocol.OpenReversePortArgs
+		if err = json.Unmarshal(cmd.Args, &a); err == nil {
+			data, err = m.OpenReversePort(ctx, a)
+		}
 	case protocol.OpStatus:
 		for _, info := range m.Snapshot() {
 			if info.ID == args.SandboxID {

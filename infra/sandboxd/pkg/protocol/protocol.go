@@ -49,6 +49,15 @@ const (
 	// ticket whose SHA-256 the command carries. The answer is an
 	// OpenPortResult.
 	OpOpenPort = "open_port"
+	// OpOpenReversePort admits a reverse forward on a guest loopback port
+	// (`tuist sandbox port-forward -R`), the same way: without a
+	// ConnectionID the ticket opens the listener, whose relay connection then
+	// carries newline-delimited JSON ({"type":"listening"}, then
+	// {"type":"connection","id":…} per connection a guest process made);
+	// with one it carries that connection's bytes. The answer is an
+	// OpenPortResult. A separate op, so a host that predates reverse
+	// forwards refuses it instead of treating it as a forward.
+	OpOpenReversePort = "open_reverse_port"
 )
 
 const (
@@ -594,6 +603,16 @@ type OpenPortArgs struct {
 	Port         int    `json:"port"`
 	TicketSHA256 string `json:"ticket_sha256"`
 	ExpiresAtMs  int64  `json:"expires_at_ms"`
+}
+
+// OpenReversePortArgs admits a reverse forward's listener on Port, or with
+// ConnectionID one connection that listener announced.
+type OpenReversePortArgs struct {
+	SandboxID    string `json:"sandbox_id"`
+	Port         int    `json:"port"`
+	TicketSHA256 string `json:"ticket_sha256"`
+	ExpiresAtMs  int64  `json:"expires_at_ms"`
+	ConnectionID string `json:"connection_id,omitempty"`
 }
 
 // OpenPortResult is where the caller dials to present the ticket.

@@ -184,6 +184,9 @@ type Manager struct {
 	PortRelay string
 	portsMu   sync.Mutex
 	ports     map[string]portTicket
+	// reverse holds the connections reverse forwards announced, by the
+	// random ID the host gave each, until a ticket claims them.
+	reverse map[string]reverseConnection
 }
 
 // cpuReading integrates sampled guest CPU use into a monotonic total, the

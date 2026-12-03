@@ -3,12 +3,15 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -138,5 +141,90 @@ func TestConnectSplicesLoopbackPortAndReportsClosedPorts(t *testing.T) {
 	rest, _ := io.ReadAll(afterRequestLine(strings.NewReader("\r\n\nGET")))
 	if string(rest) != "\nGET" {
 		t.Fatalf("rest=%q", rest)
+	}
+}
+
+func TestReverseForwardCarriesAGuestConnectionToTheTakeOp(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	previous := reverseDir
+	reverseDir = func() string { return dir }
+	defer func() { reverseDir = previous }()
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	hostIn, hostStdin := io.Pipe()
+	hostStdout, hostOut := io.Pipe()
+	listened := make(chan error, 1)
+	go func() { listened <- listenReverse(port, hostIn, hostOut); hostOut.Close() }()
+	lines := bufio.NewReader(hostStdout)
+	readLine := func() response {
+		t.Helper()
+		line, err := lines.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var r response
+		if err = json.Unmarshal(line, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	if r := readLine(); r.Type != "listening" {
+		t.Fatalf("first line %+v", r)
+	}
+
+	// A guest process, such as the simulator's app, connects to the port.
+	app, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer app.Close()
+	accepted := readLine()
+	if accepted.Type != "accepted" || accepted.ID == "" {
+		t.Fatalf("accept line %+v", accepted)
+	}
+	if err = take(port, "nope", strings.NewReader(""), io.Discard); err == nil {
+		t.Fatal("took an unknown connection")
+	}
+
+	if _, err = app.Write([]byte("GET /from-guest")); err != nil {
+		t.Fatal(err)
+	}
+	app.(*net.TCPConn).CloseWrite()
+	var out bytes.Buffer
+	if err = take(port, accepted.ID, strings.NewReader("200 from client"), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "{\"type\":\"connected\",\"running\":false,\"exit_code\":0}\nGET /from-guest"
+	if out.String() != want {
+		t.Fatalf("take out=%q", out.String())
+	}
+	reply, _ := io.ReadAll(app)
+	if string(reply) != "200 from client" {
+		t.Fatalf("app got %q", reply)
+	}
+	if err = take(port, accepted.ID, strings.NewReader(""), io.Discard); err == nil {
+		t.Fatal("took a connection twice")
+	}
+
+	// The host ending the forward closes the listener and its socket.
+	hostStdin.Close()
+	if err = <-listened; err != nil {
+		t.Fatal(err)
+	}
+	if _, err = net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port))); err == nil {
+		t.Fatal("port still listening")
+	}
+	if _, err = os.Stat(reverseSocket(port)); !os.IsNotExist(err) {
+		t.Fatalf("socket left behind: %v", err)
 	}
 }
