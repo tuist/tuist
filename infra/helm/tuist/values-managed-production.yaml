@@ -1969,12 +1969,18 @@ rackFleet:
         # The pool's p90 queue time that day was 57 s. The spare holds only
         # while the pool is in use, and the allocator funds it after pools
         # with more cold jobs when the rack is full.
+        # The cap alone left it at 4: the pool learns the 90th percentile
+        # burst of all its accounts' jobs, and N26's fan-outs were 35 of its
+        # 308 jobs in the 14 days to 2026-12-03. Half of N26's jobs from
+        # 12-01 to 12-03 waited over 10 s (p90 158 s), so the floor is held
+        # at six while the pool is in use.
         shapes:
           16vcpu-48gb:
             autoscaling:
               enabled: true
               minWarmPoolFloor: 0
               maxLearnedWarmPoolFloor: 6
+              minLearnedWarmPoolFloor: 6
               maxReplicas: 26
       # The Golden Gate Xcode 27 bundle, every macOS 27 profile's pool. It
       # takes Tahoe bundle-27's settings, not a lower floor, so an account

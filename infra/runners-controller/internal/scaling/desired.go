@@ -103,6 +103,7 @@ func (s Signals) InUse() bool {
 type PolicyKnobs struct {
 	MinWarmPoolFloor        int32
 	MaxLearnedWarmPoolFloor int32
+	MinLearnedWarmPoolFloor int32
 	MaxReplicas             int32
 	// IgnoreRecentPeak is `!autoscaling.holdRecentPeak`, inverted so the
 	// zero value keeps the default.
@@ -123,8 +124,19 @@ type PolicyKnobs struct {
 // Pending for six to nine hours. A burst on a quiet pool now boots cold
 // past its first runner, on seats left free rather than ones preemption has
 // to retire first.
+//
+// While the pool is in use the spare is at least `minLearnedWarmPoolFloor`.
+// The learned value is a 90th percentile over every account's jobs on the
+// pool, so one account's larger fan-outs fall in the 10% it leaves cold: on
+// bundle-27's 16 vCPU pool N26's 6-job fan-outs were 35 of 308 jobs, the
+// pool learned 4, and half of N26's jobs from 2026-12-01 to 12-03 waited
+// over 10 s for a whole host each. A pool the server learned nothing for
+// (no job in the last day, or no account that can claim) keeps none.
 func LearnedSpare(s Signals, k PolicyKnobs) int32 {
 	spare := s.LearnedWarmFloor
+	if spare > 0 && spare < k.MinLearnedWarmPoolFloor && s.InUse() {
+		spare = k.MinLearnedWarmPoolFloor
+	}
 	if spare > k.MaxLearnedWarmPoolFloor {
 		spare = k.MaxLearnedWarmPoolFloor
 	}

@@ -115,6 +115,9 @@ spec:
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
     {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}
     {{- if hasKey $autoscaling "holdRecentPeak" }}
@@ -416,6 +419,9 @@ spec:
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
     {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}
   {{- end }}
@@ -527,6 +533,9 @@ spec:
     minWarmPoolFloor: {{ dig "minWarmPoolFloor" 0 $shapeAutoscaling }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $shapeAutoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $shapeAutoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
     {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $shapeAutoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $shapeAutoscaling }}
@@ -676,6 +685,9 @@ spec:
     minWarmPoolFloor: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
     {{- end }}
     maxReplicas: {{ dig "maxReplicas" 0 $autoscaling }}
     scaleDownCooldownSeconds: {{ dig "scaleDownCooldownSeconds" 300 $autoscaling }}
@@ -844,6 +856,9 @@ spec:
     minWarmPoolFloor: {{ dig "minWarmPoolFloor" 1 $autoscaling }}
     {{- with dig "maxLearnedWarmPoolFloor" 0 $autoscaling }}
     maxLearnedWarmPoolFloor: {{ . }}
+    {{- end }}
+    {{- with dig "minLearnedWarmPoolFloor" 0 $autoscaling }}
+    minLearnedWarmPoolFloor: {{ . }}
     {{- end }}
     {{- if dig "protectFloorFromSandboxes" false $autoscaling }}
     protectFloorFromSandboxes: true

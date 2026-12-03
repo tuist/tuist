@@ -70,7 +70,9 @@ cancellable and leaves the reserve intact. See
   or a job in the last hour) it keeps that many runners idle above load,
   capped by `maxLearnedWarmPoolFloor` (0, the default, turns it off); a quiet
   pool keeps one (`LearnedSpare`), so one fan-out does not hold its burst's
-  seats for a day. The allocator funds it in the floor tier alongside
+  seats for a day. `minLearnedWarmPoolFloor` raises the in-use spare for a
+  pool where one account's fan-outs exceed the pool-wide 90th percentile
+  burst. The allocator funds it in the floor tier alongside
   `minWarmPoolFloor`. Set the cap to what an idle pool may cost; the
   learned value follows demand, so floors need no hand-tuning when demand
   moves between pools. `tuist_runners_autoscaler_learned_warm_floor_replicas`
