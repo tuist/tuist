@@ -37,6 +37,10 @@ on:
         description: Run only the check of a stock image Tuist did not build (tuist-staging-linux-stock)
         type: boolean
         default: false
+      docker_build:
+        description: Run only an uncached Docker build of the runners-controller image on runner_label
+        type: boolean
+        default: false
       expected_public_ip:
         description: Optional exact public IPv4 address required for runner egress qualification
         type: string
@@ -108,8 +112,30 @@ jobs:
       - uses: actions/checkout@v4
       - name: Checkout landed in the workspace
         run: test -f "$GITHUB_WORKSPACE/README.md"
+  # A memory- and disk-heavy job for runner density checks: BuildKit pulls
+  # the Go image, downloads the modules and compiles four binaries with no
+  # layer or build cache, in the pool's Docker-in-Docker.
+  docker-build:
+    if: ${{ inputs.docker_build && !inputs.gradle_cache && !inputs.nested_kvm }}
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the runners-controller image without cache
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          docker build --no-cache --pull --progress=plain \
+            -f infra/runners-controller/Dockerfile -t tuist-density-probe .
+          echo "Docker build took $(( $(date +%s) - start )) s" | tee -a "$GITHUB_STEP_SUMMARY"
+          docker image rm tuist-density-probe
+
   smoke:
-    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image }}
+    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image && !inputs.docker_build }}
     permissions:
       contents: read
     # Single-label form. `tuist-staging-linux` is the pool's unique
@@ -197,7 +223,7 @@ jobs:
   # empty and only shows up here — the `smoke` job above keeps
   # passing either way.
   container-smoke:
-    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image }}
+    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image && !inputs.docker_build }}
     runs-on: tuist-staging-linux
     timeout-minutes: 15
     # The only job here that reads repo state: `actions/checkout`
@@ -257,7 +283,7 @@ jobs:
   # kata_virtiofs.go in infra/cluster-api-provider-tuist); this keeps more files
   # than the default allows and fails on a host still running with it.
   file-budget:
-    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image }}
+    if: ${{ !inputs.gradle_cache && !inputs.nested_kvm && !inputs.external_image && !inputs.docker_build }}
     runs-on: tuist-staging-linux
     timeout-minutes: 15
     steps:

@@ -1760,10 +1760,12 @@ guest's kernel memory and virtiofsd's page cache grow with the budget, so
 podFixed is `kataContainers.podFixed.memory` (in Mi or Gi) plus
 `kataContainers.exclusivePodFixedMemoryPercent` of the budget, rounded up to
 256 MiB, and its podFixed CPU `kataContainers.exclusivePodFixedCPU` (default
-`podFixed.cpu`). JSON `{name, memoryMiB, cpu}`. Called with `dict "root" $ "podMemMiB" <budget>`.
+`podFixed.cpu`). JSON `{name, memoryMiB, cpu}`. Called with `dict "root" $ "podMemMiB" <budget>`,
+plus `"baseMemory"` (in Mi or Gi) to replace `kataContainers.podFixed.memory` for a pool whose
+guest base is smaller; that class is named `kata-qemu-<size>-f<podFixed MiB>`.
 */}}
 {{- define "tuist.kataExclusiveRuntimeClass" -}}
-{{- $base := toString .root.Values.kataContainers.podFixed.memory -}}
+{{- $base := toString (.baseMemory | default .root.Values.kataContainers.podFixed.memory) -}}
 {{- $baseMiB := 0 -}}
 {{- if hasSuffix "Gi" $base -}}
 {{- $baseMiB = mul (trimSuffix "Gi" $base | int) 1024 -}}
@@ -1773,6 +1775,9 @@ podFixed is `kataContainers.podFixed.memory` (in Mi or Gi) plus
 {{- $podMemMiB := int .podMemMiB -}}
 {{- $extraMiB := mul (div (add (div (mul $podMemMiB (int (.root.Values.kataContainers.exclusivePodFixedMemoryPercent | default 0))) 100) 255) 256) 256 -}}
 {{- $name := ternary (printf "kata-qemu-%dg" (div $podMemMiB 1024)) (printf "kata-qemu-%dmi" $podMemMiB) (eq (mod $podMemMiB 1024) 0) -}}
+{{- if .baseMemory -}}
+{{- $name = printf "%s-f%d" $name (add $baseMiB $extraMiB) -}}
+{{- end -}}
 {{- $cpu := .root.Values.kataContainers.exclusivePodFixedCPU | default .root.Values.kataContainers.podFixed.cpu -}}
 {{- dict "name" $name "memoryMiB" (add $baseMiB $extraMiB) "cpu" $cpu | toJson -}}
 {{- end -}}

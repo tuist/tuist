@@ -645,8 +645,16 @@ not rendered. */}}
 {{- $image = (get ($.Values.runnersFleetLinux.imageHolds | default dict) $poolName) | default $image }}
 {{- $podRuntimeClass := $runtimeClass }}
 {{- $runtimeClassRevision := $kataRuntimeClassRevision }}
+{{- /* `kataPodFixedMemory` replaces kataContainers.podFixed.memory for a pool whose `kataAnnotations.default_memory` shrinks Kata's 2 GiB guest base, and only then. */}}
+{{- $poolPodFixedMemory := $pool.kataPodFixedMemory | default "" }}
+{{- if and $poolPodFixedMemory (not (dig "kataAnnotations" "default_memory" "" $pool)) }}
+{{- fail (printf "runnersFleetLinux.pools[%s].kataPodFixedMemory needs kataAnnotations.default_memory: a smaller podFixed only fits a smaller guest base" $name) }}
+{{- end }}
+{{- if and $poolPodFixedMemory (not (and $exclusive (eq $runtimeClass "kata-qemu"))) }}
+{{- fail (printf "runnersFleetLinux.pools[%s].kataPodFixedMemory needs exclusiveCPUs and runtimeClass kata-qemu" $name) }}
+{{- end }}
 {{- if and $exclusive (eq $runtimeClass "kata-qemu") }}
-{{- $sized := include "tuist.kataExclusiveRuntimeClass" (dict "root" $ "podMemMiB" $podMem) | fromJson }}
+{{- $sized := include "tuist.kataExclusiveRuntimeClass" (dict "root" $ "podMemMiB" $podMem "baseMemory" $poolPodFixedMemory) | fromJson }}
 {{- $podRuntimeClass = $sized.name }}
 {{- $_ := set $kataExclusiveClasses $sized.name $sized }}
 {{- $runtimeClassRevision = printf "v1|runtimeClass=%s|cpu=%v|memory=%vMi" $sized.name $sized.cpu $sized.memoryMiB | sha256sum }}

@@ -3668,6 +3668,10 @@ runnersFleetLinux:
     #   # prefix. Kata ignores a key `macosFleet.kataExtraEnableAnnotations` omits.
     #   kataAnnotations:
     #     default_memory: "512"
+    #   # Optional, exclusive kata-qemu pools with kataAnnotations.default_memory
+    #   # only. Replaces kataContainers.podFixed.memory for this pool's
+    #   # kata-qemu-<size>-f<MiB> RuntimeClass, sized to the smaller guest base.
+    #   kataPodFixedMemory: "1536Mi"
     #   provisioning:
     #     maxConcurrentPerNode: 6
     #     startTimeoutSeconds: 300

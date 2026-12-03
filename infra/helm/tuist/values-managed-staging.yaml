@@ -1186,6 +1186,12 @@ runnersFleetLinux:
       kataAnnotations:
         default_memory: "512"
         reclaim_guest_freed_memory: "true"
+      # 2 GiB less than kataContainers.podFixed.memory: 1.5 GiB of guest base
+      # it no longer has and 0.5 GiB of unmeasured QEMU margin. With the 4%
+      # budget share that is a 2 GiB podFixed (kata-qemu-8g-f2048), so each VM
+      # is admitted at 10 GiB, not 12, and its 8.5 GiB guest keeps 1.5 GiB of
+      # host headroom.
+      kataPodFixedMemory: "1536Mi"
       autoscaling:
         enabled: true
         minWarmPoolFloor: 0
