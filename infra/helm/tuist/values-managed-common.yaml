@@ -267,6 +267,17 @@ server:
       maxSurge: 1
       maxUnavailable: 0
 
+  # Inert until an env sets `enabled: true` (staging first). Every
+  # managed cluster uses 192.168.0.0/16 Pods and 10.128.0.0/x Services.
+  networkPolicy:
+    clusterCIDRs:
+      - "10.0.0.0/8"
+      - "172.16.0.0/12"
+      - "192.168.0.0/16"
+      # Link-local (cloud metadata) and CGNAT (tailnet).
+      - "169.254.0.0/16"
+      - "100.64.0.0/10"
+
   migrationJob:
     enabled: true
     asHook: true

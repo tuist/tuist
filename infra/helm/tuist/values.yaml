@@ -1194,6 +1194,23 @@ server:
     # Private Pod and Service ranges excluded from the public HTTP/S egress
     # rule. Environment overlays should set their cluster's actual ranges.
     clusterCIDRs: []
+    # false limits the policy to egress, leaving the server's ingress open.
+    ingressEnabled: true
+    # Ports of the public egress rule; empty allows every port (customer
+    # webhooks and OIDC issuers may use HTTPS on non-443 ports).
+    publicEgressPorts: [80, 443]
+    # Cilium only. A NetworkPolicy ipBlock cannot match cluster node IPs,
+    # so this renders a CiliumNetworkPolicy for the node-hosted
+    # destinations: the Kubernetes API (pod watches, TokenReview, pod
+    # patches) and `nodePorts` on any node, such as hostNetwork ingress
+    # serving Kura's public hostnames.
+    cilium:
+      enabled: false
+      kubeAPIServerPort: 6443
+      nodePorts: []
+    # Extra NetworkPolicyEgressRule entries for in-cluster dependencies
+    # (databases, observability, relays) that differ per environment.
+    extraEgress: []
   ingress:
     enabled: false
     className: ""

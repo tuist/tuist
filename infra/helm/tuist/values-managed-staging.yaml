@@ -448,6 +448,80 @@ server:
         cpu: "100m"
         memory: "200Mi"
 
+  # Egress-only rollout, staging first: keeps the server pod from opening
+  # arbitrary connections inside the cluster (the macOS relay pivot) while
+  # leaving public egress and ingress as they are. Rollback is
+  # `enabled: false`. Destinations were inventoried from the server's
+  # env and the staging cluster; Cilium drops show up in Hubble as
+  # `policy-verdict:none DENIED` from the server Pods.
+  networkPolicy:
+    enabled: true
+    ingressEnabled: false
+    publicEgressPorts: []
+    cilium:
+      enabled: true
+      # Kura's regional ingress runs on hostNetwork, so its public
+      # hostnames resolve to node IPs (activation's `/up` check).
+      nodePorts: [80, 443]
+    extraEgress:
+      # Postgres (CNPG instances and pooler), ClickHouse, codebase-search.
+      - to:
+          - podSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/component
+                  operator: In
+                  values: [database, pooler, clickhouse, codebase-search]
+        ports:
+          - {protocol: TCP, port: 5432}
+          - {protocol: TCP, port: 8123}
+          - {protocol: TCP, port: 9000}
+          - {protocol: TCP, port: 4000}
+      # Symptoms evaluator.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: symptoms-staging
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: symptoms
+                app.kubernetes.io/component: evaluator
+        ports:
+          - {protocol: TCP, port: 4000}
+      # OTLP (alloy receiver) and Pulse.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: observability
+        ports:
+          - {protocol: TCP, port: 4317}
+          - {protocol: TCP, port: 4318}
+          - {protocol: TCP, port: 4000}
+      # Own public hostnames (staging.tuist.dev, registry-staging,
+      # events-staging): Cilium short-circuits in-cluster traffic to the
+      # LoadBalancer IPs straight to the ingress-nginx controllers.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: platform
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: platform
+                app.kubernetes.io/component: controller
+        ports:
+          - {protocol: TCP, port: 80}
+          - {protocol: TCP, port: 443}
+      # macOS VNC and port-forward relays: the Tailscale egress ProxyGroup.
+      # Its Pods listen on operator-assigned ports (10xxx), not the Service
+      # ports, so the rule pins the Pods rather than ports.
+      - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: tailscale-operator
+            podSelector:
+              matchLabels:
+                tailscale.com/parent-resource-type: proxygroup
+                tailscale.com/parent-resource: macmini-egress
+
 objectStorage:
   external:
     buckets:
