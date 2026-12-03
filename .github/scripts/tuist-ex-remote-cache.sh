@@ -89,6 +89,9 @@ tracer = spawn(fn ->
 end)
 :erlang.trace_pattern({TuistEx.Cache.Key, :build, 1}, true, [:local])
 :erlang.trace(:all, true, [:call, {:tracer, tracer}])
+# mix run's --no-compile initialization has already visited these tasks.
+Mix.Task.reenable("compile")
+Mix.Task.reenable("tuist.compile")
 Mix.Task.run("compile", [])
 :erlang.trace(:all, false, [:call])
 reference = :erlang.trace_delivered(:all)
@@ -96,7 +99,7 @@ receive do {:trace_delivered, :all, ^reference} -> :ok end
 send(tracer, {:flush, self()})
 receive do :flushed -> :ok end
 ELIXIR
-TUIST_DEBUG=1 mix run --no-compile --no-start "$root/key-diagnostics.exs" "$phase" 2>&1 | tee "$PROBE_EVIDENCE/$phase.log"
+TUIST_DEBUG=1 mix run --no-compile --no-deps-check --no-start "$root/key-diagnostics.exs" "$phase" 2>&1 | tee "$PROBE_EVIDENCE/$phase.log"
 outcome=miss
 if [ "$phase" = restore ]; then outcome=remote_hit; fi
 key=$(sed -nE "s/^tuist cache: nimble_options $outcome ([a-f0-9]{64})$/\1/p" "$PROBE_EVIDENCE/$phase.log")
