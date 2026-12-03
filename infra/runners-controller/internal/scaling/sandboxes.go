@@ -48,6 +48,11 @@ type SandboxAllocation struct {
 	// for a protected warm floor whose runner needs nearly all of it. The
 	// grant's room is otherwise unchanged, so placement never fails for it.
 	Avoid bool `json:"avoid,omitempty"`
+	// DiskGuard says the host carries tuist.dev/disk-guard: its /data is
+	// close to the kubelet's eviction threshold. Reclaim is set too; beyond
+	// it, the server places no remote execution VM there, not even within
+	// the worker's current carve-out, which a reclaim alone leaves open.
+	DiskGuard bool `json:"disk_guard,omitempty"`
 }
 
 func (c *Client) PublishSandboxAllocation(ctx context.Context, allocation SandboxAllocation) error {

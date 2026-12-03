@@ -363,8 +363,15 @@ func TestDiskGuardedHostIsNoCapacityAndReclaimsItsSandboxes(t *testing.T) {
 	if reason := nodeFilterReason(node); reason != nodeFilteredDiskGuard {
 		t.Fatalf("nodeFilterReason = %q, want %q", reason, nodeFilteredDiskGuard)
 	}
-	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim {
-		t.Fatalf("a disk-guarded host must be reclaimed: %+v", allocation)
+	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim || !allocation.DiskGuard {
+		t.Fatalf("a disk-guarded host must be reclaimed and flagged so the server places no remote action there: %+v", allocation)
+	}
+	// A reclaim for another reason, such as a cordon, leaves remote
+	// execution its floor, so it must not read as the disk guard.
+	node.Spec.Taints = nil
+	node.Spec.Unschedulable = true
+	if allocation := planSandboxAllocation(node, sandboxDaemon{name: daemon.Name, node: node.Name, memory: gib}, []corev1.Pod{*daemon}, fleet); !allocation.Reclaim || allocation.DiskGuard {
+		t.Fatalf("a cordoned host must be reclaimed without the disk guard: %+v", allocation)
 	}
 }
 
