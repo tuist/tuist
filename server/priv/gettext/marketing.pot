@@ -3135,5 +3135,5 @@ msgstr ""
 
 #: lib/tuist_web/marketing/controllers/marketing_html/home.html.heex:41
 #, elixir-autogen, elixir-format
-msgid "Run CI on managed macOS and Linux machines, or start with caching on existing CI. Build infrastructure for teams and coding agents using Xcode, Gradle, Bazel, Cargo, Mix, and more."
+msgid "Build infrastructure for teams and coding agents using Xcode, Gradle, Bazel, Cargo, Mix, and more. Run CI on managed macOS and Linux machines, or start with caching on existing CI."
 msgstr ""

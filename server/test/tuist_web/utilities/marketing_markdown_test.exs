@@ -29,6 +29,8 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
   # Developer tools rather than infrastructure providers, compared in the featured format.
   @tools [{"nx", "Nx"}, {"xcodegen", "XcodeGen"}, {"swift-package-manager", "Swift Package Manager"}]
   @tool_paths Enum.map(@tools, fn {slug, _name} -> "/compare/" <> slug end)
+  # Category roundups list several options A to Z rather than comparing one provider.
+  @roundup_paths ["/compare/remote-build-cache"]
   @build_system_paths [
     "/build-systems"
     | Enum.map(["xcode", "gradle", "bazel", "elixir", "struo", "bazel-vs-gradle"], &"/build-systems/#{&1}")
@@ -70,7 +72,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
                  "/solutions/speed-up-ios-ci",
                  "/solutions/test-sharding",
                  "/tests"
-               ] ++ @comparison_paths ++ @tool_paths ++ @build_system_paths
+               ] ++ @comparison_paths ++ @tool_paths ++ @roundup_paths ++ @build_system_paths
              )
 
     for path <- MarketingMarkdown.guide_paths() do
@@ -171,7 +173,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
                  "/solutions/speed-up-gradle-ci",
                  "/solutions/speed-up-ios-ci",
                  "/solutions/test-sharding"
-               ] ++ @comparison_paths ++ @tool_paths ++ @build_system_paths
+               ] ++ @comparison_paths ++ @tool_paths ++ @roundup_paths ++ @build_system_paths
              )
 
     for page <- MarketingMarkdown.decision_guides() do
@@ -372,7 +374,7 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
   end
 
   test "comparisons disclose their perspective, primary sources, and review date" do
-    for path <- ["/compare" | @comparison_paths ++ @tool_paths] do
+    for path <- ["/compare" | @comparison_paths ++ @tool_paths ++ @roundup_paths] do
       markdown = MarketingMarkdown.get(path)
       assert String.downcase(markdown) =~ "written by tuist"
       assert markdown =~ ~r/Sources checked on \*\*\d{4}-\d{2}-\d{2}\*\*/
