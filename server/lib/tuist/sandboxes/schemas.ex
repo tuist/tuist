@@ -5,6 +5,17 @@ defmodule Tuist.Sandboxes.Schemas do
 
   @statuses ["active", "idle", "starting", "resuming", "paused", "archived", "failed"]
   @sorts ["created", "last_active", "identifier"]
+  @device_actions [
+    :devices,
+    :create_device,
+    :boot_device,
+    :launch_app,
+    :open_url,
+    :device_input,
+    :device_ui,
+    :screenshot,
+    :delete_device
+  ]
 
   def statuses, do: @statuses
   def sorts, do: @sorts
@@ -180,6 +191,10 @@ defmodule Tuist.Sandboxes.Schemas do
   def response(:list), do: object("Sandboxes", %{sandboxes: array(sandbox()), pagination_metadata: pagination()})
   def response(:devices), do: object("SandboxDevices", %{devices: array(device())})
   def response(:boot_device), do: device()
+  def response(:create_device), do: device()
+
+  def response(:delete_device),
+    do: object("SandboxDeviceDeleted", %{id: %Schema{type: :string}, deleted: %Schema{type: :boolean}})
 
   def response(:launch_app),
     do: object("SandboxAppLaunch", %{app_id: %Schema{type: :string}, device: %Schema{type: :string}})
@@ -284,8 +299,17 @@ defmodule Tuist.Sandboxes.Schemas do
 
   def inputs(action) do
     base = %{account_handle: %Schema{type: :string, minLength: 1}}
+    base = if action in @device_actions, do: Map.put(base, :session, session_input()), else: base
     %{object(nil, Map.merge(base, fields(action))) | required: required(action)}
   end
+
+  defp session_input,
+    do: %Schema{
+      type: :string,
+      pattern: "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$",
+      description:
+        "Keeps this agent session's devices apart from other sessions on the same Mac: with it, the device tools see and drive only the devices `create_sandbox_device` made for this session; without it, the Mac's own devices. Any stable name for the session, such as the agent's thread ID. It separates sessions of one account, not accounts."
+    }
 
   defp fields(:list) do
     %{
@@ -317,6 +341,27 @@ defmodule Tuist.Sandboxes.Schemas do
         lifetime()
         | description:
             "The new lifetime, in seconds from now, at most #{div(Sandbox.max_lifetime_seconds(), 3600)} hours. Omitted, the sandbox's current lifetime starts again."
+      }
+    }
+  end
+
+  defp fields(:create_device) do
+    %{
+      sandbox_id: uuid(),
+      device:
+        device_input(
+          "The kind of device, by its device type's name, such as `iPhone 18 Pro`, as `list_sandbox_devices` names the Mac's devices."
+        )
+    }
+  end
+
+  defp fields(:delete_device) do
+    %{
+      sandbox_id: uuid(),
+      device: %Schema{
+        type: :string,
+        pattern: "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+        description: "The ID of a device `create_sandbox_device` made."
       }
     }
   end
@@ -442,7 +487,10 @@ defmodule Tuist.Sandboxes.Schemas do
   defp required(action) when action in [:list, :analytics, :create, :list_snapshot_builds], do: [:account_handle]
   defp required(:show_snapshot_build), do: [:account_handle, :build_id]
   defp required(:create_snapshot_build), do: [:account_handle, :repository]
-  defp required(:boot_device), do: [:account_handle, :sandbox_id, :device]
+
+  defp required(action) when action in [:create_device, :boot_device, :delete_device],
+    do: [:account_handle, :sandbox_id, :device]
+
   defp required(:open_url), do: [:account_handle, :sandbox_id, :url]
   defp required(:device_input), do: [:account_handle, :sandbox_id, :input]
   defp required(_action), do: [:account_handle, :sandbox_id]

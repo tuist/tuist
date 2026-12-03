@@ -108,22 +108,36 @@ defmodule Tuist.Sandboxes.Query do
   # caller's values only reach them as environment variables.
   def run(:devices, account, params) do
     with {:ok, found} <- find(account, params),
-         {:ok, devices} <- Devices.list(found),
+         {:ok, devices} <- Devices.list(found, params["session"]),
          do: {:ok, %{devices: devices}}
   end
 
+  def run(:create_device, account, params) do
+    with {:ok, found} <- find(account, params), do: Devices.create(found, params["device"], params["session"])
+  end
+
+  def run(:delete_device, account, params) do
+    with {:ok, found} <- find(account, params), do: Devices.delete(found, params["device"], params["session"])
+  end
+
   def run(:boot_device, account, params) do
-    with {:ok, found} <- find(account, params), do: Devices.boot(found, params["device"])
+    with {:ok, found} <- find(account, params), do: Devices.boot(found, params["device"], params["session"])
   end
 
   def run(:launch_app, account, params) do
     with {:ok, found} <- find(account, params) do
-      Devices.launch(found, device: params["device"], app_id: params["app_id"], app_path: params["app_path"])
+      Devices.launch(found,
+        device: params["device"],
+        app_id: params["app_id"],
+        app_path: params["app_path"],
+        session: params["session"]
+      )
     end
   end
 
   def run(:open_url, account, params) do
-    with {:ok, found} <- find(account, params), do: Devices.open_url(found, params["url"], params["device"])
+    with {:ok, found} <- find(account, params),
+         do: Devices.open_url(found, params["url"], params["device"], params["session"])
   end
 
   def run(:device_input, account, params) do
@@ -131,14 +145,14 @@ defmodule Tuist.Sandboxes.Query do
   end
 
   def run(:device_ui, account, params) do
-    with {:ok, found} <- find(account, params), do: Devices.describe_ui(found, params["device"])
+    with {:ok, found} <- find(account, params), do: Devices.describe_ui(found, params["device"], params["session"])
   end
 
   def run(:screenshot, account, params) do
     target = if params["target"] == "screen", do: :screen, else: :device
 
     with {:ok, found} <- find(account, params),
-         {:ok, shot} <- Devices.screenshot(found, target: target, device: params["device"]) do
+         {:ok, shot} <- Devices.screenshot(found, target: target, device: params["device"], session: params["session"]) do
       {:ok,
        Map.merge(shot, %{
          target: Atom.to_string(target),
@@ -439,6 +453,11 @@ defmodule Tuist.Sandboxes.Query do
       {:not_found, "device_not_found",
        "The sandbox has no available device named #{device}. Pass a name or ID that `list_sandbox_devices` returns."}
 
+  defp describe({:device_not_deletable, device}),
+    do:
+      {:conflict, "device_not_deletable",
+       "The device #{device} came with the sandbox's image, not from `create_sandbox_device`. Only devices `create_sandbox_device` made are deleted."}
+
   defp describe(:app_not_found),
     do:
       {:not_found, "app_not_found",
@@ -447,7 +466,7 @@ defmodule Tuist.Sandboxes.Query do
   defp describe(:input_unavailable),
     do:
       {:conflict, "input_unavailable",
-       "This sandbox's image predates simulator input. Create a new macOS sandbox, whose image includes it."}
+       "This sandbox's image predates simulator input, or, with `session`, predates input on a session's devices. Create a new macOS sandbox, whose image includes it, or drive the Mac's own devices without `session`."}
 
   defp describe(:element_not_found),
     do:
@@ -471,7 +490,7 @@ defmodule Tuist.Sandboxes.Query do
   @doc "Every code `error/1` answers, for the API and MCP schemas."
   def error_codes,
     do:
-      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found invalid_input simulator_failed repository_not_connected no_repository_setup snapshot_build_in_progress invalid_request node_rejected internal_error)
+      ~w(invalid_state not_found forbidden invalid_cwd invalid_parameters no_node account_limit platform_not_enabled allowance_exhausted rate_limited account_busy sandbox_busy invalid_command stdin_not_attached stdin_closed stdin_offset_mismatch locked no_lifetime command_id_taken fleet_busy host_busy_ci host_busy_full host_busy_no_grant host_not_connected host_replaced archive_unavailable node_not_connected node_disconnected node_timeout snapshot_not_saved devices_unsupported ports_unsupported invalid_port connection_gone device_not_booted device_not_found app_not_found input_unavailable element_not_found device_not_deletable invalid_input simulator_failed repository_not_connected no_repository_setup snapshot_build_in_progress invalid_request node_rejected internal_error)
 
   defp capacity_wait_ms,
     do: :tuist |> Application.get_env(__MODULE__, []) |> Keyword.get(:capacity_wait_ms, @capacity_wait_ms)

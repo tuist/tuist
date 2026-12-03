@@ -7,7 +7,17 @@ defmodule Tuist.MCP.Components.Tools.SandboxTools do
   alias Tuist.Sandboxes.Query
 
   # The device actions run fixed commands in the guest.
-  @guest_actions [:devices, :boot_device, :launch_app, :open_url, :device_input, :device_ui, :screenshot]
+  @guest_actions [
+    :devices,
+    :create_device,
+    :boot_device,
+    :launch_app,
+    :open_url,
+    :device_input,
+    :device_ui,
+    :screenshot,
+    :delete_device
+  ]
 
   # Snapshot builds keep setup-script output, which can hold secrets: only
   # account administrators read them, as in the HTTP API. Starting a build
@@ -355,6 +365,42 @@ defmodule Tuist.MCP.Components.Tools.ListSandboxDevices do
       "List a sandbox's available devices with their `id`, `name`, `platform` (such as `ios`), `runtime` (such as `iOS 27.2`) and `state` (`Booted`, `Shutdown`). Today these are the iOS and other Apple simulators of a macOS sandbox; Android emulators are not supported yet, and a Linux sandbox answers `devices_unsupported`. Resumes a paused sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
 
   def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:devices, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateSandboxDevice do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_sandbox_device",
+    title: "Create Sandbox Device",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_device)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_device))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create a new device in a sandbox and boot it, waiting up to 60 seconds: `device` names its type, such as `iPhone 18 Pro`. A copy of one the image prepared boots in about 5 seconds, any other in about 30. Pass `session`, a stable name for your agent session, to keep the device apart from other sessions on the same Mac, and pass the same `session` to the other device tools. Returns the device; drive it by its `id`. Delete it with `delete_sandbox_device` when done. Today the device is an iOS simulator on a macOS sandbox. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_device, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.DeleteSandboxDevice do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "delete_sandbox_device",
+    title: "Delete Sandbox Device",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:delete_device)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:delete_device))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Shut down and delete a device `create_sandbox_device` made, by its `id`, with the same `session`. The devices that came with the sandbox's image are never deleted. Requires an account member, or an administrator for a sandbox that serves an integration (an agent environment or Amp Orb)."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_device, conn, args)
 end
 
 defmodule Tuist.MCP.Components.Tools.BootSandboxDevice do

@@ -10,7 +10,9 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
   alias Tuist.MCP.Components.Tools.ArchiveSandbox
   alias Tuist.MCP.Components.Tools.BootSandboxDevice
   alias Tuist.MCP.Components.Tools.CreateSandbox
+  alias Tuist.MCP.Components.Tools.CreateSandboxDevice
   alias Tuist.MCP.Components.Tools.DeleteSandbox
+  alias Tuist.MCP.Components.Tools.DeleteSandboxDevice
   alias Tuist.MCP.Components.Tools.GetRepositorySnapshotBuild
   alias Tuist.MCP.Components.Tools.GetSandbox
   alias Tuist.MCP.Components.Tools.GetSandboxAnalytics
@@ -425,6 +427,54 @@ defmodule Tuist.MCP.Components.Tools.SandboxToolsTest do
 
       assert log =~ "mcp device_input type"
       refute log =~ "hunter2-password"
+    end
+
+    test "a session's devices are created, driven and deleted in its own set", %{conn: conn, args: args} do
+      udid = "7D2C1E40-5A3B-4C6D-8E9F-0A1B2C3D4E5F"
+      args = Map.put(args, "session", "T-0192abc")
+
+      devices = %{
+        "devices" => %{
+          "com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [
+            %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted", "isAvailable" => true}
+          ]
+        }
+      }
+
+      expect(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        assert opts[:env] == %{"TUIST_DEVICE" => "iPhone 18 Pro", "TUIST_SESSION" => "T-0192abc"}
+        {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+      end)
+
+      assert %{"structuredContent" => %{"id" => ^udid, "name" => "iPhone 18 Pro", "state" => "Booted"}} =
+               CreateSandboxDevice.call(conn, Map.put(args, "device", "iPhone 18 Pro"))
+
+      # Every device tool carries the session to its script.
+      expect(Sandboxes, :exec, fn _sandbox, _cmd, opts ->
+        assert opts[:env]["TUIST_SESSION"] == "T-0192abc"
+        {:ok, %{exit_code: 0, stdout: udid, stderr: ""}}
+      end)
+
+      SendSandboxDeviceInput.call(conn, Map.merge(args, %{"input" => "key", "key" => 40}))
+
+      expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 0, stdout: "", stderr: ""}} end)
+
+      assert %{"structuredContent" => %{"id" => ^udid, "deleted" => true}} =
+               DeleteSandboxDevice.call(conn, Map.put(args, "device", udid))
+
+      # A device the image brought is not deleted.
+      expect(Sandboxes, :exec, fn _sandbox, _cmd, _opts -> {:ok, %{exit_code: 9, stdout: "", stderr: ""}} end)
+
+      assert %{"isError" => true, "content" => [%{"text" => "code: device_not_deletable\n" <> _}]} =
+               DeleteSandboxDevice.call(conn, Map.delete(Map.put(args, "device", udid), "session"))
+    end
+
+    test "a session that could name a path is refused before anything runs", %{conn: conn, args: args} do
+      reject(Sandboxes, :exec, 3)
+
+      for session <- ["..", "../runner", "a/b", ".hidden", "x y", String.duplicate("a", 65)] do
+        assert %{"isError" => true} = ListSandboxDevices.call(conn, Map.put(args, "session", session))
+      end
     end
 
     test "a Linux sandbox answers devices_unsupported without running anything", %{conn: conn, account: account} do
