@@ -3,10 +3,12 @@
 //! repository, machine or model.
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use tuist_oauth::{Pkce, endpoint};
+use tuist_oauth::endpoint;
 use url::Url;
 
-use crate::client::{NOT_FOUND, Result, is_uuid, segment, successful, text};
+use crate::request::{
+    NOT_FOUND, Result, Transport, is_uuid, new_request_id, segment, successful, text,
+};
 
 /// The server refuses a thread on a runner that hasn't polled in the last
 /// minute, rather than leaving every tool call to time out.
@@ -18,14 +20,6 @@ const NOT_WORKING: &str = "This thread already finished, so there's nothing to w
 // The server answers 404 when threads are off for the user (the `code` flag)
 // or it predates them.
 pub const THREADS_UNAVAILABLE: &str = "Threads aren't enabled for this account or server";
-
-/// Sends authorized requests for the signed-in person. The mobile client
-/// implements it with its vault and native host; GPUI with its desktop session.
-pub trait Transport {
-    /// Sends `body` as JSON with the session's bearer token, and returns the
-    /// response status and its parsed JSON body (null when empty or invalid).
-    fn send(&mut self, method: &str, url: Url, body: Option<Value>) -> Result<(u64, Value)>;
-}
 
 /// Thread-specific cache and navigation policy, registered with the shared engine.
 pub(crate) struct Sync;
@@ -149,6 +143,16 @@ impl crate::sync::Feature for Sync {
 #[derive(Default)]
 pub struct Threads {
     pending: Option<(String, String)>,
+}
+
+/// Whether `operation` is sent under a retry key (`Threads::request_key`): the
+/// caller picks the key before the request and replays a lost answer under it,
+/// so the server applies the write once. The one list of such operations.
+pub(crate) fn keyed_write(operation: &str) -> bool {
+    matches!(
+        operation,
+        "start_thread" | "send_message" | "answer_question" | "ship_prompt"
+    )
 }
 
 impl Threads {
@@ -1006,30 +1010,6 @@ fn attachments(args: &Value) -> Result<Vec<Value>> {
         }
     }
     Ok(files.clone())
-}
-
-/// A random version 4 UUID, which the server requires for idempotency keys.
-pub(crate) fn new_request_id() -> String {
-    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    const HEX: &[u8] = b"0123456789abcdef";
-    // Each base64url character of the verifier carries six random bits; keep four.
-    let mut digits: Vec<u8> = Pkce::generate()
-        .verifier
-        .bytes()
-        .take(32)
-        .map(|b| ALPHABET.iter().position(|a| *a == b).unwrap_or(0) as u8 & 15)
-        .collect();
-    digits[12] = 4;
-    digits[16] = 8 | (digits[16] & 3);
-    let hex: String = digits.iter().map(|d| HEX[*d as usize] as char).collect();
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    )
 }
 
 /// The runner a new thread runs on: absent for Tuist's own sandbox.

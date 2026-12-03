@@ -6,8 +6,7 @@ use serde_json::{Value, json};
 use tuist_oauth::endpoint;
 use url::Url;
 
-use crate::client::{NOT_FOUND, Result, segment, successful, text};
-use crate::threads::{Transport, new_request_id};
+use crate::request::{NOT_FOUND, Result, Transport, new_request_id, segment, successful, text};
 
 const NAME_TAKEN: &str = "A lounge with this name already exists";
 

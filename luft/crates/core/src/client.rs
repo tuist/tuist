@@ -8,12 +8,12 @@ use tuist_oauth::{LUFT_CLIENT_ID, Pkce, Provider, authorization_url, endpoint};
 use url::Url;
 use web_time::{SystemTime, UNIX_EPOCH};
 
+use crate::request::{BUSY, NOT_FOUND, Result, Transport, is_uuid, segment, successful, text};
 use crate::store::{self, OFFLINE, Store};
-use crate::threads::{Threads, Transport};
+use crate::threads::Threads;
 use crate::updates;
 
 const CALLBACK: &str = "luft://oauth-callback";
-pub(crate) type Result<T> = std::result::Result<T, &'static str>;
 
 /// Called synchronously, on the caller's background thread, never reentrantly.
 /// Errors are deliberately opaque; host/server text must not leak credentials.
@@ -880,11 +880,7 @@ impl MobileClient {
         {
             return Err("The owner must authorize future messages with their current sign-in");
         }
-        if matches!(
-            op,
-            "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-        ) && args.get("request_id").is_none()
-        {
+        if crate::threads::keyed_write(op) && args.get("request_id").is_none() {
             let server = server_url(&self.vault.profiles[index].server)?;
             args["request_id"] = json!(self.threads.request_key(&server, &account, op, &args)?);
         }
@@ -921,10 +917,7 @@ impl MobileClient {
             (Ok(view), _) => {
                 // Polls must not forget a lost answer's retry key while the
                 // person is still looking at the pending question.
-                if matches!(
-                    op,
-                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-                ) {
+                if crate::threads::keyed_write(op) {
                     self.threads.settle();
                 }
                 Ok(view)
@@ -933,10 +926,7 @@ impl MobileClient {
             // disk, a database from a newer build) mustn't turn that into an error.
             (Err(error), Ok(mut data)) => {
                 log(host, &format!("store: {error}"));
-                if matches!(
-                    op,
-                    "start_thread" | "send_message" | "answer_question" | "ship_prompt"
-                ) {
+                if crate::threads::keyed_write(op) {
                     self.threads.settle();
                 }
                 data["freshness"] = json!({"state": "live"});
@@ -2101,22 +2091,9 @@ fn http(
     Ok((status, data))
 }
 
-pub(crate) const NOT_FOUND: &str = "Resource not found or server unsupported";
 const UNSUPPORTED_SERVER: &str =
     "This server doesn't support signing in from Luft; ask your administrator to update it";
-const BUSY: &str = "The thread is busy; try again when it finishes";
-const REFUSED: &str = "The server refused the request";
 const RUNNER_NEEDS_NETWORK: &str = "Connect to the internet to start a thread on a runner";
-pub(crate) fn successful((status, data): (u64, Value)) -> Result<Value> {
-    match status {
-        200..=299 => Ok(data),
-        400 | 422 => Err(REFUSED),
-        401 | 403 => Err("Access denied"),
-        404 => Err(NOT_FOUND),
-        409 => Err(BUSY),
-        _ => Err("Server request failed"),
-    }
-}
 
 /// Whether a queued write that failed with `error` may succeed later, so the
 /// flush stops and keeps it, rather than marking it failed. Only answers that
@@ -2159,30 +2136,6 @@ fn form(pairs: &[(&str, &str)]) -> String {
     url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(pairs.iter().copied())
         .finish()
-}
-pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
-    v.get(key)
-        .and_then(Value::as_str)
-        .filter(|v| !v.trim().is_empty())
-        .ok_or("Missing required argument")
-}
-/// A lowercase hyphenated UUID, as the server's installation IDs are.
-pub(crate) fn is_uuid(v: &str) -> bool {
-    v.len() == 36
-        && v.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-            }
-        })
-}
-pub(crate) fn segment(v: &str) -> bool {
-    !v.is_empty()
-        && v != "."
-        && v != ".."
-        && v.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 
 fn validate_filters(data: &Value, args: &Value) -> Result<()> {

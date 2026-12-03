@@ -1,5 +1,5 @@
 //! Feature-registered read synchronization. The engine owns scheduling, not schemas.
-use crate::{Transport, client::Result, navigation::Navigation, store::Store};
+use crate::{Transport, navigation::Navigation, request::Result, store::Store};
 use serde_json::Value;
 use std::{
     collections::HashSet,

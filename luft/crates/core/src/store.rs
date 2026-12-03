@@ -23,8 +23,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::client::{Result, segment};
-use crate::threads::new_request_id;
+use crate::request::{Result, new_request_id, segment};
 
 /// The error for a request that couldn't reach the server: the host reported
 /// no connectivity (`{"error":"offline"}`). Other host failures, such as a bad
