@@ -70,7 +70,11 @@ if [[ ! -f "$image" ]]; then
   # is not a multiple of them, which most decimal GB sizes are not (70 GB is not).
   truncate -s "$((size_gb * 1000000000 / 1048576 * 1048576))" "$image.new"
   chmod 600 "$image.new"
-  new_loop=$(losetup --find --show --direct-io=on "$image.new")
+  # 4 KiB loop blocks: with the default 512, direct I/O through the loop to
+  # XFS on md cut sequential writes to about 1 GB/s and added ~25 µs to each
+  # 4 KiB read on a runner (2026-12-03), with or without LUKS on top. With
+  # 4096, LUKS matched the same loop unencrypted.
+  new_loop=$(losetup --find --show --direct-io=on --sector-size 4096 "$image.new")
   # The key is already uniformly random, so PBKDF2 at 1000 iterations, as Kura's volumes.
   key | cryptsetup luksFormat -q --type luks2 --pbkdf pbkdf2 --pbkdf-force-iterations 1000 \
     --cipher aes-xts-plain64 --key-size 512 --sector-size 4096 --key-file - "$new_loop"
@@ -85,7 +89,7 @@ if [[ ! -f "$image" ]]; then
 fi
 
 loop=$(backing_loop)
-[[ -n "$loop" ]] || loop=$(losetup --find --show --direct-io=on "$image")
+[[ -n "$loop" ]] || loop=$(losetup --find --show --direct-io=on --sector-size 4096 "$image")
 cryptsetup isLuks "$loop" || { echo 'Backing file is not a LUKS volume; refusing to touch it.' >&2; exit 1; }
 # Discards pass through dm-crypt and the loop device, which punches them out of
 # the backing file. They reveal which blocks are free, never their contents.

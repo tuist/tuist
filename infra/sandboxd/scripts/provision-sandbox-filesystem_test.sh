@@ -71,7 +71,8 @@ grep -q '^mkfs.xfs -q -K -m reflink=1 /dev/mapper/tuist-sandboxes-new$' "$scratc
 grep -q "^truncate -s [0-9]* $root.img.new\$" "$scratch/calls"
 ! grep -q '^fallocate ' "$scratch/calls"
 grep -q "^cryptsetup open --allow-discards --key-file - /dev/loop7 tuist-sandboxes\$" "$scratch/calls"
-grep -q '^losetup --find --show --direct-io=on ' "$scratch/calls"
+grep -q '^losetup --find --show --direct-io=on --sector-size 4096 ' "$scratch/calls"
+! grep -q '^losetup --find --show --direct-io=on /' "$scratch/calls"
 grep -q "^mount -t xfs -o nodev,nosuid,noatime,discard /dev/mapper/tuist-sandboxes $root\$" "$scratch/calls"
 # The key reached cryptsetup on stdin as 32 raw bytes, never in argv.
 [[ $(stat -c %s "$scratch/state/luks-key") == 32 ]]
