@@ -456,6 +456,48 @@ defmodule Tuist.Kura.ReconcilerTest do
     assert :ok = Reconciler.reconcile()
   end
 
+  test "rotates its batch, so a server past it still has its moved claim applied" do
+    {account, server, deployment} = create_server()
+    {:ok, server} = Kura.activate_server(server, deployment.image_tag)
+    mark_deployment_succeeded(deployment)
+
+    server = server |> Ecto.Changeset.change(storage_claim_size: "256Gi") |> Repo.update!()
+    {:ok, live_revision} = Provisioner.manifest_revision(%{server | account: account})
+    server = server |> Ecto.Changeset.change(storage_claim_size: "512Gi") |> Repo.update!()
+
+    # A full batch of converged servers, every one older than the resized row
+    # and none of which writes anything when projected.
+    older = DateTime.add(DateTime.utc_now(), -3600, :second)
+
+    Repo.insert_all(
+      Server,
+      for i <- 1..200 do
+        %{
+          id: Ecto.UUID.generate(),
+          account_id: account.id,
+          region: "filler-#{i}",
+          status: :active,
+          provisioner_node_ref: "older-#{Ecto.UUID.generate()}",
+          inserted_at: older,
+          updated_at: older
+        }
+      end
+    )
+
+    stub(Provisioner, :current_image_tag, fn _ -> {:ok, deployment.image_tag} end)
+    stub(Provisioner, :current_manifest_revision, fn _ -> {:ok, live_revision} end)
+
+    expect(Provisioner, :rollout, fn %Server{id: id, storage_claim_size: claim}, _inputs ->
+      assert id == server.id
+      assert claim == "512Gi"
+      :ok
+    end)
+
+    # The first tick spends the batch on the older rows; the second reaches it.
+    assert :ok = Reconciler.reconcile()
+    assert :ok = Reconciler.reconcile()
+  end
+
   test "already-renamed endpoints stay put until per-account migration is enabled" do
     {original, server, deployment} = create_server()
     {:ok, server} = Kura.activate_server(server, deployment.image_tag)

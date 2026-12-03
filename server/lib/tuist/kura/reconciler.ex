@@ -663,9 +663,14 @@ defmodule Tuist.Kura.Reconciler do
       # updated_at must stay at its promotion time to clock the drain window.
       |> where([s], s.move_phase == :none)
 
+    # Least recently projected first, so the batch rotates through every
+    # server. Ordering by `updated_at` starved the rows past it: a converged
+    # server writes nothing, so the same oldest rows won every tick, and a row
+    # whose claim was just resized, which moves its `updated_at` to the front,
+    # never reached the cluster. A row set back to nil goes first.
     batch =
       present_intent
-      |> order_by([s], asc: s.updated_at, asc: s.id)
+      |> order_by([s], asc_nulls_first: s.reconciled_at, asc: s.updated_at, asc: s.id)
       |> limit(^@reconcile_batch_size)
       |> Repo.all()
 
@@ -688,6 +693,11 @@ defmodule Tuist.Kura.Reconciler do
     servers
     |> Enum.reject(&MapSet.member?(handled_server_ids, &1.id))
     |> Enum.each(&project_server(&1, Map.get(latest, &1.id)))
+
+    # One write for the whole batch, and not through `updated_at`, which other
+    # passes read as the time a row last changed.
+    server_ids = Enum.map(servers, & &1.id)
+    Repo.update_all(where(Server, [s], s.id in ^server_ids), set: [reconciled_at: now()])
 
     :ok
   end
