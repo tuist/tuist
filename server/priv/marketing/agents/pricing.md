@@ -14,7 +14,7 @@ Seat-based plans, annual billing discounts, and discounts for non-profits and op
 
 The tables below show standard public pricing, not an account-specific quote. Existing contracts, legacy billing arrangements and discounts can differ; check your account's billing settings for the terms that apply to you.
 
-- **Feature usage**: meters cache egress and cache requests (downloads across the module, Xcode, Gradle, and Bazel caches; uploads and storage are free) and passing test cases reported to Test Insights. Usage from Tuist Runners is counted differently. Selective testing is listed as unlimited.
+- **Feature usage**: meters cache egress and cache requests (downloads across the module, Xcode, Gradle, and Bazel caches, measured as the bytes sent over the network, so compressed downloads count at their compressed size; uploads and storage are free) and passing test cases reported to Test Insights. Usage from Tuist Runners is counted differently. Selective testing is listed as unlimited.
 - **Compute**: one [compute rate table](/pricing#compute) covers runners and remote execution, with the same Linux rates for equivalent CPU and memory. macOS rates apply to runners only. Runners are billed per minute of CI job time.
 - **Remote execution**: uses the shared [Linux compute rates](/pricing#compute) and the same project cache. The account Usage page keeps remote execution and runner usage separate.
 - **Listed as included without metering**: generated projects, previews, the Swift package registry, build insights, and bundle insights.
