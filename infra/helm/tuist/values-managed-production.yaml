@@ -411,10 +411,13 @@ server:
       value: >-
         {"keys":[{"use":"sig","kty":"RSA","kid":"RlVpaMmFrqqIHY46_HT42inm4mfvqBKfwLVJiPCcl7g","alg":"RS256","n":"urnlzTgGSYHPHyc-sjXI7lzdx3ChfMpqUMpwuj1vgBMywpvdjFEKZ-5xWBBfS_GIna4q--YBau4zo21xFw0Jd-Ye8l4daXozFTwB1oOv-xOoIL7YITR8dtXsXzqeGIKx1rt90jE2vgvYQDBnkIf9ohgDIApbLICYGSAko5MfdypYhiO52KOxum8nB5dwIaKhr2-DiLQtFQbl__c6Uk2dFpW0_5u4d-uO6yspp5iVo54sc7XIlFNxPBlx2uVQZe8tvTH9Ipc_sovDjMfoKH7g0fG14q6xQU5CkQD1pNS__6J3xFvFYQEp3wXu4i_Rin65EI9GvNKtbZkH-sQ5e8jzLw","e":"AQAB"}]}
 
+  # At 5 the HPA sat at its maximum while CPU ran at ~135% of target, and the
+  # busiest replica exhausted its Repo pool (2026-12-01 to 12-03). md-0 in
+  # infra/k8s/clusters/workloads/production/cluster.yaml is sized for 7.
   autoscaling:
     enabled: true
     minReplicas: 2
-    maxReplicas: 5
+    maxReplicas: 7
     targetCPUUtilizationPercentage: 70
     targetMemoryUtilizationPercentage: 80
 
@@ -461,26 +464,31 @@ server:
   eventsGrpc:
     enabled: true
 
-  # Full prod resource envelope — sized against the ccx23 worker.
+  # Full prod resource envelope — sized against the ccx23 worker. Replicas
+  # steadily use 1–1.3 cores; a 1 CPU request let the scheduler overpack a
+  # node until two starved replicas exhausted their Repo pools (2026-12-01).
   resources:
     requests:
-      cpu: "1000m"
+      cpu: "1500m"
       memory: "2Gi"
     limits:
       cpu: "3000m"
       memory: "4Gi"
 
-  # Pod anti-affinity so the two replicas never land on the same worker.
-  # With 2 × ccx23 workers this gives us a replica per node.
+  # Never run two replicas of the same revision on one worker: replicas
+  # sharing a node starved each other's CPU. matchLabelKeys scopes the rule
+  # to the pod's ReplicaSet, so a rollout's surge pod may still share a node
+  # with an old-revision pod instead of staying Pending. Keep the HPA
+  # maximum at or below the md-0 node count.
   affinity:
     podAntiAffinity:
-      preferredDuringSchedulingIgnoredDuringExecution:
-        - weight: 100
-          podAffinityTerm:
-            labelSelector:
-              matchLabels:
-                app.kubernetes.io/component: server
-            topologyKey: kubernetes.io/hostname
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: server
+          matchLabelKeys:
+            - pod-template-hash
+          topologyKey: kubernetes.io/hostname
 
   # Keep server pods on the dedicated-vCPU general pool. Without this the
   # scheduler could place a server replica on the cpx51 processor pool
