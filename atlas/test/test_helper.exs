@@ -1,3 +1,4 @@
+Mimic.copy(Atlas.GTM.AdSpend.Config, type_check: true)
 Mimic.copy(Lumis, type_check: true)
 Mimic.copy(Javex, type_check: true)
 Mimic.copy(Atlas.Automations.Plan, type_check: true)

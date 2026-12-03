@@ -20,6 +20,7 @@ alias Atlas.Finance.Workers.CategorizeTransactions
 alias Atlas.Finance.Workers.ScheduleSourceSyncs
 alias Atlas.Granola.Workers.SyncNotes
 alias Atlas.GTM.Workers.ResumeStalledDeliveries
+alias Atlas.GTM.Workers.SyncAdSpend
 alias Atlas.GTM.Workers.SyncSocialPosts
 alias Atlas.Letters.Workers.ScheduleDeliveryChecks
 alias Atlas.Licenses.RateLimiter
@@ -120,6 +121,8 @@ config :atlas, Oban,
        {"*/15 * * * *", ResumeStalledDeliveries},
        # Reads connected X accounts' posts and stores one metrics snapshot a day.
        {"10 5 * * *", SyncSocialPosts},
+       # Reads the last week of ChatGPT ads spend per ad; recent days settle late.
+       {"40 */6 * * *", SyncAdSpend},
        # Deletes document rows and reserved storage objects for uploads the
        # client never finalized.
        {"*/15 * * * *", ExpirePendingUploads},

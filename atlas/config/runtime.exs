@@ -361,6 +361,12 @@ if stripe_api_key = System.get_env("STRIPE_API_KEY") do
   config :atlas, :stripe, api_key: stripe_api_key
 end
 
+# OpenAI Advertiser API key (account-scoped) for the daily ChatGPT ads spend
+# sync. Optional; the sync is a no-op when unset.
+if openai_ads_api_key = System.get_env("OPENAI_ADS_API_KEY") do
+  config :atlas, :openai_ads, api_key: openai_ads_api_key
+end
+
 qonto_source =
   cond do
     access_token = System.get_env("QONTO_ACCESS_TOKEN") ->

@@ -3,6 +3,7 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnelTest do
 
   import Mimic
 
+  alias Atlas.GTM.AdSpendDay
   alias Atlas.MCP.Tools.GetTuistAcquisitionFunnel
   alias Atlas.TuistAcquisition
   alias Atlas.TuistServer
@@ -12,6 +13,26 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnelTest do
 
   test "returns the funnel for a range and source as JSON" do
     stub(TuistServer, :configured?, fn -> true end)
+
+    for {ad, day, campaign, spend} <- [
+          {"image", ~D[2026-09-01], "hub", "40.00"},
+          {"image", ~D[2026-09-02], "hub", "5.00"},
+          {"image", ~D[2026-09-03], "hub", "100.00"},
+          {"other", ~D[2026-09-02], "brand", "70.00"}
+        ] do
+      Atlas.Repo.insert!(%AdSpendDay{
+        platform: "chatgpt",
+        ad_id: "#{campaign}-#{ad}",
+        campaign_id: campaign,
+        ad_name: ad,
+        day: day,
+        campaign_name: campaign,
+        impressions: 100,
+        clicks: 10,
+        spend: Decimal.new(spend),
+        currency: "EUR"
+      })
+    end
 
     expect(TuistAcquisition, :funnel, fn {~D[2026-09-01], ~D[2026-09-02]}, opts ->
       assert opts[:source] == "chatgpt.com"
@@ -77,6 +98,14 @@ defmodule Atlas.MCP.Tools.GetTuistAcquisitionFunnelTest do
              "attributed_signups" => 2,
              "customers" => 1
            }
+
+    assert %{
+             "spend" => 45.0,
+             "clicks" => 20,
+             "cost_per_landing" => 1.5,
+             "cost_per_signup" => 15.0,
+             "ads" => [%{"ad" => "image", "currency" => "EUR"}]
+           } = result["spend"]
   end
 
   test "rejects an inverted or missing range" do
