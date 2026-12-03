@@ -235,14 +235,14 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
     CoverageFixtures.seed_history(account, [CoverageFixtures.commit("q1", [], 0)])
     listing(account, "q1", "a", "lock-1")
 
+    {:ok, inserts} = Agent.start_link(fn -> [] end)
+
     Mimic.stub(Tuist.IngestRepo, :query!, fn sql, params, opts ->
       result = Mimic.call_original(Tuist.IngestRepo, :query!, [sql, params, opts])
       patterns? = String.starts_with?(sql, "INSERT INTO test_impact_line_patterns")
-      if patterns?, do: Process.put(:pattern_inserts, [params | Process.get(:pattern_inserts, [])])
+      first? = patterns? and Agent.get_and_update(inserts, &{&1 == [], [params | &1]})
 
-      if patterns? and Process.get(:quorum) == nil do
-        Process.put(:quorum, :unconfirmed)
-
+      if first? do
         raise Ch.Error,
           code: 319,
           message: "Unknown quorum status. Reason: Timeout while waiting for quorum. (UNKNOWN_STATUS_OF_INSERT)"
@@ -252,8 +252,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
     end)
 
     run = run(project, account, "q1", "a")
-    assert Process.get(:quorum) == :unconfirmed
-    assert [body, body] = Process.get(:pattern_inserts)
+    assert [body, body] = Agent.get(inserts, & &1)
 
     %{rows: [[confirmations, line_sets, patterns, numbers, distinct]]} =
       Tuist.IngestRepo.query!(
