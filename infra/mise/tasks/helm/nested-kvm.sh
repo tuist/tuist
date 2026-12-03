@@ -46,12 +46,18 @@ for env in staging canary production; do
   # kernel memory and virtiofsd's page cache grow with it: at 3584Mi a full
   # 64 GiB guest was OOM-killed. Each exclusive pool runs under its own
   # RuntimeClass whose podFixed adds 4% of the budget, rounded up to 256 MiB;
-  # shared-CPU Pods keep kata-qemu's.
+  # shared-CPU Pods keep kata-qemu's. A pool with a smaller guest base
+  # (kataPodFixedMemory) gets a kata-qemu-<size>-f<MiB> class with that podFixed.
   jq -e '([.[]|select(.kind == "RuntimeClass")|{key: .metadata.name, value: .overhead.podFixed.memory}]|from_entries) as $rc |
     $rc["kata-qemu"] == "3584Mi" and
     ([.[]|select(.kind == "RunnerPool" and .spec.exclusiveCPUs == true)] | length > 0 and all(.[];
       .spec.runtimeClass != "kata-qemu" and
-      $rc[.spec.runtimeClass] == "\(3584 + ((((.spec.podMemoryMB * 4 / 100 | floor) + 255) / 256 | floor) * 256))Mi"))' "$work/exclusive.json" >/dev/null
+      if (.spec.runtimeClass | test("-f[0-9]+$")) then
+        (.metadata.annotations["io.katacontainers.config.hypervisor.default_memory"] != null and
+          $rc[.spec.runtimeClass] == "\(.spec.runtimeClass | capture("-f(?<mib>[0-9]+)$").mib)Mi")
+      else
+        $rc[.spec.runtimeClass] == "\(3584 + ((((.spec.podMemoryMB * 4 / 100 | floor) + 255) / 256 | floor) * 256))Mi"
+      end))' "$work/exclusive.json" >/dev/null
   # With the NRI plugin, exclusive-CPU pools keep KVM without the device plugin.
   render --set runnersFleetLinux.nestedVirtualization.nri.enabled=true \
     --set runnersFleetLinux.exclusiveCPUs.defaultEnabled=true \
