@@ -68,10 +68,12 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   @write_timeout to_timeout(minute: 5)
   # Evidence rows a write reads at once. A run's writes go one part of its
   # suites at a time, so a statement's memory stays bounded however many
-  # tests the run holds: its file sets' aggregation grows with the part, and
-  # a 16,000-test run's 790,000 rows in one statement asked for a 3.65 GiB
-  # allocation.
-  @rows_per_part Application.compile_env(:tuist, [__MODULE__, :rows_per_part], 25_000)
+  # tests the run holds: its file sets grow with the part, about 155 MiB for
+  # 400,000 rows. Each part costs a statement per table, so fewer, larger
+  # parts write a large run faster.
+  @rows_per_part Application.compile_env(:tuist, [__MODULE__, :rows_per_part], 400_000)
+  # Past every suite key: the last part's end.
+  @last_suite "\u{10FFFF}"
 
   @doc "How many versions of each test the decision matches, newest first."
   def versions_per_test, do: @versions_per_test
@@ -109,8 +111,10 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         epoch |> Date.add(7 + @retention_days) |> DateTime.new!(~T[00:00:00], "Etc/UTC") |> DateTime.to_unix()
     }
 
-    params = Map.put(params, :parts, parts(params))
-    for part <- 0..(params.parts - 1), do: record_part(project.id, Map.put(params, :part, part))
+    write_paths(project.id, params)
+
+    for {low, high} <- parts(params),
+        do: record_part(project.id, Map.merge(params, %{part_low: low, part_high: high}))
 
     prune(params)
   rescue
@@ -119,26 +123,38 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       :error
   end
 
-  # How many parts of its suites the run's evidence is written in
-  # (`suite_part_sql/1`), each reading about `@rows_per_part` evidence rows.
+  # The parts of its suites the run's evidence is written in, each a range
+  # of suite keys `[low, high)` holding about `@rows_per_part` evidence rows
+  # (`suite_part_sql/1`). A range of the evidence's sorting key, unlike a
+  # hash of it, reads only its own rows: every part would otherwise read the
+  # whole run.
   defp parts(params) do
-    %{rows: [[rows]]} =
-      IngestRepo.query!(
+    %{rows: suites} =
+      query!(
         """
-        SELECT count() FROM coverage_files
+        SELECT #{evidence_suite_sql()} AS suite, count() FROM coverage_files
         WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)} AND scope_kind IN ('test', 'suite')
+        GROUP BY suite ORDER BY suite
         """,
-        params,
-        settings: @settings
+        params
       )
 
-    max(div(rows + @rows_per_part - 1, @rows_per_part), 1)
+    {bounds, _rows} =
+      Enum.reduce(suites, {[], 0}, fn [suite, rows], {bounds, size} ->
+        if size > 0 and size + rows > @rows_per_part, do: {[suite | bounds], rows}, else: {bounds, size + rows}
+      end)
+
+    bounds = Enum.reverse(bounds)
+    Enum.zip(["" | bounds], bounds ++ [@last_suite])
   end
 
   # Whether the suite whose module and suite `key` joins falls in the part
   # being written. A test, its suite's setup and its suite's test files all
-  # share their suite, so a test's whole file set is in one part.
-  defp suite_part_sql(key), do: "cityHash64(#{key}) % {parts:UInt32} = {part:UInt32}"
+  # share their suite, so a test's whole file set is in one part: a test's
+  # key, its suite's followed by `\x1F` and its name, sorts after its
+  # suite's and before the next suite's. On the evidence, `key` is
+  # `scope_id`, which its sorting key reads by range.
+  defp suite_part_sql(key), do: "#{key} >= {part_low:String} AND #{key} < {part_high:String}"
 
   # The suite key of an evidence row, `test` (module, suite, name) or
   # `suite` (module, suite).
@@ -151,13 +167,17 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     # whatever files the failing run executed: one that stopped early or
     # took an error path has a file set of its own, and an older version
     # would otherwise still match and skip it. Before the versions, so it
-    # only counts against versions stored before this run.
+    # only counts against versions stored before this run. A pass carries
+    # the line sets its test and its suite's setup ran, which coverage carry
+    # adds for a test skipped on it.
     execute!(
       """
       INSERT INTO test_evidence_confirmations
         (project_id, scope, test_case_id, fileset_id, state_digest, commit_sha, status, test_run_id, epoch,
          test_line_set, suite_line_set, recorded_at)
-      WITH #{keyed_sql()}
+      WITH #{keyed_sql()},
+      #{line_report_sql()},
+      #{scope_sets_sql()}
       SELECT {project_id:Int64}, {scope:UInt64}, test_case_id, fileset_id, state_digest, {commit_sha:String}, 'failed',
         {run_id:UUID}, {epoch:Date}, 0, 0, {recorded_at:DateTime64(6)}
       FROM test_evidence_versions FINAL
@@ -165,19 +185,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         AND test_case_id IN (SELECT test_case_id FROM cases WHERE failed OR flaky)
       ORDER BY created_at DESC, fileset_id, state_digest
       LIMIT {versions:UInt32} BY test_case_id
-      """,
-      Map.put(params, :versions, @versions_per_test)
-    )
-
-    # A pass carries the line sets its test and its suite's setup ran, which
-    # coverage carry adds for a test skipped on it.
-    execute!(
-      """
-      INSERT INTO test_evidence_confirmations
-        (project_id, scope, test_case_id, fileset_id, state_digest, commit_sha, status, test_run_id, epoch,
-         test_line_set, suite_line_set, recorded_at)
-      WITH #{keyed_sql()},
-      #{scope_sets_sql()}
+      UNION ALL
       SELECT {project_id:Int64}, {scope:UInt64}, k.test_case_id, k.fileset_id, k.state_digest, {commit_sha:String},
         k.status, {run_id:UUID}, {epoch:Date}, ts.line_set, ss.line_set, {recorded_at:DateTime64(6)}
       FROM keyed AS k
@@ -187,7 +195,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
         ON ss.scope_id = concat(k.m, '\\x1F', k.s)
       WHERE k.missing = 0 AND k.status = 'passed'
       """,
-      params
+      Map.put(params, :versions, @versions_per_test)
     )
 
     # Every pass writes its version again, keeping when it was first seen,
@@ -273,18 +281,22 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   # week hasn't numbered, then the lines of the sets it doesn't hold, then the
   # sets. Path and pattern numbers are allocated one writer at a time per
   # project, so the sets written after read every pattern they name.
+  defp write_paths(project_id, params), do: numbering(project_id, fn -> execute!(line_paths_sql(), params) end)
+
   defp write_lines(project_id, params) do
+    numbering(project_id, fn -> execute!(line_patterns_sql(), params) end)
+    execute!(line_set_rows_sql(), params)
+  end
+
+  defp numbering(project_id, fun) do
     {:ok, _} =
       Repo.transaction(
         fn ->
           Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", ["test_impact_line_paths:#{project_id}"])
-          execute!(line_paths_sql(), params)
-          execute!(line_patterns_sql(), params)
+          fun.()
         end,
         timeout: 2 * @write_timeout
       )
-
-    execute!(line_set_rows_sql(), params)
   end
 
   defp line_paths_sql do
@@ -377,12 +389,8 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       SELECT scope_kind, scope_id, path, #{ranges_sql("lines")} AS ranges FROM (
         SELECT scope_kind, scope_id, path, arraySort(line_numbers) AS lines FROM coverage_files
         WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
-          AND scope_kind IN ('test', 'suite') AND #{suite_part_sql(evidence_suite_sql())}
-          AND path IN (
-            SELECT path FROM coverage_run_files
-            WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
-              AND (test_run_id, shard_index, inserted_at) IN (#{Coverage.pinned_reports_sql()})
-          )
+          AND scope_kind IN ('test', 'suite') AND #{suite_part_sql("scope_id")}
+          AND path IN (SELECT path FROM line_report)
       )
     ),
     scope_sets AS (
@@ -419,7 +427,7 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       SELECT scope_kind, scope_id, path FROM coverage_files
       WHERE project_id = {project_id:Int64} AND test_run_id IN {run_ids:Array(UUID)}
         AND scope_kind IN ('test', 'suite') AND path IN (SELECT path FROM report)
-        AND #{suite_part_sql(evidence_suite_sql())}
+        AND #{suite_part_sql("scope_id")}
     ),
     cases AS (
       SELECT assumeNotNull(test_case_id) AS test_case_id, any(module_name) AS m, any(suite_name) AS s, any(name) AS n,
@@ -451,13 +459,21 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
       LEFT JOIN suite_setup AS su ON su.suite_key = concat(c.m, '\\x1F', c.s)
       LEFT JOIN suite_test_files AS tf ON tf.suite_key = concat(c.m, '\\x1F', c.s)
     ),
+    report_maps AS (
+      SELECT CAST((groupArray(path), groupArray(blob)), 'Map(String, String)') AS blobs,
+        CAST((groupArray(path), groupArray(is_test)), 'Map(String, Bool)') AS tests
+      FROM report
+    ),
     keyed AS (
-      SELECT x.test_case_id AS test_case_id, any(x.m) AS m, any(x.s) AS s, any(x.n) AS n, any(x.status) AS status,
-        any(x.paths) AS paths, arraySort(groupArrayIf(x.p, r.is_test)) AS test_paths, cityHash64(any(x.paths)) AS fileset_id,
-        #{digest_sql("x.p", "r.blob")} AS state_digest, countIf(r.blob = '') AS missing
-      FROM (SELECT test_case_id, m, s, n, status, paths, arrayJoin(paths) AS p FROM sets WHERE status != 'none') AS x
-      LEFT JOIN report AS r ON r.path = x.p
-      GROUP BY x.test_case_id
+      SELECT test_case_id, m, s, n, status, paths, test_paths, cityHash64(paths) AS fileset_id,
+        #{array_digest_sql("pairs")} AS state_digest, countEqual(blobs, '') AS missing
+      FROM (
+        SELECT test_case_id, m, s, n, status, paths,
+          arrayMap(p -> (SELECT blobs FROM report_maps)[p], paths) AS blobs,
+          arrayFilter(p -> (SELECT tests FROM report_maps)[p], paths) AS test_paths,
+          arrayMap((p, b) -> cityHash64(p, b), paths, blobs) AS pairs
+        FROM sets WHERE status != 'none'
+      )
     )
     """
   end
@@ -492,6 +508,12 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
     pair = "cityHash64(#{path}, #{blob})"
     "cityHash64(groupBitXor(#{pair}), sum(#{pair}), count())"
   end
+
+  # `digest_sql/2` over an array of the pairs' hashes, `pairs`: a write
+  # digests each test's own file set, which a row per path would carry along
+  # whole.
+  defp array_digest_sql(pairs),
+    do: "cityHash64(arrayReduce('groupBitXor', #{pairs}), arraySum(#{pairs}), toUInt64(length(#{pairs})))"
 
   @doc """
   Each matched test's verdict, `{:passed | :failed, run_id}`, by test case
@@ -852,7 +874,10 @@ defmodule Tuist.TestImpactAnalysis.TestEvidence do
   defp status("passed"), do: :passed
   defp status("failed"), do: :failed
 
-  defp execute!(sql, params), do: IngestRepo.query!(sql, params, settings: @settings, timeout: @write_timeout)
+  # Parameters go in the request body (`Storage.query!/3`): the keys a large
+  # run's prune deletes outgrow the URL's limit.
+  defp execute!(sql, params), do: query!(sql, params, timeout: @write_timeout)
+  defp query!(sql, params, opts \\ []), do: Storage.query!(sql, params, [settings: @settings] ++ opts)
 
   defp utc(%DateTime{} = at), do: at
   defp utc(%NaiveDateTime{} = at), do: DateTime.from_naive!(at, "Etc/UTC")

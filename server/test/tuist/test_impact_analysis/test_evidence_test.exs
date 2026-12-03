@@ -225,6 +225,66 @@ defmodule Tuist.TestImpactAnalysis.TestEvidenceTest do
     assert {versions, orphaned, filesets} == {kept, 0, 1}
   end
 
+  test "writes a run split into parts with each test's whole file set" do
+    # Two suites of 11 tests, three evidence rows each, written in parts of
+    # 20 rows (config/test.exs): MathTests and MathTestsLong, whose key sorts
+    # right after MathTests' tests'. Each test keeps its own two sources and
+    # its suite's test file, never the other suite's.
+    account = AccountsFixtures.user_fixture(preload: [:account]).account
+    project = ProjectsFixtures.project_fixture(account_id: account.id)
+    CoverageFixtures.seed_history(account, [CoverageFixtures.commit("p1", [], 0)])
+    suites = ~w(MathTests MathTestsLong)
+    paths = for(i <- 0..21, do: "Sources/F#{i}.swift") ++ Enum.map(suites, &"Tests/#{&1}.swift")
+
+    tests =
+      for {suite, s} <- Enum.with_index(suites), i <- 0..10 do
+        %{suite: suite, name: "test#{i}()", files: [s * 11 + i, rem(s * 11 + i + 1, 22), 22 + s]}
+      end
+
+    CoverageFixtures.run_with_coverage(
+      project,
+      account,
+      Enum.map(paths, &CoverageFixtures.file(&1, [1], is_test: String.starts_with?(&1, "Tests/"))),
+      %{
+        git_commit_sha: "p1",
+        test_modules: [
+          %{
+            name: "AppTests",
+            status: "success",
+            duration: 1,
+            test_cases: Enum.map(tests, &%{name: &1.name, test_suite_name: &1.suite, status: "success", duration: 1})
+          }
+        ],
+        coverage_evidence: %{
+          paths: paths,
+          scopes:
+            Enum.map(
+              tests,
+              &%{kind: "test", module: "AppTests", suite: &1.suite, name: &1.name, files: &1.files, lines: [[1, 1]]}
+            )
+        }
+      }
+    )
+
+    %{rows: rows} =
+      Tuist.IngestRepo.query!(
+        """
+        SELECT r.suite_name, r.name, f.paths
+        FROM test_evidence_versions AS v
+        INNER JOIN (SELECT DISTINCT test_case_id, suite_name, name FROM test_case_runs WHERE project_id = {p:Int64}) AS r
+          ON r.test_case_id = v.test_case_id
+        INNER JOIN test_evidence_filesets AS f ON f.project_id = v.project_id AND f.fileset_id = v.fileset_id
+        WHERE v.project_id = {p:Int64}
+        """,
+        %{p: project.id}
+      )
+
+    assert Enum.sort(rows) ==
+             tests
+             |> Enum.map(&[&1.suite, &1.name, &1.files |> Enum.map(fn file -> Enum.at(paths, file) end) |> Enum.sort()])
+             |> Enum.sort()
+  end
+
   test "carries a test skipped this way from the checkpoint of the run that confirmed it",
        %{project: project, account: account} do
     listing(account, "c3", "a", "lock-1")
