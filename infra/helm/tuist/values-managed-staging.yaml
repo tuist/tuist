@@ -977,7 +977,6 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      # Carries the data-key init container's binary and tools.
       tag: sha-9ea21235a054
   # Qualifying sandbox encryption at rest on the one runners-linux node. The
   # volume is a sparse file on /data, which remote execution and CI share, so
@@ -985,6 +984,8 @@ sandboxes:
   encryptedData:
     enabled: true
     sizeGB: 72
+    # Rehearses production's rollout: only labeled nodes create the volume.
+    nodeLabel: tuist.dev/sandbox-data-encryption
   prebuildShapes: "16x16384"
   # Memory bursting prototype: measure how much memory guests return.
   balloonFreePageReporting: true

@@ -151,6 +151,7 @@ with new configuration (a Pod's environment cannot change).
 {{- $inPlace := and $vmm .Values.sandboxes.vmm.inPlaceUpgrades }}
 {{- $vmmImageTag := .Values.sandboxes.vmm.image.tag | default $imageTag }}
 {{- $encrypted := .Values.sandboxes.encryptedData.enabled }}
+{{- $dataKeyImageTag := .Values.sandboxes.encryptedData.image.tag | default $imageTag }}
 {{- $dataKeyPublic := .Values.sandboxes.encryptedData.keyServicePublicKey | default .Values.kuraVolumesCSI.keyServicePublicKey }}
 {{- if and $encrypted (or (lt (int .Values.sandboxes.encryptedData.sizeGB) 64) (not $dataKeyPublic)) }}
 {{- fail "sandboxes.encryptedData needs sizeGB (at least 64) and a keyServicePublicKey (or kuraVolumesCSI.keyServicePublicKey)." }}
@@ -321,28 +322,19 @@ spec:
         # first start and reopens it after a reboot. The mount propagates to
         # the host, so the daemon's hostPath below lands on it.
         - name: data-key
-          # vmm's tag, so a daemon upgrade leaves the Pod spec unchanged.
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          # Its own tag, not vmm's: sandboxd-upgrade.sh leaves running Pods
+          # alone when only init containers change, so moving this never
+          # moves vmm or restarts a sandbox. It runs on the Pod's next start.
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageTag }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
-          # With encryptedData.nodes set, only those nodes create the volume;
-          # a node that already has one always reopens it, so it never falls
-          # back to plaintext.
-          command:
-            - /bin/sh
-            - -c
-            - |
-              if [ -n "$ENCRYPTED_NODES" ] && [ ! -e /data/sandboxes.img ]; then
-                case " $ENCRYPTED_NODES " in
-                  *" $NODE_NAME "*) ;;
-                  *) echo "Node not in encryptedData.nodes; /data/sandboxes stays unencrypted."; exit 0 ;;
-                esac
-              fi
-              exec /usr/local/bin/sandbox-data-key /usr/local/bin/provision-sandbox-filesystem /data/sandboxes "$SIZE_GB"
+          # With encryptedData.nodeLabel set, only nodes labeled
+          # <nodeLabel>=true create the volume; a node that already has one
+          # always reopens it, so it never falls back to plaintext.
+          command: [/usr/local/bin/sandbox-data-key, /usr/local/bin/provision-sandbox-filesystem, /data/sandboxes]
+          args: [{{ .Values.sandboxes.encryptedData.sizeGB | quote }}]
           env:
-            - name: ENCRYPTED_NODES
-              value: {{ join " " .Values.sandboxes.encryptedData.nodes | quote }}
-            - name: SIZE_GB
-              value: {{ .Values.sandboxes.encryptedData.sizeGB | quote }}
+            - name: NODE_LABEL
+              value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
             - name: TUIST_URL
               value: {{ $serverURL | quote }}
             - name: KEY_SERVICE_PUBLIC_KEY
@@ -748,22 +740,21 @@ spec:
         # Seeds nothing until the daemon Pod has opened the node's encrypted
         # /data/sandboxes: a template written before would sit in plaintext
         # under the mount, and the volume refuses a non-empty directory.
+        # With encryptedData.nodeLabel set, it waits only on a node that
+        # has the volume: when a node opts in, delete this Pod after the
+        # daemon Pod there has created it.
         - name: wait-for-encrypted-data
-          image: "{{ .Values.sandboxes.image.repository }}:{{ $vmmImageTag }}"
+          image: "{{ .Values.sandboxes.image.repository }}:{{ $dataKeyImageTag }}"
           imagePullPolicy: {{ .Values.sandboxes.image.pullPolicy }}
           command:
             - /bin/sh
             - -c
             - |
-              if [ -n "$ENCRYPTED_NODES" ] && [ ! -e /data/sandboxes.img ]; then
-                case " $ENCRYPTED_NODES " in *" $NODE_NAME "*) ;; *) exit 0 ;; esac
-              fi
+              if [ -n "$NODE_LABEL" ] && [ ! -e /data/sandboxes.img ]; then exit 0; fi
               until [ "$(findmnt -n -o SOURCE --mountpoint /data/sandboxes)" = /dev/mapper/tuist-sandboxes ]; do sleep 2; done
           env:
-            - name: ENCRYPTED_NODES
-              value: {{ join " " .Values.sandboxes.encryptedData.nodes | quote }}
-            - name: NODE_NAME
-              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+            - name: NODE_LABEL
+              value: {{ .Values.sandboxes.encryptedData.nodeLabel | quote }}
           resources:
             requests: {cpu: 1m, memory: 8Mi}
             limits: {memory: 32Mi}
@@ -868,6 +859,37 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
   name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+{{- if .Values.sandboxes.encryptedData.nodeLabel }}
+---
+# The data-key init container reads its node's encryptedData.nodeLabel.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandboxes
+rules:
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: {{ $name }}
+    namespace: {{ $namespace | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "tuist.componentName" (dict "root" . "component" "sandboxd-data-key") }}
+{{- end }}
 ---
 # The sandboxd identity may mint only short-lived tokens bound to its own Pod
 # for one node-key request, as Kura CSI's (kura-volumes-csi-admission.yaml).

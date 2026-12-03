@@ -3073,11 +3073,15 @@ sandboxes:
   # infra/sandboxd/scripts/provision-sandbox-filesystem.sh.
   encryptedData:
     enabled: false
-    # Nodes that encrypt, by name. Empty means every node. A node outside
-    # the list keeps a plaintext /data/sandboxes unless it already has an
-    # encrypted volume, which it always reopens. Lets a fleet move one
-    # drained node at a time.
-    nodes: []
+    # Node label that opts a node in: only nodes labeled <nodeLabel>=true
+    # create the volume. Empty means every node. A node without it keeps a
+    # plaintext /data/sandboxes unless it already has an encrypted volume,
+    # which it always reopens. Lets a fleet move one drained node at a time
+    # without changing the Pod template.
+    nodeLabel: ""
+    # Image tag for the data-key init container; defaults to sandboxd's.
+    image:
+      tag: ""
     # Size of the volume, fixed when it is created. Keep it above diskGiB.
     sizeGB: 0
     # Base64 X25519 key that authenticates the server's responses. Defaults

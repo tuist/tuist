@@ -66,8 +66,14 @@ want_config=$(k get configmap "$config_map" -o json | jq -j '.data."config.env"'
 
 # A template without the sandboxd container's image and the DaemonSet's
 # bookkeeping: equal for two revisions an in-place upgrade can move between.
+# Init containers, and volumes only they mount, are left out too: they ran
+# when the Pod started, so a change to them (encrypting a node's
+# /data/sandboxes) waits for that Pod's next start instead of replacing it.
 normalize='del(."$patch") | del(.metadata.labels."controller-revision-hash")
-  | .spec.containers |= map(if .name == $c then del(.image) else . end)'
+  | .spec.containers |= map(if .name == $c then del(.image) else . end)
+  | [.spec.containers[].volumeMounts[]?.name] as $mounted
+  | del(.spec.initContainers)
+  | if .spec.volumes then .spec.volumes |= map(select(.name as $n | any($mounted[]; . == $n))) else . end'
 want_spec=$(jq -cS --arg c "$container" ".spec.template | $normalize" <<< "$ds")
 
 metrics() {
@@ -251,10 +257,23 @@ upgrade_in_place() {
   fi
 }
 
+# have_spec <revision hash>: that revision's template, normalized.
+have_spec() {
+  jq -cS --arg c "$container" --arg h "$1" \
+    ".items[] | select(.metadata.labels.\"controller-revision-hash\" == \$h) | .data.spec.template | $normalize" <<< "$revisions" | head -n1
+}
+
 pods=$(k get pods -l "$selector" -o json)
 rolled=0
 while IFS='|' read -r -u 3 pod node hash old_id image image_id; do
   [ -n "$pod" ] || continue
+  # Same daemon image and a template that differs only in init containers:
+  # nothing to restart, so the Pod only moves to the current revision.
+  if [ "$hash" != "$current_hash" ] && [ "$(bare_image "$image")" = "$want_image" ] && [ "$(have_spec "$hash")" = "$want_spec" ]; then
+    echo "Adopting $pod on $node into revision $current_hash: only its init containers differ"
+    k patch pod "$pod" --type=merge -p "$(jq -cn --arg h "$current_hash" '{metadata: {labels: {"controller-revision-hash": $h}}}')" >/dev/null
+    hash=$current_hash
+  fi
   if [ "$hash" = "$current_hash" ] && [ "$(bare_image "$image")" = "$want_image" ]; then
     loaded=$(loaded_config "$pod")
     if [ -z "$loaded" ]; then
@@ -274,10 +293,9 @@ while IFS='|' read -r -u 3 pod node hash old_id image image_id; do
     fi
     continue
   fi
-  have_spec=$(jq -cS --arg c "$container" --arg h "$hash" \
-    ".items[] | select(.metadata.labels.\"controller-revision-hash\" == \$h) | .data.spec.template | $normalize" <<< "$revisions" | head -n1)
+  spec=$(have_spec "$hash")
   rolled=$((rolled + 1))
-  if [ -n "$have_spec" ] && [ "$have_spec" = "$want_spec" ] && [ -n "$old_id" ]; then
+  if [ -n "$spec" ] && [ "$spec" = "$want_spec" ] && [ -n "$old_id" ]; then
     echo "Upgrading $pod on $node in place to $want_image"
     upgrade_in_place "$pod" "$node" "$old_id" "$want_image"
   else

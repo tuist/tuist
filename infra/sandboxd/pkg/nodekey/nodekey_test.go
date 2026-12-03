@@ -14,6 +14,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -149,5 +150,37 @@ func TestFetchStopsOnRefusalAndRetriesServerErrors(t *testing.T) {
 	defer cancel()
 	if _, _, err := c.Fetch(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("want the deadline, got %v", err)
+	}
+}
+
+func TestNodeLabelReadsTheNodesLabelWithTheAPIToken(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer api-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/nodes/node-a":
+			_, _ = w.Write([]byte(`{"metadata":{"name":"node-a","labels":{"tuist.dev/encrypt":"true","other":"x"}}}`))
+		case "/api/v1/nodes/node-b":
+			_, _ = w.Write([]byte(`{"metadata":{"name":"node-b","labels":{"other":"true"}}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(ts.Close)
+	tokenPath := t.TempDir() + "/token"
+	if err := os.WriteFile(tokenPath, []byte("api-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := &PodTokens{APIServer: ts.URL, HTTP: ts.Client(), TokenPath: tokenPath}
+	for node, want := range map[string]string{"node-a": "true", "node-b": ""} {
+		got, err := s.NodeLabel(context.Background(), node, "tuist.dev/encrypt")
+		if err != nil || got != want {
+			t.Errorf("%s: got %q, %v; want %q", node, got, err, want)
+		}
+	}
+	if _, err := s.NodeLabel(context.Background(), "node-c", "tuist.dev/encrypt"); err == nil {
+		t.Error("a missing node must be an error, not an unlabeled node")
 	}
 }

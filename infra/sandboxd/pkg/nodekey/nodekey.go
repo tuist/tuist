@@ -263,6 +263,37 @@ func InClusterPodTokens(dir, namespace, serviceAccount, podName, podUID string) 
 	}, nil
 }
 
+// NodeLabel returns the value of label on node, "" when the node lacks it.
+func (s *PodTokens) NodeLabel(ctx context.Context, node, label string) (string, error) {
+	apiToken, err := os.ReadFile(s.TokenPath)
+	if err != nil {
+		return "", fmt.Errorf("read service account token: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.APIServer+"/api/v1/nodes/"+node, nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(apiToken)))
+	resp, err := s.HTTP.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode/100 != 2 {
+		return "", fmt.Errorf("reading node %s returned %d: %s", node, resp.StatusCode, strings.TrimSpace(string(payload[:min(len(payload), 256)])))
+	}
+	var response struct {
+		Metadata struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(payload, &response); err != nil {
+		return "", fmt.Errorf("reading node %s: %w", node, err)
+	}
+	return response.Metadata.Labels[label], nil
+}
+
 func (s *PodTokens) Token(ctx context.Context, audience string) (string, error) {
 	apiToken, err := os.ReadFile(s.TokenPath)
 	if err != nil {
