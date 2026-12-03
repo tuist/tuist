@@ -101,10 +101,17 @@ rules:
       - resourcequotas
       - limitranges
     verbs: ["get", "list", "watch"]
-  # Helm keeps release state in Secrets of the release namespace.
   - apiGroups: [""]
-    resources: ["configmaps", "persistentvolumeclaims", "secrets", "serviceaccounts", "services"]
+    resources: ["configmaps", "persistentvolumeclaims", "serviceaccounts", "services"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
+  # Creating a Secret reveals none. Reading them is a separate grant,
+  # `tuist-ci-namespace-secrets` below, bound only in namespaces that hold
+  # nothing but the app's own Secrets: `observability` also holds
+  # k8s-monitoring's, so the Pulse workflows keep Helm's release state in
+  # ConfigMaps (HELM_DRIVER=configmap) and get only this.
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["create", "update", "patch", "delete", "deletecollection"]
@@ -153,6 +160,19 @@ rules:
   - apiGroups: ["cilium.io"]
     resources: ["ciliumnetworkpolicies"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+# Full Secret access for a deployer whose namespace holds only its app's
+# Secrets; Helm's default driver keeps release state in them under names that
+# change with each revision, so they cannot be listed by name. Never bind it in
+# `observability`.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tuist-ci-namespace-secrets
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete", "deletecollection"]
 ---
 # Pulse lives in `observability` beside k8s-monitoring. The admission
 # policies below keep it to Pulse's own objects there.
@@ -302,6 +322,20 @@ spec:
       expression: >-
         variables.spec.containers +
         (has(variables.spec.initContainers) ? variables.spec.initContainers : [])
+    # Every Secret the pod reads, by volume or environment. A pod is a Secret
+    # read: it can print what it mounts to its log.
+    - name: secretNames
+      expression: >-
+        (has(variables.spec.volumes) ? variables.spec.volumes : []).map(v,
+          has(v.secret) && has(v.secret.secretName) ? [v.secret.secretName] :
+          has(v.projected) && has(v.projected.sources) ?
+            v.projected.sources.filter(s, has(s.secret)).map(s, has(s.secret.name) ? s.secret.name : '') :
+          has(v.csi) && has(v.csi.nodePublishSecretRef) ? [v.csi.nodePublishSecretRef.name] : []) +
+        variables.containers.map(c,
+          (has(c.env) ? c.env.filter(e, has(e.valueFrom) && has(e.valueFrom.secretKeyRef))
+            .map(e, has(e.valueFrom.secretKeyRef.name) ? e.valueFrom.secretKeyRef.name : '') : []) +
+          (has(c.envFrom) ? c.envFrom.filter(e, has(e.secretRef))
+            .map(e, has(e.secretRef.name) ? e.secretRef.name : '') : []))
   validations:
     - expression: >-
         (!has(variables.spec.serviceAccountName) || variables.spec.serviceAccountName == 'default') &&
@@ -319,6 +353,9 @@ spec:
            (!has(c.securityContext.capabilities) || !has(c.securityContext.capabilities.add) ||
             size(c.securityContext.capabilities.add) == 0)))
       message: Pulse CI may not run privileged containers or add capabilities.
+    - expression: >-
+        variables.secretNames.all(l, l.all(n, n.matches('^pulse([-.]|$)')))
+      message: Pulse CI pods may only read Secrets named pulse* in observability.
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

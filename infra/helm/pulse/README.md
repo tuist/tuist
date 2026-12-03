@@ -569,7 +569,7 @@ Rolling back a collector change means pointing `k8s-monitoring` back at
 whatever backend should receive writes. To send them back to Grafana Cloud,
 follow the rollback in
 [`pulse-grafana.md`](../k8s-monitoring/pulse-grafana.md#cloud-storage-stopped-on-november-17-2026).
-Rolling back a backend change is a `helm rollback pulse` to an earlier revision.
+Rolling back a backend change is a `helm rollback pulse` to an earlier revision. The release history lives in ConfigMaps on the workload clusters, so run Helm there with `HELM_DRIVER=configmap`.
 Do not uninstall the backend or shrink its PVC as a rollback shortcut. Pulse
 data is not copied between releases, and historical objects are neither
 imported nor deleted.

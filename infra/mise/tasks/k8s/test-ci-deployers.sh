@@ -214,6 +214,34 @@ for wf in "${!scoped[@]}"; do
 done
 check "server-deployment: cluster-admin" yes "$(can server-deployment '*' '*')"
 
+# --- Secrets: readable only where the namespace holds nothing else -------------------
+# observability also holds k8s-monitoring's Secrets (its Helm release state);
+# Pulse keeps its own release state in ConfigMaps and may only create Secrets.
+for wf in "${!scoped[@]}"; do
+  ns="${scoped[$wf]}"
+  if [[ "$ns" == observability ]]; then want=no; else want=yes; fi
+  for verb in get list watch; do
+    check "$wf: $verb Secrets in $ns" "$want" "$(can "$wf" "$verb" secrets -n "$ns")"
+  done
+done
+check "tuist-ci-namespace-secrets is never bound in observability" "" "$(jq -r '.items[]
+  | select(.kind == "RoleBinding" and .metadata.namespace == "observability" and .roleRef.name == "tuist-ci-namespace-secrets")
+  | .metadata.name' "$work/rbac.json")"
+pod() { # pod <file> <name> <pod-spec-json>
+  printf '{"apiVersion":"v1","kind":"Pod","metadata":{"name":"%s","namespace":"observability"},"spec":%s}' "$2" "$3" >"$work/$1"
+}
+c='"containers":[{"name":"c","image":"busybox"'
+pod own.json pulse-probe "{$c}],\"volumes\":[{\"name\":\"a\",\"secret\":{\"secretName\":\"pulse-auth\"}}]}"
+pod helm-volume.json pulse-probe "{$c}],\"volumes\":[{\"name\":\"a\",\"secret\":{\"secretName\":\"sh.helm.release.v1.k8s-monitoring.v1\"}}]}"
+pod projected.json pulse-probe "{$c}],\"volumes\":[{\"name\":\"a\",\"projected\":{\"sources\":[{\"secret\":{\"name\":\"alloy-credentials\"}}]}}]}"
+pod env.json pulse-probe "{$c,\"env\":[{\"name\":\"X\",\"valueFrom\":{\"secretKeyRef\":{\"name\":\"alloy-credentials\",\"key\":\"k\"}}}]}]}"
+pod envfrom.json pulse-probe "{$c,\"envFrom\":[{\"secretRef\":{\"name\":\"alloy-credentials\"}}]}]}"
+check "pulse-deployment: pod reading its own Secret" yes "$(admits pulse-deployment "$work/own.json")"
+check "pulse-deployment: pod mounting k8s-monitoring's Helm Secret" no "$(admits pulse-deployment "$work/helm-volume.json")"
+check "pulse-deployment: pod projecting another Secret" no "$(admits pulse-deployment "$work/projected.json")"
+check "pulse-metric-split: pod with another Secret in env" no "$(admits pulse-metric-split "$work/env.json")"
+check "pulse-metric-split: pod with another Secret in envFrom" no "$(admits pulse-metric-split "$work/envfrom.json")"
+
 # --- ExternalSecrets name only the namespace's own 1Password items --------------------
 es() { # es <file> <namespace> <name> <spec-json>
   printf '{"apiVersion":"external-secrets.io/v1","kind":"ExternalSecret","metadata":{"name":"%s","namespace":"%s"},"spec":%s}' \
