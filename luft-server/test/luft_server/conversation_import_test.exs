@@ -259,13 +259,18 @@ defmodule LuftServer.ConversationImportTest do
     assert {:ok, _} = transfer(data)
 
     assert %{rows: [[^hall_id, "lounge", 55]]} =
-             Repo.query!("SELECT id, kind, last_position FROM lounges WHERE id = $1", [hall_id])
+             Repo.query!("SELECT id, kind, last_position FROM conversations WHERE id = $1", [
+               hall_id
+             ])
 
     assert %{rows: [["direct", "7:8"]]} =
-             Repo.query!("SELECT kind, direct_key FROM lounges WHERE id = $1", [dm_id])
+             Repo.query!("SELECT kind, direct_key FROM conversations WHERE id = $1", [dm_id])
 
-    assert %{rows: [[54]]} = Repo.query!("SELECT last_read_position FROM lounge_members")
-    assert %{rows: [[55, "history"]]} = Repo.query!("SELECT position, body FROM lounge_messages")
+    assert %{rows: [[54, 100]]} =
+             Repo.query!("SELECT last_read_position, account_id FROM conversation_members")
+
+    assert %{rows: [[55, "history", "message", 100]]} =
+             Repo.query!("SELECT position, body, kind, account_id FROM conversation_events")
 
     assert %{rows: [[42, nil]]} =
              Repo.query!("SELECT position, author_session_id FROM thread_messages")

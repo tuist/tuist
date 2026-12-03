@@ -84,6 +84,12 @@ Boruta uses its upstream Ecto adapters with PostgreSQL-authoritative reads. `Nat
 
 Take a database backup before this schema upgrade. A full schema downgrade is not supported by the upstream migration chain: `ClientsSignaturesAdapters`, for example, cannot reverse its column alterations. Prefer a forward fix or restore a pre-upgrade backup with writers stopped. The Luft-specific grant migration does have a rollback, which deletes native grants rather than truncating JWTs and therefore requires another sign-in; it does not make the upstream migrations reversible.
 
+### Conversation log
+
+Lounges and DMs are stored in one log: `conversations` (one row each, `kind` `lounge` or `direct`), `conversation_members` (who is in it and their read position) and `conversation_events` (its ordered entries, `kind` `message`). `LuftServer.Conversations` owns positions, retries by request ID and read positions. `LuftServer.Lounges` owns what is particular to lounges and DMs: names, direct-member keys, who may see one, and the `/lounges` routes' JSON. Threads still use their own tables; they are the next kind to move. A database trigger copies each conversation's `account_id` onto its members and events, so a writer cannot store a row under another account.
+
+Migration `20261203100000_move_lounges_to_conversations` renames the former lounge tables in place, so no row is copied and IDs, positions and request IDs are unchanged. It leaves updatable views named `lounges`, `lounge_members` and `lounge_messages`, because replicas of the previous release keep serving during a rollout. Drop those views, and their test in `test/luft_server/conversations_test.exs`, in a later release and before adding a kind of conversation or event.
+
 ### Retained browser cookie flow
 
 The existing browser flow remains available without a deployed frontend. It uses the same-origin session cookie (`__Host-Http-luft_session`, `HttpOnly`, `Secure`, `SameSite=Strict`):
