@@ -735,6 +735,15 @@ covered only by the production schedule.
   an announcement's age), and the cascade passes the deployed images to the
   probes: Linux checks `EXPECTED_LINUX_IMAGE`, the macOS probe requires its
   `TUIST_RUNNER_IMAGE` to be one of `EXPECTED_MACOS_IMAGES`.
+- Production rolls staged macOS runner images out through candidate pools
+  (`scripts/runner-image-candidates.sh`, tested by its `.test.sh`): a line the
+  deploy would move stays on its image, the release's image runs on the
+  line's `…-candidate` pool for accounts on `runner_image_candidate_rollout`,
+  and the first deploy after a two-hour soak promotes it. The
+  `tuist-runner-image-candidates` ConfigMap records each candidate's start;
+  annotating it `tuist.dev/runner-image-candidates-hold=true` holds every
+  promotion, and a release that skips staging promotes at once. A rollback
+  of the line's own image soaks like any release unless it skips staging.
 - Linux runner images release from `linux-runner-image-release.yml`, outside the
   cascade, like macOS's `runner-image-release.yml`: build, tag, stage on canary
   and production (up to an hour), then dispatch the deployment.

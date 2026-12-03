@@ -1308,6 +1308,30 @@ jobs:
           fi
           echo "RUNNER_IMAGE_DIGESTS=$(jq -c .digests <<< "$gated")" >> "$GITHUB_ENV"
           echo "RUNNER_IMAGE_STACKED_DIGESTS=$(jq -c .stacked <<< "$gated")" >> "$GITHUB_ENV"
+      - name: Roll staged runner images out to flagged accounts first
+        # Production only: staging and canary move at once, and canary's
+        # runners acceptance qualifies the release. A line the deploy would
+        # move keeps its pools on the image they run, and the staged release
+        # image becomes the line's candidate pool, which only accounts on
+        # `runner_image_candidate_rollout` dispatch to. A deploy two hours
+        # later promotes it (.github/scripts/runner-image-candidates.sh). A
+        # script that cannot read or write the cluster moves the pools as
+        # before, and a checkout predating it has none.
+        if: env.RUNNER_IMAGE_DIGESTS != '' && inputs.environment == 'production' && inputs.macos_runner_image_tag == ''
+        run: |
+          set -euo pipefail
+          script=.github/scripts/runner-image-candidates.sh
+          [ -x "$script" ] || exit 0
+          if ! out="$("$script" "$RUNNER_IMAGE_DIGESTS" "${RUNNER_IMAGE_STACKED_DIGESTS:-"{}"}")"; then
+            echo "::warning::Could not read or record runner image candidates; moving the pools to the release's images for every account."
+            exit 0
+          fi
+          {
+            echo "RUNNER_IMAGE_DIGESTS=$(jq -c .digests <<< "$out")"
+            echo "RUNNER_IMAGE_STACKED_DIGESTS=$(jq -c .stacked <<< "$out")"
+            echo "RUNNER_IMAGE_CANDIDATE_DIGESTS=$(jq -c .candidates <<< "$out")"
+            echo "RUNNER_IMAGE_CANDIDATE_STACKED_DIGESTS=$(jq -c .candidates_stacked <<< "$out")"
+          } >> "$GITHUB_ENV"
       - name: Render the server image pre-pull
         # The migration Job and every server Pod the rollout replaces one at a
         # time otherwise start by pulling the new image on their node (22-40s
@@ -1677,6 +1701,16 @@ jobs:
               echo "Pinning runnersFleet.runnerImageStackedDigests.$xcode=$digest"
             done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$RUNNER_IMAGE_STACKED_DIGESTS")
           fi
+          for map in CANDIDATE CANDIDATE_STACKED; do
+            var="RUNNER_IMAGE_${map}_DIGESTS"
+            [ -n "${!var:-}" ] || continue
+            key="runnerImageCandidateDigests"
+            [ "$map" = CANDIDATE ] || key="runnerImageCandidateStackedDigests"
+            while IFS=$'\t' read -r line digest; do
+              image_sets+=(--set-string "runnersFleet.${key}.${line//./\\.}=$digest")
+              echo "Pinning runnersFleet.${key}.$line=$digest"
+            done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "${!var}")
+          done
           if [ -n "${RUNNER_IMAGE_PREBOOTED_SIMULATORS:-}" ] && [ "$RUNNER_IMAGE_PREBOOTED_SIMULATORS" != '{}' ]; then
             image_sets+=(--set-json "runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS")
             echo "Setting runnersFleet.prebootedSimulators=$RUNNER_IMAGE_PREBOOTED_SIMULATORS"
