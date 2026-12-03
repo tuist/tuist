@@ -276,7 +276,6 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/pulse-deploy"
           kubectl --request-timeout=10s get --raw /version > /dev/null
-          kubectl get namespace observability > /dev/null
           kubectl get storageclass hcloud-volumes > /dev/null
           kubectl wait --for=condition=Ready clustersecretstore/onepassword --timeout=60s
           # Collectors authenticate with the dashboard Secret's ingest identity.

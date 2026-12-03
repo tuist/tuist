@@ -160,3 +160,41 @@ if (args.includes('deployments')) {
     }
   } finally { rmSync(work, {recursive:true, force:true}); }
 });
+
+test('Pulse preflight works without Namespace reads and preserves existing ingest identities', () => {
+  const work = mkdtempSync(join(tmpdir(), 'pulse-preflight-'));
+  try {
+    execFileSync('mkdir', ['-p', join(work, 'pulse-deploy')]);
+    writeFileSync(join(work, 'pulse-deploy/resources.json'), '[]');
+    writeFileSync(join(work, 'kubectl'), `#!/usr/bin/env node
+const args = process.argv.slice(2);
+const get = args.indexOf('get');
+const kind = args[get + 1];
+if (args.includes('wait') || args.includes('--raw') || kind === 'storageclass') process.exit(0);
+if (kind === 'namespace' || kind === 'namespaces') {
+  console.error('Forbidden: the scoped deployer cannot read Namespace objects');
+  process.exit(1);
+}
+if (kind === 'externalsecret') process.exit(process.env.AUTH_EXISTS === 'true' ? 0 : 1);
+if (kind === 'statefulset') process.exit(0);
+if (['configmaps', 'externalsecrets', 'pods'].includes(kind)) {
+  console.log(JSON.stringify({items:[]}));
+} else if (kind === 'nodes') {
+  console.log(JSON.stringify({items:[0,1].map(i => ({metadata:{name:'general-'+i},
+    status:{allocatable:{cpu:'4',memory:'8Gi',pods:'20'},conditions:[{type:'Ready',status:'True'}]}}))}));
+} else process.exit(99);
+`, {mode:0o755});
+    const step = execFileSync('yq', ['-r', '.jobs.deploy.steps[] | select(.name == "Check prerequisites, ownership and capacity before creating backend resources").run', '.github/workflows/pulse-deployment.yml'], {encoding:'utf8'});
+    for (const [dashboard, authExists, accepted] of [
+      ['true', 'true', true], ['false', 'true', false], ['false', 'false', true],
+    ]) {
+      const result = spawnSync('bash', ['-c', step], {encoding:'utf8', env:{...process.env,
+        PATH:`${work}:${process.env.PATH}`, DASHBOARD_ENABLED:dashboard,
+        AUTH_EXISTS:authExists, RUNNER_TEMP:work}});
+      const output = result.stdout + result.stderr;
+      assert.equal(result.status === 0, accepted, output);
+      if (accepted) assert.match(output, /PASS:.*planned\/pending pods fit/);
+      else assert.match(output, /Cannot remove the identities collectors and readers use/);
+    }
+  } finally { rmSync(work, {recursive:true, force:true}); }
+});

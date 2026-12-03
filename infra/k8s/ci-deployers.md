@@ -437,8 +437,10 @@ script also refuses every other branch, repository and environment.
 
 Before publishing or dispatching, get explicit approval. The staging RBAC at
 `eb1271d556e9eb45f8cbf15558b236f297f48c6c` and all four admission policies
-must be live, the shared store must cover its current consumers, and
-`server-k8s-staging` must require reviewer approval with admin bypass disabled.
+must be live and the shared store must cover its current consumers.
+`server-k8s-staging` intentionally has no required reviewers: staff-only push
+access is the control described under Residual risks. Qualification does not
+require adding a manual deployment gate.
 No step needs a stored admin kubeconfig or a 1Password credential in CI.
 
 Pulse's Helm release history must already be in ConfigMaps before dispatching
@@ -460,11 +462,17 @@ gh workflow run cnpg-restore-drill.yml --repo tuist/tuist \
   --ref qualify-staging-oidc -f environment=staging -f qualify_oidc=true
 gh workflow run pulse-deployment.yml --repo tuist/tuist \
   --ref qualify-staging-oidc -f environment=staging \
-  -f dashboard=false -f verify_telemetry=false -f inspect_readers=false -f reset=false
+  -f dashboard=true -f verify_telemetry=false -f inspect_readers=false -f reset=false
 gh run list --repo tuist/tuist --branch qualify-staging-oidc --limit 10
 ```
 
-Approve each staging environment gate after reviewing the exact branch SHA.
+Staging already has `pulse-dashboard-auth`, which supplies collectors' ingest
+identity as well as dashboard readers. Keep `dashboard=true`: the deployment
+preflight deliberately refuses to remove those identities. A qualification
+probe passing is not permission to bypass that guard.
+
+Review the exact branch SHA before dispatching; there is no environment
+reviewer gate on staging.
 The CNPG qualification job checks the expected OIDC identity and cluster-admin
 authorization and reads node names; it does not run a restore or read Secrets.
 The normal restore job is main-only on this branch.
