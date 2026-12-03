@@ -150,6 +150,8 @@ defmodule Tuist.Kura.ClaimSizing do
     * `:capped_resize_from` - the claim the last applied resize grew from when
       that growth was capped (see `capped_growth?/2`), or `nil`
     * `:today` - the evaluation date
+    * `:ceiling` - optional, the claim staff let this account grow to in
+      place of its plan's ceiling (`Tuist.Kura.ClaimCeiling`)
 
   Returns `{:grow | :shrink, recommended_claim_size, evidence}` or `:none`, or
   `{:clamped, wanted_claim_size, evidence}` when a region needs to grow but
@@ -712,7 +714,7 @@ defmodule Tuist.Kura.ClaimSizing do
 
   defp finalize_grow(grows, current_bytes, context, policy) do
     {region, target_bytes, _claim_bytes, evidence} = Enum.max_by(grows, &elem(&1, 1))
-    bytes = target_bytes |> min(quantity_bytes(ceiling(context.plan, policy))) |> max(current_bytes)
+    bytes = target_bytes |> min(quantity_bytes(ceiling(context, policy))) |> max(current_bytes)
 
     cond do
       bytes > current_bytes -> {:grow, to_gibibyte_quantity(bytes), Map.put(evidence, "region", region)}
@@ -734,7 +736,7 @@ defmodule Tuist.Kura.ClaimSizing do
   defp raise_to_account_claim(grows, current_bytes, context, policy) do
     short = Enum.filter(grows, fn {_region, _target, claim_bytes, _evidence} -> claim_bytes < current_bytes end)
 
-    if short != [] and current_bytes <= quantity_bytes(ceiling(context.plan, policy)) do
+    if short != [] and current_bytes <= quantity_bytes(ceiling(context, policy)) do
       {region, _target_bytes, _claim_bytes, evidence} = Enum.max_by(short, &elem(&1, 1))
       {:grow, context.current_claim_size, Map.put(evidence, "region", region)}
     end
@@ -839,9 +841,11 @@ defmodule Tuist.Kura.ClaimSizing do
     |> Enum.min(fn -> nil end)
   end
 
-  # How far a claim may grow. The plan's starting claim, which bounds every
-  # shrink, is the other place a plan changes the outcome.
-  defp ceiling(plan, policy), do: Map.get(policy.ceiling, plan, policy.ceiling.air)
+  # How far a claim may grow: the account's own ceiling when staff set one,
+  # otherwise its plan's. The plan's starting claim, which bounds every shrink,
+  # is the other place a plan changes the outcome.
+  defp ceiling(%{ceiling: ceiling}, _policy) when is_binary(ceiling), do: ceiling
+  defp ceiling(context, policy), do: Map.get(policy.ceiling, context.plan, policy.ceiling.air)
 
   defp quantity_bytes(quantity) do
     {:ok, bytes} = Regions.parse_storage_quantity(quantity)
