@@ -307,7 +307,11 @@ defmodule TuistEx.Analytics.TestSelectionTest do
       end
 
       assert {:fallback, %{reason: "dirty_checkout"}} =
+               fallback =
                decide(context, request, %{"GIT_REMOTE_URL" => "https://github.com/tuist/shop"})
+
+      assert output(fallback) =~
+               "not applied: dirty_checkout (app/lib/cart.ex), so every test runs."
 
       assert [
                {"missing", _},

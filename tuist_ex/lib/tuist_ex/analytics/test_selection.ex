@@ -360,8 +360,16 @@ defmodule TuistEx.Analytics.TestSelection do
         {:diff_required, baseline}
 
       # An outcome this client doesn't know runs everything, as a fallback.
+      # The tracked files the checkout changed, which the server doesn't
+      # echo back, are kept so a `dirty_checkout` names what made it dirty.
       {:ok, %{"id" => id} = run} when is_binary(id) ->
-        {:fallback, %{run_id: id, reason: run["reason"], matched_path: run["matched_path"]}}
+        {:fallback,
+         %{
+           run_id: id,
+           reason: run["reason"],
+           matched_path: run["matched_path"],
+           dirty_paths: for(%{dirty: true, path: path} <- body[:changed_files] || [], do: path)
+         }}
 
       {:ok, other} ->
         {:failed, {:unexpected_response, other}}
@@ -550,10 +558,12 @@ defmodule TuistEx.Analytics.TestSelection do
             )
         )
 
-      {:fallback, %{reason: reason, matched_path: path}} ->
+      {:fallback, %{reason: reason} = fallback} ->
+        detail = fallback[:matched_path] || dirty_detail(fallback[:dirty_paths] || [])
+
         shell.info(
           "Tuist: coverage-based test selection not applied: #{reason || "unknown"}" <>
-            if(path, do: " (#{path})", else: "") <> ", so every test runs."
+            if(detail, do: " (#{detail})", else: "") <> ", so every test runs."
         )
 
       :not_enabled ->
@@ -571,5 +581,12 @@ defmodule TuistEx.Analytics.TestSelection do
     end
 
     :ok
+  end
+
+  defp dirty_detail([]), do: nil
+
+  defp dirty_detail(paths) do
+    {shown, rest} = paths |> Enum.sort() |> Enum.split(5)
+    Enum.join(shown, ", ") <> if(rest == [], do: "", else: " and #{length(rest)} more")
   end
 end
