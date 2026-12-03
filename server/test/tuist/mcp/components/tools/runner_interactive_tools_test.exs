@@ -46,7 +46,7 @@ defmodule Tuist.MCP.Components.Tools.RunnerInteractiveToolsTest do
     )
   end
 
-  defp args(account, extra \\ %{}), do: Map.merge(%{"account_handle" => account.name, "workflow_job_id" => 42}, extra)
+  defp args(account, extra), do: Map.merge(%{"account_handle" => account.name, "workflow_job_id" => 42}, extra)
 
   defp error_text(%{"isError" => true, "content" => [%{"text" => text}]}), do: text
 
