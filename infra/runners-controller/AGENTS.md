@@ -170,10 +170,17 @@ cancellable and leaves the reserve intact. See
     (runners dashboard, "Idle runners preempted for a starved sibling
     pool"). A mark older than `preemptionSettle` is ignored.
 
-  Bytes are fleet-wide, like the allocator's budget, so preemption can
-  free two small seats on different hosts for a starved 12 vCPU guest
-  that needs one whole host. Accumulating a whole host is the node
-  reservation's job (below).
+  Bytes are fleet-wide, like the allocator's budget, so on its own the
+  plan can free two small seats on different hosts for a guest that needs
+  one whole host. On macOS, when every starved pool's shape seats at most
+  once per host, preemption empties whole hosts instead
+  (`controllers/preemption_whole_host.go`): one host per starved Pod whose
+  every occupant is a preemptible idle runner of a pool with surplus (no
+  job, sandbox execution, seat in flight or starved pool's Pod), a host a
+  sibling already started emptying first, then golden-image hosts, fewest
+  runners, name. It also stops half-host retirements from using up the
+  surplus the fast reservation needs. When no host qualifies, the node
+  reservation (below) waits out the jobs instead.
 
   The capacity unit is allocatable memory bytes on both platforms; only
   what the per-Pod cost includes differs:
