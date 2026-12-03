@@ -18,9 +18,9 @@ live: true
     failure rate, and billing (the Stripe meter, and Macs at $0.05/min instead of the Linux rate card).
   - Rates checked against Tuist.Sandboxes.Pricing on main (1e0137f): $0.048/vCPU-h, $0.006/GiB-h, Mac $0.05/min.
     Sandbox usage is free early access until sandboxes_billing_starts_at is set; set it for launch.
-  - Ready Macs shipped (main 01f54731e5): `[sandbox.macos] prebuild`/`boot` in tuist.toml, docs at
-    #ready-macs. The post doesn't mention them now. If it does, lead with MCP create_sandbox and the Amp
-    plugin: `tuist sandbox create --repository` and `snapshot-builds` need the next CLI release.
+  - Prebuilds (ready Macs) are live on production (main db8616de54): `[sandbox.macos] prebuild`/`boot`
+    in tuist.toml, docs at #ready-macs, #prebuilds-from-ci and #prebuild-schedule. The feature is called
+    "Prebuilds" everywhere; don't use the old "snapshot builds" name.
 -->
 
 More and more of our development now happens in remote environments, and it changes how we work. A session keeps going when you close your laptop. You can pick an idea up from any device, a teammate can join you in the same session, and you can run as many agents in parallel as the work needs, not as many as one laptop fits. It doesn't matter which agent you pick, either: someone on your team lives in Claude Code, someone else moved to Codex last month, and the environment should work for both.
@@ -65,6 +65,8 @@ Connect your agent to the [Tuist MCP server](https://tuist.dev/en/docs/guides/fe
 *A simulated session: the agent works on Linux and only uses the Mac to build, test and take a screenshot.*
 
 You don't have to explain any of this to the agent; the MCP server tells it how to drive the Mac. In our testing, a plain "build this and show me how the onboarding screen looks" was enough.
+
+A Mac doesn't have to start from zero, either. Add a prebuild script to your repository's `tuist.toml`, and Tuist keeps a [prebuild](https://tuist.dev/en/docs/guides/features/sandboxes#ready-macs) of it: your default branch, cloned and already built. Every Mac your agents ask for boots from it, whichever harness they run in, so the first build only compiles what changed. Refresh it from CI or on a schedule.
 
 And next, we're bringing remote execution to the Mac too. Building things that only build on a Mac, such as iOS apps, will become even more seamless and faster.
 
