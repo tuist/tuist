@@ -951,7 +951,8 @@ defmodule Tuist.Sandboxes do
   # The row stays as the failure's record, with its error, shape, template
   # and account, until a retry or the retention removes it; its `failed`
   # event also names the host. A host that cannot delete it now does it
-  # when it reports the sandbox (`reconcile_reported/3`).
+  # when it reports the sandbox (`reconcile_reported/3`, or
+  # `reconcile_known_report/4` once the row has no node).
   defp release_failed_create(
          %Sandbox{platform: :darwin, state: :error, last_active_at: nil, node_name: node_name} = sandbox
        )
@@ -3025,6 +3026,22 @@ defmodule Tuist.Sandboxes do
   end
 
   defp release_unlisted_macos_errors(_node_name, _reported_ids, _generation, _settled_before), do: :ok
+
+  # A failed macOS create the server released (`release_failed_row/1`) has no
+  # node, so the clauses below never see a host that still lists it. Such a
+  # row is never placed again (a retry creates a new one), so the host's copy
+  # goes. On 2026-12-03 rack hosts still listed 46 creates refused for room
+  # between 11-19 and 11-25, before hosts dropped a refused create's journal.
+  # The wait leaves a create that is still being placed alone.
+  defp reconcile_known_report(
+         %Sandbox{platform: :darwin, state: :error, node_name: nil, last_active_at: nil} = sandbox,
+         node_name,
+         _generation,
+         _reported
+       ) do
+    if DateTime.before?(sandbox.updated_at, DateTime.add(now(), -@stuck_after_seconds, :second)),
+      do: delete_orphan(node_name, sandbox.id)
+  end
 
   defp reconcile_known_report(sandbox, node_name, generation, reported) do
     if sandbox.platform != :darwin or sandbox.state == :archived or

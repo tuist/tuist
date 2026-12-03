@@ -1183,6 +1183,45 @@ defmodule Tuist.SandboxesTest do
       assert %Sandbox{state: :running, error_message: nil} = Repo.reload!(just_created)
     end
 
+    test "deletes a host's copy of a failed macOS create the server released" do
+      released =
+        [
+          platform: :darwin,
+          state: :error,
+          node_name: nil,
+          error_message: "no node has memory or disk left for the sandbox"
+        ]
+        |> sandbox_fixture()
+        |> backdate(3600)
+
+      # Still being placed: a report may list it before the row settles.
+      fresh = sandbox_fixture(platform: :darwin, state: :error, node_name: nil)
+      released_id = released.id
+      test_pid = self()
+
+      expect(Nodes, :call, fn "mac-a", "delete", %{sandbox_id: ^released_id}, _opts ->
+        send(test_pid, :deleted)
+        {:ok, %{}}
+      end)
+
+      assert :ok =
+               Sandboxes.reconcile_node_report("mac-a", %{
+                 "platform" => "darwin",
+                 "sandboxes" => [
+                   %{
+                     "id" => released.id,
+                     "state" => "error",
+                     "error" => "sandbox VM is missing; cold-boot fallback refused"
+                   },
+                   %{"id" => fresh.id, "state" => "error"}
+                 ]
+               })
+
+      assert_receive :deleted
+      assert %Sandbox{state: :error, node_name: nil} = Repo.reload!(released)
+      assert %Sandbox{state: :error, node_name: nil} = Repo.reload!(fresh)
+    end
+
     test "leaves a sandbox being deleted alone" do
       deleting = sandbox_fixture(state: :deleted, node_name: "node-a")
       reject(&Nodes.call/4)
