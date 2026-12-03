@@ -213,6 +213,9 @@ type Sandbox struct {
 	// Any snapshot clears KVM's dirty log, even one this process never
 	// installs, so that VM can never take a Diff again (trackFromBase).
 	snapshotted vm.Instance
+	// reinflatedMiB is how far HoldBalloons re-inflated inst's balloon
+	// since its process started (reinflateBudgetMiB).
+	reinflatedMiB int
 }
 
 var (
@@ -694,11 +697,12 @@ func (m *Manager) attach(ctx context.Context, sb *Sandbox, inst vm.Instance, met
 	if _, err := agent.Ping(ctx); err != nil {
 		return fail(fmt.Errorf("ping: %w", err))
 	}
-	m.holdBalloon(ctx, inst.API(), meta)
+	reinflated := m.holdBalloon(ctx, inst.API(), meta, reinflateBudgetMiB)
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch
 	sb.inst = inst
+	sb.reinflatedMiB = reinflated
 	sb.agent = agent
 	sb.mu.Unlock()
 	go m.watch(sb, inst, epoch)
@@ -861,6 +865,20 @@ const (
 	balloonMarginMiB = 1024
 )
 
+// reinflateBudgetMiB bounds how far one Firecracker process's balloon is
+// re-inflated after its first inflation. For a VM restored from a memory
+// file, Firecracker (v1.16.2) returns each ballooned range with its own
+// mmap(MAP_FIXED) over the private file mapping, one VMA per range, and
+// deflating never merges them back. A burst leaves the guest's free memory
+// in scattered 4 KiB pages, so every re-inflated MiB costs about 256 VMAs
+// (400 MiB took a staging VM from 53 to 130,166). Past vm.max_map_count
+// (1,048,576) that mmap fails and Firecracker panics, killing the VM: two
+// production sandboxes died this way on 2026-12-02 after 6 to 7 GiB of
+// re-inflation. 1 GiB stays near 260k VMAs; past it, free page reporting
+// (2 MiB blocks) still returns freed memory, and the next pause or resume
+// starts a fresh process with a fresh budget.
+const reinflateBudgetMiB = 1024
+
 // holdBalloon sets a bursting guest's balloon to MemoryMB − request, which
 // keeps its page cache and idle memory within the request; deflateBalloon
 // gives a burst memory back. A deflated balloon re-inflates only as far as
@@ -868,14 +886,18 @@ const (
 // the burst freed but never takes back what processes still hold. A
 // failure leaves the guest bursting freely until the next pass, so it is
 // only logged.
-func (m *Manager) holdBalloon(ctx context.Context, api *firecracker.Client, meta Metadata) {
+//
+// budgetMiB bounds a re-inflation (reinflateBudgetMiB; negative: no bound);
+// the first inflation of a process, at target 0, is free. It returns how
+// far it re-inflated.
+func (m *Manager) holdBalloon(ctx context.Context, api *firecracker.Client, meta Metadata, budgetMiB int) int {
 	target := meta.BalloonTargetMiB()
 	if target <= 0 || api == nil {
-		return
+		return 0
 	}
 	stats, err := api.GetBalloonStatistics(ctx)
 	if err == nil && stats.TargetMiB == target && stats.ActualMiB >= target {
-		return
+		return 0
 	}
 	// Re-inflating into memory processes hold makes the guest deflate it
 	// again on OOM: a 6 GiB burst took 152 s on staging instead of 0.5 s.
@@ -883,16 +905,61 @@ func (m *Manager) holdBalloon(ctx context.Context, api *firecracker.Client, meta
 	if err == nil && stats.AvailableMemory != nil {
 		want = min(target, stats.ActualMiB+int(*stats.AvailableMemory>>20)-balloonMarginMiB)
 		if want <= stats.ActualMiB {
-			return
+			return 0
 		}
+	}
+	reinflate := err == nil && stats.TargetMiB > 0
+	if budgetMiB >= 0 && (reinflate || err != nil) {
+		// Without statistics the balloon's size is unknown: count from 0.
+		base := 0
+		if err == nil {
+			base = stats.ActualMiB
+		}
+		want = min(want, base+budgetMiB)
+		if want <= base {
+			return 0
+		}
+		reinflate = true
 	}
 	if err := api.PatchBalloon(ctx, want); err != nil {
 		m.log.Warn("holding the guest to its memory request failed", "sandbox", meta.ID, "balloon_mib", want, "error", err)
+		return 0
+	}
+	if !reinflate {
+		// A first inflation is not worth a line, nor a share of the budget.
+		return 0
+	}
+	was := 0
+	if err == nil {
+		was = stats.ActualMiB
+	}
+	m.log.Info("re-inflated the guest's balloon toward its memory request", "sandbox", meta.ID, "balloon_mib", want, "target_mib", target, "was_mib", was)
+	return want - was
+}
+
+// holdRunning is HoldBalloons' re-inflation of one running sandbox, within
+// what is left of its process's reinflateBudgetMiB. A sandbox being paused
+// is skipped: Firecracker serves the API on the thread writing the
+// snapshot, so the call would only time out.
+func (m *Manager) holdRunning(ctx context.Context, sb *Sandbox) {
+	sb.mu.Lock()
+	meta, inst, pausing, used := sb.meta, sb.inst, sb.pausing, sb.reinflatedMiB
+	sb.mu.Unlock()
+	if inst == nil || pausing || meta.State != protocol.StateRunning || used >= reinflateBudgetMiB {
 		return
 	}
-	// A first inflation is not worth a line.
-	if err == nil && stats.TargetMiB > 0 {
-		m.log.Info("re-inflated the guest's balloon toward its memory request", "sandbox", meta.ID, "balloon_mib", want, "target_mib", target, "was_mib", stats.ActualMiB)
+	got := m.holdBalloon(ctx, inst.API(), meta, reinflateBudgetMiB-used)
+	if got <= 0 {
+		return
+	}
+	sb.mu.Lock()
+	if sb.inst == inst {
+		sb.reinflatedMiB += got
+		used = sb.reinflatedMiB
+	}
+	sb.mu.Unlock()
+	if used >= reinflateBudgetMiB {
+		m.log.Info("stopped re-inflating the guest's balloon until its next pause", "sandbox", meta.ID, "reinflated_mib", used)
 	}
 }
 
@@ -974,9 +1041,9 @@ func (m *Manager) HoldBalloons(ctx context.Context, pressed func()) {
 		short := false
 		for _, sb := range all {
 			sb.mu.Lock()
-			meta, inst := sb.meta, sb.inst
+			meta, inst, pausing := sb.meta, sb.inst, sb.pausing
 			sb.mu.Unlock()
-			if inst == nil || meta.State != protocol.StateRunning || meta.BalloonTargetMiB() <= 0 {
+			if inst == nil || pausing || meta.State != protocol.StateRunning || meta.BalloonTargetMiB() <= 0 {
 				continue
 			}
 			callCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -986,7 +1053,7 @@ func (m *Manager) HoldBalloons(ctx context.Context, pressed func()) {
 			}
 			short = short || needs
 			if hold {
-				m.holdBalloon(callCtx, inst.API(), meta)
+				m.holdRunning(callCtx, sb)
 			}
 			cancel()
 		}
@@ -2193,11 +2260,14 @@ func (m *Manager) adopt(ctx context.Context, sb *Sandbox, attacher vm.Attacher) 
 	if _, err := agent.Ping(checkCtx); err != nil {
 		return fail(fmt.Errorf("guest agent: %w", err))
 	}
-	m.holdBalloon(checkCtx, inst.API(), meta)
+	// How far the previous daemon re-inflated this process is unknown, so
+	// it is not re-inflated again until its next pause.
+	m.holdBalloon(checkCtx, inst.API(), meta, 0)
 	sb.mu.Lock()
 	sb.epoch++
 	epoch := sb.epoch
 	sb.inst, sb.agent = inst, agent
+	sb.reinflatedMiB = reinflateBudgetMiB
 	sb.meta.Handover = nil
 	// The previous daemon may have asked for a snapshot it never
 	// installed, which cleared the dirty log a Diff relies on (a daemon
