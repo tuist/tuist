@@ -58,7 +58,45 @@ if [ "$phase" = restore ]; then
     exit 1
   fi
 fi
-TUIST_DEBUG=1 mix compile 2>&1 | tee "$PROBE_EVIDENCE/$phase.log"
+# Record hashes, not values, of the public SDK's modeled inputs. This keeps a
+# cross-worker miss diagnosable without logging environment or configuration.
+cat > "$root/key-diagnostics.exs" <<'ELIXIR'
+Mix.Task.run("deps.loadpaths", ["--no-compile", "--no-deps-check"])
+Code.ensure_loaded!(TuistEx.Cache.Key)
+flatten = fn walk, path, value ->
+  own = [{path, TuistEx.Cache.Key.digest(value)}]
+  children = cond do
+    is_map(value) -> Enum.map(value, fn {k, v} -> {inspect(k), v} end)
+    is_tuple(value) -> value |> Tuple.to_list() |> Enum.with_index() |> Enum.map(fn {v, i} -> {to_string(i), v} end)
+    is_list(value) -> value |> Enum.with_index() |> Enum.map(fn {v, i} -> {to_string(i), v} end)
+    true -> []
+  end
+  own ++ Enum.flat_map(children, fn {k, v} -> walk.(walk, path <> "/" <> k, v) end)
+end
+destination = Path.join(System.fetch_env!("PROBE_EVIDENCE"), hd(System.argv()) <> "-inputs.txt")
+tracer = spawn(fn ->
+  loop = fn loop ->
+    receive do
+      {:trace, _, :call, {TuistEx.Cache.Key, :build, [inputs]}} when tuple_size(inputs) == 7 and elem(inputs, 1) == :nimble_options ->
+        lines = flatten.(flatten, "inputs", inputs) |> Enum.sort() |> Enum.map(fn {p, h} -> p <> " " <> h <> "\n" end)
+        File.write!(destination, lines)
+        loop.(loop)
+      {:flush, caller} -> send(caller, :flushed)
+      _ -> loop.(loop)
+    end
+  end
+  loop.(loop)
+end)
+:erlang.trace_pattern({TuistEx.Cache.Key, :build, 1}, true, [:local])
+:erlang.trace(:all, true, [:call, {:tracer, tracer}])
+Mix.Task.run("compile", [])
+:erlang.trace(:all, false, [:call])
+reference = :erlang.trace_delivered(:all)
+receive do {:trace_delivered, :all, ^reference} -> :ok end
+send(tracer, {:flush, self()})
+receive do :flushed -> :ok end
+ELIXIR
+TUIST_DEBUG=1 mix run --no-compile --no-start "$root/key-diagnostics.exs" "$phase" 2>&1 | tee "$PROBE_EVIDENCE/$phase.log"
 outcome=miss
 if [ "$phase" = restore ]; then outcome=remote_hit; fi
 key=$(sed -nE "s/^tuist cache: nimble_options $outcome ([a-f0-9]{64})$/\1/p" "$PROBE_EVIDENCE/$phase.log")
