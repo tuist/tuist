@@ -137,6 +137,10 @@ RUN set -eu; . /tmp/tuist-cli.env; mkdir -p /out; \
 # sbx-boot, binds them over the rootfs (internal/toolsdrive). sandboxd attaches
 # both with TOOLS_DRIVE; the rootfs keeps its own copies until every daemon
 # boots this way. bsdtar reads the initramfs back as a check of its format.
+# sandboxd may attach the drive as virtio-pmem (TOOLS_PMEM), which sbx-boot
+# mounts with DAX: that needs page-sized blocks, which -b sets whatever
+# mke2fs.conf says for small file systems, and a size Firecracker maps
+# without padding (a multiple of 2 MiB).
 FROM alpine:3.21 AS tools
 RUN apk add --no-cache e2fsprogs libarchive-tools
 COPY --from=builder /out/sbx-boot /out/sbx-initrd /out/sbx-init /out/sbx-agent /out/sbx-worker /out/sbx-executor /tmp/bin/
@@ -149,12 +153,14 @@ RUN set -eu; \
         install -m 0755 "/tmp/bin/$bin" "/tools/usr/local/bin/$bin"; \
     done; \
     used_mib="$(du -sm /tools | cut -f1)"; \
-    truncate -s "$((used_mib + used_mib / 4 + 16))M" /out/tools.ext4; \
-    mkfs.ext4 -q -F -L sbx-tools -O ^has_journal -E root_owner=0:0 -d /tools /out/tools.ext4; \
+    size_mib="$((used_mib + used_mib / 4 + 16))"; \
+    truncate -s "$(((size_mib + 1) / 2 * 2))M" /out/tools.ext4; \
+    mkfs.ext4 -q -F -b 4096 -L sbx-tools -O ^has_journal -E root_owner=0:0 -d /tools /out/tools.ext4; \
     /tmp/bin/sbx-initrd -init /tmp/bin/sbx-boot -out /out/initrd; \
     bsdtar -tvf /out/initrd; \
     bsdtar -tvf /out/initrd | grep -Eq '^-rwxr-xr-x .* init$'; \
     bsdtar -tvf /out/initrd | grep -Eq '^crw------- .* dev/console$'; \
+    bsdtar -tvf /out/initrd | grep -Eq ' sbx-boot-pmem$'; \
     ls -l /out
 
 FROM --platform=$BUILDPLATFORM alpine:3.21 AS amp-wayland

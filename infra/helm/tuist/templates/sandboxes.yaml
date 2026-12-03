@@ -206,6 +206,9 @@ with new configuration (a Pod's environment cannot change).
 running daemons alone. */}}
 {{- if .Values.sandboxes.toolsDrive }}
 {{- $_ := set $config "TOOLS_DRIVE" "true" }}
+{{- if .Values.sandboxes.toolsPmem }}
+{{- $_ := set $config "TOOLS_PMEM" "true" }}
+{{- end }}
 {{- end }}
 {{- if .Values.sandboxes.uffdResumes }}
 {{- $_ := set $config "UFFD_RESUMES" "true" }}
@@ -502,6 +505,10 @@ spec:
             {{- if $config.UFFD_RESUMES }}
             - name: UFFD_RESUMES
               value: {{ $config.UFFD_RESUMES | quote }}
+            {{- end }}
+            {{- if $config.TOOLS_PMEM }}
+            - name: TOOLS_PMEM
+              value: {{ $config.TOOLS_PMEM | quote }}
             {{- end }}
             - name: METRICS_ADDR
               value: "$(POD_IP):{{ .Values.sandboxes.metricsPort }}"

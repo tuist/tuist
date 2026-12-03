@@ -83,6 +83,25 @@ func ToolsDrive(path string) Drive {
 	return Drive{DriveID: ToolsDriveID, PathOnHost: path, IsReadOnly: true}
 }
 
+// Pmem is a virtio-pmem device (PUT /pmem/{id}): Firecracker maps the file
+// MAP_SHARED into a guest memory region of its own, outside the guest's
+// memory and so outside every memory snapshot. A snapshot records the path
+// and the restore maps the same file again.
+type Pmem struct {
+	ID         string `json:"id"`
+	PathOnHost string `json:"path_on_host"`
+	RootDevice bool   `json:"root_device"`
+	ReadOnly   bool   `json:"read_only"`
+}
+
+// ToolsPmem is the tools drive as a read-only virtio-pmem device, which the
+// guest's sbx-boot mounts with DAX: every guest on the node then executes the
+// guest binaries from the host's page cache of the one template file its
+// jails hard link, instead of copying them into its own memory.
+func ToolsPmem(path string) Pmem {
+	return Pmem{ID: ToolsDriveID, PathOnHost: path, ReadOnly: true}
+}
+
 type Drive struct {
 	DriveID      string `json:"drive_id"`
 	PathOnHost   string `json:"path_on_host"`
@@ -321,6 +340,10 @@ func (c *Client) PutBootSource(ctx context.Context, src BootSource) error {
 
 func (c *Client) PutDrive(ctx context.Context, drive Drive) error {
 	return c.do(ctx, http.MethodPut, "/drives/"+drive.DriveID, drive, nil)
+}
+
+func (c *Client) PutPmem(ctx context.Context, pmem Pmem) error {
+	return c.do(ctx, http.MethodPut, "/pmem/"+pmem.ID, pmem, nil)
 }
 
 func (c *Client) PatchDrive(ctx context.Context, patch DrivePatch) error {

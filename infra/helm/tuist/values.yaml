@@ -3119,6 +3119,11 @@ sandboxes:
   # templates' shape snapshots; existing sandboxes keep how they were created.
   # See infra/sandboxd/AGENTS.md, TOOLS_DRIVE.
   toolsDrive: false
+  # Experimental, with toolsDrive: attach the tools drive as a read-only
+  # virtio-pmem device the guest mounts with DAX, so guests share the host's
+  # pages of it and memory snapshots leave it out. Only templates whose
+  # initramfs takes it. See infra/sandboxd/AGENTS.md, TOOLS_PMEM.
+  toolsPmem: false
   # Experimental: pauses write a Diff snapshot of the pages a guest changed
   # since its restore, merged into a reflink of its last memory image, so a
   # pause costs what the guest touched rather than its whole memory. Takes

@@ -5,8 +5,9 @@ import (
 	"io"
 )
 
-// Initramfs layout: sbx-boot as /init, the directories it mounts on, and
-// /dev/console, which the kernel opens as init's stdio before running it.
+// Initramfs layout: sbx-boot as /init, the directories it mounts on,
+// /dev/console, which the kernel opens as init's stdio before running it, and
+// PmemMarker.
 const (
 	modeDir  = 0o040000
 	modeFile = 0o100000
@@ -31,6 +32,7 @@ func WriteInitrd(w io.Writer, init []byte) error {
 		{name: "sys", mode: modeDir | 0o755},
 		{name: "newroot", mode: modeDir | 0o755},
 		{name: "init", mode: modeFile | 0o755, data: init},
+		{name: PmemMarker, mode: modeFile | 0o644},
 		{name: "TRAILER!!!"},
 	}
 	for i, e := range entries {

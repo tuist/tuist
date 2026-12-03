@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1135,5 +1136,90 @@ func TestToolsDriveTravelsWithTheSandbox(t *testing.T) {
 		if call.Path == "/drives/tools" {
 			t.Error("a sandbox without the drive must not attach one")
 		}
+	}
+}
+
+// newc writes an uncompressed newc cpio archive of regular files, the format
+// of the template's initramfs.
+func newc(files ...[2]string) []byte {
+	var b strings.Builder
+	pad := func(n int) { b.WriteString("\x00\x00\x00"[:(4-n%4)%4]) }
+	for i, f := range append(files, [2]string{"TRAILER!!!", ""}) {
+		h := fmt.Sprintf("070701%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X%08X",
+			i+1, 0o100644, 0, 0, 1, 0, len(f[1]), 0, 0, 0, 0, len(f[0])+1, 0)
+		b.WriteString(h + f[0] + "\x00")
+		pad(len(h) + len(f[0]) + 1)
+		b.WriteString(f[1])
+		pad(len(f[1]))
+	}
+	return []byte(b.String())
+}
+
+// With TOOLS_PMEM the tools drive is a read-only virtio-pmem device instead of
+// a block drive, in the template build and in cold boots, but only for an
+// initramfs whose sbx-boot looks for one: an older one would boot without
+// its binaries. The marker counts only as a file name, not inside a file.
+func TestToolsDriveAsPmem(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name   string
+		initrd []byte
+		pmem   bool
+	}{
+		{"marked", newc([2]string{"init", "sbx-boot"}, [2]string{template.PmemMarker, ""}), true},
+		{"older", newc([2]string{"init", "sbx-boot " + template.PmemMarker + "\x00"}), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.m.builder.ToolsDrive = true
+			h.m.builder.ToolsPmem = true
+			if err := os.WriteFile(filepath.Join(h.tmplDir, template.InitrdFile), c.initrd, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(h.tmplDir, template.ToolsFile), []byte("guest binaries"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(h.m.cfg.SnapshotDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			checkBoot := func(inst *fakevm.Instance, what string) {
+				t.Helper()
+				var pmem, drive bool
+				for _, call := range inst.Calls() {
+					switch {
+					case call.Method == http.MethodPut && call.Path == "/pmem/tools":
+						pmem = true
+						if call.Body["read_only"] != true || call.Body["path_on_host"] == nil || call.Body["root_device"] == true {
+							t.Errorf("%s: pmem %v", what, call.Body)
+						}
+					case call.Method == http.MethodPut && call.Path == "/drives/tools":
+						drive = true
+					}
+				}
+				if pmem != c.pmem || drive == c.pmem {
+					t.Errorf("%s: pmem %v, block drive %v", what, pmem, drive)
+				}
+			}
+			h.create(t, "source", 1)
+			checkBoot(h.launcher.Instances()[0], "template build")
+			meta, err := os.ReadFile(filepath.Join(h.tmplDir, "shapes", "2x4096", template.MetadataFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var shape template.Metadata
+			if err := json.Unmarshal(meta, &shape); err != nil || shape.ToolsPmem != c.pmem || !shape.ToolsDrive {
+				t.Errorf("shape metadata %s", meta)
+			}
+			if _, err := h.m.PauseWith(ctx, protocol.PauseArgs{SandboxID: "source", SyncDisks: true}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.SaveDisks(ctx, protocol.SaveDisksArgs{SandboxID: "source", SnapshotID: "snap1"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.Create(ctx, protocol.CreateArgs{SandboxID: "clone", Template: "default", VCPUs: 2, MemoryMB: 4096, WorkspaceGB: 1, FromDiskSnapshot: "snap1"}); err != nil {
+				t.Fatal(err)
+			}
+			checkBoot(h.launcher.Last(), "clone's cold boot")
+		})
 	}
 }

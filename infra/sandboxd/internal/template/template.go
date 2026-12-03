@@ -25,8 +25,10 @@ const (
 	// InitrdFile and ToolsFile, when a template has both, boot its guests
 	// through the initramfs with the guest binaries on their own read-only
 	// drive (Builder.ToolsDrive).
-	InitrdFile    = "initrd"
-	ToolsFile     = "tools.ext4"
+	InitrdFile = "initrd"
+	ToolsFile  = "tools.ext4"
+	// PmemMarker is infra/sandbox-image's toolsdrive.PmemMarker.
+	PmemMarker    = "sbx-boot-pmem"
 	RootfsFile    = "rootfs.ext4"
 	BootRootfs    = "rootfs.boot.ext4"
 	BootWorkspace = "workspace.empty.ext4"
@@ -109,6 +111,9 @@ type Metadata struct {
 	// ToolsDrive: the snapshot booted with the template's initramfs and has
 	// its tools drive, which every jail restored from it must provide.
 	ToolsDrive bool `json:"tools_drive,omitempty"`
+	// ToolsPmem: that tools drive is a virtio-pmem device rather than a
+	// block drive (Builder.ToolsPmem).
+	ToolsPmem bool `json:"tools_pmem,omitempty"`
 	// Balloon: the snapshot has firecracker.ReportingBalloon.
 	Balloon            bool      `json:"balloon,omitempty"`
 	FirecrackerVersion string    `json:"firecracker_version"`
@@ -167,6 +172,44 @@ func (t Template) Tools() string  { return filepath.Join(t.Dir, ToolsFile) }
 // drive. Templates built before them boot their rootfs's own binaries.
 func (t Template) HasTools() bool {
 	return vm.Exists(t.Initrd()) && vm.Exists(t.Tools())
+}
+
+// InitrdTakesPmem reports whether the initramfs at path is a newc archive
+// holding PmemMarker, the file whose sbx-boot also finds the tools drive on a
+// virtio-pmem device and mounts it with DAX. An older sbx-boot scans virtio
+// disks only, so its jails keep the tools drive a block drive.
+func InitrdTakesPmem(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for off := 0; off+110 <= len(data); {
+		h := data[off : off+110]
+		if string(h[:6]) != "070701" {
+			return false
+		}
+		field := func(i int) int {
+			v, err := strconv.ParseUint(string(h[6+8*i:14+8*i]), 16, 32)
+			if err != nil {
+				return -1
+			}
+			return int(v)
+		}
+		size, nameLen := field(6), field(11)
+		if size < 0 || nameLen < 1 || off+110+nameLen > len(data) {
+			return false
+		}
+		name := string(data[off+110 : off+110+nameLen-1])
+		if name == "TRAILER!!!" {
+			return false
+		}
+		if name == PmemMarker {
+			return true
+		}
+		off = (off + 110 + nameLen + 3) &^ 3
+		off = (off + size + 3) &^ 3
+	}
+	return false
 }
 
 func (t Template) ShapeDir(shape Shape) string {
@@ -493,10 +536,11 @@ func (s *Store) PreviousTag(name, current string) (string, error) {
 // that version cannot load, shapes built with a workspace of another size
 // than workspaceGB, which creates of that size could not clone, shapes
 // whose cache placeholder drive does not match cacheDrive, shapes whose
-// tools drive does not match what toolsDrive gives the template, and shapes
+// tools drive does not match what toolsDrive and toolsPmem give the
+// template, and shapes
 // holding a file the daemon does not own; the next create rebuilds them.
 // Sandboxes linked to a removed memfile keep their own hard link.
-func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int, cacheDrive, balloon, toolsDrive bool) error {
+func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int, cacheDrive, balloon, toolsDrive, toolsPmem bool) error {
 	templates, err := s.List()
 	if err != nil {
 		return err
@@ -514,7 +558,8 @@ func (s *Store) CleanPartialBuilds(firecrackerVersion string, workspaceGB int, c
 			meta := shapeMetadata(dir)
 			if strings.HasSuffix(e.Name(), buildSuffix) || !vm.Exists(filepath.Join(dir, ReadyFile)) ||
 				meta.FirecrackerVersion != firecrackerVersion || meta.WorkspaceGB != workspaceGB || meta.CacheDrive != cacheDrive || meta.Balloon != balloon ||
-				meta.ToolsDrive != (toolsDrive && t.HasTools()) || !ownedByDaemon(dir) {
+				meta.ToolsDrive != (toolsDrive && t.HasTools()) ||
+				meta.ToolsPmem != (toolsDrive && toolsPmem && t.HasTools() && InitrdTakesPmem(t.Initrd())) || !ownedByDaemon(dir) {
 				if err := os.RemoveAll(dir); err != nil {
 					return err
 				}

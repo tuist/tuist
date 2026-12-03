@@ -921,9 +921,14 @@ func (m *Manager) boot(ctx context.Context, sb *Sandbox, log *slog.Logger) (vm.I
 			return api.PutDrive(ctx, firecracker.Drive{DriveID: firecracker.CacheDriveID, PathOnHost: inst.GuestPath(firecracker.CachePath)})
 		}},
 		// So does the tools drive, after the cache so the cache stays /dev/vdc.
+		// A cold boot starts from no device state, so whether it is pmem
+		// follows the setting and the jail's own initramfs.
 		{"tools drive", func() error {
 			if !tools {
 				return nil
+			}
+			if m.builder != nil && m.builder.ToolsPmem && template.InitrdTakesPmem(filepath.Join(sb.root, firecracker.InitrdPath)) {
+				return api.PutPmem(ctx, firecracker.ToolsPmem(inst.GuestPath(firecracker.ToolsPath)))
 			}
 			return api.PutDrive(ctx, firecracker.ToolsDrive(inst.GuestPath(firecracker.ToolsPath)))
 		}},

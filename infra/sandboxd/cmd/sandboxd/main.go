@@ -317,8 +317,12 @@ func main() {
 	// drive. Changing it rebuilds those templates' shape snapshots; existing
 	// sandboxes keep how they were created.
 	toolsDrive := os.Getenv("TOOLS_DRIVE") == "true"
+	// Experimental too, with TOOLS_DRIVE: the drive is a read-only
+	// virtio-pmem device the guest mounts with DAX, for templates whose
+	// initramfs takes one. Changing it rebuilds those shape snapshots.
+	toolsPmem := toolsDrive && os.Getenv("TOOLS_PMEM") == "true"
 	store := &template.Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive); err != nil {
+	if err := store.CleanPartialBuilds(fcVersion, templateWorkspaceGB, cacheDriveInTemplate, balloon, toolsDrive, toolsPmem); err != nil {
 		logger.Error("cleaning partial template builds", "error", err)
 		os.Exit(1)
 	}
@@ -385,6 +389,7 @@ func main() {
 		CacheDrive: cacheDriveInTemplate,
 		Balloon:    balloon,
 		ToolsDrive: toolsDrive,
+		ToolsPmem:  toolsPmem,
 		Observe: func(shape template.Shape, elapsed time.Duration, err error) {
 			if err == nil {
 				metrics.TemplateBuild.WithLabelValues(shape.String()).Observe(elapsed.Seconds())

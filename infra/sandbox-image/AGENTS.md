@@ -170,6 +170,14 @@ target), unmounts the drive, switches root and execs the command line's
 `init`. Without a drive, or when a step fails, it boots the rootfs's own init
 and says so on the console (`sbx-boot:` lines in `firecracker.log`).
 `configure` never mounts a disk labelled `sbx-tools` as the cache.
+With sandboxd's `TOOLS_PMEM` the drive is a virtio-pmem device instead
+(`/dev/pmem*`, also searched): `sbx-boot` mounts it `dax=always`, falling
+back to a plain mount, so guests execute the binaries from the host's shared
+pages. The initramfs carries an empty `sbx-boot-pmem` file to tell sandboxd
+it does this. DAX needs 4 KiB blocks, so the `tools` stage formats with
+`-b 4096` and rounds the drive to 2 MiB, Firecracker's pmem alignment. The
+6.1.155 kernel has `VIRTIO_PMEM`, `LIBNVDIMM`, `ZONE_DEVICE`, `FS_DAX` and
+`OVERLAY_FS`, but not `EROFS_FS`.
 The rootfs keeps its own copies of the binaries until every node boots this
 way; sbx-imagebuild still writes them. `validate-tools-drive.sh` in sandboxd
 deletes them from the rootfs and boots on KVM.

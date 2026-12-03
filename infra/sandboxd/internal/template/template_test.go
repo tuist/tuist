@@ -485,7 +485,7 @@ func TestCleanPartialBuilds(t *testing.T) {
 		}
 	}
 	store := &Store{Dir: filepath.Join(dataDir, "templates")}
-	if err := store.CleanPartialBuilds("v1.16.2", 30, true, true, true); err != nil {
+	if err := store.CleanPartialBuilds("v1.16.2", 30, true, true, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if !vm.Exists(ready) || vm.Exists(partial) || vm.Exists(staging) || vm.Exists(stale) || vm.Exists(resized) || vm.Exists(uncached) || vm.Exists(unballooned) || vm.Exists(tooled) {

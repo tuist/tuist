@@ -50,6 +50,10 @@ on:
         description: Boot the default and ci templates with their guest binaries only on the read-only tools drive
         type: boolean
         default: false
+      tools_pmem:
+        description: With tools_drive, attach the tools drive as a DAX-mounted virtio-pmem device (TOOLS_PMEM)
+        type: boolean
+        default: false
 
 concurrency:
   group: sandbox-orbs-validation-${{ github.event.pull_request.number || github.ref }}
@@ -590,6 +594,7 @@ jobs:
         env:
           TEMPLATE: ${{ matrix.template }}
           TEMPLATE_IMAGE: sandbox-tools-template:validation
+          TOOLS_PMEM: ${{ inputs.tools_pmem }}
         run: |
           docker buildx prune -af >/dev/null || true
           df -h /
