@@ -67,6 +67,13 @@ The design and the alternatives considered are in [`sites.md`](sites.md).
   accounts on `runner_xcode_bundle_rollout` route to it, and its Xcodes keep
   their own pools (and sandbox images) for everyone else. Dropping `flagged`
   moves every account and retires those pools in the same deploy.
+- Runner image candidates: a line (an Xcode or bundle) with an entry in
+  `runnersFleet.runnerImageCandidateDigests` (or the stacked map) renders a
+  second rack pool on that image, `<pool>-candidate`, on the default shape
+  only. Accounts on `runner_image_candidate_rollout` queue on it; everyone
+  else, and every other shape, keeps the line's pool. Removing the entry
+  retires the pool and strands the jobs still queued on it, so turn the flag
+  off and let them drain first, whether promoting or rolling back.
 - Rack pool names keep the home site (`<prefix>-ber1-<xcode>`). Rename them only
   together with turning a second site's runners on, and move queued rows in the
   same deploy.

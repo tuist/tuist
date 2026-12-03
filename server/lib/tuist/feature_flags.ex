@@ -321,6 +321,19 @@ defmodule Tuist.FeatureFlags do
   end
 
   @doc """
+  Whether the account's macOS profiles run on the candidate rack pool of their
+  line (`<pool>-candidate`) while a runner image release rolls out on it,
+  instead of the line's own pool. Lines without a candidate are unaffected.
+  """
+  def runner_image_candidate_rollout_enabled?(account, flags \\ nil) do
+    Observability.feature_flag_evaluated(
+      :runner_image_candidate_rollout,
+      account,
+      flag_enabled?(:runner_image_candidate_rollout, account, flags)
+    )
+  end
+
+  @doc """
   Whether a verified GitHub Actions OIDC token binds the account's runner
   session to the job it names (`Tuist.Runners.ExecutionTokens.prove/1`).
   Production requires the `:runner_oidc_execution` flag for the account during

@@ -155,8 +155,11 @@ announce() {
       + [$existing * $patch])' <<< "$announcements")"
 }
 
+# A line's candidate pool (`tuist.dev/runner-image-candidate`) runs the image
+# the deploy names as its candidate, not the release's digest, so it neither
+# moves nor holds the line here.
 transitions="$(jq -r --argjson standalone "$digests" --argjson stacked "$stacked" '
-  [.items[] | {
+  [.items[] | select(.metadata.labels["tuist.dev/runner-image-candidate"] != "true") | {
     namespace: .metadata.namespace,
     xcode: (.metadata.labels["tuist.dev/xcode-version"] // .metadata.labels["tuist.dev/xcode-bundle"]),
     variant: .metadata.labels["tuist.dev/runner-image-variant"],

@@ -3385,6 +3385,17 @@ runnersFleet:
   # turns on. `server-deployment.yml` resolves the ones the release
   # published. An Xcode with no entry runs its standalone image everywhere.
   runnerImageStackedDigests: {}
+  # Candidate digests, keyed like the two maps above (an Xcode or a bundle
+  # name): a line with an entry renders a second rack pool,
+  # `…-<line>-candidate`, on that image, and only accounts on the
+  # `runner_image_candidate_rollout` flag dispatch to it while every other
+  # account stays on the line's own pool. Set the stacked map's entry for a
+  # line whose rack pool runs its stacked image, the other otherwise
+  # (`tuist.macosRunnerCandidateImage`). Promoting the candidate is moving the
+  # line's digest to it and dropping the entry; rolling back is dropping the
+  # entry, or the account's flag.
+  runnerImageCandidateDigests: {}
+  runnerImageCandidateStackedDigests: {}
   # The simulators each profile's image ships pre-booted, keyed like
   # `profiles.json` (`bundle-27`, `bundle-27-macos-27`), each a list of
   # `{runtime, name}` (`iOS 27.2`, `iPhone 18 Pro`). `server-deployment.yml`

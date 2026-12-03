@@ -735,10 +735,25 @@ defmodule Tuist.Runners.Dispatch do
   # name, which no RunnerPool serves, so its job waits until the rack runs
   # that pool.
   defp profile_pool_name(account, %{platform: :macos} = profile) do
-    bundle_pool_name(account, profile) || Catalog.site_pool_name(profile) || Catalog.pool_name(profile)
+    pool = bundle_pool_name(account, profile) || Catalog.site_pool_name(profile)
+    candidate_pool_name(account, pool) || pool || Catalog.pool_name(profile)
   end
 
   defp profile_pool_name(_account, profile), do: Catalog.pool_name(profile)
+
+  # A line whose next runner image is in rollout runs it on a second rack pool
+  # beside its own, `<pool>-candidate` (`runnersFleet.runnerImageCandidateDigests`),
+  # on its default shape only. Accounts on `runner_image_candidate_rollout` take
+  # it; every other account, and every other shape, keeps the line's own pool.
+  defp candidate_pool_name(_account, nil), do: nil
+
+  defp candidate_pool_name(account, pool) do
+    candidate = pool <> "-candidate"
+
+    if Map.has_key?(Environment.runners_site_pools(), candidate) and
+         FeatureFlags.runner_image_candidate_rollout_enabled?(account),
+       do: candidate
+  end
 
   # A bundle in rollout (`flagged`) takes only accounts on
   # `runner_xcode_bundle_rollout`; its Xcodes keep their own pools for the rest.

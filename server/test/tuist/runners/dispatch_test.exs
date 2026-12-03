@@ -1102,6 +1102,51 @@ defmodule Tuist.Runners.DispatchTest do
       assert bundle_pool == "#{prefix}-ber1-bundle-26"
     end
 
+    test "a line's candidate pool takes only accounts on the candidate rollout flag", %{
+      account: account,
+      prefix: prefix
+    } do
+      other = AccountsFixtures.organization_fixture(preload: [:account]).account
+
+      for owner <- [account, other] do
+        Repo.insert!(%Profile{
+          account_id: owner.id,
+          name: "bundled",
+          platform: :macos,
+          xcode_version: "26.4.1",
+          vcpus: Catalog.default_shape(:macos).vcpus,
+          memory_gb: Catalog.default_shape(:macos).memory_gb
+        })
+      end
+
+      stub(Environment, :runner_macos_bundles, fn ->
+        [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.4.1"]}]
+      end)
+
+      stub(Environment, :runners_site_pools, fn ->
+        %{
+          "#{prefix}-ber1-26-6" => %{site: "ber1", platform: :macos},
+          "#{prefix}-ber1-bundle-26" => %{site: "ber1", platform: :macos},
+          "#{prefix}-ber1-bundle-26-candidate" => %{site: "ber1", platform: :macos}
+        }
+      end)
+
+      stub(FunWithFlags, :enabled?, fn
+        :runner_image_candidate_rollout, [for: %{id: id}] -> id == account.id
+        _, _ -> false
+      end)
+
+      assert {:ok, %{pool_name: candidate}} = Dispatch.resolve_dispatch_target(account, ["tuist-bundled"])
+      assert candidate == "#{prefix}-ber1-bundle-26-candidate"
+
+      assert {:ok, %{pool_name: stable}} = Dispatch.resolve_dispatch_target(other, ["tuist-bundled"])
+      assert stable == "#{prefix}-ber1-bundle-26"
+
+      # A line with no candidate pool keeps its own pool, even for a flagged account.
+      assert {:ok, %{pool_name: own}} = Dispatch.resolve_dispatch_target(account, ["tuist-macos"])
+      assert own == "#{prefix}-ber1-26-6"
+    end
+
     test "without a racked bundle pool a profile keeps its Xcode's pool", %{account: account, prefix: prefix} do
       stub(Environment, :runner_macos_bundles, fn ->
         [%{name: "bundle-26", os_version: "macos-26", xcode_versions: ["26.6"]}]
