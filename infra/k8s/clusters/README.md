@@ -88,8 +88,10 @@ cutover and retirement of the old workload, with the remaining placement checked
 for server rollout surge, host anti-affinity and a single worker failure. Removing
 Pulse alone does not establish that the HA backend fits on the smaller pool.
 The ninth and tenth workers (December 2026) are server capacity, not Pulse
-capacity: they hold the server's HPA maximum of 7 replicas at 1.5 CPU, one per
+capacity: they hold the server's HPA maximum of 7 replicas at 1 CPU, one per
 node by required anti-affinity, plus rollout surge and a single worker failure.
+A 1.5 CPU server request stalled production rollouts on this pool, so add
+workers before raising it.
 Keep the pool larger than the server's `maxReplicas` when scaling it down.
 
 `tuist-pentest`, the fixed-duration security-assessment cluster, is retired.
