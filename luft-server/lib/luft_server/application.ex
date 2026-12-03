@@ -47,7 +47,7 @@ defmodule LuftServer.Application do
   defp behavior_runtime do
     case BehaviorJavaScript.child_spec() do
       nil -> []
-      runtime -> [runtime]
+      runtime -> [BehaviorJavaScript.Cache, runtime]
     end
   end
 
