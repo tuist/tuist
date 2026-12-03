@@ -147,8 +147,10 @@ defmodule Tuist.Tests.Coverage.Commits do
 
       # The evidence coverage-based test selection and coverage carry read
       # is recorded, for every project with coverage, but not from a fold
-      # that read part of a run.
-      if not Keyword.get(opts, :incomplete, false), do: Fold.record(project, runs)
+      # that read part of a run, nor from the completion signal's
+      # (`record_evidence: false`).
+      if not Keyword.get(opts, :incomplete, false) and Keyword.get(opts, :record_evidence, true),
+        do: Fold.record(project, runs)
 
       summary = summary(project.id, sha)
       if Deltas.complete?(summary), do: Deltas.enqueue(project.id, sha)
@@ -671,12 +673,22 @@ defmodule Tuist.Tests.Coverage.Commits do
   for what their fold reads to reach every replica
   (`Tuist.Tests.Coverage.RunInputs`). Past that it keeps the signal for the
   fold it schedules, and returns nil too. `wait_ms:` sets how long it waits.
+
+  It records no test evidence: every run's report schedules a fold of the
+  commit (`CommitWorker`) that records it, and recording a large suite's
+  runs takes minutes, which the CI job waiting on the signal must not.
   """
   def signal_complete(%Project{} = project, sha, opts \\ []) do
     gated_at = RunInputs.gated_at()
 
     with status when status != :wait <- RunInputs.await(project.id, sha, Keyword.get(opts, :wait_ms, @signal_wait_ms)),
-         opts = [complete: true, completeness: "signal", incomplete: status != :ready, gated_at: gated_at],
+         opts = [
+           complete: true,
+           completeness: "signal",
+           incomplete: status != :ready,
+           gated_at: gated_at,
+           record_evidence: false
+         ],
          summary when summary != :wait <- recompute(project, sha, opts) do
       with {:incomplete, missing} <- status, do: CommitWorker.enqueue_follow_up(project.id, sha, missing)
       summary

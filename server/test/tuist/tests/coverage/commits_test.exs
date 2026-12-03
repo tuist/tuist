@@ -1065,6 +1065,21 @@ defmodule Tuist.Tests.Coverage.CommitsTest do
       assert run_id == second.id
       assert confirmations(project) == 1
     end
+
+    test "the completion signal leaves the evidence to the fold the run's report scheduled",
+         %{account: account, project: project} do
+      CoverageFixtures.seed_history(account, [CoverageFixtures.commit("old", [], 0)])
+      evidenced_run(project, account, "old", %{recompute: false})
+
+      assert %{complete: true} = Commits.signal_complete(project, "old", wait_ms: 0)
+      assert confirmations(project) == 0
+      assert baselines(project) == []
+
+      Commits.recompute(project, "old")
+
+      assert confirmations(project) == 1
+      assert [%Baseline{}] = baselines(project)
+    end
   end
 
   describe "a selective run whose every skip was carried" do
