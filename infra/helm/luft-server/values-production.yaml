@@ -19,12 +19,12 @@ chatgptClient:
 
 # Needs the LUFT_SERVER item's credential_encryption_keys field: a missing
 # field fails the ExternalSecret. Every stored credential was re-encrypted
-# under it on 2026-12-03, so SECRET_KEY_BASE no longer decrypts any. Data is
-# still read under SECRET_KEY_BASE until reencrypt_stored/0 moves it too.
+# under it on 2026-12-03, and every stored notification token, thread value
+# and agent journal the same day, so SECRET_KEY_BASE no longer decrypts any.
 credentialEncryption:
   enabled: true
   legacyFallback: false
-  dataLegacyFallback: true
+  dataLegacyFallback: false
 
 # The luft-git release in this namespace.
 git:

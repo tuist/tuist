@@ -120,14 +120,15 @@ class ChartTests(unittest.TestCase):
         self.assertIn('CREDENTIAL_ENCRYPTION_KEYS: "{{ .credential_encryption_keys | trim }}"',
                       secret)
         self.assertNotIn("CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
-        # Until data is re-encrypted, production still reads it under SECRET_KEY_BASE.
-        self.assertIn("name: DATA_ENCRYPTION_LEGACY_FALLBACK",
-                      document(result.stdout, "deployment.yaml"))
+        self.assertNotIn("DATA_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
 
         result = render("credentialEncryption.legacyFallback=true", production=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         deployment = document(result.stdout, "deployment.yaml")
         self.assertIn("name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", deployment)
+        result = render("credentialEncryption.dataLegacyFallback=true", production=True)
+        self.assertIn("name: DATA_ENCRYPTION_LEGACY_FALLBACK",
+                      document(result.stdout, "deployment.yaml"))
         self.assertNotIn("CREDENTIAL_ENCRYPTION_KEYS", render().stdout)
 
     def test_git_endpoint_is_optional_and_set_in_production(self):
