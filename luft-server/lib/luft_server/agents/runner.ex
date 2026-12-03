@@ -58,7 +58,12 @@ defmodule LuftServer.Agents.Runner do
     {:noreply, claim(state)}
   end
 
-  def handle_info({Lease, :claimable}, state), do: {:noreply, claim(state)}
+  # One claim serves every wake already queued, so a burst of releases across
+  # the cluster cannot delay this process's lease renewals.
+  def handle_info({Lease, :claimable} = wake, state) do
+    drain(wake)
+    {:noreply, claim(state)}
+  end
 
   def handle_info(:renew, state) do
     Process.send_after(self(), :renew, @renew_ms)
@@ -201,6 +206,14 @@ defmodule LuftServer.Agents.Runner do
     error in [DBConnection.ConnectionError, Postgrex.Error] ->
       Logger.warning("agent runner database call failed: #{Exception.message(error)}")
       :error
+  end
+
+  defp drain(message) do
+    receive do
+      ^message -> drain(message)
+    after
+      0 -> :ok
+    end
   end
 
   defp forget(state, id), do: %{state | sessions: Map.delete(state.sessions, id)}
