@@ -87,6 +87,11 @@ spec:
             - name: CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK
               value: "true"
             {{- end }}
+            {{- if .Values.credentialEncryption.dataLegacyFallback }}
+            # The same for notification tokens, thread content and journals.
+            - name: DATA_ENCRYPTION_LEGACY_FALLBACK
+              value: "true"
+            {{- end }}
             {{- if .Values.cluster.enabled }}
             - name: DNS_CLUSTER_QUERY
               value: {{ printf "%s-headless.%s.svc" (include "luft-server.fullname" .) .Release.Namespace | quote }}

@@ -117,6 +117,9 @@ class ChartTests(unittest.TestCase):
         self.assertIn('CREDENTIAL_ENCRYPTION_KEYS: "{{ .credential_encryption_keys | trim }}"',
                       secret)
         self.assertNotIn("CREDENTIAL_ENCRYPTION_LEGACY_FALLBACK", result.stdout)
+        # Until data is re-encrypted, production still reads it under SECRET_KEY_BASE.
+        self.assertIn("name: DATA_ENCRYPTION_LEGACY_FALLBACK",
+                      document(result.stdout, "deployment.yaml"))
 
         result = render("credentialEncryption.legacyFallback=true", production=True)
         self.assertEqual(result.returncode, 0, result.stderr)

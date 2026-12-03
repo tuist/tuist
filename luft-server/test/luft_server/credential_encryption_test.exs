@@ -2,10 +2,15 @@ defmodule LuftServer.CredentialEncryptionTest do
   use ExUnit.Case, async: true
 
   alias Ecto.Adapters.SQL.Sandbox
+  alias LuftServer.Agents.Bucket
+  alias LuftServer.Agents.SessionStore
   alias LuftServer.AISubscriptions.Subscription
   alias LuftServer.CredentialEncryption
   alias LuftServer.MCPServers.Server
+  alias LuftServer.Notifications
+  alias LuftServer.Notifications.LiveActivityStarter
   alias LuftServer.Repo
+  alias LuftServer.Threads
 
   @salt "luft mcp server credential v1"
   @base String.duplicate("b", 64)
@@ -102,6 +107,47 @@ defmodule LuftServer.CredentialEncryptionTest do
       # A rotation moves values under the older dedicated key to the newer one.
       assert {:ok, %{rewritten: 3, current: 0}} =
                CredentialEncryption.reencrypt(keys: [@second, @first], legacy: base)
+    end
+
+    test "moves notification tokens, thread content and agent journals off SECRET_KEY_BASE",
+         %{base: base} do
+      # Written as production writes them today: under SECRET_KEY_BASE.
+      Repo.insert!(%LiveActivityStarter{
+        user_id: 1,
+        oauth_grant_id: Ecto.UUID.generate(),
+        profile_id: "profile",
+        environment: "production",
+        token: "push-token",
+        token_hash: LiveActivityStarter.token_hash("push-token")
+      })
+
+      journal = "agents/thread/#{Ecto.UUID.generate()}/journal"
+      {:ok, watch} = Threads.EncryptedBinary.dump("exit watch")
+      Bucket.create([], journal, SessionStore.encrypt("the secret plan", [base]))
+      Bucket.create([], "thread-exit-watch:command", watch)
+
+      # Data still reads under SECRET_KEY_BASE while its fallback is on.
+      [%{token: "push-token"}] = Repo.all(LiveActivityStarter)
+
+      assert {:ok, %{rewritten: 3, current: 0, undecryptable: 0}} =
+               CredentialEncryption.reencrypt(keys: [@first], legacy: base)
+
+      [[token]] = Repo.query!("SELECT token FROM thread_live_activity_starters").rows
+      salt = Notifications.EncryptedBinary.salt()
+      assert CredentialEncryption.decrypt(salt, token, [@first]) == {:ok, "push-token"}
+      assert CredentialEncryption.decrypt(salt, token, [base]) == :error
+
+      {:ok, body} = Bucket.get([], journal)
+      assert SessionStore.decrypt(body, [@first]) == {:ok, "the secret plan"}
+      assert SessionStore.decrypt(body, [base]) == :error
+
+      {:ok, body} = Bucket.get([], "thread-exit-watch:command")
+      salt = Threads.EncryptedBinary.salt()
+      assert CredentialEncryption.decrypt(salt, body, [@first]) == {:ok, "exit watch"}
+      assert CredentialEncryption.decrypt(salt, body, [base]) == :error
+
+      assert {:ok, %{rewritten: 0, current: 3}} =
+               CredentialEncryption.reencrypt(keys: [@first], legacy: base)
     end
 
     test "refuses to run without a dedicated key", %{base: base} do
