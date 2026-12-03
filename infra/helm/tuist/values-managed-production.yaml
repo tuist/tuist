@@ -465,11 +465,12 @@ server:
     enabled: true
 
   # Full prod resource envelope — sized against the ccx23 worker. Replicas
-  # steadily use 1–1.3 cores; a 1 CPU request let the scheduler overpack a
-  # node until two starved replicas exhausted their Repo pools (2026-12-01).
+  # use 1–1.3 cores, but 1500m left only one md-0 node with room for a
+  # rollout's new pod and production deploys stalled on "Insufficient cpu"
+  # (2026-12-03). Raise this only together with md-0 capacity.
   resources:
     requests:
-      cpu: "1500m"
+      cpu: "1000m"
       memory: "2Gi"
     limits:
       cpu: "3000m"
