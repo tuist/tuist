@@ -83,6 +83,12 @@
   side's end of stream closes both. It refuses non-macOS sandboxes before
   listening; the server answers `ports_unsupported` for them and for hosts
   without a port relay. It runs until interrupted.
+  `-R SANDBOX_PORT:HOST:PORT` forwards the other way, like `ssh -R`: one
+  WebSocket to `.../ports/:port/listen` carries newline-delimited JSON
+  (`listening`, then `connection` with an ID per guest connection), and each
+  announced connection is dialed to the target from this machine and claimed
+  with `.../ports/:port/connect?connection=<id>`. The sandbox never picks a
+  destination. A dropped listen is reopened, up to five failures in a row.
 - `sync` (`SandboxSync`) mirrors the worktree's non-ignored files one way, file
   by file, like Amp's Mac satellites, to `$HOME/work/<name>` by default, where
   `<name>` comes from the `origin` remote's URL (else the directory's): a

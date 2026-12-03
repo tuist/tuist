@@ -14,15 +14,25 @@ import Foundation
 
 enum SandboxPortForwardError: LocalizedError, Equatable {
     case invalidPorts(String)
+    case invalidReverseTarget(String)
     case listenFailed(Int, String)
+    case dialFailed(String, Int, String)
+    case reverseRefused(String)
 
     var errorDescription: String? {
         switch self {
         case let .invalidPorts(value):
             return "\(value) is not a port: pass the sandbox port, such as 3200, or LOCAL:SANDBOX, such as 8080:3200 "
                 + "(0 as the local port picks a free one)."
+        case let .invalidReverseTarget(value):
+            return "\(value) is not a reverse forward: pass SANDBOX_PORT:HOST:PORT, such as 8443:test-env.internal:443, "
+                + "or SANDBOX_PORT:PORT for a port on this machine's loopback."
         case let .listenFailed(port, reason):
             return "Could not listen on 127.0.0.1:\(port): \(reason)"
+        case let .dialFailed(host, port, reason):
+            return "Could not connect to \(host):\(port): \(reason)"
+        case let .reverseRefused(reason):
+            return "The sandbox did not start listening: \(reason)"
         }
     }
 }
@@ -30,6 +40,7 @@ enum SandboxPortForwardError: LocalizedError, Equatable {
 /// Forwards connections to a port on this machine's loopback to a port on a sandbox's own loopback. Each accepted
 /// connection opens one WebSocket to `GET .../sandboxes/:id/ports/:port/connect`, whose binary frames carry its bytes
 /// (`TuistWeb.SandboxPortWebSock`). A WebSocket has no half close, so either side's end of stream closes both.
+/// `serveReverse` forwards the other way, from a port the sandbox listens on to a target this machine reaches.
 struct SandboxPortForward {
     /// The local and sandbox ports of `PORT` or `LOCAL:SANDBOX`.
     static func ports(_ value: String) throws -> (local: Int, sandbox: Int) {
@@ -47,12 +58,59 @@ struct SandboxPortForward {
         throw SandboxPortForwardError.invalidPorts(value)
     }
 
-    static func connectURL(serverURL: URL, accountHandle: String, sandboxID: String, port: Int) -> URL {
+    /// The sandbox port, target host and target port of a reverse forward's `SANDBOX_PORT:HOST:PORT`, or of
+    /// `SANDBOX_PORT:PORT` for this machine's loopback. An IPv6 host goes in brackets, as in `8443:[::1]:443`.
+    static func reverseTarget(_ value: String) throws -> (sandbox: Int, host: String, port: Int) {
+        guard let first = value.firstIndex(of: ":"), let last = value.lastIndex(of: ":") else {
+            throw SandboxPortForwardError.invalidReverseTarget(value)
+        }
+        var host = first == last ? "127.0.0.1" : String(value[value.index(after: first) ..< last])
+        if host.hasPrefix("["), host.hasSuffix("]") {
+            host = String(host.dropFirst().dropLast())
+        } else if host.contains(":") || host.contains("[") || host.contains("]") {
+            // An IPv6 host goes in brackets, so the colons stay unambiguous.
+            throw SandboxPortForwardError.invalidReverseTarget(value)
+        }
+        guard let sandbox = Int(value[..<first]), let port = Int(value[value.index(after: last)...]),
+              (1 ... 65535).contains(sandbox), (1 ... 65535).contains(port), !host.isEmpty
+        else { throw SandboxPortForwardError.invalidReverseTarget(value) }
+        return (sandbox, host, port)
+    }
+
+    static func connectURL(
+        serverURL: URL,
+        accountHandle: String,
+        sandboxID: String,
+        port: Int,
+        connection: String? = nil
+    ) -> URL {
+        portURL(
+            serverURL: serverURL,
+            accountHandle: accountHandle,
+            sandboxID: sandboxID,
+            port: port,
+            action: "connect",
+            connection: connection
+        )
+    }
+
+    static func listenURL(serverURL: URL, accountHandle: String, sandboxID: String, port: Int) -> URL {
+        portURL(serverURL: serverURL, accountHandle: accountHandle, sandboxID: sandboxID, port: port, action: "listen")
+    }
+
+    private static func portURL(
+        serverURL: URL,
+        accountHandle: String,
+        sandboxID: String,
+        port: Int,
+        action: String,
+        connection: String? = nil
+    ) -> URL {
         var components = URLComponents(url: serverURL, resolvingAgainstBaseURL: false)!
         components.scheme = components.scheme == "http" ? "ws" : "wss"
         components.path = components.path.trimmingSuffix("/")
-            + "/api/accounts/\(accountHandle)/sandboxes/\(sandboxID)/ports/\(port)/connect"
-        components.query = nil
+            + "/api/accounts/\(accountHandle)/sandboxes/\(sandboxID)/ports/\(port)/\(action)"
+        components.queryItems = connection.map { [URLQueryItem(name: "connection", value: $0)] }
         return components.url!
     }
 
@@ -102,17 +160,158 @@ struct SandboxPortForward {
                 if error == EINTR || error == ECONNABORTED { continue }
                 throw SandboxPortForwardError.listenFailed(0, String(cString: strerror(error)))
             }
-            Task { await forward(connection) }
+            Task { await forward(connection, through: url) }
         }
     }
 
-    func forward(_ connection: Int32) async {
+    /// A reverse forward, like `ssh -R`: `url` is the sandbox port's listen URL, whose binary frames carry
+    /// newline-delimited JSON (`TuistWeb.API.SandboxesController.listen_port`). Each connection a process in the
+    /// sandbox makes is connected to `host`:`port` from this machine and claimed through `connectURL(id)`. The
+    /// server ends a listen after an hour, and a deploy can drop it, so it listens again; it stops when listening
+    /// fails before it ever started, or five times in a row.
+    func serveReverse(
+        connectURL: @escaping @Sendable (String) -> URL,
+        host: String,
+        port: Int,
+        onListening: @escaping @Sendable () -> Void
+    ) async throws {
+        signal(SIGPIPE, SIG_IGN)
+        var listened = false
+        var failures = 0
+        while true {
+            let outcome = await listenOnce(connectURL: connectURL, host: host, port: port) {
+                if !listened { onListening() }
+                listened = true
+            }
+            switch outcome {
+            case let .refused(reason):
+                throw SandboxPortForwardError.reverseRefused(reason)
+            case let .ended(reachedListening):
+                failures = reachedListening ? 0 : failures + 1
+                if !listened || failures >= 5 {
+                    throw SandboxPortForwardError.reverseRefused("the server closed the forward")
+                }
+                onNote("The reverse forward was interrupted; listening again.")
+                try await Task.sleep(nanoseconds: UInt64(min(failures + 1, 5)) * 1_000_000_000)
+            }
+        }
+    }
+
+    private enum ListenOutcome {
+        case refused(String)
+        case ended(listening: Bool)
+    }
+
+    private struct ReverseEvent: Decodable {
+        let type: String
+        let id: String?
+        let error: String?
+    }
+
+    private func listenOnce(
+        connectURL: @escaping @Sendable (String) -> URL,
+        host: String,
+        port: Int,
+        onListening: () -> Void
+    ) async -> ListenOutcome {
+        let task: URLSessionWebSocketTask
+        do {
+            task = try await webSocketTask(url)
+        } catch {
+            return .refused(error.localizedDescription)
+        }
+        task.resume()
+        defer { task.cancel(with: .normalClosure, reason: nil) }
+        var buffer = Data()
+        var listening = false
+        do {
+            while true {
+                guard case let .data(data) = try await task.receive() else { continue }
+                buffer.append(data)
+                while let newline = buffer.firstIndex(of: 0x0A) {
+                    let line = buffer[buffer.startIndex ..< newline]
+                    buffer = Data(buffer[buffer.index(after: newline)...])
+                    guard let event = try? JSONDecoder().decode(ReverseEvent.self, from: line) else { continue }
+                    switch event.type {
+                    case "listening":
+                        listening = true
+                        onListening()
+                    case "connection":
+                        guard let id = event.id else { continue }
+                        let claim = connectURL(id)
+                        Task { await reverseConnection(claim, host: host, port: port) }
+                    case "error":
+                        return .refused(event.error ?? "the sandbox refused the port")
+                    default:
+                        continue
+                    }
+                }
+            }
+        } catch {
+            if !listening, let status = (task.response as? HTTPURLResponse)?.statusCode, status != 101 {
+                return .refused("HTTP \(status). Run `tuist sandbox show` to check the sandbox.")
+            }
+            return .ended(listening: listening)
+        }
+    }
+
+    /// Connects one connection the sandbox announced to its target and claims it. When the target is unreachable,
+    /// the claim still goes through and closes at once, so the process in the sandbox fails fast.
+    private func reverseConnection(_ claim: URL, host: String, port: Int) async {
+        let target: Int32
+        do {
+            target = try await Self.blocking { Result { try Self.dial(host: host, port: port) } }.get()
+        } catch {
+            onNote("Could not forward a connection from the sandbox: \(error.localizedDescription)")
+            if let task = try? await webSocketTask(claim) {
+                task.resume()
+                task.cancel(with: .normalClosure, reason: nil)
+            }
+            return
+        }
+        await forward(target, through: claim)
+    }
+
+    /// Opens a TCP connection to `host`:`port`, trying each address the name resolves to.
+    static func dial(host: String, port: Int) throws -> Int32 {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        #if canImport(Darwin) || canImport(Musl)
+            hints.ai_socktype = SOCK_STREAM
+        #else
+            hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+        #endif
+        var result: UnsafeMutablePointer<addrinfo>?
+        let status = getaddrinfo(host, String(port), &hints, &result)
+        guard status == 0, let first = result else {
+            throw SandboxPortForwardError.dialFailed(host, port, String(cString: gai_strerror(status)))
+        }
+        defer { freeaddrinfo(first) }
+        var lastError = ECONNREFUSED
+        var info: UnsafeMutablePointer<addrinfo>? = first
+        while let current = info {
+            let fd = socket(current.pointee.ai_family, current.pointee.ai_socktype, current.pointee.ai_protocol)
+            if fd >= 0 {
+                if connectSocket(fd, current.pointee.ai_addr, current.pointee.ai_addrlen) == 0 { return fd }
+                lastError = errno
+                close(fd)
+            }
+            info = current.pointee.ai_next
+        }
+        throw SandboxPortForwardError.dialFailed(host, port, String(cString: strerror(lastError)))
+    }
+
+    private func webSocketTask(_ url: URL) async throws -> URLSessionWebSocketTask {
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
+        return urlSession.webSocketTask(with: request)
+    }
+
+    func forward(_ connection: Int32, through url: URL) async {
         defer { close(connection) }
         let task: URLSessionWebSocketTask
         do {
-            var request = URLRequest(url: url)
-            request.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
-            task = urlSession.webSocketTask(with: request)
+            task = try await webSocketTask(url)
         } catch {
             onNote("Could not forward a connection: \(error.localizedDescription)")
             return
@@ -178,6 +377,11 @@ struct SandboxPortForward {
 /// `listen(2)`, which `SandboxPortForward.listen(port:)` shadows inside the type.
 private func listenSocket(_ fd: Int32) -> Int32 {
     listen(fd, 128)
+}
+
+/// `connect(2)`, named apart so nothing inside the type can shadow it.
+private func connectSocket(_ fd: Int32, _ address: UnsafePointer<sockaddr>!, _ length: socklen_t) -> Int32 {
+    connect(fd, address, length)
 }
 
 extension String {

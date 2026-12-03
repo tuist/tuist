@@ -442,6 +442,70 @@ struct SandboxCommandService { // swiftlint:disable:this type_body_length
         try await forward.serve(listener: listener.socket)
     }
 
+    /// Forwards connections made to a port on the sandbox's loopback to a target this machine reaches, until the
+    /// process ends.
+    func reversePortForward(options: SandboxOptions.Values, sandboxID: String, target: String) async throws {
+        let (sandboxPort, host, port) = try SandboxPortForward.reverseTarget(target)
+        let (accountHandle, serverURL) = try await resolve(options)
+        let sandbox = try await sandboxesService.getSandbox(
+            accountHandle: accountHandle,
+            serverURL: serverURL,
+            sandboxID: sandboxID
+        )
+        if let platform = sandbox.platform, platform != .darwin { throw SandboxCommandError.portsUnsupported }
+        let authentication = serverAuthenticationController
+        let forward = SandboxPortForward(
+            url: SandboxPortForward.listenURL(
+                serverURL: serverURL,
+                accountHandle: accountHandle,
+                sandboxID: sandboxID,
+                port: sandboxPort
+            ),
+            token: {
+                guard let token = try await authentication.authenticationToken(serverURL: serverURL, refreshIfNeeded: true)
+                else { throw ServerSessionControllerError.unauthenticated }
+                return token.value
+            },
+            urlSession: .tuistShared,
+            onNote: { Self.note($0) }
+        )
+        let json = options.json
+        try await forward.serveReverse(
+            connectURL: { connection in
+                SandboxPortForward.connectURL(
+                    serverURL: serverURL,
+                    accountHandle: accountHandle,
+                    sandboxID: sandboxID,
+                    port: sandboxPort,
+                    connection: connection
+                )
+            },
+            host: host,
+            port: port,
+            onListening: {
+                let listening = SandboxReverseForwarding(port: sandboxPort, host: host, targetPort: port)
+                if json {
+                    try? Noora.current.json(listening)
+                } else {
+                    Noora.current.passthrough(
+                        "Forwarding port \(sandboxPort) of sandbox \(sandboxID) to \(host):\(port). Press Ctrl-C to stop.\n"
+                    )
+                }
+            }
+        )
+    }
+
+    private struct SandboxReverseForwarding: Codable {
+        let port: Int
+        let host: String
+        let targetPort: Int
+
+        enum CodingKeys: String, CodingKey {
+            case port, host
+            case targetPort = "target_port"
+        }
+    }
+
     private struct SandboxPortForwarding: Codable {
         let localPort: Int
         let port: Int
