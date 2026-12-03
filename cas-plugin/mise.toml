@@ -3,7 +3,7 @@
 rust = { version = "1.94.1", profile = "default", components = "clippy,rustfmt,llvm-tools" }
 # A canary: no stable release has per-test coverage evidence for plain `tuist cargo test` yet
 # (first in 4.220.0-canary.53). Move to stable once one does.
-tuist = "4.220.0-canary.53"
+tuist = "4.220.0-canary.62"
 
 [tasks.build]
 description = "Build the release cas-plugin dylib and tuist-cas-proxy binary for the host arch"
