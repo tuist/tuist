@@ -16,7 +16,9 @@ grow past the grant's bytes, but never past a revoked or expired grant. Agent
 admission keeps requiring the grant. Both daemons on a host take the host's
 lock, and each grant loses what the other carve-out was asked to grow by since
 the controller counted it (`allocation_sibling_memory_bytes`), so they cannot
-both grow into the same free memory.
+both grow into the same free memory. An execution placement skips a host whose
+lock another placement holds and waits for one only when no free host takes it,
+so a burst spreads instead of queueing on the best-ranked host.
 See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-execution.md).
 
 ## Pieces

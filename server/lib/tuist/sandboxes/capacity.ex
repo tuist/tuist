@@ -914,11 +914,11 @@ defmodule Tuist.Sandboxes.Capacity do
 
     charge = charge_bytes(sandbox)
 
-    reserve = fn node ->
-      reserve(node, charge, fn -> set_node(sandbox, node.name) end, fn -> execution_fits?(node, sandbox) end, false)
+    reserve = fn node, lock ->
+      reserve(node, charge, fn -> set_node(sandbox, node.name) end, fn -> execution_fits?(node, sandbox) end, false, lock)
     end
 
-    case Enum.find(rank(candidates), &(reserve.(&1) == :ok)) do
+    case place_spread(rank(candidates), reserve) do
       %{name: node_name} ->
         {:ok, node_name}
 
@@ -930,7 +930,7 @@ defmodule Tuist.Sandboxes.Capacity do
                |> Enum.filter(&execution_fits?(&1, sandbox))
                |> Enum.sort_by(&avoided?(&1.name))
                |> grow_somewhere(charge, wait_ms(:grow_wait_ms), :reported, keep_deferred: true),
-             :ok <- reserve.(grown) do
+             :ok <- reserve.(grown, :wait) do
           {:ok, grown.name}
         else
           _no_room -> {:error, :no_capacity}
@@ -2232,6 +2232,25 @@ defmodule Tuist.Sandboxes.Capacity do
       end
   end
 
+  # Execution placements of a burst would all rank the same node first and
+  # queue on its lock, each holding a pooled connection: on 2026-12-02 a cold
+  # Kura build's placements took 194 ms on average with six at a time and
+  # 503 ms with twelve. So a placement skips a node another placement holds
+  # and takes the next one with room, and waits for the held nodes, best
+  # first, only when no free one takes it.
+  defp place_spread(ranked, reserve) do
+    {placed, held} =
+      Enum.reduce_while(ranked, {nil, []}, fn node, {nil, held} ->
+        case reserve.(node, :try) do
+          :ok -> {:halt, {node, held}}
+          :locked -> {:cont, {nil, [node | held]}}
+          _refused -> {:cont, {nil, held}}
+        end
+      end)
+
+    placed || held |> Enum.reverse() |> Enum.find(&(reserve.(&1, :wait) == :ok))
+  end
+
   # Ranking cannot change a singleton; reserve/4 still checks its capacity under
   # the node lock before writing the placement.
   defp rank([]), do: []
@@ -2346,9 +2365,9 @@ defmodule Tuist.Sandboxes.Capacity do
   # `disk_fits` runs under the node's lock too, so two placements racing
   # for the last of a node's disk budget see each other's rows. Without
   # `grant?`, memory the Pod holds is used whatever the grant says.
-  defp reserve(node, charge, apply, disk_fits, grant? \\ true) do
+  defp reserve(node, charge, apply, disk_fits, grant? \\ true, lock \\ :wait) do
     fn ->
-      lock(node.name)
+      take_lock(node.name, lock)
       reserved = reserved_bytes(node.name)
 
       if memory_fits?(node, reserved, charge) and
@@ -2359,6 +2378,7 @@ defmodule Tuist.Sandboxes.Capacity do
     |> case do
       {:ok, _applied} -> :ok
       {:error, :no_capacity} -> :no_capacity
+      {:error, :locked} -> :locked
       {:error, reason} -> {:error, reason}
     end
   end
@@ -2368,6 +2388,19 @@ defmodule Tuist.Sandboxes.Capacity do
       :unbounded -> true
       budget -> budget - reserved >= charge
     end
+  end
+
+  defp take_lock(node_name, :wait), do: lock(node_name)
+  defp take_lock(node_name, :try), do: try_lock(node_name) || Repo.rollback(:locked)
+
+  defp try_lock(node_name) do
+    %{rows: [[locked?]]} =
+      Repo.query!("SELECT pg_try_advisory_xact_lock($1::integer, hashtext($2))", [
+        @advisory_lock_namespace,
+        host_name(node_name)
+      ])
+
+    locked?
   end
 
   defp lock(node_name) do

@@ -1259,6 +1259,30 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert {:ok, ^busy} = Capacity.place_execution(execution_vm(), image)
     end
 
+    test "an execution placement skips a host another placement holds instead of queueing on it" do
+      {busy, image} =
+        connect_execution(%{
+          capacity: %{memory_bytes: 13 * @gib, cpus: 16},
+          elastic: %{memory_floor_bytes: 13 * @gib, memory_ceiling_bytes: 17 * @gib}
+        })
+
+      {quiet, ^image} = connect_execution(%{})
+      set_grant(busy, allocation_cpu_free_milli: 3_000)
+      set_grant(quiet, allocation_cpu_free_milli: 4_000)
+      reject(&KubernetesClient.resize_sandbox_daemon_memory/3)
+
+      # Another server's placement holds the best host's lock.
+      {:ok, other} = Postgrex.start_link(Keyword.take(Repo.config(), [:hostname, :port, :username, :password, :database]))
+      host = String.replace_suffix(quiet, Nodes.execution_daemon_suffix(), "")
+      Postgrex.query!(other, "SELECT pg_advisory_lock(7302, hashtext($1))", [host])
+
+      placing = Task.async(fn -> Capacity.place_execution(execution_vm(), image) end)
+      assert {:ok, {:ok, ^busy}} = Task.yield(placing, 2_000)
+
+      Postgrex.query!(other, "SELECT pg_advisory_unlock(7302, hashtext($1))", [host])
+      assert {:ok, ^quiet} = Capacity.place_execution(execution_vm(), image)
+    end
+
     test "execution VMs grow a shared host's carve-out past the grant, up to its ceiling" do
       {node, image} = connect_execution(%{})
       # The grant has no memory to offer beyond what the daemon holds: every runner is busy.

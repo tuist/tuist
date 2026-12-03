@@ -45,10 +45,10 @@ defmodule Tuist.RemoteExecution.Scheduler do
   # Reserves and placements of one account run at most this many at a time.
   # Each waits for the account's advisory lock, then a node's, holding a
   # pooled database connection: on 2026-12-02 a burst left the scheduler's
-  # pod none of its 15 free, and prepares took nine times as long. At 6 the
-  # pool stayed idle but actions waited for a slot (1.4 s each in a cold
-  # Kura build), so this sits just below the 15.
-  @max_preparing 12
+  # pod none of its 15 free, and prepares took nine times as long. Twelve
+  # was no faster than six: placements still queued on node locks
+  # (`Capacity.place_execution/3` spreads them across nodes instead).
+  @max_preparing 6
   # A VM is assigned only while its last renewal leaves most of the lease.
   @fresh_lease_ms 40_000
   # A cached project credential must outlive the longest action it is given to.
