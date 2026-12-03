@@ -594,6 +594,75 @@ impl ReapiService {
         );
     }
 
+    /// Books a compressed ByteStream read once its stream ends or is dropped,
+    /// for the compressed bytes it sent: their size is only known as the
+    /// encoder emits them.
+    fn metered_compressed_read(
+        &self,
+        metadata: &tonic::metadata::MetadataMap,
+        namespace_id: &str,
+        stream: ReadChunkStream,
+    ) -> ReadChunkStream {
+        struct Meter {
+            usage: kura_node::usage::Usage,
+            tenant_id: String,
+            namespace_id: String,
+            origin: Option<Arc<str>>,
+            artifact_kind: &'static str,
+            bytes: u64,
+            booked: bool,
+        }
+        impl Meter {
+            fn book(&mut self) {
+                if std::mem::replace(&mut self.booked, true) {
+                    return;
+                }
+                self.usage.record_public_grpc_download(
+                    &self.tenant_id,
+                    &self.namespace_id,
+                    self.origin.as_ref(),
+                    self.artifact_kind,
+                    self.bytes,
+                );
+            }
+        }
+        // A read the client abandons is booked for what it was sent.
+        impl Drop for Meter {
+            fn drop(&mut self) {
+                self.book();
+            }
+        }
+        let Some(usage) = self.state.usage.clone() else {
+            return stream;
+        };
+        let meter = Meter {
+            usage,
+            tenant_id: usage_tenant_id(metadata, &self.state.config.tenant_id),
+            namespace_id: namespace_id.to_owned(),
+            origin: self.usage_origin(metadata),
+            artifact_kind: reapi_usage_artifact_kind(metadata),
+            bytes: 0,
+            booked: false,
+        };
+        Box::pin(futures_util::stream::unfold(
+            (stream, meter),
+            |(mut stream, mut meter)| async move {
+                match stream.next().await {
+                    Some(item) => {
+                        if let Ok(chunk) = &item {
+                            meter.bytes += chunk.len() as u64;
+                        }
+                        Some((item, (stream, meter)))
+                    }
+                    None => {
+                        meter.book();
+                        None
+                    }
+                }
+            },
+        ))
+    }
+
     // Record a received gRPC upload (ingress) against the usage rollups. See
     // [`record_reapi_download`] for the parity and call-site conventions.
     pub(super) fn record_reapi_upload(
@@ -2733,11 +2802,9 @@ impl ContentAddressableStorage for ReapiService {
                 });
             }
         }
-        // Sum the uncompressed bytes served so the whole batch books a single
-        // download usage request, matching how ByteStream/HTTP count one
-        // request per call. A successful read carries gRPC status code 0; its
-        // digest's `size_bytes` is authoritative (the response's `data` length
-        // is the compressed length under a zstd-accepting client).
+        // Sum the bytes sent so the whole batch books a single download usage
+        // request, matching how ByteStream/HTTP count one request per call.
+        // Usage is egress: a zstd response is billed at its compressed length.
         let served_bytes: u64 = responses
             .iter()
             .filter(|response| {
@@ -2746,13 +2813,7 @@ impl ContentAddressableStorage for ReapiService {
                     .as_ref()
                     .is_some_and(|status| status.code == 0)
             })
-            .map(|response| {
-                response
-                    .digest
-                    .as_ref()
-                    .and_then(|digest| u64::try_from(digest.size_bytes).ok())
-                    .unwrap_or(0)
-            })
+            .map(|response| response.data.len() as u64)
             .sum();
         let served_any = responses.iter().any(|response| {
             response
@@ -3288,15 +3349,21 @@ impl ReapiService {
                 self.state
                     .metrics
                     .record_reapi_chunking_bytes("served", bytes_to_read);
+                // A compressed read is booked as it streams, for the bytes sent.
+                let stream = if resource.compressor == BlobCompressor::Zstd {
+                    self.metered_compressed_read(request.metadata(), &resource.namespace_id, stream)
+                } else {
+                    self.record_reapi_download(
+                        request.metadata(),
+                        &resource.namespace_id,
+                        bytes_to_read,
+                    );
+                    stream
+                };
                 let mut response = Response::new(stream);
                 response
                     .extensions_mut()
                     .insert(permit.into_transport_guard());
-                self.record_reapi_download(
-                    request.metadata(),
-                    &resource.namespace_id,
-                    bytes_to_read,
-                );
                 self.record_reapi_cache_event(
                     request.metadata(),
                     &resource.namespace_id,
@@ -3424,15 +3491,21 @@ impl ReapiService {
             Box::pin(bytestream_read_chunk_stream(reader, stream_chunk_bytes))
         };
 
+        // Book usage only once nothing can fail before the response: a failure
+        // above turns into a gRPC error with no payload, so billing must not have
+        // fired. An identity read is booked before the body streams, mirroring
+        // the "ok" read metric and the HTTP path's optimistic size accounting; a
+        // compressed read as it streams, for the compressed bytes sent.
+        let stream = if resource.compressor == BlobCompressor::Zstd {
+            self.metered_compressed_read(request.metadata(), &resource.namespace_id, stream)
+        } else {
+            self.record_reapi_download(request.metadata(), &resource.namespace_id, bytes_to_read);
+            stream
+        };
         let mut response = Response::new(stream);
         response
             .extensions_mut()
             .insert(permit.into_transport_guard());
-        // Book usage only once the response is fully built (headers applied): a
-        // failure above turns into a gRPC error with no payload, so billing must
-        // not have fired. Recorded before the body streams, mirroring the "ok"
-        // read metric and the HTTP path's optimistic size accounting.
-        self.record_reapi_download(request.metadata(), &resource.namespace_id, bytes_to_read);
         self.record_reapi_cache_event(
             request.metadata(),
             &resource.namespace_id,
@@ -13921,6 +13994,28 @@ mod tests {
         }
         assert_eq!(roundtrip, blob);
 
+        // A compressed read is billed for the compressed bytes it sends.
+        let mut compressed_request = Request::new(bytestream::ReadRequest {
+            resource_name: format!("ios/compressed-blobs/zstd/{hash}/{}", blob.len()),
+            read_offset: 0,
+            read_limit: 0,
+        });
+        compressed_request
+            .metadata_mut()
+            .insert("x-tuist-account-handle", "acme".parse().unwrap());
+        let mut stream = client
+            .read(compressed_request)
+            .await
+            .expect("blob should read back compressed")
+            .into_inner();
+        let mut compressed = Vec::new();
+        while let Some(chunk) = stream.message().await.expect("read chunk") {
+            compressed.extend_from_slice(&chunk.data);
+        }
+        drop(stream);
+        assert_eq!(zstd::decode_all(compressed.as_slice()).unwrap(), blob);
+        assert!(compressed.len() < blob.len() / 10);
+
         let _ = shutdown_tx.send(());
         let _ = server.await;
 
@@ -13954,7 +14049,76 @@ mod tests {
         assert_eq!(download.protocol, "grpc");
         assert_eq!(download.artifact_kind, "reapi");
         assert_eq!(download.direction, "egress");
-        assert_eq!(download.bytes, blob.len() as u64);
+        assert_eq!(download.bytes, (blob.len() + compressed.len()) as u64);
+        assert_eq!(download.request_count, 2);
+    }
+
+    // A zstd batch read is billed for the compressed bytes it sends, not the
+    // blob's uncompressed size.
+    #[tokio::test]
+    async fn compressed_batch_reads_bill_the_bytes_sent() {
+        let context = test_context(|config| {
+            config.usage = Some(test_usage_config());
+        })
+        .await;
+        let service = ReapiService {
+            snapshot_cache: Default::default(),
+            splice_verifications: SpliceVerificationSlots::new(4),
+            on_demand_backfill: std::sync::Arc::new(on_demand_backfill::OnDemandBackfill::new()),
+            state: context.state.clone(),
+        };
+        let blob: Vec<u8> = (0..64 * 1024u32).map(|byte| byte as u8).collect();
+        let digest = reapi::Digest {
+            hash: hex::encode(Sha256::digest(&blob)),
+            size_bytes: blob.len() as i64,
+        };
+        let mut update = Request::new(reapi::BatchUpdateBlobsRequest {
+            instance_name: "ios".into(),
+            requests: vec![reapi::batch_update_blobs_request::Request {
+                digest: Some(digest.clone()),
+                data: blob.clone(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+        add_direct_write_admission(&context.state, &mut update, CAS_BATCH_UPDATE_DECODE_COPIES);
+        service
+            .batch_update_blobs(update)
+            .await
+            .expect("batch update should succeed");
+
+        let mut read = Request::new(reapi::BatchReadBlobsRequest {
+            instance_name: "ios".into(),
+            digests: vec![digest],
+            acceptable_compressors: vec![reapi::compressor::Value::Zstd as i32],
+            digest_function: reapi::digest_function::Value::Sha256 as i32,
+        });
+        read.metadata_mut()
+            .insert("x-tuist-artifact-kind", "module".parse().unwrap());
+        let response = service
+            .batch_read_blobs(read)
+            .await
+            .expect("batch read should succeed")
+            .into_inner();
+        let sent = response.responses[0].data.len() as u64;
+        assert_eq!(
+            response.responses[0].compressor,
+            reapi::compressor::Value::Zstd as i32
+        );
+        assert!(sent < blob.len() as u64 / 10);
+
+        let rollups = context
+            .state
+            .usage
+            .as_ref()
+            .expect("usage should be enabled")
+            .current_rollups_for_tests();
+        let download = rollups
+            .iter()
+            .find(|rollup| rollup.operation == "download")
+            .expect("batch_read_blobs should record a download rollup");
+        assert_eq!(download.artifact_kind, "module");
+        assert_eq!(download.bytes, sent);
         assert_eq!(download.request_count, 1);
     }
 
