@@ -64,7 +64,7 @@ backtrace = { version = "0.3" }
 bitflags = { version = "2.6.0" }
 
 collections = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216", version = "0.1.0" }
-bench_metrics = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216", optional = true }
+bench_metrics = { git = "https://github.com/zed-industries/zed", rev = "00ef90f87aada637ab6f4a9029aecef2f90af4cf", optional = true }
 criterion = { version = "0.8.2", features = ["html_reports"], optional = true }
 derive_more = { version = "2.1", features = ["deref", "deref_mut", "from_str", "add", "add_assign", "mul", "mul_assign", "not"] }
 etagere = { version = "0.2" }
