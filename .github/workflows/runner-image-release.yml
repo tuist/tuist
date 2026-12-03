@@ -35,6 +35,7 @@ on:
       - .github/scripts/runner-image-release-plan*
       - .github/scripts/runner-image-line-probes-plan*
       - .github/scripts/runner-image-candidates*
+      - .github/scripts/ghcr-mount-base*
       - .github/actions/reclaim-tart-disk/**
   workflow_dispatch:
     inputs:
@@ -106,6 +107,7 @@ jobs:
       - run: bash .github/scripts/runner-image-release-plan.test.sh
       - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
       - run: bash .github/scripts/runner-image-candidates.test.sh
+      - run: bash .github/scripts/ghcr-mount-base.test.sh
 
   plan:
     name: Plan runner image release
@@ -238,6 +240,16 @@ jobs:
             tart delete nvram-restore
           fi
 
+      # Tart uploads every base layer tuist-runner lacks rather than mounting
+      # it from the base's repository; the first push on a new base took up
+      # to 65 minutes. Best effort (.github/scripts/ghcr-mount-base.sh).
+      - name: Mount the base's layers into tuist-runner
+        env:
+          BASE_IMAGE: ${{ matrix.base }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner
+
       - name: Push profile to GHCR
         timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 150 || 90 }}
         uses: ./.github/actions/tart-push
@@ -264,8 +276,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.release == 'true' && needs.plan.outputs.stacked-build-count != '0'
     runs-on: [self-hosted, macos, bare-metal, macos-27, "${{ matrix.builder }}"]
-    # A bundle's first stacked push uploads its whole base too (167 GB for
-    # bundle-26), since Tart does not mount blobs from macos-tahoe-xcode.
+    # A bundle's first stacked push on a new base would upload the whole base
+    # (167 GB for bundle-26) if mounting it beforehand fails.
     timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 240 || 150 }}
     strategy:
       fail-fast: true
@@ -364,6 +376,16 @@ jobs:
             cp "$HOME/.tart/vms/nvram-restore/nvram.bin" "$BUNDLE/nvram.bin"
             tart delete nvram-restore
           fi
+
+      # Tart uploads every base layer tuist-runner lacks rather than mounting
+      # it from the base's repository; the first push on a new base took up
+      # to 65 minutes. Best effort (.github/scripts/ghcr-mount-base.sh).
+      - name: Mount the base's layers into tuist-runner
+        env:
+          BASE_IMAGE: ${{ matrix.base }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner
 
       - name: Push profile to GHCR
         timeout-minutes: ${{ startsWith(matrix.xcode, 'bundle-') && 150 || 90 }}

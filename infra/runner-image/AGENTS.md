@@ -743,8 +743,12 @@ but not boot it.
   hashes the whole base disk (about a minute for 140 GB) on every
   build.
 - **First push per base.** Tart checks the target repository for the
-  base's blobs and does not mount them from `macos-tahoe-xcode`, so
-  the first stacked push on a new Layer 1 uploads the base once.
+  base's blobs and uploads the ones it lacks, never mounting them from
+  `macos-tahoe-xcode`, so the first push on a new Layer 1 used to
+  upload the base once (65 minutes for a 103 GB bundle). The step
+  before the push (`.github/scripts/ghcr-mount-base.sh`) mounts them
+  from the base's repository instead, about two minutes for a whole
+  bundle base; if it fails, the push uploads them as before.
 - **Lineage.** Always stack on Layer 1, never on a previous runner
   image: every extra overlay is one more file to validate and open at
   boot, and DiskImageKit cannot merge layers.

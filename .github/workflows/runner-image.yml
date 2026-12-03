@@ -141,6 +141,13 @@ jobs:
           if [ "$STACKED" = "true" ]; then suffix="-stacked"; fi
           echo "value=${GITHUB_SHA::8}${suffix}" >> "$GITHUB_OUTPUT"
 
+      - name: Mount the base's layers into tuist-runner
+        env:
+          BASE_IMAGE: ${{ steps.build.outputs.base }}
+          GHCR_USERNAME: tuist-bot
+          GHCR_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: .github/scripts/ghcr-mount-base.sh "$BASE_IMAGE" tuist/tuist-runner
+
       - name: Push image to GHCR
         timeout-minutes: 90
         env:
