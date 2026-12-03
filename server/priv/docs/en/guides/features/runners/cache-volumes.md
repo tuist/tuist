@@ -342,7 +342,8 @@ your own repository, on any branch:
 Other jobs can use the cache, but their changes are discarded. These include
 fork pull requests, `pull_request_target` jobs, Buildkite builds started from
 the API or the dashboard, GitLab merge requests from forks or without an API
-access token, and tags. A job that doesn't change a volume leaves the saved
+access token, and Buildkite and GitLab tag builds. On GitHub Actions, jobs of a
+tag push save like jobs of a branch push. A job that doesn't change a volume leaves the saved
 version in place. You can narrow which branches save on the runner profile; see
 [Choose which branches save](#choose-which-branches-save).
 
