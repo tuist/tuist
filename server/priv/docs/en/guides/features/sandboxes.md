@@ -267,7 +267,7 @@ Start with one repository and its normal build or test command. Compare the same
 
 Repeat each case and report the sample count, median and slowest observed time, including failures and capacity refusals in the record. Keep the snapshot state and cache state explicit: retained build products, restored snapshot outputs and remote-cache downloads are different forms of reuse. A fast repeat build does not establish fast first use.
 
-Compare total charges for the same workload, including running sandbox usage, snapshot builds, cache traffic and any remaining CI charges. Use the [billing terms](#pricing) and your account's Usage page; Linux CPU guarantees are also billing floors. Paused sandboxes do not incur running compute charges, but this alone does not establish a lower total bill. Keep build-system-specific prerequisites from the <.localized_link href="/guides/features/cache">cache guide</.localized_link>; a Linux or macOS VM does not imply feature parity across toolchains.
+Compare total charges for the same workload, including running sandbox usage, prebuilds, cache traffic and any remaining CI charges. Use the [billing terms](#pricing) and your account's Usage page; Linux CPU guarantees are also billing floors. Paused sandboxes do not incur running compute charges, but this alone does not establish a lower total bill. Keep build-system-specific prerequisites from the <.localized_link href="/guides/features/cache">cache guide</.localized_link>; a Linux or macOS VM does not imply feature parity across toolchains.
 
 ## Security {#security}
 
