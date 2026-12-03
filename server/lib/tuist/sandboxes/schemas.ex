@@ -236,6 +236,12 @@ defmodule Tuist.Sandboxes.Schemas do
   def response(:show_snapshot_build), do: snapshot_build(true)
   def response(:create_snapshot_build), do: snapshot_build()
 
+  def response(:simulators), do: object("Simulators", %{simulators: array(simulator())})
+  def response(:create_simulator), do: simulator()
+
+  def response(:delete_simulator),
+    do: object("SimulatorDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
+
   def response(:delete), do: object("SandboxDeleted", %{id: %Schema{type: :string, format: "uuid"}, deleted: boolean()})
 
   def response(:analytics) do
@@ -297,6 +303,28 @@ defmodule Tuist.Sandboxes.Schemas do
         state: %Schema{type: :string, description: "`Booted`, `Shutdown` or `Booting`; an open string."}
       })
 
+  def simulator,
+    do:
+      object("Simulator", %{
+        id: %Schema{type: :string, format: "uuid"},
+        sandbox_id: %Schema{
+          type: :string,
+          format: "uuid",
+          description: "The account's Mac the simulator runs on. Pass it to the device tools with `session`."
+        },
+        session: %Schema{
+          type: :string,
+          description:
+            "The simulator's device set. Pass it as `session` to the device tools, which then see only this simulator."
+        },
+        device_type: %Schema{type: :string},
+        device_id: %Schema{type: :string, nullable: true, description: "The simulator's UDID once created."},
+        runtime: %Schema{type: :string, nullable: true},
+        state: %Schema{type: :string, description: "`creating` or `ready`; an open string."},
+        last_active_at: timestamp(),
+        inserted_at: timestamp()
+      })
+
   def inputs(action) do
     base = %{account_handle: %Schema{type: :string, minLength: 1}}
     base = if action in @device_actions, do: Map.put(base, :session, session_input()), else: base
@@ -344,6 +372,14 @@ defmodule Tuist.Sandboxes.Schemas do
       }
     }
   end
+
+  defp fields(:simulators), do: %{}
+
+  defp fields(:create_simulator) do
+    %{device: device_input("The kind of simulator, by its device type's name, such as `iPhone 18 Pro`.")}
+  end
+
+  defp fields(:delete_simulator), do: %{simulator_id: uuid()}
 
   defp fields(:create_device) do
     %{
@@ -484,7 +520,11 @@ defmodule Tuist.Sandboxes.Schemas do
     %{sandbox_id: uuid()}
   end
 
-  defp required(action) when action in [:list, :analytics, :create, :list_snapshot_builds], do: [:account_handle]
+  defp required(action) when action in [:list, :analytics, :create, :list_snapshot_builds, :simulators],
+    do: [:account_handle]
+
+  defp required(:create_simulator), do: [:account_handle, :device]
+  defp required(:delete_simulator), do: [:account_handle, :simulator_id]
   defp required(:show_snapshot_build), do: [:account_handle, :build_id]
   defp required(:create_snapshot_build), do: [:account_handle, :repository]
 
@@ -501,7 +541,7 @@ defmodule Tuist.Sandboxes.Schemas do
     schema.properties
     |> Enum.sort_by(&elem(&1, 0))
     |> Enum.map(fn {key, type} ->
-      location = if key in [:account_handle, :sandbox_id, :build_id], do: :path, else: :query
+      location = if key in [:account_handle, :sandbox_id, :build_id, :simulator_id], do: :path, else: :query
       {key, [in: location, type: type, required: key in schema.required]}
     end)
   end

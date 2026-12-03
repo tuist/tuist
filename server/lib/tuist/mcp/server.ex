@@ -81,6 +81,9 @@ defmodule Tuist.MCP.Server do
     Tools.GetSandboxDeviceUI,
     Tools.GetSandboxScreenshot,
     Tools.DeleteSandboxDevice,
+    Tools.ListSimulators,
+    Tools.CreateSimulator,
+    Tools.DeleteSimulator,
     Tools.DeleteSandbox,
     Tools.ListAmpWorkspaceConnections,
     Tools.ConnectAmpWorkspace,
@@ -209,7 +212,7 @@ defmodule Tuist.MCP.Server do
   def server do
     EMCP.Server.new(
       name: "tuist",
-      version: "1.91.0",
+      version: "1.92.0",
       title: "Tuist",
       description: "Tuist project setup, build, cache, and test insights.",
       instructions: instructions(),

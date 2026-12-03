@@ -231,6 +231,7 @@ defmodule Tuist.MCP.WebMCP do
       Tools.ListSandboxes,
       Tools.GetSandbox,
       Tools.GetSandboxAnalytics,
+      Tools.ListSimulators,
       Tools.ListRepositorySnapshotBuilds,
       Tools.GetRepositorySnapshotBuild
     ]

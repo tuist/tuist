@@ -1234,6 +1234,21 @@ socket, the poller and the caller share a replica:
   for devices, not simulators, so Android emulators can join as another
   `platform`; a Linux sandbox answers `devices_unsupported` before any exec. The
   screenshot is a scaled JPEG because synchronous exec caps stdout at 1 MiB.
+- `Tuist.Sandboxes.Simulators` (cloud simulators, table `simulators`): an
+  agent asks for a simulator (`create_simulator`, `POST .../simulators`) and
+  gets a device in the device set named by the row's id on one of its
+  account's Macs, which it drives with the device tools as `session`. Up to
+  six of an account's simulators share an 8 vCPU / 24 GiB Mac (the measured
+  density); a create past that boots another. Never put two accounts'
+  simulators on one Mac: simulators are processes of the VM's macOS, and the
+  VM is the boundary. The Macs are ordinary `purpose: :agent` sandboxes so
+  they keep counting against the account's macOS limit and billing. A host
+  slot is taken under an advisory lock per account (namespace 7304), never
+  across the Mac's boot; the Mac goes with its last simulator, marked with
+  `delete_requested_at` under the same lock so no create takes a slot on it
+  meanwhile. Device actions naming a simulator's `session` record activity;
+  `ReapSimulatorsWorker` (every minute) deletes simulators idle 15 minutes and
+  creates stuck 5.
 
 ## Related Context
 

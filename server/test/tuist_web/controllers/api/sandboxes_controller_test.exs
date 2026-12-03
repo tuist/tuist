@@ -73,6 +73,43 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     |> json_response(:forbidden)
   end
 
+  test "a sandboxes token creates, lists and deletes cloud simulators", %{account: account} do
+    udid = "563C8786-FC3A-4E75-85F0-523B7874D00E"
+
+    devices = %{
+      "devices" => %{
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2" => [
+          %{"name" => "iPhone 18 Pro", "udid" => udid, "state" => "Booted"}
+        ]
+      }
+    }
+
+    stub(Sandboxes, :create_sandbox, fn ^account, _attrs, _opts ->
+      {:ok, sandbox_fixture(account: account, platform: :darwin, template: "macos")}
+    end)
+
+    stub(Sandboxes, :exec, fn _sandbox, _cmd, _opts ->
+      {:ok, %{exit_code: 0, stdout: udid <> "\n" <> JSON.encode!(devices), stderr: ""}}
+    end)
+
+    stub(Sandboxes, :delete, fn sandbox -> Repo.delete(sandbox) end)
+    ci = token_conn(account, ["account:sandboxes:write"])
+
+    assert %{"id" => id, "session" => id, "device_id" => ^udid, "state" => "ready", "sandbox_id" => sandbox_id} =
+             ci
+             |> post(~p"/api/accounts/#{account.name}/sandboxes/simulators", %{device: "iPhone 18 Pro"})
+             |> json_response(:created)
+
+    assert %{"simulators" => [%{"id" => ^id}]} =
+             ci |> get(~p"/api/accounts/#{account.name}/sandboxes/simulators") |> json_response(:ok)
+
+    assert ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> response(:no_content)
+    refute Repo.get(Sandbox, sandbox_id)
+
+    assert %{"code" => "not_found"} =
+             ci |> delete(~p"/api/accounts/#{account.name}/sandboxes/simulators/#{id}") |> json_response(:not_found)
+  end
+
   test "a CI token builds the snapshot of a repository whose tuist.toml names a prebuild", %{account: account} do
     project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/app"])
     project_fixture(account: account, vcs_connection: [repository_full_handle: "acme/plain"])

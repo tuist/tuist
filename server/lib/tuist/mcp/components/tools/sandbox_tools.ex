@@ -536,3 +536,57 @@ defmodule Tuist.MCP.Components.Tools.GetSandboxScreenshot do
     end
   end
 end
+
+defmodule Tuist.MCP.Components.Tools.ListSimulators do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "list_simulators",
+    title: "List Simulators",
+    read_only_hint: true,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:simulators)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:simulators))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "List the account's cloud simulators, newest first, each with the `sandbox_id`, `session` and `device_id` the device tools take. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:simulators, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.CreateSimulator do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "create_simulator",
+    title: "Create Simulator",
+    read_only_hint: false,
+    destructive_hint: false,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:create_simulator)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:create_simulator))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Create a booted cloud iOS simulator, `device` naming its type such as `iPhone 18 Pro`, without creating a Mac yourself: it runs on a macOS sandbox of the account that Tuist shares between up to 6 of the account's simulators, and boots a new one when they are full (then it can take about a minute). Drive it with the device tools (`launch_sandbox_app`, `send_sandbox_device_input`, `get_sandbox_device_ui`, `get_sandbox_screenshot`, `open_sandbox_url`), passing its `sandbox_id`, `session` and `device_id` as `device`. Copy your .app onto the Mac first, for example with `tuist sandbox cp`. A simulator unused for 15 minutes is deleted; delete it with `delete_simulator` when done. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:create_simulator, conn, args)
+end
+
+defmodule Tuist.MCP.Components.Tools.DeleteSimulator do
+  @moduledoc false
+  use Tuist.MCP.Tool,
+    name: "delete_simulator",
+    title: "Delete Simulator",
+    read_only_hint: false,
+    destructive_hint: true,
+    schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.inputs(:delete_simulator)),
+    output_schema: Tuist.Sandboxes.Schemas.json_schema(Tuist.Sandboxes.Schemas.response(:delete_simulator))
+
+  @impl EMCP.Tool
+  def description,
+    do:
+      "Delete a cloud simulator `create_simulator` made, by its `id`. The Mac it ran on is deleted with the last simulator on it. Requires an account member."
+
+  def execute(conn, args), do: Tuist.MCP.Components.Tools.SandboxTools.execute(:delete_simulator, conn, args)
+end

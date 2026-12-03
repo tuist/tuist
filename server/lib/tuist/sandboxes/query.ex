@@ -18,6 +18,8 @@ defmodule Tuist.Sandboxes.Query do
   alias Tuist.Sandboxes.RepositorySnapshotBuild
   alias Tuist.Sandboxes.Sandbox
   alias Tuist.Sandboxes.Schemas
+  alias Tuist.Sandboxes.Simulator
+  alias Tuist.Sandboxes.Simulators
   alias Tuist.Sandboxes.Xcode
 
   require Logger
@@ -103,6 +105,22 @@ defmodule Tuist.Sandboxes.Query do
          {:ok, _deleted} <- Sandboxes.delete(found) do
       {:ok, %{id: found.id, deleted: true}}
     end
+  end
+
+  # Cloud simulators (`Simulators`): the caller gets a simulator, not a Mac,
+  # and drives it with the device tools by its `sandbox_id`, `session` and
+  # `device_id`.
+  def run(:simulators, account, _params), do: {:ok, %{simulators: account |> Simulators.list() |> Enum.map(&simulator/1)}}
+
+  def run(:create_simulator, account, params) do
+    with {:ok, created} <- Simulators.create(account, params["device"], capacity_wait_ms: capacity_wait_ms()),
+         do: {:ok, simulator(created)}
+  end
+
+  def run(:delete_simulator, account, params) do
+    with {:ok, found} <- Simulators.get(account, params["simulator_id"]),
+         {:ok, _deleted} <- Simulators.delete(found),
+         do: {:ok, %{id: found.id, deleted: true}}
   end
 
   # The device actions run fixed scripts in the sandbox (`Devices`); the
@@ -281,6 +299,7 @@ defmodule Tuist.Sandboxes.Query do
 
   defp describe({:invalid_state, state}), do: {:conflict, "invalid_state", "The sandbox is #{state}."}
   defp describe(:not_found), do: {:not_found, "not_found", "Sandbox not found."}
+  defp describe(:simulator_not_found), do: {:not_found, "not_found", "Simulator not found."}
 
   defp describe(:repository_not_connected),
     do:
@@ -631,10 +650,19 @@ defmodule Tuist.Sandboxes.Query do
     end
   end
 
+  # A device action on a cloud simulator's `session` keeps the simulator.
   defp find(account, params) do
-    with {:ok, id} <- uuid(params["sandbox_id"]) do
-      Sandboxes.get_sandbox(account, id)
+    with {:ok, id} <- uuid(params["sandbox_id"]),
+         {:ok, found} <- Sandboxes.get_sandbox(account, id) do
+      Simulators.touch(found, params["session"])
+      {:ok, found}
     end
+  end
+
+  defp simulator(%Simulator{} = simulator) do
+    simulator
+    |> Map.take([:id, :sandbox_id, :device_type, :device_id, :runtime, :state, :last_active_at, :inserted_at])
+    |> Map.put(:session, simulator.id)
   end
 
   # An identifier that is not a UUID names no sandbox.

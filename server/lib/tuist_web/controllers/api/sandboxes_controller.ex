@@ -47,7 +47,10 @@ defmodule TuistWeb.API.SandboxesController do
     :extend,
     :delete,
     :archive,
-    :create_snapshot_build
+    :create_snapshot_build,
+    :index_simulators,
+    :create_simulator,
+    :delete_simulator
   ]
 
   # The actions that run code in the guest, read what ran there or hand it files.
@@ -610,6 +613,61 @@ defmodule TuistWeb.API.SandboxesController do
     case Query.run(:create, account, string_keys(body_params), TuistWeb.Authentication.authenticated_subject(conn)) do
       {:ok, sandbox} -> conn |> put_status(:created) |> json(sandbox)
       {:error, reason} -> sandbox_error(conn, reason)
+    end
+  end
+
+  operation(:index_simulators,
+    summary: "List the account's cloud simulators.",
+    operation_id: "listSimulators",
+    parameters: @account_parameters,
+    responses: Map.put(@error_responses, :ok, {"Simulators", "application/json", SandboxSchemas.response(:simulators)})
+  )
+
+  def index_simulators(%{assigns: %{selected_account: account}} = conn, params),
+    do: respond(conn, Query.run(:simulators, account, string_keys(params)))
+
+  operation(:create_simulator,
+    summary: "Create a cloud simulator.",
+    description:
+      "Creates and boots a simulator of the device type on a macOS sandbox of the account that up to 6 of its simulators share, booting a new one when they are full, and answers with the `sandbox_id`, `session` and `device_id` the device actions take. A simulator unused for 15 minutes is deleted, and the Mac goes with its last simulator.",
+    operation_id: "createSimulator",
+    parameters: @account_parameters,
+    request_body:
+      {"Simulator params", "application/json",
+       %{SandboxSchemas.inputs(:create_simulator) | title: "CreateSimulator"}
+       |> Map.update!(:properties, &Map.delete(&1, :account_handle))
+       |> Map.update!(:required, &List.delete(&1, :account_handle))},
+    responses:
+      @error_responses
+      |> Map.merge(@node_error_responses)
+      |> Map.merge(%{
+        created: {"Simulator", "application/json", SandboxSchemas.response(:create_simulator)},
+        bad_request: {"Invalid params", "application/json", Error}
+      })
+  )
+
+  def create_simulator(%{assigns: %{selected_account: account}, body_params: body} = conn, _params) do
+    case Query.run(:create_simulator, account, string_keys(body)) do
+      {:ok, simulator} -> conn |> put_status(:created) |> json(simulator)
+      error -> respond(conn, error)
+    end
+  end
+
+  operation(:delete_simulator,
+    summary: "Delete a cloud simulator.",
+    operation_id: "deleteSimulator",
+    parameters: SandboxSchemas.parameters(:delete_simulator),
+    responses:
+      Map.merge(@error_responses, %{
+        no_content: "The simulator was deleted",
+        not_found: {"The simulator was not found", "application/json", Error}
+      })
+  )
+
+  def delete_simulator(%{assigns: %{selected_account: account}} = conn, params) do
+    case Query.run(:delete_simulator, account, string_keys(params)) do
+      {:ok, _deleted} -> send_resp(conn, :no_content, "")
+      error -> respond(conn, error)
     end
   end
 

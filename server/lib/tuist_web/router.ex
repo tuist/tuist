@@ -1074,7 +1074,7 @@ defmodule TuistWeb.Router do
             :show_delivery_attempt
       end
 
-      # The literal analytics, agent-environments and agent-sessions routes
+      # The literal analytics, simulators, agent-environments and agent-sessions routes
       # must precede `/:sandbox_id`.
       scope "/sandboxes" do
         post "/amp-orbs/:orb_id", SandboxesController, :dispatch_amp_orb
@@ -1092,6 +1092,9 @@ defmodule TuistWeb.Router do
         post "/snapshot-builds", SandboxesController, :create_snapshot_build
         get "/snapshot-builds/:build_id", SandboxesController, :show_snapshot_build
         get "/analytics", SandboxesController, :analytics
+        get "/simulators", SandboxesController, :index_simulators
+        post "/simulators", SandboxesController, :create_simulator
+        delete "/simulators/:simulator_id", SandboxesController, :delete_simulator
         get "/", SandboxesController, :index
         post "/", SandboxesController, :create
         get "/:sandbox_id", SandboxesController, :show
