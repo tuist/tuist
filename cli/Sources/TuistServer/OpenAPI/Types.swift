@@ -1332,6 +1332,13 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete`.
     /// - Remark: Generated from `#/paths//api/projects/{account_handle}/{project_handle}/runs/{run_id}/complete/post(completeAnalyticsArtifactMultipartUploadProject)`.
     func completeAnalyticsArtifactMultipartUploadProject(_ input: Operations.completeAnalyticsArtifactMultipartUploadProject.Input) async throws -> Operations.completeAnalyticsArtifactMultipartUploadProject.Output
+    /// Create a runner VNC session.
+    ///
+    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+    ///
+    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
+    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
+    func createRunnerVNCSession(_ input: Operations.createRunnerVNCSession.Input) async throws -> Operations.createRunnerVNCSession.Output
     /// Create a runner shell session.
     ///
     /// Creates an interactive shell session for a running runner job.
@@ -5042,6 +5049,21 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Create a runner VNC session.
+    ///
+    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+    ///
+    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
+    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
+    public func createRunnerVNCSession(
+        query: Operations.createRunnerVNCSession.Input.Query,
+        headers: Operations.createRunnerVNCSession.Input.Headers = .init()
+    ) async throws -> Operations.createRunnerVNCSession.Output {
+        try await createRunnerVNCSession(Operations.createRunnerVNCSession.Input(
+            query: query,
+            headers: headers
         ))
     }
     /// Create a runner shell session.
@@ -155331,6 +155353,452 @@ public enum Operations {
                     default:
                         try throwUnexpectedResponseStatus(
                             expectedStatus: "internalServerError",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Create a runner VNC session.
+    ///
+    /// Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+    ///
+    /// - Remark: HTTP `POST /api/runners/interactive/vnc`.
+    /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)`.
+    public enum createRunnerVNCSession {
+        public static let id: Swift.String = "createRunnerVNCSession"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/query`.
+            public struct Query: Sendable, Hashable {
+                /// A dashboard job URL, GitHub Actions job URL, or workflow job ID.
+                ///
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/query/job_ref`.
+                public var job_ref: Swift.String
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - job_ref: A dashboard job URL, GitHub Actions job URL, or workflow job ID.
+                public init(job_ref: Swift.String) {
+                    self.job_ref = job_ref
+                }
+            }
+            public var query: Operations.createRunnerVNCSession.Input.Query
+            /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRunnerVNCSession.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.createRunnerVNCSession.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.createRunnerVNCSession.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - query:
+            ///   - headers:
+            public init(
+                query: Operations.createRunnerVNCSession.Input.Query,
+                headers: Operations.createRunnerVNCSession.Input.Headers = .init()
+            ) {
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json`.
+                    public struct jsonPayload: Codable, Hashable, Sendable {
+                        /// When the session expires.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/expires_at`.
+                        public var expires_at: Foundation.Date
+                        /// The runner VNC session ID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/session_id`.
+                        public var session_id: Swift.Int
+                        /// The current runner VNC session state.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/state`.
+                        public var state: Swift.String
+                        /// The session token to connect with.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/websocket_protocol`.
+                        public var websocket_protocol: Swift.String
+                        /// The WebSocket URL to connect to.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/websocket_url`.
+                        public var websocket_url: Swift.String
+                        /// The GitHub Actions workflow job ID.
+                        ///
+                        /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/json/workflow_job_id`.
+                        public var workflow_job_id: Swift.Int
+                        /// Creates a new `jsonPayload`.
+                        ///
+                        /// - Parameters:
+                        ///   - expires_at: When the session expires.
+                        ///   - session_id: The runner VNC session ID.
+                        ///   - state: The current runner VNC session state.
+                        ///   - websocket_protocol: The session token to connect with.
+                        ///   - websocket_url: The WebSocket URL to connect to.
+                        ///   - workflow_job_id: The GitHub Actions workflow job ID.
+                        public init(
+                            expires_at: Foundation.Date,
+                            session_id: Swift.Int,
+                            state: Swift.String,
+                            websocket_protocol: Swift.String,
+                            websocket_url: Swift.String,
+                            workflow_job_id: Swift.Int
+                        ) {
+                            self.expires_at = expires_at
+                            self.session_id = session_id
+                            self.state = state
+                            self.websocket_protocol = websocket_protocol
+                            self.websocket_url = websocket_url
+                            self.workflow_job_id = workflow_job_id
+                        }
+                        public enum CodingKeys: String, CodingKey {
+                            case expires_at
+                            case session_id
+                            case state
+                            case websocket_protocol
+                            case websocket_url
+                            case workflow_job_id
+                        }
+                    }
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/200/content/application\/json`.
+                    case json(Operations.createRunnerVNCSession.Output.Ok.Body.jsonPayload)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Operations.createRunnerVNCSession.Output.Ok.Body.jsonPayload {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Runner VNC session
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.createRunnerVNCSession.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.createRunnerVNCSession.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct BadRequest: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/400/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/400/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.BadRequest.Body
+                /// Creates a new `BadRequest`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.BadRequest.Body) {
+                    self.body = body
+                }
+            }
+            /// The job reference is missing
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/400`.
+            ///
+            /// HTTP response code: `400 badRequest`.
+            case badRequest(Operations.createRunnerVNCSession.Output.BadRequest)
+            /// The associated value of the enum case if `self` is `.badRequest`.
+            ///
+            /// - Throws: An error if `self` is not `.badRequest`.
+            /// - SeeAlso: `.badRequest`.
+            public var badRequest: Operations.createRunnerVNCSession.Output.BadRequest {
+                get throws {
+                    switch self {
+                    case let .badRequest(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "badRequest",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Unauthorized: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/401/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/401/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.Unauthorized.Body
+                /// Creates a new `Unauthorized`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.Unauthorized.Body) {
+                    self.body = body
+                }
+            }
+            /// The request is not authenticated
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/401`.
+            ///
+            /// HTTP response code: `401 unauthorized`.
+            case unauthorized(Operations.createRunnerVNCSession.Output.Unauthorized)
+            /// The associated value of the enum case if `self` is `.unauthorized`.
+            ///
+            /// - Throws: An error if `self` is not `.unauthorized`.
+            /// - SeeAlso: `.unauthorized`.
+            public var unauthorized: Operations.createRunnerVNCSession.Output.Unauthorized {
+                get throws {
+                    switch self {
+                    case let .unauthorized(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unauthorized",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Forbidden: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/403/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/403/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.Forbidden.Body
+                /// Creates a new `Forbidden`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.Forbidden.Body) {
+                    self.body = body
+                }
+            }
+            /// The authenticated subject is not authorized
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/403`.
+            ///
+            /// HTTP response code: `403 forbidden`.
+            case forbidden(Operations.createRunnerVNCSession.Output.Forbidden)
+            /// The associated value of the enum case if `self` is `.forbidden`.
+            ///
+            /// - Throws: An error if `self` is not `.forbidden`.
+            /// - SeeAlso: `.forbidden`.
+            public var forbidden: Operations.createRunnerVNCSession.Output.Forbidden {
+                get throws {
+                    switch self {
+                    case let .forbidden(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "forbidden",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct NotFound: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/404/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/404/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.NotFound.Body
+                /// Creates a new `NotFound`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.NotFound.Body) {
+                    self.body = body
+                }
+            }
+            /// The runner job was not found
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/404`.
+            ///
+            /// HTTP response code: `404 notFound`.
+            case notFound(Operations.createRunnerVNCSession.Output.NotFound)
+            /// The associated value of the enum case if `self` is `.notFound`.
+            ///
+            /// - Throws: An error if `self` is not `.notFound`.
+            /// - SeeAlso: `.notFound`.
+            public var notFound: Operations.createRunnerVNCSession.Output.NotFound {
+                get throws {
+                    switch self {
+                    case let .notFound(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "notFound",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/runners/interactive/vnc/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas._Error)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas._Error {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.createRunnerVNCSession.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.createRunnerVNCSession.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// VNC access is unavailable for the runner job
+            ///
+            /// - Remark: Generated from `#/paths//api/runners/interactive/vnc/post(createRunnerVNCSession)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.createRunnerVNCSession.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.createRunnerVNCSession.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
                             response: self
                         )
                     }

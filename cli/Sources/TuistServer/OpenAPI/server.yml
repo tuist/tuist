@@ -63926,6 +63926,102 @@ paths:
       summary: It completes a multi-part upload
       tags:
         - Analytics
+  /api/runners/interactive/vnc:
+    post:
+      callbacks: {}
+      description: Creates a VNC session for a running macOS runner job and asks its host to open a relay. Connect to the returned WebSocket URL, which carries the VNC connection's bytes as binary frames, once the relay is ready; until then it answers 425.
+      operationId: createRunnerVNCSession
+      parameters:
+        - description: A dashboard job URL, GitHub Actions job URL, or workflow job ID.
+          in: query
+          name: job_ref
+          required: true
+          schema:
+            type: string
+            x-struct:
+            x-validate:
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                properties:
+                  expires_at:
+                    description: When the session expires.
+                    format: date-time
+                    type: string
+                    x-struct:
+                    x-validate:
+                  session_id:
+                    description: The runner VNC session ID.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                  state:
+                    description: The current runner VNC session state.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  websocket_protocol:
+                    description: The session token to connect with.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  websocket_url:
+                    description: The WebSocket URL to connect to.
+                    type: string
+                    x-struct:
+                    x-validate:
+                  workflow_job_id:
+                    description: The GitHub Actions workflow job ID.
+                    type: integer
+                    x-struct:
+                    x-validate:
+                required:
+                  - session_id
+                  - workflow_job_id
+                  - state
+                  - expires_at
+                  - websocket_url
+                  - websocket_protocol
+                title: RunnerVNCSession
+                type: object
+                x-struct:
+                x-validate:
+          description: Runner VNC session
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The job reference is missing
+        '401':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The request is not authenticated
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The authenticated subject is not authorized
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: The runner job was not found
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: VNC access is unavailable for the runner job
+      summary: Create a runner VNC session.
+      tags:
+        - Runners
   /api/runners/interactive/shell:
     post:
       callbacks: {}
