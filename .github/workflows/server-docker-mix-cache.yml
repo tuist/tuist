@@ -6,6 +6,7 @@ on:
       - .github/scripts/server-docker-mix-cache*
       - .github/scripts/server-docker-mix-benchmark.sh
       - .github/scripts/server-elixir-cache-*
+      - .github/scripts/tuist-ex-remote-cache.sh
       - .github/workflows/server-docker-mix-cache.yml
       - server/Dockerfile
   workflow_dispatch:
@@ -13,10 +14,10 @@ on:
       benchmark:
         description: Cache implementation to measure
         type: choice
-        options: [docker, elixir-remote]
+        options: [docker, elixir-remote, elixir-cross-worker]
         default: docker
       compilation:
-        description: Elixir compiler configuration for every sample, including SDK bootstrap
+        description: Compiler configuration for elixir-remote full-server samples, including SDK bootstrap
         type: choice
         options: [default, deterministic]
         default: default
@@ -38,11 +39,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: bash .github/scripts/server-docker-mix-cache.test.sh
       - run: python3 .github/scripts/server-elixir-cache-benchmark.test.py
+      - run: bash -n .github/scripts/tuist-ex-remote-cache.sh
 
   seed:
     name: Seed registry and production project caches
     needs: test
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'tuist/tuist' && inputs.benchmark != 'elixir-remote'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'tuist/tuist' && inputs.benchmark == 'docker'
     runs-on: tuist-linux-large
     timeout-minutes: 45
     permissions:
@@ -65,6 +67,77 @@ jobs:
           path: ~/.cache/tuist-server-docker-mix
       - name: Seed the shared registry cache and production project snapshot
         run: bash .github/scripts/server-docker-mix-benchmark.sh seed
+
+  elixir-cross-worker-seed:
+    name: Seed public Mix package cache
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'tuist/tuist' && inputs.benchmark == 'elixir-cross-worker'
+    runs-on: tuist-linux
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TUIST_URL: https://tuist.dev
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      ERL_FLAGS: "+S 4:4"
+      PROBE_NAMESPACE: mix-cross-worker-${{ github.run_id }}-${{ github.run_attempt }}
+      PROBE_EVIDENCE: ${{ github.workspace }}/probe-evidence
+    outputs:
+      artifact-id: ${{ steps.evidence.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: erlang elixir
+          cache: "false"
+      - run: mix local.hex --force
+      - run: bash .github/scripts/tuist-ex-remote-cache.sh seed
+      # Transfer metadata only, never compiled artifacts or local snapshots.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        id: evidence
+        if: always()
+        with:
+          name: mix-remote-seed
+          path: probe-evidence/
+          retention-days: 7
+
+  elixir-cross-worker-restore:
+    name: Restore public Mix package on a fresh worker
+    needs: elixir-cross-worker-seed
+    runs-on: tuist-linux
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TUIST_URL: https://tuist.dev
+      MISE_GITHUB_TOKEN: ${{ github.token }}
+      ERL_FLAGS: "+S 4:4"
+      PROBE_EVIDENCE: ${{ github.workspace }}/probe-evidence
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/mise-install
+        with:
+          install: erlang elixir
+          cache: "false"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.elixir-cross-worker-seed.outputs.artifact-id }}
+          path: probe-evidence/
+          merge-multiple: true
+      - run: mix local.hex --force
+      - run: bash .github/scripts/tuist-ex-remote-cache.sh restore
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: mix-remote-restore
+          path: probe-evidence/
+          retention-days: 7
 
   elixir-remote:
     name: Measure full-server remote dependency cache
