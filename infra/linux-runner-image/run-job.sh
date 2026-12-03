@@ -41,6 +41,12 @@ if [ -n "${TUIST_AGENT_ROOT:-}" ]; then
   # (tuist-cache-volume's runnerStateFile).
   STATE_HOME="${TUIST_AGENT_ROOT}/state"
   export PATH="${AGENT_BIN}:${PATH}"
+  # The Actions runner is .NET and aborts at start without ICU, which stock
+  # Ubuntu and Debian images lack. Only those images get invariant
+  # globalization: the runner hands its environment to the job's steps.
+  if ! compgen -G "/usr/lib/*/libicuuc.so.*" >/dev/null && ! compgen -G "/usr/lib/libicuuc.so.*" >/dev/null; then
+    export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-1}"
+  fi
 else
   AGENT_BIN=/usr/local/bin
   AGENT_SHARE=/usr/local/share/tuist

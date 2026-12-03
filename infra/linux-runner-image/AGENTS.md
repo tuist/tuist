@@ -17,6 +17,10 @@ agent (`tuist-*` binaries, `run-job.sh`, the Actions runner) under
 read `TUIST_AGENT_ROOT` for its paths and fall back to this image's
 `/usr/local/bin` and `/home/runner` layout when it is unset. It covers
 GitHub, GitLab and API jobs; Buildkite and Bitrise still need this image.
+The job image must be glibc-based (not Alpine) and carry libssl3 for the
+runner's HTTPS (stock `ubuntu` has it, `debian:*-slim` does not). Without
+ICU, which stock Ubuntu and Debian lack, `run-job.sh` starts the runner
+with .NET invariant globalization.
 
 ## What's in the image
 
