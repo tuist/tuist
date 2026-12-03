@@ -974,7 +974,7 @@ sandboxes:
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
       # Carries the data-key init container's binary and tools.
-      tag: sha-1ec1197e5dfb
+      tag: sha-9ea21235a054
   # Qualifying sandbox encryption at rest on the one runners-linux node. The
   # volume is a sparse file on /data, which remote execution and CI share, so
   # /data counts only what sandboxes hold, up to diskGiB.
