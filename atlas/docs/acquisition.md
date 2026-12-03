@@ -38,10 +38,13 @@ This is not an OpenAI developer-platform key or a Conversions API key. Atlas
 uses it only for read requests; that does not imply OpenAI restricts the key to reads.
 Supply it through `OPENAI_ADS_API_KEY`. In Tuist's deployment, create the
 `atlas-openai-ads-api-key` item in the `atlas-k8s-production` vault with its
-`password` field before wiring the ExternalSecret and environment variable. Do not reference a
-missing 1Password item: that can break the shared ExternalSecret. No live key
-was available during implementation; the request contract was checked against
-OpenAI's documentation, and tests use controlled responses. Verify the first
+`password` field. The managed overlay maps that field through the shared
+`atlas-app` ExternalSecret; standalone and demo deployments do not inherit it.
+The operator confirmed creating the item before this mapping was added.
+ESO refreshes hourly, and running Atlas processes pick up the value on rollout.
+Do not reference a missing 1Password item: that can break the shared ExternalSecret.
+The request contract was checked against OpenAI's documentation, and tests use
+controlled responses rather than reading the production credential. Verify the first
 authorized read and actual campaign/ad IDs before treating ingestion as live.
 
 `SyncAdSpend` runs every six hours and re-reads seven inclusive UTC days.
@@ -86,6 +89,10 @@ Payments preceding the eligible signup are existing-customer activity, excluded
 from acquisition, not assumed expansions. Atlas does not measure expansion
 revenue. Missing, stale (>24 hours), out-of-band and Enterprise histories remain
 unknown. Verified counts are lower bounds when any relevant history is unknown.
+An unresolved shared Stripe customer retains all possible owner channels until
+payment history resolves eligibility. Source/campaign filters cannot hide that
+uncertainty: affected channel conversion and acquisition cost remain unavailable,
+while aggregate customer counts still count that economic customer only once.
 No refund, tax, credit, margin or offline-contract reconciliation exists, so
 there are no net-revenue or payback metrics.
 

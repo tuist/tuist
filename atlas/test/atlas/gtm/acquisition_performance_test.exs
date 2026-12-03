@@ -100,13 +100,12 @@ defmodule Atlas.GTM.AcquisitionPerformanceTest do
 
     stub(TuistServer, :configured?, fn -> true end)
 
-    stub(TuistAcquisition, :paid_candidates, fn ->
-      {:ok,
-       [
-         owner,
-         %{owner | "user_id" => n + 1, "signed_up_at" => "2026-12-03T00:00:00", "eligible_at" => "2026-12-03T00:00:00"}
-       ]}
-    end)
+    owners = [
+      owner,
+      %{owner | "user_id" => n + 1, "signed_up_at" => "2026-12-03T00:00:00", "eligible_at" => "2026-12-03T00:00:00"}
+    ]
+
+    stub(TuistAcquisition, :paid_candidates, fn -> {:ok, owners} end)
 
     channel = Map.take(mapping, [:source, :medium, :campaign, :content])
 
@@ -129,6 +128,53 @@ defmodule Atlas.GTM.AcquisitionPerformanceTest do
     assert ad.acquisition_cost == "34.54"
     assert ad.paid_upgrade_conversion == 0.5
     assert_in_delta ad.ctr, 28 / 6868, 0.000001
+
+    # Until settlement history resolves membership eligibility, either owner's
+    # channel can own a shared customer. Do not verify CAC by filtering one away.
+    unresolved = %{
+      owner
+      | "customer_id" => "cus_unresolved_#{n}",
+        "account_id" => n + 2,
+        "user_id" => n + 2,
+        "signed_up_at" => "2026-12-01T00:00:00",
+        "eligible_at" => "2026-12-06T00:00:00",
+        "source" => "other",
+        "campaign" => "other-#{n}"
+    }
+
+    possible = %{owner | "customer_id" => unresolved["customer_id"], "account_id" => n + 3, "user_id" => n + 3}
+    stub(TuistAcquisition, :paid_candidates, fn -> {:ok, owners ++ [unresolved, possible]} end)
+
+    for opts <- [[], [source: "chatgpt"], [campaign: campaign]] do
+      pending = AcquisitionPerformance.report({~D[2026-12-02], ~D[2026-12-03]}, funnel, opts)
+      assert %{status: "partial", cohort_upgrades: 1, unknown_accounts: 1} = pending.paid
+      assert length(pending.paid.accounts) == 2
+      assert [pending_ad] = pending.ads
+      assert pending_ad.paid_upgrades == nil
+      assert pending_ad.paid_upgrade_conversion == nil
+      assert pending_ad.acquisition_cost == nil
+      assert pending_ad.cost_per_signup == "17.27"
+    end
+
+    resolved =
+      Repo.insert!(%PaidHistory{
+        customer_id: unresolved["customer_id"],
+        first_paid_at: ~U[2026-12-04 09:00:00Z],
+        observed_at: DateTime.truncate(DateTime.utc_now(), :second)
+      })
+
+    for opts <- [[source: "chatgpt"], [campaign: campaign]] do
+      settled = AcquisitionPerformance.report({~D[2026-12-02], ~D[2026-12-03]}, funnel, opts)
+      assert %{status: "complete", cohort_upgrades: 2, unknown_accounts: 0} = settled.paid
+      assert [settled_ad] = settled.ads
+      assert settled_ad.acquisition_cost == "17.27"
+      assert settled_ad.paid_upgrade_conversion == 1.0
+    end
+
+    other = AcquisitionPerformance.report({~D[2026-12-02], ~D[2026-12-03]}, funnel, source: "other")
+    assert %{status: "complete", cohort_upgrades: 0, accounts: []} = other.paid
+    Repo.delete!(resolved)
+    stub(TuistAcquisition, :paid_candidates, fn -> {:ok, owners} end)
 
     # Complementary missing days from two ads do not prove either ad reported
     # the full selection, even when they map to the same URL channel.

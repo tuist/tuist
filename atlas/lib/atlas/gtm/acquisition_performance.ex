@@ -159,7 +159,7 @@ defmodule Atlas.GTM.AcquisitionPerformance do
       candidates
       |> Enum.group_by(&(&1["customer_id"] || "account:#{&1["account_id"]}"))
       |> Enum.map(fn {_customer, owners} -> account_payment(owners, by_customer, fresh_after) end)
-      |> Enum.filter(&((is_nil(source) or &1.source == source) and (is_nil(campaign) or &1.campaign == campaign)))
+      |> Enum.flat_map(&selected_attribution(&1, range, source, campaign))
 
     cohort = Enum.filter(accounts, &inside?(&1.signed_up_on, range))
     unknown = Enum.count(cohort, &(&1.state == "unknown"))
@@ -178,6 +178,22 @@ defmodule Atlas.GTM.AcquisitionPerformance do
     }
   end
 
+  defp selected_attribution(account, range, source, campaign) do
+    possible =
+      Enum.filter(account.possible_attributions, fn owner ->
+        (is_nil(source) or owner.source == source) and (is_nil(campaign) or owner.campaign == campaign)
+      end)
+
+    case possible do
+      [] ->
+        []
+
+      owners ->
+        owner = Enum.find(owners, &inside?(&1.signed_up_on, range)) || hd(owners)
+        [account |> Map.merge(owner) |> Map.put(:possible_attributions, owners)]
+    end
+  end
+
   defp account_payment(owners, by_customer, fresh_after) do
     history = by_customer[hd(owners)["customer_id"]]
     first = history && history.first_paid_at
@@ -187,23 +203,30 @@ defmodule Atlas.GTM.AcquisitionPerformance do
         do: Enum.filter(owners, &(DateTime.compare(timestamp(&1["eligible_at"]), first) != :gt)),
         else: owners
 
-    owner =
-      Enum.min_by(if(eligible == [], do: owners, else: eligible), fn row ->
+    ordered =
+      Enum.sort_by(owners, fn row ->
         {DateTime.to_unix(timestamp(row["signed_up_at"]), :microsecond), row["user_id"]}
       end)
 
+    owner = Enum.find(ordered, &(&1 in eligible)) || hd(ordered)
     signed_up_at = timestamp(owner["signed_up_at"])
     enterprise? = Enum.any?(owners, &(&1["has_enterprise"] == true))
+    state = payment_state(history, fresh_after, enterprise?, eligible, signed_up_at)
 
-    owner
-    |> Map.take(~w(account account_id source medium campaign content subscription_status))
-    |> Map.new(fn {k, v} -> {String.to_existing_atom(k), v} end)
+    owner_attribution(owner)
     |> Map.merge(%{
-      state: payment_state(history, fresh_after, enterprise?, eligible, signed_up_at),
-      signed_up_on: DateTime.to_date(signed_up_at),
+      state: state,
+      possible_attributions: Enum.map(if(state == "unknown", do: ordered, else: [owner]), &owner_attribution/1),
       upgraded_on: if(first, do: DateTime.to_date(first)),
       observed_at: history && history.observed_at
     })
+  end
+
+  defp owner_attribution(owner) do
+    owner
+    |> Map.take(~w(account account_id source medium campaign content subscription_status))
+    |> Map.new(fn {k, v} -> {String.to_existing_atom(k), v} end)
+    |> Map.put(:signed_up_on, DateTime.to_date(timestamp(owner["signed_up_at"])))
   end
 
   defp payment_state(nil, _fresh, _enterprise, _eligible, _signup), do: "unknown"
@@ -273,7 +296,9 @@ defmodule Atlas.GTM.AcquisitionPerformance do
   defp paid_cohort(paid, range, key) do
     accounts =
       Enum.filter(paid.accounts, fn account ->
-        inside?(account.signed_up_on, range) and Map.take(account, @channel) == Map.take(key, @channel)
+        Enum.any?(account.possible_attributions, fn owner ->
+          inside?(owner.signed_up_on, range) and Map.take(owner, @channel) == Map.take(key, @channel)
+        end)
       end)
 
     %{

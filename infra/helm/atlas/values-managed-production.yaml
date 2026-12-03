@@ -237,6 +237,8 @@ externalSecrets:
       remoteRef: "atlas-super-admin/password"
     STRIPE_API_KEY:
       remoteRef: "atlas-stripe-api-key/password"
+    OPENAI_ADS_API_KEY:
+      remoteRef: "atlas-openai-ads-api-key/password"
     # SENTRY_DSN is intentionally not synced: with no DSN configured,
     # Atlas' primary Sentry.LoggerHandler stays detached and the in-process
     # Atlas.Engineering.Errors.SelfMonitor attaches instead, recording
