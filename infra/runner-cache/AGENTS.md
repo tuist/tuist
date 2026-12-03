@@ -289,7 +289,10 @@ and seven-day master eviction. The server owns scope, trust and clear epochs.
   base and go cold. The order never changes what admission can free, only what goes
   first. Each removal is an `evict` observation whose source is the reason.
 - `MasterNodeLabels(root)` advertises one `tuist.dev/cache-volume-<first 48 hex of
-  scope>` label per lineage with an installed `*.img` master. tart-kubelet
+  scope>` label per lineage with an installed `*.img` master, valued with the
+  newest generation installed (`true` only for a master whose name has none);
+  dispatch prefers hosts holding a volume's saved HEAD. The server must read
+  numeric values before hosts send them, since older servers only read `true`. tart-kubelet
   publishes it on the node heartbeat and the Linux agent merges it into its Node
   patch, removing labels of evicted lineages.
 - Linux refreshes a superseded master used in the last day to the new HEAD in
