@@ -357,6 +357,50 @@ jobs:
             docker run --rm --network none -v "$PWD/infra:/infra:ro" -w /infra/linux-runner-image "$IMAGE" bash "./$test"
           done
           docker run --rm --network none --entrypoint sh "$IMAGE" -c 'test -x /usr/local/bin/runner-shell-agent && test -x /usr/local/bin/dispatch-poll.sh && test -x /usr/local/bin/metrics-sampler.sh'
+      # The runner agent an init container copies into Pods whose job image
+      # Tuist did not build (RunnerPool spec.agentImage).
+      - name: Compute the agent tag
+        id: agent-tags
+        run: echo "tags=${TAGS%-sidecar}-agent" >> "$GITHUB_OUTPUT"
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: infra/linux-runner-image
+          file: infra/linux-runner-image/Dockerfile
+          build-contexts: certificate-trust=infra/certificate-trust
+          target: agent
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ steps.agent-tags.outputs.tags }}
+          cache-from: type=gha,scope=linux-runner-image-agent
+          cache-to: type=gha,mode=max,scope=linux-runner-image-agent
+      # Copies the bundle the way the Pod's `agent` init container does and
+      # starts the runner in a stock image as UID 1000, the user the runner
+      # container runs as.
+      - name: Check the agent bundle in a stock image
+        env:
+          IMAGE: ${{ steps.agent-tags.outputs.tags }}
+        run: |
+          set -euo pipefail
+          docker volume create tuist-agent >/dev/null
+          docker run --rm --network none --user 0 --entrypoint sh -v tuist-agent:/opt/tuist "$IMAGE" -c '
+            set -e
+            cp -a /opt/tuist-agent/. /opt/tuist/
+            chown -R 1000:1000 /opt/tuist/actions-runner /opt/tuist/state
+            for bin in run-job.sh runner-shell-agent tuist-cache-volume tuist-gitlab-runner tuist-job-runner; do
+              test -x "/opt/tuist/bin/$bin"
+            done
+          '
+          docker run --rm --network none --user 1000 -e TUIST_AGENT_ROOT=/opt/tuist -v tuist-agent:/opt/tuist ubuntu:24.04 bash -ec '
+            source <(sed -n "/^if \[ -n \"\${TUIST_AGENT_ROOT:-}\" \]; then/,/^fi/p" /opt/tuist/bin/run-job.sh)
+            test "$DOTNET_SYSTEM_GLOBALIZATION_INVARIANT" = 1
+            test "$SSL_CERT_FILE" = /opt/tuist/share/ca-certificates.crt
+            grep -q "BEGIN CERTIFICATE" "$SSL_CERT_FILE"
+            /opt/tuist/actions-runner/bin/Runner.Listener --version
+          '
+          docker volume rm tuist-agent >/dev/null
 
   benchmark:
     if: github.event_name == 'workflow_dispatch' && inputs.benchmark

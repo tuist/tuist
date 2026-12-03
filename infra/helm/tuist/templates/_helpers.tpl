@@ -1786,7 +1786,11 @@ Linux pool had before profiles could pick an OS. Every other entry runs its
 own image, `runnerImage` on the entry or the deploy-resolved
 `runnersFleetLinux.osRunnerImages.<tag>` (`ubuntu-22-04`), and is left out
 when neither is set: no pools render for it and the server does not offer
-it, so a profile can never pick an OS without a pool behind it.
+it, so a profile can never pick an OS without a pool behind it. An entry with
+`externalImage: true` runs an image Tuist did not build, so its pools get the
+runner agent from `runnersFleetLinux.agentImage`; it is left out the same way
+while that or `runnersController.sidecarImage` is unset, since the agent's
+Pods keep the dispatch token in the sidecars.
 */}}
 {{- define "tuist.runnersLinuxOSVersions" -}}
 {{- $values := .Values.runnersFleetLinux -}}
@@ -1807,8 +1811,18 @@ it, so a profile can never pick an OS without a pool behind it.
 {{- else -}}
 {{- $image = .runnerImage | default (get ($values.osRunnerImages | default dict) $tag) | default "" -}}
 {{- end -}}
+{{- $agentImage := "" -}}
+{{- if dig "externalImage" false . -}}
+{{- if $isDefault -}}
+{{- fail "runnersFleetLinux.osVersions: the default entry cannot set externalImage" -}}
+{{- end -}}
+{{- $agentImage = and $.Values.runnersController.sidecarImage $values.agentImage | default "" -}}
+{{- if not $agentImage -}}
+{{- $image = "" -}}
+{{- end -}}
+{{- end -}}
 {{- if or $isDefault $image -}}
-{{- $result = append $result (dict "osVersion" $osVersion "tag" $tag "default" $isDefault "image" $image "autoscaling" (.autoscaling | default dict)) -}}
+{{- $result = append $result (dict "osVersion" $osVersion "tag" $tag "default" $isDefault "image" $image "agentImage" $agentImage "autoscaling" (.autoscaling | default dict)) -}}
 {{- end -}}
 {{- end -}}
 {{- if and $values.shapes (ne $defaults 1) -}}

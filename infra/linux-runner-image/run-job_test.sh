@@ -118,14 +118,15 @@ echo "ok: macOS Buildkite jobs restore the guest PEM store and disable fallback 
 
 # Run the production launch command with an agent stub. The standalone binary
 # has no packaged config to supply a plugin checkout directory.
-awk '/^  exec \/usr\/local\/bin\/buildkite-agent start/ {
+awk '/^  exec "\$\{AGENT_BIN\}\/buildkite-agent" start/ {
        copying = 1
-       sub("/usr/local/bin/buildkite-agent", "\"${BUILDKITE_AGENT_TEST_BINARY}\"")
+       sub(/"\$\{AGENT_BIN\}\/buildkite-agent"/, "\"${BUILDKITE_AGENT_TEST_BINARY}\"")
      }
      copying { print }
      copying && /--disconnect-after-job$/ { exit }' run-job.sh > "${fixtures}/launch-buildkite.sh"
 export BUILDKITE_AGENT_TEST_BINARY="${fixtures}/buildkite-agent"
 export TUIST_RUNNER_STATE_DIR="${fixtures}/state"
+export AGENT_SHARE=/usr/local/share/tuist
 cat > "${BUILDKITE_AGENT_TEST_BINARY}" <<'AGENT'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -178,3 +179,23 @@ GITHUB_WORKSPACE=/home/runner/work/repo/repo ACTIONS_ID_TOKEN_REQUEST_URL=https:
 test "$(head -n 1 "${CHECKOUT_CALLS}")" = "--prove-execution"
 grep -qx -- "--checkout /home/runner/work/repo/repo" "${CHECKOUT_CALLS}"
 echo "ok: the job-start hook presents the job's OIDC token before attaching"
+
+# A custom job image carries no Tuist agent: the controller copies the agent
+# bundle into TUIST_AGENT_ROOT and the runner must start from there, with the
+# image's own /usr/local and /home/runner untouched.
+agent="${fixtures}/agent"
+mkdir -p "${agent}/bin" "${agent}/actions-runner" "${fixtures}/relocated"
+cat > "${agent}/actions-runner/run.sh" <<'RUNNER'
+#!/usr/bin/env bash
+printf '%s|%s|%s\n' "$PWD" "$*" "${PATH%%:*}" > "${RELOCATED_RESULT}"
+RUNNER
+chmod +x "${agent}/actions-runner/run.sh"
+echo relocated-jit > "${fixtures}/relocated/jit"
+echo '[]' > "${fixtures}/relocated/jit.setup-info"
+(cd / && env -i PATH=/usr/bin:/bin HOME="${fixtures}" RELOCATED_RESULT="${fixtures}/relocated/result" \
+  TUIST_AGENT_ROOT="${agent}" TUIST_RUNNER_JIT_PATH="${fixtures}/relocated/jit" \
+  bash "${OLDPWD}/run-job.sh" >/dev/null 2>&1)
+rm -f /tmp/tuist-runner-job-started /tmp/tuist-runner-job-started-hook.sh /tmp/tuist-runner-watchdog.pid
+test "$(cat "${fixtures}/relocated/result")" = "${agent}/actions-runner|--jitconfig relocated-jit --disableupdate|${agent}/bin"
+test -f "${agent}/actions-runner/.setup_info"
+echo "ok: a relocated agent root runs the runner from the agent bundle"

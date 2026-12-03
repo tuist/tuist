@@ -29,6 +29,43 @@ ulimit -n 1048576 2>/dev/null || true
 
 JIT_PATH=${TUIST_RUNNER_JIT_PATH:-/var/lib/tuist-runner/jit}
 
+# Where Tuist's runner agent lives. The stock runner image carries it under
+# /usr/local and /home/runner/actions-runner. A job image the customer chose
+# does not: the controller copies the agent image's bundle into a volume and
+# names it in TUIST_AGENT_ROOT, so the image itself runs unchanged.
+if [ -n "${TUIST_AGENT_ROOT:-}" ]; then
+  AGENT_BIN="${TUIST_AGENT_ROOT}/bin"
+  AGENT_SHARE="${TUIST_AGENT_ROOT}/share"
+  RUNNER_ROOT="${TUIST_AGENT_ROOT}/actions-runner"
+  # The job's checkout and Docker cache state, kept outside the image's home
+  # (tuist-cache-volume's runnerStateFile).
+  STATE_HOME="${TUIST_AGENT_ROOT}/state"
+  export PATH="${AGENT_BIN}:${PATH}"
+  # The Actions runner is .NET and aborts at start without ICU, which stock
+  # Ubuntu and Debian images lack. Only those images get invariant
+  # globalization: the runner hands its environment to the job's steps.
+  if ! compgen -G "/usr/lib/*/libicuuc.so.*" >/dev/null && ! compgen -G "/usr/lib/libicuuc.so.*" >/dev/null; then
+    export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT="${DOTNET_SYSTEM_GLOBALIZATION_INVARIANT:-1}"
+  fi
+  # Most images run as root, which the runner refuses without this. Their
+  # jobs run as root then, as GitHub's container jobs do, inside the VM. An
+  # image that sets its own USER keeps it.
+  if [ "$(id -u)" = 0 ]; then
+    export RUNNER_ALLOW_RUNASROOT=1
+  fi
+  # Stock images such as ubuntu:24.04 ship no CA bundle, so the runner could
+  # not reach GitHub. They get the agent's, which the job's steps inherit.
+  if [ -z "${SSL_CERT_FILE:-}" ] && [ ! -s /etc/ssl/certs/ca-certificates.crt ] \
+    && [ ! -s /etc/pki/tls/certs/ca-bundle.crt ] && [ ! -s /etc/ssl/cert.pem ]; then
+    export SSL_CERT_FILE="${AGENT_SHARE}/ca-certificates.crt"
+  fi
+else
+  AGENT_BIN=/usr/local/bin
+  AGENT_SHARE=/usr/local/share/tuist
+  RUNNER_ROOT=/home/runner/actions-runner
+  STATE_HOME=/home/runner
+fi
+
 # Dispatch is the only source of this attestation. An untrusted job receives
 # no grant and must not inherit one from the image environment.
 unset TUIST_CACHE_SIGNING_GRANT
@@ -52,14 +89,14 @@ if [ -s "${CACHE_ENDPOINT_PATH}" ]; then
 fi
 
 if [ -s "${JIT_PATH}.api-job.json" ]; then
-  [ -x /usr/local/bin/vitals.sh ] && /usr/local/bin/vitals.sh &
-  exec /usr/local/bin/tuist-job-runner --job-file "${JIT_PATH}.api-job.json" \
+  [ -x "${AGENT_BIN}/vitals.sh" ] && "${AGENT_BIN}/vitals.sh" &
+  exec "${AGENT_BIN}/tuist-job-runner" --job-file "${JIT_PATH}.api-job.json" \
     --builds-dir "${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}"
 fi
 
 if [ -s "${JIT_PATH}.gitlab.json" ]; then
-  [ -x /usr/local/bin/vitals.sh ] && /usr/local/bin/vitals.sh &
-  exec /usr/local/bin/tuist-gitlab-runner --job-file "${JIT_PATH}.gitlab.json" \
+  [ -x "${AGENT_BIN}/vitals.sh" ] && "${AGENT_BIN}/vitals.sh" &
+  exec "${AGENT_BIN}/tuist-gitlab-runner" --job-file "${JIT_PATH}.gitlab.json" \
     --builds-dir "${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}"
 fi
 
@@ -91,7 +128,7 @@ if [ -s "${BITRISE_ENV_PATH}" ]; then
 bitrise_dirs:
   BITRISE_DATA_HOME_DIR: ${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}/bitrise
 hooks:
-  do_on_build_start: /usr/local/share/tuist/bitrise-hooks/build-start
+  do_on_build_start: ${AGENT_SHARE}/bitrise-hooks/build-start
 AGENT_CONFIG
   (
     umask 077
@@ -104,8 +141,8 @@ AGENT_CONFIG
   ) || echo "$(date -u +%FT%TZ) run-job: failed to stage the bitrise job env; the build will run unattributed"
   unset TUIST_RUNNER_REPORT_TOKEN
 
-  if [ -x /usr/local/bin/vitals.sh ]; then
-    /usr/local/bin/vitals.sh &
+  if [ -x "${AGENT_BIN}/vitals.sh" ]; then
+    "${AGENT_BIN}/vitals.sh" &
   fi
 
   # The agent logs `Current task` the moment Bitrise assigns it a build,
@@ -115,7 +152,7 @@ AGENT_CONFIG
   : >"${BITRISE_AGENT_LOG}"
 
   echo "$(date -u +%FT%TZ) run-job: connecting bitrise agent"
-  /usr/local/bin/bitrise-den-agent connect \
+  "${AGENT_BIN}/bitrise-den-agent" connect \
     --server https://exec.bitrise.io \
     --single-task \
     --tracking-id "$(hostname)" > >(tee -a "${BITRISE_AGENT_LOG}") 2>&1 &
@@ -185,14 +222,14 @@ if [ -s "${BUILDKITE_ENV_PATH}" ]; then
   export TUIST_RUNNER_STATE_DIR="${TUIST_RUNNER_STATE_DIR:-/tmp/tuist-runner}"
   mkdir -p "${TUIST_RUNNER_STATE_DIR}" 2>/dev/null || true
 
-  if [ -x /usr/local/bin/vitals.sh ]; then
-    /usr/local/bin/vitals.sh &
+  if [ -x "${AGENT_BIN}/vitals.sh" ]; then
+    "${AGENT_BIN}/vitals.sh" &
   fi
 
   echo "$(date -u +%FT%TZ) run-job: acquiring buildkite job ${BUILDKITE_AGENT_ACQUIRE_JOB}"
-  exec /usr/local/bin/buildkite-agent start \
+  exec "${AGENT_BIN}/buildkite-agent" start \
     --name "$(hostname)" \
-    --hooks-path /usr/local/share/tuist/buildkite-hooks \
+    --hooks-path "${AGENT_SHARE}/buildkite-hooks" \
     --plugins-path "${TUIST_RUNNER_STATE_DIR}/plugins" \
     --build-path "${TUIST_RUNNER_SHELL_WORKDIR:-/home/runner/work}" \
     --enable-job-log-tmpfile \
@@ -219,7 +256,7 @@ echo "$(date -u +%FT%TZ) run-job: JIT staged, starting runner"
 # step; the poller stages the server's group, which links the job to its
 # Tuist dashboard page.
 if [ -s "${JIT_PATH}.setup-info" ]; then
-  cp "${JIT_PATH}.setup-info" /home/runner/actions-runner/.setup_info 2>/dev/null ||
+  cp "${JIT_PATH}.setup-info" "${RUNNER_ROOT}/.setup_info" 2>/dev/null ||
     echo "$(date -u +%FT%TZ) run-job: could not install setup info; the job will run without the Tuist link"
 fi
 # Forensic vitals for this job's lifetime. Backgrounded so it keeps
@@ -227,8 +264,8 @@ fi
 # before a mid-job death lands in the Pod logs, the only trail left
 # once the VM is reaped. Guarded so a missing script (older image)
 # never blocks the runner.
-if [ -x /usr/local/bin/vitals.sh ]; then
-  /usr/local/bin/vitals.sh &
+if [ -x "${AGENT_BIN}/vitals.sh" ]; then
+  "${AGENT_BIN}/vitals.sh" &
 fi
 
 # Idle watchdog. GitHub assigns a queued job to any label-eligible
@@ -257,8 +294,8 @@ fi
 # earlier, never make it fire on a live job.
 JOB_STARTED_MARKER=/tmp/tuist-runner-job-started
 JOB_STARTED_HOOK=/tmp/tuist-runner-job-started-hook.sh
-CACHE_VOLUME_BIN=/usr/local/bin/tuist-cache-volume
-CHECKOUT_STATE=/home/runner/.tuist-checkout.json
+CACHE_VOLUME_BIN="${AGENT_BIN}/tuist-cache-volume"
+CHECKOUT_STATE="${STATE_HOME}/.tuist-checkout.json"
 WATCHDOG_PID_FILE=/tmp/tuist-runner-watchdog.pid
 rm -f "${JOB_STARTED_MARKER}" "${WATCHDOG_PID_FILE}"
 cat >"${JOB_STARTED_HOOK}" <<HOOK
@@ -327,8 +364,8 @@ chmod +x "${JOB_STARTED_HOOK}"
 export ACTIONS_RUNNER_HOOK_JOB_STARTED="${JOB_STARTED_HOOK}"
 # After the job's steps, annotate a job that ran the VM out of memory or came
 # close, so its author sees the cause instead of an unexplained exit 137.
-if [ -x /usr/local/bin/memory-report.sh ]; then
-  export ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/usr/local/bin/memory-report.sh
+if [ -x "${AGENT_BIN}/memory-report.sh" ]; then
+  export ACTIONS_RUNNER_HOOK_JOB_COMPLETED="${AGENT_BIN}/memory-report.sh"
 fi
 
 idle_timeout="${TUIST_RUNNER_IDLE_TIMEOUT_SECONDS:-0}"
@@ -343,7 +380,7 @@ idle_timeout="${TUIST_RUNNER_IDLE_TIMEOUT_SECONDS:-0}"
 # stays empty until GitHub actually routes something here. Only the two
 # job-request message types count; a refresh or cancel message is not an
 # assignment.
-RUNNER_PERF_DIR=/home/runner/actions-runner/_perf
+RUNNER_PERF_DIR="${RUNNER_ROOT}/_perf"
 RUNNER_PERF_FILE="${RUNNER_PERF_DIR}/Runner.perf"
 rm -rf "${RUNNER_PERF_DIR}"
 export RUNNER_PERFLOG="${RUNNER_PERF_DIR}"
@@ -356,6 +393,7 @@ job_message_received() {
     "${RUNNER_PERF_FILE}" 2>/dev/null
 }
 
+cd "${RUNNER_ROOT}" || exit 1
 ./run.sh --jitconfig "${jit}" --disableupdate &
 runner_pid=$!
 

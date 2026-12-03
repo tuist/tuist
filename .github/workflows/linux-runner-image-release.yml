@@ -132,12 +132,28 @@ jobs:
           cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-sidecar
           cache-to: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-sidecar,mode=max
 
+      # The runner agent an init container copies into Pods whose job image
+      # Tuist did not build (RunnerPool spec.agentImage).
+      - name: Build and push the agent image
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: infra/linux-runner-image
+          file: infra/linux-runner-image/Dockerfile
+          build-contexts: certificate-trust=infra/certificate-trust
+          target: agent
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/tuist/tuist-linux-runner:${{ needs.plan.outputs.version }}-agent
+          cache-from: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-agent
+          cache-to: type=registry,ref=ghcr.io/tuist/tuist-linux-runner:buildcache-agent,mode=max
+
       # The chart pulls anonymously from GHCR, so only tag what it can read.
       - name: Verify the images are published
         run: |
           .github/scripts/ghcr-image-published.sh tuist/tuist-linux-runner "${{ needs.plan.outputs.version }}"
           .github/scripts/ghcr-image-published.sh tuist/tuist-linux-runner "${{ needs.plan.outputs.version }}-ubuntu-22-04"
           .github/scripts/ghcr-image-published.sh tuist/tuist-linux-runner "${{ needs.plan.outputs.version }}-sidecar"
+          .github/scripts/ghcr-image-published.sh tuist/tuist-linux-runner "${{ needs.plan.outputs.version }}-agent"
 
       - name: Prepare release
         id: notes

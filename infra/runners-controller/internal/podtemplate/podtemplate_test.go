@@ -220,6 +220,81 @@ func TestBuild_LinuxTokenHoldersRunTheSidecarImage(t *testing.T) {
 	}
 }
 
+func TestBuild_LinuxAgentImageKeepsTuistBinariesOutOfTheJobImage(t *testing.T) {
+	const sidecar = "ghcr.io/tuist/tuist-linux-runner:test-sidecar"
+	const agent = "ghcr.io/tuist/tuist-linux-runner:test-agent"
+	for _, mode := range []string{"plain", "cache-volumes", "docker-cache"} {
+		t.Run(mode, func(t *testing.T) {
+			pool := basePool("linux")
+			pool.Spec.Image = "ghcr.io/acme/custom:1"
+			pool.Spec.AgentImage = agent
+			if mode != "plain" {
+				pool.Spec.CacheVolumeRoot = "/var/lib/cache"
+				pool.Spec.CacheVolumeURL = "http://agent:8090"
+			}
+			pool.Spec.DockerCache = mode == "docker-cache"
+			pod, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, sidecar, "", "", "", "")
+			if err != nil {
+				t.Fatalf("Build returned error: %v", err)
+			}
+			// Only the job runs the customer's image: dind runs the externals as
+			// root, so they must come from the agent bundle.
+			for _, c := range append(append([]corev1.Container{}, pod.Spec.InitContainers...), pod.Spec.Containers...) {
+				if (c.Image == pool.Spec.Image) != (c.Name == "runner") {
+					t.Errorf("%s runs image %q", c.Name, c.Image)
+				}
+			}
+			copier := initContainerByName(t, pod, "agent")
+			if copier.Image != agent || pod.Spec.InitContainers[0].Name != "agent" {
+				t.Errorf("agent copy = %q at index of %q, want %q first", copier.Image, pod.Spec.InitContainers[0].Name, agent)
+			}
+			if !strings.Contains(copier.Args[0], "cp -a /opt/tuist-agent/. /mnt/tuist-agent/") {
+				t.Errorf("agent copy args = %q", copier.Args[0])
+			}
+			staging := initContainerByName(t, pod, "dind-externals")
+			if staging.Image != agent || !strings.Contains(staging.Args[0], "test -d /opt/tuist-agent/actions-runner/externals;") {
+				t.Errorf("dind-externals = %q %q, want the agent's externals", staging.Image, staging.Args[0])
+			}
+			const runnerExternals = "/opt/tuist/actions-runner/externals"
+			dind := initContainerByName(t, pod, "dind")
+			if !hasMount(dind.VolumeMounts, "dind-externals", runnerExternals) {
+				t.Errorf("dind mounts %v, want dind-externals at the runner's %s", dind.VolumeMounts, runnerExternals)
+			}
+			if mode != "plain" && (!strings.Contains(dind.Args[0], runnerExternals+"/tuist-cache-volume") || strings.Contains(dind.Args[0], externalsPath)) {
+				t.Errorf("dind command %q, want the cache client from %s", dind.Args[0], runnerExternals)
+			}
+			runner := pod.Spec.Containers[0]
+			if got := strings.Join(runner.Command, " "); !strings.Contains(got, "exec /opt/tuist/bin/run-job.sh") || !strings.Contains(got, "/opt/tuist/bin/runner-shell-agent &") {
+				t.Errorf("runner command = %q, want the agent's run-job.sh", got)
+			}
+			if !hasMount(runner.VolumeMounts, "tuist-agent", "/opt/tuist") || envValue(runner.Env, "TUIST_AGENT_ROOT") != "/opt/tuist" {
+				t.Errorf("runner mounts %v env %v, want the agent at /opt/tuist", runner.VolumeMounts, runner.Env)
+			}
+			if pod.Annotations[AgentImageAnnotation] != agent {
+				t.Errorf("agent image annotation = %q", pod.Annotations[AgentImageAnnotation])
+			}
+		})
+	}
+
+	// Without the separate sidecar image the token holders would run the job
+	// image, and macOS has no such split: both refuse.
+	pool := basePool("linux")
+	pool.Spec.AgentImage = agent
+	if _, err := Build(pool, "pod-name", "sa-name", "http://dispatch", "http://internal-dispatch", testDindImage, "", "", "", "", ""); err == nil {
+		t.Error("Build accepted agentImage without a sidecar image")
+	}
+	mac := basePool("darwin")
+	mac.Spec.AgentImage = agent
+	if _, err := Build(mac, "pod-name", "sa-name", "http://dispatch", "", "", sidecar, "", "", "", ""); err == nil {
+		t.Error("Build accepted agentImage on macOS")
+	}
+	// A pool without one runs the job image's own agent, unannotated.
+	plain := build(t, basePool("linux"))
+	if _, ok := plain.Annotations[AgentImageAnnotation]; ok || strings.Contains(strings.Join(plain.Spec.Containers[0].Command, " "), "/opt/tuist") {
+		t.Error("a pool without agentImage got the agent")
+	}
+}
+
 func TestBuild_LinuxShellSidecar(t *testing.T) {
 	pod := build(t, basePool("linux"))
 	shell := initContainerByName(t, pod, "shell")
@@ -1769,4 +1844,13 @@ func TestBuild_MacOSSandboxWarmPoolHoldsNoCredentialAndNeedsAWarmHost(t *testing
 	if _, ok := ci.Labels[MacosSandboxWarmLabel]; ok || ci.Spec.NodeSelector[MacosSandboxWarmHostLabel] != "" || len(ci.Spec.Containers[0].Env) == 0 {
 		t.Fatal("an unlabelled darwin pool changed shape")
 	}
+}
+
+func hasMount(mounts []corev1.VolumeMount, name, path string) bool {
+	for _, m := range mounts {
+		if m.Name == name && m.MountPath == path {
+			return true
+		}
+	}
+	return false
 }
