@@ -26,7 +26,7 @@ gpui = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc65
 scheduler = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216" }
 parking_lot = { version = "0.12.1", features = ["nightly"] }
 gpui_wgpu = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216" }
-http_client = { git = "https://github.com/zed-industries/zed", rev = "b5cd310b3b54dfc659fcc06453e6358843dfe216" }
+http_client = { git = "https://github.com/zed-industries/zed", rev = "00ef90f87aada637ab6f4a9029aecef2f90af4cf" }
 accesskit = "0.24.0"
 anyhow = { version = "1.0.86" }
 async-channel = { version = "2.5", default-features = false }
