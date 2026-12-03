@@ -11,6 +11,18 @@ defmodule TuistWeb.Marketing.MarketingCacheLiveTest do
       assert html =~ "/marketing/assets/bundle.css"
       assert html =~ "Reuse what you&#39;ve"
       assert html =~ "Everything you&#39;d want from a cache"
+
+      document = Floki.parse_document!(html)
+
+      assert Floki.attribute(
+               document,
+               ~s(#marketing-cache > header [data-part="actions"] a[data-variant="primary"]),
+               "href"
+             ) ==
+               ["https://tuist.dev/en/docs/guides/features/cache"]
+
+      assert Floki.attribute(document, ~s([data-part="cta"] a[data-variant="primary"]), "href") ==
+               ["/runners"]
     end
   end
 end

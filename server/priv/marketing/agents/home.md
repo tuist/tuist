@@ -1,22 +1,31 @@
 # Tuist: build infrastructure for engineering teams and coding agents
 
-Faster machines run wasted work faster. Tuist helps you skip it, with faster builds and reliable tests for Xcode, Gradle, Bazel, and more. One platform for your team and coding agents.
+Run CI on managed macOS and Linux machines, or start with caching on existing CI. Tuist provides build infrastructure for engineering teams and coding agents using Xcode, Gradle, Bazel, Cargo, Mix, and more. Support and prerequisites differ by feature.
 
-Tuist is build infrastructure for engineering teams and coding agents. It makes builds faster and tests reliable across Xcode, Gradle, Bazel, and more. Shared caching, build and test insights, and app previews connect building, testing, and review, with capabilities and prerequisites that vary by feature.
+Tuist is build infrastructure for engineering teams and coding agents. Managed CI runners, shared caching, build and test insights, and app previews connect building, testing, and review across Xcode, Gradle, Bazel, Cargo, Mix, and more, with capabilities and prerequisites that vary by feature.
 
 ## Problem
 
 The same code is compiled again on laptops, CI machines, and agent sandboxes. Dependency graphs invalidate too much work, task inputs prevent reuse, and slow or flaky tests consume execution through repeated runs. Without shared build and test data, teams buy more compute before understanding why the project needs it.
 
-## Project first, environment second
+## Two ways to start, one platform to grow into
 
-We believe teams should optimize their projects first, then the environments in which they run. A larger machine can execute an inefficient project faster without removing the inefficiency; a project-level improvement can benefit developers, CI, and agents on their existing machines.
+Choose the first step that fits your team's bottleneck. Neither path requires restructuring the project or replacing the CI provider.
 
-1. **Understand and improve the project.** Inspect dependency fan-out, task inputs, compilation, test setup, and retries through [Build Insights](/en/docs-markdown/guides/features/build-insights) and [Test Insights](/en/docs-markdown/guides/features/test-insights).
-2. **Avoid repeated work.** Reuse compatible Gradle task outputs, Bazel action outputs, or Xcode compilation outputs through [Cache](/marketing-markdown/cache). For Elixir, reuse supported compiled dependencies through the [shared remote cache](/en/docs-markdown/guides/features/cache/elixir); application source files are not cached.
-3. **Optimize the execution environment for the work that remains.** Measure queueing, machine size, parallelism, and cache locality. [Tuist Runners](/marketing-markdown/runners) are an optional choice, not a prerequisite.
+1. **Start with compute.** Move one representative CI job to [Tuist Runners](/marketing-markdown/runners). Keep your pipeline and compare queue time, job duration, total charges, and fleet-maintenance effort before expanding. Runners are available to every account; GitHub Actions integration requires a GitHub organization.
+2. **Start with caching.** Add [Tuist Cache](/marketing-markdown/cache) to the machines you already use. Verify compatible reuse and transfer overhead, then evaluate a CI job on Tuist Runners next to the shared cache. Moving jobs remains optional. Cache scope varies: Elixir caches supported compiled dependencies, not application sources; [Cargo caching](/en/docs-markdown/guides/features/cache/rust) currently supports same-machine reuse.
 
-Compare [total workflow costs](/marketing-markdown/compare#compare-total-costs), including execution and Tuist's own usage-based terms. Our recommendation is to reduce avoidable work before sizing the capacity for what remains.
+Use [Build Insights](/en/docs-markdown/guides/features/build-insights) and [Test Insights](/en/docs-markdown/guides/features/test-insights) to investigate unnecessary work alongside either path. These tools inform project changes; they do not automatically optimize it. Compare [total workflow costs](/marketing-markdown/solutions/ci-costs), including execution and Tuist's own charges, rather than assuming a faster job means a smaller bill.
+
+For a team-level evaluation of migration, capacity, security, or commercial fit, [book a call](https://cal.tuist.dev/team/tuist/tuist). A call is optional; both adoption paths remain self-serve.
+
+## Sandboxes for coding agents
+
+[Tuist Sandboxes](/en/docs-markdown/guides/features/sandboxes) are persistent Linux and macOS virtual machines for coding agents, currently **invite-only**. [Request access](mailto:contact@tuist.dev), then follow the [Amp](/en/docs-markdown/guides/features/sandboxes/amp), [Claude](/en/docs-markdown/guides/features/sandboxes/claude), or CLI setup in the sandbox guide. Each session keeps its checkout, installed tools, and build products across pause and resume.
+
+For Apple-platform work, choose a macOS sandbox with the project's Xcode version. [Ready Macs](/en/docs-markdown/guides/features/sandboxes#ready-macs) can start from a repository snapshot containing dependencies and build products prepared by your prebuild script. The first Mac without a matching snapshot prepares the project itself; snapshot preparation also uses billed compute. Keep secrets out of snapshots and use the boot script for session-specific credentials.
+
+Sandboxes share Tuist's fleet and supported build cache with CI, so compatible builds can reuse outputs instead of starting from scratch. This does not give every build system the same caching or test features. Measure request-to-first-successful-build time, repeat-build time, and total charges, including snapshot preparation, before calling an environment faster or cheaper. See the [sandbox measurement guide](/en/docs-markdown/guides/features/sandboxes#measure-value) and [current sandbox billing terms](/en/docs-markdown/guides/features/sandboxes#pricing).
 
 ## One productivity platform, native build-system depth
 
@@ -24,7 +33,7 @@ Build-system diversity is a strength, not a migration problem. An organization s
 
 CI execution alone is a shallow integration: launching a command, collecting logs, and timing a job does not by itself reveal Gradle task invalidation, Bazel action behavior, Xcode compilation work, or Mix compile-time dependencies. Tuist goes into those models so developers and agents can investigate and reduce the work executed inside the build/test runtime, not just move it to a faster machine.
 
-The distinction is **less necessary work versus more execution capacity**. Compute sellers' metered revenue can grow with billable execution; our product stance is to optimize the project first. Some providers also offer deep build-system features, and Tuist meters feature usage too. Compare documented depth and incentives, not an unsupported claim that all CI products are the same. The [build-system guides](/marketing-markdown/build-systems) explain why we recommend Tuist for this organizational model and where its support stops.
+The distinction is **less necessary work and the capacity to run it**. Teams can adopt managed compute directly, share compatible outputs, and use native evidence to improve the workload over time. Some providers also offer deep build-system features, and Tuist meters feature usage too. Compare documented depth, total costs, and workflow fit, not an unsupported claim that all CI products are the same. The [build-system guides](/marketing-markdown/build-systems) explain where each integration's support stops.
 
 ## Solve a problem
 
@@ -50,6 +59,7 @@ Keep the build systems that fit the organization and use one productivity platfo
 - [Gradle](/marketing-markdown/build-systems/gradle): shared cacheable task outputs and task/test insights.
 - [Bazel](/marketing-markdown/build-systems/bazel): remote action caching, Linux remote execution for enabled accounts ([email us](mailto:contact@tuist.dev) or [book a call](https://cal.tuist.dev/team/tuist/tuist) to enable it), and build/test reporting.
 - [Mix / Elixir](/marketing-markdown/build-systems/elixir): compiled dependency caching, compilation insights, ExUnit history, flaky detection, and test sharding.
+- [Rust / Cargo](/en/docs-markdown/guides/get-started/rust-project): native Cargo build/test reporting, flaky detection and quarantine, target-level sharding, and [compilation caching](/en/docs-markdown/guides/features/cache/rust) with same-machine reuse. The cache guide covers platform requirements and supported compilations.
 - [Bazel vs Gradle](/marketing-markdown/build-systems/bazel-vs-gradle): how the two differ, where each fits, and how teams run both.
 - [Struo](/marketing-markdown/build-systems/struo): make scripts cacheable and add caching without rewriting project sources or native build definitions, even without a native cache integration; Tuist support is in canary, with eligible Linux remote execution for enabled accounts.
 
@@ -65,7 +75,7 @@ Keep the build systems that fit the organization and use one productivity platfo
 
 | Bottleneck | Area | What it does |
 | --- | --- | --- |
-| Rebuilding code another machine already built | [Cache](/marketing-markdown/cache) | Shares compatible module, Xcode compilation, Gradle task, Bazel action, and Elixir dependency outputs. Rust compilation caching is experimental; Struo support is in canary. |
+| Rebuilding code another machine already built | [Cache](/marketing-markdown/cache) | Shares compatible module, Xcode compilation, Gradle task, Bazel action, and Elixir dependency outputs. Cargo compilation caching currently supports same-machine reuse; Struo support is in canary. |
 | Slow, queued, or self-maintained CI machines | [Runners](/marketing-markdown/runners) | Tuist Runners: managed macOS and Linux CI runners next to the same cache. |
 | Slow, flaky, or opaque test suites | [Tests](/marketing-markdown/tests) | Test insights, flaky-test detection and quarantine, test sharding, selective testing. |
 | Sharing development builds for review | [Previews](/marketing-markdown/previews) | Shares supported mobile apps, macOS apps, and macOS/Linux command-line distributions through a link. |
@@ -77,9 +87,9 @@ Keep the build systems that fit the organization and use one productivity platfo
 ## Distinctions that matter
 
 - **Build-output reuse vs directory persistence.** Gradle task keys and Bazel action keys reuse compatible outputs; restoring an arbitrary dependency directory is a separate mechanism. Elixir's cache reuses supported compiled dependencies, not application source files.
-- **Avoid work vs distribute work.** Improving task inputs, removing unnecessary retries, and reusing outputs reduce execution. Sharding distributes remaining test work and can increase total machine-minutes. Selective testing specifically skips unchanged test targets in generated Xcode projects; it is not available for Gradle or Bazel.
-- **Cache vs Compute.** Supported cache integrations work independently of Tuist Runners. Runners are optional managed machines next to that cache; optimize the project before choosing its execution environment.
-- **Generated projects are optional and Xcode-specific.** Project generation describes Xcode projects in Swift. Module caching and selective testing require it; ordinary Xcode compilation caching does not and requires Xcode 26+. Those requirements do not apply to Gradle, Bazel, or Elixir integrations.
+- **Avoid work vs distribute work.** Improving task inputs, removing unnecessary retries, and reusing outputs reduce execution. Sharding distributes remaining test work and can increase total machine-minutes. Selective testing skips unchanged targets in generated Xcode projects; account-enabled early-access coverage selection also supports Gradle tests. Bazel does not support Tuist selective testing.
+- **Cache vs Compute.** Supported cache integrations work independently of Tuist Runners. Adopt either directly, then evaluate moving more CI jobs to managed machines next to that cache. Project optimization can accompany either path.
+- **Generated projects are optional and Xcode-specific.** Project generation describes Xcode projects in Swift. Module caching and Xcode selective testing require it; ordinary Xcode compilation caching does not and requires Xcode 26+. Those requirements do not apply to Gradle, Bazel, or Elixir integrations.
 
 ## Toolchain support
 
@@ -89,15 +99,17 @@ Keep the build systems that fit the organization and use one productivity platfo
 | Build insights | Yes | Yes | Yes | Yes | Yes |
 | Test insights and flaky tests | Yes | Yes | Yes | Yes | Yes |
 | Test sharding | Yes | Yes | Yes | No | Yes |
-| Selective testing | No | Yes | No | No | No |
+| Selective testing | No | Yes | Early-access coverage strategy | No | No |
 
-The matrix covers these five workflows; [Rust](/en/docs-markdown/guides/get-started/rust-project) also has build/test insights, flaky detection and quarantine, target-level sharding within one package, and experimental caching with same-machine restrictions. [Struo](/en/docs-markdown/guides/get-started/struo-project) has canary caching, build/test reporting, and hosted sharding with compatible releases, but does not enforce Tuist quarantine. Neither offers Tuist selective testing.
+The matrix covers these five workflows; [Rust](/en/docs-markdown/guides/get-started/rust-project) also has build/test insights, flaky detection and quarantine, target-level sharding within one package, and compilation caching with same-machine reuse. [Struo](/en/docs-markdown/guides/get-started/struo-project) has canary caching, build/test reporting, and hosted sharding with compatible releases, but does not enforce Tuist quarantine. Neither offers Tuist selective testing.
 
-Check the linked guides for version requirements. Previews support mobile apps, macOS apps, and macOS/Linux command-line distributions; Bundle Insights supports Apple and Android bundles. Eligibility depends on the artifact and publishing workflow. Default selective testing skips whole targets; an account-enabled early-access coverage strategy can additionally select individual XCTest/XCUITest tests in generated Xcode projects.
+Check the linked guides for version requirements. Previews support mobile apps, macOS apps, and macOS/Linux command-line distributions; Bundle Insights supports Apple and Android bundles. Eligibility depends on the artifact and publishing workflow. Default Xcode selective testing skips whole targets; an account-enabled early-access coverage strategy can additionally select individual XCTest/XCUITest tests in generated Xcode projects. [Gradle coverage selection](/en/docs-markdown/guides/features/selective-testing/gradle) requires account enablement, uploaded coverage, JUnit Platform tests, Git, and regular full-test baselines; without enablement, every test runs.
 
 ## How to get started
 
-1. Pick the path matching how the project is built today in [Get started](/en/docs-markdown/guides/get-started): Gradle, Bazel, Elixir, Xcode project, or generated Xcode project.
+For direct compute adoption, start with the [Runners guide](/en/docs-markdown/guides/features/runners) and move one CI job. For caching and native reporting on existing machines:
+
+1. Pick the path matching how the project is built today in [Get started](/en/docs-markdown/guides/get-started): Gradle, Bazel, Cargo, Mix/Elixir, Xcode project, generated Xcode project, or canary Struo.
 2. [Install the Tuist CLI](/en/docs-markdown/guides/install-tuist). Elixir projects need only the `tuist_ex` Hex package; Gradle projects also apply the Tuist Gradle plugin.
 3. Create an [account and project](/en/docs-markdown/guides/server/accounts-and-projects) and connect it, usually with `tuist init`.
 4. Enable one capability for the current bottleneck, then measure a representative workload before and after.

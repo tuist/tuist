@@ -392,6 +392,11 @@ defmodule Tuist.DocsTest do
       assert Docs.get_page("/en/guides/features/cache/rust").markdown =~
                "/guides/features/build-insights/rust#cache-measurements"
 
+      rust_cache = Docs.get_page("/en/guides/features/cache/rust")
+      assert rust_cache.description =~ "Experimental"
+      assert rust_cache.description =~ "same-machine"
+      assert rust_cache.description =~ "Cross-machine reuse is not supported"
+
       guide = Docs.get_page("/en/guides/features/build-insights/rust").markdown
       assert guide =~ "{#cache-measurements}"
       assert guide =~ "qualified on Apple silicon Macs"
@@ -416,6 +421,10 @@ defmodule Tuist.DocsTest do
         refute is_nil(page), "missing page: #{slug}"
         assert page.markdown =~ "[Agent prompt]"
         assert page.markdown =~ "## Prerequisites"
+      end
+
+      for slug <- ["/en/guides/get-started/elixir-project", "/en/guides/install-hex-package"] do
+        assert Docs.get_page(slug).markdown =~ ~s({:tuist_ex, "~> 1.1", runtime: false})
       end
     end
 

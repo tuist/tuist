@@ -170,6 +170,14 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       assert length(Regex.scan(~r|<h1[\s>]|, html)) == 1
     end
 
+    test "offers both runner and cache adoption from the homepage hero", %{conn: conn} do
+      document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
+      actions = Floki.find(document, ~s([aria-labelledby="hero-title"]))
+
+      assert "/runners" in Floki.attribute(actions, "a", "href")
+      assert "/cache" in Floki.attribute(actions, "a", "href")
+    end
+
     test "links the get started CTA to the docs", %{conn: conn} do
       html = conn |> get("/") |> html_response(200)
       document = Floki.parse_document!(html)

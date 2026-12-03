@@ -44,17 +44,17 @@
       </p>
       <nav data-part="actions">
         <.button
-          href={TuistWeb.Marketing.MarketingHTML.localized_href("/globe")}
-          label={dgettext("marketing", "Watch the cache")}
-        />
-        <.button
           href={
             TuistWeb.Marketing.MarketingHTML.localized_href(
               "https://tuist.dev/en/docs/guides/features/cache"
             )
           }
+          label={dgettext("marketing", "Start caching")}
+        />
+        <.button
+          href={TuistWeb.Marketing.MarketingHTML.localized_href("/globe")}
           variant="secondary"
-          label={dgettext("marketing", "Read docs")}
+          label={dgettext("marketing", "Watch the cache")}
         />
       </nav>
     </header>
@@ -396,16 +396,19 @@
     </div>
 
     <section data-part="cta" aria-labelledby="cta-title">
-      <span data-part="eyebrow">{dgettext("marketing", "What are you waiting for?")}</span>
-      <h2 id="cta-title">{dgettext("marketing", "Supercharge your development")}</h2>
+      <span data-part="eyebrow">{dgettext("marketing", "Already caching?")}</span>
+      <h2 id="cta-title">{dgettext("marketing", "Move your next CI job to Tuist")}</h2>
       <div data-part="actions" role="group" aria-labelledby="cta-title">
-        <.button href={~p"/users/register"} label={dgettext("marketing", "Get started")} />
+        <.button
+          href={TuistWeb.Marketing.MarketingHTML.localized_href("/runners")}
+          label={dgettext("marketing", "Explore runners")}
+        />
         <.button
           href="https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
           target="_blank"
           rel="noopener noreferrer"
           variant="secondary"
-          label={dgettext("marketing", "Talk to us")}
+          label={dgettext("marketing", "Book a call")}
         />
       </div>
     </section>

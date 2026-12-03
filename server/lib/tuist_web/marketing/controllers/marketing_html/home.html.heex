@@ -40,20 +40,18 @@
         <p>
           {dgettext(
             "marketing",
-            "Faster machines run wasted work faster. Tuist helps you skip it, with faster builds and reliable tests for Xcode, Gradle, Bazel, and more. One platform for your team and coding agents."
+            "Run CI on managed macOS and Linux machines, or start with caching on existing CI. Build infrastructure for teams and coding agents using Xcode, Gradle, Bazel, Cargo, Mix, and more."
           )}
         </p>
         <div data-part="actions" role="group" aria-labelledby="hero-title">
           <.button
-            href={~p"/users/register"}
-            label={dgettext("marketing", "Get started")}
+            href={TuistWeb.Marketing.MarketingHTML.localized_href("/runners")}
+            label={dgettext("marketing", "Explore runners")}
           ></.button>
           <.button
-            target="_blank"
-            rel="noopener noreferrer"
-            href="https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+            href={TuistWeb.Marketing.MarketingHTML.localized_href("/cache")}
             variant="secondary"
-            label={dgettext("marketing", "Talk to us")}
+            label={dgettext("marketing", "Start with caching")}
           ></.button>
         </div>
       </div>
@@ -1058,7 +1056,7 @@
           target="_blank"
           rel="noopener noreferrer"
           variant="secondary"
-          label={dgettext("marketing", "Talk to us")}
+          label={dgettext("marketing", "Book a call")}
         />
       </div>
     </section>

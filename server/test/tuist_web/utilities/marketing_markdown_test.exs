@@ -192,7 +192,8 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert home =~ "Elixir"
     assert home =~ "remote cache"
     assert home =~ "Struo support is in canary"
-    assert home =~ "Rust compilation caching is experimental"
+    assert home =~ "Cargo compilation caching currently supports same-machine reuse"
+    refute home =~ "experimental"
     refute home =~ "Tuist does not provide remote build caching"
     assert cache =~ "/guides/features/cache"
     assert cache =~ "different prerequisites"
@@ -229,6 +230,13 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     assert MarketingMarkdown.get("/build-systems/bazel") =~ "supplies the cache portion of the Remote Execution API"
     assert MarketingMarkdown.get("/build-systems/elixir") =~ "per-file timings"
     assert MarketingMarkdown.get("/build-systems/elixir") =~ "balanced test sharding"
+
+    overview = MarketingMarkdown.get("/build-systems")
+    assert overview =~ "Cargo / Rust"
+    assert overview =~ "/guides/get-started/rust-project"
+    assert overview =~ "compilation caching with same-machine reuse"
+    refute overview =~ "experimental"
+    assert overview =~ "does not prove remote downloads or cross-machine support"
 
     struo = MarketingMarkdown.get("/build-systems/struo")
     assert struo =~ "https://struo.run/"
@@ -483,9 +491,9 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
     end
   end
 
-  test "guides prioritize project improvements before execution environments across toolchains" do
+  test "diagnostic guides retain project optimization advice and landing pages support both adoption paths" do
     for path <-
-          ["/", "/cache", "/runners", "/pricing"] ++
+          ["/pricing"] ++
             Enum.reject(@comparison_paths, &(Path.basename(&1) in @featured_providers)) ++
             [
               "/solutions/slow-builds",
@@ -505,11 +513,16 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
 
     home = MarketingMarkdown.get("/")
     assert home =~ "engineering teams"
-    assert home =~ "Gradle task outputs"
-    assert home =~ "Bazel action outputs"
-    assert home =~ "For Elixir"
-    assert home =~ "Xcode compilation outputs"
+    assert home =~ "Start with compute"
+    assert home =~ "Start with caching"
+    assert home =~ "Cargo"
+    assert home =~ "same-machine"
+    assert home =~ "Struo"
+    assert home =~ "canary"
     assert home =~ "macOS/Linux command-line distributions"
+
+    assert MarketingMarkdown.get("/cache") =~ "Cache remains usable without moving jobs"
+    assert MarketingMarkdown.get("/runners") =~ "project restructuring and cache adoption are not prerequisites"
 
     for path <- [
           "/",
@@ -535,7 +548,9 @@ defmodule TuistWeb.Utilities.MarketingMarkdownTest do
   test "documents important feature-specific constraints" do
     assert MarketingMarkdown.get("/runners") =~ "Account concurrency limits apply"
     assert MarketingMarkdown.get("/runners") =~ "[Tuist charges]"
-    assert MarketingMarkdown.get("/tests") =~ "generated-project requirements"
+    assert MarketingMarkdown.get("/tests") =~ "generated Xcode projects"
+    assert MarketingMarkdown.get("/tests") =~ "/guides/features/selective-testing/gradle"
+    assert MarketingMarkdown.get("/tests") =~ "until account enablement, every test runs"
     assert MarketingMarkdown.get("/tests") =~ "early-access"
     assert MarketingMarkdown.get("/tests") =~ "/guides/features/test-insights/flaky-tests"
     assert MarketingMarkdown.get("/previews") =~ "device builds must be correctly signed"

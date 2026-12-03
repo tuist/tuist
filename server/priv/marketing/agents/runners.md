@@ -26,11 +26,15 @@ Tuist Runners are managed macOS and Linux CI runners for GitHub Actions, GitLab 
 | Self-hosted runners | Full control over hardware and network. | You maintain machines, images, toolchains, and capacity. |
 | Optimize the project first | Expensive or repeated work dominates job time. | Fix the project before assuming new machines will solve it. |
 
-## Project first, runners second
+## Start with one CI job
 
-Faster machines do not remove unnecessary work, so improve the project before changing its execution environment. Inspect invalidation, expensive operations, and repeated work with [Build Insights](/en/docs-markdown/guides/features/build-insights), [Cache](/marketing-markdown/cache), and [Tests](/marketing-markdown/tests). These do not require moving jobs to Tuist Runners.
+You can adopt runners directly; project restructuring and cache adoption are not prerequisites. Keep your CI provider and choose one representative job to evaluate. If you already use [Tuist Cache](/marketing-markdown/cache), that job can access compatible outputs on the same private network.
 
 Connect the provider using the [Runners guide](/en/docs-markdown/guides/features/runners), choose a profile, and move one representative job. Current shapes and versions are listed in the dashboard.
+
+For a team-level evaluation of migration, capacity, security, or commercial fit, [book a call](https://cal.tuist.dev/team/tuist/tuist). You can also start directly without a sales call.
+
+Compare queue time, time to a successful result, total billed usage, and operating effort before moving more jobs. Include cold and repeat runs, failures, retries, and [all workflow costs](/marketing-markdown/solutions/ci-costs). Faster machines do not remove unnecessary work: use [Build Insights](/en/docs-markdown/guides/features/build-insights), caching, and [Tests](/marketing-markdown/tests) to improve the workload alongside or after the runner pilot.
 
 ## Questions before you start
 

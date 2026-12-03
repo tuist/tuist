@@ -2,7 +2,7 @@
 {
   "title": "Sandboxes",
   "titleTemplate": ":title · Features · Guides · Tuist",
-  "description": "Tuist Sandboxes are persistent Linux and macOS virtual machines for coding agents such as Amp and Claude. Each agent session gets its own machine, which pauses when the agent is idle and resumes with its files intact."
+  "description": "Invite-only Linux and macOS virtual machines for coding agents. Tuist Sandboxes pause when idle and resume with their files, build products and tools intact."
 }
 ---
 # Sandboxes {#sandboxes}
@@ -227,6 +227,19 @@ You pay for sandboxes while they run. Paused and archived sandboxes are free, an
 - **Linux**: priced on the Linux runner rate card, $0.048 per vCPU-hour plus $0.006 per GiB-hour of memory. A Linux sandbox is billed for the CPU it uses, but never for less than its [guarantee](#guaranteed-cpu), and for its shape's memory, or more if its VM holds more. A 2 vCPU / 8 GiB hour costs the same as an hour on the 2 vCPU / 8 GB Linux runner, $0.144.
 
 Sandboxes share your account's free monthly <.localized_link href="/guides/features/runners">runner</.localized_link> minutes, 100 macOS minutes and 2,500 Linux minutes, with runners. A Mac minute spends one free macOS minute. Linux usage spends the free Linux minutes by its value, at $0.0024 a minute. Sandbox usage appears on your invoice as runner compute, and the Usage page in your account shows it month by month. An account on the free plan can't create sandboxes once the free minutes are spent, until the next month; sandboxes already running keep running.
+
+## Measure setup time and total cost {#measure-value}
+
+Start with one repository and its normal build or test command. Compare the same commit, toolchain, machine shape and command before and after one change, such as enabling a compatible shared cache or preparing a [ready Mac](#ready-macs). Record these cases separately:
+
+- **New sandbox without a repository snapshot:** request-to-first-successful-build time, including capacity waits, boot, checkout, setup and compilation.
+- **New Mac with a matching repository snapshot:** the same end-to-end time, plus the snapshot commit and preparation cost. A missing snapshot takes the first-use path instead.
+- **Resumed session:** resume-to-successful-build time with retained files and build products. This is not a cold-start result.
+- **Source change in an existing session:** sync and build time after a representative edit, with observed cache hits, misses and transfers where available.
+
+Repeat each case and report the sample count, median and slowest observed time, including failures and capacity refusals in the record. Keep the snapshot state and cache state explicit: retained build products, restored snapshot outputs and remote-cache downloads are different forms of reuse. A fast repeat build does not establish fast first use.
+
+Compare total charges for the same workload, including running sandbox usage, snapshot builds, cache traffic and any remaining CI charges. Use the [billing terms](#pricing) and your account's Usage page; Linux CPU guarantees are also billing floors. Paused sandboxes do not incur running compute charges, but this alone does not establish a lower total bill. Keep build-system-specific prerequisites from the <.localized_link href="/guides/features/cache">cache guide</.localized_link>; a Linux or macOS VM does not imply feature parity across toolchains.
 
 ## Security {#security}
 
