@@ -21,6 +21,18 @@ defmodule TuistWeb.Marketing.MarketingCacheLiveTest do
              ) ==
                ["https://tuist.dev/en/docs/guides/features/cache"]
 
+      assert Floki.attribute(
+               document,
+               ~s(#marketing-cache > header [data-part="actions"] a[data-variant="secondary"]),
+               "href"
+             ) ==
+               ["https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"]
+
+      assert document
+             |> Floki.find(~s(#marketing-cache > header [data-part="actions"] a))
+             |> Enum.map(&(&1 |> Floki.text() |> String.trim())) ==
+               ["Get started", "Talk to us"]
+
       assert Floki.attribute(document, ~s([data-part="cta"] a[data-variant="primary"]), "href") ==
                ["/runners"]
     end

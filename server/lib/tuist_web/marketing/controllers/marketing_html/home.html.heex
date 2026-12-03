@@ -45,13 +45,15 @@
         </p>
         <div data-part="actions" role="group" aria-labelledby="hero-title">
           <.button
-            href={TuistWeb.Marketing.MarketingHTML.localized_href("/runners")}
-            label={dgettext("marketing", "Explore runners")}
+            href={~p"/users/register"}
+            label={dgettext("marketing", "Get started")}
           ></.button>
           <.button
-            href={TuistWeb.Marketing.MarketingHTML.localized_href("/cache")}
+            target="_blank"
+            rel="noopener noreferrer"
+            href="https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
             variant="secondary"
-            label={dgettext("marketing", "Start with caching")}
+            label={dgettext("marketing", "Talk to us")}
           ></.button>
         </div>
       </div>

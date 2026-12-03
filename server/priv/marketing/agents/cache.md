@@ -25,6 +25,8 @@ Compare lookup and restore time, end-to-end build duration, compute minutes, and
 
 Follow the [cache integration guide](/en/docs-markdown/guides/features/cache) for the existing project. Compilation caching and whole-module caching are separate integrations with different prerequisites; choose the matching guide rather than assuming parity. Configure authentication and trusted producers, build once, then verify reuse from another environment with matching inputs.
 
+For help evaluating caching for your team, [talk to us](https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true).
+
 Use [Build Insights](/en/docs-markdown/guides/features/build-insights) and the cache dashboards to inspect reported hits, misses, and transfers. These are integration references and measurements, not a guarantee of savings for a new project.
 
 ## Already caching? Move one CI job

@@ -170,12 +170,17 @@ defmodule TuistWeb.Marketing.MarketingControllerTest do
       assert length(Regex.scan(~r|<h1[\s>]|, html)) == 1
     end
 
-    test "offers both runner and cache adoption from the homepage hero", %{conn: conn} do
+    test "preserves signup and contact actions in the homepage hero", %{conn: conn} do
       document = conn |> get("/") |> html_response(200) |> Floki.parse_document!()
-      actions = Floki.find(document, ~s([aria-labelledby="hero-title"]))
+      actions = Floki.find(document, ~s([data-part="actions"][aria-labelledby="hero-title"]))
 
-      assert "/runners" in Floki.attribute(actions, "a", "href")
-      assert "/cache" in Floki.attribute(actions, "a", "href")
+      assert Floki.attribute(actions, "a", "href") == [
+               "/users/register",
+               "https://cal.tuist.dev/team/tuist/tuist?overlayCalendar=true"
+             ]
+
+      assert actions |> Floki.find("a") |> Enum.map(&(&1 |> Floki.text() |> String.trim())) ==
+               ["Get started", "Talk to us"]
     end
 
     test "links the get started CTA to the docs", %{conn: conn} do
