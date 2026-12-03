@@ -32,6 +32,7 @@ on:
       - infra/certificate-trust/controls/**
       - .github/workflows/runner-image-release.yml
       - .github/scripts/runner-image-staging-gate*
+      - .github/scripts/runner-image-announce*
       - .github/scripts/runner-image-release-plan*
       - .github/scripts/runner-image-line-probes-plan*
       - .github/scripts/runner-image-candidates*
@@ -104,6 +105,7 @@ jobs:
           cache: "false"
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
       - run: bash .github/scripts/runner-image-staging-gate.test.sh
+      - run: bash .github/scripts/runner-image-announce.test.sh
       - run: bash .github/scripts/runner-image-release-plan.test.sh
       - run: bash .github/scripts/runner-image-line-probes-plan.test.sh
       - run: bash .github/scripts/runner-image-candidates.test.sh
@@ -601,7 +603,8 @@ jobs:
         # resolves every tag again, because a tag can exist before this run
         # builds it (an earlier run of the same version pushed it, then
         # failed) and the build then moves it to a new digest. Each write
-        # names the images published so far, records in
+        # (runner-image-announce.sh) names the images published so far, keeps
+        # the current image of each key not resolved yet, records in
         # `announced-at-by-image` when each key first named its current
         # digest (the staging gate's hour counts from there), and moves
         # `announced-at` to its own time. The step ends once every tag
@@ -622,7 +625,6 @@ jobs:
           digests='{}'
           stacked_digests='{}'
           announced=''
-          announced_at='{}'
           while :; do
             # Whether every build and re-tag job has finished, read before
             # the tags so a job that finishes in between is resolved again on
@@ -656,26 +658,8 @@ jobs:
             current="$(jq -cn --argjson standalone "$digests" --argjson stacked "$stacked_digests" '
               ($standalone | with_entries(.key += ".standalone")) + ($stacked | with_entries(.key += ".stacked"))')"
             if [ "$current" != "$announced" ] && [ "$current" != '{}' ]; then
-              now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-              # A key keeps its time while its digest stays the same.
-              announced_at="$(jq -cn --argjson current "$current" --argjson previous "${announced:-"{}"}" \
-                --argjson times "$announced_at" --arg now "$now" '
-                $current | with_entries(.value = (if $previous[.key] == .value then $times[.key] else $now end))')"
-              args=()
-              while IFS=$'\t' read -r key digest; do
-                args+=(--from-literal "${key}=ghcr.io/tuist/tuist-runner@${digest}")
-              done < <(jq -r 'to_entries[] | [.key, .value] | @tsv' <<< "$current")
-              kubectl create configmap tuist-upcoming-runner-images --namespace "$namespace" "${args[@]}" \
-                --dry-run=client -o yaml |
-                kubectl label --local -f - tuist.dev/upcoming-runner-images=true -o yaml |
-                kubectl annotate --local -f - \
-                  "tuist.dev/runner-image-release=${VERSION}" \
-                  "tuist.dev/runner-image-announced-at=${now}" \
-                  "tuist.dev/runner-image-announced-at-by-image=${announced_at}" \
-                  "tuist.dev/runner-image-staging=${STAGING}" -o yaml |
-                kubectl apply --server-side --field-manager=runner-image-release --force-conflicts -f -
-              changed="$(jq -r --arg now "$now" '[to_entries[] | select(.value == $now) | .key] | join(", ")' <<< "$announced_at")"
-              echo "Announced $(( ${#args[@]} / 2 )) of $(( $(wc -w <<< "$profiles") * 2 )) images at ${now}; new digests: ${changed}."
+              .github/scripts/runner-image-announce.sh "$namespace" \
+                "$(jq -c 'map_values("ghcr.io/tuist/tuist-runner@" + .)' <<< "$current")" "$VERSION" "$STAGING"
               announced="$current"
             fi
             [ "$pending" -eq 0 ] && [ "$running" -eq 0 ] && break
