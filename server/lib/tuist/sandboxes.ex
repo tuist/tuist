@@ -2905,26 +2905,30 @@ defmodule Tuist.Sandboxes do
         state: sandbox.state
       )
 
-      if unfinished_restore?(sandbox) do
-        revert_restore(sandbox)
-      else
-        {released, _} =
-          Repo.update_all(
-            from(s in Sandbox, where: s.id == ^sandbox.id and s.node_name == ^node_name and s.state == ^sandbox.state),
-            set: [
-              state: :error,
-              node_name: nil,
-              error_message: "node left the cluster",
-              residency_work_id: nil,
-              updated_at: now()
-            ],
-            inc: [residency_epoch: 1]
-          )
-
-        if released == 1 and sandbox.state != :error,
-          do: Events.record(sandbox, "failed", %{error_message: "node left the cluster"})
+      cond do
+        Archives.cached?(sandbox) -> Archives.release_cached(sandbox)
+        unfinished_restore?(sandbox) -> revert_restore(sandbox)
+        true -> fail_on_removed_node(sandbox, node_name)
       end
     end)
+  end
+
+  defp fail_on_removed_node(sandbox, node_name) do
+    {released, _} =
+      Repo.update_all(
+        from(s in Sandbox, where: s.id == ^sandbox.id and s.node_name == ^node_name and s.state == ^sandbox.state),
+        set: [
+          state: :error,
+          node_name: nil,
+          error_message: "node left the cluster",
+          residency_work_id: nil,
+          updated_at: now()
+        ],
+        inc: [residency_epoch: 1]
+      )
+
+    if released == 1 and sandbox.state != :error,
+      do: Events.record(sandbox, "failed", %{error_message: "node left the cluster"})
   end
 
   defp reconcile_missing(node_name, reported_ids, generation) do
@@ -3332,17 +3336,24 @@ defmodule Tuist.Sandboxes do
   end
 
   # A restore that fails on the node leaves the sandbox archived: its archive
-  # is still the only copy.
+  # is still the only copy. A cached sandbox whose jail the node lost or
+  # errored is archived too: its archive holds all the jail did.
   defp error_or_revert(sandbox, message, from_state \\ nil)
 
   defp error_or_revert(%Sandbox{} = sandbox, message, from_state) do
-    if unfinished_restore?(sandbox) do
-      revert_restore(sandbox)
-    else
-      if mark_error(sandbox.id, message, from_state) == 1 and sandbox.state != :error,
-        do: Events.record(sandbox, "failed", %{error_message: message})
+    cond do
+      Archives.cached?(sandbox) ->
+        Archives.release_cached(sandbox)
+        :ok
 
-      :ok
+      unfinished_restore?(sandbox) ->
+        revert_restore(sandbox)
+
+      true ->
+        if mark_error(sandbox.id, message, from_state) == 1 and sandbox.state != :error,
+          do: Events.record(sandbox, "failed", %{error_message: message})
+
+        :ok
     end
   end
 

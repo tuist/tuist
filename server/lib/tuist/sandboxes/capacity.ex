@@ -693,6 +693,11 @@ defmodule Tuist.Sandboxes.Capacity do
     error_use = errored_disk_use(node)
     reserved_error = dynamic([s], s.purpose == :remote_execution or s.id in ^reported_ids)
     reserved = dynamic([s], s.state in ^@placed_states or (s.state == :error and ^reserved_error))
+    # A cached jail is reclaimable, not reserved (`cached_disk_bytes/1`),
+    # unless it is the one resuming.
+    uncached = dynamic([s], not (^Archives.cached_condition()))
+    uncached = if resuming, do: dynamic([s], ^uncached or s.id == ^resuming), else: uncached
+    reserved = dynamic([s], ^reserved and ^uncached)
 
     {held, growths} =
       from(s in Sandbox,
@@ -747,6 +752,89 @@ defmodule Tuist.Sandboxes.Capacity do
   defp held_disk_bytes(_sandbox, ceiling, _paused_use, _error_use), do: {ceiling, 0}
 
   @doc """
+  The disk the jails of the node's cached sandboxes (`Archives.cached?/1`)
+  hold, each counted as `cached_jail_bytes/2` does. Placement counts it as
+  free, since dropping such a jail loses nothing and takes seconds
+  (`drop_cached_overflow/2`); the disk-pressure sweep counts it as used.
+  """
+  def cached_disk_bytes(node) do
+    node |> cached_on(nil) |> Enum.map(&cached_jail_bytes(node, &1)) |> Enum.sum()
+  end
+
+  @doc """
+  What dropping a cached sandbox's jail frees on its node: the bytes the
+  node measured the jail holding, or its ceiling while unmeasured.
+  """
+  def cached_jail_bytes(node, %{id: id} = sandbox) do
+    case paused_disk_use(node) do
+      %{^id => used} -> used
+      _unmeasured -> disk_ceiling_bytes(sandbox, node)
+    end
+  end
+
+  # The filesystem bytes dropping the node's cached jails would free, but
+  # `except`'s: only measured jails count, since an unmeasured one's
+  # ceiling is not what it holds.
+  defp cached_free_bytes(node, except) do
+    used = paused_disk_use(node)
+    node |> cached_on(except) |> Enum.map(&Map.get(used, &1.id, 0)) |> Enum.sum()
+  end
+
+  defp cached_on(%{name: node_name}, except) do
+    query =
+      from(s in Sandbox,
+        where: s.node_name == ^node_name,
+        where: ^Archives.cached_condition(),
+        select: %{
+          id: s.id,
+          workspace_gb: s.workspace_gb,
+          memory_mb: s.memory_mb,
+          memory_limit_mb: s.memory_limit_mb,
+          metered_memory_bytes: s.metered_memory_bytes,
+          template: s.template
+        }
+      )
+
+    query = if except, do: where(query, [s], s.id != ^except), else: query
+    Repo.all(query)
+  end
+
+  defp cached_on(_node, _except), do: []
+
+  # Placement and resumes count cached jails as free. Once one of them took
+  # a node's room, drop as many of those jails as the node's disk budget and
+  # free space need back, least recently paused first, before its sandbox
+  # writes to them. `fs_needed` is what the admitted sandbox will write
+  # beyond what the node's report already counts.
+  defp drop_cached_overflow(node_name, fs_needed) do
+    with {:ok, _pid, info} <- Nodes.lookup(node_name),
+         node = Map.put(info, :name, node_name),
+         [_ | _] = cached <- cached_on(node, nil) do
+      cached_bytes = cached |> Enum.map(&cached_jail_bytes(node, &1)) |> Enum.sum()
+
+      over_budget =
+        case disk_budget_bytes(node) do
+          :unbounded -> 0
+          budget -> reserved_disk_bytes(node) + cached_bytes - budget
+        end
+
+      over_filesystem =
+        case node do
+          %{disk: %{available_bytes: available}} when is_integer(available) ->
+            fs_needed.(node) + @disk_headroom_bytes + kubelet_free_bytes(node) - available
+
+          _node ->
+            0
+        end
+
+      excess = max(over_budget, over_filesystem)
+      if excess > 0, do: Archives.drop_cached([node_name], excess)
+    end
+
+    :ok
+  end
+
+  @doc """
   The most disk a disk snapshot can take: full copies of its rootfs and
   workspace once the sandboxes they were cloned from or into diverge.
   """
@@ -777,10 +865,15 @@ defmodule Tuist.Sandboxes.Capacity do
   # Whether the node's disk budget can take a paused sandbox's ceiling
   # back for its resume, on top of what everything else there holds. One
   # the node has not measured already reserves its ceiling.
-  defp resume_disk_room?(node, %Sandbox{id: id}) do
+  # A cached one reserves nothing until it resumes, so it is always checked.
+  defp resume_disk_room?(node, %Sandbox{id: id} = sandbox) do
     case disk_budget_bytes(node) do
-      :unbounded -> true
-      budget -> not is_map_key(paused_disk_use(node), id) or reserved_disk_bytes(node, id) <= budget
+      :unbounded ->
+        true
+
+      budget ->
+        (not is_map_key(paused_disk_use(node), id) and not Archives.cached?(sandbox)) or
+          reserved_disk_bytes(node, id) <= budget
     end
   end
 
@@ -850,7 +943,10 @@ defmodule Tuist.Sandboxes.Capacity do
   writes a full memory image beside the previous one.
   """
   def disk_space?(%{disk: %{available_bytes: available}} = node, sandbox) when is_integer(available) do
-    available >= pause_bytes(sandbox) + @disk_headroom_bytes + kubelet_free_bytes(node)
+    except = if is_struct(sandbox, Sandbox), do: sandbox.id
+
+    available + cached_free_bytes(node, except) >=
+      pause_bytes(sandbox) + @disk_headroom_bytes + kubelet_free_bytes(node)
   end
 
   def disk_space?(_node, _sandbox), do: true
@@ -864,10 +960,12 @@ defmodule Tuist.Sandboxes.Capacity do
   only its free space bounds what both may still write. On 2026-12-02
   their budgets promised 470 GiB against about 213 GiB of free space above
   the kubelet's line. Resumes are not checked: refusing one strands the
-  sandbox, and its jail already holds most of what it writes.
+  sandbox, and its jail already holds most of what it writes. The measured
+  jails of cached sandboxes count as free, as in `disk_space?/2`: the
+  placement drops what it needs of them.
   """
   def filesystem_room?(%{disk: %{available_bytes: available}} = node, sandbox) when is_integer(available) do
-    available >=
+    available + cached_free_bytes(node, nil) >=
       unreported_disk_bytes(node) + disk_ceiling_bytes(sandbox, node) + @disk_headroom_bytes + kubelet_free_bytes(node)
   end
 
@@ -1147,9 +1245,18 @@ defmodule Tuist.Sandboxes.Capacity do
         {:error, :no_capacity}
 
       true ->
-        place_avoiding(candidates, sandbox, Keyword.get(opts, :prefer, []), Keyword.get(opts, :avoid, []))
+        candidates
+        |> place_avoiding(sandbox, Keyword.get(opts, :prefer, []), Keyword.get(opts, :avoid, []))
+        |> drop_cached_for_placement()
     end
   end
+
+  defp drop_cached_for_placement({:ok, node_name} = placed) do
+    drop_cached_overflow(node_name, &unreported_disk_bytes/1)
+    placed
+  end
+
+  defp drop_cached_for_placement(refused), do: refused
 
   defp place_avoiding(candidates, sandbox, prefer, avoid) do
     {others, avoided} = Enum.split_with(candidates, &(&1.name not in avoid))
@@ -1175,7 +1282,7 @@ defmodule Tuist.Sandboxes.Capacity do
       nodes ->
         case Enum.filter(nodes, &(disk_space?(&1, sandbox) and new_disk_room?(&1, sandbox) and cpu_room?(&1, sandbox))) do
           [] -> {:error, :no_capacity}
-          candidates -> place_on(candidates, sandbox)
+          candidates -> candidates |> place_on(sandbox) |> drop_cached_for_placement()
         end
     end
   end
@@ -1355,10 +1462,10 @@ defmodule Tuist.Sandboxes.Capacity do
              {:error, :no_capacity} <- reclaim_and_reserve(node, charge, reserve),
              {:ok, grown} <- grow_for_resume(node, charge),
              :ok <- reserve.(grown) do
-          {:ok, Repo.reload!(sandbox)}
+          admitted(sandbox)
         else
           :ok ->
-            {:ok, Repo.reload!(sandbox)}
+            admitted(sandbox)
 
           {:error, reason}
           when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit, :sandbox_account_busy] ->
@@ -1375,6 +1482,13 @@ defmodule Tuist.Sandboxes.Capacity do
       {:error, :not_connected} = error ->
         error
     end
+  end
+
+  # The resume took its ceiling back, and the room for its next pause, from
+  # what cached jails on the node held.
+  defp admitted(%Sandbox{node_name: node_name} = sandbox) do
+    drop_cached_overflow(node_name, &(unreported_disk_bytes(&1) + pause_bytes(sandbox)))
+    {:ok, Repo.reload!(sandbox)}
   end
 
   # A paused sandbox resumes only on its own node, and a refusal archives it:
@@ -2506,13 +2620,15 @@ defmodule Tuist.Sandboxes.Capacity do
   # Housekeeping resumes (refreshing a checkpoint before archiving) pass
   # `quota?: false`: they pause again right after, and refusing them at the
   # account limit left accounts that sat at their limit unable to archive.
+  # A resume makes a cached sandbox's archive stale (`Archives.cached?/1`):
+  # the guest writes past it, so `Archives.run/0` deletes it.
   defp mark_resuming(sandbox, false) do
-    sandbox |> Sandbox.update_changeset(%{state: :resuming}) |> Repo.update!()
+    sandbox |> Sandbox.update_changeset(%{state: :resuming, archive_cached_epoch: nil}) |> Repo.update!()
   end
 
   defp mark_resuming(sandbox, true) do
     case Concurrency.admit(sandbox.account_id, sandbox, fn ->
-           sandbox |> Sandbox.update_changeset(%{state: :resuming}) |> Repo.update()
+           sandbox |> Sandbox.update_changeset(%{state: :resuming, archive_cached_epoch: nil}) |> Repo.update()
          end) do
       {:ok, resumed} -> resumed
       {:error, reason} -> Repo.rollback(reason)

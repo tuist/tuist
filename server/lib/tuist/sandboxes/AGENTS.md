@@ -767,7 +767,33 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   `Archives.run/0`, which also queues the oldest idle Orb on each node above
   `Environment.sandbox_archive_disk_high_water_percent/0` (default 85% of
   the reserved disk budget, snapshot copies included), rechecking pressure
-  before uploading. Real failures back off for five minutes from the attempt; a newer `paused_at` bypasses an older attempt without bypassing pause age or upload/residency guards. Node transport interruptions and abandoned uploads clear backoff. Each Orb upload atomically queues `RecoverArchiveUploadWorker` for five minutes later. A separate cluster-wide upload lock spans the caller's transfer, without a pooled connection or blocking resume/delete; recovery retries in a minute while that caller is alive, otherwise discards only that upload and requeues a still-paused Orb. Process/replica death releases the lock regardless of Oban state. Releasing the upload claim and requeueing commit together. Keep the 45-minute abandoned-upload sweep as fallback for pre-rollout Orb uploads and snapshot uploads. Restores stuck for 15 minutes are reverted.
+  before uploading. Cached jails (`TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES`,
+  off when unset or 0): `run/0` also queues, on the `sandbox_archives` queue
+  at priority 3, the background upload (`archive` with `background: true`,
+  paced by the node) of the least recently paused Linux Orb paused that
+  long on each node not already uploading, loading a warm restore or taken
+  by CI. The row stays `paused` on its node with its archive fields set
+  and `archive_cached_epoch` = `residency_epoch` (`Archives.cached?/1`; no
+  new state value), and the jail stays as a cache, so a resume there is as
+  fast as before. A resume clears the epoch (`Capacity.mark_resuming`) and
+  every pause bumps `residency_epoch`, so the archive is then stale:
+  `run/0` deletes it like a restored one and the next pause uploads again.
+  Capacity counts a cached jail as reclaimable, not reserved
+  (`Capacity.cached_disk_bytes/1`; `reserved_disk_bytes/2` leaves it out
+  except for the one resuming; `disk_space?/2` and `filesystem_room?/2`
+  count its measured bytes as free); a placement or resume that takes its
+  room drops as many as the budget and free space need back
+  (`drop_cached_overflow/2`). The pressure sweep counts them as used and
+  drops them (`Archives.drop_cached/2`, oldest first, by the excess) before
+  queueing any upload; a CI reclaim drops them all first, then uploads the
+  rest; a refused resume, a request and the `archiveAfterHours` threshold
+  drop one too. A drop makes the row `archived` with no node in one
+  conditional update and deletes the jail, with no upload. A node that
+  loses, errors or leaves with a cached sandbox makes it `archived`
+  (`Archives.release_cached/1`), never `error`, since the archive holds
+  what the jail did; a stale one still errors. A cache upload's recovery
+  job (`cache: true`) never requeues a full archive.
+  Real failures back off for five minutes from the attempt; a newer `paused_at` bypasses an older attempt without bypassing pause age or upload/residency guards. Node transport interruptions and abandoned uploads clear backoff. Each Orb upload atomically queues `RecoverArchiveUploadWorker` for five minutes later. A separate cluster-wide upload lock spans the caller's transfer, without a pooled connection or blocking resume/delete; recovery retries in a minute while that caller is alive, otherwise discards only that upload and requeues a still-paused Orb. Process/replica death releases the lock regardless of Oban state. Releasing the upload claim and requeueing commit together. Keep the 45-minute abandoned-upload sweep as fallback for pre-rollout Orb uploads and snapshot uploads. Restores stuck for 15 minutes are reverted.
   Moving off a node CI takes: a paused Linux sandbox resumes only on its own
   node, so while the runners-controller's allocation for a node asks for a
   reclaim (`Capacity.ci_reclaim?/1`, a host reservation or unhealthy node,

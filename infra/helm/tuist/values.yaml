@@ -3154,6 +3154,12 @@ sandboxes:
   # The next spawn restores it on any node and cold boots it. 0 keeps paused
   # Orbs on their nodes. See infra/amp-orbs/README.md.
   archiveAfterHours: 0
+  # While the archive tier is on, minutes a paused Linux Amp Orb waits before
+  # its node uploads its archive in the background and keeps its jail as a
+  # cache: a resume there stays fast, and disk pressure, a CI reclaim or a
+  # placement drops the jail in seconds instead of uploading it then. A
+  # resume makes the archive stale, so the next pause uploads again. 0 off.
+  archiveCacheAfterMinutes: 0
   # While the archive tier is on, each minute archive the oldest idle Orb
   # on each node above this percentage of its reserved disk budget (including
   # node copies of disk snapshots), even if paused less than archiveAfterHours.

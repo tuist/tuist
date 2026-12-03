@@ -93,6 +93,9 @@ type Config struct {
 	// mapping each. Template creates keep mapping the shared template
 	// memfile.
 	UffdResumes bool
+	// BackgroundArchiveBytesPerSecond caps an archive the server asks for
+	// in the background (ArchiveArgs.Background); zero is no cap.
+	BackgroundArchiveBytesPerSecond int64
 }
 
 type Deps struct {

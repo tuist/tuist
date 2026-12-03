@@ -218,14 +218,18 @@ func (m *Manager) Archive(ctx context.Context, args protocol.ArchiveArgs) (res p
 		header.Memory = &archive.MemoryHeader{Size: memory.size, Compat: m.cfg.SnapshotCompat}
 		header.CachePlaceholder = vm.Exists(filepath.Join(sb.root, firecracker.CachePath))
 	}
-	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, start)
+	var pace int64
+	if args.Background {
+		pace = m.cfg.BackgroundArchiveBytesPerSecond
+	}
+	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, header, sources, memory, pace, start)
 	if err != nil {
 		if sb.resumesSince(resumes) {
 			return res, ErrArchiveInterrupted
 		}
 		return res, err
 	}
-	m.log.Info("sandbox archived", "sandbox", args.SandboxID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "tail_offset", res.TailOffset, "parts", len(res.Parts), "disks_synced", meta.DisksSynced, "duration", time.Since(start))
+	m.log.Info("sandbox archived", "sandbox", args.SandboxID, "bytes", res.Bytes, "stored_bytes", res.StoredBytes, "memory_bytes", res.MemoryBytes, "tail_offset", res.TailOffset, "parts", len(res.Parts), "disks_synced", meta.DisksSynced, "background", args.Background, "duration", time.Since(start))
 	return res, nil
 }
 
@@ -253,7 +257,7 @@ func (m *Manager) ArchiveDisks(ctx context.Context, args protocol.ArchiveDisksAr
 	res, err = m.upload(ctx, args.PartURLs, args.PartSize, args.Seal, archive.Header{
 		Template: snap.Template, Tag: snap.Tag, WorkspaceGB: snap.WorkspaceGB,
 		SourceSandbox: snap.SourceSandbox, CreatedAt: time.Now().UTC(), DisksSynced: true,
-	}, sources, nil, start)
+	}, sources, nil, 0, start)
 	if err != nil {
 		return res, err
 	}
@@ -316,8 +320,9 @@ func (a *archivedMemory) close() {
 // image's chunks first when there is one, then the disk stream, which also
 // carries the VM state and the memory index and is hashed on its own so a
 // warm restore can read and check just this tail. With sealArgs, every
-// byte is sealed before it leaves the node (archive.Seal).
-func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64, sealArgs *protocol.ArchiveSeal, header archive.Header, sources []archive.Source, memory *archivedMemory, start time.Time) (res protocol.ArchiveResult, err error) {
+// byte is sealed before it leaves the node (archive.Seal). A pace above
+// zero caps the bytes per second it sends (Uploader.Pace).
+func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64, sealArgs *protocol.ArchiveSeal, header archive.Header, sources []archive.Source, memory *archivedMemory, pace int64, start time.Time) (res protocol.ArchiveResult, err error) {
 	seal, err := archiveSeal(sealArgs)
 	if err != nil {
 		return res, err
@@ -326,6 +331,7 @@ func (m *Manager) upload(ctx context.Context, partURLs []string, partSize int64,
 	if err != nil {
 		return res, err
 	}
+	uploader.Pace(pace)
 	var tail io.Writer = uploader
 	tailHash := sha256.New()
 	var tailOffset, memoryBytes, diskBytes int64

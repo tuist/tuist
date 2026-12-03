@@ -189,7 +189,7 @@ memory image until they cold boot.
   template's and gives the sandbox its tag, so the guest runs the current
   binaries on the saved rootfs (`adoptCurrentBoot`). A create from an
   archive without memory does the same; one with memory keeps its kernel.
-- `archive {sandbox_id, part_size, part_urls, memory, lazy_disks}`: refuse unless the
+- `archive {sandbox_id, part_size, part_urls, memory, lazy_disks, background}`: refuse unless the
   sandbox is paused with `disks_synced`, so a cold restore of the disks
   alone is always possible, or its current memory image travels with it
   (below), which holds what the guest had not synced: the header then says
@@ -219,8 +219,13 @@ memory image until they cold boot.
   object holds no plaintext; the answer then says `sealed: true`, and every
   later read (`create`/`copy_disks` `from_archive`, lazy disks, warm memory)
   needs the same `seal`, failing with `archive.ErrInvalid` without it or
-  with another key or ID. `archive_disks` takes `seal` the same way. The sandbox stays paused on the node;
-  the server deletes it once the upload is complete. A `resume` or `delete`
+  with another key or ID. `archive_disks` takes `seal` the same way. With
+  `background` (the server's early upload of a paused Orb whose jail it
+  keeps as a cache) the parts are paced to `BACKGROUND_ARCHIVE_MIB_PER_SECOND`
+  (default 100, `archive.Uploader.Pace`), so the upload never crowds out a
+  warm restore or a forced archive. The sandbox stays paused on the node;
+  the server deletes it once the upload is complete, except after a
+  `background` one. A `resume` or `delete`
   cancels an archive in flight instead of waiting for it, and so does the end
   of the connection that carried it: the server then aborts the upload. Transport errors
   never carry the signed URL.

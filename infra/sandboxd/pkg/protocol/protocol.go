@@ -441,6 +441,11 @@ type ArchiveArgs struct {
 	// Seal asks for the archive to be sealed (archive.Seal). Only daemons
 	// whose hello sets SealedArchives do; the answer's Sealed says it was.
 	Seal *ArchiveSeal `json:"seal,omitempty"`
+	// Background paces the upload (the daemon's BACKGROUND_ARCHIVE_MIB_PER_SECOND):
+	// the server uploads a paused sandbox early and keeps its jail as a
+	// cache, so nobody waits for it, while warm restores and forced archives
+	// share the node's bandwidth to the store.
+	Background bool `json:"background,omitempty"`
 }
 
 // ArchiveSeal is the key the server derived for one archive from its

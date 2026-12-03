@@ -2605,6 +2605,20 @@ defmodule Tuist.Environment do
   end
 
   @doc """
+  Minutes a Linux Amp Orb stays paused before its archive is uploaded in the
+  background while its jail stays on its node as a cache
+  (`Tuist.Sandboxes.Archives`), or nil when unset or zero, which keeps every
+  paused Orb's jail owning its disk until it is archived. Requires the
+  archive tier (`sandbox_archive_after_hours/0`).
+  """
+  def sandbox_archive_cache_after_minutes do
+    case Integer.parse(System.get_env("TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES", "")) do
+      {minutes, ""} when minutes > 0 -> minutes
+      _ -> nil
+    end
+  end
+
+  @doc """
   Percentage of a node's reserved sandbox disk budget above which the
   archive sweep also archives recently paused Orbs. Defaults to 85; `0`
   disables pressure archiving. Requires the archive tier to be enabled.

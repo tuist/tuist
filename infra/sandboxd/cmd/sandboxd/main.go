@@ -448,6 +448,8 @@ func main() {
 		CacheImagesTTL: durationEnv(logger, "CACHE_IMAGES_TTL", 24*time.Hour),
 		DiffSnapshots:  os.Getenv("DIFF_SNAPSHOTS") == "true",
 		UffdResumes:    os.Getenv("UFFD_RESUMES") == "true",
+		// 17 GiB, a median Orb archive, in about three minutes.
+		BackgroundArchiveBytesPerSecond: int64(intEnv(logger, "BACKGROUND_ARCHIVE_MIB_PER_SECOND", 100)) << 20,
 	}, sandbox.Deps{
 		Store: store, Builder: builder, Launcher: launcher, Network: netManager, Slots: slots, Agent: agent,
 		Metrics: metrics, Events: events, Log: logger,

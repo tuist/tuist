@@ -303,6 +303,12 @@ environment.
             - name: TUIST_SANDBOX_ARCHIVE_AFTER_HOURS
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.sandboxes.archiveCacheAfterMinutes }}
+            # Minutes before a paused Orb's archive is uploaded early and its
+            # jail kept as a cache (Tuist.Sandboxes.Archives).
+            - name: TUIST_SANDBOX_ARCHIVE_CACHE_AFTER_MINUTES
+              value: {{ . | quote }}
+            {{- end }}
             - name: TUIST_SANDBOX_ARCHIVE_DISK_HIGH_WATER_PERCENT
               value: {{ .Values.sandboxes.archiveDiskHighWaterPercent | quote }}
             {{- if .Values.sandboxes.enabled }}

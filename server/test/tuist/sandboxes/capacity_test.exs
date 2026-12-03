@@ -461,6 +461,70 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert %Sandbox{state: :paused} = Repo.reload!(second)
     end
 
+    test "counts a cached jail as free, and drops it once a placement takes its room", %{template: template} do
+      templates = [%{name: template, tag: "sha-1", ready: true, rootfs_bytes: 8 * @gib}]
+      node = node_name()
+
+      sized = [
+        template: template,
+        state: :paused,
+        node_name: node,
+        memory_mb: 4096,
+        workspace_gb: 10,
+        paused_at: DateTime.utc_now()
+      ]
+
+      cached =
+        sandbox_fixture(
+          sized ++
+            [
+              residency_epoch: 3,
+              archive_cached_epoch: 3,
+              archived_at: DateTime.utc_now(),
+              archive_key: "sandbox-archives/x/y.sbxa",
+              archive_bytes: 5 * @gib,
+              archive_sha256: "abc"
+            ]
+        )
+
+      # Its archive is stale: a resume or pause moved past the epoch.
+      stale =
+        sandbox_fixture(
+          sized ++
+            [residency_epoch: 4, archive_cached_epoch: 3, archived_at: DateTime.utc_now(), archive_key: "k"]
+        )
+
+      connect(node, template, %{
+        templates: templates,
+        disk: %{available_bytes: 500 * @gib, budget_bytes: 50 * @gib},
+        sandboxes: [
+          %{id: cached.id, state: "paused", disk_bytes: 20 * @gib},
+          %{id: stale.id, state: "paused", disk_bytes: 2 * @gib}
+        ]
+      })
+
+      {:ok, _pid, info} = Nodes.lookup(node)
+      info = Map.put(info, :name, node)
+      ceiling = 8 * @gib + 10 * @gib + 4 * @gib + 64 * @mib
+
+      # The stale one reserves its use and its growth back to its ceiling; the cached one nothing.
+      assert Capacity.reserved_disk_bytes(info) == ceiling
+      assert Capacity.cached_disk_bytes(info) == 20 * @gib
+
+      expect(Nodes, :call, fn ^node, "delete", %{sandbox_id: id}, _opts ->
+        assert id == cached.id
+        {:ok, %{}}
+      end)
+
+      # 22 GiB reserved and 22 GiB new do not leave the cached 20 GiB room in 50 GiB.
+      assert {:ok, ^node} = Capacity.place(new_sandbox(template))
+      assert %Sandbox{state: :archived, node_name: nil, archive_key: "sandbox-archives/x/y.sbxa"} = Repo.reload!(cached)
+      assert %Sandbox{state: :paused, node_name: ^node} = Repo.reload!(stale)
+
+      # A resume writes past the archive, which is then stale.
+      assert {:ok, %Sandbox{state: :resuming, archive_cached_epoch: nil}} = Capacity.admit(Repo.reload!(stale))
+    end
+
     test "answers no_capacity when every ready node is out of disk", %{template: template} do
       connect(node_name(), template, %{disk: %{available_bytes: 1 * @gib, sandboxes_bytes: 0, budget_bytes: 0}})
 

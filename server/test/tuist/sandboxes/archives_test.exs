@@ -509,6 +509,190 @@ defmodule Tuist.Sandboxes.ArchivesTest do
     end
   end
 
+  describe "cached jails" do
+    setup do
+      stub(Environment, :sandbox_archive_cache_after_minutes, fn -> 15 end)
+      :ok
+    end
+
+    defp minutes_ago(minutes), do: DateTime.add(DateTime.utc_now(), -minutes, :minute)
+
+    defp cached_orb(account, opts \\ []) do
+      paused_orb(
+        account,
+        Keyword.merge(
+          [
+            paused_at: minutes_ago(30),
+            residency_epoch: 2,
+            archive_cached_epoch: 2,
+            archive_key: "sandbox-archives/#{account.id}/c/#{System.unique_integer([:positive])}.sbxa",
+            archive_bytes: 3 * @gib,
+            archive_sha256: "abc123",
+            archive_memory: %{"tail_offset" => 700, "compat" => "zen5", "loaded" => true},
+            archived_at: minutes_ago(10)
+          ],
+          opts
+        )
+      )
+    end
+
+    test "uploads an Orb paused past the cache threshold in the background and keeps its jail",
+         %{account: account} do
+      sandbox = paused_orb(account, paused_at: minutes_ago(20))
+      paused_orb(account, paused_at: minutes_ago(18))
+      paused_orb(account, paused_at: minutes_ago(5), node_name: "node-b")
+
+      Archives.run()
+
+      # One per node, and only past the threshold.
+      assert [job] = all_enqueued(worker: ArchiveSandboxesWorker)
+      assert job.args == %{"sandbox_id" => sandbox.id, "cache" => true}
+      assert job.queue == "sandbox_archives" and job.priority == 3
+
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+      # No `delete` follows: an unexpected call fails the test.
+      expect(Nodes, :call, fn "node-a", "archive", args, _opts ->
+        assert args.sandbox_id == sandbox.id and args.background
+        {:ok, data} = archive_result()
+        {:ok, Map.merge(data, %{"tail_offset" => 700, "tail_sha256" => "tail", "compat" => "zen5"})}
+      end)
+
+      expect(Storage, :multipart_complete_upload, fn _key, "upload-1", _parts, _account -> :ok end)
+      expect(Storage, :object_exists?, fn _key, _account -> true end)
+      assert :ok = perform_job(ArchiveSandboxesWorker, job.args)
+
+      cached = Repo.reload!(sandbox)
+
+      assert %Sandbox{
+               state: :paused,
+               node_name: "node-a",
+               archive_upload_id: nil,
+               archived_at: %DateTime{},
+               archive_memory: %{"loaded" => true, "tail_offset" => 700}
+             } = cached
+
+      assert cached.archive_cached_epoch == cached.residency_epoch
+      assert Archives.cached?(cached)
+
+      # The next pass keeps its archive and does not upload it again.
+      reject(&Storage.delete_object/2)
+      reject(&Storage.multipart_start/2)
+      Archives.run()
+      assert [_job] = Enum.filter(all_enqueued(worker: ArchiveSandboxesWorker), &(&1.args["sandbox_id"] == sandbox.id))
+      assert Repo.reload!(sandbox).archive_key == cached.archive_key
+    end
+
+    test "nothing is uploaded early without a cache threshold", %{account: account} do
+      stub(Environment, :sandbox_archive_cache_after_minutes, fn -> nil end)
+      paused_orb(account, paused_at: minutes_ago(60))
+
+      Archives.run()
+      assert [] = all_enqueued(worker: ArchiveSandboxesWorker)
+    end
+
+    test "a resume makes the archive stale: the next pass deletes it and the next pause uploads again",
+         %{account: account} do
+      sandbox = cached_orb(account)
+      # What a resume (`Capacity.admit/2`) and the pause after it leave.
+      Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id),
+        set: [residency_epoch: 3, archive_cached_epoch: nil, paused_at: minutes_ago(20)]
+      )
+
+      expect(Storage, :delete_object, fn key, _account ->
+        assert key == sandbox.archive_key
+        :ok
+      end)
+
+      Archives.run()
+
+      assert %Sandbox{state: :paused, archived_at: nil, archive_key: nil} = Repo.reload!(sandbox)
+      assert [%{args: %{"sandbox_id" => id, "cache" => true}}] = all_enqueued(worker: ArchiveSandboxesWorker)
+      assert id == sandbox.id
+    end
+
+    test "disk pressure drops the oldest cached jail instead of uploading", %{account: account} do
+      # Two default Orbs (18 GiB each) above 85% of 40 GiB.
+      stub(Nodes, :connected_nodes, fn -> [Map.put(@node, :disk, %{budget_bytes: 40 * @gib})] end)
+      newer = cached_orb(account, paused_at: minutes_ago(20))
+      oldest = cached_orb(account, paused_at: minutes_ago(40))
+      reject(&Storage.multipart_start/2)
+
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: id}, _opts ->
+        assert id == oldest.id
+        {:ok, %{}}
+      end)
+
+      Archives.run()
+
+      assert %Sandbox{state: :archived, node_name: nil, archive_cached_epoch: nil} = dropped = Repo.reload!(oldest)
+      # The archive is the sandbox's copy now; a warm restore loads its memory again.
+      assert dropped.archive_key == oldest.archive_key
+      assert dropped.archive_memory == %{"tail_offset" => 700, "compat" => "zen5"}
+      assert Archives.cached?(Repo.reload!(newer))
+      assert [] = all_enqueued(worker: ArchiveSandboxesWorker)
+    end
+
+    test "a CI reclaim drops every cached jail, then uploads the rest", %{account: account} do
+      Repo.insert!(%SandboxNode{
+        name: "node-a",
+        pod_name: "sandboxd-a",
+        memory_limit_bytes: @gib,
+        allocation_reclaim: true
+      })
+
+      first = cached_orb(account, paused_at: minutes_ago(40))
+      second = cached_orb(account, paused_at: minutes_ago(30))
+      uncached = paused_orb(account, paused_at: minutes_ago(20))
+      parent = self()
+
+      stub(Nodes, :call, fn
+        "node-a", "delete", %{sandbox_id: id}, _opts ->
+          send(parent, {:deleted, id})
+          {:ok, %{}}
+
+        "node-a", "archive", %{sandbox_id: id}, _opts ->
+          assert id == uncached.id
+          {:error, "upload failed"}
+      end)
+
+      expect(Storage, :multipart_start, fn _key, _account -> {:ok, "upload-1"} end)
+
+      expect(Storage, :multipart_abort, fn _key, "upload-1", _account -> :ok end)
+
+      assert {:error, "upload failed"} = Archives.archive_oldest_on(["node-a"], ci: true)
+      assert_received {:deleted, id} when id == first.id
+      assert_received {:deleted, id} when id == second.id
+      assert %Sandbox{state: :archived} = Repo.reload!(first)
+      assert %Sandbox{state: :archived} = Repo.reload!(second)
+    end
+
+    test "an archive request drops the jail of a cached sandbox", %{account: account} do
+      sandbox = cached_orb(account)
+      assert Archives.archivable?(sandbox)
+      reject(&Storage.multipart_start/2)
+      expect(Nodes, :call, fn "node-a", "delete", %{sandbox_id: id}, _opts when id == sandbox.id -> {:ok, %{}} end)
+
+      assert {:ok, %Sandbox{state: :archived, node_name: nil}} = Archives.archive(sandbox)
+    end
+
+    test "a node that no longer holds a cached sandbox archives it instead of failing it", %{account: account} do
+      sandbox = cached_orb(account)
+      stale = paused_orb(account, residency_epoch: 3, archive_cached_epoch: 2, archived_at: minutes_ago(10))
+
+      Repo.update_all(from(s in Sandbox, where: s.id in ^[sandbox.id, stale.id]),
+        set: [updated_at: DateTime.add(DateTime.utc_now(), -10, :minute)]
+      )
+
+      capture_log(fn -> assert :ok = Sandboxes.reconcile_node_report("node-a", %{"sandboxes" => []}) end)
+
+      assert %Sandbox{state: :archived, node_name: nil, archive_key: key} = Repo.reload!(sandbox)
+      assert key == sandbox.archive_key
+      # A stale archive is not what the jail held.
+      assert %Sandbox{state: :error} = Repo.reload!(stale)
+    end
+  end
+
   describe "request/1" do
     test "queues the archive of a sandbox the hourly run would leave alone", %{account: account} do
       # Not an Amp Orb and paused for minutes, far below the threshold.

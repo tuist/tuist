@@ -2,10 +2,12 @@ defmodule Tuist.Sandboxes.Sandbox do
   @moduledoc """
   A Firecracker sandbox VM living on one sandboxd node. Created from a
   template snapshot, paused to the node's disk when idle, resumed when
-  the next agent turn arrives. An Amp Orb paused for long enough is
-  `archived`: its disks move to object storage (`archive_*` fields), it has
-  no node, and its next spawn restores it on any node
-  (`Tuist.Sandboxes.Archives`).
+  the next agent turn arrives. An Amp Orb paused for a few minutes has its
+  disks uploaded to object storage (`archive_*` fields) and stays `paused`
+  on its node, whose jail is then only a cache (`archive_cached_epoch`);
+  once that jail is dropped, or an Orb without one has been paused long
+  enough, it is `archived`: it has no node, and its next spawn restores it
+  on any node (`Tuist.Sandboxes.Archives`).
 
   `residency_work_id` names the Anthropic work item whose worker is
   currently running inside the VM. `residency_epoch` increments every
@@ -125,6 +127,11 @@ defmodule Tuist.Sandboxes.Sandbox do
     field :guest_grant, :map
     field :archive_attempted_at, :utc_datetime
     field :archived_at, :utc_datetime
+    # Set when a paused sandbox's archive was uploaded and its jail kept on
+    # its node as a cache: the residency epoch of that pause. The jail is a
+    # copy of the archive only while the row is still paused in this epoch
+    # (`Tuist.Sandboxes.Archives.cached?/1`); a resume makes the archive stale.
+    field :archive_cached_epoch, :integer
     # The runner cache volume and saved generation the sandbox's cache drive
     # was copied from at creation (`Tuist.Runners.CacheVolumes.sandbox_cache/2`).
     field :cache_volume_id, Ecto.UUID
@@ -350,6 +357,7 @@ defmodule Tuist.Sandboxes.Sandbox do
       :archive_seal,
       :archive_attempted_at,
       :archived_at,
+      :archive_cached_epoch,
       :cache_volume_id,
       :cache_generation
     ])
