@@ -5,6 +5,7 @@ defmodule Tuist.Kura.VolumeKeysTest do
   alias Tuist.Environment
   alias Tuist.Kura.VolumeKeys
   alias Tuist.Kura.VolumeKeys.HKDF
+  alias Tuist.Kura.VolumeKeys.MLKEM768
   alias Tuist.Kura.VolumeKeys.Rotation
   alias Tuist.Kura.VolumeKeys.TenantKey
   alias Tuist.Kura.VolumeKeys.TuistRootShareProvider
@@ -191,6 +192,65 @@ defmodule Tuist.Kura.VolumeKeysTest do
     end
   end
 
+  describe "seal/6 with an ML-KEM-768 key" do
+    test "derives the sealing key from both the ML-KEM and the X25519 secrets" do
+      {client_public, client_private} = :crypto.generate_key(:ecdh, :x25519)
+      {static_public, _} = static_key = :crypto.generate_key(:ecdh, :x25519)
+      mlkem_public_key = mlkem_public_key()
+      passphrase = :crypto.strong_rand_bytes(32)
+      capture_mlkem()
+
+      assert {:ok, %{ephemeral_public_key: ephemeral_public, nonce: nonce, ciphertext: sealed, mlkem_ciphertext: ct}} =
+               VolumeKeys.seal(passphrase, "pvc-a", 3, client_public, static_key, mlkem_public_key)
+
+      assert_received {:mlkem, ^mlkem_public_key, {:ok, mlkem_shared, ^ct}}
+      assert byte_size(ct) == 1088
+
+      ephemeral_shared = :crypto.compute_key(:ecdh, ephemeral_public, client_private, :x25519)
+      static_shared = :crypto.compute_key(:ecdh, static_public, client_private, :x25519)
+      transcript = ephemeral_public <> client_public <> static_public
+      v3 = "kura-volume-key-transport/v3"
+      opened = fn ikm, salt, info -> open_with(HKDF.derive(ikm, salt, info, 32), sealed, nonce, "pvc-a\0" <> "3") end
+
+      assert opened.(mlkem_shared <> ephemeral_shared <> static_shared, transcript <> mlkem_public_key <> ct, v3) ==
+               passphrase
+
+      # What a downgrade or a wrong combiner would derive does not open it.
+      assert opened.(ephemeral_shared <> static_shared, transcript, "kura-volume-key-transport/v2") == :error
+      assert opened.(ephemeral_shared <> static_shared, transcript <> mlkem_public_key <> ct, v3) == :error
+      assert opened.(mlkem_shared, transcript <> mlkem_public_key <> ct, v3) == :error
+      assert opened.(mlkem_shared <> ephemeral_shared <> static_shared, transcript, v3) == :error
+    end
+
+    test "refuses an ML-KEM key that is not an encapsulation key" do
+      {client_public, _} = :crypto.generate_key(:ecdh, :x25519)
+      static_key = :crypto.generate_key(:ecdh, :x25519)
+
+      assert VolumeKeys.seal(:crypto.strong_rand_bytes(32), "pvc-a", 1, client_public, static_key, <<0::1183*8>>) ==
+               {:error, :invalid_mlkem_public_key}
+    end
+  end
+
+  describe "hybrid_sealing_key/1" do
+    # The Go clients pin the same bytes (volumekeys and nodekey tests); the
+    # expected key was computed with Python's hmac, independently of both.
+    test "matches the vector the clients pin" do
+      key =
+        VolumeKeys.hybrid_sealing_key(%{
+          mlkem_shared: :binary.copy(<<1>>, 32),
+          ephemeral_shared: :binary.copy(<<2>>, 32),
+          static_shared: :binary.copy(<<3>>, 32),
+          ephemeral_public: :binary.copy(<<4>>, 32),
+          client_public: :binary.copy(<<5>>, 32),
+          server_public: :binary.copy(<<6>>, 32),
+          mlkem_public_key: :binary.copy(<<7>>, 1184),
+          mlkem_ciphertext: :binary.copy(<<8>>, 1088)
+        })
+
+      assert Base.encode16(key, case: :lower) == "0b0609895a55bfea7455172b8e4757449c757273eba04a28024053978988b847"
+    end
+  end
+
   describe "audience/1" do
     test "names the lowercase hex SHA-256 of the request key" do
       key = :crypto.strong_rand_bytes(32)
@@ -198,6 +258,45 @@ defmodule Tuist.Kura.VolumeKeysTest do
       assert VolumeKeys.audience(key) ==
                "kura-volume-keys.tuist.dev/v2/" <> Base.encode16(:crypto.hash(:sha256, key), case: :lower)
     end
+  end
+
+  describe "audience/2" do
+    test "names both request keys in the hybrid transport" do
+      key = :binary.copy(<<5>>, 32)
+      mlkem_public_key = :binary.copy(<<7>>, 1184)
+
+      assert VolumeKeys.audience(key, mlkem_public_key) ==
+               "kura-volume-keys.tuist.dev/v2/65042b84b3b9f27bc4ac7a4d386f1becffbadbb9d3d5e293859f60ba1f399b89"
+
+      assert VolumeKeys.audience(key, mlkem_public_key) != VolumeKeys.audience(key)
+    end
+  end
+
+  defp mlkem_public_key do
+    [__DIR__, "volume_keys", "fixtures", "mlkem768.json"]
+    |> Path.join()
+    |> File.read!()
+    |> JSON.decode!()
+    |> hd()
+    |> Map.fetch!("ek")
+    |> Base.decode16!(case: :lower)
+  end
+
+  # Hands the test the ML-KEM shared secret a client would decapsulate.
+  defp capture_mlkem do
+    test = self()
+
+    expect(MLKEM768, :encapsulate, fn ek ->
+      result = Mimic.call_original(MLKEM768, :encapsulate, [ek])
+      send(test, {:mlkem, ek, result})
+      result
+    end)
+  end
+
+  defp open_with(key, sealed, nonce, aad) do
+    ciphertext = binary_part(sealed, 0, byte_size(sealed) - 16)
+    tag = binary_part(sealed, byte_size(sealed), -16)
+    :crypto.crypto_one_time_aead(:aes_256_gcm, key, nonce, ciphertext, aad, tag, false)
   end
 
   # The client side of the transport, written out from the documented format.
