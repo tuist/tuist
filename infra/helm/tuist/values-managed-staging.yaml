@@ -1047,10 +1047,13 @@ runnersFleetLinux:
     hostPath: /var/lib/kubelet/tuist-runner-cache
     provisioning:
       enabled: true
-      # 150 rather than the 200 default: the staging RISE-S /data (412 GB) also
-      # holds the Kata devmapper pool, sandbox and remote-execution templates,
-      # and sandboxd's blob cache stops storing below 20% free.
-      sizeGB: 150
+      # 100 rather than the 200 default: the staging RISE-S /data (412 GB) also
+      # holds the Kata devmapper pool (~104 GB), the encrypted sandboxes file
+      # (~67 GB), images and the remote-execution template. At 150 the host
+      # sat at 17% free with the remote execution template installed, under
+      # the 20% disk guard and short of the 25% that lifts it (2026-12-03);
+      # the cache used 8.5 GB of its 150.
+      sizeGB: 100
     dockerCache:
       enabled: true
     actionsCache:
