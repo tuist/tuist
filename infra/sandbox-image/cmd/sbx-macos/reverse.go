@@ -29,6 +29,12 @@ import (
 // pendingTake is how long an accepted connection waits for its take op.
 const pendingTake = time.Minute
 
+// listenHeartbeat is how often the listen op writes {"type":"alive"}. The
+// host ends a forward by killing its `tart exec`, which does not always pass
+// stdin's end of stream on to the guest, so a failed write is how the listen
+// op learns the forward is gone and frees the port. The host skips the line.
+var listenHeartbeat = 5 * time.Second
+
 // reverseDir holds one Unix socket per listening port.
 var reverseDir = func() string { return filepath.Join(root(), "reverse") }
 
@@ -151,9 +157,28 @@ func listenReverse(port int, in io.Reader, out io.Writer) error {
 			}()
 		}
 	}()
-	// The host keeps stdin open for as long as it forwards.
-	_, _ = io.Copy(io.Discard, in)
-	stop()
+	ticker := time.NewTicker(listenHeartbeat)
+	go func() {
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if write(response{Type: "alive"}) != nil {
+					stop()
+					return
+				}
+			}
+		}
+	}()
+	// The host keeps stdin open for as long as it forwards; when it is gone
+	// without closing stdin, a failed write stops the listener instead.
+	go func() {
+		_, _ = io.Copy(io.Discard, in)
+		stop()
+	}()
+	<-done
 	return nil
 }
 
@@ -179,17 +204,30 @@ func take(port int, id string, in io.Reader, out io.Writer) error {
 	return spliceStdio(conn, in, out)
 }
 
+// halfCloseGrace is how long spliceStdio still passes in to conn after conn
+// ended its side. The host normally closes in sooner; the cap covers a host
+// that went away without closing it.
+const halfCloseGrace = 10 * time.Second
+
 // spliceStdio writes a "connected" line, then copies in to conn and conn to
-// out until conn ends, passing in's end of stream on as a half close.
+// out until conn ends, passing in's end of stream on as a half close. Bytes
+// from in still reach conn after conn half closed, such as a reply to a
+// guest process that sent its request and closed its write side.
 func spliceStdio(conn net.Conn, in io.Reader, out io.Writer) error {
 	if err := json.NewEncoder(out).Encode(response{Type: "connected"}); err != nil {
 		return err
 	}
+	sent := make(chan struct{})
 	go func() {
+		defer close(sent)
 		_, _ = io.Copy(conn, in)
 		closeWrite(conn)
 	}()
 	_, err := io.Copy(out, conn)
+	select {
+	case <-sent:
+	case <-time.After(halfCloseGrace):
+	}
 	return err
 }
 

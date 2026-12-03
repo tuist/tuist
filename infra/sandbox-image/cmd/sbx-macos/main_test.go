@@ -228,3 +228,54 @@ func TestReverseForwardCarriesAGuestConnectionToTheTakeOp(t *testing.T) {
 		t.Fatalf("socket left behind: %v", err)
 	}
 }
+
+// The host ends a forward by killing its `tart exec`, which can leave the
+// listen op's stdin open; the port must still free up, or the next forward on
+// it fails with "address already in use".
+func TestReverseForwardFreesThePortWhenTheHostIsGoneWithoutClosingStdin(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	previous, previousHeartbeat := reverseDir, listenHeartbeat
+	reverseDir = func() string { return dir }
+	listenHeartbeat = 20 * time.Millisecond
+	defer func() { reverseDir, listenHeartbeat = previous, previousHeartbeat }()
+
+	free, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := free.Addr().(*net.TCPAddr).Port
+	free.Close()
+
+	hostIn, hostStdin := io.Pipe()
+	defer hostStdin.Close()
+	hostStdout, hostOut := io.Pipe()
+	listened := make(chan error, 1)
+	go func() { listened <- listenReverse(port, hostIn, hostOut) }()
+	lines := bufio.NewReader(hostStdout)
+	if line, err := lines.ReadBytes('\n'); err != nil || !bytes.Contains(line, []byte(`"listening"`)) {
+		t.Fatalf("first line %q, %v", line, err)
+	}
+
+	// The host is gone: nothing reads the output, and stdin stays open.
+	hostStdout.Close()
+	select {
+	case err = <-listened:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("listen op still running")
+	}
+	l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatalf("port not freed: %v", err)
+	}
+	l.Close()
+	if _, err = os.Stat(reverseSocket(port)); !os.IsNotExist(err) {
+		t.Fatalf("socket left behind: %v", err)
+	}
+}
