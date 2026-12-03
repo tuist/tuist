@@ -97,6 +97,11 @@ defmodule TuistWeb.API.RunnerInteractiveVNCControllerTest do
 
   describe "GET /api/runners/interactive/vnc/connect" do
     test "answers 425 until the host reports the relay ready, then upgrades", %{conn: conn} do
+      stub(System, :get_env, fn
+        "TUIST_MACOS_EGRESS_NAMESPACE", _default -> "tailscale-operator"
+        name, default -> Mimic.call_original(System, :get_env, [name, default])
+      end)
+
       user = AccountsFixtures.user_fixture()
       running_job(user.account, 73_003, "macos-xcode-26-5", "pod-api-vnc-ready")
       %{"websocket_protocol" => token, "session_id" => session_id} = create_session(conn, user, "73003")
@@ -118,7 +123,8 @@ defmodule TuistWeb.API.RunnerInteractiveVNCControllerTest do
                InteractiveSessions.vnc_relay_host_annotation() => "100.88.125.7",
                InteractiveSessions.vnc_relay_port_annotation() => "5901"
              }
-           }
+           },
+           "spec" => %{"nodeName" => "macmini-1"}
          }}
       end)
 
