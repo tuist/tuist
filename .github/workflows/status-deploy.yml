@@ -32,7 +32,8 @@ jobs:
     if: github.repository == 'tuist/tuist'
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    environment: status-production
+    # Main-only environment whose 1Password token reads only tuist-cloudflare.
+    environment: cloudflare
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: ./.github/actions/mise-install
@@ -43,6 +44,6 @@ jobs:
       - name: Deploy worker to Cloudflare
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
-          CLOUDFLARE_API_TOKEN: op://tuist/Cloudflare/CLOUDFLARE_API_TOKEN
-          CLOUDFLARE_ACCOUNT_ID: op://tuist/Cloudflare/CLOUDFLARE_ACCOUNT_ID
+          CLOUDFLARE_API_TOKEN: op://tuist-cloudflare/Cloudflare/CLOUDFLARE_API_TOKEN
+          CLOUDFLARE_ACCOUNT_ID: op://tuist-cloudflare/Cloudflare/CLOUDFLARE_ACCOUNT_ID
         run: op run -- mise run deploy

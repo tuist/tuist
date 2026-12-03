@@ -11,7 +11,7 @@ description: |
   hex-publish, and of nothing else. A job outside them gets an empty key and
   this action fails. Jobs that also run on pull requests use the read-only
   Tuist CI App instead (infra/credential-rotation.md, "GitHub tokens in CI").
-  automation-app-key.test.py fails CI when a job outside those environments
+  .github/scripts/main-only-secrets-check.py fails CI when a job outside those environments
   uses this action or the secret.
 
   Name every repository and permission the job needs. At least one permission

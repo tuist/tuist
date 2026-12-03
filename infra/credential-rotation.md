@@ -133,7 +133,7 @@ takes for a rotated value to be used.
 | Per-env ESO service account token | 1Password `Founders`, referenced by item UUID (`bootstrap-workload.sh` step 9, `op://Founders/${OP_TOKEN_ID}/credential`) | `onepassword/onepassword-sa-token` in each workload cluster; read by ESO's `onepassword` ClusterSecretStore (vault `tuist-k8s-<env>`, [`k8s/mgmt/bootstrap/onepassword-secretstore.yaml`](k8s/mgmt/bootstrap/onepassword-secretstore.yaml)) | **Restart ESO**: its 1Password SDK client caches the token for the controller's lifetime | Same service account as the env's GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` ([`eso-token-refresh.yml`](../.github/workflows/eso-token-refresh.yml)), which also reads `kubeconfig: tuist-<env>`. Recovery workflow: **ESO Token Refresh**. |
 | Mgmt ESO service account token (`tuist-mgmt-k8s`) | 1Password `Founders`, item `sfbjwcktutbhtilzjatwx3rkdy` | `onepassword/onepassword-sa-token` on the mgmt cluster; read-only on `tuist-k8s-mgmt` | Restart ESO on mgmt | Procedure in the header of [`k8s/mgmt/external-secrets.yaml`](k8s/mgmt/external-secrets.yaml). |
 | GitHub Environment `OP_SERVICE_ACCOUNT_TOKEN` (`server-k8s-<env>`, `mgmt-hetzner`, others) | GitHub Environment secrets | Deploy and mgmt workflows (`op document get "kubeconfig: tuist-<env>"`, `op read`) | Next workflow run | Scope per token is **unverified** from the repo. |
-| Repo-level `OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret | Reads vault `tuist` (Cloudflare; until the cut-over below, also the Tuist Automation GitHub App key) for docs, handbook, status and automation jobs | Next run | Signing and publish keys moved out to per-environment tokens; see [Release signing and publishing credentials](#release-signing-and-publishing-credentials). Until that rollout's step 6, the vault still holds them. |
+| Repo-level `OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secret | No workflow on main uses it: every job that reads 1Password runs in an environment with its own token (`main-only-secrets-check.py`). Delete it once the Cloudflare cut-over below is done | Next run | Signing and publish keys moved out to per-environment tokens; see [Release signing and publishing credentials](#release-signing-and-publishing-credentials). Until that rollout's step 6, the vault still holds them. |
 | Release environment `RELEASE_OP_SERVICE_ACCOUNT_TOKEN` (`apple-signing`, `app-release`, `google-play`, `gradle-plugin-portal`) | GitHub Environment secrets | One read-only service account per environment | Next run | Rotate with 1Password's Rotate Token (sets an overlap), then `gh secret set RELEASE_OP_SERVICE_ACCOUNT_TOKEN --env <environment>`. |
 | `CACHE_OP_SERVICE_ACCOUNT_TOKEN`, `ATLAS_OP_SERVICE_ACCOUNT_TOKEN` | GitHub repository secrets | Cache and Atlas deploy workflows (vaults `cache`, `atlas-k8s-production`) | Next run | |
 | 1Password `Founders` vault | 1Password | Humans; bootstrap scripts read `tuist-workloads` (Hetzner), `cloudflare-tuist-dns`, `cloudflare-origin-cert-tuist-dev`, the ESO tokens | n/a | Root of trust for every env. A Founders compromise means rotating everything below. |
@@ -189,7 +189,7 @@ separately. Update this section when that lands.
 | Scaleway IAM (`SCALEWAY_API`) | `tuist-k8s-<env>` → `<release>-capi-scaleway-applesilicon` | CAPI provider, env vars | Restart provider | |
 | Cloudflare DNS token (cert-manager, external-dns) | 1Password `Founders/cloudflare-tuist-dns` → `platform/cloudflare-api-token`, created out-of-band by `install-platform.sh` | cert-manager DNS01, external-dns | Restart both | Not ESO-managed: replace the Secret by hand (`kubectl -n platform create secret generic cloudflare-api-token --from-literal=api-token=... --dry-run=client -o yaml \| kubectl apply -f -`). |
 | Cloudflare operator token | mgmt `tuist-k8s-mgmt` item `cloudflare-operator` → `cloudflare-operator/cloudflare-operator-token` | Cloudflare operator on mgmt (WAF/bot rules) | Restart operator | |
-| Cloudflare deploy tokens | Vault `tuist` item `Cloudflare`; `atlas-k8s-production/cloudflare-inbox-worker` | `wrangler` deploys in CI | Next run | |
+| Cloudflare deploy tokens | Vault `tuist-cloudflare` item `Cloudflare`, read with the `OP_SERVICE_ACCOUNT_TOKEN` of the main-only `cloudflare` environment; `atlas-k8s-production/cloudflare-inbox-worker` | `wrangler` deploys in CI (`docs-tuist-dev.yml`, `handbook.yml`, `project-description-docs.yml`, `status-deploy.yml`) | Next run | |
 | Cloudflare origin certificate | `Founders/cloudflare-origin-cert-tuist-dev` | Ingress default certificate set up by `bootstrap-workload.sh` | Ingress reload | Revoke and re-issue in Cloudflare if the key leaked. |
 | AWS Route53 (cache DNS) | `tuist-k8s-<env>` item `cache-dns-controller` → `kura/kura-cache-dns`; platform `cacheDNS` credentials | Kura controller, cert-manager/external-dns for `cache.tuist.dev` | Restart | Separate identities by design; see [`cache-dns/README.md`](cache-dns/README.md). |
 | Tigris/S3 workload keys (`S3_CREDENTIALS`, `REGISTRY` S3 fields) | `tuist-k8s-<env>` → `<release>-object-storage-external-secrets`, `<release>-registry-runtime`, `<release>-swift-registry-sync-external-secrets` | Server, processor, registry, swift-registry-sync | Restart all of them | Create the new key in Tigris before revoking the old one. |
@@ -580,10 +580,10 @@ first of these that is enough:
    empty key. Each job below names one of them (`github-automation` unless it
    already needed another), passes the secret to the
    `.github/actions/github-app-token` composite, and names every repository
-   and permission. `automation-app-key.yml` runs
-   `.github/scripts/automation-app-key-check.py`, which fails when a job uses
-   the composite or the secret without naming one of those environments
-   literally, or when anything reads the key from 1Password:
+   and permission. `main-only-secrets.yml` runs
+   `.github/scripts/main-only-secrets-check.py`, which fails when a job uses
+   the composite or the secret without naming one of those environments, or
+   when anything reads the key from 1Password:
 
 | Need | Workflows | Repositories | Permissions |
 | --- | --- | --- | --- |
@@ -627,8 +627,7 @@ it):
 3. Land the workflow change and watch one release (a canary or the deploy
    cascade's Publish releases job).
 4. Delete every older private key in the App's settings, then delete the
-   `Tuist Automation GitHub App` item from vault `tuist`. The
-   repository-level `OP_SERVICE_ACCOUNT_TOKEN` then reaches only Cloudflare.
+   `Tuist Automation GitHub App` item from vault `tuist`.
 5. Review the App's recent activity (the organization audit log, filtered to
    the App) for pushes or tag creations no workflow on main explains.
 
@@ -638,6 +637,36 @@ all three environments (Automation) or `gh secret set TUIST_CI_APP_PRIVATE_KEY`
 (CI), run one release or pull request, then delete the old key in the App's
 settings.
 There is nothing to revoke per run.
+
+#### Cloudflare deploy token
+
+The Pages and Workers deploys used to read `op://tuist/Cloudflare` with the
+repository-level `OP_SERVICE_ACCOUNT_TOKEN`, so any branch could deploy over
+`docs.tuist.dev`, the handbook, the ProjectDescription docs or the status
+page. The item now lives in vault `tuist-cloudflare`, read only by the
+service account "GitHub tuist/tuist cloudflare", whose token is the
+`OP_SERVICE_ACCOUNT_TOKEN` of the main-only `cloudflare` environment. Cut-over:
+
+1. Create environment `cloudflare` with a deployment branch policy of `main`
+   only, no reviewers.
+2. Create vault `tuist-cloudflare`, move the `Cloudflare` item into it, create
+   the read-only service account for that vault and set its token in the
+   environment (`op service-account create ... --raw | gh secret set
+   OP_SERVICE_ACCOUNT_TOKEN --env cloudflare`).
+3. Roll the Cloudflare API token (the old value was readable from any branch)
+   and update the item's `CLOUDFLARE_API_TOKEN` field.
+4. Land the workflow change and watch one deploy (dispatch
+   `docs-tuist-dev.yml` or `status-deploy.yml`).
+5. Delete the repository secret `OP_SERVICE_ACCOUNT_TOKEN` and its service
+   account in the 1Password admin console. First
+   check that every environment whose jobs read 1Password has its own
+   `OP_SERVICE_ACCOUNT_TOKEN`; their vaults are not in `tuist`, so they
+   already cannot be using the repository-level one.
+6. Review the Cloudflare audit log for deploys no workflow on main explains.
+
+Rotation: roll the token in Cloudflare and update the item; nothing in GitHub
+changes. Rotate the service account token yearly with 1Password's Rotate Token,
+then `gh secret set OP_SERVICE_ACCOUNT_TOKEN --env cloudflare`.
 
 #### PATs that remain
 

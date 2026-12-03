@@ -92,11 +92,19 @@ guard also lives in the workflow it protects. The `server-k8s-production`
 environment's main-only branch policy and required reviewers remain the
 control; those settings are not in the repository.
 
-The repository-level `OP_SERVICE_ACCOUNT_TOKEN` reads the `tuist` vault (Cloudflare).
-Every branch's workflows can read repository secrets, so never put a credential
-that can write to `main` behind it. Set it only in the env of the
-steps that call `op`, never at job or workflow level, and never in a job that
-builds pull request or branch code, including team members' pull requests.
+Every branch's workflows can read repository secrets, including a
+repository-level `OP_SERVICE_ACCOUNT_TOKEN`, so never put a credential that can
+write to `main`, production or a public site behind one. A job that uses
+`OP_SERVICE_ACCOUNT_TOKEN` must always run in an environment that holds its own
+token; a job that also builds pull requests enters it only on main. Set it
+only in the env of the steps that call `op`, never at job or workflow level.
+
+Wrangler deploys (`docs-tuist-dev.yml`, `handbook.yml`,
+`project-description-docs.yml`, `status-deploy.yml`) read
+`op://tuist-cloudflare/Cloudflare` with the `OP_SERVICE_ACCOUNT_TOKEN` of the
+main-only `cloudflare` environment, whose service account reads only that
+vault. Jobs that also build pull
+requests enter it only on main (`environment: ${{ github.ref == 'refs/heads/main' && 'cloudflare' || '' }}`).
 
 Signing and publish credentials never use it. A job that signs or publishes
 names a main-only environment (`apple-signing`, `app-release`, `google-play`,
@@ -117,9 +125,10 @@ first; jobs a pull request can reach use the read-only Tuist CI App
 `actions/github-app-token` with `secrets.TUIST_AUTOMATION_APP_PRIVATE_KEY`,
 naming every repository and permission. That secret exists only in the
 main-only environments `github-automation`, `gradle-plugin-portal` and
-`hex-publish`, so the job must name one of them literally (not through an
-expression); `scripts/automation-app-key-check.py` (`automation-app-key.yml`)
-enforces it. A job that checks out a release branch loads that action from
+`hex-publish`, so the job must name one of them.
+`scripts/main-only-secrets-check.py` (`main-only-secrets.yml`) enforces both
+rules: add any new main-only secret or vault to its `MAIN_ONLY_SECRETS` or
+`MAIN_ONLY_VAULTS`. A job that checks out a release branch loads that action from
 `github.sha`, since older branches lack it. See "GitHub tokens in CI" in
 `infra/credential-rotation.md`.
 
