@@ -53,10 +53,11 @@ jobs:
     # a time, and --atomic may add a rollback on top. A job timeout is a
     # cancellation, so the rollback step (`failure()`) never runs after one:
     # the budget must cover the worst forward path AND a full rollback.
-    # Forward: WireGuard port preflight 6 + helm 10 + reconcile 4x15 +
-    # gate 15 (wall-clock) + one in-flight sample = about 96. Rollback:
+    # Forward: WireGuard port preflight 6 + full-size baseline 6 + helm 10
+    # + reconcile 4x15 + gate 15 (wall-clock) + one in-flight sample +
+    # full-size check 2x6 = about 115. Rollback:
     # helm (no wait) + reconcile 4x15 = 60. Plus setup.
-    timeout-minutes: 180
+    timeout-minutes: 200
     env:
       KUBECONFIG: ${{ github.workspace }}/.kube/config
     steps:
@@ -193,7 +194,7 @@ jobs:
             echo "Not turning WireGuard on in this run (wanted: ${WANT:-false}, live: ${LIVE:-false}); skipping."
             exit 0
           fi
-          if ! bash .github/scripts/cilium-wg-preflight.sh > "$RUNNER_TEMP/wg-preflight.txt"; then
+          if ! bash .github/scripts/cilium-udp-probe.sh wg-port > "$RUNNER_TEMP/wg-preflight.txt"; then
             echo "ERROR: 51871/udp is not open between these nodes; open it before enabling WireGuard:" >&2
             cat "$RUNNER_TEMP/wg-preflight.txt" >&2
             exit 1
@@ -211,6 +212,12 @@ jobs:
           bash .github/scripts/cilium-health-pairs.sh > "$RUNNER_TEMP/pairs-before.txt"
           echo "Node pairs whose pod-network probe already fails: $(wc -l < "$RUNNER_TEMP/pairs-before.txt")"
           cat "$RUNNER_TEMP/pairs-before.txt"
+
+          # Same for full-size packets (see "Verify full-size packets"). A
+          # failure here is recorded, not fatal: it is the baseline.
+          bash .github/scripts/cilium-udp-probe.sh full-size > "$RUNNER_TEMP/full-before.txt" || true
+          echo "Node pairs that already drop full-size packets:"
+          cat "$RUNNER_TEMP/full-before.txt"
 
           # Record what a rollback returns to: the last revision a run
           # gated (see "Record the gated config"), so an ungated revision a
@@ -399,9 +406,7 @@ jobs:
         # count. Two clean samples in a row pass; the loop is bounded by
         # wall-clock time, since a sample's length grows with the cluster.
         #
-        # Not covered: the probes are small packets, so a path that drops
-        # only full-size packets (an underlay MTU below what Cilium assumes)
-        # passes this gate. See infra/AGENTS.md, Cilium.
+        # The probes are small packets; the next step covers full-size ones.
         if: steps.gate.outputs.needed == 'true'
         env:
           PROBED_AFTER: ${{ steps.reconcile.outputs.finished_at }}
@@ -438,6 +443,45 @@ jobs:
             sleep 30
           done
           echo "ERROR: pod-network reachability regressed; rolling back." >&2
+          exit 1
+
+      - name: Verify full-size packets still cross every node pair
+        # cilium-health's probes are small, so a path whose underlay MTU is
+        # below what Cilium assumes (WireGuard adds its own header) passes
+        # the step above while full-size packets blackhole: hung transfers
+        # with no error. Every pod sends its route MTU's largest datagram,
+        # Don't Fragment set, to a pod on every other node. A pair counts
+        # only if it fails twice in a row, so one lost burst of datagrams
+        # does not roll back a healthy change; a blackhole fails every time.
+        # Pairs that already failed before the roll do not count, unless
+        # the config was already live when the baseline was taken.
+        if: steps.gate.outputs.needed == 'true'
+        env:
+          AGENT_ROLLED: ${{ steps.reconcile.outputs.agent_rolled }}
+        run: |
+          set -euo pipefail
+          if [ "$AGENT_ROLLED" = "true" ]; then
+            sort -u "$RUNNER_TEMP/full-before.txt" > "$RUNNER_TEMP/full-baseline.txt"
+          else
+            : > "$RUNNER_TEMP/full-baseline.txt"
+          fi
+          REGRESSED=""
+          for attempt in 1 2; do
+            bash .github/scripts/cilium-udp-probe.sh full-size | sort -u > "$RUNNER_TEMP/full-after.txt" || true
+            NEW="$(comm -13 "$RUNNER_TEMP/full-baseline.txt" "$RUNNER_TEMP/full-after.txt")"
+            if [ "$attempt" = 1 ]; then
+              REGRESSED="$NEW"
+            else
+              REGRESSED="$(comm -12 <(echo "$REGRESSED") <(echo "$NEW"))"
+            fi
+            if [ -z "$REGRESSED" ]; then
+              echo "Full-size packets cross every node pair that they crossed before."
+              exit 0
+            fi
+            echo "Attempt $attempt: pairs dropping full-size packets that passed before:"
+            echo "$REGRESSED"
+          done
+          echo "ERROR: full-size packets no longer cross these pairs; rolling back." >&2
           exit 1
 
       - name: Record the gated config
