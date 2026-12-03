@@ -4,7 +4,8 @@ name: Kura Build & Publish
 # promote workflows. The caller computes the version + exact commit to build;
 # this workflow only builds, packages, and publishes.
 #
-# The four build stages (prepare → binaries matrix → docker → publish) are
+# The build stages (binaries matrix → docker → publish, with the release notes
+# generated alongside the binaries) are
 # cloned from what used to live inline in server-production-deployment.yml as
 # `release-kura-prepare` / `release-kura-binaries` / `release-kura-docker`.
 # The only behavioral differences from that inline path are:
@@ -57,8 +58,10 @@ env:
   MISE_GITHUB_ATTESTATIONS: 0
 
 jobs:
+  # Only the GitHub Release reads the notes, so they are generated alongside
+  # the binaries rather than ahead of them.
   release-kura-prepare:
-    name: Release Kura Metadata
+    name: Release Kura Notes
     runs-on: tuist-linux
     timeout-minutes: 20
     permissions:
@@ -72,7 +75,7 @@ jobs:
           fetch-depth: 0
       - uses: ./.github/actions/mise-install
         with:
-          install: "git-cliff rust"
+          install: "git-cliff"
           cache: "false"
           working-directory: kura
           github-token: ${{ env.MISE_GITHUB_TOKEN }}
@@ -95,36 +98,8 @@ jobs:
           fi
           echo "EOF" >> "$GITHUB_OUTPUT"
 
-      - name: Update Kura package version
-        working-directory: kura
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          # The first `version =` is [workspace.package]'s, which kura and kura-core inherit.
-          sed -i "0,/^version = \".*\"/s//version = \"${VERSION}\"/" Cargo.toml
-          sed -i "s/^KURA_VERSION = \".*\"/KURA_VERSION = \"${VERSION}\"/" bazel/version.bzl
-          env -u RUSTUP_TOOLCHAIN cargo update -w
-
-      - name: Update CHANGELOG.md
-        working-directory: kura
-        env:
-          VERSION: ${{ inputs.version }}
-        run: git cliff --include-path "kura/**/*" --config cliff.toml --repository "../" --tag "kura@${VERSION}" -o CHANGELOG.md 2>/dev/null
-
-      - name: Upload Kura release metadata
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: kura-release-metadata
-          path: |
-            kura/CHANGELOG.md
-            kura/bazel/version.bzl
-            kura/Cargo.toml
-            kura/Cargo.lock
-          retention-days: 1
-
   release-kura-binaries:
     name: Release Kura Binary (${{ matrix.target }})
-    needs: release-kura-prepare
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     # id-token: OIDC for `tuist bazel setup`. Job permissions replace (not
@@ -160,11 +135,17 @@ jobs:
           working_directory: kura
           github_token: ${{ env.MISE_GITHUB_TOKEN }}
 
-      - name: Download Kura release metadata
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: kura-release-metadata
-          path: kura
+      - name: Stamp the release version
+        working-directory: kura
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # The first `version =` is [workspace.package]'s, which kura and kura-core
+          # inherit. Portable between GNU sed (Linux) and BSD sed (macOS).
+          sed -i.bak "1,/^version = /s/^version = \".*\"/version = \"${VERSION}\"/" Cargo.toml
+          sed -i.bak "s/^KURA_VERSION = \".*\"/KURA_VERSION = \"${VERSION}\"/" bazel/version.bzl
+          rm Cargo.toml.bak bazel/version.bzl.bak
+          env -u RUSTUP_TOOLCHAIN cargo update -w
 
       - name: Install C/C++ toolchain for -sys crates (rocksdb/aws-lc bindgen)
         if: runner.os == 'Linux'
@@ -210,7 +191,7 @@ jobs:
 
   release-kura-docker:
     name: Release Kura Docker Image
-    needs: [release-kura-prepare, release-kura-binaries]
+    needs: [release-kura-binaries]
     runs-on: tuist-linux
     timeout-minutes: 30
     permissions:
