@@ -522,26 +522,11 @@ defmodule Tuist.Runners.InteractiveSessions do
     derived? = FeatureFlags.macos_relay_derived_address_enabled?()
     node_name = get_in(pod, ["spec", "nodeName"])
     derived_host = Environment.macos_relay_host(node_name)
-
-    target =
-      cond do
-        derived? and is_binary(derived_host) and relay_port in @vnc_relay_ports -> {:ok, derived_host, relay_port}
-        derived? -> :error
-        is_binary(reported_host) and reported_host != "" and relay_port in 1..65_535 -> {:ok, reported_host, relay_port}
-        true -> :error
-      end
+    target = resolve_vnc_relay(derived?, derived_host, reported_host, relay_port)
 
     # Polled on every refresh of the job page: warn once per target, or on
     # every poll while the session is refused.
-    mismatch? = reported_host != derived_host or relay_port not in @vnc_relay_ports
-
-    changed? =
-      case target do
-        {:ok, host, port} -> {host, port} != {session.relay_host, session.relay_port}
-        :error -> false
-      end
-
-    if mismatch? and (target == :error or changed?) do
+    if (reported_host != derived_host or relay_port not in @vnc_relay_ports) and vnc_relay_changed?(session, target) do
       Logger.warning(
         "runners: node #{inspect(node_name)} reported VNC relay #{inspect(reported_host)}:#{relay_port} for session #{session.id}, " <>
           "derived #{inspect(derived_host)} with a port in #{inspect(@vnc_relay_ports)}, " <>
@@ -551,6 +536,20 @@ defmodule Tuist.Runners.InteractiveSessions do
 
     target
   end
+
+  defp resolve_vnc_relay(true = _derived?, derived_host, _reported_host, relay_port)
+       when is_binary(derived_host) and relay_port in @vnc_relay_ports, do: {:ok, derived_host, relay_port}
+
+  defp resolve_vnc_relay(true = _derived?, _derived_host, _reported_host, _relay_port), do: :error
+
+  defp resolve_vnc_relay(false = _derived?, _derived_host, reported_host, relay_port)
+       when is_binary(reported_host) and reported_host != "" and relay_port in 1..65_535,
+       do: {:ok, reported_host, relay_port}
+
+  defp resolve_vnc_relay(false = _derived?, _derived_host, _reported_host, _relay_port), do: :error
+
+  defp vnc_relay_changed?(session, {:ok, host, port}), do: {host, port} != {session.relay_host, session.relay_port}
+  defp vnc_relay_changed?(_session, :error), do: true
 
   defp mark_relay_ready(session, relay_host, relay_port) do
     now = now()
