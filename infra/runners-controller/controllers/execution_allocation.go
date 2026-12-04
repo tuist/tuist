@@ -7,9 +7,11 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/log"
 
 	tuistv1 "github.com/tuist/tuist/infra/runners-controller/api/v1alpha1"
 	"github.com/tuist/tuist/infra/runners-controller/internal/scaling"
@@ -220,10 +222,17 @@ func configInt(pod *corev1.Pod, config map[string]string, name string) int64 {
 	return 0
 }
 
+// daemonConfigReadFailed holds the ConfigMaps whose failed read was logged.
+// Without its floors a reservation counts a daemon at its current size; on
+// 2026-12-04 a missing RBAC grant did that silently and ruled out 12 to 14
+// of the 15 Linux hosts.
+var daemonConfigReadFailed sync.Map
+
 // daemonConfig is the KEY=value configuration file (SANDBOXD_CONFIG) of a
 // worker with a vmm container, read from the ConfigMap its config volume
 // mounts and cached per ConfigMap for one listing. A worker without one, or
-// a read that fails, gives nil, and its bounds read as 0 as before.
+// a read that fails, gives nil, and its bounds read as 0 as before. A failed
+// read is logged once per ConfigMap.
 func daemonConfig(ctx context.Context, reader client.Reader, pod *corev1.Pod, cache map[string]map[string]string) map[string]string {
 	for _, volume := range pod.Spec.Volumes {
 		if volume.ConfigMap == nil || volume.Name != "config" {
@@ -242,6 +251,8 @@ func daemonConfig(ctx context.Context, reader client.Reader, pod *corev1.Pod, ca
 					config[key] = value
 				}
 			}
+		} else if _, logged := daemonConfigReadFailed.LoadOrStore(pod.Namespace+"/"+name, true); !logged {
+			log.FromContext(ctx).Error(err, "read sandbox daemon config; its floor counts as the daemon's current size", "configMap", pod.Namespace+"/"+name)
 		}
 		cache[name] = config
 		return config

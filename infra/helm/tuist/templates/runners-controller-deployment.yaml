@@ -178,9 +178,12 @@ roleRef:
 {{- if .Values.sandboxes.enabled }}
 {{- $sandboxNamespace := .Values.sandboxes.namespace | default "tuist-sandboxes" }}
 ---
-# Remote execution workers with a vmm container keep their carve-out bounds
-# (MEMORY_FLOOR_GIB, MEMORY_CEILING_GIB) in this ConfigMap rather than their
-# environment; the autoscaler reads them to place the fleet-wide floor.
+# Sandbox daemons and remote execution workers with a vmm container keep their
+# carve-out bounds (MEMORY_FLOOR_GIB, CPU_FLOOR_MILLI, ...) in these ConfigMaps
+# rather than their environment. The autoscaler reads them to place the
+# fleet-wide floor, and a reservation counts each daemon at its floor. Without
+# the sandboxd one, a reservation counted every agent sandbox at its current
+# size and ruled out every host running one.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -192,7 +195,9 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [configmaps]
-    resourceNames: [remote-execution-workers-config]
+    resourceNames:
+      - remote-execution-workers-config
+      - {{ include "tuist.componentName" (dict "root" . "component" "sandboxd") }}-config
     verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
