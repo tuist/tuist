@@ -37,6 +37,7 @@ defmodule Tuist.TestImpactAnalysis.Run do
     field :matched_path, Ch, type: "String", default: ""
     field :matched_pattern, Ch, type: "String", default: ""
     field :tracked_files, Ch, type: "Array(String)", default: []
+    field :paths, Ch, type: "Array(String)", default: []
     field :rules_version, Ch, type: "LowCardinality(String)", default: ""
 
     field :rule_trace, Ch,
@@ -79,6 +80,7 @@ defmodule Tuist.TestImpactAnalysis.Run do
       :matched_path,
       :matched_pattern,
       :tracked_files,
+      :paths,
       :rules_version,
       :rule_trace,
       :dirty_files,

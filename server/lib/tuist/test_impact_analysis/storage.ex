@@ -201,11 +201,11 @@ defmodule Tuist.TestImpactAnalysis.Storage do
   end
 
   @doc """
-  The tracked-file patterns the project configured at a commit, as the
-  newest of its runs' impact runs `ids` sent them from that checkout; empty
-  when there are none.
+  The tracked-file patterns and coverage paths the project configured at a
+  commit, as the newest of its runs' impact runs `ids` sent them from that
+  checkout, as `{tracked_files, paths}`; empty when there are none.
   """
-  def tracked_files(_project_id, []), do: []
+  def tracked_files(_project_id, []), do: {[], []}
 
   def tracked_files(project_id, ids) do
     query =
@@ -213,10 +213,10 @@ defmodule Tuist.TestImpactAnalysis.Storage do
         where: r.project_id == ^project_id and r.id in ^ids,
         order_by: [desc: r.inserted_at],
         limit: 1,
-        select: r.tracked_files
+        select: {r.tracked_files, r.paths}
       )
 
-    IngestRepo.with_retry(fn -> IngestRepo.one(query) end) || []
+    IngestRepo.with_retry(fn -> IngestRepo.one(query) end) || {[], []}
   end
 
   @doc """

@@ -788,6 +788,9 @@ defmodule Tuist.Tests do
     Map.get(destination, key) || Map.get(destination, Atom.to_string(key))
   end
 
+  defp coverage_paths(%{} = coverage), do: Map.get(coverage, :paths) || Map.get(coverage, "paths")
+  defp coverage_paths(_coverage), do: nil
+
   # Coverage and the evidence enrich a run: a failure storing one of them
   # costs that data, not the run's test cases, which are written after them
   # and which a retry with the same id would never add.
@@ -799,7 +802,9 @@ defmodule Tuist.Tests do
   # only what was recorded by then (`Coverage.Workers.TotalsWorker`).
   defp record_coverage_data(test, attrs, coverage, shard_index, expected_shards) do
     enrich(test, "coverage evidence", fn ->
-      Coverage.Evidence.record(test, Map.get(attrs, :coverage_evidence), shard_index)
+      Coverage.Evidence.record(test, Map.get(attrs, :coverage_evidence), shard_index,
+        paths: coverage_paths(Map.get(attrs, :coverage))
+      )
     end)
 
     enrich(test, "coverage", fn -> Coverage.publish(test, coverage, shard_index, expected_shards) end)

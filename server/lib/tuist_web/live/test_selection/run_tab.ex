@@ -733,7 +733,7 @@ defmodule TuistWeb.TestSelection.RunTab do
               "dashboard_tests",
               "A change to a file these patterns match runs every test. A pattern starting with ! excludes the files it matches."
             )}
-            <.link href={tracked_files_docs_url()} target="_blank">
+            <.link href={tracked_files_docs_url(@selection_run.build_system)} target="_blank">
               {dgettext("dashboard_tests", "Learn more")}
             </.link>
           </span>

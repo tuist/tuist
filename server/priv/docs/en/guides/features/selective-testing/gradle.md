@@ -56,6 +56,12 @@ tuist {
 }
 ```
 
+> [!NOTE]
+> **Defaults match anywhere, your patterns match in your build**
+>
+> - **Tuist's defaults** match at any depth of the repository: build scripts (`*.gradle`, `*.gradle.kts`), `gradle.properties`, version catalogs, `gradle.lockfile`, the Gradle wrapper's properties, `buildSrc/**`, `build-logic/**` and toolchain pins (`.java-version`, `.sdkmanrc`, `.tool-versions`, `mise.toml`). `**/gradle.properties` matches the file in your build, in any directory above it and in every other project in the repository.
+> - **Your patterns**, exclusions included, are relative to your root project's directory. With the root project at `android/`, `app/src/test/resources/**` tracks `android/app/src/test/resources/**`, and `!**/*.md` stops tracking Markdown files under `android/` only.
+
 ## How it works {#how-it-works}
 
 Every build that runs test tasks, such as `./gradlew test`, `check` or `build`, asks Tuist which tests your change can affect before it runs them, and prints what it decided:

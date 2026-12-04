@@ -59,7 +59,8 @@ defmodule Tuist.Tests.Workers.PublishCoverageWorker do
       partial: Map.get(args, "partial", false),
       tool: Map.get(args, "tool") || "xccov",
       tool_version: Map.get(args, "tool_version") || "",
-      platform: Map.get(args, "platform") || ""
+      platform: Map.get(args, "platform") || "",
+      paths: Map.get(args, "paths") || []
     }
 
     case Tests.get_test(test_run_id) do

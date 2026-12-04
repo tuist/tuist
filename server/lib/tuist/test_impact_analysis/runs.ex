@@ -46,6 +46,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
   alias Tuist.TestImpactAnalysis.Decision
   alias Tuist.TestImpactAnalysis.Storage
   alias Tuist.Tests.Coverage
+  alias Tuist.Tests.Coverage.Scope
   alias Tuist.Tests.TestCase
 
   require Logger
@@ -157,11 +158,13 @@ defmodule Tuist.TestImpactAnalysis.Runs do
       requested_modules: params.decided_modules,
       skipped_modules: Map.new(params.skipped_modules, &{&1, 0}),
       tracked_files: tracked_files(params),
+      paths: paths(params),
       rules_version: TestImpactAnalysis.rules_version()
     }
   end
 
   defp tracked_files(params), do: params |> Map.get(:tracked_files) |> List.wrap() |> Enum.uniq()
+  defp paths(params), do: params |> Map.get(:paths) |> Scope.patterns()
 
   defp decide(project, params, commit_sha) do
     baseline_sha = Map.get(params, :baseline_sha)
@@ -254,7 +257,12 @@ defmodule Tuist.TestImpactAnalysis.Runs do
 
       skipped_modules = skipped_modules(project, params, baseline)
 
-      case Decision.tracked_path(project, changed_files, tracked_files(params)) do
+      # Changed files outside the project's coverage paths neither fall back
+      # nor select a test. The stored diff stays whole: evidence outside the
+      # paths was never stored, so no file set the decision matches holds them.
+      changed_files = Scope.filter(Scope.new(paths(params)), changed_files)
+
+      case Decision.tracked_path(project, changed_files, tracked_files(params), paths(params)) do
         nil ->
           request = %{
             commit_sha: commit_sha,
@@ -263,6 +271,7 @@ defmodule Tuist.TestImpactAnalysis.Runs do
             platform: Map.get(params, :platform) || "",
             requested_modules: params.decided_modules,
             tracked_files: tracked_files(params),
+            paths: paths(params),
             before: DateTime.utc_now()
           }
 

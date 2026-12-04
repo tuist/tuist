@@ -126,7 +126,8 @@ defmodule Tuist.Tests.Coverage.Reported do
 
       # The patterns the project configured at this commit, which its impact
       # runs sent from its checkout.
-      tracked = TrackedFiles.matcher(project, Storage.tracked_files(project.id, impact_run_ids(runs ++ clean)))
+      {patterns, paths} = Storage.tracked_files(project.id, impact_run_ids(runs ++ clean))
+      tracked = TrackedFiles.matcher(project, patterns, paths)
       context = %{project: project, repository_id: repository_id, sha: sha, tracked: tracked, scope_runs: runs ++ clean}
       skipping = skipping(context, {runs, hits, skips, clean})
       skipping = %{skipping | gaps: skipping.gaps ++ uninstrumented(project.id, runs)}

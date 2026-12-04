@@ -41,12 +41,12 @@ defmodule Tuist.TestImpactAnalysis.Decision do
   @doc """
   The first changed file, in path order, that is one of the project's
   tracked files (`Tuist.TestImpactAnalysis.TrackedFiles`: its build
-  system's defaults plus the configured `patterns`): a change that can
-  affect any test without showing in coverage. `%{path, pattern, default}`,
-  or nil when none is.
+  system's defaults plus the configured `patterns`, within the coverage
+  `paths`): a change that can affect any test without showing in coverage.
+  `%{path, pattern, default}`, or nil when none is.
   """
-  def tracked_path(%Project{} = project, changed_files, patterns \\ []) do
-    project |> TrackedFiles.matcher(patterns) |> TrackedFiles.first_match(changed_files)
+  def tracked_path(%Project{} = project, changed_files, patterns \\ [], paths \\ []) do
+    project |> TrackedFiles.matcher(patterns, paths) |> TrackedFiles.first_match(changed_files)
   end
 
   @doc """

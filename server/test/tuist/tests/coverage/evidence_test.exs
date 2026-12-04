@@ -64,6 +64,20 @@ defmodule Tuist.Tests.Coverage.EvidenceTest do
              ])
   end
 
+  test "stores no file outside the project's coverage paths, an exclude winning over an include", %{
+    test_run: test_run
+  } do
+    Evidence.record(test_run, @evidence, nil, paths: ["Sources/**", "Tests/**", "!Sources/Text.swift"])
+
+    paths = test_run |> CoverageFixtures.evidence_rows() |> Enum.map(& &1.path) |> Enum.uniq() |> Enum.sort()
+    assert paths == ["Sources/Bootstrap.swift", "Sources/Math.swift", "Tests/MathTests.swift"]
+
+    {:ok, other} = RunsFixtures.test_fixture(project_id: test_run.project_id, test_modules: @test_modules)
+    Evidence.record(other, @evidence, nil, paths: ["!Sources/**"])
+
+    assert other |> CoverageFixtures.evidence_rows() |> Enum.map(& &1.path) |> Enum.uniq() == ["Tests/MathTests.swift"]
+  end
+
   test "keeps a module and a name that hold slashes apart, as a Bazel label does", %{test_run: test_run} do
     Evidence.record(test_run, %{
       paths: ["app/core/math.cc"],

@@ -293,6 +293,12 @@ defmodule TuistWeb.API.SelectiveTestingCoverageController do
              description:
                "Tracked-file patterns the project configured, on top of the build system's defaults: repository-relative globs (`*`, `**`, `?`, `[...]`) a change to a file one matches falls back to every test (`tracked_file_changed`), for files that can affect tests without showing in coverage. A pattern starting with `!` excludes the files it matches, defaults included. The client resolves patterns written relative to the project's root. Recorded on the impact run."
            },
+           paths: %Schema{
+             type: :array,
+             items: %Schema{type: :string},
+             description:
+               "The project's coverage paths, as on the test report's `coverage` block: repository-relative globs where a pattern starting with `!` excludes. Changed files outside them neither select a test nor match a tracked-file pattern. Absent or empty means the whole repository. Recorded on the impact run."
+           },
            xcode: @xcode_schema,
            mix: @mix_schema,
            gradle: @gradle_schema

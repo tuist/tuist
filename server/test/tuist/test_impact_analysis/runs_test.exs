@@ -346,6 +346,25 @@ defmodule Tuist.TestImpactAnalysis.RunsTest do
                Runs.create(project, params(%{changed_files: [readme], tracked_files: ["Docs/**", "!Docs/*.md"]}))
     end
 
+    test "leaves changed files outside the coverage paths out, tracked or not", %{project: project} do
+      pin = %{path: "Other/Package.resolved", status: "M", blob: "new", affected_modules: []}
+      readme = %{path: "Docs/Setup.md", status: "M", blob: "new", affected_modules: []}
+      paths = ["**", "!Other/**"]
+
+      # Another product's pin matches a default tracked pattern, but it's
+      # outside the project's paths: no fallback.
+      assert {:ok, %{run: run}} = Runs.create(project, params(%{changed_files: [pin], paths: paths}))
+      assert {run.outcome, run.reason, run.paths} == {"selected", "", paths}
+
+      # The project's own tracked pattern matches only inside its paths too.
+      assert {:ok, %{run: %{outcome: "selected"}}} =
+               Runs.create(project, params(%{changed_files: [readme], tracked_files: ["Docs/**"], paths: ["Sources/**"]}))
+
+      # Inside the paths a tracked file still falls back.
+      assert {:ok, %{run: %{outcome: "fallback", reason: "tracked_file_changed", matched_path: "Docs/Setup.md"}}} =
+               Runs.create(project, params(%{changed_files: [readme, pin], tracked_files: ["Docs/**"], paths: paths}))
+    end
+
     test "never skips whole a module that gained a file, so a test the file adds runs", %{project: project} do
       new_file = %{path: "Tests/CoreTests/NewTests.swift", status: "A", blob: "new", affected_modules: ["CoreTests"]}
 

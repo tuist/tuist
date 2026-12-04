@@ -180,6 +180,15 @@ The request field is the same for every build system, so a client that starts se
 
 **The trade-off.** Selecting nothing for an uncovered file skips tests that depended on it in a way coverage can't see: a template a test renders through a compiled module, a resource loaded at runtime, a constant folded at compile time. `owned_without_evidence` caught those for a whole module at once, which on a suite where most files belong to one module (an OTP application) meant every test for a README, a `.pot` file or a new migration. The project now names those inputs, and the defaults cover the common ones per build system. Full runs on the default branch catch what a project hasn't named.
 
+## Coverage paths
+
+A project in a monorepo names the part of the repository its coverage and selection act on with `paths`: repository-relative globs (the same syntax as `tracked_files`) where a `!` pattern excludes. Excludes win, a list with only excludes covers everything else, and no `paths` means the whole repository. Clients resolve patterns written relative to the configuration file and send them on the test report's `coverage` block and on the runs request (`Tuist.Tests.Coverage.Scope`).
+
+- **At store time.** `Coverage.rows` and `Evidence.record` drop the files outside the run's `paths`, so neither the coverage nor the per-test evidence ever holds them, and file sets are hashed over in-scope paths only. `coverage_runs.paths` records the scope a run was stored under.
+- **At decision time.** `Runs` drops the changed files outside the request's `paths` before the tracked-file check and the rules, and `TrackedFiles.matcher/3` only matches inside the scope, defaults and the project's own patterns alike. Another product's `mise.toml` or `mix.lock` therefore neither falls back nor selects. The stored diff stays whole. `test_impact_runs.paths` records the scope, which carry and the run pages read with `tracked_files`.
+- **A scope change never falls back.** Narrowing is exact at once. Widening leaves the newly added paths without evidence until runs record it; a change to one selects nothing meanwhile, as for any file no evidence includes.
+- **The trade-off.** A test that runs code outside its project's paths isn't selected when that code changes, so a project lists the shared code its tests run. Datadog Code Coverage (`services[].paths`, `ignore`) and Codecov (`ignore`, flag paths) scope figures the same way, applied when coverage is processed.
+
 ## Client ↔ server flow
 
 Only for the coverage strategy. Default selective testing keeps its own flow and creates no impact run.
