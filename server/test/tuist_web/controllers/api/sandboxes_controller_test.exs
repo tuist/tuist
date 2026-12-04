@@ -1561,6 +1561,40 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       grant
     end
 
+    test "a Mac that asks for a smaller workspace than the snapshot's boots from it with the snapshot's", %{
+      conn: conn,
+      account: account,
+      admin: admin,
+      snapshot: snapshot
+    } do
+      snapshot = snapshot |> Ecto.Changeset.change(workspace_gb: 80) |> Repo.update!()
+      test = self()
+
+      stub(Nodes, :call, fn
+        "mac-a", "create", args, _opts ->
+          send(test, {:created_from, args[:from_disk_snapshot], args.workspace_gb})
+          {:ok, %{}}
+
+        "mac-a", _method, _args, _opts ->
+          {:ok, %{}}
+      end)
+
+      response =
+        conn
+        |> Authentication.put_current_user(admin)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/sandboxes", %{
+          platform: "darwin",
+          repository: "acme/app",
+          workspace_gb: 30
+        })
+        |> json_response(:created)
+
+      snapshot_id = snapshot.id
+      assert_received {:created_from, ^snapshot_id, 80}
+      assert response["workspace_gb"] == 80
+    end
+
     test "its boot credential is never broader than its creator's cache access", %{
       account: account,
       member: member,

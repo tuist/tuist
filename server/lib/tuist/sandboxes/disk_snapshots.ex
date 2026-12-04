@@ -120,11 +120,16 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
   `template:` and `workspace_gb:` given. Only a snapshot of a template tag a
   connected node creates new sandboxes with qualifies: the rootfs carries
   `sbx-worker`, so a snapshot of an older image would hold sessions back on it.
+
+  `min_workspace_gb:` takes a snapshot of at least that workspace size
+  instead, which the sandbox then boots with: a repository's Macs keep one
+  snapshot per template (`delete_superseded/2`) whatever size each create
+  asks for, and an exact match let creates of 30 and 80 GB rebuild and
+  replace each other's snapshot, so most Macs booted without one (2026-12).
   """
   def find_ready_for_repository(%AgentEnvironment{} = agent_environment, repository, setup_sha256, opts \\ [])
       when is_binary(repository) and is_binary(setup_sha256) do
     template = Keyword.get(opts, :template, agent_environment.template)
-    workspace_gb = Keyword.get(opts, :workspace_gb, agent_environment.workspace_gb)
     current = current_templates(template)
     tags = for info <- current, do: info.tag
     sources = for %{rootfs_source: source} <- current, is_binary(source), uniq: true, do: source
@@ -132,16 +137,26 @@ defmodule Tuist.Sandboxes.DiskSnapshots do
     if current == [] do
       nil
     else
-      Repo.one(
-        from(s in DiskSnapshot,
-          where: s.agent_environment_id == ^agent_environment.id and s.repository == ^repository,
-          where: s.setup_sha256 == ^setup_sha256 and s.state == :ready,
-          where: s.template == ^template and (s.template_tag in ^tags or s.rootfs_source in ^sources),
-          where: s.workspace_gb == ^workspace_gb,
-          order_by: [desc: s.inserted_at],
-          limit: 1
-        )
+      from(s in DiskSnapshot,
+        where: s.agent_environment_id == ^agent_environment.id and s.repository == ^repository,
+        where: s.setup_sha256 == ^setup_sha256 and s.state == :ready,
+        where: s.template == ^template and (s.template_tag in ^tags or s.rootfs_source in ^sources),
+        order_by: [desc: s.inserted_at],
+        limit: 1
       )
+      |> where_workspace_gb(opts, agent_environment)
+      |> Repo.one()
+    end
+  end
+
+  defp where_workspace_gb(query, opts, agent_environment) do
+    case Keyword.fetch(opts, :min_workspace_gb) do
+      {:ok, min} ->
+        where(query, [s], s.workspace_gb >= ^min)
+
+      :error ->
+        workspace_gb = Keyword.get(opts, :workspace_gb, agent_environment.workspace_gb)
+        where(query, [s], s.workspace_gb == ^workspace_gb)
     end
   end
 

@@ -564,11 +564,22 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshotsTest do
     assert %DiskSnapshot{template: "macos-bundle-27-xcode-27-2"} =
              build = Repo.one!(from(d in DiskSnapshot, where: d.state == :building and d.platform == :darwin))
 
-    build |> Ecto.Changeset.change(state: :ready, node_name: "node-a", template_tag: "sha-b27") |> Repo.update!()
+    build
+    |> Ecto.Changeset.change(state: :ready, node_name: "node-a", template_tag: "sha-b27", workspace_gb: 80)
+    |> Repo.update!()
 
-    # The next Mac of that Xcode boots from it.
-    assert {:ok, %{snapshot: %DiskSnapshot{id: id}}} = ClaudeCodeSnapshots.mac_source(account, "acme/app", attrs)
+    # The next Mac of that Xcode boots from it, with its workspace when it asked
+    # for a smaller one; a larger one needs its own build.
+    assert {:ok, %{snapshot: %DiskSnapshot{id: id}, workspace_gb: 80}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", attrs)
+
     assert id == build.id
+
+    assert {:ok, %{snapshot: %DiskSnapshot{id: ^id}, workspace_gb: 80}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", Map.put(attrs, :workspace_gb, 80))
+
+    assert {:ok, %{snapshot: nil, workspace_gb: 90}} =
+             ClaudeCodeSnapshots.mac_source(account, "acme/app", Map.put(attrs, :workspace_gb, 90))
   end
 
   test "a builder another admission of the account kept out is created on a later check", %{

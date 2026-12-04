@@ -369,7 +369,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
                  repository,
                  mac_setup_sha256(environment.macos_setup_script),
                  template: attrs.template,
-                 workspace_gb: attrs.workspace_gb
+                 min_workspace_gb: attrs.workspace_gb
                )}
             end)
 
@@ -378,13 +378,15 @@ defmodule Tuist.Sandboxes.ClaudeCodeSnapshots do
               snapshot
             end)
 
+          # A Mac from a larger snapshot boots with the snapshot's workspace,
+          # and its rebuild keeps that size.
           {:ok,
            %{
              agent_environment: environment,
              config: config,
              repository: repository,
              template: attrs.template,
-             workspace_gb: attrs.workspace_gb,
+             workspace_gb: if(snapshot, do: snapshot.workspace_gb, else: attrs.workspace_gb),
              snapshot: snapshot
            }}
         else
