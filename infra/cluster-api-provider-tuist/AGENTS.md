@@ -2389,6 +2389,55 @@ another env"). An annotation on the lender's RackAppleSiliconMachine has no
 effect on a lent host, so alder runs one Tart only when staging, canary and
 production all select it.
 
+## Host Tailscale upgrades
+
+Mac hosts' `tailscaled` moves the same way as Tart, through the drift loop.
+The image carries the default (`TAILSCALE_VERSION`) at
+`/opt/tailscale/tailscale-darwin-arm64.tar.gz` and both it and
+`TAILSCALE_NEXT_VERSION` under `/opt/tailscale/releases/<version>/`. A host
+runs:
+
+1. the release its Machine's (or lent host's `RackHostLease`'s)
+   `tuist.dev/tailscale-version` annotation names, else
+2. `macosFleet.tailscale.version` (`CAPI_TAILSCALE_VERSION`), else
+3. the image's `TAILSCALE_VERSION`.
+
+A pin never turns Tailscale on for a fleet without it, and one naming a release
+the image lacks is ignored with a `TailscaleVersionUnavailable` event. Adding a
+release to the image changes no unpinned host's hash; selecting it drifts
+exactly the hosts that select it, `--machine-max-concurrent-reconciles` (4) at a
+time. The push stops `tailscaled`, swaps the binaries and starts it again with
+the same state, so each host is off the tailnet for a few seconds: its log
+shipping, metrics scrapes, VNC relays and runner-cache routes resume when it
+reconnects, and running VMs keep running.
+
+A push that falls back to the tailnet (`SkipTailscaleInstall`) cannot swap
+`tailscaled` under its own session. It stamps the host converged anyway, so
+confirm the version rather than trusting the hash:
+
+```bash
+kubectl annotate rasm <machine> tuist.dev/tailscale-version=1.106.4   # or samm
+# on any 1.106.4 node: a link with ML-KEM-768 reads wg-v1-ts-pqh-v1
+tailscale status --json | jq '.Peer[] | {HostName, Protocol}'
+```
+
+The Tailscale admin console's Machines page (or the devices API's
+`clientVersion`) lists every device's version. Roll one host first, then set
+`macosFleet.tailscale.version` for staging, canary and production in turn, and
+remove the annotations. Roll back by pointing either back at the previous
+release; keep it in the image until no environment selects it.
+
+Rack Linux nodes install Tailscale from pkgs.tailscale.com at install time
+(`rackinstall` seed), at whatever release is newest then. Their node
+configuration pins it once `rackLinuxFleet.tailscale.version` or a
+RackLinuxMachine's `tuist.dev/tailscale-version` names a release: the node
+agent installs exactly that release, up or down, holds the package, and does it
+before restarting containerd and the kubelet (any configuration change restarts
+both). The install runs in a transient systemd unit, because the package
+restarts `tailscaled` and the operator's own apply reaches the node over the
+tailnet. An edge is one of its site's two subnet routers, so move one edge,
+check `tailscale status` on it, then its pair.
+
 ## Module layout
 
 ```

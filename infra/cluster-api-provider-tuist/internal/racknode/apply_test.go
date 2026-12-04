@@ -287,6 +287,98 @@ func TestApplyInstallsExactlyTheConfiguredKubeletAndNeverDowngrades(t *testing.T
 	}
 }
 
+const tailscaleInstall = "systemd-run --wait --collect --quiet --unit=tuist-tailscale-install --setenv=DEBIAN_FRONTEND=noninteractive " +
+	"apt-get -o DPkg::Lock::Timeout=600 -y -qq install --allow-downgrades --allow-change-held-packages tailscale="
+
+// Pinning back to the previous release is how a Tailscale upgrade is rolled
+// back, so unlike the kubelet it moves in both directions.
+func TestApplyInstallsExactlyTheConfiguredTailscaleInEitherDirection(t *testing.T) {
+	const madison = " tailscale | 1.106.4 | https://pkgs.tailscale.com/stable/ubuntu noble/main amd64 Packages\n" +
+		" tailscale | 1.96.5 | https://pkgs.tailscale.com/stable/ubuntu noble/main amd64 Packages\n"
+	for name, tc := range map[string]struct {
+		configured  string
+		installed   string
+		wantInstall bool
+	}{
+		"upgrade":   {configured: "1.106.4", installed: "1.96.5", wantInstall: true},
+		"downgrade": {configured: "1.96.5", installed: "1.106.4", wantInstall: true},
+		"same":      {configured: "1.106.4", installed: "1.106.4"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFakeHost()
+			h.withIdentity(t, testNow.Add(24*time.Hour))
+			h.answers["dpkg-query -W -f=${Version} tailscale"] = tc.installed
+			h.answers["apt-cache madison tailscale"] = madison
+			cfg := testConfig()
+			cfg.Tailscale = &infrav1.RackNodeTailscale{Version: tc.configured}
+
+			apply(t, h, Request{Config: cfg})
+
+			install := -1
+			for i, c := range h.ran {
+				if strings.HasPrefix(c, tailscaleInstall) {
+					if c != tailscaleInstall+tc.configured {
+						t.Fatalf("installed %q, want tailscale=%s", c, tc.configured)
+					}
+					install = i
+				}
+			}
+			if got := install >= 0; got != tc.wantInstall {
+				t.Fatalf("installed %v, want %v; ran %v", got, tc.wantInstall, h.ran)
+			}
+			if !h.ranAny("apt-mark hold tailscale") {
+				t.Error("did not hold tailscale")
+			}
+			for i, c := range h.ran {
+				if install >= 0 && strings.HasPrefix(c, "systemctl restart") && i < install {
+					t.Errorf("%q ran before Tailscale was installed", c)
+				}
+			}
+		})
+	}
+}
+
+func TestApplyRefreshesAptForATailscaleReleaseItDoesNotKnow(t *testing.T) {
+	h := newFakeHost()
+	h.withIdentity(t, testNow.Add(24*time.Hour))
+	h.answers["dpkg-query -W -f=${Version} tailscale"] = "1.96.5"
+	h.onRun = func(command string) {
+		if command == "env DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 -y -qq update" {
+			h.answers["apt-cache madison tailscale"] = " tailscale | 1.106.4 | https://pkgs.tailscale.com/stable/ubuntu noble/main amd64 Packages\n"
+		}
+	}
+	cfg := testConfig()
+	cfg.Tailscale = &infrav1.RackNodeTailscale{Version: "1.106.4"}
+
+	apply(t, h, Request{Config: cfg})
+
+	if !h.ranAny(tailscaleInstall + "1.106.4") {
+		t.Fatalf("did not install 1.106.4; ran %v", h.ran)
+	}
+}
+
+func TestApplyLeavesTailscaleAloneUnlessConfigured(t *testing.T) {
+	h := newFakeHost()
+	h.withIdentity(t, testNow.Add(24*time.Hour))
+	apply(t, h, Request{Config: testConfig()})
+	for _, c := range h.ran {
+		if strings.Contains(c, "tailscale") {
+			t.Errorf("ran %q with no Tailscale release configured", c)
+		}
+	}
+
+	h = newFakeHost()
+	h.withIdentity(t, testNow.Add(24*time.Hour))
+	cfg := testConfig()
+	cfg.Tailscale = &infrav1.RackNodeTailscale{Version: "1.106.9"}
+	if _, err := Apply(context.Background(), h, Request{Config: cfg}, Options{Now: func() time.Time { return testNow }, Sleep: func(time.Duration) {}}); err == nil {
+		t.Fatal("applied a Tailscale release apt does not have")
+	}
+	if h.ranAny("systemd-run") {
+		t.Errorf("tried to install a release apt does not have; ran %v", h.ran)
+	}
+}
+
 func TestApplyAddsTheKubeletRepositoryForAnotherMinor(t *testing.T) {
 	h := newFakeHost()
 	h.withIdentity(t, testNow.Add(24*time.Hour))

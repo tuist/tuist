@@ -62,10 +62,11 @@ type RackHostLeaseReconciler struct {
 	// for any other host is refused.
 	Hosts []string
 
-	// The same fleet config, Tart releases and rack overlay this operator
-	// pushes to every macOS host it runs.
+	// The same fleet config, Tart and Tailscale releases and rack overlay this
+	// operator pushes to every macOS host it runs.
 	FleetConfig          bootstrap.Config
 	TartReleases         map[string][]byte
+	TailscaleReleases    map[string][]byte
 	VMCacheGatewayCIDRs  []string
 	ImageMirrors         []string
 	DefaultGuestCapacity int
@@ -244,6 +245,7 @@ func (r *RackHostLeaseReconciler) takeOver(ctx context.Context, lease *infrav1.R
 func (r *RackHostLeaseReconciler) reconcileDrift(ctx context.Context, lease *infrav1.RackHostLease, node string, privateKey []byte) (ctrl.Result, error) {
 	logger := log.FromContext(ctx)
 	reportUnavailableTartPin(lease, r.FleetConfig, r.TartReleases, r.Recorder)
+	reportUnavailableTailscalePin(lease, r.TailscaleReleases, r.Recorder)
 	desired := r.desiredHostConfigHash(lease)
 	terminal := lease.Status.FailureReason != nil
 	if shouldClearTerminalFailure(desired, lease.Status.FailedHostConfigHash, terminal,
@@ -395,6 +397,7 @@ func (r *RackHostLeaseReconciler) hostSizing(lease *infrav1.RackHostLease) hostS
 		sizing.RunnerCacheVolumeGiB = *gib
 	}
 	sizing.TartVersion, sizing.TartTarball = hostTart(lease, r.FleetConfig, r.TartReleases)
+	sizing.TailscaleBinaries = hostTailscale(lease, r.FleetConfig, r.TailscaleReleases)
 	return sizing
 }
 

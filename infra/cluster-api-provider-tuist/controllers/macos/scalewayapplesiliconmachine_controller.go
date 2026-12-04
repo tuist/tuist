@@ -107,6 +107,11 @@ type ScalewayAppleSiliconMachineReconciler struct {
 	// FleetConfig.TartVersion.
 	TartReleases map[string][]byte
 
+	// TailscaleReleases are the Tailscale tarballs the operator image carries,
+	// by version. A Machine pinned to one with TailscaleVersionAnnotation runs
+	// it instead of FleetConfig.TailscaleBinaries.
+	TailscaleReleases map[string][]byte
+
 	// DefaultGuestCapacity is the fleet-wide fallback for a Machine
 	// that does not set `spec.guestCapacity` — how many Tart guests a
 	// host is expected to run concurrently. 1 (the operator flag
@@ -659,6 +664,7 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 	// HostMemoryMB are overridable per Machine, so the desired hash for an
 	// overridden host is not the fleet's. See desiredHostConfigHash.
 	reportUnavailableTartPin(machine, r.FleetConfig, r.TartReleases, r.Recorder)
+	reportUnavailableTailscalePin(machine, r.TailscaleReleases, r.Recorder)
 	desiredHostConfigHash := r.desiredHostConfigHash(machine)
 	configDrift := hostConfigDrift(desiredHostConfigHash, machine.Status.HostConfigHash)
 	// Once a CR enters the terminal-failed state (FailureReason set
@@ -1028,6 +1034,7 @@ func (r *ScalewayAppleSiliconMachineReconciler) hostSizing(
 		RunnerCacheVolumeGiB: runnerCacheVolumeGiBFor(machine, r.FleetConfig.RunnerCacheVolumeGiB),
 	}
 	sizing.TartVersion, sizing.TartTarball = hostTart(machine, r.FleetConfig, r.TartReleases)
+	sizing.TailscaleBinaries = hostTailscale(machine, r.FleetConfig, r.TailscaleReleases)
 	return sizing
 }
 

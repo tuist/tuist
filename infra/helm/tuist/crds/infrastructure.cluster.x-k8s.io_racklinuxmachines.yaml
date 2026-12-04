@@ -346,6 +346,19 @@ spec:
                           - path
                         type: object
                       type: array
+                    tailscale:
+                      description: |-
+                        Tailscale, when set, is the exact Tailscale release the node runs,
+                        installed from the apt source the install's tailnet join added, upgraded
+                        or downgraded to it, and held. Unset leaves the package as it is.
+                      properties:
+                        version:
+                          description: Version is the release, such as 1.106.4.
+                          pattern: ^[0-9]+\.[0-9]+\.[0-9]+$
+                          type: string
+                      required:
+                        - version
+                      type: object
                   required:
                     - containerd
                     - hash

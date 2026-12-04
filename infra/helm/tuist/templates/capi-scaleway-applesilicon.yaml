@@ -806,7 +806,9 @@ spec:
             {{- if .Values.macosFleet.tailscale.enabled }}
             # Tailscale + node_exporter artifact paths. Both are
             # baked into the operator image at the Dockerfile-pinned
-            # versions (TAILSCALE_VERSION / NODE_EXPORTER_VERSION).
+            # versions (TAILSCALE_VERSION / NODE_EXPORTER_VERSION); the
+            # tailscale tarball here is the default that
+            # macosFleet.tailscale.version replaces.
             # When the chart's macosFleet.tailscale.enabled is off,
             # both flags stay empty and the bootstrap steps
             # short-circuit.
@@ -978,6 +980,18 @@ spec:
             # An env var rather than a flag: an operator image older than this
             # value ignores it instead of refusing to start.
             - name: CAPI_TART_VERSION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.rackLinuxFleet.enabled }}
+            {{- with (dig "tailscale" "version" "" .Values.rackLinuxFleet) }}
+            - name: CAPI_RACK_LINUX_TAILSCALE_VERSION
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
+            {{- with (dig "tailscale" "version" "" .Values.macosFleet) }}
+            # An env var rather than a flag, like CAPI_TART_VERSION: an operator
+            # image older than this value ignores it instead of refusing to start.
+            - name: CAPI_TAILSCALE_VERSION
               value: {{ . | quote }}
             {{- end }}
             {{- if $ovhAny }}

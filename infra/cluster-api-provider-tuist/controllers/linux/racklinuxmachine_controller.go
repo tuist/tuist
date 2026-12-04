@@ -92,6 +92,11 @@ type RackLinuxMachineReconciler struct {
 	// ControlPlaneVersion returns the API server's gitVersion.
 	ControlPlaneVersion func(ctx context.Context) (string, error)
 
+	// TailscaleVersion is the Tailscale release every rack node runs; empty
+	// leaves each node on the one its install put there. A machine annotated
+	// TailscaleVersionAnnotation runs that release instead.
+	TailscaleVersion string
+
 	EgressNamespace  string
 	EgressProxyGroup string
 	// EgressProxyTags are the tags the Tailscale operator gives a proxy of its
@@ -218,6 +223,7 @@ func (r *RackLinuxMachineReconciler) reconcileNormal(ctx context.Context, machin
 		return ctrl.Result{RequeueAfter: 5 * time.Minute}, nil
 	}
 
+	opts.TailscaleVersion = r.tailscaleVersion(machine)
 	cfg := rackNodeConfig(opts)
 	if machine.Status.NodeConfig == nil || machine.Status.NodeConfig.Hash != cfg.Hash {
 		published := metav1.Now()
@@ -347,6 +353,33 @@ func (r *RackLinuxMachineReconciler) convergeDue(machine *infrav1.RackLinuxMachi
 		return true, 0
 	}
 	return false, interval - since
+}
+
+// TailscaleVersionAnnotation pins one rack node's Tailscale over the fleet's
+// (--rack-linux-tailscale-version). It is how a new release reaches one node
+// before the rest, and how one node is rolled back.
+const TailscaleVersionAnnotation = "tuist.dev/tailscale-version"
+
+var tailscaleVersionPattern = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// ValidTailscaleVersion reports whether v is a Tailscale release, such as
+// 1.106.4, the only form a node configuration accepts.
+func ValidTailscaleVersion(v string) bool { return tailscaleVersionPattern.MatchString(v) }
+
+// tailscaleVersion is the Tailscale release a machine's node runs: its
+// annotation's, else the fleet's. A pin that is not a version is ignored with
+// a warning, since the API refuses a configuration that carries one.
+func (r *RackLinuxMachineReconciler) tailscaleVersion(machine *infrav1.RackLinuxMachine) string {
+	pinned := machine.Annotations[TailscaleVersionAnnotation]
+	if pinned == "" {
+		return r.TailscaleVersion
+	}
+	if !ValidTailscaleVersion(pinned) {
+		r.Recorder.Eventf(machine, corev1.EventTypeWarning, "TailscaleVersionInvalid",
+			"%s=%q is not a Tailscale version; the node stays on the fleet's", TailscaleVersionAnnotation, pinned)
+		return r.TailscaleVersion
+	}
+	return pinned
 }
 
 func convergeBackoff(failures int32) time.Duration {

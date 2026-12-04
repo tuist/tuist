@@ -92,6 +92,8 @@ func main() {
 		tartReleasesDir              string
 		tartVersion                  string
 		tailscaleBinariesPath        string
+		tailscaleReleasesDir         string
+		tailscaleVersion             string
 		nodeExporterBinaryPath       string
 		hostSensorsBinaryPath        string
 		logShipperBinaryPath         string
@@ -193,6 +195,16 @@ func main() {
 			"install-system-daemon` — the open-source variant per Tailscale's "+
 			"own headless-server docs. Empty disables the Tailscale bootstrap "+
 			"step; kubelet then falls back to the public interface as NodeIP.")
+	flag.StringVar(&tailscaleReleasesDir, "tailscale-releases-dir",
+		envOrDefault("CAPI_TAILSCALE_RELEASES_DIR", "/opt/tailscale/releases"),
+		"Directory of the darwin/arm64 Tailscale tarballs baked into this image, one per version as "+
+			"<version>/tailscale-darwin-arm64.tar.gz. The Dockerfile's TAILSCALE_VERSION and TAILSCALE_NEXT_VERSION pin them.")
+	flag.StringVar(&tailscaleVersion, "tailscale-version",
+		envOrDefault("CAPI_TAILSCALE_VERSION", ""),
+		"Tailscale release every Mac mini runs, one of the releases in --tailscale-releases-dir. Empty runs "+
+			"--tailscale-binaries-path, the image's default. A Machine annotated tuist.dev/tailscale-version runs that "+
+			"release instead. Changing it upgrades or rolls back Tailscale in place through the host-config drift loop. "+
+			"Ignored when --tailscale-binaries-path is empty.")
 	flag.StringVar(&nodeExporterBinaryPath, "node-exporter-binary-path",
 		envOrDefault("CAPI_NODE_EXPORTER_BINARY_PATH", ""),
 		"Local path of the darwin/arm64 node_exporter binary baked into this "+
@@ -341,6 +353,12 @@ func main() {
 		"The rack Linux fleet whose Secrets the RackLinuxHost controller publishes installs with: <fleet>-ssh, <fleet>-boot and <fleet>-console.")
 	flag.StringVar(&rackLinuxInstallServerURL, "rack-linux-install-server-url", "",
 		"The rack boot server's HTTP address as a netbooting host reaches it. Empty, or no --rack-linux-fleet-name, publishes no installs.")
+	var rackLinuxTailscaleVersion string
+	flag.StringVar(&rackLinuxTailscaleVersion, "rack-linux-tailscale-version",
+		envOrDefault("CAPI_RACK_LINUX_TAILSCALE_VERSION", ""),
+		"Tailscale release every rack Linux node runs, such as 1.106.4, installed from pkgs.tailscale.com and held. "+
+			"A machine annotated tuist.dev/tailscale-version runs that release instead. Empty leaves each node's package as "+
+			"its install put it.")
 	var rackLinuxInternetBootServerURL string
 	flag.StringVar(&rackLinuxInternetBootServerURL, "rack-linux-internet-boot-server-url", "",
 		"The boot server preinstalled rack hosts reach over the internet before their site has one. Set, the first edge of a site is published an install once its TPM is pinned.")
@@ -619,6 +637,30 @@ func main() {
 		}
 		setupLog.Info("loaded tailscale binaries", "path", tailscaleBinariesPath, "bytes", len(tailscaleBinaries), "sha", sha256Hex(tailscaleBinaries))
 	}
+	if rackLinuxTailscaleVersion != "" && !linux.ValidTailscaleVersion(rackLinuxTailscaleVersion) {
+		setupLog.Error(fmt.Errorf("not a version"), "--rack-linux-tailscale-version is not a Tailscale release", "version", rackLinuxTailscaleVersion)
+		os.Exit(1)
+	}
+	tailscaleReleases, err := bootstrap.LoadTailscaleReleases(tailscaleReleasesDir)
+	if err != nil {
+		setupLog.Error(err, "read tailscale releases", "dir", tailscaleReleasesDir)
+		os.Exit(1)
+	}
+	for version, tarball := range tailscaleReleases {
+		setupLog.Info("loaded tailscale release", "version", version, "bytes", len(tarball), "sha", sha256Hex(tarball))
+	}
+	// The fleet's release replaces the default tarball only when the chart
+	// wired the tailnet in: a version alone must not turn Tailscale on.
+	if tailscaleVersion != "" && len(tailscaleBinaries) > 0 {
+		tarball, ok := tailscaleReleases[tailscaleVersion]
+		if !ok {
+			setupLog.Error(fmt.Errorf("no such release"), "--tailscale-version names no Tailscale release in this image",
+				"version", tailscaleVersion, "dir", tailscaleReleasesDir)
+			os.Exit(1)
+		}
+		tailscaleBinaries = tarball
+		setupLog.Info("fleet runs tailscale release", "version", tailscaleVersion, "sha", sha256Hex(tailscaleBinaries))
+	}
 	var nodeExporterBinary []byte
 	if nodeExporterBinaryPath != "" {
 		nodeExporterBinary, err = os.ReadFile(nodeExporterBinaryPath)
@@ -853,6 +895,7 @@ func main() {
 		TartKubeletBinarySHA:          binarySHA,
 		FleetConfig:                   fleetConfig,
 		TartReleases:                  tartReleases,
+		TailscaleReleases:             tailscaleReleases,
 		DefaultGuestCapacity:          tartKubeletGuestCapacity,
 		VMCachePNName:                 vmCachePNName,
 		VPC:                           vpcClient,
@@ -976,6 +1019,7 @@ func main() {
 		// target both and one operator image roll both.
 		FleetConfig:                   fleetConfig,
 		TartReleases:                  tartReleases,
+		TailscaleReleases:             tailscaleReleases,
 		VMCacheGatewayCIDRs:           parseCommaList(rackHostVMCacheGatewayCIDRsRaw),
 		ImageMirrors:                  rackHostImageMirrors,
 		ImageMirrorHosts:              parseCommaList(rackHostImageMirrorHostsRaw),
@@ -1018,6 +1062,7 @@ func main() {
 			Hosts:                         parseCommaList(rackLeaseHostsRaw),
 			FleetConfig:                   fleetConfig,
 			TartReleases:                  tartReleases,
+			TailscaleReleases:             tailscaleReleases,
 			VMCacheGatewayCIDRs:           parseCommaList(rackHostVMCacheGatewayCIDRsRaw),
 			ImageMirrors:                  rackHostImageMirrors,
 			DefaultGuestCapacity:          tartKubeletGuestCapacity,
@@ -1087,6 +1132,7 @@ func main() {
 		APIServerURL:        apiServerURL,
 		KubernetesMinor:     "v1.34",
 		ControlPlaneVersion: controlPlaneVersion(restConfig),
+		TailscaleVersion:    rackLinuxTailscaleVersion,
 		EgressNamespace:     egressNamespace,
 		EgressProxyGroup:    egressProxyGroup,
 		EgressProxyTags:     egressProxyTags,

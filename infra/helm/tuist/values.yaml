@@ -2404,6 +2404,13 @@ rackLinuxFleet:
     externalSecret:
       enabled: false
       item: ""
+    # The Tailscale release every host runs, installed from
+    # pkgs.tailscale.com and held. Empty leaves each host on whatever its
+    # install got. A change reaches each host through its node agent, which
+    # restarts tailscaled (and, as with any configuration change, containerd
+    # and the kubelet). Annotate one RackLinuxMachine
+    # `tuist.dev/tailscale-version=<version>` to move it ahead of the rest.
+    version: ""
 
   #   edge:
   #     tailnetTags: [tag:tuist-rack-edge]   # its hosts' tags, unless a host sets its own
@@ -2780,6 +2787,15 @@ macosFleet:
     # one). Pair with `vmClusterEgress` below, or the VMs' packets
     # will route but the pf firewall will still drop them.
     acceptRoutes: false
+    # Tailscale on every Mac mini this release manages, rented and rack.
+    # It must be one of the releases the operator image carries
+    # (TAILSCALE_VERSION and TAILSCALE_NEXT_VERSION in
+    # infra/cluster-api-provider-tuist/Dockerfile); empty runs the image's
+    # TAILSCALE_VERSION. A change reaches existing hosts in place through
+    # the host-config drift loop, which restarts tailscaled on each host.
+    # Annotate one machine `tuist.dev/tailscale-version=<version>` to move
+    # it ahead of the rest first.
+    version: ""
     # Name of the Secret with key `auth-key` holding the fleet's
     # Tailscale credential: an OAuth client secret on Tuist-managed
     # envs (see the ExternalSecret template for why it isn't a

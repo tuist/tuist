@@ -35,16 +35,24 @@ ARG ALPINE_VERSION=3.22
 ARG TART_RELEASES="2.32.1:8554ab4f7fc12afe52f9b7e3093a935673cbac737a83973d2db7a0683c814529 2.41.1:e680a734febccfce7d4e910c1f7f13fc3b00f19a181c945e2d746de3214c32c2 2.41.1-tuist.1:a4dfa7046bcd46419470e16e1c6a8fef6f302ac6740fefc819f0fa4dacdf8cec 2.41.1-tuist.3:c292635ba4e1d3d20c93675d65f555e2e4285cd464cf68b43e49664bad93eab7"
 ARG TART_DEFAULT_VERSION=2.32.1
 
-# Tailscale upstream tag to cross-build from. The tailscale-builder
-# stage below clones github.com/tailscale/tailscale at this tag and
-# produces darwin/arm64 `tailscale` + `tailscaled` binaries. Pinning
+# Tailscale upstream tags to cross-build from. The tailscale-builder
+# stages below clone github.com/tailscale/tailscale at these tags and
+# produce darwin/arm64 `tailscale` + `tailscaled` binaries. Pinning
 # here makes the tailnet client reproducible across operator
 # deploys; bumping is a deliberate Dockerfile change, same
-# convention as TART_VERSION. Matches the tailscale-operator
-# chart's version pin in infra/helm/tailscale-operator/Chart.yaml so
-# the cluster-side operator and the host-side daemons stay in
-# lockstep.
+# convention as TART_VERSION.
+#
+# TAILSCALE_VERSION is the default a fleet runs
+# (/opt/tailscale/tailscale-darwin-arm64.tar.gz). TAILSCALE_NEXT_VERSION
+# is carried beside it, and reaches a host only once the chart sets
+# macosFleet.tailscale.version or a Machine is annotated
+# tuist.dev/tailscale-version. Both live under
+# /opt/tailscale/releases/<version>/, so a rollback never needs an image
+# build. The default's stage is left as it was, so its tarball, and with
+# it every unpinned host's config hash, does not change when the next
+# release is added. See "Host Tailscale upgrades" in AGENTS.md.
 ARG TAILSCALE_VERSION=1.96.5
+ARG TAILSCALE_NEXT_VERSION=1.106.4
 
 # node_exporter version, pulled as a pre-built darwin/arm64 binary
 # from upstream's GitHub release. Prometheus publishes per-OS/arch
@@ -214,6 +222,24 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
 
 
+# The same build at TAILSCALE_NEXT_VERSION, on the Go its go.mod
+# requires (1.106 needs Go 1.27.4; the golang images refuse to fetch
+# another toolchain).
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.23 AS tailscale-next-builder
+ARG TAILSCALE_NEXT_VERSION
+RUN apk add --no-cache git
+WORKDIR /src
+RUN git clone --depth 1 --branch "v${TAILSCALE_NEXT_VERSION}" \
+    https://github.com/tailscale/tailscale .
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/tailscale ./cmd/tailscale && \
+    GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/tailscaled ./cmd/tailscaled
+RUN cd /out && tar czf tailscale-darwin-arm64.tar.gz tailscale tailscaled
+
+
 FROM --platform=$BUILDPLATFORM alpine:${ALPINE_VERSION} AS node-exporter-fetcher
 
 # Upstream's pre-built darwin/arm64 binary. Prometheus publishes
@@ -262,7 +288,11 @@ COPY --from=manager-builder /out/rack-node-linux-amd64 /opt/rack-node/rack-node-
 COPY --from=netboot-fetcher /out/ /opt/rack-netboot/
 COPY --from=kubelet-builder /out/tart-kubelet-darwin-arm64 /opt/tart-kubelet/tart-kubelet-darwin-arm64
 COPY --from=tart-fetcher /out/ /opt/tart/
+ARG TAILSCALE_VERSION
+ARG TAILSCALE_NEXT_VERSION
 COPY --from=tailscale-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_VERSION}/tailscale-darwin-arm64.tar.gz
+COPY --from=tailscale-next-builder /out/tailscale-darwin-arm64.tar.gz /opt/tailscale/releases/${TAILSCALE_NEXT_VERSION}/tailscale-darwin-arm64.tar.gz
 COPY --from=node-exporter-fetcher /out/node_exporter-darwin-arm64 /opt/node-exporter/node_exporter-darwin-arm64
 COPY --from=log-shipper-builder /out/tuist-log-shipper-darwin-arm64 /opt/log-shipper/tuist-log-shipper-darwin-arm64
 COPY --from=host-sensors-builder /out/tuist-host-sensors-darwin-arm64 /opt/host-sensors/tuist-host-sensors-darwin-arm64
