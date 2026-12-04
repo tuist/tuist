@@ -20,6 +20,7 @@ defmodule TuistWeb.PreviewsControllerTest do
     user = %{account: account} = AccountsFixtures.user_fixture(email: "tuist@tuist.dev")
     project = ProjectsFixtures.project_fixture(account_id: account.id)
     stub(AppBuilds, :preview_install_token, fn _preview -> "install-token" end)
+    stub(AppBuilds, :preview_icon_token, fn _preview -> "icon-token" end)
     %{user: user, project: project, account: account}
   end
 
@@ -529,6 +530,146 @@ defmodule TuistWeb.PreviewsControllerTest do
                "An app build with the same binary ID '#{binary_id}' and build version '#{build_version}' already exists."
     end
 
+    test "a retried upload reuses the app build an unfinished upload of the same binary started", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      # Given
+      params = [display_name: "App", type: "ipa", binary_id: "550E8400-E29B-41D4-A716-446655440000", build_version: "1"]
+      expect(Storage, :multipart_start, fn _object_key, _actor -> {:error, :unavailable} end)
+      expect(Storage, :multipart_start, fn _object_key, _actor -> {:ok, "upload-id"} end)
+      conn = conn |> Authentication.put_current_user(user) |> put_req_header("content-type", "application/json")
+      path = ~p"/api/projects/#{account.name}/#{project.name}/previews/start"
+
+      # When
+      conn |> post(path, params) |> json_response(:internal_server_error)
+      response = conn |> post(path, params) |> json_response(:ok)
+
+      # Then
+      assert response["data"]["upload_id"] == "upload-id"
+      assert [%{id: id, upload_completed: false}] = Repo.all(AppBuilds.AppBuild)
+      assert response["data"]["app_build_id"] == id
+    end
+
+    test "an upload of the same binary for another preview that may still be running conflicts", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      # Given
+      running_preview = AppBuildsFixtures.preview_fixture(project: project, git_commit_sha: "other-commit")
+
+      running =
+        AppBuildsFixtures.app_build_fixture(
+          preview: running_preview,
+          type: :ipa,
+          binary_id: "550E8400-E29B-41D4-A716-446655440000",
+          build_version: "1",
+          upload_completed: false
+        )
+
+      reject(&Storage.multipart_start/2)
+
+      # When
+      conn =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/start",
+          display_name: "App",
+          type: "ipa",
+          git_commit_sha: "commit-sha",
+          binary_id: "550E8400-E29B-41D4-A716-446655440000",
+          build_version: "1"
+        )
+
+      # Then
+      assert json_response(conn, :conflict)["code"] == "duplicate_app_build"
+      assert Repo.reload!(running).preview_id == running_preview.id
+    end
+
+    test "an abandoned upload of the same binary is taken over as a new build", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      # Given
+      abandoned_at = DateTime.add(DateTime.utc_now(:second), -40, :day)
+      abandoned_preview = AppBuildsFixtures.preview_fixture(project: project, git_commit_sha: "other-commit")
+
+      abandoned =
+        [
+          preview: abandoned_preview,
+          type: :ipa,
+          binary_id: "550E8400-E29B-41D4-A716-446655440000",
+          build_version: "1",
+          upload_completed: false
+        ]
+        |> AppBuildsFixtures.app_build_fixture()
+        |> Ecto.Changeset.change(inserted_at: abandoned_at, updated_at: abandoned_at)
+        |> Repo.update!()
+
+      expect(Storage, :multipart_start, fn _object_key, _actor -> {:ok, "upload-id"} end)
+
+      # When
+      conn =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/start",
+          display_name: "App",
+          type: "ipa",
+          git_commit_sha: "commit-sha",
+          binary_id: "550E8400-E29B-41D4-A716-446655440000",
+          build_version: "1"
+        )
+
+      # Then
+      assert json_response(conn, :ok)["data"]["app_build_id"] == abandoned.id
+      taken_over = Repo.reload!(abandoned)
+      assert taken_over.preview_id != abandoned_preview.id
+      # Retention walks app builds by inserted_at, so the new upload starts its own window.
+      assert DateTime.diff(DateTime.utc_now(), taken_over.inserted_at, :minute) < 1
+    end
+
+    test "an unfinished upload of another project's binary still conflicts", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      # Given
+      other_preview = AppBuildsFixtures.preview_fixture()
+
+      AppBuildsFixtures.app_build_fixture(
+        preview: other_preview,
+        binary_id: "550E8400-E29B-41D4-A716-446655440000",
+        build_version: "1",
+        upload_completed: false
+      )
+
+      reject(&Storage.multipart_start/2)
+
+      # When
+      conn =
+        conn
+        |> Authentication.put_current_user(user)
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/projects/#{account.name}/#{project.name}/previews/start",
+          display_name: "App",
+          type: "ipa",
+          binary_id: "550E8400-E29B-41D4-A716-446655440000",
+          build_version: "1"
+        )
+
+      # Then
+      assert json_response(conn, :conflict)["code"] == "duplicate_app_build"
+    end
+
     test "allows uploading app build with same binary_id but different build_version", %{
       conn: conn,
       user: user,
@@ -1020,7 +1161,7 @@ defmodule TuistWeb.PreviewsControllerTest do
                "id" => preview.id,
                "url" => url(~p"/#{account.name}/#{project.name}/previews/#{preview.id}"),
                "qr_code_url" => url(~p"/#{account.name}/#{project.name}/previews/#{preview.id}/qr-code.png"),
-               "icon_url" => url(~p"/#{account.name}/#{project.name}/previews/#{preview.id}/icon.png"),
+               "icon_url" => url(~p"/#{account.name}/#{project.name}/previews/#{preview.id}/icon.png?token=icon-token"),
                "device_url" =>
                  "itms-services://?action=download-manifest&url=" <>
                    URI.encode_www_form(
@@ -1243,6 +1384,21 @@ defmodule TuistWeb.PreviewsControllerTest do
   end
 
   describe "GET /api/projects/:account_handle/:project_handle/previews/:preview_id" do
+    test "omits builds whose upload never completed", %{conn: conn, user: user, project: project, account: account} do
+      preview = AppBuildsFixtures.preview_fixture(project: project)
+      completed = AppBuildsFixtures.app_build_fixture(preview: preview, type: :ipa)
+      AppBuildsFixtures.app_build_fixture(preview: preview, type: :app_bundle, upload_completed: false)
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://url.com" end)
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> get(~p"/api/projects/#{account.name}/#{project.name}/previews/#{preview.id}")
+        |> json_response(:ok)
+
+      assert Enum.map(response["builds"], & &1["id"]) == [completed.id]
+    end
+
     test "return preview download URL", %{
       conn: conn,
       user: user,
@@ -1391,6 +1547,27 @@ defmodule TuistWeb.PreviewsControllerTest do
       assert Enum.all?(tl(response["tracks"]), &(&1["count"] == 1))
     end
 
+    test "counts only previews the list shows, leaving out ones whose builds never finished uploading", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      completed = AppBuildsFixtures.preview_fixture(project: project, track: "beta")
+      AppBuildsFixtures.app_build_fixture(preview: completed)
+      unfinished = AppBuildsFixtures.preview_fixture(project: project, track: "beta")
+      AppBuildsFixtures.app_build_fixture(preview: unfinished, upload_completed: false)
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> get(~p"/api/projects/#{account.name}/#{project.name}/previews/tracks")
+        |> json_response(:ok)
+
+      assert response["total_count"] == 1
+      assert [%{"name" => "beta", "count" => 1}] = response["tracks"]
+    end
+
     test "returns an empty list when a project has no named tracks", %{
       conn: conn,
       user: user,
@@ -1535,6 +1712,29 @@ defmodule TuistWeb.PreviewsControllerTest do
       assert untracked.id in Enum.map(untracked_response["previews"], & &1["id"])
     end
 
+    test "leaves out previews whose builds never finished uploading, before pagination", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      completed = AppBuildsFixtures.preview_fixture(project: project, inserted_at: ~U[2021-01-01 00:00:00Z])
+      AppBuildsFixtures.app_build_fixture(preview: completed)
+      unfinished = AppBuildsFixtures.preview_fixture(project: project, inserted_at: ~U[2021-01-02 00:00:00Z])
+      AppBuildsFixtures.app_build_fixture(preview: unfinished, upload_completed: false)
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://url.com" end)
+
+      response =
+        conn
+        |> Authentication.put_current_user(user)
+        |> get(~p"/api/projects/#{account.name}/#{project.name}/previews?page_size=1")
+        |> json_response(:ok)
+
+      assert [%{"id" => id}] = response["previews"]
+      assert id == completed.id
+      assert response["pagination_metadata"]["total_count"] == 1
+    end
+
     test "filters tracks before pagination and returns build notes", %{
       conn: conn,
       user: user,
@@ -1623,7 +1823,8 @@ defmodule TuistWeb.PreviewsControllerTest do
                  "id" => preview_two.id,
                  "url" => url(~p"/#{account.name}/#{project.name}/previews/#{preview_two.id}"),
                  "qr_code_url" => url(~p"/#{account.name}/#{project.name}/previews/#{preview_two.id}/qr-code.png"),
-                 "icon_url" => url(~p"/#{account.name}/#{project.name}/previews/#{preview_two.id}/icon.png"),
+                 "icon_url" =>
+                   url(~p"/#{account.name}/#{project.name}/previews/#{preview_two.id}/icon.png?token=icon-token"),
                  "device_url" =>
                    "itms-services://?action=download-manifest&url=" <>
                      URI.encode_www_form(
@@ -2120,6 +2321,35 @@ defmodule TuistWeb.PreviewsControllerTest do
       assert response["preview"]["bundle_identifier"] == "com.example.app"
       assert response["preview"]["git_branch"] == "main"
       assert hd(response["preview"]["builds"])["id"] == app_build_two.id
+    end
+
+    test "skips a newer preview whose upload never completed", %{
+      conn: conn,
+      user: user,
+      project: project,
+      account: account
+    } do
+      # Given
+      binary_id = "550E8400-E29B-41D4-A716-446655440000"
+
+      preview_attrs = [project: project, display_name: "App", bundle_identifier: "com.example.app", git_branch: "main"]
+      installed = AppBuildsFixtures.preview_fixture([inserted_at: ~U[2021-01-01 00:00:00Z]] ++ preview_attrs)
+      AppBuildsFixtures.app_build_fixture(preview: installed, binary_id: binary_id, build_version: "1")
+      completed = AppBuildsFixtures.preview_fixture([inserted_at: ~U[2021-01-02 00:00:00Z]] ++ preview_attrs)
+      AppBuildsFixtures.app_build_fixture(preview: completed)
+      unfinished = AppBuildsFixtures.preview_fixture([inserted_at: ~U[2021-01-03 00:00:00Z]] ++ preview_attrs)
+      AppBuildsFixtures.app_build_fixture(preview: unfinished, upload_completed: false)
+
+      stub(Storage, :generate_download_url, fn _object_key, _actor, _opts -> "https://mocked-url.com" end)
+
+      # When
+      conn =
+        conn
+        |> Authentication.put_current_user(user)
+        |> get(~p"/api/projects/#{account.name}/#{project.name}/previews/latest?binary_id=#{binary_id}&build_version=1")
+
+      # Then
+      assert json_response(conn, :ok)["preview"]["id"] == completed.id
     end
 
     test "returns nil when binary_id is not found", %{

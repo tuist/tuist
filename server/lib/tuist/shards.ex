@@ -77,6 +77,8 @@ defmodule Tuist.Shards do
         }
       end)
 
+    account = Repo.preload(project, :account).account
+
     attrs = %{
       id: Ecto.UUID.generate(),
       reference: reference,
@@ -88,7 +90,12 @@ defmodule Tuist.Shards do
       test_impact_run_id: test_impact_run_id,
       inserted_at: now,
       storage_target:
-        ShardStorage.select(project, Repo.preload(project, :account).account, Keyword.get(opts, :runner_grant)),
+        ShardStorage.select(
+          project,
+          account,
+          Keyword.get(opts, :runner_grant),
+          Keyword.get(opts, :public_storage, false)
+        ),
       reporting_version:
         if(FeatureFlags.immutable_shard_reports_enabled?(Repo.preload(project, :account)), do: 1, else: 0)
     }
@@ -108,6 +115,13 @@ defmodule Tuist.Shards do
 
     insert_recent_plan!(plan)
     {:ok, plan} = IngestRepo.insert(plan)
+
+    :telemetry.execute(
+      [:tuist, :shards, :plan, :created],
+      %{count: 1},
+      ShardStorage.telemetry_tags(plan.storage_target, account, Keyword.get(opts, :runner_grant))
+    )
+
     if modules != [], do: IngestRepo.insert_all(ShardPlanModule, modules)
     if suites != [], do: IngestRepo.insert_all(ShardPlanTestSuite, suites)
 
@@ -121,19 +135,33 @@ defmodule Tuist.Shards do
   # A plan for an impact run that selected tests distributes the suites with
   # selected tests, priced by those tests' durations, at suite granularity. An
   # impact run that fell back, or that doesn't exist, plans as without one.
+  #
+  # A build system whose plans distribute a selection by module (Mix) sends
+  # only the modules with something to run, so its plan balances them as
+  # without one and keeps the run, and each shard reads the run's skip list.
+  # It keeps a fallback too, whose shards read the run without a skip list.
   defp plan_inputs(project, params) do
     with run_id when is_binary(run_id) <- Map.get(params, :test_impact_run_id),
          {:ok, selection} <- TestImpactAnalysis.Runs.shard_units(project.id, run_id) do
-      units = selection.durations |> Map.keys() |> Enum.sort() |> reject_skipped_suites(project, params)
-      {"suite", units, nil, selection.durations, run_id}
+      case selection do
+        %{granularity: "module"} ->
+          project |> default_plan_inputs(params) |> put_elem(4, run_id)
+
+        %{durations: durations} ->
+          units = durations |> Map.keys() |> Enum.sort() |> reject_skipped_suites(project, params)
+          {"suite", units, nil, durations, run_id}
+      end
     else
-      _ ->
-        granularity = Map.get(params, :granularity, "module")
-        units = resolve_units(project, params, granularity)
-        concurrency = module_concurrency(project, params, granularity, units)
-        timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency))
-        {granularity, units, concurrency, timing_data, nil}
+      _ -> default_plan_inputs(project, params)
     end
+  end
+
+  defp default_plan_inputs(project, params) do
+    granularity = Map.get(params, :granularity, "module")
+    units = resolve_units(project, params, granularity)
+    concurrency = module_concurrency(project, params, granularity, units)
+    timing_data = fetch_timing_data(project, granularity, units, timing_estimate(concurrency))
+    {granularity, units, concurrency, timing_data, nil}
   end
 
   def get_shard_plan(id) do
@@ -209,13 +237,29 @@ defmodule Tuist.Shards do
 
       # Clients replay a completion whose response they lost, for example while the shard store
       # restarts; the store then no longer knows the upload, but the object is there.
-      case Storage.multipart_complete_upload(key, upload_id, parts, actor) do
-        {:error, :multipart_upload_not_found} = error ->
-          if Storage.object_exists?(key, actor), do: :ok, else: error
+      result =
+        case Storage.multipart_complete_upload(key, upload_id, parts, actor) do
+          {:error, :multipart_upload_not_found} = error ->
+            if Storage.object_exists?(key, actor), do: :ok, else: error
 
-        result ->
-          result
-      end
+          result ->
+            result
+        end
+
+      if result == :ok, do: record_upload_completed(project, account, plan_id, opts)
+      result
+    end
+  end
+
+  # Uploads start right after the plan is written, so its age when an artifact
+  # completes bounds that artifact's upload time, comparably across stores.
+  defp record_upload_completed(project, account, plan_id, opts) do
+    with %{storage_target: target, inserted_at: %DateTime{} = inserted_at} <- upload_plan(project.id, plan_id) do
+      :telemetry.execute(
+        [:tuist, :shards, :upload, :completed],
+        %{plan_age: DateTime.diff(DateTime.utc_now(), inserted_at, :millisecond)},
+        ShardStorage.telemetry_tags(target, account, Keyword.get(opts, :runner_grant))
+      )
     end
   end
 
@@ -257,13 +301,13 @@ defmodule Tuist.Shards do
   end
 
   # Uploads start right after the plan is written, before every ClickHouse replica has it. Only
-  # projects that can route to runner-local storage need the plan's target; the rest always use
+  # projects that can route to explicit storage need the plan's target; the rest always use
   # the account's storage.
   defp plan_storage(project, account, plan_id, opts) do
     if ShardStorage.routable?(project) do
-      case storage_target(project.id, plan_id) do
+      case upload_plan(project.id, plan_id) do
         nil -> {:error, :not_found}
-        target -> ShardStorage.resolve_for_request(%{storage_target: target}, account, Keyword.get(opts, :runner_grant))
+        plan -> ShardStorage.resolve_for_request(plan, account, Keyword.get(opts, :runner_grant))
       end
     else
       {:ok, account}
@@ -300,16 +344,15 @@ defmodule Tuist.Shards do
     end
   end
 
-  defp storage_target(project_id, plan_id) do
+  defp upload_plan(project_id, plan_id) do
     with {:ok, plan_id} <- Ecto.UUID.cast(plan_id),
-         %RecentShardPlan{storage_target: target} <-
-           Repo.get_by(RecentShardPlan, plan_id: plan_id, project_id: project_id) do
-      target
+         %RecentShardPlan{} = plan <- Repo.get_by(RecentShardPlan, plan_id: plan_id, project_id: project_id) do
+      plan
     else
       _ ->
         case get_plan_by_id(project_id, plan_id) do
           nil -> nil
-          plan -> plan.storage_target
+          plan -> %{storage_target: plan.storage_target, inserted_at: DateTime.from_naive!(plan.inserted_at, "Etc/UTC")}
         end
     end
   end
@@ -320,7 +363,8 @@ defmodule Tuist.Shards do
   defp shard_download_urls(account, project, %{id: plan_id} = plan, modules, actor) do
     shared_key = artifact_object_key(account, project, plan_id, "shared")
 
-    if plan.storage_target in [nil, ""] and Storage.object_exists?(shared_key, actor) do
+    if (project.build_system == :xcode or plan.storage_target in [nil, ""]) and
+         Storage.object_exists?(shared_key, actor) do
       shared_url = Storage.generate_download_url(shared_key, actor)
 
       module_urls =
@@ -573,7 +617,18 @@ defmodule Tuist.Shards do
   # A shard of a plan for an impact run carries the tests selection skipped
   # within what the shard runs. The catch-all shard runs every suite the
   # other shards don't own, so its list also covers those suites.
+  # A plan that distributes it by module gives every shard the run's whole
+  # skip list, and the run, which the shard reports with its tests.
   defp put_skipped_tests(shard, _project, %ShardPlan{test_impact_run_id: nil}, _shard_index, _opts), do: shard
+
+  defp put_skipped_tests(shard, project, %ShardPlan{granularity: "module"} = plan, _shard_index, _opts) do
+    shard = Map.put(shard, :test_impact_run_id, plan.test_impact_run_id)
+
+    case TestImpactAnalysis.Runs.skipped_tests(project.id, plan.test_impact_run_id) do
+      nil -> shard
+      skipped_tests -> Map.put(shard, :skipped_tests, skipped_tests)
+    end
+  end
 
   defp put_skipped_tests(shard, project, plan, shard_index, opts) do
     plan = preload_assignments(plan, [:test_suites, :modules])

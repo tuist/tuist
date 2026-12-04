@@ -1,0 +1,37 @@
+# Staging-only grants for GitHub Actions deployers. Applied by a person after
+# ci-deployers.yaml, on the staging cluster only:
+#
+#   kubectl apply -f infra/k8s/mgmt/ci-deployers-staging.yaml
+#
+# See infra/k8s/ci-deployers.md.
+# pulse-deployment.yml's `inspect_readers` input runs one read-only RPC in a
+# staging server pod to report the reader enrollment. `pods/exec` into the
+# server runs arbitrary code with its database and keys, so this exists only
+# on staging: the production Pulse deploy calls the same workflow file.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: tuist-ci-pulse-reader-inspection
+  namespace: tuist-staging
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tuist-ci-pulse-reader-inspection
+  namespace: tuist-staging
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: tuist-ci-pulse-reader-inspection
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "github-actions:workflow:pulse-deployment.yml"}

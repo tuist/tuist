@@ -1,0 +1,58 @@
+# Fingerprints of the ARTEX autonomous pentest platform, from the indicator
+# table of Bitrise's incident report (https://bitrise.io/artex-incident-report,
+# Nov 19, 2026). ARTEX labels its scanner traffic as an "authorized pentest"
+# and names SSRF canaries after its numbered tasks (/_i6084_probe_missing).
+# Nobody legitimately sends either to tuist.dev, so a match is an attacker
+# introducing itself.
+#
+# Deliberately left out of this edge rule:
+#   - `norma/0.4`, the web-fetch client of the agent SDK ARTEX is built on.
+#     Other agents built on that SDK send it too, and docs/Markdown are open
+#     to agents on purpose (skip-sbfm-api-paths.yaml), so a challenge would
+#     break legitimate reads. The server logs it as a threat indicator and a
+#     Pulse rule alerts on it instead (infra/helm/k8s-monitoring/
+#     threat-indicator-alert-rules.json).
+#   - Bare "probe" user agents. MCP census bots (`EveryMCP-Probe/1.0`,
+#     `agora-probe/0.1`, `agent-world-probe/... (research; MCP census)`) hit
+#     /mcp every hour; only the exact ARTEX labels below are matched.
+#   - Source addresses: they are reassignable, and the server alerts on them.
+#   - Account and project names (`i871-probe`): the edge cannot tell a name
+#     in a path from a real handle; the server flags them at creation.
+#
+# Log first: this zone is on the Business plan, where custom rules cannot use
+# the `log` action (Enterprise only). The rule is therefore created in
+# `read_only`: the operator reports the proposed create in
+# status.proposedChanges and writes nothing to Cloudflare. Matching traffic
+# is logged and alerted on from the origin side meanwhile (the server's
+# `threat indicator observed` line). Switching `mode: active` in a separate,
+# approved change deploys the challenge. A managed challenge stops scanners
+# but still lets a human through, which matters if Tuist ever contracts a
+# pentest whose tooling uses similar labels; check the test schedule before
+# activating, and move to `block` only after Security Events shows no false
+# positives.
+#
+# Interaction with the SBFM skip rules: those skip only the
+# `http_request_sbfm` phase, so this rule (in http_request_firewall_custom)
+# still evaluates /api/*, /mcp, docs and the other exempt paths. That is
+# intended: no legitimate client on those paths sends these labels.
+# test_skip_sbfm.mjs checks both directions.
+#
+# Regex (`matches`) needs the Business plan, which this zone has. The
+# user-agent alternation is the report's family pattern; Cloudflare's regex
+# engine is Rust's, which accepts the inline `(?i)` flag.
+apiVersion: cloudflare.tuist.dev/v1alpha1
+kind: CloudflareCustomRule
+metadata:
+  name: artex-fingerprints
+spec:
+  zoneId: 4421110085237b867a891bd0a40da106
+  description: "ARTEX pentest-tool fingerprints (self-labelled pentest user agents, task-numbered canary paths)"
+  expression: |-
+    (http.user_agent matches r"(?i)(pentest-probe|authorized-pentest|authorized-security-research|research-readonly|research; read-only; pentest|\(authorized read-only)") or
+    (http.request.uri.path matches r"/_i[0-9]{3,5}_probe_[a-z_]+|/nope-[0-9]{3,5}(/|$)") or
+    (http.host contains "zzq-random-nonexist")
+  action: managed_challenge
+  enabled: true
+  mode: read_only
+  createNewRule: true
+  retainOnDelete: false

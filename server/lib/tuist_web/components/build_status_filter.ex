@@ -57,15 +57,13 @@ defmodule TuistWeb.Components.BuildStatusFilter do
       label={status_label(@status)}
       secondary_text={dgettext("dashboard_builds", "Status:")}
     >
-      <.dropdown_item
+      <.menu_item
         :for={status <- @statuses}
         value={status}
         label={status_label(status)}
         patch={"?#{Query.put(@uri.query, @param, status)}"}
-        data-selected={@status == status}
-      >
-        <:right_icon :if={@status == status}><.check /></:right_icon>
-      </.dropdown_item>
+        selected={@status == status}
+      />
     </.dropdown>
     """
   end

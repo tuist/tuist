@@ -1,8 +1,8 @@
 ---
 {
-  "title": "Yetenekler",
-  "titleTemplate": ":title · Agent tabanlı kodlama · Özellikler · Kılavuzlar · Tuist",
-  "description": "Kodlama ajanlarının proje geçişi gibi yaygın Tuist görevlerini gerçekleştirmek için kullanabileceği önceden hazırlanmış yetenekler."
+  "title": "Beceriler",
+  "titleTemplate": ":title · Ajan tabanlı kodlama · Özellikler · Kılavuzlar · Tuist",
+  "description": "Kodlama ajanlarının proje geçişi gibi yaygın Tuist görevlerini gerçekleştirmek için kullanabileceği önceden hazırlanmış beceriler."
 }
 ---
 
@@ -18,13 +18,13 @@ Kodlama aracınız eklentileri destekliyorsa, <.localized_link href="/guides/fea
 | --- | --- |
 | `migrate` | Mevcut Xcode projelerini, derleme ve çalıştırma doğrulaması, harici bağımlılık eşlemesi ve taşıma kontrol listeleriyle Tuist tarafından oluşturulan çalışma alanlarına taşır. |
 | `generated-projects` | Tuist tarafından oluşturulan çalışma alanlarında günlük çalışmaları yönlendirir: oluşturma, derleme/test komutları ve derlenebilir klasörler. |
-| `fix-flaky-tests` | Tuist test içgörülerinden hata desenlerini analiz ederek, kök nedenleri belirleyerek ve hedefe yönelik düzeltmeler uygulayarak kararsız testleri giderir. |
-| `debug-generated-project` | Senaryoyu yeniden oluşturarak, gerektiğinde Tuist'i kaynaktan derleyerek ve sorunun bir hata, hatalı yapılandırma mı yoksa ekip girdisi gerektiren bir durum mu olduğunu sınıflandırarak Tuist tarafından oluşturulan projelerle ilgili sorunları ayıklar. |
-| `compare-gradle-builds` | Süre gerilemelerini, önbellek değişikliklerini ve görev sonucu farklarını belirlemek için iki Gradle derleme çalışmasını karşılaştırır. Derleme kimlikleri, kontrol paneli URL'leri veya dal adlarıyla çağrılabilir. |
+| `fix-flaky-tests` | Tuist test içgörülerinden hata desenlerini analiz ederek, kök nedenleri belirleyerek ve hedefe yönelik düzeltmeler uygulayarak kararsız testleri çözer. |
+| `debug-generated-project` | Senaryoyu yeniden üreterek, gerektiğinde Tuist'i kaynaktan derleyerek ve sorunun bir hata, yanlış yapılandırma mı yoksa ekip girdisi gerektiren bir durum mu olduğunu sınıflandırarak Tuist tarafından oluşturulan projelerdeki sorunları ayıklar. |
+| `compare-gradle-builds` | Süre gerilemelerini, önbellek değişikliklerini ve görev sonucu farklarını belirlemek için iki Gradle derleme çalışmasını karşılaştırır. Derleme kimlikleri, pano URL'leri veya dal adlarıyla çağrılabilir. |
 
 ## Kurulum {#installation}
 
-Tuist yeteneklerini kurmanın önerilen yolu [`skills`](https://github.com/vercel-labs/skills) CLI'sını kullanmaktır. Kodlama ajanlarınızı otomatik olarak algılar ve `SKILL.md` dosyalarını doğru konuma yerleştirir.
+Tuist yeteneklerini kurmanın önerilen yolu [`skills`](https://github.com/vercel-labs/skills) CLI'dır. Kodlama ajanlarınızı otomatik olarak algılar ve `SKILL.md` dosyalarını doğru konuma yerleştirir.
 
 ### Tüm yetenekleri yükle
 
@@ -48,7 +48,7 @@ npx skills add tuist/agent-skills -a claude-code
 
 ### Genel olarak yükle
 
-Yetenekleri tüm projelerde kullanılabilir kılmak üzere ana dizininize yüklemek için `-g` bayrağını ekleyin:
+Yetenekleri ana dizininize yükleyerek tüm projelerde kullanılabilir hale getirmek için `-g` bayrağını ekleyin:
 
 ```bash
 npx skills add tuist/agent-skills -g
@@ -68,7 +68,7 @@ npx skills add tuist/agent-skills --all -y
 
 ### Manuel kurulum {#manual}
 
-`skills` CLI'sını kullanmamayı tercih ediyorsanız, `SKILL.md` dosyalarını doğrudan indirebilirsiniz. İstediğiniz yetenek için değişkenleri ayarlayın ve ajanınız için `curl` komutunu çalıştırın:
+`skills` CLI'ını kullanmamayı tercih ediyorsanız, `SKILL.md` dosyalarını doğrudan indirebilirsiniz. İstediğiniz yetenek için değişkenleri ayarlayın ve ajanınız için `curl` komutunu çalıştırın:
 
 ```bash
 SKILL_NAME=tuist-migrate          # or tuist-generated-projects

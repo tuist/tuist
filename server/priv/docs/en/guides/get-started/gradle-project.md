@@ -23,9 +23,15 @@ Every section below opens with what's missing today and then walks you through t
 ## Prerequisites
 
 - A Gradle project with a `settings.gradle.kts` (or `settings.gradle`).
-- The <.localized_link href="/guides/install-tuist">Tuist command-line interface</.localized_link>.
+- Gradle 8.12.1 or later. The Tuist CLI is optional when an authorized `TUIST_TOKEN` is supplied to the plugin.
 
 ## Connect the project
+
+For an agent-driven setup, follow <.localized_link href="/guides/get-started#account-and-project">MCP account and project creation</.localized_link> with `build_system: "gradle"`, then call `get_gradle_integration_guide`. It covers repository configuration, separate build credentials, and MCP report verification. With a scoped `TUIST_TOKEN`, this path needs neither browser login nor the Tuist CLI.
+
+The equivalent manual setup is to write `project = "account/project"` in a root `tuist.toml` using the returned handle, then apply the settings plugin below. Set `url` in that file when using a different Tuist server. Keep credentials out of the file.
+
+For interactive setup with the <.localized_link href="/guides/install-tuist">Tuist CLI</.localized_link> instead:
 
 From the root of the Gradle project, run `tuist init`. Choose **Integrate a Gradle project**, then authenticate in the browser and pick the account that should own the project.
 
@@ -33,7 +39,7 @@ From the root of the Gradle project, run `tuist init`. Choose **Integrate a Grad
 tuist init
 ```
 
-If you're driving this from a coding agent or a script, run `tuist auth login` first (the browser flow waits for you to press Enter), then use the non-interactive form:
+When choosing CLI setup instead of MCP, authenticate the CLI first, then use the non-interactive form:
 
 ```bash
 tuist init --build-system gradle --name <project-handle> --account <account>
@@ -86,6 +92,22 @@ tuist {
     }
 }
 ```
+
+## Code coverage
+
+JaCoCo writes a coverage report per test task and per machine. Nothing combines the reports of a commit's CI jobs or shows whether a branch's coverage went up or down.
+
+The plugin can measure your JVM and Android unit tests with JaCoCo and upload the coverage with each test run. Tuist folds a commit's runs, shards included, into one figure. Turn it on in the `tuist` extension in `settings.gradle.kts`:
+
+```kotlin
+tuist {
+    coverage {
+        enabled = true
+    }
+}
+```
+
+Open **Code Coverage** on the dashboard to see it per commit and per file. See <.localized_link href="/guides/features/test-code-coverage/gradle">Gradle code coverage</.localized_link> for completing a commit on CI and Robolectric setup.
 
 ## Bundle insights
 

@@ -56,11 +56,19 @@ const (
 	// would let only the first guest on a host ever open a session.
 	// Apple's SLA caps N at 2.
 	DashboardVNCRelayPort = 5900
+
+	// SandboxPortRelayPort is where tart-kubelet takes ticketed macOS sandbox
+	// port forwards (infra/tart-kubelet/macos-sandboxes.md) when the fleet
+	// turns them on (--sandbox-port-relay). It is one per host, unlike the VNC
+	// relay, because one listener serves every guest's tickets.
+	SandboxPortRelayPort = 5910
 )
 
 // ScalewayAppleSiliconMachineReconciler reconciles ScalewayAppleSiliconMachine objects.
 type ScalewayAppleSiliconMachineReconciler struct {
 	client.Client
+	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
+	credentialRepush        credentialRepush
 	APIReader               client.Reader
 	ProcessorDeploymentName string
 	Scheme                  *runtime.Scheme
@@ -547,13 +555,13 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
 
-		identity, err := r.CredentialsManager.EnsureNodeIdentity(ctx, machine.Name, "")
+		identity, err := r.CredentialsManager.EnsureTartKubeletIdentity(ctx, machine.Name, machineNodeLabels(machine)["tuist.dev/fleet"])
 		if err != nil {
 			conditions.MarkFalse(machine, BootstrappedCondition, "NodeIdentityUnavailable",
 				clusterv1.ConditionSeverityWarning, "%v", err)
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
-		kubeconfigYAML, err := r.Kubeconfig.Render(ctx, machine.Name, identity.Token, identity.CA)
+		kubeconfigYAML, err := r.Kubeconfig.RenderTartKubelet(ctx, machine.Name, identity.Token, identity.CA)
 		if err != nil {
 			conditions.MarkFalse(machine, BootstrappedCondition, "KubeconfigUnavailable",
 				clusterv1.ConditionSeverityWarning, "%v", err)
@@ -698,12 +706,22 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 		clearUpdateFailure(machine, reason, logger, r.Recorder)
 		terminalFailure = false
 	}
-	if configDrift && !terminalFailure {
+	// A host whose Node has been quiet long enough for its token to have
+	// expired gets a fresh one through the same push (credentialRepush).
+	credentialStale := false
+	if !configDrift && !terminalFailure {
+		stale, err := r.credentialRepush.due(ctx, r.Client, machine.Name, r.CredentialsManager.CredentialTTL(), time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		credentialStale = stale
+	}
+	if (configDrift || credentialStale) && !terminalFailure {
 		ip := machineIP(machine)
 		if ip == "" {
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
-		identity, err := r.CredentialsManager.EnsureNodeIdentity(ctx, machine.Name, "")
+		identity, err := r.CredentialsManager.EnsureTartKubeletIdentity(ctx, machine.Name, machineNodeLabels(machine)["tuist.dev/fleet"])
 		if err != nil {
 			recordUpdateFailure(machine, fmt.Errorf("ensure node identity: %w", err), r.TartKubeletMaxUpdateAttempts, desiredHostConfigHash, logger, r.Recorder)
 			if machine.Status.FailureReason != nil {
@@ -711,7 +729,7 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 			}
 			return ctrl.Result{RequeueAfter: 30 * time.Second}, nil
 		}
-		kubeconfigYAML, err := r.Kubeconfig.Render(ctx, machine.Name, identity.Token, identity.CA)
+		kubeconfigYAML, err := r.Kubeconfig.RenderTartKubelet(ctx, machine.Name, identity.Token, identity.CA)
 		if err != nil {
 			recordUpdateFailure(machine, fmt.Errorf("render kubeconfig: %w", err), r.TartKubeletMaxUpdateAttempts, desiredHostConfigHash, logger, r.Recorder)
 			if machine.Status.FailureReason != nil {
@@ -810,6 +828,11 @@ func (r *ScalewayAppleSiliconMachineReconciler) reconcileNormal(
 		machine.Status.TartKubeletBinarySHA = r.TartKubeletBinarySHA
 		machine.Status.HostConfigHash = desiredHostConfigHash
 		machine.Status.TartKubeletUpdateAttempts = 0
+		r.credentialRepush.pushed(machine.Name, time.Now())
+		if credentialStale {
+			r.Recorder.Eventf(machine, corev1.EventTypeNormal, "CredentialRepushed",
+				"Pushed a fresh kubeconfig: the Node had not heartbeat for half the token lifetime")
+		}
 		r.Recorder.Eventf(machine, corev1.EventTypeNormal, "AgentRolled",
 			"Rolled tart-kubelet to %s", r.TartKubeletBinarySHA)
 		logger.Info("rolled new tart-kubelet", "host", ip, "sha", r.TartKubeletBinarySHA,

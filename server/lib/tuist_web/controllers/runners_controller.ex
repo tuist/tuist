@@ -46,6 +46,7 @@ defmodule TuistWeb.RunnersController do
           Map.get(dispatched, :fleet_site),
           Map.get(dispatched, :cache_signing_grant)
         )
+        |> put_xcode_version(Map.get(dispatched, :xcode_version))
         |> Map.merge(setup_info_fields(credential, account, Map.get(dispatched, :runner_name)))
 
       json(conn, response)
@@ -111,7 +112,8 @@ defmodule TuistWeb.RunnersController do
 
       GET /api/internal/runners/desired_replicas?fleet=<name>
       → 200 { fleet, claimed, occupied, queued, withheld,
-              p95_concurrent_last_hour, learned_warm_floor, hours_with_jobs }
+              p95_concurrent_last_hour, learned_warm_floor, hours_with_jobs,
+              cold_jobs }
 
   Authentication: same SA-token + TokenReview path as the dispatch
   endpoint. Anyone with a valid in-cluster SA token can read —
@@ -209,6 +211,13 @@ defmodule TuistWeb.RunnersController do
     end
   end
 
+  # The macOS guest selects this Xcode before the runner starts
+  # (`infra/runner-image/select-xcode.sh`); absent, it keeps its image's.
+  defp put_xcode_version(response, version) when is_binary(version) and version != "",
+    do: Map.put(response, :xcode_version, version)
+
+  defp put_xcode_version(response, _version), do: response
+
   # The VM branches on which of these two key sets it receives, so the
   # response stays a single shape per provider rather than a discriminator
   # the poll script would have to read before it knows what else to expect.
@@ -264,9 +273,18 @@ defmodule TuistWeb.RunnersController do
   # The guest's `sw_vers -productVersion`, which the macOS poll script sends
   # so the runner can be named after it. Anything that is not a dotted
   # version is dropped rather than put in a name customers read.
-  defp guest(%{"os_version" => os_version}) when is_binary(os_version) do
-    if os_version =~ ~r/\A\d{1,3}(\.\d{1,3}){0,2}\z/, do: %{os_version: os_version}, else: %{}
-  end
+  # `execution_grant`: the Linux poller's runner asks for its cache-signing grant
+  # once GitHub has said which job it runs, so dispatch stages none.
+  defp guest(params) do
+    os_version =
+      case params do
+        %{"os_version" => version} when is_binary(version) ->
+          if version =~ ~r/\A\d{1,3}(\.\d{1,3}){0,2}\z/, do: %{os_version: version}, else: %{}
 
-  defp guest(_params), do: %{}
+        _ ->
+          %{}
+      end
+
+    if params["execution_grant"] == true, do: Map.put(os_version, :execution_grant, true), else: os_version
+  end
 end

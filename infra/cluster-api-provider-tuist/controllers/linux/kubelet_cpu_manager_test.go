@@ -16,8 +16,9 @@ import (
 // the static policy, and only switch a node that has no checkpoint or already
 // runs static.
 func TestKubeletCPUManagerSetup(t *testing.T) {
-	sharedConfig := kubeletConfigContent("10.96.0.10", kubeletClientCAPath, "v1.34", false)
-	staticConfig := kubeletConfigContent("10.96.0.10", kubeletClientCAPath, "v1.34", true)
+	opts := linuxCloudInitOptions{ClusterDNS: "10.96.0.10", ClusterCAPEM: []byte("test-ca"), K8sMinor: "v1.34", KataRuntime: true}
+	sharedConfig := opts.kubeletConfig(opts.ClusterDNS, false)
+	staticConfig := opts.kubeletConfig(opts.ClusterDNS, true)
 	for _, tc := range []struct {
 		name       string
 		checkpoint string
@@ -58,7 +59,7 @@ func TestKubeletCPUManagerSetup(t *testing.T) {
 				"/var/lib/kubelet", kubeletDir,
 				"/sys/devices/system/cpu", filepath.Join(dir, "cpu"),
 			)
-			script := hostPaths.Replace(kubeletCPUManagerSetup("", sharedConfig))
+			script := hostPaths.Replace(kubeletCPUSetupFor("", opts))
 			cmd := exec.Command("/bin/bash", "-s")
 			cmd.Stdin = strings.NewReader(script)
 			cmd.Env = append(os.Environ(), "PATH="+dir+":/usr/bin:/bin", "TEST_DIR="+dir)
@@ -70,6 +71,16 @@ func TestKubeletCPUManagerSetup(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			var parsed struct {
+				High int `json:"imageGCHighThresholdPercent"`
+				Low  int `json:"imageGCLowThresholdPercent"`
+			}
+			if err := yaml.Unmarshal(config, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			if parsed.High != 70 || parsed.Low != 65 {
+				t.Fatalf("CPU policy setup lost runner image GC: high=%d low=%d", parsed.High, parsed.Low)
+			}
 			systemctl, _ := os.ReadFile(filepath.Join(dir, "systemctl.log"))
 			if !tc.wantStatic {
 				if string(config) != hostPaths.Replace(sharedConfig) {
@@ -80,9 +91,10 @@ func TestKubeletCPUManagerSetup(t *testing.T) {
 				}
 				return
 			}
-			want := strings.Replace(staticConfig, reservedSystemCPUsPlaceholder, "0,16", 1)
-			if string(config) != want {
-				t.Fatalf("config = %q, want %q", config, want)
+			// Only cpu0 is reserved, so cpu16 stays allocatable in the
+			// shared pool; system.slice still gets the whole core.
+			if string(config) != staticConfig || !strings.Contains(staticConfig, `reservedSystemCPUs: "0"`+"\n") {
+				t.Fatalf("config = %q, want %q", config, staticConfig)
 			}
 			if got := strings.TrimSpace(string(systemctl)); got != "set-property system.slice AllowedCPUs=0,16" {
 				t.Fatalf("systemctl = %q", got)
@@ -122,6 +134,10 @@ func TestKubeletConfigPodLevelResourceManagers(t *testing.T) {
 		podLevel := gate && parsed.CPUManagerPolicy == "static" && parsed.TopologyManagerScope == "pod" && parsed.TopologyManagerPolicy == "best-effort"
 		if gate != tc.podLevel || podLevel != tc.podLevel {
 			t.Fatalf("%s kata=%v: gate=%v cpuManager=%q topology=%q/%q, want pod-level=%v", tc.minor, tc.kata, gate, parsed.CPUManagerPolicy, parsed.TopologyManagerPolicy, parsed.TopologyManagerScope, tc.podLevel)
+		}
+		// Pod-level status would count the Kata overhead twice in the scheduler.
+		if inPlace, set := parsed.FeatureGates["InPlacePodLevelResourcesVerticalScaling"]; set != tc.podLevel || inPlace {
+			t.Fatalf("%s kata=%v: InPlacePodLevelResourcesVerticalScaling set=%v value=%v, want set=%v and false", tc.minor, tc.kata, set, inPlace, tc.podLevel)
 		}
 		if (parsed.MemoryReservationPolicy == "TieredReservation") != tc.tiers || (!tc.tiers && parsed.MemoryReservationPolicy != "") {
 			t.Fatalf("%s kata=%v: memoryReservationPolicy=%q", tc.minor, tc.kata, parsed.MemoryReservationPolicy)

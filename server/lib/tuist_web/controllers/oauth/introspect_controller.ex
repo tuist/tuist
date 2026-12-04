@@ -8,13 +8,26 @@ defmodule TuistWeb.Oauth.IntrospectController do
   alias Tuist.Kura.SelfHostedClients
   alias Tuist.OAuth.Introspection
 
-  def introspect(%Plug.Conn{} = conn, _params) do
+  # Self-hosted credentials are `cache_…` IDs, which Boruta's introspection
+  # schema rejects for not being UUIDs, so they are verified before Boruta
+  # parses the request.
+  def introspect(%Plug.Conn{} = conn, %{"client_id" => client_id} = params) when is_binary(client_id) do
+    if dedicated_kura_client?(client_id) do
+      introspect_with_boruta(conn)
+    else
+      introspect_self_hosted(conn, params)
+    end
+  end
+
+  def introspect(%Plug.Conn{} = conn, _params), do: introspect_with_boruta(conn)
+
+  defp introspect_with_boruta(conn) do
     case Request.introspect_request(conn) do
       {:ok, request} ->
         if dedicated_kura_client?(request.client_id) do
           introspect_control_plane(conn, request)
         else
-          introspect_self_hosted(conn, request)
+          invalid_client(conn)
         end
 
       {:error, %Error{} = error} ->
@@ -40,14 +53,21 @@ defmodule TuistWeb.Oauth.IntrospectController do
   # Customer self-hosted node: verify the tenant-scoped credential and constrain
   # the response to the credential's account, so a node can only introspect its
   # own tenant's tokens.
-  defp introspect_self_hosted(conn, request) do
-    case SelfHostedClients.verify(request.client_id, conn.params["client_secret"]) do
+  defp introspect_self_hosted(conn, %{"client_id" => client_id, "client_secret" => client_secret, "token" => token})
+       when is_binary(token) do
+    case SelfHostedClients.verify(client_id, client_secret) do
       {:ok, account} ->
-        respond_introspection(conn, Introspection.token_response(request.token, account))
+        respond_introspection(conn, Introspection.token_response(token, account))
 
       :error ->
         invalid_client(conn)
     end
+  end
+
+  defp introspect_self_hosted(conn, _params) do
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: "invalid_request", error_description: "client_id, client_secret and token are required."})
   end
 
   defp respond_introspection(conn, response) do

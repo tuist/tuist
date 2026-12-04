@@ -67,7 +67,7 @@ func (f *fakeAgent) serve(t *testing.T, c net.Conn) {
 	}
 	switch req.Op {
 	case "ping":
-		write(response{Type: "pong", UptimeS: 12.5, AgentVersion: "test"})
+		write(response{Type: "pong", UptimeS: 12.5, AgentVersion: "test", ProtocolVersion: 1})
 	case "set_time", "configure", "write_file", "kill":
 		write(response{Type: "ok"})
 	case "exec":
@@ -94,7 +94,7 @@ func TestSimpleRequests(t *testing.T) {
 	c := newClient(t, f)
 	ctx := context.Background()
 	pong, err := c.Ping(ctx)
-	if err != nil || pong.UptimeS != 12.5 || pong.AgentVersion != "test" {
+	if err != nil || pong.UptimeS != 12.5 || pong.AgentVersion != "test" || pong.ProtocolVersion != 1 {
 		t.Fatalf("ping: %+v %v", pong, err)
 	}
 	now := time.Unix(1757000000, 0)
@@ -275,6 +275,37 @@ func TestWaitReadyRetriesUntilAgentAnswers(t *testing.T) {
 	defer mu.Unlock()
 	if attempts != 3 {
 		t.Fatalf("attempts %d", attempts)
+	}
+}
+
+// A guest whose every answer comes later than the first ping's budget, as
+// one restored onto a congested disk, must still be found ready.
+func TestWaitReadyWaitsForAnAgentSlowerThanOnePing(t *testing.T) {
+	readyAttemptTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { readyAttemptTimeout = 2 * time.Second })
+	c := NewClient(func(ctx context.Context) (net.Conn, error) {
+		client, server := net.Pipe()
+		go func() {
+			time.Sleep(120 * time.Millisecond)
+			(&fakeAgent{}).serve(t, server)
+		}()
+		if err := Handshake(ctx, client, 5000); err != nil {
+			client.Close()
+			return nil, err
+		}
+		return client, nil
+	})
+	var pings []PingAttempt
+	pong, err := WaitReadyObserved(context.Background(), c, 2*time.Second, func(a PingAttempt) { pings = append(pings, a) })
+	if err != nil || pong.AgentVersion != "test" {
+		t.Fatalf("wait ready: %+v %v", pong, err)
+	}
+	// 50 ms and 100 ms run out before the 120 ms answer; 200 ms gets it.
+	if len(pings) != 3 || pings[0].Err == nil || pings[1].Err == nil || pings[2].Err != nil {
+		t.Fatalf("pings: %+v", pings)
+	}
+	if pings[1].Budget != 100*time.Millisecond || pings[2].Budget != 200*time.Millisecond || pings[2].At < pings[1].At+pings[1].Duration {
+		t.Fatalf("pings did not double their budget in order: %+v", pings)
 	}
 }
 

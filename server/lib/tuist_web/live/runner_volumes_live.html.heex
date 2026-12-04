@@ -180,15 +180,13 @@
             label={sort_label(@sort_by)}
             secondary_text={dgettext("dashboard_runners", "Sort by:")}
           >
-            <.dropdown_item
+            <.menu_item
               :for={{column, label} <- sort_options()}
               value={column}
               label={label}
               patch={sort_patch(assigns, column)}
-              data-selected={@sort_by == column}
-            >
-              <:right_icon :if={@sort_by == column}><.check /></:right_icon>
-            </.dropdown_item>
+              selected={@sort_by == column}
+            />
           </.dropdown>
         </div>
         <.table
@@ -645,7 +643,7 @@
     on_dismiss="cancel"
   >
     <:trigger><span hidden></span></:trigger>
-    <.line_divider />
+    <.content_divider />
     <:footer>
       <.modal_footer>
         <:action>

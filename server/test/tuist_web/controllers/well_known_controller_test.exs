@@ -31,7 +31,7 @@ defmodule TuistWeb.WellKnownControllerTest do
         assert json_response(response, 200) == %{
                  "network_trusted_report_publishing" => reporting,
                  "network_trusted_cache_access" => cache,
-                 "guild_oauth_client_id" => Clients.guild_client_id()
+                 "luft_oauth_client_id" => Clients.luft_client_id()
                }
 
         assert get_resp_header(response, "cache-control") == ["no-store"]
@@ -254,6 +254,22 @@ defmodule TuistWeb.WellKnownControllerTest do
     end
   end
 
+  describe "GET /.well-known/struo" do
+    test "advertises the same event service as legacy Once discovery", %{conn: conn} do
+      stub(System, :get_env, fn
+        "TUIST_ONCE_EVENTS_ENDPOINTS" -> "grpcs://ingest-eu.tuist.dev, grpcs://ingest-us.tuist.dev"
+        name -> System.get_env(name)
+      end)
+
+      expected = %{"events" => ["grpcs://ingest-eu.tuist.dev", "grpcs://ingest-us.tuist.dev"]}
+
+      for path <- ["/.well-known/struo", "/.well-known/once"] do
+        response = conn |> put_req_header("accept", "application/json") |> get(path)
+        assert json_response(response, 200) == expected
+      end
+    end
+  end
+
   describe "GET /.well-known/mcp/server-card.json" do
     test "returns the MCP server card", %{conn: conn} do
       conn = get(conn, "/.well-known/mcp/server-card.json")
@@ -269,7 +285,7 @@ defmodule TuistWeb.WellKnownControllerTest do
       assert response["protocolVersion"] == "2026-07-28"
       assert response["serverInfo"]["name"] == server.name
       assert response["serverInfo"]["version"] == server.version
-      assert response["serverInfo"]["version"] == "1.72.0"
+      assert response["serverInfo"]["version"] == "1.94.0"
       assert response["serverInfo"]["title"] == "Tuist"
       assert response["transport"]["type"] == "streamable-http"
       assert response["transport"]["endpoint"] == "/mcp"
@@ -518,6 +534,39 @@ defmodule TuistWeb.WellKnownControllerTest do
       assert "D9:94:6C:7F:C9:CA:86:91:38:26:7C:21:BC:C9:92:10:91:DB:A7:31:C5:AE:8E:05:30:89:5B:11:94:CF:E2:2D" in link[
                "target"
              ]["sha256_cert_fingerprints"]
+    end
+  end
+
+  describe "GET /.well-known/sso-client-jwks.json and /.well-known/sso-client-certificates/:kid" do
+    test "publishes every SSO signing key and serves each key's certificate", %{conn: conn} do
+      signing_key = X509.PrivateKey.new_rsa(2048)
+      next_key = X509.PrivateKey.new_rsa(2048)
+
+      stub(Environment, :sso_client_assertion_private_keys, fn ->
+        X509.PrivateKey.to_pem(signing_key) <> X509.PrivateKey.to_pem(next_key)
+      end)
+
+      %{"keys" => [signing_jwk, next_jwk]} = conn |> get("/.well-known/sso-client-jwks.json") |> json_response(200)
+
+      assert Enum.all?([signing_jwk, next_jwk], &(not Map.has_key?(&1, "d")))
+
+      certificate_conn = get(conn, "/.well-known/sso-client-certificates/#{next_jwk["kid"]}.pem")
+
+      assert response(certificate_conn, 200) =~ "-----BEGIN CERTIFICATE-----"
+
+      assert get_resp_header(certificate_conn, "content-disposition") == [
+               ~s(attachment; filename="tuist-sso-client-#{String.slice(next_jwk["kid"], 0, 8)}.pem")
+             ]
+
+      certificate = X509.Certificate.from_pem!(certificate_conn.resp_body)
+      assert X509.Certificate.public_key(certificate) == X509.PublicKey.derive(next_key)
+    end
+
+    test "returns not found for an unpublished key", %{conn: conn} do
+      stub(Environment, :sso_client_assertion_private_keys, fn -> nil end)
+
+      assert conn |> get("/.well-known/sso-client-jwks.json") |> json_response(200) == %{"keys" => []}
+      assert conn |> get("/.well-known/sso-client-certificates/unknown.pem") |> json_response(404)
     end
   end
 end

@@ -60,7 +60,7 @@ class BuildEnvironmentMetadataIntegrationTest {
             """.trimIndent())
             File(directory, "build.gradle").writeText("tasks.register('hello')")
             fun run(workers: Int): Pair<String, JsonObject> {
-                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withGradleVersion(version)
+                val result = GradleRunner.create().withProjectDir(directory).withPluginClasspath().withTestedGradleVersion(version)
                     .withEnvironment(System.getenv().filterKeys { it !in setOf("TUIST_URL", "TUIST_CACHE_ENDPOINT") } + ("TUIST_TOKEN" to "test-only"))
                     .withArguments("hello", "--configuration-cache", "--max-workers=$workers", "--no-watch-fs", "--stacktrace")
                     .build()

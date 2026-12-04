@@ -19,17 +19,15 @@ defmodule Tuist.Projects.Project do
   }
 
   schema "projects" do
-    # Legacy project token: only its SHA-256 digest is stored, see
-    # `Tuist.Tokens.legacy_token_hash/1`. New tokens are `ProjectToken`s.
-    field :token, :string, virtual: true
-    field :token_hash, :binary
-    field :legacy_token_last_used_at, :utc_datetime
     field :name, :string
     field :visibility, Ecto.Enum, values: [private: 0, public: 1], default: :private
     field :default_branch, :string, default: "main"
     field :vcs_comments_enabled, :boolean, default: true
     field :last_interacted_at, :naive_datetime, virtual: true
     field :default_previews_visibility, Ecto.Enum, values: [private: 0, public: 1], default: :private
+    # How often the connected repository's ready Mac snapshot is rebuilt on
+    # its own (`Tuist.Sandboxes.ClaudeCodeSnapshots`); nil: never.
+    field :sandbox_prebuild_interval_hours, :integer
     field :slack_channel_id, :string
     field :slack_channel_name, :string
     field :slack_webhook_url, Binary
@@ -83,7 +81,6 @@ defmodule Tuist.Projects.Project do
   def create_changeset(project \\ %__MODULE__{}, attrs) do
     project
     |> cast(attrs, [
-      :token,
       :account_id,
       :name,
       :created_at,
@@ -93,13 +90,6 @@ defmodule Tuist.Projects.Project do
     ])
     |> validate_inclusion(:visibility, [:private, :public])
     |> validate_required([:account_id, :name])
-    |> then(fn changeset ->
-      case get_change(changeset, :token) do
-        nil -> changeset
-        token -> put_change(changeset, :token_hash, Tuist.Tokens.legacy_token_hash(token))
-      end
-    end)
-    |> unique_constraint(:token_hash, name: "projects_token_hash_index")
     |> validate_name()
     |> validate_inclusion(:default_previews_visibility, [:private, :public])
     |> validate_inclusion(:build_system, [:xcode, :gradle, :bazel, :once, :mix, :cargo])
@@ -132,7 +122,8 @@ defmodule Tuist.Projects.Project do
       :build_system,
       :bundle_size_approval_policy,
       :git_history_window_days,
-      :git_history_window_commits
+      :git_history_window_commits,
+      :sandbox_prebuild_interval_hours
     ])
     |> validate_required([:vcs_comments_enabled])
     |> update_change(:report_bundle_tag, fn
@@ -151,7 +142,14 @@ defmodule Tuist.Projects.Project do
     |> validate_inclusion(:default_previews_visibility, [:private, :public])
     |> validate_inclusion(:build_system, [:xcode, :gradle, :bazel, :once, :mix, :cargo])
     |> validate_inclusion(:bundle_size_approval_policy, [:everyone, :selected])
+    |> validate_inclusion(:sandbox_prebuild_interval_hours, sandbox_prebuild_intervals())
   end
+
+  @doc """
+  The rebuild schedules a project can pick for its repository's ready Mac
+  snapshot, in hours.
+  """
+  def sandbox_prebuild_intervals, do: [6, 24, 168]
 
   # Kept separate from `update_changeset/2` so the storage key is never cast
   # from user-controlled params; the context is the only writer of this field.

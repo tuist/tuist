@@ -506,6 +506,27 @@ defmodule Tuist.Runners.WorkflowJobsTest do
       assert row.conclusion == "success"
     end
 
+    test "stores workflow, job, and branch names longer than 255 characters" do
+      # GitHub sends the run name as `workflow_name`; one built from a pull
+      # request title and commit message can run to hundreds of characters.
+      account = account_fixture()
+      workflow_name = "Merge queue: " <> String.duplicate("Describe the change in detail. ", 15)
+      job_name = String.duplicate("Test Shard ", 30)
+      head_branch = "gh-readonly-queue/main/" <> String.duplicate("a", 300)
+
+      attrs =
+        account
+        |> attrs(910_099)
+        |> Map.merge(%{workflow_name: workflow_name, job_name: job_name, head_branch: head_branch})
+
+      assert :ok = WorkflowJobs.record_completed(attrs, "skipped", DateTime.utc_now())
+
+      row = get_row!(910_099)
+      assert row.workflow_name == workflow_name
+      assert row.job_name == job_name
+      assert row.head_branch == head_branch
+    end
+
     test "maps a cancelled conclusion to the cancelled status" do
       account = account_fixture()
 
@@ -658,36 +679,6 @@ defmodule Tuist.Runners.WorkflowJobsTest do
     end
   end
 
-  describe "move_queued/3" do
-    test "moves only the fleet's queued rows enqueued before the cutoff" do
-      account = account_fixture()
-      now = DateTime.utc_now()
-      cutoff = DateTime.add(now, -120, :second)
-
-      :ok =
-        WorkflowJobs.upsert_queued(attrs(account, 910_401, fleet: "site", enqueued_at: DateTime.add(now, -300, :second)))
-
-      :ok =
-        WorkflowJobs.upsert_queued(attrs(account, 910_402, fleet: "site", enqueued_at: DateTime.add(now, -30, :second)))
-
-      :ok =
-        WorkflowJobs.upsert_queued(attrs(account, 910_403, fleet: "site", enqueued_at: DateTime.add(now, -300, :second)))
-
-      :ok =
-        WorkflowJobs.upsert_queued(attrs(account, 910_404, fleet: "other", enqueued_at: DateTime.add(now, -300, :second)))
-
-      :ok = WorkflowJobs.transition_claimed(910_403, "site-pod", now)
-
-      assert WorkflowJobs.move_queued("site", "rented", cutoff) == 1
-
-      assert get_row!(910_401).fleet_name == "rented"
-      assert get_row!(910_401).status == "queued"
-      assert get_row!(910_402).fleet_name == "site"
-      assert get_row!(910_403).fleet_name == "site"
-      assert get_row!(910_404).fleet_name == "other"
-    end
-  end
-
   describe "pick_queued_top_k/6" do
     test "returns queued candidates in (enqueued_at, workflow_job_id) order with the CH candidate shape" do
       account = account_fixture()
@@ -813,6 +804,43 @@ defmodule Tuist.Runners.WorkflowJobsTest do
       assert %{"fleet-a" => %{count: 3, by_account: by_account}} = stats
       assert DateTime.compare(Map.fetch!(by_account, account.id), oldest) == :eq
       assert DateTime.compare(Map.fetch!(by_account, other_account.id), newer) == :eq
+    end
+  end
+
+  describe "hold_dispatch/2" do
+    test "keeps a parked job out of dispatch and every queue count until its hold lapses or is released" do
+      account = account_fixture()
+      other_account = account_fixture()
+      now = DateTime.utc_now()
+      floor = DateTime.add(now, -7 * 86_400, :second)
+      oldest = DateTime.add(now, -3600, :second)
+
+      :ok = WorkflowJobs.upsert_queued(attrs(account, 910_300, enqueued_at: oldest))
+      :ok = WorkflowJobs.upsert_queued(attrs(account, 910_301, enqueued_at: DateTime.add(now, -60, :second)))
+      :ok = WorkflowJobs.upsert_queued(attrs(other_account, 910_302, enqueued_at: DateTime.add(now, -1800, :second)))
+      :ok = WorkflowJobs.upsert_queued(attrs(account, 910_303))
+      :ok = WorkflowJobs.transition_claimed(910_303, "pod-1", now)
+
+      assert :ok = WorkflowJobs.hold_dispatch(910_300, DateTime.add(now, 1800, :second))
+      # A hold that already lapsed parks nothing.
+      assert :ok = WorkflowJobs.hold_dispatch(910_302, DateTime.add(now, -1, :second))
+      # Only a queued row can be parked.
+      assert :noop = WorkflowJobs.hold_dispatch(910_303, DateTime.add(now, 1800, :second))
+
+      assert {:ok, candidates} = WorkflowJobs.pick_queued_top_k("fleet-a", [], [], [], 20, floor)
+      assert Enum.map(candidates, & &1.workflow_job_id) == [910_302, 910_301]
+      assert WorkflowJobs.queued_count_by_fleet("fleet-a", floor) == 2
+      assert WorkflowJobs.queued_count_by_fleet_and_account("fleet-a", floor) == %{account.id => 1, other_account.id => 1}
+
+      assert %{"fleet-a" => %{count: 2, by_account: by_account}} = WorkflowJobs.queue_stats_by_fleet(floor)
+      assert DateTime.compare(Map.fetch!(by_account, account.id), DateTime.add(now, -60, :second)) == :eq
+
+      # Another account's holds are not released.
+      assert WorkflowJobs.release_dispatch_holds(account.id) == 1
+
+      assert {:ok, [%{workflow_job_id: 910_300} | _]} = WorkflowJobs.pick_queued_top_k("fleet-a", [], [], [], 20, floor)
+      assert WorkflowJobs.queued_count_by_fleet("fleet-a", floor) == 3
+      assert get_row!(910_302).dispatch_held_until
     end
   end
 

@@ -196,6 +196,43 @@ defmodule Tuist.KeyValueStoreTest do
     end
   end
 
+  describe "put_new/3" do
+    test "stores only when the key is empty and returns the value the key holds" do
+      stub(Tuist.Environment, :redis_url, fn -> "redis://localhost:6379" end)
+      stored_first = :erlang.term_to_binary("first")
+
+      expect(Redix, :transaction_pipeline, fn _conn,
+                                              [
+                                                ["SET", "redis-new_key", value, "NX", "EX", 90],
+                                                ["GET", "redis-new_key"]
+                                              ],
+                                              _opts ->
+        assert :erlang.binary_to_term(value) == "second"
+        # Another instance stored first, so SET NX did nothing.
+        {:ok, [nil, stored_first]}
+      end)
+
+      assert KeyValueStore.put_new([:redis, "new_key"], "second",
+               ttl: to_timeout(second: 90),
+               persist_across_deployments: true
+             ) == {:ok, "first"}
+    end
+
+    test "returns an error instead of falling back to a local cache" do
+      stub(Tuist.Environment, :redis_url, fn -> "redis://localhost:6379" end)
+
+      expect(Redix, :transaction_pipeline, fn _conn, _commands, _opts ->
+        {:error, %Redix.ConnectionError{reason: :closed}}
+      end)
+
+      assert {:error, %Redix.ConnectionError{}} =
+               KeyValueStore.put_new([:redis, "down"], "value", persist_across_deployments: true)
+
+      assert KeyValueStore.get([:redis, "down"]) == nil
+      assert KeyValueStore.put_new([:redis, "down"], "value") == {:error, :redis_not_configured}
+    end
+  end
+
   describe "get_or_update/3" do
     for locking <- [true, false] do
       @locking locking

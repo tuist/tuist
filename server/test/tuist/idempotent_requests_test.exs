@@ -80,6 +80,32 @@ defmodule Tuist.IdempotentRequestsTest do
     assert {:ok, :created} = IdempotentRequests.run("test_run", 1, request_id, fn -> {:ok, :created} end)
   end
 
+  test "keeps the claim when the creation raises or fails after recording its result" do
+    raising_id = UUIDv7.generate()
+    failing_id = UUIDv7.generate()
+
+    assert_raise RuntimeError, fn ->
+      IdempotentRequests.run("command_event", 1, raising_id, fn record ->
+        record.(%{id: 1})
+        raise "boom"
+      end)
+    end
+
+    assert {:error, :unavailable} =
+             IdempotentRequests.run("command_event", 1, failing_id, fn record ->
+               record.(%{id: 2})
+               {:error, :unavailable}
+             end)
+
+    assert {:replayed, %{id: 1}} =
+             IdempotentRequests.run("command_event", 1, raising_id, counting_create({:ok, %{id: 3}}))
+
+    assert {:replayed, %{id: 2}} =
+             IdempotentRequests.run("command_event", 1, failing_id, counting_create({:ok, %{id: 4}}))
+
+    refute_received :created
+  end
+
   test "reports a claim still being processed once the wait runs out" do
     request_id = UUIDv7.generate()
     insert_claim(%{project_id: 1, request_id: request_id})
@@ -92,26 +118,23 @@ defmodule Tuist.IdempotentRequestsTest do
 
   test "waits for a claim being processed and replays its result" do
     request_id = UUIDv7.generate()
-    test_pid = self()
+    insert_claim(%{project_id: 1, request_id: request_id})
 
-    first =
-      Task.async(fn ->
-        IdempotentRequests.run("test_run", 1, request_id, fn ->
-          send(test_pid, {:claimed, self()})
+    # The duplicate reads the claim after its own insert conflicts. The claim's
+    # holder completes it right after that read, so the duplicate has seen it in
+    # progress and must wait to replay the result.
+    stub(Repo, :one, fn query ->
+      claim = call_original(Repo, :one, [query])
 
-          receive do
-            :finish -> {:ok, :first}
-          end
-        end)
-      end)
+      Repo.update_all(
+        from(claim in Claim, where: claim.request_id == ^request_id),
+        set: [completed_at: DateTime.utc_now(:second), result: :erlang.term_to_binary(:first)]
+      )
 
-    assert_receive {:claimed, creator}
-    duplicate = counting_create({:ok, :second})
-    second = Task.async(fn -> IdempotentRequests.run("test_run", 1, request_id, duplicate) end)
-    send(creator, :finish)
+      claim
+    end)
 
-    assert Task.await(first) == {:ok, :first}
-    assert Task.await(second) == {:replayed, :first}
+    assert IdempotentRequests.run("test_run", 1, request_id, counting_create({:ok, :second})) == {:replayed, :first}
     refute_received :created
   end
 

@@ -121,7 +121,7 @@ defmodule AtlasWeb.GTMLive do
   end
 
   def handle_event("create_idea", %{"blog_post_idea" => params}, socket) do
-    case GTM.create_blog_post_idea(params, socket.assigns.current_user, announce: true) do
+    case GTM.create_blog_post_idea(params, socket.assigns.current_user) do
       {:ok, _idea} ->
         {:noreply,
          socket
@@ -796,7 +796,7 @@ defmodule AtlasWeb.GTMLive do
                     <.dropdown id={"social-idea-actions-#{idea.id}"} icon_only>
                       <:icon><.dots_vertical /></:icon>
 
-                      <.dropdown_item
+                      <.menu_item
                         id={"delete-social-idea-#{idea.id}"}
                         value="delete"
                         label={gettext("Delete")}
@@ -804,8 +804,8 @@ defmodule AtlasWeb.GTMLive do
                         phx-value-id={idea.id}
                         data-confirm={gettext("Delete this social idea? This cannot be undone.")}
                       >
-                        <:left_icon><.trash /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.trash /></:icon>
+                      </.menu_item>
                     </.dropdown>
                   </div>
                 </:button>
@@ -1012,7 +1012,7 @@ defmodule AtlasWeb.GTMLive do
                     <.dropdown id={"social-post-revision-actions-#{revision.id}"} icon_only>
                       <:icon><.dots_vertical /></:icon>
 
-                      <.dropdown_item
+                      <.menu_item
                         :if={revision.status != "approved"}
                         id={"approve-social-post-revision-#{revision.id}"}
                         value="approve"
@@ -1020,9 +1020,9 @@ defmodule AtlasWeb.GTMLive do
                         on_click="approve_social_post_revision"
                         phx-value-id={revision.id}
                       >
-                        <:left_icon><.circle_check /></:left_icon>
-                      </.dropdown_item>
-                      <.dropdown_item
+                        <:icon><.circle_check /></:icon>
+                      </.menu_item>
+                      <.menu_item
                         id={"delete-social-post-revision-#{revision.id}"}
                         value="delete"
                         label={gettext("Delete")}
@@ -1030,8 +1030,8 @@ defmodule AtlasWeb.GTMLive do
                         phx-value-id={revision.id}
                         data-confirm={gettext("Delete this post revision? This cannot be undone.")}
                       >
-                        <:left_icon><.trash /></:left_icon>
-                      </.dropdown_item>
+                        <:icon><.trash /></:icon>
+                      </.menu_item>
                     </.dropdown>
                   </div>
                 </div>

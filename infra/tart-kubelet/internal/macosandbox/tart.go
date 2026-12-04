@@ -76,6 +76,10 @@ type TartRuntime struct {
 	rootfs atomic.Int64
 	// snapMu orders the renames and deletes of disk snapshot directories.
 	snapMu sync.Mutex
+	// images is held for reading from choosing a cached image to clone until
+	// the clone exists, and for writing while collectImages deletes cached
+	// images, so it never deletes one a clone is about to read.
+	images sync.RWMutex
 }
 
 func (t *TartRuntime) client(r *Record) *tart.Client {
@@ -110,6 +114,13 @@ func (t *TartRuntime) Create(ctx context.Context, r *Record) error {
 // Warm clones and boots a VM up to a ready guest bridge. Nothing in it
 // belongs to a sandbox yet, so a warm VM can wait for one.
 func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
+	t.images.RLock()
+	cloned := false
+	defer func() {
+		if !cloned {
+			t.images.RUnlock()
+		}
+	}()
 	image, ok := t.Templates.Image(r.Template)
 	if !ok {
 		return errors.New("unknown macOS template")
@@ -145,7 +156,10 @@ func (t *TartRuntime) Warm(ctx context.Context, r *Record) error {
 	if err := t.roomForClone(ctx, c, r.MemoryMB); err != nil {
 		return err
 	}
-	if err := c.Clone(ctx, source, r.VMName()); err != nil {
+	err := c.Clone(ctx, source, r.VMName())
+	cloned = true
+	t.images.RUnlock()
+	if err != nil {
 		return err
 	}
 	lap("clone")
@@ -236,15 +250,43 @@ func (t *TartRuntime) Claim(ctx context.Context, r *Record) error {
 		}
 	}
 	workspace := time.Since(start)
+	t.selectXcode(ctx, r)
+	xcode := time.Since(start) - workspace
 	_, err := t.control(ctx, r, "status")
-	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "status_ms", (time.Since(start) - workspace).Milliseconds())
+	slog.Info("macOS sandbox claim phases", "sandbox_id", r.SandboxID, "vm", r.VMName(), "workspace_ms", workspace.Milliseconds(), "xcode_ms", xcode.Milliseconds(), "status_ms", (time.Since(start) - workspace - xcode).Milliseconds())
 	return err
+}
+
+// selectXcode points the guest's `xcode-select` and `/Applications/Xcode.app`
+// at the Xcode the sandbox asked for, as a CI runner does at its claim
+// (infra/runner-image/select-xcode.sh, about 50 ms). The selection lives on
+// the VM's disk, so pauses, snapshots and archives keep it. An image without
+// the script, or without that Xcode, keeps its own selection: the sandbox
+// still works, so a failure is logged rather than failing the create.
+func (t *TartRuntime) selectXcode(ctx context.Context, r *Record) {
+	if r.XcodeVersion == "" {
+		return
+	}
+	out, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c",
+		`[ -x /opt/tuist/select-xcode.sh ] || exit 0; exec /opt/tuist/select-xcode.sh select "$1"`, "sh", r.XcodeVersion)
+	if err != nil {
+		slog.Warn("macOS sandbox Xcode not selected", "sandbox_id", r.SandboxID, "xcode_version", r.XcodeVersion, "error", err)
+		return
+	}
+	slog.Info("macOS sandbox Xcode selected", "sandbox_id", r.SandboxID, "xcode_version", r.XcodeVersion, "output", strings.TrimSpace(string(out)))
 }
 
 // addWorkspace mounts a volume with the sandbox's quota at the workspace.
 // APFS cannot change an existing volume's quota, so a VM that already has a
 // volume of another size replaces it. Spotlight is off on the volume, as on
-// the image's root, so it does not index the sandbox's work.
+// the image's root, so it does not index the sandbox's work. `mdutil` fails
+// with -407 ("unable to perform operation") while `mds` is not yet serving,
+// as on a VM booted moments before, and that failed sandbox creates
+// (2026-11). On a guest whose `mds` was restarted, the failed call took
+// about 5 s and disabled indexing anyway: every later `-i off` failed with
+// -403 and reported "Indexing and searching disabled". So a failed call
+// counts once the volume reports indexing disabled, and is retried for up
+// to about a minute until then.
 func (t *TartRuntime) addWorkspace(ctx context.Context, r *Record) error {
 	replace := ""
 	if r.WorkspaceVolumeGB != 0 {
@@ -252,11 +294,19 @@ func (t *TartRuntime) addWorkspace(ctx context.Context, r *Record) error {
 	}
 	// The image's sandbox boot mode disables runner dispatch before its halt
 	// trap is armed. No runner service-account credential is shared with it.
-	if _, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c", fmt.Sprintf(`set -eu
+	// diskutil and mdutil report errors on stdout, of which a failed Exec
+	// keeps only the tail, so the script sends everything to stderr and
+	// traces each command: a failed create then says which step failed and why.
+	if _, err := t.client(r).Exec(ctx, r.VMName(), "/bin/sh", "-c", fmt.Sprintf(`set -eux
+exec 1>&2
 %scontainer=$(/usr/sbin/diskutil info -plist / | /usr/bin/plutil -extract APFSContainerReference raw -o - -)
 /usr/bin/sudo -n /usr/sbin/diskutil apfs addVolume "$container" APFS TuistSandboxWorkspace -quota %dg -mountpoint /Users/runner/work
 /usr/bin/sudo -n /usr/bin/touch /Users/runner/work/.metadata_never_index
-/usr/bin/sudo -n /usr/bin/mdutil -i off /Users/runner/work >/dev/null
+i=0
+until /usr/bin/sudo -n /usr/bin/mdutil -i off /Users/runner/work; do
+  /usr/bin/sudo -n /usr/bin/mdutil -s /Users/runner/work | /usr/bin/grep -q disabled && break
+  i=$((i + 1)); [ "$i" -lt 10 ]; sleep 1
+done
 /usr/bin/sudo -n /usr/sbin/chown runner:staff /Users/runner/work`, replace, r.WorkspaceGB)); err != nil {
 		return err
 	}
@@ -359,15 +409,55 @@ func (t *TartRuntime) waitGuestReady(ctx context.Context, r *Record, h *tart.Run
 	return trace, err
 }
 
+// errGuestBusy refuses a pause or checkpoint while the guest still runs a
+// command or worker. Nothing has changed in the VM yet, so the sandbox keeps
+// its state.
+var errGuestBusy = errors.New("sandbox has active guest work")
+
 func (t *TartRuntime) Pause(ctx context.Context, r *Record) error {
 	if busy, err := t.Busy(ctx, r); err != nil {
 		return err
 	} else if busy {
-		return errors.New("sandbox has active guest work")
+		return errGuestBusy
 	}
 	t.syncGuest(ctx, r)
 	_, err := t.control(ctx, r, "pause")
 	return err
+}
+
+// guestShutdownTimeout bounds a clean guest shutdown; save_disks has two
+// minutes in all, and the clone after it takes seconds.
+const guestShutdownTimeout = 75 * time.Second
+
+// Shutdown shuts a resident paused VM's guest down from inside, which ends
+// its processes and unmounts its file systems, and waits for the VM process
+// to exit. It never forces the VM off: a forced stop leaves the disks as a
+// crash would, so a guest that does not stop in time fails the shutdown and
+// the caller saves nothing. The resume drops any stale checkpoint first.
+func (t *TartRuntime) Shutdown(ctx context.Context, r *Record) error {
+	if _, err := t.control(ctx, r, "resume"); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, guestShutdownTimeout)
+	defer cancel()
+	c := t.client(r)
+	// The guest agent usually goes away before it answers, so the command's
+	// own result says nothing; the VM process exiting is the proof.
+	execCtx, cancelExec := context.WithTimeout(ctx, 15*time.Second)
+	_, execErr := c.Exec(execCtx, r.VMName(), "/usr/bin/sudo", "-n", "/sbin/shutdown", "-h", "now")
+	cancelExec()
+	for {
+		running, err := c.IsRunning(ctx, r.VMName())
+		if err == nil && !running {
+			r.DisksSynced = true
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return errors.Join(errors.New("guest did not shut down"), execErr, err)
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
 }
 
 // syncGuest flushes the guest's file systems to its disk before the VM stops
@@ -390,7 +480,7 @@ func (t *TartRuntime) Save(ctx context.Context, r *Record) error {
 		if busy, err := t.Busy(ctx, r); err != nil {
 			return err
 		} else if busy {
-			return errors.New("sandbox has active guest work")
+			return errGuestBusy
 		}
 		t.syncGuest(ctx, r)
 	}

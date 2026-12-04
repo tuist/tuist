@@ -28,11 +28,13 @@ defmodule Tuist.RemoteExecution.Usage do
   alias Tuist.Billing.UsageMeters
   alias Tuist.Billing.UsagePricing
   alias Tuist.ClickHouseRepo
+  alias Tuist.ClickHouseTimeSeries
   alias Tuist.RemoteExecution.UsageEvent
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.Billing, as: RunnerBilling
   alias Tuist.Runners.Catalog
   alias Tuist.Runners.Prepaid
+  alias Tuist.Sandboxes.Pricing, as: SandboxPricing
   alias Tuist.Sandboxes.Sandbox
 
   @doc """
@@ -47,7 +49,8 @@ defmodule Tuist.RemoteExecution.Usage do
       project_id: project_id,
       sandbox_id: sandbox.id,
       mode: mode,
-      vcpus: sandbox.vcpus,
+      # Billed by shape: a bursting VM's guarantee at reservation.
+      vcpus: div(Sandbox.guaranteed_cpu_milli(sandbox), 1000),
       memory_mb: sandbox.memory_mb,
       duration_ms: duration_ms,
       inserted_at: NaiveDateTime.utc_now()
@@ -124,6 +127,72 @@ defmodule Tuist.RemoteExecution.Usage do
   end
 
   @doc """
+  What `project` ran in `[from, to)`: executions and their measured time in
+  total, per VM shape, per dispatch mode, and per hour, day or month bucket
+  as the dashboard analytics use. Every bucket of the period is present;
+  buckets without executions are zero, since the ledger records every
+  execution a node measured.
+  """
+  def project_usage(%{id: project_id, account_id: account_id}, %DateTime{} = from, %DateTime{} = to) do
+    granularity = ClickHouseTimeSeries.granularity(from, DateTime.add(to, -1))
+    date_format = ClickHouseTimeSeries.date_format(granularity)
+
+    rows =
+      from(e in UsageEvent,
+        where: e.account_id == ^account_id and e.project_id == ^project_id,
+        where: e.inserted_at >= ^DateTime.to_naive(from) and e.inserted_at < ^DateTime.to_naive(to),
+        group_by: [fragment("formatDateTime(?, ?)", e.inserted_at, ^date_format), e.vcpus, e.memory_mb, e.mode],
+        select: %{
+          date: fragment("formatDateTime(?, ?)", e.inserted_at, ^date_format),
+          vcpus: e.vcpus,
+          memory_gb: fragment("intDiv(?, 1024)", e.memory_mb),
+          mode: e.mode,
+          execution_ms: fragment("sum(?)", e.duration_ms),
+          executions: fragment("count()")
+        }
+      )
+      |> ClickHouseRepo.all()
+      |> Enum.map(&%{&1 | execution_ms: to_integer(&1.execution_ms), executions: to_integer(&1.executions)})
+
+    dates = ClickHouseTimeSeries.buckets(from, DateTime.add(to, -1), granularity)
+
+    shapes =
+      rows
+      |> Enum.group_by(&{&1.vcpus, &1.memory_gb})
+      |> Enum.sort()
+      |> Enum.map(fn {{vcpus, memory_gb}, shape_rows} ->
+        by_date = Enum.group_by(shape_rows, & &1.date)
+
+        Map.merge(totals(shape_rows), %{
+          vcpus: vcpus,
+          memory_gb: memory_gb,
+          series: Enum.map(dates, &totals(Map.get(by_date, &1, [])))
+        })
+      end)
+
+    by_date = Enum.group_by(rows, & &1.date)
+
+    Map.merge(totals(rows), %{
+      shapes: shapes,
+      modes:
+        rows
+        |> Enum.group_by(& &1.mode)
+        |> Enum.sort()
+        |> Enum.map(fn {mode, mode_rows} -> Map.put(totals(mode_rows), :mode, mode) end),
+      granularity: granularity,
+      dates: dates,
+      series: Enum.map(dates, &totals(Map.get(by_date, &1, [])))
+    })
+  end
+
+  defp totals(rows) do
+    %{
+      executions: rows |> Enum.map(& &1.executions) |> Enum.sum(),
+      execution_ms: rows |> Enum.map(& &1.execution_ms) |> Enum.sum()
+    }
+  end
+
+  @doc """
   Linux compute-unit milliseconds of remote execution `account_id` ran in
   `[from, to)`, the unit the Linux runner meter is reported in.
   """
@@ -134,27 +203,31 @@ defmodule Tuist.RemoteExecution.Usage do
   @doc """
   What each runner meter carries for `account_id` over the window: runner
   compute units by platform (`Tuist.Runners.Billing.compute_units_by_platform/3`),
-  with remote execution added to Linux. Use it wherever a figure has to agree
-  with what Stripe charges, such as reporting, the free allowance and prepaid
-  credit; runner-only views keep reading `Tuist.Runners.Billing`.
+  with remote execution added to Linux and billable sandbox usage
+  (`Tuist.Sandboxes.Pricing.metered_units/3`) to its platform. Use it
+  wherever a figure has to agree with what Stripe charges, such as
+  reporting, the free allowance and prepaid credit; runner-only views keep
+  reading `Tuist.Runners.Billing`.
   """
   def metered_units_by_platform(account_id, %DateTime{} = from, %DateTime{} = to) do
-    by_platform = RunnerBilling.compute_units_by_platform(account_id, from, to)
+    runners = account_id |> RunnerBilling.compute_units_by_platform(from, to) |> Map.new(&{&1.platform, &1.total_units})
 
-    case compute_units(account_id, from, to) do
-      0 ->
-        by_platform
+    [%{linux: compute_units(account_id, from, to)}, SandboxPricing.metered_units(account_id, from, to)]
+    |> Enum.reduce(runners, &Map.merge(&2, &1, fn _platform, a, b -> a + b end))
+    |> Enum.reject(fn {platform, units} -> units == 0 and not Map.has_key?(runners, platform) end)
+    |> Enum.sort()
+    |> Enum.map(fn {platform, units} -> %{platform: platform, total_units: units} end)
+  end
 
-      units ->
-        if Enum.any?(by_platform, &(&1.platform == :linux)) do
-          Enum.map(by_platform, fn
-            %{platform: :linux} = usage -> %{usage | total_units: usage.total_units + units}
-            usage -> usage
-          end)
-        else
-          Enum.sort_by([%{platform: :linux, total_units: units} | by_platform], & &1.platform)
-        end
-    end
+  @doc "The VM memory sizes, in GB, that ran an action of `account_id` since `since`."
+  def memory_sizes_gb(account_id, %DateTime{} = since) do
+    from(e in UsageEvent,
+      where: e.account_id == ^account_id and e.inserted_at >= ^DateTime.to_naive(since),
+      distinct: true,
+      select: e.memory_mb
+    )
+    |> ClickHouseRepo.all()
+    |> Enum.map(&div(&1, 1024))
   end
 
   defp usage(account_id, from, to) do

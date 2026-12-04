@@ -17,9 +17,9 @@ defmodule Tuist.Release do
   alias Tuist.Runners.CacheVolumes
   alias Tuist.Runners.Workers.BackfillWorkflowJobsWorker
   alias Tuist.Sandboxes.Archives
-  alias Tuist.TestImpactAnalysis.Snapshots
   alias Tuist.Tests.Coverage
   alias Tuist.Tests.Workers.RunSelectionsBackfillWorker
+  alias Tuist.Vault.Reencryption
 
   require Logger
 
@@ -31,6 +31,10 @@ defmodule Tuist.Release do
     bazel_test_invocations
     bazel_test_results
     bazel_test_summaries
+    snapshot_builds
+    snapshot_images
+    snapshot_commits
+    clickhouse_inserts
   )
   @processor_read_tables ~w(
     accounts
@@ -42,6 +46,7 @@ defmodule Tuist.Release do
     git_repositories
     git_refs
     git_commits
+    git_commit_parents
   )
   @swift_registry_sync_write_tables ~w(oban_jobs oban_peers)
   @grafana_query_log_view "grafana_query_log"
@@ -51,7 +56,7 @@ defmodule Tuist.Release do
   # Column-level rather than table-level because application data sits next to a
   # secret in the same row: table-level SELECT would hand the dashboard's
   # credential — the one we store in Grafana Cloud — `users.encrypted_password`,
-  # `users.token`, `projects.token`, `accounts.s3_secret_access_key`, and
+  # `projects.slack_webhook_url`, `accounts.s3_secret_access_key`, and
   # `organizations.oauth2_encrypted_client_secret`. `users` is the clearest case:
   # the dashboard needs only the signup timestamp. The runner cache volume
   # columns leave out the account, repository and pod the rows belong to.
@@ -145,25 +150,6 @@ defmodule Tuist.Release do
       end)
 
     :ok
-  end
-
-  @doc """
-  Writes the test maps of a project's commits measured in the last `days`
-  days (31 by default, the maps' retention) from their runs' retained
-  evidence (`Tuist.TestImpactAnalysis.Snapshots.backfill/2`), as their folds
-  would have. Evidence is kept two days, so only the runs of those days
-  still write. The migration that ships the maps queues it per project on its
-  own (`Tuist.TestImpactAnalysis.Workers.SnapshotBackfillWorker`); this runs
-  it again by hand. It reads through the application's repositories, so it
-  runs on a live node, and repeating it writes nothing already written:
-
-      bin/tuist rpc "Tuist.Release.backfill_test_impact_snapshots(<project id>)"
-      bin/tuist rpc "Tuist.Release.backfill_test_impact_snapshots(<project id>, <days>)"
-  """
-  def backfill_test_impact_snapshots(project_id, days \\ 31) do
-    project = Tuist.Projects.get_project_by_id(project_id)
-    :ok = Snapshots.backfill(project, days)
-    Logger.info("Test maps of project #{project_id} for the last #{days} days recorded")
   end
 
   @doc """
@@ -403,52 +389,48 @@ defmodule Tuist.Release do
   end
 
   @doc """
-  Reports how many legacy user and project tokens (the ones without a
-  `tuist_` prefix) are still set and how many authenticated within `days`,
-  to decide when they can be retired:
+  Re-encrypts every stored `Tuist.Vault.Binary` value, and the ciphertexts
+  `Tuist.Vault.Reencryption.embedded_tables/0` lists, under `key_id`, which
+  must already be the current encryption key
+  (`TUIST_SECRET_KEY_ENCRYPTION_CURRENT_KEY`) on every node:
 
-      bin/tuist rpc 'Tuist.Release.legacy_token_usage()'
+      bin/tuist eval 'Tuist.Release.reencrypt_vault("<key id>")'
+
+  It works in bounded batches and skips values already under the key, so
+  rerun it after an interruption. Raises, so the command exits nonzero, when
+  a value could not be decrypted with any configured key; drop a retired key
+  only after a run passes, and after the Oban jobs queued before the key
+  change have run, since some carry values encrypted with `Tuist.Vault`.
+  Options: `batch_size` (default 500).
   """
-  def legacy_token_usage(days \\ 30) do
-    since = DateTime.add(DateTime.utc_now(), -days, :day)
+  def reencrypt_vault(key_id, opts \\ []) when is_binary(key_id) do
+    Application.load(@app)
 
-    usage =
-      for table <- ["users", "projects"], into: %{} do
-        {table,
-         Repo.one(
-           from(r in table,
-             select: %{
-               set: filter(count(r.id), not is_nil(r.token_hash)),
-               used_since: filter(count(r.id), r.legacy_token_last_used_at >= ^since),
-               plaintext: filter(count(r.id), not is_nil(r.token))
-             }
-           )
-         )}
-      end
+    {:ok, counts, _apps} =
+      Ecto.Migrator.with_repo(Repo, fn _repo ->
+        with_vault(fn -> Reencryption.run(key_id, opts) end)
+      end)
 
-    Logger.info("Legacy tokens (used within #{days} days): #{inspect(usage)}")
-    usage
+    failed = for {field, %{failed: failed}} <- counts, failed != 0, do: "#{field} (#{failed})"
+
+    if failed != [] do
+      raise "Some values could not be re-encrypted: #{Enum.join(failed, ", ")}. Keep the retired keys."
+    end
+
+    counts
   end
 
-  @doc """
-  Hashes the legacy tokens written by replicas that predate hashing and clears
-  the plaintext `users.token` and `projects.token` columns. The digest is taken
-  from the plaintext, so a token an old replica replaced during the rollout
-  (a password reset) is not left matching its previous digest. Run it once every
-  replica runs the hashed lookup; a later migration drops the columns:
+  defp with_vault(fun) do
+    if Process.whereis(Tuist.Vault) do
+      fun.()
+    else
+      {:ok, pid} = Tuist.Vault.start_link()
 
-      bin/tuist rpc 'Tuist.Release.clear_plaintext_legacy_tokens()'
-  """
-  def clear_plaintext_legacy_tokens do
-    for table <- ["users", "projects"], into: %{} do
-      {:ok, %{num_rows: count}} =
-        SQL.query(
-          Repo,
-          "UPDATE #{table} SET token_hash = sha256(convert_to(token, 'UTF8')), token = NULL WHERE token IS NOT NULL",
-          []
-        )
-
-      {table, count}
+      try do
+        fun.()
+      after
+        GenServer.stop(pid)
+      end
     end
   end
 

@@ -4,10 +4,14 @@ defmodule Tuist.Runners.APIJobsTest do
   import Ecto.Query
   import Mimic
 
+  alias Tuist.FeatureFlags
   alias Tuist.Repo
   alias Tuist.Runners.Allowance
   alias Tuist.Runners.APIJobs
   alias Tuist.Runners.APIJobs.Job
+  alias Tuist.Runners.Claim
+  alias Tuist.Runners.Claims
+  alias Tuist.Runners.Concurrency
   alias Tuist.Runners.JobReportToken
   alias Tuist.Runners.Profile
   alias Tuist.Runners.Profiles
@@ -26,6 +30,7 @@ defmodule Tuist.Runners.APIJobsTest do
   setup do
     %{account: account} = AccountsFixtures.organization_fixture(preload: [:account])
     stub(Allowance, :exhausted?, fn _ -> false end)
+    stub(FeatureFlags, :runner_payload_minimization_enabled?, fn -> true end)
     {:ok, profile} = Profiles.create(account, %{name: "ci", platform: :linux, vcpus: 4, memory_gb: 16})
     %{account: account, profile: profile}
   end
@@ -119,6 +124,20 @@ defmodule Tuist.Runners.APIJobsTest do
       refute theirs.workflow_job_id == first.workflow_job_id
     end
 
+    test "queues a profile larger than the account's whole limit", %{account: account} do
+      # The profile is 4 vCPU / 16 GB; the job waits until the limit admits it.
+      {:ok, _} =
+        Concurrency.update_limits(account, %{
+          runner_linux_vcpus_limit: 3,
+          runner_linux_memory_gb_limit: 16,
+          runner_macos_vcpus_limit: 8,
+          runner_macos_memory_gb_limit: 24
+        })
+
+      assert {:ok, _job, :created} = APIJobs.create_job(account, attrs())
+      assert Repo.one!(WorkflowJob).status == "queued"
+    end
+
     test "rejects requests it cannot route or run", %{account: account} do
       assert {:error, :unknown_profile} = APIJobs.create_job(account, attrs(%{profile: "missing"}))
       assert {:error, {:invalid, "script"}} = APIJobs.create_job(account, attrs(%{script: ""}))
@@ -161,6 +180,37 @@ defmodule Tuist.Runners.APIJobsTest do
 
     assert {id, account_id} == {job.workflow_job_id, account.id}
     assert {:error, :not_found} = APIJobs.mint_acquisition(account.id + 1, job.workflow_job_id)
+  end
+
+  test "a lost Pod's requeued job fails instead of repeatedly minting a cleared payload", %{account: account} do
+    subscribe(account)
+    {:ok, job, :created} = APIJobs.create_job(account, attrs(%{idempotency_key: "lost-pod"}))
+    resources = %{platform: :linux, vcpus: 4, memory_gb: 16}
+    {:ok, claim} = Claims.attempt(job.workflow_job_id, account.id, "pool", "lost-pod", resources)
+    assert {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+    assert acquisition["clone_token"] == "clone-secret"
+    assert :ok = Claims.mark_running(job.workflow_job_id, "runner-lost", claim.claimed_at)
+    assert :ok = APIJobs.purge_payload(job.workflow_job_id)
+
+    missing_since = DateTime.utc_now()
+
+    Repo.update_all(from(c in Claim, where: c.workflow_job_id == ^job.workflow_job_id),
+      set: [pod_missing_since: missing_since]
+    )
+
+    assert :ok = Claims.release_pod_missing("lost-pod", missing_since)
+    assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "queued"
+
+    {:ok, _} = Claims.attempt(job.workflow_job_id, account.id, "pool", "replacement-pod", resources)
+    assert {:error, :not_found} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+    assert %{status: "completed", conclusion: "failure"} = Repo.get!(WorkflowJob, job.workflow_job_id)
+    refute Repo.get(Claim, "replacement-pod")
+    assert {:error, :not_found} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+    assert [%{"event_type" => "runner_job.completed"}] = delivered_events()
+
+    assert {:ok, %{payload: nil}, :existing} = APIJobs.create_job(account, attrs(%{idempotency_key: "lost-pod"}))
+    assert {:ok, fresh, :created} = APIJobs.create_job(account, attrs(%{idempotency_key: "fresh-retry"}))
+    assert {:ok, _} = APIJobs.mint_acquisition(account.id, fresh.workflow_job_id)
   end
 
   describe "cancel_job/2" do
@@ -249,7 +299,7 @@ defmodule Tuist.Runners.APIJobsTest do
     assert_matches_schema!(payload, "WebhookRunnerJobStartedEvent")
   end
 
-  test "expire/1 cancels a job no runner picked up and leaves a running one", %{account: account} do
+  test "expire/1 cancels a job no runner picked up and preserves an unfinished one's payload", %{account: account} do
     {:ok, queued, :created} = APIJobs.create_job(account, attrs())
     {:ok, running, :created} = APIJobs.create_job(account, attrs())
     mark_running(running)
@@ -260,6 +310,73 @@ defmodule Tuist.Runners.APIJobsTest do
     assert Repo.get!(WorkflowJob, queued.workflow_job_id).status == "cancelled"
     assert Repo.get!(WorkflowJob, running.workflow_job_id).status == "running"
     assert Repo.get!(Job, running.workflow_job_id).payload
+  end
+
+  test "early cleanup stays off during rollout while queued-job expiry still works", %{account: account} do
+    stub(FeatureFlags, :runner_payload_minimization_enabled?, fn -> false end)
+    {:ok, running, :created} = APIJobs.create_job(account, attrs())
+    {:ok, queued, :created} = APIJobs.create_job(account, attrs())
+    mark_running(running)
+
+    assert :ok = ExpireAPIJobWorker.perform(%Oban.Job{args: %{}})
+    assert :ok = APIJobs.expire(running.workflow_job_id)
+    assert Repo.get!(Job, running.workflow_job_id).payload
+    assert :ok = APIJobs.expire(queued.workflow_job_id)
+    assert is_nil(Repo.get!(Job, queued.workflow_job_id).payload)
+    assert Repo.get!(WorkflowJob, queued.workflow_job_id).status == "cancelled"
+  end
+
+  test "purge_stale_payloads/0 preserves unfinished jobs and expires old waiting jobs", %{account: account} do
+    {:ok, queued, :created} = APIJobs.create_job(account, attrs())
+    {:ok, claimed, :created} = APIJobs.create_job(account, attrs())
+    {:ok, running, :created} = APIJobs.create_job(account, attrs())
+    {:ok, completed, :created} = APIJobs.create_job(account, attrs())
+    {:ok, stale, :created} = APIJobs.create_job(account, attrs())
+
+    Repo.update_all(from(w in WorkflowJob, where: w.workflow_job_id == ^claimed.workflow_job_id),
+      set: [status: "claimed"]
+    )
+
+    mark_running(running)
+
+    Repo.update_all(from(w in WorkflowJob, where: w.workflow_job_id == ^completed.workflow_job_id),
+      set: [status: "completed", conclusion: "success", completed_at: DateTime.utc_now()]
+    )
+
+    # A queued job whose own expiry was lost.
+    Repo.update_all(from(j in Job, where: j.workflow_job_id == ^stale.workflow_job_id),
+      set: [inserted_at: DateTime.add(DateTime.utc_now(), -(24 * 60 * 60 + 60))]
+    )
+
+    assert :ok = ExpireAPIJobWorker.perform(%Oban.Job{args: %{}})
+
+    assert Repo.get!(Job, queued.workflow_job_id).payload
+    assert Repo.get!(Job, claimed.workflow_job_id).payload
+    assert Repo.get!(Job, running.workflow_job_id).payload
+    assert is_nil(Repo.get!(Job, completed.workflow_job_id).payload)
+    assert is_nil(Repo.get!(Job, stale.workflow_job_id).payload)
+    assert Repo.get!(WorkflowJob, stale.workflow_job_id).status == "cancelled"
+    assert Repo.get!(WorkflowJob, queued.workflow_job_id).status == "queued"
+  end
+
+  test "cleanup during provisional running preserves the credentials for a failed dispatch's retry", %{account: account} do
+    for cleanup <- [fn _job_id -> APIJobs.purge_stale_payloads() end, &APIJobs.expire/1] do
+      {:ok, job, :created} = APIJobs.create_job(account, attrs())
+      {:ok, acquisition} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+      resources = %{platform: :linux, vcpus: 4, memory_gb: 16}
+      {:ok, claim} = Claims.attempt(job.workflow_job_id, account.id, "pool", "provisional-pod", resources)
+
+      # mark_running precedes record_running_safe, whose failure releases and
+      # requeues the claim. Run cleanup on another process in that window.
+      assert :ok = Claims.mark_running(job.workflow_job_id, "provisional-runner", claim.claimed_at)
+
+      assert :ok = Task.await(Task.async(fn -> cleanup.(job.workflow_job_id) end))
+
+      assert :ok = Claims.release(job.workflow_job_id, claim.claimed_at)
+      assert Repo.get!(WorkflowJob, job.workflow_job_id).status == "queued"
+      assert {:ok, retry} = APIJobs.mint_acquisition(account.id, job.workflow_job_id)
+      assert Map.delete(retry, "report_token") == Map.delete(acquisition, "report_token")
+    end
   end
 
   test "orphan_status/2 fails a job whose Pod is gone and waits on a live one", %{account: account} do

@@ -15,6 +15,7 @@ PostgreSQL is the primary database; ClickHouse analytics writes use `IngestRepo`
 ## Validation
 
 - Prefer focused ExUnit runs: `mix test test/path/to/specific_test.exs`, `mix test test/path/to/test_file.exs:line_number`, or `mix test --only tag_name`.
+- Consider formal laws in `laws/` for high-consequence pure invariants, such as billing arithmetic, allowance thresholds, and resource bounds. Verify production implementations, state input assumptions explicitly, and justify cutoffs as unreachable. Keep ordinary tests for database, integration, and concurrent behavior outside the proofs. See [laws/README.md](laws/README.md) for setup and limitations.
 - Tests compile only English and exclude `:locale` tests by default. Use `TUIST_DEV_ALL_LOCALES=1 mix test` (optionally with a focused path) to compile all locales and include those tests, as CI does.
 - Dev compiles skip Boundary validation. Run `MIX_ENV=test mix compile` to check boundaries before pushing.
 - Format with `mise run format`; lint with `mix credo`; security checks: `mix sobelow` or `mise run security`.
@@ -47,17 +48,17 @@ PostgreSQL is the primary database; ClickHouse analytics writes use `IngestRepo`
 
 ## Translations
 
-- Use `dgettext/2` for translatable text. Run `mise run gettext:extract` (it force-recompiles in its own build path, away from a running dev server) after adding/changing or moving translated calls (CI checks source-line references) and commit only `.pot` templates alongside code; the Glossia GitHub App manages translations.
+- Use `dgettext/2` for translatable text. Run `mise run gettext:extract` (it force-recompiles in its own build path, away from a running dev server) after adding/changing or moving translated calls (CI checks source-line references) and commit only `.pot` templates alongside code; the l10n workflow manages translations.
 - Never run `mix gettext.extract --merge` or edit `.po` files.
 - Currency symbols and monetary amounts are not translatable; surrounding descriptions such as "and up" or "per unit" are. Example: `"0€ " <> dgettext("marketing", "and up")`.
-- Improve translation quality through inherited `L10N.md` context and `L10N/<locale>.md` guidance. Declare shared glossary terms as a list in `L10N.md` and locale translations as a map in the locale file's frontmatter. Follow the [Glossia configuration](https://glossia.ai/docs/reference/l10n-md) and [glossary](https://glossia.ai/docs/reference/glossary) schemas; the CLI does not translate or validate.
+- Improve translation quality through inherited `L10N.md` context and `L10N/<locale>.md` guidance. Declare shared glossary terms as a list in `L10N.md` and locale translations as a map in the locale file's frontmatter. The [l10n CLI](https://github.com/tuist/l10n) reads this configuration; operational setup is in [Translations](../.github/TRANSLATIONS.md).
 - Validate changed frontmatter and glossary shapes, preserve source/output mappings and target coverage unless deliberately changing scope, and review the hosted translation results separately from configuration checks.
 
 ## Dependency caching, build and test insights
 - `mix compile` and `mix test` cache supported compiled dependencies and report to the hosted `tuist/server` project through the local `tuist_ex` package. `tuist: [project: "tuist/server", cache: true]` enables caching; the compile alias bootstraps `tuist_ex` and exposes its dependencies without compiling the rest before `tuist.compile` restores cached artifacts. Native/custom compilation and local dependencies still compile through Mix, and unavailable authentication or caching falls back to normal compilation. The test alias keeps database creation, timezone setup, and migrations before `tuist.test`.
 - Authenticate locally with `mix tuist.login` (shares the Tuist CLI credentials). In CI, provide a project-scoped `TUIST_TOKEN` or authenticate with `mix tuist.login` using the CI provider's OIDC identity.
 - `TUIST_PROJECT` and `TUIST_URL` override the destination. Reporting failures never fail a build or test run; set `TUIST_DEBUG=1` to diagnose them.
-- `server.yml` builds once and runs four shards per ClickHouse variant. On a cold checkout, run `MIX_ENV=test mix compile --warnings-as-errors` before planning so the compile alias restores cached dependencies before Mix discovers the SDK task. Plan locally with `MIX_ENV=test TUIST_SHARD_REFERENCE=<unique-reference> mix tuist.test.build --shard-total 4`. On a cold shard, set `MIX_ENV=test`, `TUIST_SHARD_INDEX=<index>`, and `TUIST_SHARD_REFERENCE=<same-reference>`, then run `mix do deps.compile tuist_ex --include-children + deps.loadpaths --no-compile --no-deps-check + tuist.test --prepare-only`. Explicit path loading prevents Mix's task discovery from compiling unrelated dependencies after the OS workers finish the SDK. Run `mise run --no-deps db:reset -- --no-compile --no-deps-check` separately, then `mix do deps.loadpaths --no-compile --no-deps-check + tuist.test --no-download --warnings-as-errors`. Explicit `--no-download` execution bypasses the test preparation alias so it cannot recompile via ecto.create. The local `compile/1` alias also guards SDK bootstrap work on `--no-compile`; list aliases only pass flags to their last action. Separate database setup prevents migration-module redefinition warnings in regression tests. Match `TUIST_DEV_ALL_LOCALES` across the build and shards; CI sets it to `1`. GitHub jobs reuse the build job's reference even when only failed jobs are rerun, and use distinct `--scheme` labels for each ClickHouse variant.
+- `server.yml` builds once and runs four shards per ClickHouse variant. The project opts into coverage-based test selection (`selective_testing` in `mix.exs`): `--cover` plans on main and pull requests hold only the selected test modules, and the nightly scheduled run plans with `--no-selective-testing` (running only the test shards and the coverage signal) so selection has a checkpoint at most a day old. Runs that record evidence run one test module at a time in each shard. On a cold checkout, run `MIX_ENV=test mix compile --warnings-as-errors` before planning so the compile alias restores cached dependencies before Mix discovers the SDK task. Plan locally with `MIX_ENV=test TUIST_SHARD_REFERENCE=<unique-reference> mix tuist.test.build --shard-total 4`. On a cold shard, set `MIX_ENV=test`, `TUIST_SHARD_INDEX=<index>`, and `TUIST_SHARD_REFERENCE=<same-reference>`, then run `mix do deps.compile tuist_ex --include-children + deps.loadpaths --no-compile --no-deps-check + tuist.test --prepare-only`. Explicit path loading prevents Mix's task discovery from compiling unrelated dependencies after the OS workers finish the SDK. Run `mise run --no-deps db:reset -- --no-compile --no-deps-check` separately, then `mix do deps.loadpaths --no-compile --no-deps-check + tuist.test --no-download --warnings-as-errors`. Explicit `--no-download` execution bypasses the test preparation alias so it cannot recompile via ecto.create. The local `compile/1` alias also guards SDK bootstrap work on `--no-compile`; list aliases only pass flags to their last action. Separate database setup prevents migration-module redefinition warnings in regression tests. Match `TUIST_DEV_ALL_LOCALES` across the build and shards; CI sets it to `1`. GitHub jobs reuse the build job's reference even when only failed jobs are rerun, and use distinct `--scheme` labels for each ClickHouse variant.
 - The hosted `tuist/server` project must be connected to the `tuist/tuist` GitHub repository for OpenID Connect credentials to authorize its reports and shard plans. If planning fails, separately named unprivileged jobs run both unsharded ClickHouse variants while the planner remains red.
 - Local/CI ClickHouse keeps HTTP connections alive for 300 seconds and disables request-count rotation. The SQL sandbox's uncommitted rows belong to the driver's session; a transparent reconnect after ClickHouse's default 10,000 requests starts a different session and makes those fixtures disappear. Preserve both settings in `mise/tasks/clickhouse/start.sh`. The launcher also raises the server child's open-files soft limit to the available hard limit, best-effort like release startup, so inherited container limits do not make seeds fail with `EMFILE`. It logs the effective limit and leaves the caller's limits untouched. Run `bash ../.github/scripts/server-clickhouse.test.sh` for low/high/restricted limits, unsupported raises and already-running behavior.
 - Concurrent local shards need separate `MIX_BUILD_PATH`, `TUIST_SERVER_TEST_POSTGRES_DB`, `TUIST_SERVER_TEST_CLICKHOUSE_DB`, and `TUIST_SERVER_TEST_PORT` values. Put the database and port overrides after `mise exec -- env` so the development-instance setup does not overwrite them. Leave `MIX_TEST_PARTITION` unset when overriding database names: legacy cross-database migrations append it themselves. For isolated local setup, invoke `bash mise/tasks/db/reset.sh` under those overrides instead of nesting `mise run`, which reloads and replaces the database environment.
@@ -87,8 +88,12 @@ The marketing site lives under `lib/tuist_web/marketing/` and is a single design
   rules are created by hand in Grafana; that document is not provisioning.
 - ClickHouse reads are measured by `Tuist.ClickHouseRepo.PromExPlugin` (count
   and duration by outcome) and LiveView async loads by
-  `Tuist.LiveView.PromExPlugin`. Add the alert rule alongside a new metric:
-  a metric nothing queries has its labels aggregated away by Grafana Cloud.
+  `Tuist.LiveView.PromExPlugin`. Add the alert rule alongside a new metric.
+  Outside production the collector drops every `tuist_*` metric before it
+  reaches Pulse unless its name matches the hand-maintained non-production
+  keep regex in `infra/helm/k8s-monitoring/values.yaml`, which lists the
+  metrics alerts without a production pin read. An alert alone does not keep
+  a new metric there: extend that regex too. Production keeps them all.
 - `Tuist.Repo.PromExPlugin` exports pool pressure, query attempts by outcome,
   and connection-wait, execution, decoding, and total-duration histograms for
   PostgreSQL and ClickHouse in all runtimes. The `workload` label separates
@@ -104,12 +109,17 @@ The marketing site lives under `lib/tuist_web/marketing/` and is a single design
 - A single parameter is capped at 128 KiB (roughly 3,000 UUIDs). Chunk lists
   whose size depends on data or on the client, as `all_by_uuid_chunks/2` in
   `Tuist.Tests` does, and never build an `or` of per-row equalities.
+- The same module makes every repository query, Ecto-built or raw, send its
+  parameters in a `multipart/form-data` body: in the URL, a list near that cap
+  exceeds proxy request-line limits (Envoy's is 60 KiB). Do not pass
+  `multipart: false`. A statement with parameters is a form field too, so keep
+  such statements under 128 KiB; one without parameters stays the plain body.
 
 ## CI build reuse
 
 - The test builder, formatter and seed jobs retain ordinary `deps` and `_build` volumes. Always run dependency resolution and the required compilation/checks on warm caches; Mix owns invalidation.
 - Shards download the exact build and disable compilation during database setup and explicit `--no-download` execution. Do not normalize checkout timestamps to hide invalidation. The guarded project-local compile function must skip SDK bootstrap as well. Load restored paths explicitly before discovering the test task, including in retry processes; discovery otherwise runs before forwarded flags can take effect.
-- Keep the builder's `_build` volume plain. On main, current ClickHouse shards instrument their own downloaded builds with `--cover`; shards do not retain `_build` in a volume. This avoids copying builds or publishing instrumented BEAMs into the builder cache. The builder's volume also owns CLDR downloads, without a nested archive cache.
+- Keep the builder's `_build` volume plain. On main and on pull requests, the builder instruments the current ClickHouse build once with `mix tuist.test.build --cover`, after setting the compiled application (`_build/test/lib/tuist`, manifests included) aside, and puts it back right after the upload, so no instrumented BEAM reaches the cache volume or the oldest-supported ClickHouse plan. The builder's volume also owns CLDR downloads, without a nested archive cache.
 - `bash ../.github/scripts/server-db.test.sh` tests migration script forwarding and failure guards without databases.
 - Docker's optional `mix-cache` context retains only the production builds of `tuist`, `tuist_common`, `tuist_ex` and `noora` plus `_build/prod/phoenix-colocated`, never test outputs or fetched/native dependencies. Colocated hooks and CSS are written only when their module compiles, so a snapshot without them is never restored: unchanged components would vanish from the asset bundles. Keep `deps-builder` layer-cached; seed the four project directories through a read-only bind in the compile RUN and let Mix invalidate them normally. Export `mix-cache-export` before assets/release so no old release enters the snapshot. Ordinary builds use an empty seed and require no cache service.
 - Keep the Docker `swift-artifacts` scratch stage between the Swift builder and runtime/release consumers. Only the parser executable and Swift runtime libraries belong there, so a cached build does not materialize the toolchain and `.build` tree just to copy shipped artifacts.
@@ -129,7 +139,7 @@ The marketing site lives under `lib/tuist_web/marketing/` and is a single design
 - Gradle and Bazel build detail pages reuse the shared build timeline. Source adapters expose recorded operations and explicit coverage; see `lib/tuist/gradle/AGENTS.md` and `lib/tuist/bazel/AGENTS.md`.
 
 LVM region enrollment encrypts all Kura claims by default and selects the
-extended disk resource. BER1 stays on its legacy class until explicitly
+extended disk resource. Alder stays on its legacy class until explicitly
 enrolled after rack plugin/host preparation; the account flag alone cannot
 move it onto file-backed encryption. Desired and rendered manifest revisions
 must include both encryption and LVM enrollment identically.
@@ -137,5 +147,5 @@ must include both encryption and LVM enrollment identically.
 ## Deployment
 
 - Read [../infra/AGENTS.md](../infra/AGENTS.md) before shared-infrastructure work. Managed deployments use CAPI Kubernetes on Hetzner through Helm; chart and environment values live in `infra/helm/tuist/`.
-- `.github/workflows/server-production-deployment.yml` cascades main through canary, acceptance tests, runners acceptance and the Kura rollout gate before production (with a hotfix fast path). Runners acceptance requires remote compilation-cache hits; `.github/workflows/runners-acceptance.yml` probes production runners and the BER1 rack hourly.
+- `.github/workflows/server-production-deployment.yml` cascades main through canary, acceptance tests, runners acceptance and the Kura rollout gate before production (with a hotfix fast path). Runners acceptance requires remote compilation-cache hits; `.github/workflows/runners-acceptance.yml` probes production runners and the alder rack hourly.
 - Canary/production pin the newest `kura@X.Y.0-canary.N` in the deployed commit; the cascade calls `kura-release.yml` when Kura changed. Fresh staging builds its runtime from that commit. `kura_runtime_image_tag` overrides the pin in `server-deployment.yml`, which also supports single-environment manual deployments.

@@ -187,6 +187,12 @@ rules:
   - apiGroups: [""]
     resources: ["pods/eviction"]
     verbs: ["create"]
+  # In-place Pod resizes go through this subresource since Kubernetes 1.33
+  # (patching `pods` no longer changes resources). Resizing the OnDelete
+  # sandbox daemons' requests needs it without restarting their VMs.
+  - apiGroups: [""]
+    resources: ["pods/resize"]
+    verbs: ["get", "patch", "update"]
   - apiGroups: [""]
     resources:
       - configmaps
@@ -803,6 +809,9 @@ subjects:
 #     filesystem + resource pressure. Host-level, so unaffected by pod
 #     NetworkPolicies. Scoped to `get` only — POST/`create` through the kubelet
 #     proxy would be a second exec path, and it's not needed to read stats.
+#     `get` alone still reaches the kubelet's WebSocket /exec, /run and
+#     /attach, so write-tier-boundary-policy.yaml limits the CONNECT path to
+#     the read endpoints.
 #
 # Carries the `edit` aggregation label, which `tuist-write` selects and only
 # the JIT-elevated `tuist-<env>-write` group binds to, so both are gated behind

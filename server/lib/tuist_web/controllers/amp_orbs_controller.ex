@@ -41,7 +41,24 @@ defmodule TuistWeb.AmpOrbsController do
     send_resp(conn, :forbidden, "Provider is not authorized")
   end
 
-  defp respond(conn, {:error, :sandbox_concurrency_limit}) do
+  # Final: the account may not create on the Orb type's platform, such as
+  # macOS while only Linux is open, so Amp must not retry the spawn.
+  defp respond(conn, {:error, {:platform_not_enabled, platform}}) do
+    name = if platform == :darwin, do: "macOS", else: "Linux"
+
+    conn
+    |> put_resp_header("x-tuist-orb-refusal", "platform-not-enabled")
+    |> send_resp(:forbidden, "#{name} Orbs are not enabled for this account")
+  end
+
+  # Final for this month: a free account spent the free runner minutes.
+  defp respond(conn, {:error, :allowance_exhausted}) do
+    conn
+    |> put_resp_header("x-tuist-orb-refusal", "allowance-exhausted")
+    |> send_resp(:forbidden, "The account has used its free runner minutes for this month")
+  end
+
+  defp respond(conn, {:error, reason}) when reason in [:sandbox_concurrency_limit, :sandbox_macos_concurrency_limit] do
     conn
     |> put_resp_header("x-tuist-orb-retry", "admission")
     |> send_resp(:too_many_requests, "Account sandbox CPU or memory limit reached")
@@ -56,6 +73,11 @@ defmodule TuistWeb.AmpOrbsController do
   # The Mac that holds a paused macOS Orb can't take it yet.
   defp respond(conn, {:error, {:host_busy, _why}}), do: respond(conn, {:error, :no_capacity})
 
+  # The node holding the Orb is away, usually its daemon restarting during a
+  # deploy. The command never reached it, so the Orb is unchanged and the
+  # spawn is safe to retry. A disconnect or timeout mid-command stays final.
+  defp respond(conn, {:error, :not_connected}), do: respond(conn, {:error, :no_capacity})
+
   defp respond(conn, {:error, :no_capacity}) do
     conn
     |> put_resp_header("x-tuist-orb-retry", "admission")
@@ -67,6 +89,12 @@ defmodule TuistWeb.AmpOrbsController do
     conn
     |> put_resp_header("x-tuist-orb-refusal", "snapshot-not-saved")
     |> send_resp(:service_unavailable, "The Orb paused, but its project snapshot could not be saved")
+  end
+
+  defp respond(conn, {:error, :restoring}) do
+    conn
+    |> put_resp_header("x-tuist-orb-refusal", "restoring")
+    |> send_resp(:service_unavailable, "The Orb is still restoring from its archive")
   end
 
   defp respond(conn, {:error, :orb_type_mismatch}) do

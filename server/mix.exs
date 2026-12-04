@@ -20,7 +20,12 @@ defmodule Tuist.MixProject do
         project: "tuist/server",
         # The lumis and mdex_native NIFs exceed the 64 MiB snapshot limit. Their
         # builders still let the dependents (mdex) be cached.
-        cache: [portable: true, builders: cache_builders(), exclude: [:lumis, :mdex_native]]
+        cache: [portable: true, builders: cache_builders(), exclude: [:lumis, :mdex_native]],
+        # --cover runs on main and pull requests skip the tests their changes
+        # can't reach; server.yml's nightly run plans with
+        # --no-selective-testing and gives them their baseline (see
+        # docs/coverage-test-selection.md).
+        selective_testing: [strategy: :coverage]
       ],
       deps: deps(),
       compilers: compilers(Mix.env()),
@@ -35,6 +40,7 @@ defmodule Tuist.MixProject do
   def application do
     [
       mod: {Tuist.Application, []},
+      included_applications: [:fun_with_flags, :fun_with_flags_ui],
       extra_applications: [:logger, :runtime_tools, :os_mon, :ssh, :inets]
     ]
   end
@@ -56,7 +62,7 @@ defmodule Tuist.MixProject do
       {:phoenix, "~> 1.7"},
       {:phoenix_ecto, "~> 4.4"},
       {:ecto_sql, "~> 3.12"},
-      {:db_connection, "~> 2.9", override: true},
+      {:db_connection, "~> 2.10.3", override: true},
       {:postgrex, ">= 0.0.0"},
       {:phoenix_html, "~> 4.0"},
       {:phoenix_live_reload, "~> 1.6.1", only: :dev},
@@ -74,8 +80,9 @@ defmodule Tuist.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.0", override: true},
       {:jason, "~> 1.2"},
+      {:toml, "~> 0.7"},
       {:libcluster, "~> 3.5"},
-      {:bandit, "~> 1.12.0", override: true},
+      {:bandit, "~> 1.15", override: true},
       # Keep the production WebSocket adapter while qualifying storage changes;
       # upgrading this otherwise re-resolved transitive dependency is separate.
       {:websock_adapter, "0.6.0", override: true},
@@ -96,9 +103,8 @@ defmodule Tuist.MixProject do
       {:castore, "~> 1.0.22"},
       {:certifi, "~> 2.18", override: true},
       {:uniq, "~> 0.6"},
-      {:ex_aws, "~> 2.6"},
-      {:ex_aws_s3,
-       git: "https://github.com/tuist/ex_aws_s3/", ref: "7f3278bef49cc3fa6b4138a4077804d328a41c9c", override: true},
+      {:ex_aws, "~> 2.8"},
+      {:ex_aws_s3, "~> 2.6"},
       {:ex_cldr, "~> 2.37"},
       {:ex_cldr_numbers, "~> 2.38"},
       {:decimal, "~> 3.1", override: true},
@@ -120,7 +126,7 @@ defmodule Tuist.MixProject do
       {:telemetry_test, "~> 0.1.2"},
       {:saxy, "~> 1.6"},
       {:sweet_xml, "~> 0.7.4"},
-      {:flop, "~> 0.26.0"},
+      {:flop, "~> 0.26.7"},
       {:timex, "~> 3.7.13"},
       {:prom_ex, git: "https://github.com/pepicrft/prom_ex", branch: "finch"},
       # PromEx's standalone metrics server still runs on Cowboy even though
@@ -152,6 +158,7 @@ defmodule Tuist.MixProject do
       # responses. Revert to a Hex version once the fix is released.
       {:emcp, github: "addstar34/emcp", ref: "c687e279cf4f550f69934549a1303312ed3a23b5", override: true},
       {:ex_json_schema, "~> 0.11.5"},
+      {:jsv, "~> 0.27"},
       {:ua_parser, "~> 1.8"},
       {:money, "~> 1.15"},
       {:image, "~> 0.60"},
@@ -211,8 +218,10 @@ defmodule Tuist.MixProject do
       # gRPC listener for events.tuist.dev. Serves the `once.events.v1`
       # protocol on its own port so the interactive HTTP endpoint is
       # untouched; grpc-elixir carries its own cowboy2 HTTP/2 server, so
-      # there is no need to teach Bandit gRPC.
-      {:grpc, "~> 0.9"},
+      # there is no need to teach Bandit gRPC. Since 1.0 the server lives in
+      # grpc_server; grpc keeps the client the generated stubs `use`.
+      {:grpc_server, "~> 1.1"},
+      {:grpc, "~> 1.1"},
       {:protobuf, "~> 0.14"},
       {:protobuf_generate, "~> 0.1", only: [:dev]},
       {:opentelemetry_phoenix, "~> 2.0"},
@@ -395,6 +404,10 @@ defmodule Tuist.MixProject do
   end
 
   defp releases do
-    [tuist: []]
+    # FunWithFlags is an included application (Tuist.Application starts its
+    # supervisor after PubSub), but fun_with_flags_ui lists it as a regular
+    # dependency, which `mix release` rejects. Loading both without starting
+    # them keeps the boot order that `included_applications` sets up.
+    [tuist: [applications: [fun_with_flags: :load, fun_with_flags_ui: :load]]]
   end
 end

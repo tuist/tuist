@@ -5,9 +5,9 @@
   "description": "Aprende a usar el registro de Tuist en un paquete Swift."
 }
 ---
-# Paquete Swift {#swift-package}
+# Paquete de Swift {#swift-package}
 
-Si estás trabajando en un paquete Swift, puedes usar la opción `--replace-scm-with-registry` para resolver las dependencias desde el registro si están disponibles:
+Si estás trabajando en un paquete de Swift, puedes usar la opción `--replace-scm-with-registry` para resolver las dependencias desde el registro si están disponibles:
 
 ```bash
 swift package --replace-scm-with-registry resolve

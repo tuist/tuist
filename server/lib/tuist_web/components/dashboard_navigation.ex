@@ -5,6 +5,7 @@ defmodule TuistWeb.DashboardNavigation do
 
   alias Tuist.Accounts
   alias Tuist.Authorization
+  alias Tuist.Environment
   alias Tuist.FeatureFlags
   alias Tuist.Projects.Project
   alias Tuist.Tests.Coverage
@@ -20,7 +21,7 @@ defmodule TuistWeb.DashboardNavigation do
       [
         item(dgettext("dashboard", "Projects"), root <> "/projects", "folders"),
         group(
-          FeatureFlags.runners_enabled?(account),
+          Environment.runners_available?(),
           "sidebar-runners",
           dgettext("dashboard", "Runners"),
           root <> "/runners",
@@ -43,7 +44,15 @@ defmodule TuistWeb.DashboardNavigation do
           dgettext("dashboard_sandboxes", "Sandboxes"),
           root <> "/sandboxes",
           "box_model_2",
-          [item(dgettext("dashboard_sandboxes", "Instances"), root <> "/sandboxes/instances", "stack_2")]
+          [
+            item(dgettext("dashboard_sandboxes", "Instances"), root <> "/sandboxes/instances", "stack_2"),
+            item(
+              dgettext("dashboard_sandboxes", "Prebuilds"),
+              root <> "/sandboxes/prebuilds",
+              "hammer",
+              Authorization.authorize(:sandboxes_update, user, account) == :ok
+            )
+          ]
         ),
         item(
           dgettext("dashboard", "Members"),
@@ -51,7 +60,7 @@ defmodule TuistWeb.DashboardNavigation do
           "users",
           Accounts.organization?(account) and Authorization.authorize(:organization_read, user, account) == :ok
         ),
-        group(Tuist.Pulse.authorized?(user, account), "sidebar-pulse", "Pulse", nil, "chart_arcs", [
+        group(Tuist.Pulse.authorized?(user, account), "sidebar-pulse", "Pulse", root <> "/pulse", "chart_arcs", [
           item(dgettext("dashboard", "Metrics"), root <> "/pulse/metrics", "chart_arcs"),
           item(dgettext("dashboard", "Logs"), root <> "/pulse/logs", "file_text"),
           item(dgettext("dashboard", "Traces"), root <> "/pulse/traces", "list_tree"),
@@ -106,8 +115,8 @@ defmodule TuistWeb.DashboardNavigation do
         if(Accounts.organization?(account), do: settings <> "/ai/routing", else: settings <> "/ai"),
         dgettext("dashboard", "Manage AI subscriptions and routing"),
         if(Accounts.organization?(account),
-          do: admin? and FeatureFlags.organization_guild_enabled?(account),
-          else: account.user_id == user.id and FeatureFlags.guild_enabled?(user)
+          do: admin? and FeatureFlags.organization_luft_enabled?(account),
+          else: account.user_id == user.id and FeatureFlags.luft_enabled?(user)
         )
       )
     ]
@@ -168,7 +177,7 @@ defmodule TuistWeb.DashboardNavigation do
         Project.gradle_project?(project) and not Enum.any?(resources, &(&1.key == :gradle_tasks))
       ),
       page(dgettext("dashboard", "Bazel Cache"), root <> "/bazel-cache", project.name, Project.bazel_project?(project)),
-      page(dgettext("dashboard", "Once Cache"), root <> "/once-cache", project.name, once?),
+      page(dgettext("dashboard", "Struo Cache"), root <> "/once-cache", project.name, once?),
       page(
         dgettext("dashboard", "Remote execution"),
         root <> "/remote-execution",

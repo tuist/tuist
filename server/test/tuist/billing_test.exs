@@ -274,6 +274,23 @@ defmodule Tuist.BillingTest do
       end
     end
 
+    test "does not store a prepaid runner instalment subscription as the account's plan" do
+      user = AccountsFixtures.user_fixture(customer_id: "customer_id")
+      account = Accounts.get_account_from_user(user)
+
+      # Its items carry no plan Price, so storing it would raise.
+      assert Billing.on_subscription_change(%{
+               id: "sub_instalments",
+               status: "active",
+               customer: "customer_id",
+               default_payment_method: nil,
+               metadata: %{"tuist_runner_prepaid_instalments" => "true"},
+               items: %{data: [%{price: %{id: "price_runner_instalment"}}]}
+             }) == :ok
+
+      assert Billing.get_current_active_subscription(account) == nil
+    end
+
     test "when an account for the given customer doesn't exist" do
       # When
       assert(
@@ -482,12 +499,12 @@ defmodule Tuist.BillingTest do
       # Given an Air account whose Linux limit an operator already raised past Pro's
       user = AccountsFixtures.user_fixture(customer_id: "customer_id")
       account = Accounts.get_account_from_user(user)
-      assert Concurrency.limits_for(account, :macos) == %{vcpus: 8, memory_gb: 24}
+      assert Concurrency.limits_for(account, :macos) == %{vcpus: 16, memory_gb: 48}
 
       {:ok, _} =
         Concurrency.update_limits(account, %{
-          runner_linux_vcpus_limit: 48,
-          runner_linux_memory_gb_limit: 96,
+          runner_linux_vcpus_limit: 96,
+          runner_linux_memory_gb_limit: 192,
           runner_macos_vcpus_limit: 8,
           runner_macos_memory_gb_limit: 24
         })
@@ -508,10 +525,10 @@ defmodule Tuist.BillingTest do
       event.("canceled")
 
       # Then
-      assert Concurrency.limits_for(account, :macos) == %{vcpus: 16, memory_gb: 48}
-      assert Concurrency.limits_for(account, :linux) == %{vcpus: 48, memory_gb: 96}
+      assert Concurrency.limits_for(account, :macos) == %{vcpus: 48, memory_gb: 144}
+      assert Concurrency.limits_for(account, :linux) == %{vcpus: 96, memory_gb: 192}
 
-      assert [%{platform: :macos, vcpus: 16, memory_gb: 48}] =
+      assert [%{platform: :macos, vcpus: 48, memory_gb: 144}] =
                Repo.all(
                  from(h in Tuist.Runners.ConcurrencyHistory, where: h.account_id == ^account.id and h.source == "plan")
                )
@@ -2531,6 +2548,19 @@ defmodule Tuist.BillingTest do
 
       refute Billing.cache_access_blocked?(account)
       assert Billing.cache_blocked_account_ids([account]) == MapSet.new()
+    end
+
+    test "never blocks an account on a runner trial, and blocks it again once the trial ends" do
+      now = DateTime.truncate(DateTime.utc_now(), :second)
+      %{account: on_air} = AccountsFixtures.user_fixture(preload: [:account])
+      on_air = with_cache_usage(on_air, 100_000, 1_000_000)
+      %{account: on_trial} = AccountsFixtures.user_fixture(preload: [:account])
+      on_trial = on_trial |> with_cache_usage(100_000, 1_000_000) |> Map.put(:runner_trial_started_at, now)
+
+      refute Billing.over_free_tier?(on_trial)
+      refute Billing.cache_access_blocked?(on_trial)
+      assert Billing.cache_blocked_account_ids([on_trial, on_air]) == MapSet.new([on_air.id])
+      assert Billing.cache_access_blocked?(%{on_trial | runner_trial_ended_at: now})
     end
 
     test "returns true when the only subscription has lapsed and the account is over an allowance" do

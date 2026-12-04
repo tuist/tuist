@@ -47,7 +47,11 @@ defmodule Tuist.MCP.Transport.Stateless do
       end
 
     if response do
-      status = response_status(response)
+      status =
+        if match?(%{"error" => %{"code" => -32_602}}, response) and
+             legacy_events?(request["method"], request["params"]),
+           do: 200,
+           else: response_status(response)
 
       if status == 200 do
         conn
@@ -77,17 +81,49 @@ defmodule Tuist.MCP.Transport.Stateless do
   defp validate_request(conn, %{"jsonrpc" => "2.0", "method" => method, "params" => params})
        when is_binary(method) and is_map(params) do
     header_version = get_req_header(conn, "mcp-protocol-version")
-    body_version = get_in(params, ["_meta", @version_key])
+    meta = params["_meta"]
+    body_version = if is_map(meta), do: meta[@version_key]
     header_method = get_req_header(conn, "mcp-method")
     header_name = get_req_header(conn, "mcp-name")
-    expected_name = request_name(method, params)
+    legacy_events? = legacy_events?(method, params)
+    expected_name = if legacy_events?, do: nil, else: request_name(method, params)
 
-    with :ok <- validate_version_headers(header_version, body_version, header_method) do
+    with :ok <- validate_envelope(conn.body_params),
+         :ok <- if(legacy_events? and is_map(meta), do: :ok, else: validate_metadata(params)),
+         :ok <- validate_version_headers(header_version, body_version, header_method),
+         :ok <- if(legacy_events?, do: :ok, else: validate_method_params(method, params)) do
       validate_method_headers(header_method, method, header_name, expected_name)
     end
   end
 
   defp validate_request(_conn, _request), do: {:error, -32_600, "Invalid Request"}
+
+  defp legacy_events?("events/" <> _method, params), do: not Events.extension?(params)
+  defp legacy_events?(_method, _params), do: false
+
+  defp validate_envelope(request) do
+    if not Map.has_key?(request, "id") or is_binary(request["id"]) or is_integer(request["id"]),
+      do: :ok,
+      else: {:error, -32_600, "Invalid request ID"}
+  end
+
+  defp validate_metadata(%{"_meta" => meta}) when is_map(meta) do
+    if is_binary(meta[@version_key]) and is_map(meta["io.modelcontextprotocol/clientCapabilities"]),
+      do: :ok,
+      else: {:error, -32_602, "Missing or invalid protocol metadata"}
+  end
+
+  defp validate_metadata(_params), do: {:error, -32_602, "Missing or invalid protocol metadata"}
+
+  defp validate_method_params(method, params)
+       when method in ["tools/call", "prompts/get", "resources/read", "events/subscribe", "events/unsubscribe"] do
+    if is_binary(request_name(method, params)) and
+         (not Map.has_key?(params, "arguments") or is_map(params["arguments"])),
+       do: :ok,
+       else: {:error, -32_602, "Missing or invalid method parameters"}
+  end
+
+  defp validate_method_params(_method, _params), do: :ok
 
   defp validate_version_headers(header_version, body_version, header_method) do
     cond do
@@ -107,17 +143,46 @@ defmodule Tuist.MCP.Transport.Stateless do
 
   defp validate_method_headers(header_method, method, header_name, expected_name) do
     cond do
-      header_method != [method] -> {:error, -32_020, "Mcp-Method does not match the request"}
-      expected_name && header_name != [expected_name] -> {:error, -32_020, "Mcp-Name does not match the request"}
-      true -> :ok
+      header_method != [method] ->
+        {:error, -32_020, "Mcp-Method does not match the request"}
+
+      expected_name && not matching_name?(header_name, expected_name) ->
+        {:error, -32_020, "Mcp-Name does not match the request"}
+
+      true ->
+        :ok
     end
   end
 
-  defp response_status(%{"error" => %{"code" => code}}) when code in [-32_022, -32_020], do: 400
+  defp matching_name?([value], expected) do
+    if Enum.all?(:binary.bin_to_list(value), &(&1 in [9] or &1 in 32..126)) do
+      case Regex.run(~r/^=\?base64\?(.*)\?=$/, value) do
+        [_, encoded] -> Base.decode64(encoded) == {:ok, expected}
+        _ -> value == expected
+      end
+    else
+      false
+    end
+  end
+
+  defp matching_name?(_headers, _expected), do: false
+
+  defp response_status(%{"error" => %{"code" => code}}) when code in [-32_600, -32_602, -32_022, -32_021, -32_020],
+    do: 400
+
   defp response_status(%{"error" => %{"code" => -32_601}}), do: 404
   defp response_status(_response), do: 200
 
-  defp request_name(method, params) when method in ["tools/call", "prompts/get"], do: params["name"]
+  defp request_name(method, params)
+       when method in [
+              "tools/call",
+              "prompts/get",
+              "events/poll",
+              "events/stream",
+              "events/subscribe",
+              "events/unsubscribe"
+            ], do: params["name"]
+
   defp request_name("resources/read", params), do: params["uri"]
   defp request_name(_method, _params), do: nil
 
@@ -130,8 +195,14 @@ defmodule Tuist.MCP.Transport.Stateless do
         "id" => id,
         "result" =>
           complete_result(%{
-            "supportedVersions" => [@protocol_version],
-            "capabilities" => %{"tools" => %{}, "prompts" => %{}, "events" => %{}},
+            "supportedVersions" => [@protocol_version, "2025-06-18", "2025-03-26"],
+            "capabilities" => %{
+              "tools" => %{},
+              "prompts" => %{},
+              # Compatibility alias for clients of Tuist's initial Events beta.
+              "events" => %{},
+              "extensions" => %{"io.modelcontextprotocol/events" => %{}}
+            },
             "instructions" => server.instructions,
             "ttlMs" => 0,
             "cacheScope" => "private"
@@ -151,6 +222,11 @@ defmodule Tuist.MCP.Transport.Stateless do
 
   defp dispatch(conn, %{"id" => id, "method" => "events/unsubscribe", "params" => params}, _opts) do
     event_result(id, Events.unsubscribe(conn, params))
+  end
+
+  defp dispatch(_conn, %{"id" => id, "method" => method}, _opts)
+       when method in ["initialize", "ping", "logging/setLevel", "resources/subscribe", "resources/unsubscribe"] do
+    error(id, -32_601, "Method not found: #{method}")
   end
 
   defp dispatch(conn, %{"id" => _id, "method" => method} = request, opts) do
@@ -211,9 +287,11 @@ defmodule Tuist.MCP.Transport.Stateless do
   defp error(id, code, message, data \\ nil) do
     details = %{"code" => code, "message" => message}
     details = if data, do: Map.put(details, "data", data), else: details
+    response = %{"jsonrpc" => "2.0", "error" => details}
+    response = if is_binary(id) or is_integer(id), do: Map.put(response, "id", id), else: response
 
     stamp_server_info(
-      %{"jsonrpc" => "2.0", "id" => id, "error" => details},
+      response,
       Server.server()
     )
   end

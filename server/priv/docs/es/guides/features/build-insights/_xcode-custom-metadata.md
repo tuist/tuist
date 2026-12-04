@@ -11,7 +11,7 @@ Puedes adjuntar metadatos a las compilaciones mediante variables de entorno para
 
 ### Ejemplos
 
-Establece estos valores en tu CI o en tu shell antes de invocar tu compilación:
+Establece estos valores en tu CI o en tu shell antes de invocar la compilación:
 
 ```sh
 export TUIST_BUILD_TAGS="nightly,ios-team,release-candidate"

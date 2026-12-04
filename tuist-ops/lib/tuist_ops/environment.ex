@@ -32,6 +32,15 @@ defmodule TuistOps.Environment do
   def project_access_signing_key, do: System.get_env("PROJECT_ACCESS_SIGNING_KEY")
 
   @doc """
+  Unencrypted OpenSSH Ed25519 private key of the host SSH CA, which
+  signs the certificates orbs use to reach macOS hosts
+  (`TuistOps.HostSSH`). nil when unset: every certificate request then
+  fails. The hosts trust its public half (`hostSSH.caPublicKey` in the
+  tuist chart).
+  """
+  def host_ssh_ca_key, do: System.get_env("HOST_SSH_CA_KEY")
+
+  @doc """
   The `aud` claim stamped on grant tokens. The customer server pins
   this to reject a token minted for a different environment. Defaults
   to `"tuist-server"`; set `OPERATOR_GRANT_AUDIENCE` per env.
@@ -85,6 +94,33 @@ defmodule TuistOps.Environment do
   `"ops.tuist.dev"`; set `POMERIUM_AUDIENCE`.
   """
   def pomerium_audience, do: System.get_env("POMERIUM_AUDIENCE") || "ops.tuist.dev"
+
+  # --- Customer paging ---------------------------------------------------
+
+  @doc """
+  Customers whose named contacts can page on-call from their shared
+  Slack channel (`TuistOps.Paging`). JSON from the chart's
+  `paging.customers`: a list of `%{"name", "slackChannelId",
+  "contacts" => [%{"slackUserId", "name"}]}`. Empty when unset.
+  """
+  def paging_customers do
+    case System.get_env("PAGING_CUSTOMERS") do
+      value when is_binary(value) and value != "" -> JSON.decode!(value)
+      _ -> []
+    end
+  end
+
+  @doc """
+  Credentials of the separate "Tuist On-call" Slack app that customers
+  mention to page. Kept apart from Tuist Ops so the customer-facing app
+  holds only `app_mentions:read` and `chat:write`.
+  """
+  def oncall_slack_signing_secret, do: System.get_env("ONCALL_SLACK_SIGNING_SECRET")
+  def oncall_slack_bot_token, do: System.get_env("ONCALL_SLACK_BOT_TOKEN")
+
+  def irm_api_url, do: System.get_env("IRM_API_URL")
+  def irm_api_token, do: System.get_env("IRM_API_TOKEN")
+  def irm_team_id, do: System.get_env("IRM_TEAM_ID")
 
   # --- Atlas workload identity -------------------------------------------
 

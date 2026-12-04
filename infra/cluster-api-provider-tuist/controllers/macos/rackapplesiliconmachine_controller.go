@@ -59,6 +59,8 @@ const RackMachineFinalizer = "rackapplesilicon.cluster.x-k8s.io/finalizer"
 //     object that ever referred to it.
 type RackAppleSiliconMachineReconciler struct {
 	client.Client
+	// credentialRepush re-pushes a quiet host's kubeconfig; see its doc.
+	credentialRepush   credentialRepush
 	Scheme             *runtime.Scheme
 	CredentialsManager *credentials.Manager
 	Recorder           record.EventRecorder
@@ -97,6 +99,11 @@ type RackAppleSiliconMachineReconciler struct {
 	// every one, so one host can carry the caches before the rest. Only the
 	// hosts it names drift when it changes.
 	ImageMirrorHosts []string
+
+	// ActionsCacheStores is, by site, the store holding the GitHub Actions
+	// cache entries of the rack hosts there. A host at a site with one serves
+	// the Actions cache to its VMs, unless it is lent to another env.
+	ActionsCacheStores map[string]string
 
 	// DefaultGuestCapacity is the fleet-wide fallback for a Machine that does
 	// not set spec.guestCapacity.
@@ -508,7 +515,21 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 		clearUpdateFailure(machine, reason, logger, r.Recorder)
 		terminal = false
 	}
-	if !drift || terminal {
+	if terminal {
+		return ctrl.Result{}, nil
+	}
+	// A host whose Node has been quiet long enough for its token to have
+	// expired gets a fresh one through the same push (credentialRepush). A
+	// host lent to another cluster gets its kubeconfig from there.
+	credentialStale := false
+	if !drift && machine.Spec.NodeCluster == nil {
+		stale, err := r.credentialRepush.due(ctx, r.Client, machine.Name, r.CredentialsManager.CredentialTTL(), time.Now())
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		credentialStale = stale
+	}
+	if !drift && !credentialStale {
 		return ctrl.Result{}, nil
 	}
 
@@ -561,6 +582,11 @@ func (r *RackAppleSiliconMachineReconciler) reconcileHostConfigDrift(
 	machine.Status.TartKubeletBinarySHA = r.TartKubeletBinarySHA
 	machine.Status.HostConfigHash = desiredHash
 	machine.Status.TartKubeletUpdateAttempts = 0
+	r.credentialRepush.pushed(machine.Name, time.Now())
+	if credentialStale {
+		r.Recorder.Eventf(machine, corev1.EventTypeNormal, "CredentialRepushed",
+			"Pushed a fresh kubeconfig: the Node had not heartbeat for half the token lifetime")
+	}
 	r.Recorder.Eventf(machine, corev1.EventTypeNormal, "AgentRolled",
 		"Rolled tart-kubelet to %s on %s", r.TartKubeletBinarySHA, host.Name)
 	logger.Info("rolled new host config", "host", host.Name, "sha", r.TartKubeletBinarySHA, "hostConfigHash", desiredHash)
@@ -684,23 +710,30 @@ func (r *RackAppleSiliconMachineReconciler) handleBootstrapFailure(
 				"Not cycling %s's outlet: FileVault is on, so the host would not come back over SSH", host.Name)
 		}
 	case r.BootstrapRebootAfter > 0 && attempts >= r.BootstrapRebootAfter && !machine.Status.BootstrapRebootIssued:
-		if m, off := r.poweredOffAtOutlet(ctx, host); off {
-			// The flag stays clear, so a host that is started but still fails
-			// gets its cycle on a later attempt.
+		// The flag stays clear in both cases below, so a host that is started
+		// or plugged in but still fails gets its cycle on a later attempt.
+		switch draw, m := r.drawBeforeCycle(ctx, host); draw {
+		case power.DrawPoweredOff:
 			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "PowerButtonNeeded",
 				"Not cycling %s's outlet after %d bootstrap failures: the mini is plugged in and powered off (%s), and a cycle starts one only once bootstrap has set `pmset autorestart 1`. Press its power button.",
 				host.Name, attempts, m)
-			break
-		}
-		if err := r.cycleHostPower(ctx, host); err != nil {
-			logger.Error(err, "power cycle for bootstrap recovery failed; will retry on the next attempt")
-			r.Recorder.Eventf(machine, corev1.EventTypeWarning, "RebootForRecoveryFailed",
-				"Power cycle of %s after %d bootstrap failures: %v (will retry)", host.Name, attempts, err)
-		} else {
-			machine.Status.BootstrapRebootIssued = true
-			r.Recorder.Eventf(machine, corev1.EventTypeNormal, "RebootingForRecovery",
-				"Cycled %s's outlet after %d bootstrap failures to clear volatile host state",
-				host.Name, attempts)
+		case power.DrawNoLoad:
+			// Cycling an empty outlet cannot start anything, and the outlet may
+			// feed a load nobody recorded.
+			r.Recorder.Eventf(machine, corev1.EventTypeWarning, NoLoadOnOutletReason,
+				"Not cycling %s's outlet after %d bootstrap failures: it reads %s, so nothing is plugged into it. Check the mini's power cord at the rack, or correct the RackHost's power.outlet if it is on another one.",
+				host.Name, attempts, m)
+		default:
+			if err := r.cycleHostPower(ctx, host); err != nil {
+				logger.Error(err, "power cycle for bootstrap recovery failed; will retry on the next attempt")
+				r.Recorder.Eventf(machine, corev1.EventTypeWarning, "RebootForRecoveryFailed",
+					"Power cycle of %s after %d bootstrap failures: %v (will retry)", host.Name, attempts, err)
+			} else {
+				machine.Status.BootstrapRebootIssued = true
+				r.Recorder.Eventf(machine, corev1.EventTypeNormal, "RebootingForRecovery",
+					"Cycled %s's outlet after %d bootstrap failures to clear volatile host state",
+					host.Name, attempts)
+			}
 		}
 	}
 
@@ -778,25 +811,25 @@ func (r *RackAppleSiliconMachineReconciler) quarantineHost(ctx context.Context, 
 	return nil
 }
 
-// poweredOffAtOutlet reads the host's outlet and its meter, and reports a mini
-// plugged in and off (power.DrawPoweredOff). An outlet that cannot be read, or
-// has no meter, is not: the cycle goes ahead as it would without a meter.
-func (r *RackAppleSiliconMachineReconciler) poweredOffAtOutlet(ctx context.Context, host *infrav1.RackHost) (power.Measures, bool) {
+// drawBeforeCycle reads the host's outlet and its meter, and classifies them.
+// An outlet that cannot be read, or has no meter, reads power.DrawUnknown: the
+// cycle goes ahead as it would without a meter.
+func (r *RackAppleSiliconMachineReconciler) drawBeforeCycle(ctx context.Context, host *infrav1.RackHost) (power.Draw, power.Measures) {
 	logger := log.FromContext(ctx)
 	driver, outlet, err := rackHostOutlet(ctx, r.Client, r.Power, r.SecretsNamespace, r.egressConfig(), host)
 	if err != nil {
-		return power.Measures{}, false
+		return power.DrawUnknown, power.Measures{}
 	}
 	state, err := driver.State(ctx, outlet)
 	if err != nil {
 		logger.Info("could not read the outlet before a recovery cycle; cycling anyway", "host", host.Name, "error", err.Error())
-		return power.Measures{}, false
+		return power.DrawUnknown, power.Measures{}
 	}
 	draw, m, err := outletDraw(ctx, driver, outlet, state)
 	if err != nil && !errors.Is(err, power.ErrMeasuresUnsupported) {
 		logger.Info("could not read the outlet's meter before a recovery cycle; cycling anyway", "host", host.Name, "error", err.Error())
 	}
-	return m, draw == power.DrawPoweredOff
+	return draw, m
 }
 
 func (r *RackAppleSiliconMachineReconciler) cycleHostPower(ctx context.Context, host *infrav1.RackHost) error {
@@ -986,11 +1019,11 @@ func (r *RackAppleSiliconMachineReconciler) nodeKubeconfig(
 		}
 		return kubeconfigYAML, nil
 	}
-	identity, err := r.CredentialsManager.EnsureNodeIdentity(ctx, machine.Name, "")
+	identity, err := r.CredentialsManager.EnsureTartKubeletIdentity(ctx, machine.Name, rackMachineNodeLabels(machine)["tuist.dev/fleet"])
 	if err != nil {
 		return "", &prepError{"NodeIdentityUnavailable", fmt.Errorf("ensure node identity: %w", err)}
 	}
-	kubeconfigYAML, err := r.Kubeconfig.Render(ctx, machine.Name, identity.Token, identity.CA)
+	kubeconfigYAML, err := r.Kubeconfig.RenderTartKubelet(ctx, machine.Name, identity.Token, identity.CA)
 	if err != nil {
 		return "", &prepError{"KubeconfigUnavailable", fmt.Errorf("render kubeconfig: %w", err)}
 	}
@@ -1114,8 +1147,8 @@ func (r *RackAppleSiliconMachineReconciler) hostSizing(machine *infrav1.RackAppl
 //   - its SSH ingress guard admits the host's subnet routers, the source its
 //     LAN dial arrives from.
 //
-// It also carries the rack's cache gateways into the VM egress firewall and
-// the rack's image caches into tart-kubelet.
+// It also carries the rack's cache gateways into the VM egress firewall, and
+// the rack's image caches and its site's Actions cache store into tart-kubelet.
 //
 // Both push paths and the stamped hash go through here, so a change to any of
 // them drifts the host rather than being recorded as converged without
@@ -1128,9 +1161,12 @@ func (r *RackAppleSiliconMachineReconciler) rackFleetConfig(host *infrav1.RackHo
 	if slices.Contains(r.ImageMirrorHosts, "*") || slices.Contains(r.ImageMirrorHosts, host.Name) {
 		cfg.ImageMirrors = slices.Clone(r.ImageMirrors)
 	}
-	// A lent host's custom cache volumes are the other cluster's server's.
+	// A lent host's custom cache volumes are the other cluster's server's,
+	// which keeps no Actions cache in this env's stores.
 	if lent := host.Spec.NodeCluster; lent != nil {
 		cfg.CustomCacheURL = lent.CacheVolumesURL
+	} else {
+		cfg.ActionsCacheStoreURL = r.ActionsCacheStores[host.Spec.Location.Site]
 	}
 	return cfg
 }

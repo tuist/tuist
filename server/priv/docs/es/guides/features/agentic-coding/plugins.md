@@ -8,7 +8,7 @@
 
 # Plugins
 
-Tuist empaqueta sus habilidades para agentes y el servidor MCP alojado como plugins para que puedas instalarlos juntos. Elige el paquete que coincida con tu agente de programación.
+Tuist empaqueta sus habilidades para agentes y el servidor MCP alojado como plugins para que puedas instalar ambos juntos. Elige el paquete que coincida con tu agente de programación.
 
 ## Claude Code
 
@@ -31,11 +31,11 @@ Instala el [plugin de Tuist para Cursor](https://github.com/tuist/cursor-plugin)
 
 También puedes escribir `/add-plugin` en Cursor para abrir el mismo flujo de instalación. El plugin proporciona habilidades de Tuist y conecta Cursor al servidor MCP alojado.
 
-Si tu organización gestiona los marketplaces de Cursor, importa primero `https://github.com/tuist/cursor-plugin` desde **Configuración → Plugins → Marketplaces de equipo → Importar marketplace**.
+Si tu organización gestiona los marketplaces de Cursor, importa primero `https://github.com/tuist/cursor-plugin` desde **Configuración → Plugins → Marketplaces del equipo → Importar Marketplace**.
 
 ## Otros agentes de programación
 
-El [Plugin de Agente de Tuist](https://github.com/tuist/agent-plugin) sigue el estándar abierto e independiente del proveedor [Agent Plugins](https://agent-plugins.org/). Apunta un cliente compatible al repositorio, siguiendo las instrucciones de ese cliente para instalar o referenciar directorios de plugins:
+El [Plugin de Agente de Tuist](https://github.com/tuist/agent-plugin) sigue el estándar abierto e independiente del proveedor [Agent Plugins](https://agent-plugins.org/). Apunta un cliente compatible al repositorio, siguiendo las instrucciones de ese cliente para instalar o hacer referencia a directorios de plugins:
 
 ```bash
 git clone https://github.com/tuist/agent-plugin.git

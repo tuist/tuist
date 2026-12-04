@@ -1,0 +1,2503 @@
+package dev.tuist.guild
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.Editable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.InputType
+import android.text.TextWatcher
+import android.text.style.ForegroundColorSpan
+import android.text.style.TtsSpan
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import androidx.browser.customtabs.CustomTabsClient
+import androidx.browser.customtabs.CustomTabsIntent
+import org.json.JSONArray
+import org.json.JSONObject
+
+class MainActivity : Activity() {
+    private lateinit var host: AppHost
+    private lateinit var content: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
+    private var view = JSONObject()
+    // The legacy preview browser is local; shared destinations belong to the core.
+    private var previewsSelected = false
+    private val screen: String
+        get() = if (previewsSelected) "previews" else view.optJSONObject("navigation")?.optString("tab", "threads") ?: "threads"
+    private val threadId: String?
+        get() = view.optJSONObject("navigation")?.string("thread_id")?.takeIf { it.isNotBlank() }
+    /** The lounge or direct conversation open in the selected Lounges or DMs tab. */
+    private val roomId: String?
+        get() = when (screen) { "lounges" -> "lounge_id"; "dms" -> "dm_id"; else -> null }
+            ?.let { view.optJSONObject("navigation")?.string(it) }?.takeIf { it.isNotBlank() }
+    private var intentConsumed = false
+    // Adding another profile shows the login screen over the signed-in workspace.
+    private var addingProfile = false
+    private var ticket = 0L
+    private var busy = false
+    private var releaseSurface: String? = null
+    private var releaseList: JSONObject? = null
+    private var releaseDetail: JSONObject? = null
+    private var releaseTicket = 0L
+    private var releaseBusy = false
+    private var releaseFailed = false
+    private var releaseInDetail = false
+    private var releaseConfirmation: AlertDialog? = null
+    private var releaseBack: android.window.OnBackInvokedCallback? = null
+    private var browserPending: Boolean
+        get() = AppCore.browserPending
+        set(value) { AppCore.browserPending = value }
+    private var project: String? = null
+    private var track: String? = null
+    private var search = ""
+    private var page = 0
+    private var hasNext = false
+    private var previews = mutableListOf<JSONObject>()
+    private var projects = emptyList<JSONObject>()
+    private var tracks: JSONObject? = null
+    private var detail: JSONObject? = null
+    private var debounce: Runnable? = null
+    private var threads = emptyList<JSONObject>()
+    private var conversation: JSONObject? = null
+    private var reply = ""
+    private var follow: Runnable? = null
+    private var lounges: JSONObject? = null
+    private var room: JSONObject? = null
+    private var poll: Runnable? = null
+    private var readSent = 0L
+    /** Messages before the open lounge's latest page, oldest first, and where the next earlier page starts. */
+    private var older = emptyList<JSONObject>()
+    private var olderBefore: Any? = null
+    /** The last rendered scroll view and the Lounges or DMs screen it showed, and how the next render places it. */
+    private var lastScroll: ScrollView? = null
+    private var scrolledPlace: String? = null
+    private var scrollToLatest = false
+    private var keepBottomOffset = false
+    /** What the open conversation's latest content was at the last render, and whether it changed while the reader was away from the end. */
+    private var latestMark: String? = null
+    private var unseenActivity = false
+    private var presence: Runnable? = null
+    /** The inbox's live socket while the threads list shows, and the profile and generation it follows. */
+    private var inboxLive: Live? = null
+    private var inboxLiveKey: String? = null
+    /** The person's AI subscriptions while Profile shows, kept live by their own socket. */
+    private var subscriptions: List<JSONObject>? = null
+    private var subscriptionsUnavailable = false
+    private var subscriptionsLive: Live? = null
+    private var subscriptionsLiveKey: String? = null
+    /** MCP servers while Profile shows: the person's own and, keyed by handle, the selected organization's. */
+    private var mcpServers: List<JSONObject>? = null
+    private var organizationMcpServers: Pair<String, List<JSONObject>?>? = null
+    private val promptDialogs = mutableMapOf<AlertDialog, () -> Boolean>()
+    /** The pending ChatGPT sign-in's next poll. */
+    private var chatGPTPoll: Runnable? = null
+    private var visible = false
+    private var update: JSONObject? = null
+    private val searchInputId = View.generateViewId()
+    private val replyInputId = View.generateViewId()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        host = AppHost(applicationContext)
+        previewsSelected = savedInstanceState?.getBoolean("previews_selected") ?: false
+        intentConsumed = savedInstanceState?.getBoolean("intent_consumed") ?: false
+        addingProfile = savedInstanceState?.getBoolean("adding_profile") ?: false
+        // Loads profiles and migrates local stores before any screen reads them.
+        call("boot") {
+            render()
+            if (intentConsumed || !consumeIntent(intent)) {
+                if (AppCore.pendingAuthorization != null) launchPendingSignIn()
+                else if (savedInstanceState?.getBoolean("releases_open") == true && active() != null && screen == "ops") {
+                    releaseSurface = java.util.UUID.randomUUID().toString()
+                    requestRelease("releases")
+                } else load()
+            }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("previews_selected", previewsSelected)
+        outState.putBoolean("intent_consumed", intentConsumed)
+        outState.putBoolean("adding_profile", addingProfile)
+        outState.putBoolean("releases_open", releaseSurface != null)
+        super.onSaveInstanceState(outState)
+    }
+
+    // Coming back from the browser or another app is when a new build may have landed.
+    override fun onResume() {
+        super.onResume()
+        visible = true
+        getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(homeNetwork)
+        if (screen == "home") loadHome()
+        if (releaseSurface != null) requestRelease("releases")
+        checkForUpdate()
+        // Send what was written offline, such as threads started on a plane.
+        if (active() != null) AppCore.submit("flush_outbox", JSONObject(), host) { }
+        if (room != null) { markRead(); schedulePoll() }
+        schedulePresence(0)
+        // Changes made while away show when the socket joins.
+        syncLive()
+    }
+
+    // Lounges are only polled, and the person only shows online, while someone can see them.
+    override fun onPause() {
+        visible = false
+        AppCore.submit("cancel_prefetch", JSONObject().put("if_generation", view.optLong("generation", -1))
+            .put("if_revision", view.optJSONObject("navigation")?.optLong("revision", -1)), host) { }
+        home = null
+        homeTicket++
+        homeLoading = false
+        getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(homeNetwork)
+        homePoll?.let(handler::removeCallbacks)
+        if (screen == "home") render()
+        if (releaseSurface != null) {
+            clearReleases(keepOpen = true)
+            render()
+        }
+        poll?.let(handler::removeCallbacks)
+        presence?.let(handler::removeCallbacks)
+        syncLive()
+        // Recreation resumes right away and keeps the connection.
+        if (!isChangingConfigurations) AppCore.submit("presence_disconnect", JSONObject(), host) { }
+        super.onPause()
+    }
+
+    /**
+     * Keeps the person joined to their organization's presence about every 5 s. The core
+     * owns the connection and marks people online in lounges answers; when who is online
+     * changes, the open Lounges or DMs list is fetched again for its dots.
+     */
+    private fun schedulePresence(delay: Long) {
+        presence?.let(handler::removeCallbacks)
+        if (!visible) return
+        presence = Runnable {
+            if (!visible || isDestroyed) return@Runnable
+            if (active() == null) { schedulePresence(5000); return@Runnable }
+            AppCore.submit("presence", JSONObject(), host) { result ->
+                val ids = result.optJSONObject("data")?.optJSONArray("online")?.objects()?.map { it.optLong("id") }?.toSet()
+                runOnUiThread {
+                    if (!visible || isDestroyed) return@runOnUiThread
+                    if (ids != null && ids != online) {
+                        val changed = online != null
+                        online = ids
+                        if (changed) { roomStale = true; refreshLounges() }
+                    }
+                    schedulePresence(5000)
+                }
+            }
+        }
+        handler.postDelayed(presence!!, delay)
+    }
+
+    /** Who the last presence answer said is online; null before the first. The open lounge's dots wait for its next poll. */
+    private var online: Set<Long>? = null
+    private var roomStale = false
+
+    /** Fetches the Lounges or DMs list beside screen requests, like the lounge poll, so it never cancels them. */
+    private fun refreshLounges() {
+        if (screen != "lounges" && screen != "dms" || roomId != null || lounges == null || busy) return
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        AppCore.submit("lounges", JSONObject(), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || busy || roomId != null || generation != view.optLong("generation", -1) ||
+                    profile != view.optString("active_profile_id") ||
+                    revision != view.optJSONObject("navigation")?.optLong("revision")) return@runOnUiThread
+                lounges = result.optJSONObject("data") ?: return@runOnUiThread
+                render()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intentConsumed = false
+        consumeIntent(intent)
+    }
+
+    override fun onDestroy() {
+        ticket++
+        promptDialogs.keys.toList().forEach { it.dismiss() }
+        clearReleases()
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            releaseBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            releaseBack = null
+        }
+        inboxLive?.stop()
+        inboxLive = null
+        subscriptionsLive?.stop()
+        subscriptionsLive = null
+        handler.removeCallbacksAndMessages(null)
+        if (browserPending && isFinishing && !isChangingConfigurations) {
+            AppCore.submit("cancel_sign_in", JSONObject(), host) { }
+        }
+        super.onDestroy()
+    }
+
+    private fun consumeIntent(intent: Intent): Boolean {
+        val uri = intent.data
+        val navigation = intent.getStringExtra("navigate")
+        // Remove both sources before submitting anything. Saved state also protects
+        // recreation after process death, when Android may restore the launch Intent.
+        intent.data = null
+        intent.removeExtra("navigate")
+        intentConsumed = true
+        if (uri?.scheme == "luft" && uri.host == "mcp-callback" && uri.path.isNullOrEmpty()) {
+            call("complete_mcp_server", JSONObject().put("url", uri.toString()), onFailure = {
+                toast(R.string.mcp_sign_in_failed); render()
+            }) {
+                refreshMcpServers()
+            }
+            return true
+        }
+        if (uri?.scheme == "luft" && uri.host == "oauth-callback" && uri.path.isNullOrEmpty()) {
+            browserPending = false
+            call("finish_sign_in", JSONObject().put("url", uri.toString())) {
+                reset(); addingProfile = false; previewsSelected = false; render(); load()
+            }
+            return true
+        }
+        val url = navigation ?: uri?.toString() ?: return false
+        navigate("navigate", JSONObject().put("url", url))
+        return true
+    }
+
+    private fun navigate(operation: String, args: JSONObject = JSONObject()) {
+        clearReleases()
+        call(operation, args) {
+            home = null; homeTicket++; homeLoading = false
+            homePoll?.let(handler::removeCallbacks)
+            previewsSelected = false
+            render(); load()
+        }
+    }
+
+    private fun call(operation: String, args: JSONObject = JSONObject(), onFailure: (() -> Unit)? = null,
+                     done: (Any?) -> Unit = { render() }) {
+        // A URL is only a proposed destination. Keep the current data request
+        // (including chained tracks/previews loads) alive until it is accepted.
+        val navigationRequest = operation == "navigate" || operation == "select_tab" || operation == "navigation_back"
+        val requestTicket = if (navigationRequest) ticket else ++ticket
+        val generation = view.optLong("generation", -1)
+        if (!navigationRequest) busy = true
+        AppCore.submit(operation, args, host) { result ->
+            runOnUiThread {
+                if (isDestroyed || (!navigationRequest && requestTicket != ticket)) return@runOnUiThread
+                if (!navigationRequest) busy = false
+                val next = result.optJSONObject("view")
+                if (next != null && (next.optLong("generation", -1) < generation ||
+                    next.optLong("generation", -1) < view.optLong("generation", -1))) return@runOnUiThread
+                if (next != null) {
+                    val oldNavigation = view.optJSONObject("navigation")
+                    val nextNavigation = next.optJSONObject("navigation")
+                    if (next.optLong("generation", -1) == view.optLong("generation", -1) &&
+                        nextNavigation != null && oldNavigation != null &&
+                        nextNavigation.optLong("revision") < oldNavigation.optLong("revision")) return@runOnUiThread
+                    if (view.has("generation") && (next.optLong("generation", -1) != view.optLong("generation", -1) ||
+                        next.optString("active_profile_id") != view.optString("active_profile_id"))) reset()
+                    if (nextNavigation?.optLong("revision") != oldNavigation?.optLong("revision")) {
+                        follow?.let(handler::removeCallbacks)
+                        poll?.let(handler::removeCallbacks)
+                        conversation = null; room = null; readSent = 0; reply = ""
+                        older = emptyList(); olderBefore = null
+                    }
+                    view = next
+                }
+                if (!result.isNull("error") && result.optString("error").isNotBlank()) {
+                    if (operation == "begin_sign_in") browserPending = false
+                    if (onFailure != null) { onFailure(); return@runOnUiThread }
+                    // Backend and OAuth error text can contain credentials; expose only localized copy.
+                    toast(R.string.request_failed)
+                    render()
+                    return@runOnUiThread
+                }
+                if (navigationRequest) {
+                    ticket++
+                    busy = false
+                    debounce?.let(handler::removeCallbacks)
+                }
+                done(result.opt("data"))
+            }
+        }
+    }
+
+    private fun active(): JSONObject? = view.optJSONArray("profiles").objects()
+        .firstOrNull { it.optString("id") == view.optString("active_profile_id") }
+
+    private fun reset() {
+        clearReleases()
+        debounce?.let(handler::removeCallbacks)
+        follow?.let(handler::removeCallbacks)
+        poll?.let(handler::removeCallbacks)
+        previewsSelected = false
+        project = null; track = null; search = ""; page = 0
+        projects = emptyList(); previews.clear(); tracks = null; detail = null
+        threads = emptyList(); threadsSignInRequired = false; threadsAvailable = true; conversation = null; reply = ""
+        home = null; homeTicket++; homeLoading = false; homePoll?.let(handler::removeCallbacks)
+        lounges = null; room = null; readSent = 0; older = emptyList(); olderBefore = null
+        subscriptions = null; subscriptionsUnavailable = false
+        mcpServers = null; organizationMcpServers = null
+    }
+
+    /** Loads the current screen's data. */
+    private fun load() {
+        if (active() == null) return
+        checkForUpdate()
+        when (screen) {
+            "home" -> loadHome()
+            "previews" -> loadProjects()
+            "threads" -> threadId?.let { fetchThread(it) } ?: loadThreads()
+            "lounges", "dms" -> roomId?.let { fetchLounge(it) } ?: loadLounges()
+        }
+    }
+
+    @Deprecated("Activity predates OnBackPressedDispatcher")
+    override fun onBackPressed() {
+        if (releaseSurface != null) releaseUp()
+        else if (addingProfile && active() != null) cancelAddingProfile()
+        else if ((screen == "threads" && threadId != null) || roomId != null) closeConversation()
+        else @Suppress("DEPRECATION") super.onBackPressed()
+    }
+
+    private fun render() {
+        promptDialogs.toMap().forEach { (dialog, valid) -> if (!valid()) dialog.dismiss() }
+        syncReleaseBack()
+        if (releaseSurface != null) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        val login = active() == null || addingProfile
+        // Dark status bar icons, except over the login screen's dark artwork.
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = if (if (login) night else dark) 0 else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        if (login) { setContentView(loginScreen(night)); syncLive(); return }
+        // Rendering rebuilds the screen; keep typing in the search or reply field going.
+        val focusedInput = (currentFocus as? EditText)?.takeIf { it.id == searchInputId || it.id == replyInputId }
+        val selection = focusedInput?.selectionStart ?: -1
+        // Lounges and DMs re-render as messages and presence arrive; keep the reader where they were.
+        // The threads list reloads as threads change, so it keeps its place too, and so does an
+        // open thread while the agent answers.
+        val place = if (screen == "lounges" || screen == "dms") "$screen/${roomId.orEmpty()}"
+            else if (screen == "threads") "threads/${threadId.orEmpty()}" else null
+        val previous = lastScroll?.takeIf { place != null && place == scrolledPlace }
+        val previousY = previous?.scrollY ?: 0
+        val previousBottom = (previous?.getChildAt(0)?.height ?: 0) - previousY
+        val atLatest = previous == null || previousBottom - previous.height <= dp(16)
+        // An open thread, lounge or DM: what its newest content is, to notice activity while the reader is away from the end.
+        val chat = releaseSurface == null && (room != null || (screen == "threads" && threadId != null && conversation != null))
+        val mark = if (!chat) null else room?.let { "room/${it.optLong("last_position")}" } ?: conversation?.let { thread ->
+            val messages = thread.optJSONArray("messages").objects()
+            "thread/${messages.size}/${messages.lastOrNull()?.string("content")?.length}/${thread.optBoolean("working")}"
+        }
+        unseenActivity = chat && previous != null && (unseenActivity || (!atLatest && mark != latestMark))
+        latestMark = mark
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val pad = (16 * resources.displayMetrics.density).toInt()
+            setPadding(pad, pad, pad, pad)
+            setOnApplyWindowInsetsListener { v, insets ->
+                v.setPadding(pad + insets.systemWindowInsetLeft, pad + insets.systemWindowInsetTop,
+                    pad + insets.systemWindowInsetRight, pad + insets.systemWindowInsetBottom)
+                insets
+            }
+        }
+        root.setBackgroundColor(noora("surface-background-primary"))
+        content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply { addView(content) }
+        val scrollArea = FrameLayout(this).apply { addView(scroll, FrameLayout.LayoutParams(-1, -1)) }
+        root.addView(scrollArea, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (releaseSurface != null) releaseText(getString(R.string.releases), heading = true)
+        else if (screen != "home") text(getString(tabLabel(screen) ?: R.string.previews), 28f)
+        if (busy) text(getString(R.string.loading))
+        if (releaseSurface != null) releasesScreen() else when (screen) {
+            "home" -> homeScreen()
+            "profile" -> profileScreen()
+            "ops" -> opsScreen()
+            "threads" -> threadsScreen()
+            "lounges" -> loungesScreen(direct = false)
+            "dms" -> loungesScreen(direct = true)
+            else -> previewScreen()
+        }
+        // A conversation takes the whole screen, as on iOS; Back returns to the inbox.
+        if (releaseSurface == null && !(screen == "threads" && threadId != null) && roomId == null) root.addView(tabBar())
+        setContentView(root)
+        // Threads, lounges and DMs read like a chat: the newest messages are at the bottom. Follow them
+        // only when the reader was already there or just sent one; earlier messages load above the reader.
+        val shown = content
+        when {
+            chat && (scrollToLatest || (atLatest && !keepBottomOffset)) -> scroll.post { scroll.scrollTo(0, shown.height) }
+            keepBottomOffset -> scroll.post { scroll.scrollTo(0, shown.height - previousBottom) }
+            previous != null -> scroll.post { scroll.scrollTo(0, previousY) }
+        }
+        scrollToLatest = false; keepBottomOffset = false
+        if (chat) scrollArea.addView(jumpToLatest(scroll), FrameLayout.LayoutParams(dp(48), dp(48),
+            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(8) })
+        syncLive()
+        lastScroll = scroll
+        scrolledPlace = place
+        if (selection >= 0) findViewById<EditText>(focusedInput!!.id)?.let {
+            it.requestFocus()
+            it.setSelection(selection.coerceIn(0, it.text.length))
+        }
+    }
+
+    private fun tabLabel(tab: String): Int? = when (tab) {
+        "home" -> R.string.home
+        "threads" -> R.string.threads
+        "lounges" -> R.string.lounges
+        "dms" -> R.string.dms
+        "previews" -> R.string.previews
+        "profile" -> R.string.profile
+        "ops" -> R.string.ops
+        else -> null
+    }
+
+    /** One row of tabs: the core's destinations, with the local preview browser before Profile. */
+    private fun tabBar(): View = android.widget.HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(LinearLayout(context).apply {
+            (listOf("home") + AppCore.destinations.filter { it != "profile" && it != "home" } + "previews" + "profile").forEach { tab ->
+                val label = tabLabel(tab) ?: return@forEach
+                val first = childCount == 0
+                addView(styled(Button(context), primary = tab == screen).apply {
+                    setText(label)
+                    textSize = 13f
+                    minWidth = dp(80); minimumWidth = dp(80)
+                    setPadding(dp(8), paddingTop, dp(8), paddingBottom)
+                    setOnClickListener { selectTab(tab) }
+                    if (tab == "profile") setOnLongClickListener { if (!busy && !browserPending) chooseProfile(); true }
+                    if (tab == screen) post { requestRectangleOnScreen(android.graphics.Rect(0, 0, width, height)) }
+                }, LinearLayout.LayoutParams(-2, -2).apply { if (!first) leftMargin = dp(4) })
+            }
+        })
+    }
+
+    private fun selectTab(tab: String) {
+        when (tab) {
+            "previews" -> if (!busy && !browserPending) {
+                follow?.let(handler::removeCallbacks)
+                poll?.let(handler::removeCallbacks)
+                previewsSelected = true; render(); if (projects.isEmpty()) loadProjects()
+            }
+            "profile" -> if (screen == "profile" && !browserPending) { if (!busy) chooseProfile() }
+                else navigate("select_tab", JSONObject().put("tab", "profile"))
+            else -> if (!browserPending) navigate("select_tab", JSONObject().put("tab", tab))
+        }
+    }
+
+    private val night: Boolean
+        get() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    private val settings get() = getSharedPreferences("luft_settings", MODE_PRIVATE)
+
+    /** The theme chosen in Profile; it stays on this device. */
+    private var themeId: String
+        get() = settings.getString("theme", null) ?: AppCore.defaultTheme
+        set(value) { settings.edit().putString("theme", value).apply() }
+
+    /** The theme's own appearance, or the system's. */
+    private val dark: Boolean get() = AppCore.themeAppearance(themeId) ?: night
+
+    /** A Noora token in the chosen theme for the current appearance. */
+    private fun noora(name: String) = AppCore.color(themeId, name, dark)
+
+    private fun text(value: String, size: Float = 16f) {
+        content.addView(TextView(this).apply {
+            text = value; textSize = size; setPadding(0, 8, 0, 8)
+            setTextColor(noora("surface-label-primary"))
+        })
+    }
+
+    private fun button(label: Int, primary: Boolean = false, navigation: Boolean = false, action: () -> Unit) = button(getString(label), primary, navigation, action)
+    private fun button(label: CharSequence, primary: Boolean = false, navigation: Boolean = false, action: () -> Unit) {
+        content.addView(styled(Button(this).apply {
+            text = label
+            setOnClickListener { if (navigation || !busy) action() }
+        }, primary), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+    }
+
+    /** Noora's primary or secondary button. */
+    private fun styled(button: Button, primary: Boolean = false): Button = button.apply {
+        isAllCaps = false
+        stateListAnimator = null
+        setTextColor(noora(if (primary) "button-primary-label" else "button-secondary-label"))
+        background = GradientDrawable().apply {
+            cornerRadius = dp(8).toFloat()
+            setColor(noora(if (primary) "button-primary-background" else "button-secondary-background"))
+            if (!primary) setStroke(dp(1), noora("surface-border-primary"))
+        }
+    }
+
+    /**
+     * A round button over a conversation's bottom edge, shown while its end is out of view, that
+     * scrolls there. A dot in Noora's accent, and its spoken label, mark activity that arrived meanwhile.
+     */
+    private fun jumpToLatest(scroll: ScrollView): View {
+        val dot = View(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(noora("button-primary-background")) }
+            elevation = dp(4).toFloat()
+        }
+        val jump = android.widget.ImageButton(this).apply {
+            setImageDrawable(getDrawable(R.drawable.jump_arrow_downward)!!.mutate().apply { setTint(noora("button-secondary-label")) })
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(noora("button-secondary-background"))
+                setStroke(dp(1), noora("surface-border-primary"))
+            }
+            elevation = dp(3).toFloat()
+            setOnClickListener { scroll.smoothScrollTo(0, scroll.getChildAt(0).height) }
+        }
+        val button = FrameLayout(this).apply {
+            visibility = View.GONE
+            addView(jump, FrameLayout.LayoutParams(-1, -1))
+            addView(dot, FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP or Gravity.END).apply { topMargin = dp(4); marginEnd = dp(4) })
+        }
+        fun sync() {
+            if (lastScroll !== scroll) return
+            val atEnd = scroll.getChildAt(0).height - scroll.scrollY - scroll.height <= dp(16)
+            if (atEnd) unseenActivity = false
+            button.visibility = if (atEnd) View.GONE else View.VISIBLE
+            dot.visibility = if (unseenActivity) View.VISIBLE else View.GONE
+            jump.contentDescription = getString(if (unseenActivity) R.string.jump_to_latest_new else R.string.jump_to_latest)
+        }
+        // After render restores the reader's place, which is also posted.
+        scroll.post {
+            sync()
+            scroll.setOnScrollChangeListener { _, _, _, _, _ -> sync() }
+            scroll.getChildAt(0).addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> sync() }
+        }
+        return button
+    }
+
+    // Releases are online-only, ephemeral review surfaces. Never save them in a Bundle or queue mutations.
+    private fun clearReleases(keepOpen: Boolean = false) {
+        val surface = releaseSurface
+        releaseTicket++
+        releaseConfirmation?.dismiss()
+        releaseConfirmation = null
+        releaseList = null; releaseDetail = null
+        releaseBusy = false; releaseFailed = false; releaseInDetail = false
+        if (surface != null) AppCore.submit("release_close", JSONObject()
+            .put("generation", view.optLong("generation", -1)).put("surface", surface), host) { }
+        releaseSurface = if (keepOpen) java.util.UUID.randomUUID().toString() else null
+    }
+
+    private fun syncReleaseBack() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        val handlesBack = releaseSurface != null || (addingProfile && active() != null) ||
+            (screen == "threads" && threadId != null) || roomId != null
+        if (handlesBack && releaseBack == null) {
+            val callback = android.window.OnBackInvokedCallback { onBackPressed() }
+            releaseBack = callback
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        } else if (!handlesBack) {
+            releaseBack?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            releaseBack = null
+        }
+    }
+
+    private fun releaseUp() {
+        if (releaseInDetail) {
+            releaseConfirmation?.dismiss(); releaseConfirmation = null
+            releaseTicket++; releaseBusy = false; releaseDetail = null; releaseInDetail = false
+            // Re-fetch instead of leaving an empty detail shell or trusting a pre-mutation list.
+            requestRelease("releases")
+        } else { clearReleases(); render() }
+    }
+
+    private fun requestRelease(operation: String, hash: String? = null) {
+        val surface = releaseSurface ?: return
+        if (!visible || releaseBusy || busy) return
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val request = ++releaseTicket
+        releaseBusy = true; releaseFailed = false
+        releaseInDetail = operation != "releases"
+        releaseDetail = null
+        // Remove protected content immediately on refresh; authority is only restored by core completion.
+        if (operation == "releases") releaseList = null
+        render()
+        val args = JSONObject().put("generation", generation).put("surface", surface)
+        if (hash != null) args.put("hash", hash)
+        AppCore.submit(operation, args, host) { result -> runOnUiThread {
+            if (isDestroyed || !visible || releaseSurface != surface || request != releaseTicket ||
+                generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")) return@runOnUiThread
+            val next = result.optJSONObject("view")
+            if (next != null && (generation != next.optLong("generation", -1) || profile != next.optString("active_profile_id"))) {
+                reset(); view = next; render(); return@runOnUiThread
+            }
+            releaseBusy = false
+            val data = result.optJSONObject("data")
+            val state = data?.optJSONObject("surface")
+            if ((!result.isNull("error") && result.optString("error").isNotBlank()) ||
+                data == null || !data.isNull("error") || state == null) {
+                clearReleases(keepOpen = true)
+                releaseFailed = true
+            } else {
+                releaseList = state.optJSONObject("list")
+                releaseDetail = state.optJSONObject("detail")
+            }
+            render()
+        } }
+    }
+
+    private fun releaseText(value: String, heading: Boolean = false, code: Boolean = false) {
+        content.addView(TextView(this).apply {
+            text = value; textSize = if (heading) 20f else 16f
+            setPadding(0, dp(8), 0, dp(8))
+            setTextColor(noora("surface-label-primary"))
+            setTextIsSelectable(true)
+            if (code) typeface = Typeface.MONOSPACE
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = heading
+            if (heading) accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        })
+    }
+
+    private fun releaseButton(label: CharSequence, enabled: Boolean = true, action: () -> Unit) {
+        content.addView(styled(Button(this).apply {
+            text = label; minHeight = dp(48)
+            isEnabled = enabled && !busy && !releaseBusy && visible
+            setOnClickListener { if (!busy && !releaseBusy && visible) action() }
+        }), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+    }
+
+    /** What the person operates, apart from their Profile. Android has Releases; Collections are Apple-only yet. */
+    private fun opsScreen() {
+        if (active() == null) return text(getString(R.string.sign_in_required))
+        if (!browserPending) button(R.string.releases) {
+            releaseSurface = java.util.UUID.randomUUID().toString()
+            requestRelease("releases")
+        }
+    }
+
+    private fun releasesScreen() {
+        // Up remains available during network work; its ticket invalidates stale completions.
+        content.addView(styled(Button(this).apply {
+            setText(if (releaseInDetail) R.string.release_up_list else R.string.release_up_ops)
+            minHeight = dp(48)
+            setOnClickListener { releaseUp() }
+        }), LinearLayout.LayoutParams(-1, -2))
+        if (releaseBusy) { releaseText(getString(R.string.loading), heading = true); return }
+        if (releaseFailed) releaseText(getString(R.string.release_failed), heading = true)
+        val candidate = releaseDetail
+        if (candidate == null) {
+            releaseButton(getString(R.string.release_reload)) { requestRelease("releases") }
+            val list = releaseList ?: return
+            releaseText(getString(R.string.release_active_hash, list.string("active").ifEmpty { getString(R.string.release_none) }), code = true)
+            val rows = list.optJSONArray("releases").objects()
+            if (rows.isEmpty()) releaseText(getString(R.string.release_empty))
+            rows.forEach { row ->
+                releaseText(row.getString("title"), heading = true)
+                releaseText(row.getString("hash"), code = true)
+                releaseText(getString(R.string.release_state, releaseState(row.getString("state"))))
+                releaseButton(getString(R.string.release_review)) { requestRelease("release_open", row.getString("hash")) }
+            }
+            return
+        }
+        val hash = candidate.getString("hash")
+        releaseText(candidate.getString("title"), heading = true)
+        releaseText(getString(R.string.release_candidate_hash, hash), code = true)
+        releaseText(getString(R.string.release_baseline_hash, candidate.string("baseline").ifEmpty { getString(R.string.release_none) }), code = true)
+        releaseText(getString(R.string.release_state, releaseState(candidate.getString("state"))), heading = true)
+        releaseText(getString(R.string.release_people, candidate.getLong("author").toString(), candidate.string("reviewer").ifEmpty { getString(R.string.release_none) }))
+        releaseText(getString(R.string.release_created, candidate.getString("created_at")))
+        candidate.string("active_at").takeIf { it.isNotEmpty() }?.let { releaseText(getString(R.string.release_activated, it)) }
+        releaseText(getString(if (candidate.getBoolean("compatible")) R.string.release_compatible else R.string.release_incompatible))
+        candidate.optJSONArray("blockers")?.let { blockers ->
+            for (i in 0 until blockers.length()) releaseText(blockers.getString(i))
+        }
+        candidate.optJSONArray("merge_blockers")?.let { blockers ->
+            if (blockers.length() > 0) releaseText(getString(R.string.release_merge_blockers), heading = true)
+            for (i in 0 until blockers.length()) releaseText(blockers.getString(i))
+        }
+        releaseText(getString(R.string.release_changes), heading = true)
+        val changes = candidate.optJSONArray("review_changes").objects()
+        if (changes.isEmpty()) releaseText(getString(R.string.release_no_changes))
+        changes.forEach { change ->
+            releaseText(getString(R.string.release_change, releaseChange(change.getString("kind")), change.getString("path")), heading = true)
+            releaseText(getString(R.string.release_before)); releaseText(change.getString("before"), code = true)
+            releaseText(getString(R.string.release_after)); releaseText(change.getString("after"), code = true)
+        }
+        releaseDefinition(R.string.release_baseline_definition, candidate.getString("baseline_text"))
+        releaseDefinition(R.string.release_candidate_definition, candidate.getString("definition_text"))
+        // These capabilities are core-derived, never inferred from state, author, or role here.
+        val actions = candidate.optJSONArray("actions")
+        val capabilities = (0 until (actions?.length() ?: 0)).map { actions!!.getString(it) }
+        if ("approve" in capabilities) {
+            releaseText(getString(R.string.release_approve_description))
+            releaseButton(getString(R.string.release_approve)) { requestRelease("release_approve", hash) }
+        }
+        if ("merge" in capabilities) {
+            releaseText(getString(R.string.release_merge_description))
+            releaseButton(getString(R.string.release_merge)) { requestRelease("release_merge", hash) }
+        }
+        if ("activate" in capabilities) {
+            releaseButton(getString(R.string.release_activate)) { confirmReleaseActivation(hash) }
+        }
+    }
+
+    private fun releaseState(state: String): String = getString(when (state) {
+        "proposed" -> R.string.release_proposed
+        "approved" -> R.string.release_approved
+        "merging" -> R.string.release_merging
+        "merged" -> R.string.release_merged
+        "merge_conflict" -> R.string.release_merge_conflict
+        "active" -> R.string.release_active
+        "superseded" -> R.string.release_superseded
+        else -> R.string.release_stale
+    })
+
+    private fun releaseChange(kind: String): String = getString(when (kind) {
+        "added" -> R.string.release_added
+        "removed" -> R.string.release_removed
+        else -> R.string.release_changed
+    })
+
+    private fun releaseDefinition(label: Int, value: String) {
+        val definition = TextView(this).apply {
+            text = value; textSize = 16f; typeface = Typeface.MONOSPACE
+            setTextColor(noora("surface-label-primary")); setTextIsSelectable(true)
+            visibility = View.GONE
+        }
+        releaseButton(getString(label)) {
+            definition.visibility = if (definition.visibility == View.GONE) View.VISIBLE else View.GONE
+        }
+        content.addView(definition)
+    }
+
+    private fun confirmReleaseActivation(hash: String) {
+        val surface = releaseSurface
+        val generation = view.optLong("generation", -1)
+        val request = releaseTicket
+        releaseConfirmation = AlertDialog.Builder(this)
+            .setTitle(R.string.release_activate_title)
+            .setMessage(getString(R.string.release_activate_message, hash))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.release_activate) { _, _ ->
+                if (visible && !releaseBusy && surface == releaseSurface && request == releaseTicket &&
+                    generation == view.optLong("generation", -1) && releaseDetail?.optString("hash") == hash) {
+                    requestRelease("release_activate", hash)
+                }
+            }.create().apply {
+                setOnDismissListener { releaseConfirmation = null }
+                window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                show()
+                findViewById<TextView>(android.R.id.message)?.setTextIsSelectable(true)
+            }
+    }
+
+    private fun profileScreen() {
+        active()?.let { profile ->
+            text("@${profile.optString("handle")}", 22f)
+            text(profile.optString("email"))
+            text(profile.optString("server"))
+            if (profile.optBoolean("rejected")) text(getString(R.string.sign_in_required))
+            else {
+                subscriptionsSection()
+                mcpServersSection(null, mcpServers)
+                organizationMcpServers?.let { (handle, list) -> mcpServersSection(handle, list) }
+                selectedOrganization()?.let { handle ->
+                    button(getString(R.string.prompt_library_organization, handle)) { promptLibrary() }
+                }
+            }
+        } ?: text(getString(R.string.sign_in_required))
+        if (!browserPending) button(R.string.switch_account) { chooseProfile() }
+        button(getString(R.string.theme_value, AppCore.themes.firstOrNull { it.first == themeId }?.second.orEmpty())) {
+            chooseTheme()
+        }
+        if (browserPending) button(R.string.cancel_sign_in) {
+            browserPending = false
+            call("cancel_sign_in")
+        } else button(R.string.add_profile) { signIn() }
+        button(R.string.terms) { open("https://tuist.dev/terms") }
+        button(R.string.privacy) { open("https://tuist.dev/privacy") }
+        button(R.string.help) { open("mailto:contact@tuist.dev") }
+        @Suppress("DEPRECATION")
+        val version = packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        text(getString(R.string.version, version))
+        update?.let { updateRow(it) }
+        if (active() != null && !browserPending) {
+            button(R.string.sign_out) { call("sign_out") { reset(); render() } }
+            button(R.string.delete_account) {
+                confirm(R.string.delete_account, R.string.delete_account_message) {
+                    call("delete_account") { reset(); render() }
+                }
+            }
+        }
+    }
+
+    /** Refreshes memberships, then offers every saved profile's accounts and organizations. */
+    private fun chooseProfile() {
+        // A failed refresh still lists the memberships saved earlier.
+        call("organizations", onFailure = { showAccounts() }) { showAccounts() }
+    }
+
+    private fun showAccounts() {
+        render()
+        val accounts = view.optJSONArray("accounts").objects().filterNot { it.optBoolean("rejected") }
+        val rows = accounts.map {
+            val owner = if (it.optBoolean("personal")) "" else "@${it.optString("handle")} · "
+            "${if (it.optBoolean("selected")) "✓ " else ""}${it.optString("name")} · $owner${it.optString("server")}"
+        } + getString(R.string.add_profile) + getString(R.string.sign_out)
+        AlertDialog.Builder(this).setTitle(R.string.switch_account)
+            .setItems(rows.toTypedArray()) { _, i ->
+                when (i) {
+                    accounts.size -> signIn()
+                    accounts.size + 1 -> call("sign_out") { reset(); render() }
+                    else -> call("select_organization", JSONObject().put("id", accounts[i].getString("profile_id"))
+                        .put("name", accounts[i].getString("name"))) { reset(); render(); load() }
+                }
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Noora follows the system appearance; Omarchy's themes have their own. */
+    private fun chooseTheme() {
+        val themes = AppCore.themes
+        AlertDialog.Builder(this).setTitle(R.string.theme)
+            .setSingleChoiceItems(themes.map { it.second }.toTypedArray(), themes.indexOfFirst { it.first == themeId }) { dialog, i ->
+                themeId = themes[i].first
+                dialog.dismiss()
+                render()
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun signIn() {
+        addingProfile = true
+        render()
+    }
+
+    private fun cancelAddingProfile() {
+        if (browserPending) {
+            browserPending = false
+            call("cancel_sign_in")
+        }
+        addingProfile = false
+        render()
+    }
+
+    private fun selfHostedSignIn() {
+        val input = EditText(this).apply {
+            hint = "https://example.com"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+            // Like the shipping app, prefill the last self-hosted server the user signed in to.
+            view.optJSONArray("profiles").objects().map { it.optString("server") }
+                .lastOrNull { !it.startsWith("https://luft.work") }?.let(::setText)
+        }
+        AlertDialog.Builder(this).setTitle(R.string.self_hosted).setMessage(R.string.self_hosted_message).setView(input)
+            .setPositiveButton(R.string.sign_in) { _, _ ->
+                val server = input.text.toString().trim()
+                val uri = Uri.parse(server)
+                if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null) {
+                    toast(R.string.https_required); return@setPositiveButton
+                }
+                launchSignIn(server, "tuist")
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** The shipping app's `LoginScreen`, rebuilt with platform views. Social providers use Tuist-hosted. */
+    private fun loginScreen(dark: Boolean): View {
+        val labelPrimary = if (dark) 0xFFFDFDFD.toInt() else 0xFF171A1C.toInt()
+        val labelTertiary = if (dark) 0xFF696C72.toInt() else 0xFF9DA6AF.toInt()
+        val root = FrameLayout(this)
+        root.addView(ImageView(this).apply {
+            setImageResource(R.drawable.launch_background)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+        }, FrameLayout.LayoutParams(-1, -1))
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        // Scrolls when landscape or large font sizes leave too little height.
+        val scroll = ScrollView(this).apply { isFillViewport = true }
+        scroll.addView(column, FrameLayout.LayoutParams(-1, -1))
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        if (active() != null) column.addView(TextView(this).apply {
+            setText(R.string.cancel)
+            setTextColor(labelPrimary)
+            textSize = 16f
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setOnClickListener { cancelAddingProfile() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.START })
+        column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        column.addView(ImageView(this).apply {
+            setImageResource(R.drawable.tuist_rounded_icon)
+            contentDescription = getString(R.string.app_name)
+        }, LinearLayout.LayoutParams(dp(80), dp(80)).apply { topMargin = dp(32); bottomMargin = dp(32) })
+        column.addView(TextView(this).apply {
+            setText(R.string.login_title)
+            textSize = 28f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTextColor(labelPrimary)
+        }, LinearLayout.LayoutParams(-2, -2).apply { bottomMargin = dp(12) })
+        column.addView(TextView(this).apply {
+            setText(if (browserPending) R.string.continue_in_browser else R.string.login_subtitle)
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(labelPrimary)
+        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(24); rightMargin = dp(24); bottomMargin = dp(32) })
+        column.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val radius = dp(32).toFloat()
+            background = GradientDrawable().apply {
+                cornerRadii = floatArrayOf(radius, radius, radius, radius, 0f, 0f, 0f, 0f)
+                setColor(if (dark) 0xCC16181C.toInt() else 0x99FFFFFF.toInt())
+                setStroke(dp(2), if (dark) 0xFF1F2126.toInt() else Color.WHITE)
+            }
+        }
+        column.addView(card, LinearLayout.LayoutParams(-1, -2))
+        if (browserPending) {
+            // Stays on the login screen so another provider can be chosen; the top Cancel leaves it.
+            card.addView(socialButton(getString(R.string.cancel_sign_in), null, false, dark) {
+                browserPending = false
+                call("cancel_sign_in")
+            })
+        } else {
+            card.addView(socialButton(getString(R.string.sign_in_tuist), R.drawable.tuist_logo, true, dark) {
+                launchSignIn("https://luft.work", "tuist")
+            })
+            card.addView(socialButton(getString(R.string.sign_in_apple), R.drawable.apple_logo, false, dark) {
+                launchSignIn("https://luft.work", "apple")
+            })
+            card.addView(socialButton(getString(R.string.sign_in_google), R.drawable.google_logo, false, dark) {
+                launchSignIn("https://luft.work", "google")
+            })
+            card.addView(socialButton(getString(R.string.sign_in_github), R.drawable.github_logo, false, dark) {
+                launchSignIn("https://luft.work", "github")
+            })
+            card.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                val line = { View(this@MainActivity).apply { setBackgroundColor(labelTertiary and 0x4DFFFFFF) } }
+                addView(line(), LinearLayout.LayoutParams(0, dp(1), 1f))
+                addView(TextView(this@MainActivity).apply {
+                    setText(R.string.or)
+                    textSize = 13f
+                    setTextColor(labelTertiary)
+                    setPadding(dp(8), 0, dp(8), 0)
+                })
+                addView(line(), LinearLayout.LayoutParams(0, dp(1), 1f))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            card.addView(socialButton(getString(R.string.self_hosted_server), R.drawable.server_icon, false, dark) {
+                selfHostedSignIn()
+            })
+        }
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            column.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, 0)
+            card.setPadding(dp(24), dp(20), dp(24), dp(32) + insets.systemWindowInsetBottom)
+            insets
+        }
+        return root
+    }
+
+    private fun socialButton(label: String, icon: Int?, primary: Boolean, dark: Boolean, action: () -> Unit): View {
+        val text = if (primary || dark) 0xFFFDFDFD.toInt() else 0xFF171A1C.toInt()
+        return LinearLayout(this).apply {
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            contentDescription = label
+            setPadding(0, dp(12), 0, dp(12))
+            elevation = dp(1).toFloat()
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, when {
+                primary -> intArrayOf(0xFF854DFF.toInt(), if (dark) 0xFF5F00E5.toInt() else 0xFF6F2CFF.toInt())
+                dark -> intArrayOf(0xFF1F2126.toInt(), 0xFF1F2126.toInt())
+                else -> intArrayOf(0xFFFDFDFD.toInt(), 0xFFF7F7F8.toInt())
+            }).apply {
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), if (primary) 0xE55F00E5.toInt() else 0x14000000)
+            }
+            icon?.let {
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(it)
+                    if (it == R.drawable.server_icon) setColorFilter(text)
+                }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { rightMargin = dp(2) })
+            }
+            addView(TextView(this@MainActivity).apply {
+                this.text = label
+                textSize = 16f
+                typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                setTextColor(text)
+                setPadding(dp(4), 0, dp(4), 0)
+            })
+            setOnClickListener { if (!busy) action() }
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+        }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+
+    private fun launchSignIn(server: String, provider: String) {
+        val browser = CustomTabsClient.getPackageName(this, null)
+        if (browser == null || !CustomTabsClient.isEphemeralBrowsingSupported(this, browser)) {
+            toast(R.string.ephemeral_required); return
+        }
+        browserPending = true
+        call("begin_sign_in", JSONObject().put("server", server).put("provider", provider)) { launchPendingSignIn() }
+    }
+
+    private fun launchPendingSignIn() {
+        val payload = AppCore.takePendingAuthorization() ?: return
+        val uri = payload.optString("url").let(Uri::parse)
+        if (uri.scheme != "https" || uri.host.isNullOrBlank() || uri.userInfo != null || payload.optString("callback_scheme") != "luft") {
+            browserPending = false
+            call("cancel_sign_in"); toast(R.string.request_failed)
+            return
+        }
+        val browser = CustomTabsClient.getPackageName(this, null)
+        if (browser == null || !CustomTabsClient.isEphemeralBrowsingSupported(this, browser)) {
+            browserPending = false
+            call("cancel_sign_in"); toast(R.string.ephemeral_required)
+            return
+        }
+        try {
+            CustomTabsIntent.Builder().setEphemeralBrowsingEnabled(true).build().apply {
+                intent.setPackage(browser)
+            }.launchUrl(this, uri)
+            render()
+        } catch (_: Exception) {
+            browserPending = false
+            call("cancel_sign_in"); toast(R.string.browser_unavailable)
+        }
+    }
+
+    private fun loadProjects() {
+        if (active() == null) return
+        call("projects") { data ->
+            projects = (data as? JSONObject)?.optJSONArray("projects").objects()
+            render()
+        }
+    }
+
+    /** Sessions from before Luft's first-party client must sign in again; they see why instead of an empty list. */
+    private var threadsSignInRequired = false
+    /** False while the server answers that threads are off for this account. */
+    private var threadsAvailable = true
+
+    private fun loadThreads() {
+        if (active() == null) return
+        val generation = view.optLong("generation", -1)
+        fun refresh() {
+            call("threads", JSONObject().put("if_generation", generation)) { data ->
+                showThreads(data as? JSONObject)
+                if (threadsAvailable && !threadsSignInRequired) prefetchThreads(generation)
+            }
+        }
+        call("cached_threads", onFailure = { refresh() }) { data ->
+            val cached = data as? JSONObject
+            if (cached?.optJSONObject("freshness")?.optString("state") != "never_loaded") showThreads(cached)
+            refresh()
+        }
+    }
+
+    /** Rust chooses a bounded warm set; never tie speculative I/O to the busy UI ticket. */
+    private fun prefetchThreads(generation: Long) {
+        if (!visible) return
+        AppCore.submit("prefetch_threads", JSONObject().put("if_generation", generation)
+            .put("if_revision", view.optJSONObject("navigation")?.optLong("revision", -1)), host) { }
+    }
+
+    private fun showThreads(data: JSONObject?) {
+        threads = data?.optJSONArray("threads").objects().filter { it.optString("section") != "archived" }
+        threadsSignInRequired = data?.optString("reason") == "sign_in_required"
+        threadsAvailable = data?.optBoolean("available", true) ?: true
+        render()
+    }
+
+    /**
+     * Follows the inbox while its list shows and the app is in front, where threads are on
+     * and the session can use them, and the AI subscriptions while Profile shows; another
+     * profile or account follows its own.
+     */
+    private fun syncLive() {
+        // Profile follows the person's AI subscriptions; a rejected session can't read them.
+        val subscriptionsKey = if (visible && !isDestroyed && !addingProfile && screen == "profile" &&
+            active()?.optBoolean("rejected") == false
+        ) "${view.optString("active_profile_id")}/${view.optLong("generation", -1)}" else null
+        if (subscriptionsKey != subscriptionsLiveKey) {
+            subscriptionsLive?.stop()
+            subscriptionsLiveKey = subscriptionsKey
+            subscriptionsLive = subscriptionsKey?.let {
+                Live(host, Live.AI_SUBSCRIPTIONS) { runOnUiThread(::refreshSubscriptions) }
+            }
+        }
+        val key = if (visible && !isDestroyed && active() != null && !addingProfile && screen == "threads" &&
+            threadId == null && threadsAvailable && !threadsSignInRequired
+        ) "${view.optString("active_profile_id")}/${view.optLong("generation", -1)}" else null
+        if (key == inboxLiveKey) return
+        inboxLive?.stop()
+        inboxLiveKey = key
+        inboxLive = key?.let { Live(host, Live.INBOX) { runOnUiThread(::refreshThreads) } }
+    }
+
+    /**
+     * Reloads the AI subscriptions beside screen requests, as the socket asks when it joins
+     * and whenever one connects or disconnects, here or anywhere else.
+     */
+    private fun refreshSubscriptions() {
+        if (isDestroyed || screen != "profile") return
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        refreshMcpServers()
+        AppCore.submit("ai_subscriptions", JSONObject(), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || screen != "profile" ||
+                    generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")
+                ) return@runOnUiThread
+                val data = result.optJSONObject("data")
+                if (data != null) {
+                    subscriptions = data.optJSONArray("subscriptions").objects()
+                    subscriptionsUnavailable = false
+                } else if (subscriptions == null) subscriptionsUnavailable = true
+                if (!busy) render()
+            }
+        }
+    }
+
+    /** Takes the list a connect or disconnect answered with. */
+    private fun showSubscriptions(data: Any?) {
+        (data as? JSONObject)?.optJSONArray("subscriptions")?.let { subscriptions = it.objects() }
+        render()
+    }
+
+    /** Profile's AI subscriptions, which threads run on. */
+    private fun subscriptionsSection() {
+        text(getString(R.string.ai_subscriptions), 20f)
+        val list = subscriptions
+        when {
+            list != null -> list.forEach { item ->
+                val provider = item.optString("provider")
+                val name = subscriptionName(provider)
+                val connected = item.optBoolean("connected")
+                val state = getString(when {
+                    connected -> R.string.subscription_connected
+                    !item.optBoolean("login_available", true) -> R.string.subscription_unavailable
+                    else -> R.string.subscription_not_connected
+                })
+                button("$name · $state") {
+                    when {
+                        connected -> confirmDisconnect(provider, name)
+                        !item.optBoolean("login_available", true) -> Unit
+                        provider == "claude" -> connectClaude()
+                        provider == "chatgpt" -> connectChatGPT()
+                    }
+                }
+            }
+            subscriptionsUnavailable -> text(getString(R.string.ai_subscriptions_unavailable))
+            else -> text(getString(R.string.loading))
+        }
+        text(getString(R.string.ai_subscriptions_footer), 13f)
+    }
+
+    /** The selected organization's handle in the active profile, or null for the personal account. */
+    private fun selectedOrganization(): String? = view.optJSONArray("accounts").objects().firstOrNull {
+        it.optString("profile_id") == view.optString("active_profile_id") &&
+            it.optBoolean("selected") && !it.optBoolean("personal")
+    }?.optString("handle")?.ifBlank { null }
+
+    /** Dialogs and completions belong to one organization, session and navigation revision. */
+    private fun promptContext(requireOrganization: Boolean = true): () -> Boolean {
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        val organization = selectedOrganization()
+        val tab = screen
+        val thread = threadId
+        return {
+            !isDestroyed && !isFinishing && !addingProfile && (!requireOrganization || organization != null) &&
+                generation == view.optLong("generation", -1) && profile == view.optString("active_profile_id") &&
+                revision == view.optJSONObject("navigation")?.optLong("revision") &&
+                organization == selectedOrganization() && tab == screen && thread == threadId
+        }
+    }
+
+    private fun promptDialog(dialog: AlertDialog, valid: () -> Boolean) {
+        promptDialogs[dialog] = valid
+        dialog.setOnDismissListener { promptDialogs.remove(dialog) }
+        dialog.show()
+    }
+
+    /** Library calls never use local persistence or bypass the core's session guard. */
+    private fun promptRequest(operation: String, args: JSONObject, valid: () -> Boolean, done: (JSONObject?) -> Unit) {
+        if (!valid()) return
+        args.put("account_handle", selectedOrganization()).put("if_generation", view.optLong("generation", -1))
+        AppCore.submit(operation, args, host) { result ->
+            runOnUiThread {
+                if (!valid()) return@runOnUiThread
+                val next = result.optJSONObject("view")
+                if (next != null && (next.optLong("generation", -1) != view.optLong("generation", -1) ||
+                        next.optString("active_profile_id") != view.optString("active_profile_id"))) return@runOnUiThread
+                val failed = result.optString("error").let { it.isNotBlank() && it != "null" }
+                // DELETE succeeds with a null data payload (HTTP 204).
+                done(if (failed) null else result.optJSONObject("data") ?: if (operation != "prompts") JSONObject() else null)
+            }
+        }
+    }
+
+    /** The same member-readable library is used by Profile and the two thread draft pickers. */
+    private fun promptLibrary(draft: (() -> String)? = null, apply: ((String) -> Unit)? = null,
+                              ownerValid: () -> Boolean = { true }) {
+        val context = promptContext()
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.prompt_library)
+            .setView(ScrollView(this).apply { addView(column) }).setNegativeButton(R.string.cancel, null).create()
+        val valid = { context() && ownerValid() && dialog.isShowing }
+        var picking = false
+        fun row(label: String, action: () -> Unit) {
+            column.addView(styled(Button(this)).apply { text = label; setOnClickListener { if (valid() && !picking) action() } })
+        }
+        fun loadLibrary() {
+            column.removeAllViews()
+            column.addView(TextView(this).apply { setText(R.string.loading) })
+            promptRequest("prompts", JSONObject(), valid) { data ->
+                column.removeAllViews()
+                if (data == null) {
+                    column.addView(TextView(this).apply { setText(R.string.prompt_load_failed) })
+                    row(getString(R.string.prompt_retry)) { loadLibrary() }
+                } else {
+                    val editable = data.optBoolean("can_edit")
+                    column.addView(TextView(this).apply { setText(R.string.prompt_library_footer) })
+                    val prompts = data.optJSONArray("prompts").objects()
+                    if (prompts.isEmpty()) column.addView(TextView(this).apply { setText(R.string.prompt_empty) })
+                    prompts.forEach { prompt ->
+                        row(getString(R.string.prompt_row, prompt.optString("name"), prompt.optString("title"))) {
+                            if (draft == null || apply == null) {
+                                promptEditor(prompt, editable, valid) { loadLibrary() }
+                            } else {
+                                val original = draft()
+                                picking = true
+                                AppCore.submit("prompt_draft", JSONObject().put("name", prompt.optString("name"))
+                                    .put("content", original), host) { result ->
+                                    runOnUiThread {
+                                        if (!valid()) return@runOnUiThread
+                                        picking = false
+                                        val text = result.optJSONObject("data")?.optString("content")
+                                        if (text == null) toast(R.string.request_failed)
+                                        else if (draft() == original) { apply(text); dialog.dismiss() }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (draft == null && editable) row(getString(R.string.prompt_new)) {
+                        promptEditor(null, true, valid) { loadLibrary() }
+                    }
+                }
+            }
+        }
+        promptDialog(dialog) { context() && ownerValid() }
+        loadLibrary()
+    }
+
+    private fun promptEditor(prompt: JSONObject?, editable: Boolean, ownerValid: () -> Boolean, saved: () -> Unit) {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+        fun field(label: Int, value: String, multiline: Boolean = false): EditText = EditText(this).apply {
+            hint = getString(label)
+            contentDescription = getString(label)
+            inputType = InputType.TYPE_CLASS_TEXT or if (multiline) InputType.TYPE_TEXT_FLAG_MULTI_LINE else 0
+            setSingleLine(!multiline)
+            if (multiline) { minLines = 5; gravity = Gravity.TOP or Gravity.START }
+            setText(value)
+            if (!editable) { keyListener = null; setTextIsSelectable(true) }
+            column.addView(this)
+        }
+        val name = field(R.string.prompt_name, prompt?.optString("name").orEmpty())
+        // Names identify an existing prompt; editing never creates an accidental duplicate.
+        name.isEnabled = editable && prompt == null
+        val title = field(R.string.prompt_title, prompt?.optString("title").orEmpty())
+        val body = field(R.string.prompt_body, prompt?.optString("body").orEmpty(), true)
+        val error = TextView(this).apply { visibility = View.GONE; column.addView(this) }
+        val reset = prompt?.optBoolean("standard") == true
+        val destructive = if (reset) R.string.prompt_reset else R.string.prompt_delete
+        val builder = AlertDialog.Builder(this).setTitle(if (prompt == null) R.string.prompt_new else R.string.prompt_library)
+            .setView(ScrollView(this).apply { addView(column) }).setNegativeButton(R.string.cancel, null)
+        if (editable) {
+            builder.setPositiveButton(R.string.prompt_save, null)
+            if (prompt != null) builder.setNeutralButton(destructive, null)
+        }
+        val dialog = builder.create()
+        val valid = { ownerValid() && dialog.isShowing }
+        var saving = false
+        fun mutate(operation: String) {
+            if (!valid() || saving) return
+            saving = true
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = false
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = false
+            error.visibility = View.GONE
+            val args = JSONObject().put("name", name.text.toString()).put("title", title.text.toString())
+                .put("body", body.text.toString())
+            promptRequest(operation, args, valid) { data ->
+                saving = false
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.isEnabled = true
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.isEnabled = true
+                if (data != null) { dialog.dismiss(); saved() }
+                else { error.setText(R.string.prompt_save_failed); error.visibility = View.VISIBLE }
+            }
+        }
+        promptDialog(dialog, ownerValid)
+        if (editable) {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { mutate("save_prompt") }
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+                if (valid() && !saving) {
+                    val confirmation = AlertDialog.Builder(this).setTitle(destructive)
+                        .setMessage(if (reset) R.string.prompt_reset_confirmation else R.string.prompt_delete_confirmation)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(destructive) { _, _ -> if (valid()) mutate("delete_prompt") }.create()
+                    promptDialog(confirmation, valid)
+                }
+            }
+        }
+    }
+
+    /** Reloads the MCP server lists Profile shows, for the profile and generation that asked. */
+    private fun refreshMcpServers() {
+        if (isDestroyed || screen != "profile") return
+        val generation = view.optLong("generation", -1)
+        val organization = selectedOrganization()
+        if (organization != organizationMcpServers?.first) {
+            organizationMcpServers = organization?.let { it to null }
+        }
+        for (handle in listOf(null, organization).distinct()) {
+            val args = JSONObject().apply { handle?.let { put("account_handle", it) } }
+            AppCore.submit("mcp_servers", args, host) { result ->
+                runOnUiThread {
+                    if (isDestroyed || screen != "profile" || generation != view.optLong("generation", -1)) {
+                        return@runOnUiThread
+                    }
+                    val list = result.optJSONObject("data")?.optJSONArray("servers")?.objects() ?: emptyList()
+                    if (handle == null) mcpServers = list
+                    else if (organizationMcpServers?.first == handle) organizationMcpServers = handle to list
+                    if (!busy) render()
+                }
+            }
+        }
+    }
+
+    /** MCP servers whose tools threads use: the person's own, or an organization's when `handle` is set. */
+    private fun mcpServersSection(handle: String?, list: List<JSONObject>?) {
+        text(if (handle == null) getString(R.string.mcp_servers) else getString(R.string.organization_mcp_servers, handle), 20f)
+        val args = { JSONObject().apply { handle?.let { put("account_handle", it) } } }
+        when (list) {
+            null -> text(getString(R.string.loading))
+            else -> list.forEach { server ->
+                val state = getString(
+                    if (server.optBoolean("connected")) R.string.subscription_connected else R.string.subscription_not_connected
+                )
+                button("${server.optString("name")} · $state") {
+                    AlertDialog.Builder(this).setTitle(server.optString("name"))
+                        .setMessage(server.optString("url"))
+                        .apply {
+                            if (server.optString("auth_method") != "none") {
+                                setPositiveButton(R.string.mcp_sign_in) { _, _ ->
+                                    authorizeMcpServer(args().put("id", server.optString("id")))
+                                }
+                            }
+                        }
+                        .setNeutralButton(R.string.mcp_remove) { _, _ ->
+                            call("remove_mcp_server", args().put("id", server.optString("id"))) { refreshMcpServers() }
+                        }
+                        .setNegativeButton(R.string.cancel, null).show()
+                }
+            }
+        }
+        button(R.string.add_mcp_server) { addMcpServer(args()) }
+        text(getString(if (handle == null) R.string.mcp_servers_footer else R.string.organization_mcp_servers_footer), 13f)
+    }
+
+    private fun addMcpServer(args: JSONObject) {
+        val url = EditText(this).apply {
+            hint = getString(R.string.mcp_server_url_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+        }
+        val name = EditText(this).apply { hint = getString(R.string.mcp_server_name_hint) }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), 0, dp(20), 0)
+            addView(url); addView(name)
+        }
+        AlertDialog.Builder(this).setTitle(R.string.add_mcp_server)
+            .setView(fields)
+            .setPositiveButton(R.string.add) { _, _ ->
+                if (url.text.isBlank()) return@setPositiveButton
+                call("add_mcp_server", args.put("url", url.text.toString()).put("name", name.text.toString())) { data ->
+                    refreshMcpServers()
+                    val server = (data as? JSONObject)?.optJSONObject("server")
+                    val id = server?.optString("id").orEmpty()
+                    if (id.isNotBlank() && server?.optString("auth_method") != "none") {
+                        authorizeMcpServer(JSONObject(args.toString()).put("id", id))
+                    }
+                }
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Opens the server's sign-in in a browser tab; `luft://mcp-callback` comes back through [consumeIntent]. */
+    private fun authorizeMcpServer(args: JSONObject) {
+        call("authorize_mcp_server", args) { data ->
+            render()
+            val uri = (data as? JSONObject)?.optString("url")?.let(Uri::parse) ?: return@call
+            if (uri.scheme != "https" || uri.host.isNullOrBlank()) { toast(R.string.request_failed); return@call }
+            try {
+                CustomTabsIntent.Builder().build().launchUrl(this, uri)
+            } catch (_: Exception) {
+                toast(R.string.browser_unavailable)
+            }
+        }
+    }
+
+    private fun subscriptionName(provider: String): String = when (provider) {
+        "claude" -> "Claude"
+        "chatgpt" -> "ChatGPT"
+        else -> provider
+    }
+
+    private fun confirmDisconnect(provider: String, name: String) {
+        AlertDialog.Builder(this).setTitle(getString(R.string.disconnect_subscription, name))
+            .setPositiveButton(R.string.disconnect) { _, _ ->
+                call("disconnect_ai_subscription", JSONObject().put("provider", provider)) { showSubscriptions(it) }
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Saves the token `claude setup-token` prints. */
+    private fun connectClaude() {
+        val input = EditText(this).apply {
+            hint = getString(R.string.claude_token_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        }
+        AlertDialog.Builder(this).setTitle(R.string.connect_claude)
+            .setMessage(R.string.claude_token_help)
+            .setView(input)
+            .setPositiveButton(R.string.connect) { _, _ ->
+                val token = input.text.toString()
+                if (token.isBlank()) return@setPositiveButton
+                call("connect_claude", JSONObject().put("token", token), onFailure = {
+                    toast(R.string.claude_token_refused); render()
+                }) { showSubscriptions(it) }
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Starts an OpenAI device sign-in, shows its code, and polls until it connects. */
+    private fun connectChatGPT() {
+        call("start_chatgpt_login", onFailure = { toast(R.string.chatgpt_login_failed); render() }) { data ->
+            render()
+            val login = data as? JSONObject ?: return@call
+            val id = login.optString("login_id").ifBlank { return@call }
+            val code = login.optString("user_code")
+            val url = login.optString("verification_url")
+            val interval = login.optLong("interval", 5).coerceAtLeast(1) * 1000
+            val dialog = AlertDialog.Builder(this).setTitle(R.string.connect_chatgpt)
+                .setMessage(getString(R.string.chatgpt_login_help, code))
+                .setPositiveButton(R.string.open_openai, null)
+                .setNeutralButton(R.string.copy_code, null)
+                .setNegativeButton(R.string.cancel, null)
+                .create()
+            dialog.setOnShowListener {
+                // Opening OpenAI or copying the code keeps the dialog, which closes once connected.
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { open(url) }
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                    getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText(getString(R.string.connect_chatgpt), code))
+                    Toast.makeText(this, R.string.code_copied, Toast.LENGTH_SHORT).show()
+                }
+            }
+            var finished = false
+            dialog.setOnDismissListener {
+                chatGPTPoll?.let(handler::removeCallbacks)
+                chatGPTPoll = null
+                if (!finished) AppCore.submit("cancel_chatgpt_login", JSONObject().put("login_id", id), host) { }
+            }
+            val poll = object : Runnable {
+                override fun run() {
+                    AppCore.submit("poll_chatgpt_login", JSONObject().put("login_id", id), host) { result ->
+                        runOnUiThread {
+                            if (chatGPTPoll !== this || isDestroyed) return@runOnUiThread
+                            when (result.optJSONObject("data")?.optString("status")) {
+                                "connected" -> { finished = true; dialog.dismiss(); refreshSubscriptions() }
+                                "failed" -> { finished = true; dialog.dismiss(); toast(R.string.chatgpt_login_ended) }
+                                // Pending, or offline for a moment: ask again.
+                                else -> handler.postDelayed(this, interval)
+                            }
+                        }
+                    }
+                }
+            }
+            chatGPTPoll?.let(handler::removeCallbacks)
+            chatGPTPoll = poll
+            dialog.show()
+            handler.postDelayed(poll, interval)
+        }
+    }
+
+    /** Reloads the threads list beside screen requests, like the lounge poll, so it never cancels them. */
+    private fun refreshThreads() {
+        if (isDestroyed || busy || screen != "threads" || threadId != null) return
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        AppCore.submit("threads", JSONObject(), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || busy || screen != "threads" || threadId != null ||
+                    generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")
+                ) return@runOnUiThread
+                showThreads(result.optJSONObject("data") ?: return@runOnUiThread)
+            }
+        }
+    }
+
+    private var home: JSONObject? = null
+    private var homePoll: Runnable? = null
+    private var homeFailed = false
+    private var homeLoading = false
+    private var homeTicket = 0
+    private val homeNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onLost(network: android.net.Network) {
+            runOnUiThread {
+                home = null; homeFailed = true; homeLoading = false; homeTicket++
+                if (visible && screen == "home") render()
+            }
+        }
+        override fun onAvailable(network: android.net.Network) {
+            runOnUiThread { if (visible && screen == "home") loadHome() }
+        }
+    }
+
+    private fun loadHome(refresh: Boolean = false) {
+        if (active() == null || screen != "home" || !visible || homeLoading) return
+        val request = ++homeTicket
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        homeLoading = true
+        render()
+        AppCore.submit(if (refresh) "refresh_home" else "home", JSONObject().put("if_generation", generation), host) { result ->
+            runOnUiThread {
+                if (isDestroyed || !visible || screen != "home" || request != homeTicket ||
+                    generation != view.optLong("generation", -1) || profile != view.optString("active_profile_id")) return@runOnUiThread
+                homeLoading = false
+                home = if (result.isNull("error")) result.optJSONObject("data") else null
+                homeFailed = home == null
+                render()
+                var remaining = home?.optInt("refresh_after_seconds", 60) ?: 60
+                homePoll?.let(handler::removeCallbacks)
+                val poll = object : Runnable {
+                    override fun run() {
+                        if (isDestroyed || !visible || screen != "home" || request != homeTicket || generation != view.optLong("generation", -1)) return
+                        val connectivity = getSystemService(android.net.ConnectivityManager::class.java)
+                        val connected = connectivity.getNetworkCapabilities(connectivity.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                        if (!connected || (home?.optLong("expires_at_seconds", Long.MAX_VALUE) ?: Long.MAX_VALUE) <= System.currentTimeMillis() / 1000) {
+                            home = null
+                            homeFailed = !connected
+                            render()
+                        }
+                        if (--remaining <= 0) loadHome() else handler.postDelayed(this, 1000)
+                    }
+                }
+                homePoll = poll
+                handler.postDelayed(poll, 1000)
+            }
+        }
+    }
+
+    private fun homeScreen() {
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(briefingText(getString(R.string.home_briefing), 32f, heading = true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(this@MainActivity).apply {
+                text = getString(R.string.refresh)
+                textSize = 14f
+                isAllCaps = false
+                minWidth = dp(48); minimumWidth = dp(48)
+                minHeight = dp(48); minimumHeight = dp(48)
+                setTextColor(noora("surface-label-secondary"))
+                val ripple = android.util.TypedValue()
+                theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+                setBackgroundResource(ripple.resourceId)
+                setOnClickListener { if (!busy) loadHome(refresh = true) }
+            }, LinearLayout.LayoutParams(-2, -2))
+        })
+        val data = home
+        if (data == null) {
+            text(getString(if (homeLoading) R.string.home_loading else if (homeFailed) R.string.home_failure else R.string.home_preparing))
+            return
+        }
+        if (data.optString("reason") == "sign_in_required") {
+            text(getString(R.string.home_sign_in))
+            active()?.let { profile -> button(R.string.sign_in_again) { launchSignIn(profile.getString("server"), "tuist") } }
+            return
+        }
+        if (data.optString("status") == "unavailable") { text(getString(R.string.home_unavailable)); return }
+        if (data.optString("status") == "refreshing") content.addView(briefingText(getString(R.string.home_refreshing), 14f, quiet = true))
+        val snapshot = data.optJSONObject("snapshot")
+        if (snapshot == null || data.optLong("expires_at_seconds") <= System.currentTimeMillis() / 1000) {
+            text(getString(R.string.home_preparing)); return
+        }
+        val generated = runCatching {
+            java.time.OffsetDateTime.parse(snapshot.optString("generated_at"))
+                .atZoneSameInstant(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM, java.time.format.FormatStyle.SHORT))
+        }.getOrDefault(snapshot.optString("generated_at"))
+        content.addView(briefingText(getString(R.string.home_generated, generated), 14f, quiet = true))
+        val briefing = snapshot.optJSONObject("briefing")
+        val lead = briefing?.optJSONObject("lead")
+        val asks = briefing?.optJSONArray("asks").objects()
+        val updates = briefing?.optJSONArray("updates").objects()
+        if (lead == null && asks.isEmpty() && updates.isEmpty()) text(getString(R.string.home_empty))
+        lead?.let { row ->
+            content.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(View(this@MainActivity).apply {
+                    setBackgroundColor(noora("button-primary-background"))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(3), -1).apply { marginEnd = dp(16) })
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(briefingText(row.string("title"), 28f, heading = true))
+                    addView(briefingText(row.string("summary"), 18f))
+                    addView(briefingText(briefingReason(row), 14f, quiet = true))
+                    addView(styled(Button(this@MainActivity).apply {
+                        text = getString(R.string.home_open_thread)
+                        textSize = 16f
+                        minHeight = dp(48)
+                        setPadding(dp(20), dp(8), dp(20), dp(8))
+                        setOnClickListener { openThread(row.getString("thread_id")) }
+                    }, primary = true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28); bottomMargin = dp(8) })
+        }
+        if (asks.isNotEmpty()) {
+            content.addView(briefingText(getString(R.string.home_also_needs_you), 20f, heading = true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(28) })
+            asks.forEach { briefingRow(it, quiet = false) }
+        }
+        if (updates.isNotEmpty()) {
+            content.addView(briefingText(getString(R.string.home_worth_knowing), 20f, quiet = true, heading = true),
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(32) })
+            updates.forEach { briefingRow(it, quiet = true) }
+        }
+    }
+
+    private fun briefingText(value: String, size: Float, quiet: Boolean = false, heading: Boolean = false) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(noora(if (quiet) "surface-label-secondary" else "surface-label-primary"))
+        setPadding(0, dp(4), 0, dp(4))
+        if (heading) {
+            typeface = Typeface.DEFAULT_BOLD
+            if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
+        }
+    }
+
+    private fun briefingReason(row: JSONObject) = getString(when (row.optString("reason")) {
+        "mention" -> R.string.home_mention
+        "participation" -> R.string.home_participation
+        else -> R.string.home_carry_forward
+    })
+
+    /** Native, ripple-backed list targets; only the lead has a separate call to action. */
+    private fun briefingRow(row: JSONObject, quiet: Boolean) {
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            minimumHeight = dp(48)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            val ripple = android.util.TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, ripple, true)
+            setBackgroundResource(ripple.resourceId)
+            addView(briefingText(row.string("title"), if (quiet) 16f else 18f, quiet = quiet).apply {
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(briefingText(row.string("summary"), 16f, quiet = quiet))
+            addView(briefingText(briefingReason(row), 14f, quiet = true))
+            for (index in 0 until childCount) getChildAt(index).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            contentDescription = listOf(row.string("title"), row.string("summary"), briefingReason(row),
+                getString(R.string.home_open_thread)).filter { it.isNotBlank() }.joinToString(". ")
+            accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(host, info)
+                    info.className = Button::class.java.name
+                }
+            }
+            isFocusable = true
+            setOnClickListener { openThread(row.getString("thread_id")) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+    }
+
+    /** The inbox, or one conversation. Conversations run on the server; there is nothing to pick. */
+    private fun threadsScreen() {
+        if (active() == null) return
+        if (threadId != null && conversation == null) {
+            button(R.string.back, navigation = true) { closeConversation() }
+            if (!busy) button(R.string.refresh) { load() }
+            return
+        }
+        conversation?.let { conversationScreen(it); return }
+        button(R.string.start_conversation, primary = true) { startConversation() }
+        button(R.string.refresh) { loadThreads() }
+        if (threadsSignInRequired) {
+            text(getString(R.string.threads_sign_in_required))
+            active()?.let { profile ->
+                if (!browserPending) button(R.string.sign_in_again, primary = true) { launchSignIn(profile.getString("server"), "tuist") }
+            }
+        } else if (threads.isEmpty() && !busy) text(getString(R.string.no_threads))
+        threads.forEach { item ->
+            button(listOf(item.string("title").ifBlank { item.string("goal") }, threadState(item.string("state")))
+                .filter { it.isNotBlank() }.joinToString(" · "), navigation = true) { openThread(item.getString("id")) }
+        }
+    }
+
+    /**
+     * Asks the core whether tuist.dev has a newer internal preview than this APK. It
+     * runs beside screen requests rather than through [call], so it never cancels them,
+     * and a failed check only delays the banner.
+     */
+    private fun checkForUpdate() {
+        if (active() == null) return
+        val apk = applicationInfo.sourceDir
+        Thread {
+            // The APK's SHA-256 is the binary ID its preview records.
+            val binaryId = try {
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                java.io.File(apk).inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+                }
+                digest.digest().joinToString("") { "%02x".format(it) }
+            } catch (_: Exception) { return@Thread }
+            AppCore.submit("preview_update", JSONObject().put("platform", "android").put("binary_id", binaryId), host) { result ->
+                val data = result.optJSONObject("data")
+                val next = data?.optJSONObject("update")
+                runOnUiThread {
+                    if (isDestroyed || result.has("error")) return@runOnUiThread
+                    update = next
+                    if (!busy && screen == "profile" && releaseSurface == null) render()
+                    // The core suggests each newer build once per launch; Profile keeps the Update row.
+                    if (visible && releaseSurface == null && next != null && data?.optBoolean("suggest") == true) suggestUpdate(next.string("install_url"))
+                }
+            }
+        }.start()
+    }
+
+    /** Asks to update now, which keeps the person on the latest preview. */
+    private fun suggestUpdate(url: String) {
+        AlertDialog.Builder(this).setTitle(R.string.update_available).setMessage(R.string.update_suggestion)
+            .setPositiveButton(R.string.update) { _, _ -> open(url) }
+            .setNegativeButton(R.string.later, null)
+            .show()
+    }
+
+    /** Profile's row under App version: Android downloads the APK and asks to install it. */
+    private fun updateRow(item: JSONObject) {
+        val url = item.string("install_url")
+        content.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(12), dp(12))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(noora("surface-background-secondary"))
+                setStroke(dp(1), noora("surface-border-primary"))
+            }
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(TextView(context).apply {
+                    setText(R.string.update_available); textSize = 16f
+                    typeface = Typeface.DEFAULT_BOLD
+                    setTextColor(noora("surface-label-primary"))
+                })
+                item.string("commit").takeIf { it.isNotBlank() }?.let { commit ->
+                    addView(TextView(context).apply {
+                        text = getString(R.string.update_build, commit); textSize = 13f
+                        typeface = Typeface.MONOSPACE
+                        setTextColor(noora("surface-label-secondary"))
+                    })
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(styled(Button(context), primary = true).apply {
+                setText(R.string.update)
+                setOnClickListener { open(url) }
+            })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8); bottomMargin = dp(8) })
+    }
+
+    private fun threadState(state: String): String = when (state) {
+        "queued" -> getString(R.string.thread_queued)
+        "running" -> getString(R.string.thread_running)
+        "completed" -> getString(R.string.thread_completed)
+        "failed" -> getString(R.string.thread_failed)
+        "outcome_unknown" -> getString(R.string.thread_outcome_unknown)
+        else -> ""
+    }
+
+    private fun startConversation() {
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        val valid = promptContext(requireOrganization = false)
+        val input = EditText(this).apply {
+            hint = getString(R.string.conversation_prompt)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            gravity = Gravity.TOP or Gravity.START
+        }
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.new_conversation)
+            .setView(input)
+            .setPositiveButton(R.string.start) { _, _ ->
+                if (busy || generation != view.optLong("generation", -1) ||
+                    revision != view.optJSONObject("navigation")?.optLong("revision") ||
+                    profile != view.optString("active_profile_id") || screen != "threads" || threadId != null) return@setPositiveButton
+                val text = input.text.toString()
+                if (text.isBlank()) return@setPositiveButton
+                call("start_thread", JSONObject().put("content", text), onFailure = {
+                    toast(R.string.start_failed); render()
+                }) { data ->
+                    val id = (data as? JSONObject)?.string("id")
+                    if (!id.isNullOrBlank()) openThread(id) else { render(); load() }
+                }
+            }.setNegativeButton(R.string.cancel, null)
+            .apply { if (selectedOrganization() != null) setNeutralButton(R.string.prompt_pick, null) }
+            .create()
+        promptDialog(dialog, valid)
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            if (valid()) promptLibrary({ input.text.toString() }, { text ->
+                input.setText(text)
+                input.setSelection(text.length)
+            }, { valid() && dialog.isShowing })
+        }
+    }
+
+    private fun openThread(id: String) {
+        navigate("navigate", JSONObject().put("url", "/threads/$id"))
+    }
+
+    private fun fetchThread(id: String) {
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        fun present(data: Any?) {
+            if (screen == "threads" && threadId == id && generation == view.optLong("generation", -1) &&
+                profile == view.optString("active_profile_id") && revision == view.optJSONObject("navigation")?.optLong("revision")) {
+                show(data as? JSONObject)
+            }
+        }
+        fun refresh() { call("thread", JSONObject().put("id", id).put("if_generation", generation)) { present(it) } }
+        if (conversation?.optString("id") == id) { refresh(); return }
+        call("cached_thread", JSONObject().put("id", id), onFailure = { refresh() }) { data ->
+            val cached = data as? JSONObject
+            if (cached?.optJSONObject("freshness")?.optString("state") != "never_loaded") present(cached)
+            refresh()
+        }
+    }
+
+    /** Shows a conversation and keeps it current while the server is answering. */
+    private fun show(thread: JSONObject?) {
+        follow?.let(handler::removeCallbacks)
+        if (screen != "threads" || thread == null || thread.optString("id") != threadId) return
+        conversation = thread
+        render()
+        if (!thread.optBoolean("working")) return
+        val id = thread.optString("id")
+        val generation = view.optLong("generation", -1)
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        follow = Runnable {
+            if (isDestroyed || screen != "threads" || threadId != id ||
+                generation != view.optLong("generation", -1) ||
+                revision != view.optJSONObject("navigation")?.optLong("revision")) return@Runnable
+            if (busy) handler.postDelayed(follow!!, 2000) else fetchThread(id)
+        }
+        handler.postDelayed(follow!!, 2000)
+    }
+
+    private fun closeConversation() {
+        navigate("navigation_back")
+    }
+
+    private fun conversationScreen(thread: JSONObject) {
+        button(R.string.back, navigation = true) { closeConversation() }
+        text(thread.string("title").ifBlank { thread.string("goal") }, 22f)
+        thread.optJSONArray("messages").objects().forEach { message ->
+            val body = message.string("content")
+            when (message.optString("role")) {
+                "user" -> content.addView(TextView(this).apply {
+                    text = body
+                    textSize = 16f
+                    setTextIsSelectable(true)
+                    gravity = Gravity.END
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    setTextColor(noora("surface-label-primary"))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(noora("button-neutral-background-hover"))
+                        setStroke(dp(1), noora("surface-border-primary"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(-2, -2).apply {
+                        gravity = Gravity.END; leftMargin = dp(48); topMargin = dp(8); bottomMargin = dp(8)
+                    }
+                })
+                "assistant" -> content.addView(TextView(this).apply {
+                    text = body; textSize = 16f; setTextIsSelectable(true); setPadding(0, dp(8), dp(24), dp(8))
+                    setTextColor(noora("surface-label-primary"))
+                })
+                else -> content.addView(TextView(this).apply {
+                    text = body; textSize = 12f; setPadding(0, dp(4), 0, dp(4))
+                    setTextColor(noora("surface-label-secondary"))
+                })
+            }
+        }
+        if (thread.optBoolean("reauthorization_required")) {
+            text(getString(R.string.reauthorization_required))
+            if (thread.optBoolean("can_reauthorize")) {
+                button(getString(R.string.reauthorize_thread)) {
+                    call("reauthorize_thread", JSONObject().put("id", thread.optString("id")).put("consent", true)) { data ->
+                        conversation = data as? JSONObject
+                        render()
+                    }
+                }
+            }
+            return
+        }
+        if (thread.optBoolean("working")) { text(getString(R.string.thinking)); return }
+        val suggestions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (reply.isEmpty()) View.VISIBLE else View.GONE
+        }
+        val composer = EditText(this).apply {
+            setTextColor(noora("surface-label-primary"))
+            setHintTextColor(noora("surface-label-tertiary"))
+            hint = getString(R.string.reply)
+            setText(reply)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    reply = s.toString()
+                    suggestions.visibility = if (reply.isEmpty()) View.VISIBLE else View.GONE
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        thread.optJSONArray("suggestions")?.let { values ->
+            for (index in 0 until values.length()) {
+                val suggestion = values.getString(index)
+                suggestions.addView(styled(Button(this).apply {
+                    text = suggestion
+                    val icon = when (thread.optJSONObject("suggestion_icons")?.optString(suggestion)) {
+                        "investigate" -> R.drawable.suggestion_search
+                        "test" -> R.drawable.suggestion_check_circle
+                        "explain" -> R.drawable.suggestion_chat_bubble_outline
+                        "retry" -> R.drawable.suggestion_refresh
+                        else -> null
+                    }
+                    if (icon != null) {
+                        val drawable = getDrawable(icon)!!.mutate().apply {
+                            setTint(noora("button-secondary-label"))
+                            setBounds(0, 0, dp(18), dp(18))
+                        }
+                        setCompoundDrawablesRelative(drawable, null, null, null)
+                        compoundDrawablePadding = dp(8)
+                    }
+                    setOnClickListener {
+                        if (!busy && reply.isEmpty()) {
+                            composer.setText(suggestion)
+                            composer.setSelection(suggestion.length)
+                            composer.requestFocus()
+                        }
+                    }
+                }), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            }
+        }
+        content.addView(suggestions)
+        content.addView(composer)
+        val pendingDecision = thread.optJSONArray("messages").objects().any {
+            it.optJSONObject("decision")?.optString("status") == "pending"
+        }
+        if (selectedOrganization() != null && !pendingDecision) button(R.string.prompt_pick) {
+            promptLibrary({ reply }, { text ->
+                reply = text
+                render()
+            }, {
+                conversation?.optBoolean("working") != true &&
+                    conversation?.optJSONArray("messages").objects().none {
+                        it.optJSONObject("decision")?.optString("status") == "pending"
+                    }
+            })
+        }
+        button(R.string.send, primary = true) {
+            if (reply.isBlank()) return@button
+            call("send_message", JSONObject().put("id", thread.optString("id")).put("content", reply)) { data ->
+                reply = ""; scrollToLatest = true; show(data as? JSONObject)
+            }
+        }
+    }
+
+    private fun loadLounges() {
+        if (active() == null) return
+        call("lounges") { data ->
+            lounges = data as? JSONObject
+            render()
+        }
+    }
+
+    /** Lounges or DMs: an organization's conversations between people, with no agent. */
+    private fun loungesScreen(direct: Boolean) {
+        if (active() == null) return
+        if (roomId != null && room == null) {
+            button(R.string.back) { closeConversation() }
+            if (!busy) button(R.string.refresh) { load() }
+            return
+        }
+        room?.let { roomScreen(it); return }
+        val data = lounges
+        if (data != null && !data.optBoolean("available")) {
+            when (data.string("reason")) {
+                "personal" -> text(getString(if (direct) R.string.dms_personal else R.string.lounges_personal))
+                "sign_in_required" -> {
+                    text(getString(R.string.lounges_sign_in_required))
+                    active()?.let { profile ->
+                        if (!browserPending) button(R.string.sign_in_again, primary = true) { launchSignIn(profile.getString("server"), "tuist") }
+                    }
+                }
+                else -> {
+                    text(getString(R.string.lounges_disabled))
+                    button(R.string.refresh) { loadLounges() }
+                }
+            }
+            return
+        }
+        if (direct) button(R.string.new_message, primary = true) { startDirect() }
+        else button(R.string.new_lounge, primary = true) { createLounge() }
+        button(R.string.refresh) { loadLounges() }
+        val rows = data?.optJSONArray(if (direct) "directs" else "lounges").objects()
+        if (data != null && rows.isEmpty() && !busy) text(getString(if (direct) R.string.no_dms else R.string.no_lounges))
+        rows.forEach { item ->
+            val unread = item.optInt("unread")
+            val online = item.optJSONArray("members").objects().any { it.optBoolean("online") }
+            val heading = SpannableStringBuilder(onlineMark(item.string("title"), online))
+            if (unread > 0) heading.append(" · ").append(getString(R.string.unread, unread))
+            val latest = item.optJSONObject("last_message")?.let { message ->
+                val body = message.string("body").lineSequence().firstOrNull { it.isNotBlank() }?.take(100) ?: ""
+                val author = message.optJSONObject("author")?.string("handle").orEmpty()
+                if (author.isBlank()) body else getString(R.string.message_preview, author, body)
+            } ?: item.string("topic")
+            button(if (latest.isBlank()) heading else heading.append("\n").append(latest)) {
+                openRoom(direct, item.getString("id"))
+            }
+        }
+    }
+
+    /** Captures the screen a dialog opened on, so its answer is dropped once the person has moved on. */
+    private fun unchanged(): () -> Boolean {
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        val tab = screen
+        return {
+            !busy && generation == view.optLong("generation", -1) && profile == view.optString("active_profile_id") &&
+                revision == view.optJSONObject("navigation")?.optLong("revision") && screen == tab && roomId == null
+        }
+    }
+
+    private fun createLounge() {
+        val unchanged = unchanged()
+        val name = EditText(this).apply { hint = getString(R.string.lounge_name); setSingleLine(true) }
+        val topic = EditText(this).apply { hint = getString(R.string.lounge_topic); setSingleLine(true) }
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), 0)
+            addView(name); addView(topic)
+        }
+        AlertDialog.Builder(this).setTitle(R.string.new_lounge).setView(form)
+            .setPositiveButton(R.string.create) { _, _ ->
+                val value = name.text.toString().trim()
+                if (value.isBlank() || !unchanged()) return@setPositiveButton
+                call("create_lounge", JSONObject().put("name", value).put("topic", topic.text.toString().trim()), onFailure = {
+                    toast(R.string.create_lounge_failed); render()
+                }) { data ->
+                    val id = (data as? JSONObject)?.string("id")
+                    if (!id.isNullOrBlank()) openRoom(false, id) else { render(); load() }
+                }
+            }.setNegativeButton(R.string.cancel, null).show()
+    }
+
+    /** Picks people from the organization, then opens the conversation with them. */
+    private fun startDirect() {
+        val unchanged = unchanged()
+        call("lounge_people") { data ->
+            render()
+            val people = (data as? JSONObject)?.optJSONArray("people").objects()
+            if (people.isEmpty()) { toast(R.string.no_people); return@call }
+            val chosen = BooleanArray(people.size)
+            AlertDialog.Builder(this).setTitle(R.string.new_message)
+                .setMultiChoiceItems(people.map { onlineMark("@${it.string("handle")}", it.optBoolean("online")) }.toTypedArray(), chosen) { _, i, checked -> chosen[i] = checked }
+                .setPositiveButton(R.string.start) { _, _ ->
+                    val ids = people.filterIndexed { i, _ -> chosen[i] }.map { it.optLong("id") }
+                    if (ids.isEmpty() || !unchanged()) return@setPositiveButton
+                    if (ids.size > 7) { toast(R.string.too_many_people); return@setPositiveButton }
+                    call("start_direct", JSONObject().put("user_ids", JSONArray(ids)), onFailure = {
+                        toast(R.string.start_direct_failed); render()
+                    }) { result ->
+                        val id = (result as? JSONObject)?.string("id")
+                        if (!id.isNullOrBlank()) openRoom(true, id) else { render(); load() }
+                    }
+                }.setNegativeButton(R.string.cancel, null).show()
+        }
+    }
+
+    private fun openRoom(direct: Boolean, id: String) {
+        navigate("navigate", JSONObject().put("url", if (direct) "/dms/$id" else "/lounges/$id"))
+    }
+
+    /** Whether a lounge answer still belongs to the conversation on screen. */
+    private fun showing(id: String, generation: Long, profile: String, revision: Long?): Boolean =
+        !isDestroyed && roomId == id && generation == view.optLong("generation", -1) &&
+            profile == view.optString("active_profile_id") && revision == view.optJSONObject("navigation")?.optLong("revision")
+
+    private fun fetchLounge(id: String) {
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        call("lounge", JSONObject().put("id", id)) { data ->
+            if (showing(id, generation, profile, revision)) showRoom(data as? JSONObject)
+        }
+    }
+
+    /** Shows a lounge's latest page, marks what it shows as read while it is visible, and keeps polling it. */
+    private fun showRoom(lounge: JSONObject?) {
+        val id = roomId ?: return
+        if (lounge == null || lounge.optString("id") != id) return
+        // Messages that left the latest page stay below the earlier ones already loaded.
+        if (older.isNotEmpty()) room?.let { previous ->
+            val kept = (lounge.optJSONArray("messages").objects() + older).map { it.optString("id") }.toSet()
+            older = older + previous.optJSONArray("messages").objects().filter { it.optString("id") !in kept }
+        }
+        room = lounge
+        render()
+        markRead()
+        schedulePoll()
+    }
+
+    /** Moves the read position to the open lounge's latest message, only while someone can see it. */
+    private fun markRead() {
+        val id = roomId ?: return
+        val lounge = room?.takeIf { it.optString("id") == id } ?: return
+        if (!visible) return
+        val position = lounge.optLong("last_position")
+        if (position > lounge.optLong("read_position") && position > readSent) {
+            readSent = position
+            AppCore.submit("read_lounge", JSONObject().put("id", id).put("position", position), host) { }
+        }
+    }
+
+    /** The page before the earliest message shown, or null when there is none. */
+    private fun earlierBefore(): Any? = olderBefore
+        ?: room?.takeIf { older.isEmpty() && it.optBoolean("has_more") }?.opt("next_before")?.takeIf { it != JSONObject.NULL }
+
+    private fun loadEarlier() {
+        val id = roomId ?: return
+        val before = earlierBefore() ?: return
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        call("lounge", JSONObject().put("id", id).put("before", before)) { data ->
+            if (!showing(id, generation, profile, revision)) return@call
+            val page = data as? JSONObject
+            if (page != null && page.optString("id") == id) {
+                val known = (older + room?.optJSONArray("messages").objects()).map { it.optString("id") }.toSet()
+                older = page.optJSONArray("messages").objects().filter { it.optString("id") !in known } + older
+                olderBefore = page.opt("next_before")?.takeIf { page.optBoolean("has_more") && it != JSONObject.NULL }
+                keepBottomOffset = true
+            }
+            render()
+        }
+    }
+
+    /**
+     * Fetches the open lounge every few seconds while it is visible. Like the update
+     * check, it runs beside screen requests rather than through [call], so it never
+     * cancels them or blocks the reply button, and it re-renders only for new messages.
+     */
+    private fun schedulePoll() {
+        poll?.let(handler::removeCallbacks)
+        val id = roomId ?: return
+        if (!visible) return
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        val revision = view.optJSONObject("navigation")?.optLong("revision")
+        poll = Runnable {
+            if (!showing(id, generation, profile, revision)) return@Runnable
+            AppCore.submit("lounge", JSONObject().put("id", id), host) { result ->
+                runOnUiThread {
+                    if (!visible || !showing(id, generation, profile, revision)) return@runOnUiThread
+                    val lounge = result.optJSONObject("data")?.takeIf { it.optString("id") == id }
+                    when {
+                        lounge == null -> schedulePoll()
+                        roomStale || lounge.optLong("last_position") > (room?.optLong("last_position") ?: -1) -> {
+                            roomStale = false; showRoom(lounge)
+                        }
+                        else -> schedulePoll()
+                    }
+                }
+            }
+        }
+        handler.postDelayed(poll!!, 3000)
+    }
+
+    private fun roomScreen(lounge: JSONObject) {
+        button(R.string.back) { closeConversation() }
+        text(lounge.string("title"), 22f)
+        lounge.string("topic").takeIf { it.isNotBlank() }?.let { topic ->
+            content.addView(TextView(this).apply {
+                text = topic; textSize = 14f; setPadding(0, 0, 0, dp(8))
+                setTextColor(noora("surface-label-secondary"))
+            })
+        }
+        if (lounge.optString("kind") == "direct") {
+            val members = lounge.optJSONArray("members").objects()
+            if (members.isNotEmpty()) content.addView(TextView(this).apply {
+                text = members.fold(SpannableStringBuilder()) { line, member ->
+                    if (line.isNotEmpty()) line.append(", ")
+                    line.append(onlineMark(getString(R.string.handle, member.string("handle")), member.optBoolean("online")))
+                }
+                textSize = 14f; setPadding(0, 0, 0, dp(8))
+                setTextColor(noora("surface-label-secondary"))
+            })
+        }
+        val latest = lounge.optJSONArray("messages").objects()
+        val ids = latest.map { it.optString("id") }.toSet()
+        val messages = older.filter { it.optString("id") !in ids } + latest
+        if (earlierBefore() != null) button(R.string.load_earlier) { loadEarlier() }
+        else if (messages.isEmpty()) text(getString(R.string.no_lounge_messages))
+        messages.forEach { message ->
+            content.addView(TextView(this).apply {
+                val author = message.optJSONObject("author")
+                text = onlineMark(getString(R.string.handle, author?.string("handle").orEmpty()),
+                    !message.optBoolean("mine") && author?.optBoolean("online") == true)
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(8), 0, 0)
+                setTextColor(noora(if (message.optBoolean("mine")) "surface-label-primary" else "surface-label-secondary"))
+            })
+            content.addView(TextView(this).apply {
+                text = message.string("body"); textSize = 16f; setTextIsSelectable(true); setPadding(0, dp(2), 0, dp(4))
+                setTextColor(noora("surface-label-primary"))
+            })
+        }
+        content.addView(EditText(this).apply {
+            id = replyInputId
+            setTextColor(noora("surface-label-primary"))
+            setHintTextColor(noora("surface-label-tertiary"))
+            hint = getString(R.string.reply)
+            setText(reply)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { reply = s.toString() }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        })
+        button(R.string.send, primary = true) {
+            if (reply.isBlank()) return@button
+            val id = lounge.optString("id")
+            val generation = view.optLong("generation", -1)
+            val profile = view.optString("active_profile_id")
+            val revision = view.optJSONObject("navigation")?.optLong("revision")
+            call("send_lounge_message", JSONObject().put("id", id).put("content", reply)) { data ->
+                if (!showing(id, generation, profile, revision)) return@call
+                reply = ""; scrollToLatest = true; showRoom(data as? JSONObject)
+            }
+        }
+    }
+
+    /** A green dot after someone who has Luft open in this organization, read aloud as Online. */
+    private fun onlineMark(label: CharSequence, online: Boolean): CharSequence {
+        if (!online) return label
+        val text = SpannableStringBuilder(label).append(" ")
+        val start = text.length
+        text.append("●")
+        text.setSpan(ForegroundColorSpan(0xFF34C759.toInt()), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        text.setSpan(TtsSpan.TextBuilder(getString(R.string.online)).build(), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return text
+    }
+
+    private fun projectName(item: JSONObject): String = item.optString("full_name").ifBlank {
+        item.optString("full_handle").ifBlank { item.optString("name") }
+    }
+
+    private fun previewScreen() {
+        if (active() == null) return
+        if (project == null) {
+            button(R.string.refresh) { loadProjects() }
+            if (projects.isEmpty()) text(getString(R.string.no_projects))
+            projects.forEach { item ->
+                button(projectName(item)) {
+                    project = projectName(item); track = null; search = ""; detail = null
+                    previews.clear(); page = 0; hasNext = false; tracks = null
+                    loadTracks()
+                }
+            }
+            return
+        }
+        button(R.string.projects) {
+            project = null; detail = null; render()
+        }
+        text(project!!, 22f)
+        detail?.let { showDetail(it); return }
+        tracks?.let { available ->
+            val row = LinearLayout(this)
+            row.addView(Button(this).apply {
+                text = getString(R.string.all_tracks, available.optInt("total_count"))
+                isSelected = track == null
+                setOnClickListener { if (!busy) { track = null; loadPreviews(true) } }
+            })
+            available.optJSONArray("tracks").objects().forEach { item ->
+                row.addView(Button(this).apply {
+                    val name = item.optString("name")
+                    text = getString(R.string.track_count, name, item.optInt("count"))
+                    isSelected = track.equals(name, ignoreCase = true)
+                    setOnClickListener { if (!busy) { track = name; loadPreviews(true) } }
+                })
+            }
+            content.addView(HorizontalScrollView(this).apply { addView(row) })
+        }
+        content.addView(EditText(this).apply {
+            id = searchInputId
+            hint = getString(R.string.search)
+            setSingleLine(true)
+            setText(search)
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    search = s.toString()
+                    ticket++
+                    busy = true
+                    debounce?.let(handler::removeCallbacks)
+                    debounce = Runnable { if (!isDestroyed && screen == "previews" && project != null) loadPreviews(true) }
+                    handler.postDelayed(debounce!!, 350)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        })
+        button(R.string.refresh) { loadPreviews(true) }
+        if (previews.isEmpty()) text(getString(if (search.isNotBlank() || track != null) R.string.no_filtered_previews else R.string.no_previews))
+        previews.forEach { item ->
+            val notes = item.string("release_notes").lineSequence().firstOrNull { it.isNotBlank() }?.take(100) ?: ""
+            button(listOf(item.string("display_name").ifBlank { getString(R.string.unnamed_app) },
+                item.string("version"), item.string("git_commit_sha").take(7), item.string("track"), notes)
+                .filter { it.isNotBlank() }.joinToString(" · ")) {
+                call("preview", projectArgs().put("id", item.getString("id"))) { data ->
+                    detail = data as? JSONObject; render()
+                }
+            }
+        }
+        if (hasNext) button(R.string.load_more) { loadPreviews(false) }
+    }
+
+    private fun projectArgs() = JSONObject().put("project", project)
+
+    private fun loadTracks() {
+        call("tracks", projectArgs(), onFailure = {
+            // Older servers have no tracks endpoint; do not invent partial choices or totals.
+            tracks = null
+            loadPreviews(true)
+        }) { data ->
+            tracks = (data as? JSONObject)?.takeIf { it.has("total_count") && it.has("tracks") }
+            loadPreviews(true)
+        }
+    }
+
+    private fun loadPreviews(reset: Boolean) {
+        debounce?.let(handler::removeCallbacks)
+        val nextPage = if (reset) 1 else page + 1
+        if (reset) { previews.clear(); hasNext = false; page = 0 }
+        call("previews", projectArgs().put("track", track ?: JSONObject.NULL)
+            .put("search", search.ifBlank { null } ?: JSONObject.NULL).put("page", nextPage).put("page_size", 20)) { data ->
+            val result = data as? JSONObject ?: JSONObject()
+            val rows = result.optJSONArray("previews").objects()
+            val metadata = result.optJSONObject("pagination_metadata")
+            val more = metadata?.optBoolean("has_next_page") ?: false
+            val oldIds = if (reset) emptySet() else previews.map { it.optString("id") }.toSet()
+            val wrongPage = metadata?.takeIf { it.has("current_page") }?.optInt("current_page")?.let { it != nextPage } ?: false
+            val wrongTrack = track != null && rows.any { !it.string("track").equals(track, ignoreCase = true) }
+            if (wrongPage || wrongTrack || (more && (rows.isEmpty() || rows.all { it.optString("id") in oldIds }))) {
+                hasNext = false; toast(R.string.pagination_failed); render(); return@call
+            }
+            if (reset) previews.clear()
+            previews.addAll(rows.filter { it.optString("id") !in oldIds })
+            page = nextPage; hasNext = more; render()
+        }
+    }
+
+    private fun showDetail(item: JSONObject) {
+        button(R.string.back) { detail = null; render() }
+        text(item.string("display_name").ifBlank { getString(R.string.unnamed_app) }, 22f)
+        val fields = listOf(R.string.preview_version to "version", R.string.bundle_id to "bundle_identifier",
+            R.string.branch to "git_branch", R.string.commit to "git_commit_sha", R.string.track to "track",
+            R.string.created_at to "inserted_at")
+        fields.forEach { (label, key) -> item.string(key).takeIf { it.isNotBlank() }?.let { text(getString(R.string.metadata, getString(label), it)) } }
+        item.optJSONArray("supported_platforms")?.let { platforms ->
+            text(getString(R.string.metadata, getString(R.string.platforms), (0 until platforms.length()).joinToString(", ") { platforms.optString(it) }))
+        }
+        item.optJSONObject("created_by")?.string("handle")?.let { text(getString(R.string.metadata, getString(R.string.created_by), it)) }
+        if (item.string("release_notes").isNotBlank()) { text(getString(R.string.release_notes), 20f); text(item.string("release_notes")) }
+        val platforms = item.optJSONArray("supported_platforms")
+        val android = platforms != null && (0 until platforms.length()).any { platforms.optString(it) == "android" }
+        val apk = item.optJSONArray("builds").objects().firstOrNull { it.optString("type") == "apk" }
+        if (android && apk != null) {
+            val url = apk.string("url")
+            val uri = Uri.parse(url)
+            if (uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null) {
+                button(R.string.install) { confirm(R.string.install, R.string.install_message) { open(url) } }
+            }
+        } else text(getString(R.string.install_unavailable))
+        button(R.string.delete_preview) {
+            confirm(R.string.delete_preview, R.string.delete_preview_message) {
+                call("delete_preview", projectArgs().put("id", item.getString("id"))) { detail = null; loadPreviews(true) }
+            }
+        }
+    }
+
+    private fun confirm(title: Int, message: Int, action: () -> Unit) {
+        val generation = view.optLong("generation", -1)
+        val profile = view.optString("active_profile_id")
+        AlertDialog.Builder(this).setTitle(title).setMessage(message)
+            .setPositiveButton(R.string.confirm) { _, _ ->
+                if (!busy && generation == view.optLong("generation", -1) && profile == view.optString("active_profile_id")) action()
+                else toast(R.string.request_failed)
+            }
+            .setNegativeButton(R.string.cancel, null).show()
+    }
+
+    private fun open(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+        catch (_: Exception) { toast(R.string.browser_unavailable) }
+    }
+
+    private fun toast(id: Int) { Toast.makeText(this, id, Toast.LENGTH_LONG).show() }
+}
+
+private fun JSONArray?.objects(): List<JSONObject> = if (this == null) emptyList()
+    else (0 until length()).mapNotNull { optJSONObject(it) }
+
+private fun JSONObject.string(key: String): String = if (isNull(key)) "" else optString(key)

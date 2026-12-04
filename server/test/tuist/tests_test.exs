@@ -2214,6 +2214,50 @@ defmodule Tuist.TestsTest do
       assert updated_test.duration == 800
     end
 
+    test "records the ID each shard report was sent under, where its result bundle is stored" do
+      project = ProjectsFixtures.project_fixture()
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+      plan = ShardsFixtures.shard_plan_fixture(project_id: project.id, shard_count: 2)
+
+      report = fn attrs ->
+        Map.merge(
+          %{
+            project_id: project.id,
+            account_id: account.id,
+            duration: 500,
+            status: "success",
+            git_branch: "main",
+            git_commit_sha: "abc123",
+            ran_at: NaiveDateTime.utc_now(),
+            is_ci: true,
+            shard_plan_id: plan.id
+          },
+          attrs
+        )
+      end
+
+      first_upload = UUIDv7.generate()
+      failed_upload = UUIDv7.generate()
+      retried_upload = UUIDv7.generate()
+
+      {:ok, run} = Tests.create_test(report.(%{id: first_upload, shard_index: 0}))
+      {:ok, _} = Tests.create_test(report.(%{id: failed_upload, shard_index: 1, status: "processing"}))
+
+      # The xcresult worker reports under the merged run's ID and names the upload.
+      {:ok, _} =
+        Tests.create_test(report.(%{id: run.id, source_test_run_id: failed_upload, shard_index: 1, status: "failure"}))
+
+      {:ok, _} = Tests.create_test(report.(%{id: retried_upload, shard_index: 1, status: "failure"}))
+
+      assert run.id == first_upload
+
+      assert [
+               %{shard_index: 0, source_test_run_id: ^first_upload, status: "success"},
+               %{shard_index: 1, source_test_run_id: ^failed_upload, status: "failure"},
+               %{shard_index: 1, source_test_run_id: ^retried_upload, status: "failure"}
+             ] = Tests.shard_reports(run)
+    end
+
     test "keeps run errors reported by a shard other than the first" do
       project = ProjectsFixtures.project_fixture()
       account = AccountsFixtures.user_fixture(preload: [:account]).account
@@ -11981,6 +12025,75 @@ defmodule Tuist.TestsTest do
         ClickHouseRepo.all(from(t in Test, hints: ["FINAL"], where: t.id == ^stale_id))
 
       assert run.status == "failure"
+    end
+
+    test "fails shards stuck in processing so a late shard report cannot reopen the run" do
+      project = ProjectsFixtures.project_fixture()
+      account = AccountsFixtures.user_fixture(preload: [:account]).account
+      plan = ShardsFixtures.shard_plan_fixture(project_id: project.id, shard_count: 2)
+      seven_hours_ago = NaiveDateTime.add(NaiveDateTime.utc_now(), -7, :hour)
+      stale_id = UUIDv7.generate()
+
+      IngestRepo.insert_all(Test, [
+        %{
+          id: stale_id,
+          project_id: project.id,
+          account_id: account.id,
+          duration: 0,
+          status: "in_progress",
+          model_identifier: "",
+          macos_version: "",
+          xcode_version: "",
+          git_branch: "main",
+          git_commit_sha: "",
+          git_ref: "",
+          ran_at: seven_hours_ago,
+          is_ci: true,
+          is_flaky: false,
+          shard_plan_id: plan.id,
+          inserted_at: seven_hours_ago
+        }
+      ])
+
+      # Shard 0 uploaded its result bundle but its processing never finished.
+      IngestRepo.insert_all(
+        ShardRun,
+        for {index, status} <- [{0, "processing"}, {1, "success"}] do
+          %{
+            shard_plan_id: plan.id,
+            project_id: project.id,
+            test_run_id: stale_id,
+            shard_index: index,
+            status: status,
+            duration: 0,
+            ran_at: seven_hours_ago,
+            inserted_at: seven_hours_ago
+          }
+        end
+      )
+
+      :ok = Tests.expire_stale_in_progress_test_runs()
+
+      {:ok, retried} =
+        Tests.create_test(%{
+          id: UUIDv7.generate(),
+          project_id: project.id,
+          account_id: account.id,
+          duration: 800,
+          status: "success",
+          model_identifier: "Mac15,6",
+          macos_version: "14.0",
+          xcode_version: "15.0",
+          git_branch: "main",
+          git_commit_sha: "abc123",
+          ran_at: NaiveDateTime.utc_now(),
+          is_ci: true,
+          shard_plan_id: plan.id,
+          shard_index: 1
+        })
+
+      assert retried.id == stale_id
+      assert retried.status == "failure"
     end
 
     test "does not affect recent in_progress test runs" do

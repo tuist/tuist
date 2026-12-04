@@ -1,0 +1,477 @@
+name: Server Canary Stage
+
+# The canary stage of the production cascade (server-production-deployment.yml):
+# deploys a run's images to canary and runs every gate production promotion
+# needs against them. The cascade calls it under the canary lock, held from
+# the deploy until the gates finish, so no newer run deploys canary under
+# another run's gates. Skipped on a hotfix.
+
+on:
+  workflow_call:
+    inputs:
+      commit_sha:
+        required: true
+        type: string
+      image_tag:
+        required: true
+        type: string
+      codebase_search_image_tag:
+        required: true
+        type: string
+      registry_image_tag:
+        required: true
+        type: string
+      sandbox_template_image_tag:
+        required: true
+        type: string
+      sandboxd_image_tag:
+        required: true
+        type: string
+      xcresult_processor_release_digest:
+        required: true
+        type: string
+      install_platform:
+        required: true
+        type: boolean
+      install_observability:
+        required: true
+        type: boolean
+      install_tailscale_operator:
+        required: true
+        type: boolean
+      docker_cache:
+        description: Whether runners acceptance runs the Docker cache chain
+        required: true
+        type: boolean
+    outputs:
+      deployed:
+        description: Whether this run deployed canary (false when a newer commit already had)
+        value: ${{ jobs.order.outputs.proceed }}
+
+env:
+  MISE_GITHUB_TOKEN: ${{ github.token }}
+  GITHUB_TOKEN: ${{ github.token }}
+  TUIST_ENABLE_CACHING: "true"
+  MISE_GITHUB_ATTESTATIONS: 0
+  # Skip mise's SLSA provenance verification for github-backend tools only.
+  # The verification resolves the release through
+  # api.github.com/repos/<owner>/<repo>/releases/tags/<tag>, which mise.lock
+  # cannot replace: the lockfile only supplies the download URL, and mise
+  # already prefers that CDN URL over url_api. So this API call is the last
+  # one standing on the install path, and it 403s once the shared deploy
+  # token's 5000/hr budget is spent across a fan-out - failing the install of
+  # `github:endevco/aube` and `github:pomerium/cli`, which every job here
+  # picks up from the merged root toolset. Aqua-backend SLSA stays ON:
+  # mise.lock records slsa provenance for aqua tools (e.g. getsops/sops), and
+  # disabling it trips mise's downgrade-attack guard. Same setting as
+  # server.yml and server-deployment.yml.
+  MISE_GITHUB_SLSA: 0
+  # Used by the production deploy cascade's build job.
+  REGISTRY: ghcr.io
+  IMAGE_NAME: tuist/tuist
+
+jobs:
+  # Runs inside the stage's lock. Runs reach it in push order almost always,
+  # but a run whose builds were slower can arrive after a newer one; this
+  # keeps it from deploying an older commit over the newer one. Production then
+  # skips the run too: the newer run carries its changes.
+  order:
+    name: Deploy only commits newer than the last
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      proceed: ${{ steps.guard.outputs.proceed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ inputs.commit_sha }}
+        run: bash .github/scripts/cascade-order-guard.sh "Deploy to tuist-canary"
+
+  canary:
+    needs: order
+    if: needs.order.outputs.proceed == 'true'
+    # server-deployment.yml's build-kura-runtime job requests id-token: write;
+    # a reusable workflow's permissions are validated against the caller at
+    # startup, so this leg must grant the callee's full permission union.
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/server-deployment.yml
+    with:
+      environment: canary
+      commit_sha: ${{ inputs.commit_sha }}
+      image_tag: ${{ inputs.image_tag }}
+      kura_controller_image_tag: ${{ inputs.image_tag }}
+      codebase_search_image_tag: ${{ inputs.codebase_search_image_tag }}
+      registry_image_tag: ${{ inputs.registry_image_tag }}
+      sandbox_template_image_tag: ${{ inputs.sandbox_template_image_tag }}
+      sandboxd_image_tag: ${{ inputs.sandboxd_image_tag }}
+      xcresult_processor_release_digest: ${{ inputs.xcresult_processor_release_digest }}
+      install_platform: ${{ inputs.install_platform }}
+      install_observability: ${{ inputs.install_observability }}
+      install_tailscale_operator: ${{ inputs.install_tailscale_operator }}
+    secrets: inherit
+
+  acceptance-tests:
+    name: Acceptance Tests
+    needs: canary
+    if: ${{ always() && needs.canary.result == 'success' }}
+    runs-on: tuist-macos
+    # A degraded remote cache can force a correct cold build, which must still
+    # have enough time to complete before production promotion.
+    timeout-minutes: 45
+    environment: server-k8s-canary
+    permissions:
+      contents: read
+      id-token: write
+    # A fixed instance keeps the development settings mise derives from it, and
+    # with them the manifest fingerprints on the dependency volume, stable.
+    env:
+      TUIST_DEV_INSTANCE: "1"
+    steps:
+      # TuistCacheEE is private: a read-only Tuist CI App token checks out
+      # this repository and clones the submodule.
+      - id: ee-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ vars.TUIST_CI_APP_CLIENT_ID }}
+          private-key: ${{ secrets.TUIST_CI_APP_PRIVATE_KEY }}
+          repositories: tuist,TuistCacheEE
+          permission-contents: read
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          token: ${{ steps.ee-token.outputs.token }}
+          submodules: recursive
+      - uses: tuist/xcode-cache@v1
+      - uses: tuist/module-cache@v1
+      # mise's data directory and the Rust toolchain share one volume: mise
+      # records an installed Rust as a link to ~/.cargo/bin, so the two are only
+      # consistent when they are restored together.
+      - uses: tuist/cache-volume@v1
+        with:
+          key: server-deploy-acceptance-tools
+          path: |
+            ~/.local/share/mise
+            ~/.rustup
+            ~/.cargo/bin
+      # The job needs only Tuist and, below, Rust. The tasks run with
+      # --skip-tools so mise does not install the rest of the root toolset.
+      - uses: ./.github/actions/mise
+        with:
+          github_token: ${{ github.token }}
+          install_args: "--locked tuist"
+          cache: "false"
+      # Every Tuist pin bump would otherwise leave another release on the
+      # volume. Prune keeps the versions of configs mise has seen in this job;
+      # the install restores the pinned one if it was not among them.
+      - name: Remove superseded Tuist installs
+        run: |
+          mise prune --yes tuist
+          mise install --locked tuist
+      - name: Authenticate with Tuist
+        run: tuist auth login
+      - name: Setup Tuist
+        run: tuist setup
+      - name: Install Tuist dependencies
+        uses: tuist/install@v1
+        with:
+          cache-key: server-deploy-acceptance-workspace
+      - name: Initialize TuistCacheEE submodule
+        env:
+          TUIST_GITHUB_TOKEN: ${{ steps.ee-token.outputs.token }}
+        run: mise run --skip-tools cli:ee
+      # The Xcode compilation-cache acceptance test loads the cas-plugin dylib
+      # inside xcodebuild's compilers and routes it to the proxy over a unix
+      # socket. Build both from source and hand their paths to the test via the
+      # TUIST_CAS_PLUGIN_PATH / TUIST_CAS_PROXY_PATH overrides ResourceLocator
+      # honours.
+      - uses: ./.github/actions/mise
+        with:
+          github_token: ${{ github.token }}
+          install_args: rust
+          working_directory: cas-plugin
+          cache: "false"
+      # ~/.cargo/bin is on the tools volume above.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: cas-plugin-rust-${{ runner.os }}
+          cache-bin: "false"
+          workspaces: |
+            cas-plugin -> target
+      - name: Build the cas-plugin
+        working-directory: cas-plugin
+        run: |
+          mise run --skip-tools build
+          echo "TUIST_CAS_PLUGIN_PATH=$(pwd)/target/release/libtuist_cas_plugin.dylib" >> "$GITHUB_ENV"
+          echo "TUIST_CAS_PROXY_PATH=$(pwd)/target/release/tuist-cas-proxy" >> "$GITHUB_ENV"
+      # TuistServerProductionDeployAcceptanceTests is this workflow's own plan
+      # (see Project.swift): the EE suite this job has always run, which covers
+      # caching, module cache and selective testing against canary, plus
+      # TuistServerAcceptanceTests, which covers build and test result ingestion
+      # and a sharded Xcode build (plan, upload, then a shard run from the upload).
+      # Ingestion had no coverage here at all, which is how a change that killed
+      # 100% of build ingestion promoted to production green on 2026-09-09, and
+      # one that killed 100% of xcresult processing on 2026-09-23.
+      #
+      # The worker cap matches tuist-project-tests.yml. It is not load-bearing while the plan
+      # holds two targets, since xcodebuild hands out one worker per target, but
+      # it keeps the ceiling where it is if a third target is ever added here.
+      - name: Test
+        env:
+          TUIST_EE: 1
+          TEST_RUNNER_TUIST_AUTH_EMAIL: ${{ secrets.TUIST_CANARY_ACCEPTANCE_EMAIL }}
+          TEST_RUNNER_TUIST_AUTH_PASSWORD: ${{ secrets.TUIST_CANARY_ACCEPTANCE_PASSWORD }}
+        run: |
+          tuist test TuistServerProductionDeployAcceptanceTests --no-selective-testing -- \
+            -maximum-parallel-testing-workers 2 \
+            -retry-tests-on-failure -test-iterations 2
+
+  # --------------------------------------------------------------------------
+  # Backward-compatibility acceptance - runs an OLD CLI against the freshly-
+  # deployed canary to catch server changes that break still-supported CLIs.
+  # The acceptance-tests job above always uses the CLI built from HEAD, so it
+  # can never catch this; this job gates production alongside it.
+  #
+  # The support window's source of truth is
+  # Tuist.CLIVersions.minimum_supported_version/0 in server/lib/tuist/cli_versions.ex
+  # (it drives the deprecation warning and the docs Compatibility page). This job
+  # would normally test that exact floor, but it builds on a macOS runner with
+  # Xcode 26, and CLIs older than 4.154.2 cannot `tuist cache` under Xcode 26
+  # (XCLogParser/build-log handling, fixed in CLI 4.154.2) - a client-side Xcode
+  # gap, not a server-contract break. Since this gate guards the server contract,
+  # it tests the oldest supported CLI that can actually build on this runner:
+  # max(minimum_supported_version, the Xcode-26 build floor below). Keeping the
+  # declared minimum lower (e.g. for a customer pinned to an older release) does
+  # not weaken the contract check.
+  # --------------------------------------------------------------------------
+  backward-compatibility-acceptance:
+    name: Backward-Compatibility Acceptance
+    needs: canary
+    if: ${{ always() && needs.canary.result == 'success' }}
+    # Any Xcode 26 works for the build floor below. 26.6 keeps a warm runner;
+    # the other Xcode 26 pools start cold. Pinned rather than `tuist-macos`,
+    # which follows the newest Xcode (.github/AGENTS.md, "Runner profiles").
+    runs-on: tuist-macos-26-6
+    timeout-minutes: 15
+    environment: server-k8s-canary
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: 0
+      TUIST_URL: https://canary.tuist.dev
+      # Pin the cache to canary's PUBLIC endpoint instead of resolving it via
+      # /api/cache/endpoints. This job runs on the scw-fr-par macOS runner fleet,
+      # and the server routes that fleet to the regional Kura cache - an in-cluster
+      # Private Network NodePort (e.g. http://172.16.0.2:3xxxx) meant for the
+      # dispatched-runner cache data plane, which a plain `tuist cache` here can't
+      # reach (every download/upload times out). A real external customer resolves
+      # the public endpoint; pinning makes this gate use it too. Verified on the
+      # runner: with the pin the store+fetch round-trip succeeds; without it the
+      # CLI picks the PN NodePort and stalls. It is the `tuist` account's Kura
+      # hostname, which newer CLIs derive themselves, rather than the legacy
+      # cache node older CLIs are handed, which is being retired.
+      TUIST_CACHE_ENDPOINT: https://tuist-canary.cache.tuist.dev
+      # Canary test account, the same one the acceptance tests use.
+      TUIST_AUTH_EMAIL: ${{ secrets.TUIST_CANARY_ACCEPTANCE_EMAIL }}
+      TUIST_AUTH_PASSWORD: ${{ secrets.TUIST_CANARY_ACCEPTANCE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          submodules: false
+      # No tuist/module-cache: the suite must pull its binary from canary, so a
+      # module cache that outlives the job would only hold throwaway artifacts.
+      - uses: tuist/xcode-cache@v1
+      - name: Resolve backward-compatibility CLI version
+        # Test the oldest supported CLI that can build on this runner's Xcode:
+        # max(minimum_supported_version, the Xcode-26 build floor). See the
+        # comment block above the job for why the floor exists.
+        run: |
+          file=server/lib/tuist/cli_versions.ex
+          min_version="$(grep -E '@minimum_supported_version' "$file" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
+          if [ -z "$min_version" ]; then
+            echo "Could not resolve @minimum_supported_version from $file" >&2
+            exit 1
+          fi
+          # Oldest CLI that can `tuist cache` under the runner's Xcode 26 (CLI 4.154.2).
+          xcode_build_floor=4.154.2
+          version="$(printf '%s\n%s\n' "$min_version" "$xcode_build_floor" | sort -V | tail -n1)"
+          echo "BACKWARD_COMPAT_TUIST_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Minimum supported CLI: ${min_version}; testing backward-compat with: ${version}"
+      - uses: ./.github/actions/mise
+        with:
+          github_token: ${{ github.token }}
+          install_args: "--locked bats"
+      - name: Install backward-compatibility tuist
+        run: mise install "tuist@${BACKWARD_COMPAT_TUIST_VERSION}"
+      - name: Resolve backward-compatibility tuist binary
+        id: oldtuist
+        run: |
+          install_dir="$(mise where "tuist@${BACKWARD_COMPAT_TUIST_VERSION}")"
+          bin="$(find "$install_dir" -type f -name tuist | head -n1)"
+          if [ -z "$bin" ]; then
+            echo "Could not locate the tuist binary under $install_dir" >&2
+            exit 1
+          fi
+          echo "tuist_bin=$bin" >> "$GITHUB_OUTPUT"
+          # Run outside the checkout: the CLI loads the nearest Tuist.swift, and the
+          # repository's own manifest may use APIs newer than this CLI.
+          (cd "$RUNNER_TEMP" && "$bin" version)
+      - name: Run backward-compatibility acceptance test
+        env:
+          TUIST_EXECUTABLE: ${{ steps.oldtuist.outputs.tuist_bin }}
+        run: mise run --no-deps e2e module_cache_backward_compat
+
+  # Kura promotion gate - production's wave 0 never starts on an image the
+  # canary environment has not actually converged on (spec #79). The canary
+  # environment's rollout runs expedited, so completion is minutes; a
+  # paused, aborted, or superseded canary rollout blocks promotion. When
+  # rollout orchestration is disabled on canary (flag off) the gate passes
+  # with a notice, so enabling the machinery stays an ops action rather
+  # than a deploy-order dependency.
+  kura-canary-rollout-gate:
+    name: Kura canary rollout gate
+    needs: canary
+    if: ${{ always() && needs.canary.result == 'success' }}
+    runs-on: tuist-linux
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          # Full history + tags to resolve the same kura@ canary tag the
+          # canary deploy pinned.
+          fetch-depth: 0
+          filter: blob:none
+      - name: Wait for the canary Kura rollout to complete
+        run: |
+          set -euo pipefail
+          # Mirrors server-deployment.yml's resolver: the newest canary this
+          # commit contains, else (commits predating canaries) the newest
+          # stable tag.
+          kura_tag="$(git tag --list 'kura@*' --merged "${{ inputs.commit_sha }}" \
+            | sed 's|^kura@||' \
+            | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-canary\.[0-9]+$' \
+            | sort -V | tail -n1 || true)"
+          if [ -z "$kura_tag" ]; then
+            kura_tag="$(git tag --list 'kura@*' \
+              | sed 's|^kura@||' \
+              | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V | tail -n1 || true)"
+          fi
+          if [ -z "$kura_tag" ]; then
+            echo "No kura@ release tag reachable from this commit; nothing to gate."
+            exit 0
+          fi
+          echo "Gating production promotion on the canary rollout of kura ${kura_tag}"
+          deadline=$((SECONDS + 25 * 60))
+          while (( SECONDS < deadline )); do
+            response="$(curl -fsS "https://canary.tuist.dev/api/kura/rollout-status?image_tag=${kura_tag}" || true)"
+            if [ -z "$response" ]; then
+              echo "Rollout status endpoint unreachable; retrying..."
+              sleep 30
+              continue
+            fi
+            enabled="$(jq -r '.enabled // false' <<<"$response")"
+            status="$(jq -r '.rollout.status // empty' <<<"$response")"
+            if [ "$enabled" != "true" ]; then
+              echo "Rollout orchestration is disabled on canary; skipping the gate."
+              exit 0
+            fi
+            case "$status" in
+              completed)
+                echo "Canary rollout of kura ${kura_tag} completed."
+                exit 0
+                ;;
+              paused|aborted|superseded)
+                echo "Canary rollout of kura ${kura_tag} is ${status}; blocking production promotion." >&2
+                exit 1
+                ;;
+              running)
+                echo "Canary rollout of kura ${kura_tag} is running; waiting..."
+                ;;
+              *)
+                echo "No rollout recorded for kura ${kura_tag} yet; waiting..."
+                ;;
+            esac
+            sleep 30
+          done
+          echo "Timed out waiting for the canary rollout of kura ${kura_tag} to complete." >&2
+          exit 1
+
+  # Runners gate - a canary deploy that breaks Tuist Runners or the cache their
+  # jobs build against fails here instead of reaching production. Runs the
+  # Runners Acceptance workflow against canary's own runners, the only fleets
+  # that run this commit before production does: a job is dispatched onto a
+  # runner, round-trips a blob through the cache endpoint dispatch handed it
+  # with a token minted from its OIDC identity, and rebuilds a fixture from an
+  # empty local CAS, which must be served entirely from the remote cache.
+  # Production's own fleets, the alder rack among them, are covered by the
+  # workflow's hourly schedule, since a check of them here would test the
+  # release production is still on rather than this one.
+  #
+  # The probe is its own workflow run so its dispatch watchdog can cancel a job
+  # no runner picks up without cancelling this run. Runs on a GitHub-hosted
+  # runner so a broken Tuist runner fleet cannot keep the gate from reporting.
+  runners-acceptance:
+    name: Runners acceptance (macOS + Linux)
+    needs: canary
+    if: ${{ always() && needs.canary.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.commit_sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/runners-acceptance
+      - name: Require macOS and Linux native/container acceptance on canary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT: canary
+          REF: ${{ github.ref_name }}
+          GATE_MINUTES: 55
+          EXPECTED_LINUX_IMAGE: ${{ needs.canary.outputs.linux_runner_image }}
+          EXPECTED_MACOS_IMAGES: ${{ needs.canary.outputs.macos_runner_images }}
+          # The Docker cache chain adds about 7 minutes and has only ever
+          # failed on its own test bugs, so it runs only when its paths changed.
+          DOCKER_CACHE: ${{ inputs.docker_cache }}
+        run: .github/scripts/runners-acceptance/gate.sh
+
+  # Remote execution on canary - installs the RE release with this run's
+  # template and sandboxd images after the canary server and runners
+  # controller, and replaces canary's workers (OnDelete) so they run those
+  # images. Production waits on it, so an RE chart or image that cannot start
+  # stops here rather than in production.
+  remote-execution-canary:
+    name: Remote execution (canary)
+    needs: canary
+    if: ${{ always() && needs.canary.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/remote-execution-deployment.yml
+    with:
+      environment: canary
+      commit_sha: ${{ inputs.commit_sha }}
+      template_image_tag: ${{ inputs.sandbox_template_image_tag }}
+      sandboxd_image_tag: ${{ inputs.sandboxd_image_tag }}
+      replace_workers: true
+    secrets: inherit

@@ -5,7 +5,8 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
   A `:claude_code` agent environment's orchestrator hands each spawn request
   (a session with no runner) to `spawn/2`. The answer comes before the VM boots,
   so the orchestrator's hook stays inside its timeout: a session whose sandbox
-  already holds a residency has its runner on the way (`:running`); one that
+  already holds a residency whose runner is starting or running has it on the
+  way (`:running`); one that
   fits is `:accepted`, and its sandbox is created or resumed and `sbx-worker`
   started with the work order on a supervised task; one that does not fit is
   refused with `:no_capacity` and re-requested by the orchestrator after
@@ -21,7 +22,9 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
   the master back under CI's rules. The runner exits
   after the session has been idle for the environment's `max_idle_seconds`,
   which ends the residency and pauses the sandbox; the session's next message
-  resumes the same sandbox, checkout included.
+  resumes the same sandbox, checkout included. A new Linux sandbox of such a
+  session also starts with a copy of the repository's CI cache when a node
+  holding it takes the sandbox (`Tuist.Runners.CacheVolumes.sandbox_cache/2`).
 
   When the environment has a setup script, a new sandbox boots from
   the repository's snapshot, where the runner finds its clone in place and
@@ -37,6 +40,7 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
   alias Tuist.Sandboxes.Anthropic.Supervisor, as: AnthropicSupervisor
   alias Tuist.Sandboxes.Capacity
   alias Tuist.Sandboxes.ClaudeCodeSnapshots
+  alias Tuist.Sandboxes.Nodes
   alias Tuist.Sandboxes.Router
   alias Tuist.Sandboxes.Sandbox
 
@@ -51,10 +55,13 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
     result =
       if agent_environment.enabled and FeatureFlags.sandboxes_enabled?(agent_environment.account) do
         case Sandboxes.get_sandbox_for_session(agent_environment.id, session_id) do
-          %Sandbox{residency_work_id: work_id} when is_binary(work_id) ->
-            {:ok, :running}
+          %Sandbox{residency_work_id: work_id} = sandbox when is_binary(work_id) ->
+            if runner_lost?(agent_environment, sandbox),
+              do: admit(agent_environment, Map.put(order, :received_at, received_at)),
+              else: {:ok, :running}
 
-          %Sandbox{platform: :darwin, state: :error} ->
+          # As in `Router.find_or_create_sandbox/3`: only a placed one.
+          %Sandbox{platform: :darwin, state: :error, node_name: node_name} when is_binary(node_name) ->
             {:error, :sandbox_recovery_required}
 
           _sandbox ->
@@ -76,6 +83,46 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
 
     result
   end
+
+  # Anthropic asks again for a session whose runner did not register or went
+  # away. A residency normally ends with the node's `worker_exited`, but that
+  # event can be lost, such as when sandboxd stops its workers for an in-place
+  # handover and its connection closes before the event is sent (2026-12-02:
+  # a session then got `:running` for every re-request for 25 minutes with no
+  # runner). So a residency only answers `:running` while its runner starts
+  # (`start_runner/2` holds the session's lock until the worker runs) or the
+  # node reports the worker running; otherwise it ends here and the session is
+  # admitted again. Linux only: macOS hosts settle a finished worker in their
+  # reports (`finished_work_id`). A node that cannot answer keeps `:running`,
+  # and the orchestrator asks again once its lease runs out.
+  defp runner_lost?(agent_environment, %Sandbox{platform: :linux, state: :running, node_name: node_name} = sandbox)
+       when is_binary(node_name) do
+    lost =
+      Sandboxes.with_sandbox_lock(
+        "claude-code:#{agent_environment.id}:#{sandbox.anthropic_session_id}",
+        fn ->
+          case Nodes.call(node_name, "status", %{sandbox_id: sandbox.id}, []) do
+            {:ok, %{"worker_running" => false}} ->
+              Logger.warning("sandboxes: claude code residency without a runner, starting it again",
+                sandbox_id: sandbox.id,
+                node: node_name,
+                agent_environment_id: agent_environment.id
+              )
+
+              _ = Sandboxes.end_residency(sandbox.id, sandbox.residency_work_id)
+              true
+
+            _ ->
+              false
+          end
+        end,
+        wait: false
+      )
+
+    lost == true
+  end
+
+  defp runner_lost?(_agent_environment, _sandbox), do: false
 
   defp admit(agent_environment, order) do
     prefer_nodes = checkout_nodes(agent_environment, repository(Map.get(order, :repository_url)))
@@ -116,14 +163,17 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
           with {:ok, sandbox, created?} <-
                  Router.find_or_create_sandbox(agent_environment, session_id,
                    from_disk_snapshot: snapshot,
-                   prefer_nodes: prefer_nodes
+                   prefer_nodes: prefer_nodes,
+                   cache: fn -> cache(agent_environment, repository) end
                  ),
                placement_ms = milliseconds_since(started_at),
                {:ok, sandbox} <- Sandboxes.prepare_residency(sandbox, work_id, created: created?),
                {:ok, _data} <-
                  Router.start_worker(
                    sandbox,
-                   worker_env(agent_environment, sandbox, work_id, work_order),
+                   agent_environment
+                   |> worker_env(sandbox, work_id, work_order)
+                   |> put_setup_script(agent_environment, created? and is_nil(snapshot)),
                    checkout(sandbox, repository, work_id)
                  ) do
             if (created? and repository) && is_nil(snapshot),
@@ -191,6 +241,17 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
 
   defp checkout_nodes(_agent_environment, _repository), do: []
 
+  # The CI cache a new Linux sandbox of the session starts with, or nil. The
+  # repository passes the same check as its checkout.
+  defp cache(%AgentEnvironment{platform: :linux} = agent_environment, %{owner: owner, name: name}) do
+    %{account: account} = Repo.preload(agent_environment, :account)
+
+    if FeatureFlags.sandbox_runner_cache_enabled?(account),
+      do: CacheVolumes.sandbox_cache(account.id, "#{owner}/#{name}")
+  end
+
+  defp cache(_agent_environment, _repository), do: nil
+
   # The session's checkout grant, or nil: a session without one clones.
   defp checkout(_sandbox, nil, _work_id), do: nil
 
@@ -207,6 +268,14 @@ defmodule Tuist.Sandboxes.ClaudeCodeRunners do
         nil
     end
   end
+
+  # A new sandbox that did not boot from a snapshot runs the setup script in
+  # its session wrapper before Claude Code starts (sbx-worker's
+  # runSessionSetup), so sessions never start without it while a build runs.
+  defp put_setup_script(env, %AgentEnvironment{setup_script: script}, true) when is_binary(script) and script != "",
+    do: Map.put(env, "SBX_CLAUDE_CODE_SETUP_SCRIPT", script)
+
+  defp put_setup_script(env, _agent_environment, _new?), do: env
 
   # A macOS host refuses a worker without ANTHROPIC_WORK_ID: it records the id
   # as the sandbox's worker so a retried start cannot run a second one. The

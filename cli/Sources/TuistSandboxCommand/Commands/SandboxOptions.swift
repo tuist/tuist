@@ -27,3 +27,19 @@ struct SandboxID: ParsableArguments {
         guard UUID(uuidString: sandboxID) != nil else { throw ValidationError("Sandbox ID must be a UUID.") }
     }
 }
+
+/// The github.com repository (`owner/name`) a repository setup or prebuild is for.
+struct SandboxRepository: ParsableArguments {
+    @Argument(help: "The github.com repository, as owner/name, connected to one of the account's projects.")
+    var repository: String
+
+    func validate() throws {
+        try Self.validate(repository)
+    }
+
+    /// The server's form for a github.com repository.
+    static func validate(_ repository: String) throws {
+        guard repository.range(of: #"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"#, options: .regularExpression) != nil
+        else { throw ValidationError("The repository must be a github.com owner/name, such as tuist/tuist.") }
+    }
+}

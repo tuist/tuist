@@ -4,13 +4,15 @@
 {{- $image := .Values.sandboxes.macos.image }}
 {{- $rackImage := $image }}
 {{- if not $image }}
-{{- $image = include "tuist.macosRunnerImage" (dict "root" . "xcodeVersion" .Values.sandboxes.macos.xcodeVersion) }}
+{{- /* A default Xcode a bundle holds boots the bundle's image (`tuist.macosSandboxImageKey`). */}}
+{{- $defaultKey := include "tuist.macosSandboxImageKey" (dict "root" . "xcodeVersion" .Values.sandboxes.macos.xcodeVersion) }}
+{{- $image = include "tuist.macosRunnerImage" (dict "root" . "xcodeVersion" $defaultKey) }}
 {{- $rackImage = $image }}
 {{- /* The rack boots the image its CI pools run: on a stacked rack that is the
 stacked build, which every release rebuilds, while the standalone build is
 carried between releases and can predate the guest's sandbox boot guard. */}}
 {{- if and .Values.rackFleet.enabled (dig "stackedImages" false (.Values.rackFleet.runners | default dict)) }}
-{{- with include "tuist.macosRunnerStackedImage" (dict "root" . "xcodeVersion" .Values.sandboxes.macos.xcodeVersion) }}
+{{- with include "tuist.macosRunnerStackedImage" (dict "root" . "xcodeVersion" $defaultKey) }}
 {{- $rackImage = . }}
 {{- end }}
 {{- end }}
@@ -30,13 +32,23 @@ its CI pools run; the rented fleet only the default.
 {{- if not .Values.sandboxes.macos.image }}
 {{- $runnersTemplates = append $runnersTemplates (dict "template" (printf "macos-xcode-%s" (first $xcodeVersions | replace "." "-")) "image" $image) }}
 {{- range $xcodeVersions }}
-{{- $xcodeImage := include "tuist.macosRunnerImage" (dict "root" $ "xcodeVersion" .) }}
+{{- $xcodeKey := include "tuist.macosSandboxImageKey" (dict "root" $ "xcodeVersion" .) }}
+{{- $xcodeImage := include "tuist.macosRunnerImage" (dict "root" $ "xcodeVersion" $xcodeKey) }}
 {{- if $stackedRack }}
-{{- with include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" .) }}
+{{- with include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" $xcodeKey) }}
 {{- $xcodeImage = . }}
 {{- end }}
 {{- end }}
 {{- $rackTemplates = append $rackTemplates (dict "template" (printf "macos-xcode-%s" (. | replace "." "-")) "image" $xcodeImage) }}
+{{- end }}
+{{- /* Each Xcode of a sandbox bundle boots the bundle's stacked image. */}}
+{{- range $bundle := (include "tuist.macosSandboxBundles" . | fromJsonArray) }}
+{{- $bundleImage := include "tuist.macosRunnerStackedImage" (dict "root" $ "xcodeVersion" $bundle.name) }}
+{{- if $bundleImage }}
+{{- range $bundle.xcodeVersions }}
+{{- $rackTemplates = append $rackTemplates (dict "template" (printf "macos-%s-xcode-%s" $bundle.name (. | toString | replace "." "-")) "image" $bundleImage) }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- $fleets := list (dict "key" "runners" "fleet" (include "tuist.runnersFleetName" .) "image" $image "templates" $runnersTemplates) (dict "key" "rack" "fleet" (include "tuist.rackFleetName" .) "image" $rackImage "templates" $rackTemplates) }}

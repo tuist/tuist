@@ -86,7 +86,7 @@
           />
         </:trigger>
         <div data-part="modal-content-wrapper">
-          <.line_divider />
+          <.content_divider />
           <div data-part="scroll-area">
             <div data-part="automation-form">
               <div data-part="automation-basics">
@@ -108,7 +108,7 @@
                 </div>
               </div>
 
-              <.line_divider />
+              <.content_divider />
 
               <section data-part="automation-section">
                 <button
@@ -142,38 +142,63 @@
                         id="create-automation-metric-dropdown"
                         label={metric_label(@create_automation_form_metric)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           value="flakiness_rate"
                           label={dgettext("dashboard_projects", "Flakiness rate")}
                           on_click="update_create_automation_form_metric"
-                          data-selected={@create_automation_form_metric == "flakiness_rate"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          phx-value-data="flakiness_rate"
+                          selected={@create_automation_form_metric == "flakiness_rate"}
+                        />
+                        <.menu_item
                           value="flaky_run_count"
                           label={dgettext("dashboard_projects", "Flaky runs")}
                           on_click="update_create_automation_form_metric"
-                          data-selected={@create_automation_form_metric == "flaky_run_count"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          phx-value-data="flaky_run_count"
+                          selected={@create_automation_form_metric == "flaky_run_count"}
+                        />
+                        <.menu_item
                           value="reliability_rate"
                           label={dgettext("dashboard_projects", "Test reliability")}
                           on_click="update_create_automation_form_metric"
-                          data-selected={@create_automation_form_metric == "reliability_rate"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          phx-value-data="reliability_rate"
+                          selected={@create_automation_form_metric == "reliability_rate"}
+                        />
+                        <.menu_item
+                          value="test_duration"
+                          label={dgettext("dashboard_projects", "Test duration")}
+                          on_click="update_create_automation_form_metric"
+                          phx-value-data="test_duration"
+                          selected={@create_automation_form_metric == "test_duration"}
+                        />
+                        <.menu_item
                           value="test_updated"
                           label={dgettext("dashboard_projects", "Test updated")}
                           on_click="update_create_automation_form_metric"
-                          data-selected={@create_automation_form_metric == "test_updated"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
+                          phx-value-data="test_updated"
+                          selected={@create_automation_form_metric == "test_updated"}
+                        />
+                      </.dropdown>
+                    </div>
+                    <div
+                      :if={@create_automation_form_metric == "test_duration"}
+                      data-part="form-row"
+                      data-size="dropdown-narrow"
+                    >
+                      <label data-part="label">
+                        {dgettext("dashboard_projects", "Statistic")}
+                      </label>
+                      <.dropdown
+                        id="create-automation-statistic-dropdown"
+                        label={statistic_label(@create_automation_form_statistic)}
+                      >
+                        <.menu_item
+                          :for={statistic <- Tuist.Automations.Alerts.Alert.duration_statistics()}
+                          value={statistic}
+                          label={statistic_label(statistic)}
+                          on_click="update_create_automation_form_statistic"
+                          phx-value-data={statistic}
+                          selected={@create_automation_form_statistic == statistic}
+                        />
                       </.dropdown>
                     </div>
                     <div
@@ -188,38 +213,34 @@
                         id="create-automation-comparison-dropdown"
                         label={comparison_label(@create_automation_form_comparison)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           value="gte"
                           label={dgettext("dashboard_projects", "Greater or equal")}
                           on_click="update_create_automation_form_comparison"
-                          data-selected={@create_automation_form_comparison == "gte"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          phx-value-data="gte"
+                          selected={@create_automation_form_comparison == "gte"}
+                        />
+                        <.menu_item
                           value="gt"
                           label={dgettext("dashboard_projects", "Greater than")}
                           on_click="update_create_automation_form_comparison"
-                          data-selected={@create_automation_form_comparison == "gt"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          phx-value-data="gt"
+                          selected={@create_automation_form_comparison == "gt"}
+                        />
+                        <.menu_item
                           value="lt"
                           label={dgettext("dashboard_projects", "Less than")}
                           on_click="update_create_automation_form_comparison"
-                          data-selected={@create_automation_form_comparison == "lt"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          phx-value-data="lt"
+                          selected={@create_automation_form_comparison == "lt"}
+                        />
+                        <.menu_item
                           value="lte"
                           label={dgettext("dashboard_projects", "Less or equal")}
                           on_click="update_create_automation_form_comparison"
-                          data-selected={@create_automation_form_comparison == "lte"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
+                          phx-value-data="lte"
+                          selected={@create_automation_form_comparison == "lte"}
+                        />
                       </.dropdown>
                     </div>
                     <div
@@ -241,7 +262,10 @@
                       />
                     </div>
                     <div
-                      :if={not event_driven_monitor_type?(@create_automation_form_metric)}
+                      :if={
+                        not event_driven_monitor_type?(@create_automation_form_metric) and
+                          @create_automation_form_metric != "test_duration"
+                      }
                       data-part="form-row"
                       data-size="dropdown-narrow"
                     >
@@ -252,22 +276,20 @@
                         id="create-automation-window-type-dropdown"
                         label={window_type_label(@create_automation_form_window_type)}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           value="last_days"
                           label={dgettext("dashboard_projects", "Last days")}
                           on_click="update_create_automation_form_window_type"
-                          data-selected={@create_automation_form_window_type == "last_days"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
-                        <.dropdown_item
+                          phx-value-data="last_days"
+                          selected={@create_automation_form_window_type == "last_days"}
+                        />
+                        <.menu_item
                           value="rolling"
                           label={dgettext("dashboard_projects", "Rolling window")}
                           on_click="update_create_automation_form_window_type"
-                          data-selected={@create_automation_form_window_type == "rolling"}
-                        >
-                          <:right_icon><.check /></:right_icon>
-                        </.dropdown_item>
+                          phx-value-data="rolling"
+                          selected={@create_automation_form_window_type == "rolling"}
+                        />
                       </.dropdown>
                     </div>
                     <div
@@ -351,7 +373,10 @@
                       </label>
                     </div>
                   </div>
-                  <div data-part="form-row">
+                  <div
+                    :if={@create_automation_form_metric != "test_duration"}
+                    data-part="form-row"
+                  >
                     <label data-part="label">
                       {dgettext("dashboard_projects", "Only apply to tests in these states")}
                     </label>
@@ -375,7 +400,7 @@
                 </div>
               </section>
 
-              <.line_divider />
+              <.content_divider />
 
               <section data-part="automation-section">
                 <button
@@ -417,7 +442,7 @@
                         id="create-automation-trigger-action-add-dropdown"
                         label={dgettext("dashboard_projects", "Add action")}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :if={
                             not has_action_type?(
                               @create_automation_form_trigger_actions,
@@ -427,14 +452,16 @@
                           value="change_state"
                           label={dgettext("dashboard_projects", "Change state")}
                           on_click="add_create_automation_form_trigger_action"
+                          phx-value-data="change_state"
                         />
-                        <.dropdown_item
+                        <.menu_item
                           :if={
-                            not has_label_action?(
-                              @create_automation_form_trigger_actions,
-                              "add_label",
-                              "flaky"
-                            ) and
+                            @create_automation_form_metric != "test_duration" and
+                              not has_label_action?(
+                                @create_automation_form_trigger_actions,
+                                "add_label",
+                                "flaky"
+                              ) and
                               not has_label_action?(
                                 @create_automation_form_trigger_actions,
                                 "remove_label",
@@ -444,14 +471,16 @@
                           value="add_label_flaky"
                           label={dgettext("dashboard_projects", "Mark as flaky")}
                           on_click="add_create_automation_form_trigger_action"
+                          phx-value-data="add_label_flaky"
                         />
-                        <.dropdown_item
+                        <.menu_item
                           :if={
-                            not has_label_action?(
-                              @create_automation_form_trigger_actions,
-                              "remove_label",
-                              "flaky"
-                            ) and
+                            @create_automation_form_metric != "test_duration" and
+                              not has_label_action?(
+                                @create_automation_form_trigger_actions,
+                                "remove_label",
+                                "flaky"
+                              ) and
                               not has_label_action?(
                                 @create_automation_form_trigger_actions,
                                 "add_label",
@@ -461,11 +490,13 @@
                           value="remove_label_flaky"
                           label={dgettext("dashboard_projects", "Unmark as flaky")}
                           on_click="add_create_automation_form_trigger_action"
+                          phx-value-data="remove_label_flaky"
                         />
-                        <.dropdown_item
+                        <.menu_item
                           value="send_slack"
                           label={dgettext("dashboard_projects", "Send Slack notification")}
                           on_click="add_create_automation_form_trigger_action"
+                          phx-value-data="send_slack"
                         />
                       </.dropdown>
                     </div>
@@ -486,23 +517,17 @@
                               id={"create-automation-trigger-action-#{index}"}
                               label={trigger_action_label(action["state"])}
                             >
-                              <.dropdown_item
+                              <.menu_item
                                 value="muted"
                                 label={dgettext("dashboard_projects", "Muted")}
                                 on_click="update_create_automation_form_trigger_action_state"
+                                phx-value-data="muted"
                                 phx-value-index={index}
-                                data-selected={action["state"] == "muted"}
-                              >
-                                <:right_icon><.check /></:right_icon>
-                              </.dropdown_item>
-                              <.dropdown_item
+                                selected={action["state"] == "muted"}
+                              />
+                              <.menu_item
                                 value="skipped"
                                 label={dgettext("dashboard_projects", "Skipped")}
-                                size={
-                                  if Tuist.Projects.Project.bazel_project?(@selected_project),
-                                    do: "large",
-                                    else: "small"
-                                }
                                 description={
                                   if Tuist.Projects.Project.bazel_project?(@selected_project),
                                     do:
@@ -512,20 +537,18 @@
                                       )
                                 }
                                 on_click="update_create_automation_form_trigger_action_state"
+                                phx-value-data="skipped"
                                 phx-value-index={index}
-                                data-selected={action["state"] == "skipped"}
-                              >
-                                <:right_icon><.check /></:right_icon>
-                              </.dropdown_item>
-                              <.dropdown_item
+                                selected={action["state"] == "skipped"}
+                              />
+                              <.menu_item
                                 value="enabled"
                                 label={dgettext("dashboard_projects", "Enabled")}
                                 on_click="update_create_automation_form_trigger_action_state"
+                                phx-value-data="enabled"
                                 phx-value-index={index}
-                                data-selected={action["state"] == "enabled"}
-                              >
-                                <:right_icon><.check /></:right_icon>
-                              </.dropdown_item>
+                                selected={action["state"] == "enabled"}
+                              />
                             </.dropdown>
                           <% "send_slack" -> %>
                             <div data-part="slack-action">
@@ -634,7 +657,9 @@
                 </div>
               </section>
 
-              <.line_divider :if={not event_driven_monitor_type?(@create_automation_form_metric)} />
+              <.content_divider :if={
+                not event_driven_monitor_type?(@create_automation_form_metric)
+              } />
               <section
                 :if={not event_driven_monitor_type?(@create_automation_form_metric)}
                 data-part="automation-section"
@@ -687,7 +712,7 @@
                         id="create-automation-recovery-action-add-dropdown"
                         label={dgettext("dashboard_projects", "Add recovery action")}
                       >
-                        <.dropdown_item
+                        <.menu_item
                           :if={
                             not has_action_type?(
                               @create_automation_form_recovery_actions,
@@ -697,14 +722,16 @@
                           value="change_state"
                           label={dgettext("dashboard_projects", "Change state")}
                           on_click="add_create_automation_form_recovery_action"
+                          phx-value-data="change_state"
                         />
-                        <.dropdown_item
+                        <.menu_item
                           :if={
-                            not has_label_action?(
-                              @create_automation_form_recovery_actions,
-                              "remove_label",
-                              "flaky"
-                            ) and
+                            @create_automation_form_metric != "test_duration" and
+                              not has_label_action?(
+                                @create_automation_form_recovery_actions,
+                                "remove_label",
+                                "flaky"
+                              ) and
                               not has_label_action?(
                                 @create_automation_form_recovery_actions,
                                 "add_label",
@@ -714,14 +741,16 @@
                           value="remove_label_flaky"
                           label={dgettext("dashboard_projects", "Unmark as flaky")}
                           on_click="add_create_automation_form_recovery_action"
+                          phx-value-data="remove_label_flaky"
                         />
-                        <.dropdown_item
+                        <.menu_item
                           :if={
-                            not has_label_action?(
-                              @create_automation_form_recovery_actions,
-                              "add_label",
-                              "flaky"
-                            ) and
+                            @create_automation_form_metric != "test_duration" and
+                              not has_label_action?(
+                                @create_automation_form_recovery_actions,
+                                "add_label",
+                                "flaky"
+                              ) and
                               not has_label_action?(
                                 @create_automation_form_recovery_actions,
                                 "remove_label",
@@ -731,11 +760,13 @@
                           value="add_label_flaky"
                           label={dgettext("dashboard_projects", "Mark as flaky")}
                           on_click="add_create_automation_form_recovery_action"
+                          phx-value-data="add_label_flaky"
                         />
-                        <.dropdown_item
+                        <.menu_item
                           value="send_slack"
                           label={dgettext("dashboard_projects", "Send Slack notification")}
                           on_click="add_create_automation_form_recovery_action"
+                          phx-value-data="send_slack"
                         />
                       </.dropdown>
                     </div>
@@ -757,8 +788,10 @@
                               )
                             }
                           >
-                            <.dropdown_item
-                              :for={condition <- ["condition_clears", "no_new_matches"]}
+                            <.menu_item
+                              :for={
+                                condition <- recovery_conditions(@create_automation_form_metric)
+                              }
                               value={condition}
                               label={
                                 recovery_condition_label(
@@ -767,12 +800,9 @@
                                 )
                               }
                               on_click="update_create_automation_form_recovery_condition"
-                              data-selected={
-                                @create_automation_form_recovery_condition == condition
-                              }
-                            >
-                              <:right_icon><.check /></:right_icon>
-                            </.dropdown_item>
+                              phx-value-data={condition}
+                              selected={@create_automation_form_recovery_condition == condition}
+                            />
                           </.dropdown>
                         </div>
                         <div data-part="form-row" data-size="dropdown">
@@ -787,26 +817,22 @@
                               window_type_label(@create_automation_form_recovery_window_type)
                             }
                           >
-                            <.dropdown_item
+                            <.menu_item
                               value="last_days"
                               label={dgettext("dashboard_projects", "Last days")}
                               on_click="update_create_automation_form_recovery_window_type"
-                              data-selected={
+                              phx-value-data="last_days"
+                              selected={
                                 @create_automation_form_recovery_window_type == "last_days"
                               }
-                            >
-                              <:right_icon><.check /></:right_icon>
-                            </.dropdown_item>
-                            <.dropdown_item
+                            />
+                            <.menu_item
                               value="rolling"
                               label={dgettext("dashboard_projects", "Rolling window")}
                               on_click="update_create_automation_form_recovery_window_type"
-                              data-selected={
-                                @create_automation_form_recovery_window_type == "rolling"
-                              }
-                            >
-                              <:right_icon><.check /></:right_icon>
-                            </.dropdown_item>
+                              phx-value-data="rolling"
+                              selected={@create_automation_form_recovery_window_type == "rolling"}
+                            />
                           </.dropdown>
                         </div>
                         <div
@@ -862,7 +888,10 @@
                           />
                         </div>
                       </div>
-                      <div data-part="form-row">
+                      <div
+                        :if={@create_automation_form_metric != "test_duration"}
+                        data-part="form-row"
+                      >
                         <label data-part="label">
                           {dgettext("dashboard_projects", "Only apply to tests in these states")}
                         </label>
@@ -902,32 +931,25 @@
                               id={"create-automation-recovery-action-#{index}"}
                               label={trigger_action_label(action["state"])}
                             >
-                              <.dropdown_item
+                              <.menu_item
                                 value="enabled"
                                 label={dgettext("dashboard_projects", "Enabled")}
                                 on_click="update_create_automation_form_recovery_action_state"
+                                phx-value-data="enabled"
                                 phx-value-index={index}
-                                data-selected={action["state"] == "enabled"}
-                              >
-                                <:right_icon><.check /></:right_icon>
-                              </.dropdown_item>
-                              <.dropdown_item
+                                selected={action["state"] == "enabled"}
+                              />
+                              <.menu_item
                                 value="muted"
                                 label={dgettext("dashboard_projects", "Muted")}
                                 on_click="update_create_automation_form_recovery_action_state"
+                                phx-value-data="muted"
                                 phx-value-index={index}
-                                data-selected={action["state"] == "muted"}
-                              >
-                                <:right_icon><.check /></:right_icon>
-                              </.dropdown_item>
-                              <.dropdown_item
+                                selected={action["state"] == "muted"}
+                              />
+                              <.menu_item
                                 value="skipped"
                                 label={dgettext("dashboard_projects", "Skipped")}
-                                size={
-                                  if Tuist.Projects.Project.bazel_project?(@selected_project),
-                                    do: "large",
-                                    else: "small"
-                                }
                                 description={
                                   if Tuist.Projects.Project.bazel_project?(@selected_project),
                                     do:
@@ -937,11 +959,10 @@
                                       )
                                 }
                                 on_click="update_create_automation_form_recovery_action_state"
+                                phx-value-data="skipped"
                                 phx-value-index={index}
-                                data-selected={action["state"] == "skipped"}
-                              >
-                                <:right_icon><.check /></:right_icon>
-                              </.dropdown_item>
+                                selected={action["state"] == "skipped"}
+                              />
                             </.dropdown>
                           <% "send_slack" -> %>
                             <div data-part="slack-action">
@@ -1051,7 +1072,7 @@
               </section>
             </div>
           </div>
-          <.line_divider />
+          <.content_divider />
         </div>
         <:footer>
           <div data-part="automation-save-options">
@@ -1148,6 +1169,7 @@
                     not rolling_window_inputs_valid?(assigns) or
                     not day_window_inputs_valid?(assigns) or
                     not condition_inputs_valid?(assigns) or
+                    not slack_actions_configured?(assigns) or
                     Enum.empty?(@create_automation_form_trigger_actions)
                 }
                 phx-click="save_automation"

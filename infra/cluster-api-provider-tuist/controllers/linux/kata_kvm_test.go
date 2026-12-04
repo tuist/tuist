@@ -76,7 +76,7 @@ func TestKataKVMWaitsForTheVerifiedRuntime(t *testing.T) {
 
 func TestKataKVMCurrentProofNeedsNoRepair(t *testing.T) {
 	h := kvmReadyHarness(t)
-	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode()), true); err != nil {
+	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode(), nil), true); err != nil {
 		t.Fatal(err)
 	}
 	requeue, err := h.reconcileKVM(t)
@@ -90,7 +90,7 @@ func TestKataKVMCurrentProofNeedsNoRepair(t *testing.T) {
 
 func TestKataKVMUnavailableHostIsNotRetried(t *testing.T) {
 	h := kvmReadyHarness(t)
-	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode())+":unavailable", false); err != nil {
+	if err := setKataKVMNodeState(context.Background(), h.client, h.liveNode(), kataKVMRevision(h.liveNode(), nil)+":unavailable", false); err != nil {
 		t.Fatal(err)
 	}
 	requeue, err := h.reconcileKVM(t)
@@ -150,5 +150,21 @@ func TestKataKVMLabelRemovedWhenKataIsOff(t *testing.T) {
 	}
 	if h.liveNode().Labels[kataKVMNodeLabel] != "" {
 		t.Fatal("KVM label kept on a machine that no longer runs Kata")
+	}
+}
+
+func TestKataKVMExtraAnnotations(t *testing.T) {
+	base := renderKataKVMRepairScript(linuxCloudInitOptions{BootstrapUser: "ubuntu"})
+	extra := renderKataKVMRepairScript(linuxCloudInitOptions{BootstrapUser: "ubuntu", KataExtraEnableAnnotations: []string{"default_memory", "reclaim_guest_freed_memory"}})
+	if strings.Contains(base, "default_memory") {
+		t.Fatal("default drop-in admits default_memory")
+	}
+	want := `enable_annotations = ["enable_iommu", "kernel_params", "kernel_verity_params", "kernel", "default_memory", "reclaim_guest_freed_memory"]`
+	if !strings.Contains(extra, want) {
+		t.Fatalf("drop-in lacks the extra annotations:\n%s", extra)
+	}
+	node := &corev1.Node{Status: corev1.NodeStatus{NodeInfo: corev1.NodeSystemInfo{BootID: "b"}}}
+	if kataKVMRevision(node, nil) == kataKVMRevision(node, []string{"default_memory"}) {
+		t.Fatal("changing the extra annotations does not re-run the repair")
 	}
 }

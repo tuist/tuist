@@ -141,6 +141,7 @@ defmodule Tuist.Sandboxes.CommandsTest do
     end
 
     test "waits out a pause the start raced with, then resumes the sandbox and starts the command" do
+      node_visible()
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
 
       # The idle pause reached the node first; by the time the start retries,
@@ -158,7 +159,21 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert [%SandboxCommand{id: ^id}] = Repo.all(SandboxCommand)
     end
 
+    test "resumes a sandbox whose idle pause landed on its row before the start held it" do
+      node_visible()
+      paused = sandbox_fixture(state: :paused, node_name: "node-a")
+
+      expect(Nodes, :call, fn "node-a", "resume", _args, _opts -> {:ok, %{}} end)
+      expect(Nodes, :call, started())
+
+      # The caller still holds the row it read before the pause.
+      assert {:ok, %{id: id, status: "running"}} = Commands.start(%{paused | state: :running}, %{command: "true"})
+      assert %Sandbox{state: :running, residency_work_id: "commands"} = Repo.reload!(paused)
+      assert [%SandboxCommand{id: ^id}] = Repo.all(SandboxCommand)
+    end
+
     test "adopts a pause the node made whose caller died, then resumes the sandbox and starts the command" do
+      node_visible()
       sandbox = sandbox_fixture(state: :running, node_name: "node-a")
       paused = {:error, "sandbox is not running: #{sandbox.id} is paused"}
 
@@ -236,7 +251,7 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert [_pause] = all_enqueued(worker: PauseSandboxWorker)
     end
 
-    test "on a node shared with CI, pauses 20 seconds after the last command, and at once after other work" do
+    test "on a node shared with CI, pauses 20 seconds after the last command or a read, and at once after other work" do
       Repo.insert!(%Tuist.Sandboxes.SandboxNode{
         name: "node-a",
         pod_name: "sandboxd-a",
@@ -248,6 +263,15 @@ defmodule Tuist.Sandboxes.CommandsTest do
 
       expect(Nodes, :call, guest_read("exited 0 0 0 -", ""))
       assert {:ok, %{status: "exited"}} = Commands.read(sandbox, command.id)
+
+      assert [%Oban.Job{scheduled_at: scheduled_at}] = all_enqueued(worker: PauseSandboxWorker)
+      assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 15..20
+
+      # The client reads the ended command's output again, an exec outside
+      # any residency: pausing at once made every read resume the sandbox.
+      stub(Nodes, :lookup, fn "node-a" -> {:ok, self(), %{}} end)
+      expect(Nodes, :call, guest_read("exited 0 0 0 -", ""))
+      assert {:ok, %{status: "exited"}} = Commands.read(Repo.reload!(sandbox), command.id)
 
       assert [%Oban.Job{scheduled_at: scheduled_at}] = all_enqueued(worker: PauseSandboxWorker)
       assert DateTime.diff(scheduled_at, DateTime.utc_now()) in 15..20
@@ -344,6 +368,45 @@ defmodule Tuist.Sandboxes.CommandsTest do
 
       assert File.read!(Path.join(dir, "stdin")) == "abcde"
       assert File.exists?(Path.join(dir, "stdin_closed"))
+    end
+
+    @tag :tmp_dir
+    test "a read answers Struo progress and retains legacy command progress", %{tmp_dir: home} do
+      sandbox = sandbox_fixture(state: :running, node_name: "node-a")
+      command = running_command(sandbox)
+      dir = Path.join(home, ".cache/tuist/commands/#{command.id}")
+      File.mkdir_p!(dir)
+      File.write!(Path.join(dir, "stdout"), "Compiling\n")
+      File.write!(Path.join(dir, "stderr"), "")
+      File.write!(Path.join(dir, "exit_code"), "0\n")
+
+      # Runs the real read script against the command's directory.
+      stub(Nodes, :call, fn "node-a", "exec", %{cmd: ["/bin/bash", "-c", script], env: env}, opts ->
+        {output, code} = System.cmd("/bin/bash", ["-c", script], env: Map.put(env, "HOME", home))
+        opts[:on_stream].({:stdout, output})
+        {:ok, %{"exit_code" => code}}
+      end)
+
+      assert {:ok, %{progress: nil, stdout: "Compiling\n"}} = Commands.read(sandbox, command.id)
+
+      File.write!(Path.join(dir, "once-progress.jsonl"), """
+      {"v":1,"command":"build","state":"running","done":1,"planned":4}
+      {"v":1,"command":"build","state":"succeeded","done":4,"planned":4}
+      """)
+
+      assert {:ok, %{progress: %{"state" => "succeeded", "done" => 4}, stdout: "Compiling\n"}} =
+               Commands.read(sandbox, command.id)
+
+      File.write!(Path.join(dir, "struo-progress.jsonl"), """
+      {"v":1,"command":"test","state":"running","done":2,"planned":6}
+      """)
+
+      assert {:ok, %{progress: %{"command" => "test", "state" => "running", "done" => 2}}} =
+               Commands.read(sandbox, command.id)
+
+      # Whatever else a command writes there is not a snapshot.
+      File.write!(Path.join(dir, "struo-progress.jsonl"), "not json\n")
+      assert {:ok, %{progress: nil}} = Commands.read(sandbox, command.id)
     end
   end
 
@@ -530,4 +593,8 @@ defmodule Tuist.Sandboxes.CommandsTest do
       assert %Sandbox{residency_work_id: nil} = Repo.reload!(sandbox)
     end
   end
+
+  # Resume admission budgets only a node it can see, so these tests, which
+  # mock the node's commands, make it visible with nothing to budget against.
+  defp node_visible, do: stub(Nodes, :await_lookup, fn _node -> {:ok, self(), %{}} end)
 end

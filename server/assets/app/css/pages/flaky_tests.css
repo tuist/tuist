@@ -75,9 +75,6 @@
   }
 
   & > [data-part="flaky-tests"] {
-    & .noora-dropdown-item:not([data-selected]) svg {
-      visibility: hidden;
-    }
   }
 
   & [data-part="flaky-tests-section"] {

@@ -309,40 +309,62 @@ struct CargoTestSelection {
         guard let reference = context.environment["TUIST_SHARD_REFERENCE"] ?? CIController().ciInfo()?.shardReference else {
             throw CargoTestSelectionError(message: "Set TUIST_SHARD_REFERENCE to identify the shard plan.")
         }
-        let modules = try await inventory(context).modules
-        guard !modules.isEmpty else {
+        let inventory = try await inventory(context).modules
+        guard !inventory.isEmpty else {
             throw CargoTestSelectionError(message: "No Cargo test modules were found.")
         }
+        // A coverage-based selection plans the binaries it left something of, and its shards read the skip list and
+        // the impact run from the plan. A selection of nothing still plans every binary, so each shard reports the run.
+        let decision = await decide(context, modules: inventory)
+        let unselected = CargoTestImpact.unselectedModules(decision.skippedTests)
+        let selected = inventory.map(\.name).filter { !unselected.contains($0) }
+        let modules = selected.isEmpty ? inventory.map(\.name) : selected
         let plan = try await CreateShardPlanService().createShardPlan(
             fullHandle: context.reporting.handle, serverURL: context.reporting.serverURL, reference: reference,
-            modules: modules.map(\.name), parallelizableModules: nil, testSuites: nil, skippedTestSuites: nil,
+            modules: modules, parallelizableModules: nil, testSuites: nil, skippedTestSuites: nil,
             shardMin: options["--shard-min"], shardMax: options["--shard-max"], shardTotal: options["--shard-total"],
             shardMaxDuration: options["--shard-max-duration"], shardGranularity: .module, buildRunId: nil, gitBranch: nil,
-            testImpactRunId: nil
+            testImpactRunId: decision.runID
         )
         try CargoShardService.emit(plan, environment: context.environment)
     }
 
+    /// Runs the session's tests with its quarantine and shard. `root` is the session's directory when the run goes
+    /// through Tuist's test runner (`CargoTestRunner`), which then leaves out what quarantine skips and what
+    /// coverage-based selection or the shard's plan skips, read from a plan file; without it, skipped tests are
+    /// left out with exact test names on Cargo's command line.
     func execute(
         _ context: CargoExecutionContext,
         quarantine: CargoTestQuarantine,
+        root: URL? = nil,
         completed: (CargoTestResult) -> Void
     ) async throws {
-        if context.environment["TUIST_SHARD_INDEX"] == nil, quarantine.skipped.isEmpty {
-            _ = try await inventory(context, requiresSinglePackage: false)
-            let separator = context.arguments.firstIndex(of: "--") ?? context.arguments.endIndex
-            let cargoArguments = Array(context.arguments[..<separator])
+        // Doctests run in processes rustdoc starts, which the runner can't leave tests out of: skipping one takes
+        // a filter on its target's own command line.
+        let skipsDoctests = quarantine.skipped.contains { $0.module.contains("::doctest/") }
+        if context.environment["TUIST_SHARD_INDEX"] == nil, quarantine.skipped.isEmpty || (root != nil && !skipsDoctests) {
+            let modules = try await inventory(context, requiresSinglePackage: false).modules
+            var selection = CargoTestImpact.Decision.none
+            var tested = context
+            if let root {
+                selection = await decide(context, modules: modules)
+                tested = try await planned(context, root: root, quarantine: quarantine.skipped, skipped: selection.skippedTests)
+            }
+            let separator = tested.arguments.firstIndex(of: "--") ?? tested.arguments.endIndex
+            let cargoArguments = Array(tested.arguments[..<separator])
+            // Muted tests' failures don't stop the run, so every binary runs, as without them.
+            let failFast = quarantine.muted.isEmpty || cargoArguments.contains("--no-fail-fast")
             let selected = CargoExecutionContext(
-                executable: context.executable, directory: context.directory,
-                arguments: cargoArguments + (cargoArguments.contains("--no-fail-fast") ? [] : ["--no-fail-fast"])
-                    + context.arguments[separator...],
-                environment: context.environment, reporting: context.reporting
+                executable: tested.executable, directory: tested.directory,
+                arguments: cargoArguments + (failFast ? [] : ["--no-fail-fast"]) + tested.arguments[separator...],
+                environment: tested.environment, reporting: tested.reporting
             )
             var result: CargoTestResult?
             do {
                 try await CargoTestService(runner: runner).execute(selected) {
                     var marked = $0
                     marked.report = marked.report.map { quarantine.mark($0) }
+                    marked.selection = selection
                     result = marked
                     completed(marked)
                 }
@@ -356,6 +378,7 @@ struct CargoTestSelection {
         let buildFinished = inventory.buildFinished
         var shardID: String?
         var shardIndex: Int?
+        var selection = CargoTestImpact.Decision.none
         if let value = context.environment["TUIST_SHARD_INDEX"] {
             guard let index = Int(value, radix: 10), index >= 0,
                   let reference = context.environment["TUIST_SHARD_REFERENCE"] ?? CIController().ciInfo()?.shardReference
@@ -377,13 +400,25 @@ struct CargoTestSelection {
             modules = modules.filter { shard.modules.contains($0.name) }
             shardID = shard.shard_plan_id
             shardIndex = index
+            // The plan's coverage-based selection, which already left out the binaries it skipped whole: the run
+            // names its impact run and reports partial coverage either way, and the runner also leaves out the
+            // single tests it skipped.
+            if let runID = shard.test_impact_run_id {
+                let skipped = (shard.skipped_tests ?? []).map { SkippedTest(module: $0.module, suite: $0.suite, name: $0.name) }
+                selection = skipped.isEmpty ? .fallback(runID: runID) : .selected(runID: runID, skippedTests: skipped)
+            }
+        }
+        var tested = context
+        if let root {
+            tested = try await planned(context, root: root, quarantine: quarantine.skipped, skipped: selection.skippedTests)
         }
         var reports: [CargoTestReport] = []
         var error: Error?
         var complete = true
         for module in modules {
             try Task.checkCancellation()
-            let excluded = quarantine.skipped.filter { $0.module == module.name }
+            // The runner reports quarantined tests as ignored itself, except doctests.
+            let excluded = root != nil && !module.doctest ? [] : quarantine.skipped.filter { $0.module == module.name }
             var arguments = module.arguments
             var skipped: [String] = []
             if !excluded.isEmpty {
@@ -403,7 +438,7 @@ struct CargoTestSelection {
                 if !arguments.isEmpty {
                     let selected = CargoExecutionContext(
                         executable: context.executable, directory: context.directory, arguments: arguments,
-                        environment: context.environment, reporting: context.reporting
+                        environment: tested.environment, reporting: context.reporting
                     )
                     try await CargoTestService(runner: runner).execute(selected) { result = $0 }
                 }
@@ -446,7 +481,7 @@ struct CargoTestSelection {
         ) : nil
         completed(CargoTestResult(
             report: report, buildFinished: buildFinished, finished: Date(), canReportBuildFailure: false,
-            shardID: shardID, shardIndex: shardIndex
+            shardID: shardID, shardIndex: shardIndex, selection: selection
         ))
         if let error {
             throw error
@@ -454,10 +489,53 @@ struct CargoTestSelection {
     }
 }
 
+// MARK: - Through Tuist's test runner
+
+extension CargoTestSelection {
+    /// The coverage-based selection of a run without quarantine or shard: its test binaries are those Cargo lists.
+    /// Nothing here fails the run; anything that goes wrong runs every test.
+    func select(_ context: CargoExecutionContext) async -> CargoTestImpact.Decision {
+        guard CargoTestImpact.applies(context) else { return .none }
+        guard let modules = try? await inventory(context, requiresSinglePackage: false).modules else { return .none }
+        return await decide(context, modules: modules)
+    }
+
+    /// The server's selection over the run's test binaries. Doctests run in processes the runner doesn't start,
+    /// which record no evidence, so they are never in scope.
+    func decide(_ context: CargoExecutionContext, modules: [Module]) async -> CargoTestImpact.Decision {
+        guard CargoTestImpact.applies(context) else { return .none }
+        return await CargoTestImpact(context: context).decide(modules: modules.filter { !$0.doctest }.map(\.name))
+    }
+
+    /// The context whose Cargo runs its libtest binaries through Tuist's runner, with a plan of what it leaves out.
+    func planned(
+        _ context: CargoExecutionContext, root: URL, quarantine: [CargoTestQuarantine.Test], skipped: [SkippedTest]
+    ) async throws -> CargoExecutionContext {
+        guard let metadata = await context.reporting.process.packageMetadata(
+            executable: context.executable, arguments: context.arguments, directory: context.directory,
+            environment: context.environment
+        ) else {
+            throw CargoTestSelectionError(message: "Could not resolve Cargo test targets.")
+        }
+        let plan = CargoTestRunner.Plan(
+            workspaceRoot: metadata["workspace_root"] as? String ?? context.directory.pathString,
+            targets: CargoTestRunner.targets(metadata),
+            quarantined: quarantine.map { .init(module: $0.module, suite: $0.suite, name: $0.name) },
+            skipped: skipped.map { .init(module: $0.module, suite: $0.suite, name: $0.name) }
+        )
+        return CargoExecutionContext(
+            executable: context.executable, directory: context.directory, arguments: context.arguments,
+            environment: try await CargoTestRunner.install(context, root: root, plan: plan), reporting: context.reporting,
+            shardOptions: context.shardOptions, coverage: context.coverage
+        )
+    }
+}
+
 extension CargoTestSelection {
     static func testNames(_ listing: String) throws -> [String] {
         var names: [String] = []
-        for line in listing.components(separatedBy: .newlines) where !line.isEmpty {
+        // Rustdoc ends a listing of merged doctests with how long they took.
+        for line in listing.components(separatedBy: .newlines) where !line.isEmpty && !line.hasPrefix("all doctests ran in ") {
             guard line.hasSuffix(": test"), names.count < 100_000 else {
                 throw CargoTestSelectionError(message: "Cargo returned a nonstandard or oversized libtest inventory.")
             }
