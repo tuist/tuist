@@ -2077,7 +2077,15 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     test "a command's credential is never broader than its starter's cache access", %{conn: conn} do
       {member, account} = member_conn(conn, :user)
       {:ok, account} = Tuist.Accounts.update_account(account, %{cache_write_policy: :tokens_only})
-      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+
+      # Each caller starts its command in a sandbox it created, whose guest
+      # holds what its creator's commands get (`CommandCredentials.creator_grant/2`).
+      created_by = fn conn ->
+        grant = CommandCredentials.creator_grant(Authentication.authenticated_subject(conn), account)
+        sandbox_fixture(account: account, state: :running, node_name: "node-a", guest_grant: grant)
+      end
+
+      sandbox = created_by.(member)
 
       # Members of an account whose cache only tokens write only read it.
       {_id, env} = command_env(member, account, sandbox, %{command: "true"})
@@ -2093,8 +2101,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       # A token without cache access gets the environment but no credential.
       # Each caller gets its own sandbox: a guest one caller's credential
       # reached is closed to callers with less (see "repository Macs").
-      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
-      {_id, env} = command_env(token_conn(account, ["account:sandboxes:write"]), account, sandbox, %{command: "true"})
+      sandboxes_only = token_conn(account, ["account:sandboxes:write"])
+      {_id, env} = command_env(sandboxes_only, account, created_by.(sandboxes_only), %{command: "true"})
       assert env["TUIST_URL"]
       refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
 
@@ -2109,8 +2117,7 @@ defmodule TuistWeb.API.SandboxesControllerTest do
         })
         |> put_req_header("content-type", "application/json")
 
-      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
-      {_id, env} = command_env(project_token, account, sandbox, %{command: "true"})
+      {_id, env} = command_env(project_token, account, created_by.(project_token), %{command: "true"})
 
       {:ok, claims} =
         env["TUIST_OIDC_TOKEN"]
@@ -2126,7 +2133,8 @@ defmodule TuistWeb.API.SandboxesControllerTest do
     test "a member's command gets only the CI scopes their role allows", %{conn: conn} do
       {conn, account} = member_conn(conn, :user)
       edit_user_role(account, &(&1 -- ~w(project:runs:write project:runs:read_session project:previews:delete)))
-      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a")
+      grant = CommandCredentials.creator_grant(Authentication.authenticated_subject(conn), account)
+      sandbox = sandbox_fixture(account: account, state: :running, node_name: "node-a", guest_grant: grant)
 
       {_id, env} = command_env(conn, account, sandbox, %{command: "true"})
       response = env["TUIST_OIDC_TOKEN"] |> exchange() |> json_response(:ok)
@@ -3251,6 +3259,53 @@ defmodule TuistWeb.API.SandboxesControllerTest do
       build_conn() |> Authentication.put_current_user(member) |> start.(narrow) |> json_response(:accepted)
       assert_received {:env, env}
       refute Map.has_key?(env, "TUIST_OIDC_TOKEN")
+    end
+
+    test "a Mac created before guest grants were stored is reached only by callers holding CI on every project", %{
+      account: account,
+      admin: admin,
+      repository_project: repository_project,
+      snapshot: snapshot
+    } do
+      # Its boot stored an administrator's CI session on every project, but
+      # the row predates `guest_grant`.
+      {boot_env, _log} =
+        create_repository_mac(api_create(Authentication.put_current_user(build_conn(), admin), account), snapshot)
+
+      assert boot_grant(boot_env) == %{"all_projects" => true, "scopes" => ["ci"]}
+      [sandbox] = Repo.all_by(Sandbox, account_id: account.id)
+      sandbox |> Ecto.Changeset.change(guest_grant: nil) |> Repo.update!()
+
+      start = fn conn ->
+        conn
+        |> put_req_header("content-type", "application/json")
+        |> post(~p"/api/accounts/#{account.name}/sandboxes/#{sandbox.id}/commands", %{command: "true"})
+      end
+
+      sandboxes_only = %AuthenticatedAccount{
+        account: account,
+        scopes: ["account:sandboxes:write"],
+        all_projects: false,
+        project_ids: [repository_project.id],
+        token_id: Ecto.UUID.generate()
+      }
+
+      # Its first caller must not get to decide what the guest holds.
+      assert %{"code" => "forbidden"} =
+               build_conn() |> assign(:current_subject, sandboxes_only) |> start.() |> json_response(:forbidden)
+
+      refute_received {:env, _env}
+
+      automation = %{sandboxes_only | scopes: ["account:sandboxes:write", "ci"], all_projects: true, project_ids: []}
+      build_conn() |> assign(:current_subject, automation) |> start.() |> json_response(:accepted)
+      assert_received {:env, env}
+      assert %{"all_projects" => true} = boot_grant(env)
+
+      # Nothing it did fixed the grant at its own either.
+      assert %{"code" => "forbidden"} =
+               build_conn() |> assign(:current_subject, sandboxes_only) |> start.() |> json_response(:forbidden)
+
+      refute Repo.reload!(sandbox).guest_grant
     end
   end
 

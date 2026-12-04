@@ -248,6 +248,8 @@ defmodule TuistWeb.API.SandboxPortsControllerTest do
   } do
     # Revocation must be seen at once here, not after the gateway's cache.
     stub(Tuist.KeyValueStore, :get_or_update, fn _key, _opts, fetch -> fetch.() end)
+    # Its guest holds no cache credential, so the client's token reaches it.
+    sandbox = sandbox |> Ecto.Changeset.change(guest_grant: %{"all_projects" => false, "scopes" => []}) |> Repo.update!()
     {:ok, port} = Ports.expose(sandbox, 3000, by: user)
     {:ok, client} = Tuist.OAuth.Clients.create_client(%{redirect_uris: ["https://example.com/cb"], name: "ports-test"})
     scope = "mcp account:sandboxes:write"

@@ -1768,7 +1768,10 @@ socket, the poller and the caller share a replica:
   scripts are fixed: `open_sandbox_url` with a `file://` URL makes a simulator
   offer to save any file of its Mac's, such as the session a repository Mac's
   boot stored, and a screenshot then shows it (reproduced 2026-12-23). A
-  sandbox created before the column takes its first caller's grant. Every guest action (exec, command starts, reads, logs, stdin,
+  sandbox without one (created before the column) counts as holding the CI
+  preset on every project, which a repository Mac's boot stored there:
+  letting its first caller set it handed a project-limited token that
+  session (daily security pass, 2026-12-04). Every guest action (exec, command starts, reads, logs, stdin,
   cancels, uploads, files, ports) logs its caller (never the command or its
   input), which no row stores.
 - Dashboard: `TuistWeb.SandboxesLive` (`/:account_handle/sandboxes`),

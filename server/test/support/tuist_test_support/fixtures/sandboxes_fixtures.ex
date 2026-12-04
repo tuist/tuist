@@ -143,6 +143,7 @@ defmodule TuistTestSupport.Fixtures.SandboxesFixtures do
       archived_at: opts |> Keyword.get(:archived_at) |> truncate(),
       archive_cached_epoch: Keyword.get(opts, :archive_cached_epoch),
       lifetime_seconds: Keyword.get(opts, :lifetime_seconds),
+      guest_grant: Keyword.get(opts, :guest_grant),
       expires_at: opts |> Keyword.get(:expires_at) |> truncate(),
       persistent: Keyword.get(opts, :persistent, false),
       retention_days: Keyword.get(opts, :retention_days),

@@ -258,7 +258,14 @@ defmodule Tuist.Sandboxes.PortsTest do
   test "account tokens' access tokens follow the account token; exchanged ones follow creator-only access", %{
     user: user
   } do
-    sandbox = SandboxesFixtures.sandbox_fixture(account: user.account, created_by_user_id: user.id)
+    # Its guest holds no cache credential, so tokens without cache access reach it.
+    sandbox =
+      SandboxesFixtures.sandbox_fixture(
+        account: user.account,
+        created_by_user_id: user.id,
+        guest_grant: %{"all_projects" => false, "scopes" => []}
+      )
+
     {:ok, port} = Ports.expose(sandbox, 3000, by: user)
     account_token = AccountsFixtures.account_token_fixture(account: user.account, scopes: ["account:sandboxes:write"])
 

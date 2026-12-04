@@ -88,7 +88,7 @@ defmodule Tuist.Sandboxes.CommandCredentials do
       env = Sandboxes.tuist_env(account, sandbox)
 
       # A snapshot builder serves no members, so nothing caps its grant.
-      guest = if Sandboxes.member_sandbox?(sandbox), do: guest_grant(sandbox, subject)
+      guest = if Sandboxes.member_sandbox?(sandbox), do: guest_grant(sandbox)
       grant = subject |> grant(account) |> within(guest)
       log_repository_mac_grant(subject, sandbox, grant)
 
@@ -120,8 +120,8 @@ defmodule Tuist.Sandboxes.CommandCredentials do
   the sandbox's `guest_grant`, so they can take nothing from it they don't
   hold. That covers the device tools as well: a simulator opens any file of
   its Mac's by URL. A user through MCP (`{:mcp_user, user}`) is judged by the
-  user's own access, as on the API. A sandbox created before the grant was stored takes the first
-  caller's.
+  user's own access, as on the API. A sandbox without a stored grant, created before grants
+  were stored, counts as holding the CI preset on every project.
 
   A cloud simulator's Mac or an emulator's host lets every member in: the
   account shares it, it runs only the simulator tools' fixed scripts, and no
@@ -136,20 +136,15 @@ defmodule Tuist.Sandboxes.CommandCredentials do
     %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
 
     Authorization.authorize(:account_sandbox_guests_access, subject, account) == :ok or
-      covers?(creator_grant(subject, account), guest_grant(sandbox, subject))
+      covers?(creator_grant(subject, account), guest_grant(sandbox))
   end
 
-  # Set once, atomically: the first caller of a sandbox created before
-  # `guest_grant` existed fixes it.
-  defp guest_grant(%Sandbox{guest_grant: %{} = grant}, _subject), do: grant
-
-  defp guest_grant(%Sandbox{} = sandbox, subject) do
-    %Sandbox{account: account} = sandbox = Repo.preload(sandbox, :account)
-    first = creator_grant(subject, account)
-
-    Repo.update_all(from(s in Sandbox, where: s.id == ^sandbox.id and is_nil(s.guest_grant)), set: [guest_grant: first])
-    Repo.one!(from(s in Sandbox, where: s.id == ^sandbox.id, select: s.guest_grant)) || first
-  end
+  # A sandbox created before `guest_grant` was stored ran its commands
+  # uncapped, so its guest may hold the broadest credential one ever got: a
+  # repository Mac's boot stored its creator's CI session on every project.
+  # Its first caller must not decide what it holds.
+  defp guest_grant(%Sandbox{guest_grant: %{} = grant}), do: grant
+  defp guest_grant(%Sandbox{guest_grant: nil}), do: grant(:snapshot_build, nil)
 
   # Whether a holder of `held` can do everything `wanted` allows. A write
   # scope also allows its read.
