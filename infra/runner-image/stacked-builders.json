@@ -1,5 +1,6 @@
 {
   "runner-image-builder-1": ["bundle-26"],
-  "runner-image-builder-2": ["bundle-27-macos-27", "bundle-pre"],
-  "runner-image-builder-3": ["bundle-27"]
+  "runner-image-builder-2": ["bundle-27-macos-27"],
+  "runner-image-builder-3": ["bundle-27"],
+  "runner-image-builder-4": ["bundle-pre"]
 }
