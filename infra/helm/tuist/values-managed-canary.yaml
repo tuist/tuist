@@ -983,7 +983,7 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      tag: sha-424ca4b74de3
+      tag: sha-327d6c82fb10
   # Two `linux` Orbs (38 GiB each with the 20 GiB rootfs) next to the
   # checkout workspaces, on the runner node's ~410 GiB data disk.
   diskGiB: 130

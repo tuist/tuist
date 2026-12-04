@@ -1087,7 +1087,7 @@ sandboxes:
     # vmm holds Firecracker under the running VMs; moving it replaces the
     # daemon Pod and pauses its sandboxes, so it moves only on purpose.
     image:
-      tag: sha-9ea21235a054
+      tag: sha-327d6c82fb10
   # Qualifying sandbox encryption at rest on the one runners-linux node. The
   # volume is a sparse file on /data, which remote execution and CI share, so
   # /data counts only what sandboxes hold, up to diskGiB.
