@@ -16,7 +16,13 @@ mkdir -p "$out"
 docker run --rm -v "$here:/patches:ro" -v "$out:/out" -e version="$version" -e commit="$commit" \
   rust:1.95.0-bookworm bash -euc '
     apt-get update -qq
-    apt-get install -y -qq --no-install-recommends musl-tools cmake clang libclang-dev >/dev/null
+    apt-get install -y -qq --no-install-recommends musl-tools cmake clang libclang-dev linux-libc-dev >/dev/null
+    # musl-gcc does not search the kernel headers userfaultfd-sys needs;
+    # Firecracker'"'"'s dev container links them in the same way.
+    for dir in linux asm asm-generic; do
+      src=/usr/include/$dir; [[ -d $src ]] || src=/usr/include/x86_64-linux-gnu/$dir
+      ln -s "$src" "/usr/include/x86_64-linux-musl/$dir"
+    done
     git clone -q --depth 1 --branch "$version" https://github.com/firecracker-microvm/firecracker /fc
     cd /fc
     [[ $(git rev-parse HEAD) == "$commit" ]] || { echo "tag $version moved: $(git rev-parse HEAD)"; exit 1; }
