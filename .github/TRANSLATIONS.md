@@ -27,7 +27,9 @@ the workflow never merges it automatically.
   enabling this workflow so two engines cannot write the same catalogs.
 
 Atlas is only the inference relay. The action restores and saves `.l10n/cache`
-through GitHub Actions, including validated units when a later translation fails.
+through GitHub Actions. Unit memory is written only after the whole file passes
+validation; completed files remain reusable if another file later fails. A cache
+save does not preserve partial progress inside an unfinished file.
 Optional translation caching through Struo is disabled in this workflow; root
 `struo.toml` remains the Atlas application's build-cache configuration and is not
 reused for translations. The completion timeout defaults to 600 seconds and can
