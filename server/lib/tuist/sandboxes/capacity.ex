@@ -2016,7 +2016,7 @@ defmodule Tuist.Sandboxes.Capacity do
   def shrink(%{name: node_name} = node, urgent \\ false) do
     case lower_limit(node, urgent) do
       {:ok, limit} ->
-        reclaim_cgroup(node_name, limit)
+        limit = node_name |> reclaim_cgroup(limit) |> settle_limit(node, limit)
 
         with :ok <- resize(node, limit) do
           Logger.info("sandboxes: shrank a node's carve-out", node: node_name, memory_bytes: limit)
@@ -2036,7 +2036,11 @@ defmodule Tuist.Sandboxes.Capacity do
            true <- pod_name == elastic.pod_name,
            row = at_least_floor(row, elastic.memory_floor_bytes),
            false <- (held?(row) or executing?(node)) and not urgent do
-        needed = reserved_bytes(node_name) + resume_room_bytes(node_name, urgent) + @daemon_reserve_bytes
+        reserved = reserved_bytes(node_name)
+
+        needed =
+          max(reserved + resume_room_bytes(node_name, urgent), reserved + burst_reach_bytes(node_name)) +
+            @daemon_reserve_bytes
 
         target =
           needed
@@ -2092,6 +2096,27 @@ defmodule Tuist.Sandboxes.Capacity do
     if runs_agent_sandbox?(node_name), do: max(held, @resume_headroom_bytes), else: held
   end
 
+  # What the running bursting guests on the node can reach past their
+  # charge: their whole boot memory, since the daemon caps each VM's cgroup
+  # (`memory.max`) at its share of the carve-out's headroom and a guest whose
+  # balloon deflated touches memory past its last reported Pss. Never given
+  # back, not even under CI pressure or reclaim: shrinking below it
+  # OOM-killed busy 16 GiB guests in their own cgroup, 9 of 11 Linux
+  # `firecracker exited: signal: killed` deaths from 2026-11-21 to
+  # 2026-12-04 (production).
+  defp burst_reach_bytes(node_name) do
+    from(s in Sandbox,
+      where:
+        s.node_name == ^node_name and s.purpose == :agent and s.state in ^@charged_states and
+          not is_nil(s.memory_limit_mb)
+    )
+    |> Repo.all()
+    |> Enum.map(fn sandbox ->
+      max(Sandbox.boot_memory_mb(sandbox) * @mib + @vm_overhead_bytes - charge_bytes(sandbox), 0)
+    end)
+    |> Enum.sum()
+  end
+
   defp runs_agent_sandbox?(node_name) do
     Repo.exists?(
       from s in Sandbox,
@@ -2127,6 +2152,9 @@ defmodule Tuist.Sandboxes.Capacity do
     target = max(limit - @shrink_reclaim_margin_bytes, 0)
 
     case Nodes.call(node_name, "reclaim", %{target_bytes: target}, timeout: 10_000) do
+      {:ok, %{"used_bytes" => used}} when is_integer(used) ->
+        {:ok, used}
+
       {:ok, _cgroup} ->
         :ok
 
@@ -2137,6 +2165,45 @@ defmodule Tuist.Sandboxes.Capacity do
         )
     end
   end
+
+  # What the cgroup still charges after the reclaim is guest memory the
+  # kernel cannot drop without swap: a limit below it would OOM-kill a VM,
+  # so the shrink stops above it, a margin up, as the reclaim itself does.
+  defp settle_limit({:ok, used}, %{name: node_name, elastic: elastic}, limit)
+       when used + @shrink_reclaim_margin_bytes > limit do
+    raised = (used + @shrink_reclaim_margin_bytes) |> round_up_to_step() |> min(elastic.memory_ceiling_bytes)
+
+    fn ->
+      lock(node_name)
+
+      case Repo.get(SandboxNode, node_name) do
+        %SandboxNode{pod_name: pod_name, memory_limit_bytes: ^limit} = row when pod_name == elastic.pod_name ->
+          row |> SandboxNode.changeset(%{memory_limit_bytes: max(raised, limit)}) |> Repo.update!()
+          max(raised, limit)
+
+        %SandboxNode{memory_limit_bytes: current} ->
+          current
+
+        nil ->
+          limit
+      end
+    end
+    |> Repo.transaction()
+    |> case do
+      {:ok, settled} ->
+        if settled > limit,
+          do:
+            Logger.warning("sandboxes: kept a node's carve-out above what its guests still hold",
+              node: node_name,
+              bytes: used,
+              memory_bytes: settled
+            )
+
+        settled
+    end
+  end
+
+  defp settle_limit(_reclaim, _node, limit), do: limit
 
   @doc """
   Whether the node's daemon CPU request can be resized: its daemon names its

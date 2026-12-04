@@ -1127,6 +1127,57 @@ defmodule Tuist.Sandboxes.CapacityTest do
       assert limit == 8 * @gib
     end
 
+    test "never shrinks below what running bursting guests can reach, not even under CI pressure",
+         %{template: template} do
+      node =
+        connect_elastic(template, %{
+          capacity: %{memory_bytes: 40 * @gib, cpus: 16},
+          elastic: %{memory_floor_bytes: @gib}
+        })
+
+      insert_row(node, "sandboxd-" <> node, 40 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
+
+      for _ <- 1..2 do
+        sandbox_fixture(
+          template: template,
+          state: :running,
+          node_name: node,
+          memory_mb: 8192,
+          memory_limit_mb: 16_384,
+          metered_memory_bytes: 10 * @gib
+        )
+      end
+
+      stub(Nodes, :call, fn ^node, "reclaim", _args, _opts -> {:ok, %{}} end)
+      stub(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, _bytes -> {:ok, %{}} end)
+
+      # Each guest can reach its 16 GiB boot memory and its VMM, however
+      # little its last report showed: 2 × 16448 MiB plus the reserve.
+      assert {:ok, limit} = Capacity.shrink(node_info(node), true)
+      assert limit == 33 * @gib
+    end
+
+    test "stops a shrink above what the daemon could not reclaim", %{template: template} do
+      node = connect_elastic(template, %{capacity: %{memory_bytes: 24 * @gib, cpus: 16}})
+      insert_row(node, "sandboxd-" <> node, 24 * @gib, DateTime.add(DateTime.utc_now(), -600, :second))
+      resident(template, node)
+
+      stub(Nodes, :call, fn ^node, "reclaim", _args, _opts ->
+        {:ok, %{"memory_bytes" => 24 * @gib, "used_bytes" => 15 * @gib}}
+      end)
+
+      expect(KubernetesClient, :resize_sandbox_daemon_memory, fn _namespace, _pod, bytes ->
+        assert bytes == 16 * @gib
+        {:ok, %{}}
+      end)
+
+      # The target is 13 GiB, but 15 GiB stay charged: the shrink keeps them
+      # and the reclaim margin, rounded up.
+      assert {:ok, limit} = Capacity.shrink(node_info(node))
+      assert limit == 16 * @gib
+      assert %SandboxNode{memory_limit_bytes: ^limit} = Repo.get(SandboxNode, node)
+    end
+
     test "holds a carve-out grown a moment ago", %{template: template} do
       node = connect_elastic(template, %{capacity: %{memory_bytes: 12 * @gib, cpus: 16}})
       insert_row(node, "sandboxd-" <> node, 12 * @gib, DateTime.utc_now(:second))

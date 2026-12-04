@@ -138,8 +138,16 @@ See [the rollout and recovery contract](../../../../infra/sandbox-image/remote-e
   watch CI queue p90 (about a minute is the limit). It keeps a growth, and the room (memory and CPU
   guarantee) of an agent sandbox paused on the node, for five minutes, since
   each deferred growth retires an idle warm runner and each shrink lets a new
-  one take the room; CI pressure or reclaim shrinks at once. It sends the daemon `reclaim` before the resize because the kubelet refuses
-  to lower a limit below current usage; it also retries a shrink the kubelet
+  one take the room; CI pressure or reclaim shrinks at once. No shrink,
+  urgent or not, goes below what the running bursting guests can reach (each
+  one's boot memory plus its VMM, `burst_reach_bytes/1`): the daemon caps each
+  VM's `memory.max` at its share of the carve-out's headroom, and shrinking
+  under a busy guest whose balloon had deflated OOM-killed it in its own
+  cgroup (9 of 11 Linux `firecracker exited: signal: killed` deaths from
+  2026-11-21 to 2026-12-04). It sends the daemon `reclaim` before the resize because the kubelet refuses
+  to lower a limit below current usage, and keeps the limit above what the
+  reply says the cgroup still charges (plus the 256 MiB margin), since that is
+  guest memory; it also retries a shrink the kubelet
   has not applied and cancels a deferred growth no longer needed.
 - Daemon CPU requests (`Capacity.sync_cpu/1`): a daemon that reports a CPU
   floor (`elastic.cpu_floor_milli`), under a ceiling above it, has its Pod's
