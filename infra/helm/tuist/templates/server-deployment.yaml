@@ -4,9 +4,9 @@
 {{- end }}
 {{- $tlsMode := include "tuist.distributionTLSMode" . }}
 {{- $clusterTLS := .Values.server.cluster.tls }}
-{{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "accept" "on" "only") "mode" $tlsMode "annotation" "tuist.dev/distribution-tls-mode" "value" "server.cluster.tls.mode" "allowJump" $clusterTLS.allowModeJump) }}
+{{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "accept" "on" "only") "mode" $tlsMode "annotation" "tuist.dev/distribution-tls-mode" "value" "server.cluster.tls.mode" "allowJump" $clusterTLS.allowModeJump "overrideKey" (ternary "TUIST_CLUSTER_DISTRIBUTION_TLS" "" .Values.server.cluster.enabled)) }}
 {{- $redisTLSMode := include "tuist.redisTLSMode" . }}
-{{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use" "only") "mode" $redisTLSMode "annotation" "tuist.dev/redis-tls-mode" "value" "redis.embedded.tls.mode" "allowJump" .Values.redis.embedded.tls.allowModeJump) }}
+{{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use" "only") "mode" $redisTLSMode "annotation" "tuist.dev/redis-tls-mode" "value" "redis.embedded.tls.mode" "allowJump" .Values.redis.embedded.tls.allowModeJump "overrideKey" (ternary "TUIST_REDIS_URL" "" (eq (include "tuist.redisURLInDefaults" .) "true"))) }}
 {{- $internalTLSMode := include "tuist.internalTLSMode" . }}
 {{- include "tuist.stagedModeGuard" (dict "root" . "modes" (list "off" "serve" "use") "mode" $internalTLSMode "annotation" "tuist.dev/internal-tls-mode" "value" "server.internalTLS.mode" "allowJump" .Values.server.internalTLS.allowModeJump) }}
 {{- $clickhouseTLSMode := include "tuist.clickhouseTLSMode" . }}
@@ -130,6 +130,12 @@ spec:
         # per pod. See helm/k8s-monitoring/values.yaml for the
         # annotation→config mapping.
         prometheus.io/port-name: metrics
+        {{- if .Values.server.runtimeOverrides.enabled }}
+        # The modes now reach pods through the server-defaults ConfigMap and
+        # Secret, which do not roll pods on their own.
+        tuist.dev/distribution-tls-mode: {{ $tlsMode | quote }}
+        tuist.dev/redis-tls-mode: {{ $redisTLSMode | quote }}
+        {{- end }}
         {{- with .Values.server.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -236,6 +242,15 @@ spec:
             {{- toYaml . | nindent 12 }}
             {{- end }}
             {{- if .Values.server.runtimeOverrides.enabled }}
+            {{- $defaults := include "tuist.componentName" (dict "root" . "component" "server-defaults") }}
+            {{- if .Values.server.cluster.enabled }}
+            - configMapRef:
+                name: {{ $defaults }}
+            {{- end }}
+            {{- if include "tuist.redisURLInDefaults" . }}
+            - secretRef:
+                name: {{ $defaults }}
+            {{- end }}
             # Operator-owned switches the chart never renders, so a deploy
             # neither creates nor resets them: `kubectl edit` plus a rollout
             # restart turns one on or off. Last, so they win over the Secrets

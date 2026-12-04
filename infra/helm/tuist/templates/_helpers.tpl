@@ -975,6 +975,22 @@ Call with (dict "root" $ "modes" <list> "mode" <new mode> "annotation" <key>
 {{- fail (printf "%s must be one of %s, got %q." .value (join ", " .modes) .mode) -}}
 {{- end -}}
 {{- $live := lookup "apps/v1" "Deployment" $root.Release.Namespace (include "tuist.componentName" (dict "root" $root "component" "server")) -}}
+{{- if and $live .overrideKey $root.Values.server.runtimeOverrides.enabled -}}
+{{- $liveMode := get ($live.metadata.annotations | default dict) .annotation | default "off" -}}
+{{- if ne $liveMode .mode -}}
+{{- /*
+A runtime override (a revert) beats the values file, so moving the mode under
+it would leave pods on a mode the next step does not expect.
+*/ -}}
+{{- $overrides := include "tuist.componentName" (dict "root" $root "component" "server-overrides") -}}
+{{- range $kind := list "ConfigMap" "Secret" -}}
+{{- $object := lookup "v1" $kind $root.Release.Namespace $overrides -}}
+{{- if and $object (hasKey ($object.data | default dict) $.overrideKey) -}}
+{{- fail (printf "%s moves from %q to %q, but %s %s overrides %s at runtime. Clear the override (mise run k8s:server-runtime-switch -- <context> %s <link> clear) once the values file holds the mode you want, then deploy again." $.value $liveMode $.mode $kind $overrides $.overrideKey $root.Release.Namespace) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if and $live (not .allowJump) -}}
 {{- $liveMode := get ($live.metadata.annotations | default dict) .annotation | default "off" -}}
 {{- if ne $liveMode .mode -}}
@@ -990,6 +1006,14 @@ Call with (dict "root" $ "modes" <list> "mode" <new mode> "annotation" <key>
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+"true" when the embedded Valkey's URL reaches the server through the
+server-defaults Secret instead of env, so a runtime override can replace it.
+*/}}
+{{- define "tuist.redisURLInDefaults" -}}
+{{- if and .Values.server.runtimeOverrides.enabled .Values.redis.enabled (eq .Values.redis.mode "embedded") -}}true{{- end -}}
 {{- end -}}
 
 {{- define "tuist.redisTLSSecretName" -}}

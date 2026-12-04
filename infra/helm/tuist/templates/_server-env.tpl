@@ -471,8 +471,11 @@ environment.
               value: {{ .Values.server.cluster.applicationName | quote }}
             - name: TUIST_CLUSTER_DISTRIBUTION_PORT
               value: {{ .Values.server.cluster.distributionPort | quote }}
+            {{- /* With runtime overrides the server-defaults ConfigMap carries it: an env entry would beat the override. */}}
+            {{- if not .Values.server.runtimeOverrides.enabled }}
             - name: TUIST_CLUSTER_DISTRIBUTION_TLS
               value: {{ include "tuist.distributionTLSMode" . | quote }}
+            {{- end }}
             {{- if ne (include "tuist.distributionTLSMode" .) "off" }}
             - name: TUIST_CLUSTER_TLS_DISTRIBUTION_PORT
               value: {{ .Values.server.cluster.tls.port | quote }}
@@ -584,17 +587,23 @@ environment.
               value: {{ printf "http://%s.%s.svc.cluster.local.:%v" (include "tuist.componentName" (dict "root" . "component" "server")) .Release.Namespace (.Values.server.service.port | default 80) | quote }}
             {{- $redisUrl := include "tuist.redisUrl" . }}
             {{- if and .Values.redis.enabled $redisUrl }}
+            {{- /* With runtime overrides the URL, password included, is in the server-defaults Secret. */}}
+            {{- $urlInEnv := not (include "tuist.redisURLInDefaults" .) }}
             {{- if include "tuist.redisTLS" . }}
+            {{- if $urlInEnv }}
             - name: TUIST_REDIS_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ include "tuist.redisTLSSecretName" . }}
                   key: password
+            {{- end }}
             - name: TUIST_REDIS_CA_CERT_FILE
               value: /var/run/secrets/redis-ca/ca.crt
             {{- end }}
+            {{- if $urlInEnv }}
             - name: TUIST_REDIS_URL
               value: {{ $redisUrl | quote }}
+            {{- end }}
             {{- end }}
             {{- if and .Values.observability.enabled (include "tuist.observabilityOtlpEndpoint" .) }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

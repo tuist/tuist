@@ -1,6 +1,7 @@
 {{- if and .Values.redis.enabled (eq .Values.redis.mode "embedded") }}
 {{- $tls := .Values.redis.embedded.tls }}
 {{- $tlsMode := include "tuist.redisTLSMode" . }}
+{{- $password := "" }}
 {{- if has $tlsMode (list "off" "serve" "use") }}
 apiVersion: v1
 kind: Service
@@ -117,6 +118,7 @@ password or CA would cut running server pods off the Valkey they use.
   {{- $cert := genSignedCertWithKey $name nil $dns 3650 $ca $certKey }}
   {{- $data = dict "ca.crt" $ca.Cert "tls.crt" $cert.Cert "tls.key" $cert.Key "password" (randAlphaNum 48) }}
 {{- end }}
+{{- $password = $data.password }}
 ---
 apiVersion: v1
 kind: Secret
@@ -253,5 +255,34 @@ spec:
         - protocol: TCP
           port: 6380
 {{- end }}
+{{- end }}
+{{- if include "tuist.redisURLInDefaults" . }}
+{{- /*
+The server's Valkey URL, password included. With runtime overrides it reaches
+the server through envFrom (see server-deployment.yaml), where the
+server-overrides ConfigMap or Secret can replace it without a deploy.
+*/}}
+{{- $url := printf "redis://%s:6379" (include "tuist.componentName" (dict "root" . "component" "redis")) }}
+{{- if include "tuist.redisTLS" . }}
+{{- if $tls.existingSecret }}
+{{- $existing := lookup "v1" "Secret" .Release.Namespace $tls.existingSecret }}
+{{- $password = get (($existing | default dict).data | default dict) "password" | b64dec }}
+{{- end }}
+{{- if not $password }}
+{{- fail (printf "server.runtimeOverrides needs the Valkey password at render time, but Secret %s has none or cannot be read. Create it before deploying, or disable server.runtimeOverrides." (include "tuist.redisTLSSecretName" .)) }}
+{{- end }}
+{{- $url = printf "rediss://default:%s@%s:6380" $password (include "tuist.componentName" (dict "root" . "component" "redis-tls")) }}
+{{- end }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "tuist.componentName" (dict "root" . "component" "server-defaults") }}
+  labels:
+    {{- include "tuist.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+type: Opaque
+stringData:
+  TUIST_REDIS_URL: {{ $url | quote }}
 {{- end }}
 {{- end }}
