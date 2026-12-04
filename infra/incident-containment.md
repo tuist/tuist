@@ -207,9 +207,14 @@ acceptable once the platform is offline.
    the people working the incident, then plan the CA replacement in
    [credential-rotation.md](credential-rotation.md#cluster-cas-and-serviceaccount-signing-keys).
 4. **Tailnet.** Remove suspected devices and users in the Tailscale admin
-   console; revoke auth keys and OAuth clients (`TAILSCALE_*` items). The ACL
-   ([tailscale/acls.json](tailscale/acls.json)) is applied by hand, so an
-   emergency ACL edit in the console takes effect at once; commit it afterwards.
+   console; revoke auth keys and OAuth clients (`TAILSCALE_*` items). An
+   emergency ACL edit in the console (**Edit anyway** past the lock) takes
+   effect at once. Commit the same change to
+   [tailscale/acls.json](tailscale/acls.json) afterwards: until then the drift
+   check fails and the apply workflow refuses to overwrite the edit (see
+   [tailscale/README.md](tailscale/README.md#break-glass-during-an-incident)).
+   If the policy-apply identities themselves are suspect, delete both
+   federated identities in Trust credentials.
 5. **kubectl doors.** Pomerium (`kube-<env>`) and the orb door
    (`kube-orb-<env>`) both go through the kube-impersonator sidecar in the
    Pomerium pod, so scaling Pomerium to zero in an env closes both for humans

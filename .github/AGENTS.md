@@ -603,6 +603,17 @@ Automatic Atlas releases retain the conventional-scope policy. Manual recovery o
 
 The SwifterPM E2E workflow probes public Git HTTP status and isolated Git access after a failure. Keep probes credential-free and do not log authorization headers or change the test result.
 
+## Tailnet policy
+
+`workflows/tailscale-policy.yml` validates `infra/tailscale/acls.json` on pull
+requests, applies it on main behind the `tailscale-policy` environment's
+required reviewers, and checks drift hourly, all through GitHub OIDC federated
+identities and `scripts/tailscale-policy.sh`. Keep the apply job on a
+GitHub-hosted runner, never print the live policy (this repository's logs are
+public), and run `bash scripts/tailscale-policy.test.sh` from this directory
+with `hujsonfmt` on PATH. Agents never approve its deployment; see
+`infra/tailscale/README.md`.
+
 ## CodeQL
 
 `workflows/codeql.yml` replaces GitHub's CodeQL default setup. Default setup

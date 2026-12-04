@@ -893,7 +893,7 @@ macosFleet:
   tailscaleEgress:
     proxyTags: tag:tuist-k8s-staging
   # macOS sandbox port forwarding, staging first (values.yaml). Needs
-  # tcp:5910 in the tailnet ACL (infra/tailscale/acls.json, applied by hand).
+  # tcp:5910 in the tailnet ACL (infra/tailscale/acls.json).
   sandboxPortRelay: true
   enabled: true
   replicas: 1

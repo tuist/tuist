@@ -932,8 +932,8 @@ STORE_A=3a898800-6402-11f1-ab1d-b1bd5a0f6400
 
 ### Before the move
 
-1. **Merge the first pull request and paste the ACL** (remote). Paste
-   `infra/tailscale/acls.json` into the admin console's Access controls.
+1. **Merge the first pull request and apply the ACL** (remote). Approve the
+   Tailnet policy apply for its change to `infra/tailscale/acls.json`.
 
 2. **Copy the rack's 1Password items** (remote) from `tuist-k8s-staging` to
    `tuist-k8s-production`, byte for byte, with 1Password's own copy to another
@@ -1415,7 +1415,7 @@ Until its item exists and its env runs the change, a host stays exactly as it
 is: production pushes nothing to it, and its old Node keeps running jobs. The
 borrower drains that Node (`tuist-tuist-rack-fleet-<host>`) only once it has
 reached the host with its own key, which needs the staging and canary grants in
-`infra/tailscale/acls.json` pasted, then takes the host over and deletes it.
+`infra/tailscale/acls.json` applied, then takes the host over and deletes it.
 Each env's rack jobs wait out that drain and the push, a few minutes.
 
 Afterwards, in a later change: drop canary's `joiningNodes`, staging's leftover
