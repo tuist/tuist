@@ -119,12 +119,7 @@ Tuist/Dependencies/graph.json
 
 .claude/*
 !.claude/settings.json
-.agents/*
-!.agents/setup
-!.agents/setup-macos
-!.agents/resume
-!.agents/sandbox-prebuild
-!.agents/sandbox-boot
+/.agents/
 .amp/portals/
 mise.local.toml
 *.p12
