@@ -39,10 +39,14 @@ externalSecret:
 # legacyFallback (credentials) and dataLegacyFallback (data) keep values still
 # under SECRET_KEY_BASE readable until
 # `LuftServer.CredentialEncryption.reencrypt_stored/0` has moved them.
+# item, when set, reads the keys from that item's field instead (say, in a
+# vault fewer people can open than the one holding SECRET_KEY_BASE).
 credentialEncryption:
   enabled: false
   legacyFallback: false
   dataLegacyFallback: false
+  item: ""
+  field: credential_encryption_keys
 
 # Public OAuth client ID for ChatGPT subscription sign-in
 # (LUFT_CHATGPT_CLIENT_ID), read through externalSecret's store. Without it

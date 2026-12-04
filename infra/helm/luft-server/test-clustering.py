@@ -129,6 +129,15 @@ class ChartTests(unittest.TestCase):
         result = render("credentialEncryption.dataLegacyFallback=true", production=True)
         self.assertIn("name: DATA_ENCRYPTION_LEGACY_FALLBACK",
                       document(result.stdout, "deployment.yaml"))
+
+        # Keys from their own item, beside the ChatGPT client ID.
+        result = render("credentialEncryption.item=LUFT_SERVER_KEYS", production=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        secret = document(result.stdout, "externalsecret.yaml")
+        self.assertIn('CREDENTIAL_ENCRYPTION_KEYS: "{{ .dedicated_credential_encryption_keys | trim }}"',
+                      secret)
+        self.assertIn('remoteRef: { key: "LUFT_SERVER_KEYS/credential_encryption_keys" }', secret)
+        self.assertIn("secretKey: chatgpt_client_id", secret)
         self.assertNotIn("CREDENTIAL_ENCRYPTION_KEYS", render().stdout)
 
     def test_git_endpoint_is_optional_and_set_in_production(self):
