@@ -683,6 +683,13 @@ server:
   # managed-deployment secrets (Mailgun, OAuth tokens, etc.) without listing
   # each one in values.yaml.
   extraEnvFrom: []
+  # Adds optional envFrom references to a ConfigMap and a Secret named
+  # `<release>-server-overrides`, which the chart never creates. Operators
+  # create them with kubectl to flip a switch that must be revertible without
+  # a deployment (see server/docs/signature-algorithms.md); deploys leave
+  # them as they are. Absent objects change nothing.
+  runtimeOverrides:
+    enabled: false
   appUrl: http://tuist.local
   logLevel: info
   hosted: false
