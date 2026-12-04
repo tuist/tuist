@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 
 # Build only the VMM from the pinned release source with our discard fix.
 # Keep the release's toolchain and version: the patch changes no snapshot format.
-# Remove this stage and its COPY below once an upstream release includes #6535.
+# Remove this stage and its COPY once an upstream release fixes #6494.
 FROM rust:1.95.0-bookworm AS firecracker-patched
 RUN apt-get update -qq \
     && apt-get install -y -qq --no-install-recommends \
@@ -56,7 +56,9 @@ WORKDIR /fc
 COPY infra/sandboxd/firecracker/*.patch /patches/
 RUN git apply --verbose /patches/*.patch \
     && cargo test --locked -q --target x86_64-unknown-linux-musl -p vmm --lib \
-         vstate::memory::tests::test_discard_range \
+         vstate::memory::tests:: -- --test-threads=1 \
+    && find build/cargo_target/x86_64-unknown-linux-musl/debug/deps -maxdepth 1 \
+         -type f -name 'vmm-*' -executable -exec install -D -m 0755 '{}' /out/vmm-tests \; \
     && cargo build --locked --release --target x86_64-unknown-linux-musl -p firecracker \
     && install -D -m 0755 build/cargo_target/x86_64-unknown-linux-musl/release/firecracker /out/firecracker \
     && /out/firecracker --version
@@ -79,6 +81,10 @@ RUN apk add --no-cache curl \
 # Export the stock binary only for the KVM regression test's negative control.
 FROM scratch AS firecracker-stock-binary
 COPY --from=firecracker /usr/local/bin/firecracker /firecracker
+
+# KVM-only unit tests, exported for validation and never shipped in the image.
+FROM scratch AS firecracker-validation-tests
+COPY --from=firecracker-patched /out/vmm-tests /vmm-tests
 
 FROM alpine:${ALPINE_VERSION}
 

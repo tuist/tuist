@@ -24,6 +24,7 @@
 # STOCK_FIRECRACKER names the unmodified release binary for the Diff and Full
 # controls. The patched run uses the production image's binary, without a mount.
 # An upgrade run also restores a stock snapshot with the shipped patched binary.
+# A UFFD run repeats the patched lifecycle with sandboxd's userfaultfd resumes.
 # Guest snippets expand variables inside the VM, not in this host shell.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -91,16 +92,18 @@ start_daemon() {
   docker run -d --name "$daemon" --privileged --cgroupns=host --dns 1.1.1.1 --dns 8.8.8.8 \
     -v "$dir:/data/sandboxes" -p 127.0.0.1:9471:9471 \
     -e ADMIN_ADDR=:9471 -e TEMPLATE_TAG=validation -e BOOT_TIMEOUT=120s -e TEMPLATE_BOOT_TIMEOUT=300s \
+    -e UFFD_RESUMES="$uffd" \
     -e BALLOON_FREE_PAGE_REPORTING=true -e DIFF_SNAPSHOTS="$diff" "${extra[@]}" \
     "$daemon_image" >/dev/null
   for _ in {1..60}; do curl --silent --fail http://127.0.0.1:9471/healthz >/dev/null && break; sleep 1; done
 }
 
 declare -A after_fill after_free
-for mode in diff full patched upgrade; do
+for mode in diff full patched upgrade uffd; do
   diff=true; [[ $mode != full ]] || diff=false
+  uffd=false; [[ $mode != uffd ]] || uffd=true
   extra=()
-  [[ $mode == patched ]] || extra=(-v "$stock:/usr/local/bin/firecracker:ro")
+  [[ $mode == patched || $mode == uffd ]] || extra=(-v "$stock:/usr/local/bin/firecracker:ro")
   dir="$work/data/$mode"
   sudo mkdir -p "$dir"
   docker run --rm -v "$dir:/host" -e TEMPLATE_TAG=validation "$template_image" >/dev/null
@@ -130,6 +133,17 @@ for mode in diff full patched upgrade; do
   guest "$id" 'sha256sum -c /dev/shm/keep.sha256; head -c 2G /dev/urandom | tee /dev/shm/fill | sha256sum > /dev/shm/fill.sha256; sed -i "s|-\$|/dev/shm/fill|" /dev/shm/fill.sha256; sha256sum -c /dev/shm/fill.sha256' \
     | tee "$evidence/restore-$mode.txt"
   echo "restored from the image after the free: data intact, 2 GiB refilled"
+  if [[ $mode == patched || $mode == upgrade || $mode == uffd ]]; then
+    api POST "/v1/sandboxes/$id/pause" --data '{"sync_disks":true}' > "$evidence/pause3-$mode.json"
+    api POST "/v1/sandboxes/$id/resume" --data '{}' > "$evidence/resume3-$mode.json"
+    guest "$id" 'sha256sum -c /dev/shm/keep.sha256; sha256sum -c /dev/shm/fill.sha256' \
+      | tee "$evidence/rewritten-restore-$mode.txt"
+  fi
+  if [[ $mode == uffd ]]; then
+    docker logs "$daemon" > "$evidence/uffd-path.log" 2>&1
+    grep -q 'sandbox memory loaded from its image' "$evidence/uffd-path.log"
+    sudo jq -e '.memory_anonymous == true' "$dir/jail/firecracker/$id/root/metadata.json" >/dev/null
+  fi
   docker logs "$daemon" 2>&1 | grep -E '"sandbox paused"|punched the memory|dropped the guest' | cut -c1-300 || true
   stop_daemon
 done
@@ -139,7 +153,7 @@ echo "RESULT Full: ${after_fill[full]} chunks after fill, ${after_free[full]} af
 kept=$(( after_free[diff] - after_free[full] ))
 echo "RESULT Diff keeps $kept more non-zero chunks than Full after the guest freed 1024 chunks' worth"
 (( kept > 512 )) || { echo 'FAIL: stock Diff pauses no longer keep freed memory; the control did not reproduce'; exit 1; }
-for mode in patched upgrade; do
+for mode in patched upgrade uffd; do
   echo "RESULT $mode Diff: ${after_fill[$mode]} chunks after fill, ${after_free[$mode]} after free"
   extra_kept=$(( after_free[$mode] - after_free[full] ))
   (( extra_kept <= 64 )) || { echo "FAIL: $mode Diff still keeps $extra_kept more chunks than Full"; exit 1; }

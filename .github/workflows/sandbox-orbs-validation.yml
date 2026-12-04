@@ -425,6 +425,21 @@ jobs:
           platforms: linux/amd64
           outputs: type=local,dest=${{ runner.temp }}/firecracker-stock
           cache-from: type=gha,scope=sandboxd-image
+      - name: Export Firecracker regression tests
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/sandboxd/Dockerfile
+          target: firecracker-validation-tests
+          platforms: linux/amd64
+          outputs: type=local,dest=${{ runner.temp }}/firecracker-tests
+      - name: Discard tracking with real KVM writes and an active UFFD handler
+        run: |
+          mkdir -p "$RUNNER_TEMP/diff-freed-evidence"
+          set -o pipefail
+          sudo timeout 180s "$RUNNER_TEMP/firecracker-tests/vmm-tests" \
+            vstate::vm::tests:: --test-threads=1 --nocapture \
+            | tee "$RUNNER_TEMP/diff-freed-evidence/firecracker-kvm-tests.log"
       - name: Diff and Full pauses after the guest frees 2 GiB
         env:
           STOCK_FIRECRACKER: ${{ runner.temp }}/firecracker-stock/firecracker
